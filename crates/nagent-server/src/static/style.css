@@ -588,6 +588,7 @@ select, input[type="checkbox"] {
  *     tab behaviour for every mode. */
 #view-transcript[hidden],
 #view-discussion[hidden],
+#view-tasks[hidden],
 #view-settings[hidden],
 #view-stories[hidden],
 #view-prs[hidden]        { display: none; }
@@ -604,6 +605,10 @@ select, input[type="checkbox"] {
 }
 
 #view-prs {
+  max-width: 1500px;
+}
+
+#view-tasks {
   max-width: 1500px;
 }
 
