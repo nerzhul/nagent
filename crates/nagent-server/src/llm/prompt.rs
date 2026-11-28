@@ -72,6 +72,23 @@ pub const USER_REPLY_LANGUAGE_MARKER: &str = "The user's preferred reply languag
 /// without touching the others.
 pub const USER_MEMORIES_MARKER: &str = "The user's long-term memories include:";
 
+/// Marker prefix for the per-user Shortcut story-language system
+/// block. When the authenticated user has saved a non-`auto`
+/// `language` field on the `shortcut` integration (Settings →
+/// Integrations → Shortcut), the proxy inserts a system message at
+/// index 1 (right after the admin prompt) beginning with this
+/// prefix; the defensive kill-switch in
+/// `llm::privacy::strip_user_shortcut_language_if_disabled` matches
+/// on the same prefix so an operator running with
+/// `LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false` can drop the block
+/// before it reaches the upstream model.
+///
+/// Kept distinct from `USER_REPLY_LANGUAGE_MARKER`,
+/// `USER_LOCATION_MARKER`, `USER_TIMEZONE_MARKER`,
+/// `USER_MEMORIES_MARKER` so the five kill-switches are independent
+/// — an operator may forbid one without touching the others.
+pub const USER_SHORTCUT_LANGUAGE_MARKER: &str = "The user's Shortcut story-writing language is";
+
 /// Build the "configured integrations" system block for the calling
 /// user. Returns `None` when the user has no configured integrations
 /// (saves a useless system message).
@@ -122,6 +139,44 @@ pub fn build_reply_language_block(lang: Option<&str>) -> Option<String> {
     Some(format!(
         "{USER_REPLY_LANGUAGE_MARKER} {lang}. Always reply in this language unless \
          the user explicitly asks for another language in the same turn."
+    ))
+}
+
+/// Build the per-user Shortcut story-language system block for the
+/// calling user. The block is what makes the LLM write
+/// `shortcut_create_story`'s `name` / `description` in the language
+/// the user picked in Settings → Integrations → Shortcut even when
+/// the chat is in another language — the tool description alone only
+/// says "the configured language" without naming it, and the
+/// `data.language` echo in the tool response arrives after the
+/// story is already created, so without this block the LLM falls
+/// back to the chat language.
+///
+/// `raw` is the decrypted `shortcut`/`language` vault value.
+/// Returns `None` when it is absent / blank / `"auto"` (the LLM then
+/// matches the chat language) or not one of
+/// [`nagent_agents::LANGUAGE_OPTIONS`] — the unknown raw value is
+/// deliberately not echoed into the block (same posture as the
+/// vault readers in `nagent-agents`).
+///
+/// The returned block begins with [`USER_SHORTCUT_LANGUAGE_MARKER`]
+/// so the defensive kill-switch
+/// (`llm::privacy::strip_user_shortcut_language_if_disabled`) can drop
+/// it before it reaches the upstream model when
+/// `LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false`.
+pub fn build_shortcut_language_block(raw: Option<&str>) -> Option<String> {
+    let v = raw?.trim().to_lowercase();
+    if v.is_empty() || v == "auto" {
+        return None;
+    }
+    let opt = nagent_agents::LANGUAGE_OPTIONS
+        .iter()
+        .find(|o| o.value == v)?;
+    Some(format!(
+        "{USER_SHORTCUT_LANGUAGE_MARKER} {} (`{}`). When you call \
+         `shortcut_create_story`, write the story `name` and `description` in this \
+         language — even if the conversation is in another language.",
+        opt.label, opt.value
     ))
 }
 
@@ -211,6 +266,9 @@ another zone. For authoritative answers (scheduling, countdown, \
 exact \"now\"), call `get_datetime` with `timezone=\"<IANA>\"`.
 - \"The user's preferred reply language is\" — reply in that \
 language unless the user asks for another in the same turn.
+- \"The user's Shortcut story-writing language is\" — write \
+`shortcut_create_story`'s `name` / `description` in that language, even if \
+the chat is in another language.
 
 Long-term memory (opt-in, durable — block begins with marker \
 \"The user's long-term memories include:\"):
@@ -304,6 +362,26 @@ pub fn inject_reply_language_block(forward_body: &mut Value, block: &str) {
     // the admin prompt is absent (a stack-injected block from a
     // future operator override), the reply-language block still
     // lands before every user turn, which is what matters.
+    let insert_at = if messages.is_empty() { 0 } else { 1 };
+    messages.insert(insert_at, json!({ "role": "system", "content": block }));
+}
+
+/// Insert the per-user Shortcut story-language block at `messages[1]`
+/// — same position rule as [`inject_reply_language_block`] so the
+/// admin prompt stays authoritative at index 0 and the per-user
+/// blocks stack in a stable order. The proxy calls this once on
+/// round 0 with the block built by [`build_shortcut_language_block`];
+/// the tool loop reuses the same `forward_body` for every round, so
+/// the block propagates automatically. No-op when the body has no
+/// `messages` array (defensive — the caller rejects such requests
+/// upstream).
+pub fn inject_shortcut_language_block(forward_body: &mut Value, block: &str) {
+    let Some(obj) = forward_body.as_object_mut() else {
+        return;
+    };
+    let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) else {
+        return;
+    };
     let insert_at = if messages.is_empty() { 0 } else { 1 };
     messages.insert(insert_at, json!({ "role": "system", "content": block }));
 }
@@ -756,6 +834,102 @@ mod tests {
     }
 
     #[test]
+    fn build_shortcut_language_block_returns_none_for_none_empty_auto_and_unknown() {
+        // The proxy only injects a block for an explicit, known
+        // language; `None` / blank / `auto` collapse to `None` (the
+        // LLM then matches the chat language) and an unknown value
+        // also yields `None` — the raw value is never echoed.
+        assert!(build_shortcut_language_block(None).is_none());
+        assert!(build_shortcut_language_block(Some("")).is_none());
+        assert!(build_shortcut_language_block(Some("   ")).is_none());
+        assert!(build_shortcut_language_block(Some("auto")).is_none());
+        assert!(build_shortcut_language_block(Some("Auto")).is_none());
+        assert!(build_shortcut_language_block(Some("xx")).is_none());
+    }
+
+    #[test]
+    fn build_shortcut_language_block_emits_marker_label_and_tool_hint() {
+        // The defensive kill-switch in `privacy.rs` matches on the
+        // exact marker prefix, and the block must name the tool whose
+        // arguments have to be written in that language.
+        let block = build_shortcut_language_block(Some("en")).expect("block must be Some for `en`");
+        assert!(
+            block.starts_with(USER_SHORTCUT_LANGUAGE_MARKER),
+            "shortcut-language block must start with USER_SHORTCUT_LANGUAGE_MARKER so the kill-switch can match it; got: {block:?}"
+        );
+        assert!(block.contains("English") && block.contains("`en`"));
+        assert!(block.contains("shortcut_create_story"));
+        assert!(block.contains("`name`") && block.contains("`description`"));
+        // Case/whitespace-insensitive canonicalisation, mirroring
+        // the vault reader in nagent-agents.
+        let block = build_shortcut_language_block(Some(" FR ")).expect("block for ` FR `");
+        assert!(block.contains("French") && block.contains("`fr`"));
+    }
+
+    #[test]
+    fn shortcut_language_inject_inserts_after_admin_prompt() {
+        // Same position contract as the reply-language block: admin
+        // prompt stays at index 0, the shortcut-language block lands
+        // at index 1.
+        let mut body = json!({
+            "messages": [
+                { "role": "system", "content": "admin prompt" },
+                { "role": "user", "content": "crée une story" },
+            ]
+        });
+        let block = build_shortcut_language_block(Some("en")).expect("block");
+        inject_shortcut_language_block(&mut body, &block);
+        let messages = body["messages"].as_array().expect("array");
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0]["content"], "admin prompt");
+        assert_eq!(messages[1]["role"], "system");
+        assert!(messages[1]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with(USER_SHORTCUT_LANGUAGE_MARKER));
+        assert_eq!(messages[2]["role"], "user");
+    }
+
+    #[test]
+    fn shortcut_language_inject_is_no_op_without_messages_array() {
+        let mut body = json!({});
+        let original = body.clone();
+        let block = build_shortcut_language_block(Some("en")).expect("block");
+        inject_shortcut_language_block(&mut body, &block);
+        assert_eq!(body, original);
+    }
+
+    #[test]
+    fn shortcut_language_inject_into_empty_messages() {
+        let mut body = json!({ "messages": [] });
+        let block = build_shortcut_language_block(Some("en")).expect("block");
+        inject_shortcut_language_block(&mut body, &block);
+        let messages = body["messages"].as_array().expect("array");
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with(USER_SHORTCUT_LANGUAGE_MARKER));
+    }
+
+    #[test]
+    fn default_prompt_documents_shortcut_language_block() {
+        // The default prompt must mention the marker (so a future
+        // prompt rewrite cannot quietly desync the defensive filter
+        // in `privacy.rs`) and must tie the block to the story-creation
+        // tool, since that is the surface the language steers.
+        let prompt = DEFAULT_SYSTEM_PROMPT;
+        assert!(
+            prompt.contains(USER_SHORTCUT_LANGUAGE_MARKER),
+            "DEFAULT_SYSTEM_PROMPT must mention the '{USER_SHORTCUT_LANGUAGE_MARKER}' marker so the model knows it can rely on the block for story-writing language."
+        );
+        assert!(
+            prompt.contains("shortcut_create_story"),
+            "DEFAULT_SYSTEM_PROMPT must name `shortcut_create_story` as the tool whose `name`/`description` follow the Shortcut story-writing language."
+        );
+    }
+
+    #[test]
     fn default_prompt_describes_search_tools() {
         // Plan 1791317253718 §"Prompt rewrite": the LLM-facing
         // system prompt must steer the model toward `search_tools`
@@ -874,8 +1048,11 @@ mod tests {
         // Headroom over the post-rewrite target so a contributor
         // can refine the discovery paragraph without tripping
         // the guard. Anything past the old bullet-inventory
-        // payload is a clear regression.
-        const BUDGET: usize = 5_000;
+        // payload is a clear regression. Bumped from 5_000 to
+        // 5_250 to admit the one-line Shortcut story-language
+        // bullet (the marker was at exactly 5_000 before it);
+        // still far below the legacy ~6_200 inventory payload.
+        const BUDGET: usize = 5_250;
         assert!(
             non_ws_chars <= BUDGET,
             "DEFAULT_SYSTEM_PROMPT regressed past the {BUDGET}-char budget \

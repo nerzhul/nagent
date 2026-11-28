@@ -17,6 +17,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use bytes::Bytes;
 use futures_util::stream;
+use secrecy::ExposeSecret;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -24,16 +25,19 @@ use tracing::{debug, warn};
 
 use crate::agents::{AgentRegistry, AgentRegistryNewtype, ResolverSecretSource};
 use crate::config::LlmConfig;
+use crate::credentials::{decrypt, EncryptedSecret};
 use crate::llm::client::{parse_chat_session_header, LlmError};
 use crate::llm::discovered_tools::DiscoveredTools;
 use crate::llm::permission::run_permission_intercept;
 use crate::llm::privacy::{
     strip_user_location_if_disabled, strip_user_memories_if_disabled,
-    strip_user_reply_language_if_disabled, strip_user_timezone_if_disabled,
+    strip_user_reply_language_if_disabled, strip_user_shortcut_language_if_disabled,
+    strip_user_timezone_if_disabled,
 };
 use crate::llm::prompt::{
-    build_memories_block, build_reply_language_block, inject_default_system_prompt,
-    inject_memories_block, inject_reply_language_block,
+    build_memories_block, build_reply_language_block, build_shortcut_language_block,
+    inject_default_system_prompt, inject_memories_block, inject_reply_language_block,
+    inject_shortcut_language_block,
 };
 use crate::llm::provider::adapt_request_body;
 use crate::llm::tool_loop::run_tool_loop;
@@ -244,6 +248,59 @@ pub async fn chat_completions(
                 );
             }
         }
+        // Per-user Shortcut story-writing language (the `language`
+        // field of the `shortcut` integration, picked in Settings →
+        // Integrations → Shortcut). Injected as a system block so the
+        // LLM writes `shortcut_create_story`'s `name` / `description`
+        // in that language even when the chat is in another language —
+        // the tool description alone only says "the configured
+        // language" without naming it, and the `data.language` echo in
+        // the tool response arrives after the story is created. The
+        // field is a non-secret Select, so it is read straight from
+        // the vault the same way the integrations UI echoes it (no
+        // `credential_access` audit row per chat request). Skipped
+        // silently when unset / `auto` / undecryptable, and stripped
+        // below when `LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false`.
+        if let Some(key) = auth_arc.credentials_key.as_ref() {
+            match auth_arc
+                .store
+                .for_user(user.id)
+                .credentials()
+                .fetch("shortcut", "language")
+                .await
+            {
+                Ok(Some(row)) => {
+                    let sealed = EncryptedSecret {
+                        nonce: row.nonce,
+                        ciphertext: row.ciphertext,
+                    };
+                    match decrypt(key.as_ref(), &sealed) {
+                        Ok(secret) => {
+                            if let Some(block) =
+                                build_shortcut_language_block(Some(secret.expose_secret()))
+                            {
+                                inject_shortcut_language_block(&mut forward_body, &block);
+                            }
+                        }
+                        Err(e) => {
+                            warn!(
+                                user_id = %user.id,
+                                error = %e,
+                                "failed to decrypt shortcut/language for the story-language block; skipping"
+                            );
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    warn!(
+                        user_id = %user.id,
+                        error = %e,
+                        "failed to read shortcut/language for the story-language block; skipping"
+                    );
+                }
+            }
+        }
     }
     // Admin kill-switch: when the operator has set
     // `LLM_ALLOW_USER_LOCATION=false`, strip the browser-injected
@@ -273,6 +330,15 @@ pub async fn chat_completions(
     // independent; an operator may forbid one without touching
     // the others.
     strip_user_memories_if_disabled(&mut forward_body, llm.cfg.allow_user_memory);
+    // Same kill-switch treatment for the per-user Shortcut
+    // story-language block: when `LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false`,
+    // strip the server-injected block matched on the exact `The user's
+    // Shortcut story-writing language is` prefix. Independent from the
+    // four other kill-switches.
+    strip_user_shortcut_language_if_disabled(
+        &mut forward_body,
+        llm.cfg.allow_user_shortcut_language,
+    );
 
     // Forward a few well-known request headers. `Authorization` is
     // handled separately so we never leak the server-side key when it

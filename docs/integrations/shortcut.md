@@ -87,7 +87,13 @@ Resolution order (explicit args always win):
 8. **Writing language** — not an arg: the saved `language` field
    (Settings → Integrations → Shortcut) tells the LLM which language
    to write `name` / `description` in (`auto`/unset = the chat
-   language); the resolved value is echoed as `data.language`.
+   language); the resolved value is echoed as `data.language`. The
+   proxy also injects the resolved language as a per-user system block
+   (`The user's Shortcut story-writing language is …`, kill-switch
+   `LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false`) on every chat round, so
+   the LLM knows the target language *before* drafting the tool
+   arguments — the `data.language` echo alone arrives after the
+   story is created.
 
 The saved per-user defaults (`default_team`, `default_workflow` /
 `default_workflow_state`, owner = the caller) apply silently — the
@@ -330,8 +336,14 @@ chat tool accepts an explicit `project_id` argument.
   and echoes the resolved value in its response as
   `data.language = {"value": "fr", "label": "French", "source": "settings"}`;
   `auto` (or an empty field) means "match the language of the user's
-  chat message" and no echo is emitted. The same field will drive the
-  future `shortcut_add_comment` tool for comment text.
+  chat message" and no echo is emitted. Independently of the tool,
+  the LLM proxy reads this field on every chat request and injects it
+  as a system block (`The user's Shortcut story-writing language is
+  …`) so the model drafts `shortcut_create_story`'s arguments in the
+  right language from the start; the block is stripped when the admin
+  sets `LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false` (TOML
+  `[llm].allow_user_shortcut_language`). The same field will drive
+  the future `shortcut_add_comment` tool for comment text.
 
 These fields are `echo_on_edit` (not secrets; rows still encrypted at
 rest) and round-trip through `GET /api/integrations/shortcut`.

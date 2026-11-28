@@ -282,6 +282,14 @@ pub struct TomlLlmConfig {
     /// kill-switches: an operator may forbid one without touching
     /// the others (plan 1791267136806, §1.5).
     pub allow_user_memory: Option<bool>,
+    /// Whether the proxy is allowed to inject the per-user Shortcut
+    /// story-language system message (`USER_SHORTCUT_LANGUAGE_MARKER`)
+    /// when the authenticated user has saved a non-`auto` `language`
+    /// field on the `shortcut` integration. Mirrors the
+    /// `LLM_ALLOW_USER_SHORTCUT_LANGUAGE` env var; env wins when both
+    /// are set. Defaults to `true`. Independent from the four other
+    /// kill-switches.
+    pub allow_user_shortcut_language: Option<bool>,
     /// Maximum number of tool-call rounds a single user turn may
     /// trigger before the proxy bails out and surfaces an error
     /// bubble. Mirrors the `LLM_MAX_TOOL_ROUNDS` env var; env wins
@@ -1088,6 +1096,9 @@ fn merge_toml_llm(
             allow_user_timezone: l.allow_user_timezone.or(e.allow_user_timezone),
             allow_user_reply_language: l.allow_user_reply_language.or(e.allow_user_reply_language),
             allow_user_memory: l.allow_user_memory.or(e.allow_user_memory),
+            allow_user_shortcut_language: l
+                .allow_user_shortcut_language
+                .or(e.allow_user_shortcut_language),
             llm_max_tool_rounds: l.llm_max_tool_rounds.or(e.llm_max_tool_rounds),
             llm_max_auto_continues: l.llm_max_auto_continues.or(e.llm_max_auto_continues),
             ollama_num_predict: l.ollama_num_predict.or(e.ollama_num_predict),

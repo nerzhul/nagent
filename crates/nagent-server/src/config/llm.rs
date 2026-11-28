@@ -260,6 +260,20 @@ pub struct LlmConfig {
     /// Independent from the other three flags: an operator may
     /// forbid one without touching the others.
     pub allow_user_memory: bool,
+    /// Whether the proxy is allowed to inject the per-user Shortcut
+    /// story-language system message (`USER_SHORTCUT_LANGUAGE_MARKER`)
+    /// when the authenticated user has saved a non-`auto` `language`
+    /// field on the `shortcut` integration (Settings → Integrations →
+    /// Shortcut). The block tells the LLM to write
+    /// `shortcut_create_story`'s `name` / `description` in that
+    /// language even when the chat is in another language. The
+    /// kill-switch exists for symmetry with `allow_user_location` /
+    /// `allow_user_timezone` / `allow_user_reply_language` /
+    /// `allow_user_memory`. Env var `LLM_ALLOW_USER_SHORTCUT_LANGUAGE`,
+    /// TOML key `[llm].allow_user_shortcut_language`. Defaults to
+    /// `true` — the user's picker in the integrations drawer is the
+    /// primary gate. Independent from the other four flags.
+    pub allow_user_shortcut_language: bool,
     /// Maximum number of tool-call rounds a single user turn may
     /// trigger before the proxy bails out and surfaces an error
     /// bubble. Defends against models that loop on a tool call.
@@ -368,6 +382,7 @@ impl Default for LlmConfig {
             allow_user_timezone: true,
             allow_user_reply_language: true,
             allow_user_memory: true,
+            allow_user_shortcut_language: true,
             llm_max_tool_rounds: 64,
             llm_max_auto_continues: 32,
             ollama_num_predict: None,
@@ -484,6 +499,12 @@ impl LlmConfig {
             defaults.allow_user_memory,
             "LLM_ALLOW_USER_MEMORY",
         )?;
+        let allow_user_shortcut_language = resolve_primitive(
+            env_opt("LLM_ALLOW_USER_SHORTCUT_LANGUAGE").as_deref(),
+            toml.allow_user_shortcut_language,
+            defaults.allow_user_shortcut_language,
+            "LLM_ALLOW_USER_SHORTCUT_LANGUAGE",
+        )?;
         let llm_max_tool_rounds = resolve_primitive(
             env_opt("LLM_MAX_TOOL_ROUNDS").as_deref(),
             toml.llm_max_tool_rounds,
@@ -537,6 +558,7 @@ impl LlmConfig {
             allow_user_timezone,
             allow_user_reply_language,
             allow_user_memory,
+            allow_user_shortcut_language,
             llm_max_tool_rounds,
             llm_max_auto_continues,
             ollama_num_predict,
@@ -851,6 +873,24 @@ mod tests {
         assert_eq!(cfg.base_url, "http://localhost:11434");
         assert_eq!(cfg.default_model, "llama3.1");
         assert!(cfg.api_key.is_none());
+    }
+
+    #[test]
+    fn llm_allow_user_shortcut_language_defaults_true_and_toml_false_wins() {
+        // The story-language kill-switch defaults to `true` (the
+        // per-user picker is the primary gate) and an explicit TOML
+        // `allow_user_shortcut_language = false` flips it — same
+        // resolution contract as the other `allow_user_*` flags.
+        let cfg = LlmConfig::from_env_with_toml(None).expect("config must load");
+        assert!(cfg.allow_user_shortcut_language);
+        let toml: crate::config::file::TomlLlmConfig = toml::from_str(
+            r#"
+                allow_user_shortcut_language = false
+            "#,
+        )
+        .unwrap();
+        let cfg = LlmConfig::from_env_with_toml(Some(&toml)).expect("config must load");
+        assert!(!cfg.allow_user_shortcut_language);
     }
 
     #[test]

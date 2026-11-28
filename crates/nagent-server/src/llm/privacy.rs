@@ -6,15 +6,19 @@
 //! - `User's approximate location: …` ([`USER_LOCATION_MARKER`])
 //! - `The user's local timezone is …` ([`USER_TIMEZONE_MARKER`])
 //!
-//! The proxy itself prepends one more when the user has set a
-//! non-default reply language on the `user_preferences` row:
+//! The proxy itself prepends more per-user blocks when the user has
+//! set a non-default reply language on the `user_preferences` row
+//! or a non-`auto` `language` field on the `shortcut` integration:
 //!
 //! - `The user's preferred reply language is …`
 //!   ([`USER_REPLY_LANGUAGE_MARKER`])
+//! - `The user's Shortcut story-writing language is …`
+//!   ([`USER_SHORTCUT_LANGUAGE_MARKER`])
 //!
 //! An operator can turn each one off independently via
 //! `LLM_ALLOW_USER_LOCATION=false` / `LLM_ALLOW_USER_TIMEZONE=false`
-//! / `LLM_ALLOW_USER_REPLY_LANGUAGE=false`. The helpers below are
+//! / `LLM_ALLOW_USER_REPLY_LANGUAGE=false` /
+//! `LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false`. The helpers below are
 //! defence-in-depth filters that run AFTER the admin system prompt
 //! has been injected, so the admin block always survives.
 //!
@@ -25,7 +29,8 @@
 use serde_json::Value;
 
 use crate::llm::prompt::{
-    USER_LOCATION_MARKER, USER_MEMORIES_MARKER, USER_REPLY_LANGUAGE_MARKER, USER_TIMEZONE_MARKER,
+    USER_LOCATION_MARKER, USER_MEMORIES_MARKER, USER_REPLY_LANGUAGE_MARKER,
+    USER_SHORTCUT_LANGUAGE_MARKER, USER_TIMEZONE_MARKER,
 };
 
 /// Drop the ephemeral `User's approximate location:` system message
@@ -173,6 +178,39 @@ pub fn strip_user_memories_if_disabled(forward_body: &mut Value, allow: bool) {
         }
         match m.get("content").and_then(|v| v.as_str()) {
             Some(text) => !text.starts_with(USER_MEMORIES_MARKER),
+            None => true,
+        }
+    });
+}
+
+/// Drop the per-user Shortcut story-language system message
+/// (`USER_SHORTCUT_LANGUAGE_MARKER`) when the kill-switch is forced
+/// (`LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false`).
+///
+/// Behaviour mirrors [`strip_user_reply_language_if_disabled`]:
+/// defaults to `true`, strict prefix match on string-typed `content`
+/// of `role: system` messages only, and never touches the other
+/// marker blocks — the kill-switches stay independent.
+pub fn strip_user_shortcut_language_if_disabled(forward_body: &mut Value, allow: bool) {
+    if allow {
+        return;
+    }
+    let Some(messages) = forward_body
+        .as_object_mut()
+        .and_then(|o| o.get_mut("messages"))
+        .and_then(|m| m.as_array_mut())
+    else {
+        return;
+    };
+    messages.retain(|m| {
+        let Some(role) = m.get("role").and_then(|v| v.as_str()) else {
+            return true;
+        };
+        if role != "system" {
+            return true;
+        }
+        match m.get("content").and_then(|v| v.as_str()) {
+            Some(text) => !text.starts_with(USER_SHORTCUT_LANGUAGE_MARKER),
             None => true,
         }
     });
@@ -510,5 +548,118 @@ mod tests {
         assert!(!contents
             .iter()
             .any(|c| c.starts_with(USER_REPLY_LANGUAGE_MARKER)));
+    }
+
+    fn body_with_shortcut_language_marker() -> Value {
+        // Hand-built payload matching what the proxy emits when the
+        // authenticated user has saved `language = "en"` on the
+        // shortcut integration: admin system prompt, then the
+        // proxy-injected story-language block, then the user's turn.
+        json!({
+            "messages": [
+                { "role": "system", "content": "admin prompt" },
+                {
+                    "role": "system",
+                    "content": format!(
+                        "{USER_SHORTCUT_LANGUAGE_MARKER} English (`en`). When you call \
+                         `shortcut_create_story`, write the story `name` and `description` \
+                         in this language."
+                    )
+                },
+                { "role": "user", "content": "crée une story pour le login" },
+            ]
+        })
+    }
+
+    #[test]
+    fn strip_user_shortcut_language_keeps_block_when_allowed() {
+        let mut body = body_with_shortcut_language_marker();
+        let snapshot = body.clone();
+        strip_user_shortcut_language_if_disabled(&mut body, true);
+        assert_eq!(body, snapshot, "allow=true must be a pure no-op");
+    }
+
+    #[test]
+    fn strip_user_shortcut_language_drops_only_the_marker_block_when_disabled() {
+        let mut body = body_with_shortcut_language_marker();
+        strip_user_shortcut_language_if_disabled(&mut body, false);
+        let messages = body["messages"].as_array().expect("messages array");
+        assert_eq!(messages.len(), 2, "story-language block must be removed");
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[0]["content"], "admin prompt");
+        assert_eq!(messages[1]["role"], "user");
+    }
+
+    #[test]
+    fn strip_user_shortcut_language_is_a_noop_without_marker_block() {
+        let mut body = json!({
+            "messages": [
+                { "role": "system", "content": "admin" },
+                { "role": "user", "content": "hi" },
+            ]
+        });
+        let snapshot = body.clone();
+        strip_user_shortcut_language_if_disabled(&mut body, false);
+        assert_eq!(body, snapshot);
+    }
+
+    #[test]
+    fn strip_user_shortcut_language_does_not_touch_non_system_or_multimodal_messages() {
+        // Defensive: non-string `content` (OpenAI multimodal parts) is
+        // left alone, and only `role: system` messages are inspected.
+        let mut body = json!({
+            "messages": [
+                {
+                    "role": "system",
+                    "content": [
+                        { "type": "text", "text": format!("{USER_SHORTCUT_LANGUAGE_MARKER} multimodal") }
+                    ]
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": format!("{USER_SHORTCUT_LANGUAGE_MARKER} user-side") }
+                    ]
+                }
+            ]
+        });
+        let snapshot = body.clone();
+        strip_user_shortcut_language_if_disabled(&mut body, false);
+        assert_eq!(
+            body, snapshot,
+            "non-string content must never be stripped by the story-language kill-switch"
+        );
+    }
+
+    #[test]
+    fn strip_user_shortcut_language_does_not_drop_other_marker_blocks() {
+        // The kill-switches are independent: a kill-switch on the
+        // story language must NEVER delete the reply-language,
+        // memories, location or timezone blocks (different prefixes).
+        let mut body = json!({
+            "messages": [
+                { "role": "system", "content": format!("{USER_REPLY_LANGUAGE_MARKER} fr") },
+                { "role": "system", "content": USER_MEMORIES_MARKER.to_string() },
+                { "role": "system", "content": format!("{USER_SHORTCUT_LANGUAGE_MARKER} English (`en`)") },
+            ]
+        });
+        strip_user_shortcut_language_if_disabled(&mut body, false);
+        let messages = body["messages"].as_array().expect("messages array");
+        assert_eq!(
+            messages.len(),
+            2,
+            "only the story-language block is removed"
+        );
+        let contents: Vec<&str> = messages
+            .iter()
+            .map(|m| m["content"].as_str().expect("content is string"))
+            .collect();
+        assert!(contents
+            .iter()
+            .any(|c| c.starts_with(USER_REPLY_LANGUAGE_MARKER)));
+        assert!(contents.iter().any(|c| c.starts_with(USER_MEMORIES_MARKER)));
+        assert!(!contents
+            .iter()
+            .any(|c| c.starts_with(USER_SHORTCUT_LANGUAGE_MARKER)));
     }
 }
