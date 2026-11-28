@@ -1687,6 +1687,104 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] =
                 )))
             },
         },
+        // Plan 1795894436141 §1: nine more read-only tools for
+        // real project analysis — PR files / diff / commits /
+        // reviews / comments, repo tree, code search, org repos,
+        // commit detail. Same config, same shared pool, same
+        // per-call confirmation posture as the eleven above.
+        #[cfg(feature = "github-agent")]
+        AgentDescriptor {
+            id: "github_get_pr_files",
+            feature: "github-agent",
+            build: |cfgs, pool| {
+                Ok(Box::new(github::get_pr_files::GetPrFilesAgent::new(
+                    github::GithubClient::new(cfgs.github.clone(), pool.public()),
+                )))
+            },
+        },
+        #[cfg(feature = "github-agent")]
+        AgentDescriptor {
+            id: "github_get_pr_diff",
+            feature: "github-agent",
+            build: |cfgs, pool| {
+                Ok(Box::new(github::get_pr_diff::GetPrDiffAgent::new(
+                    github::GithubClient::new(cfgs.github.clone(), pool.public()),
+                )))
+            },
+        },
+        #[cfg(feature = "github-agent")]
+        AgentDescriptor {
+            id: "github_list_pr_commits",
+            feature: "github-agent",
+            build: |cfgs, pool| {
+                Ok(Box::new(github::list_pr_commits::ListPrCommitsAgent::new(
+                    github::GithubClient::new(cfgs.github.clone(), pool.public()),
+                )))
+            },
+        },
+        #[cfg(feature = "github-agent")]
+        AgentDescriptor {
+            id: "github_list_pr_reviews",
+            feature: "github-agent",
+            build: |cfgs, pool| {
+                Ok(Box::new(github::list_pr_reviews::ListPrReviewsAgent::new(
+                    github::GithubClient::new(cfgs.github.clone(), pool.public()),
+                )))
+            },
+        },
+        #[cfg(feature = "github-agent")]
+        AgentDescriptor {
+            id: "github_list_pr_comments",
+            feature: "github-agent",
+            build: |cfgs, pool| {
+                Ok(Box::new(
+                    github::list_pr_comments::ListPrCommentsAgent::new(github::GithubClient::new(
+                        cfgs.github.clone(),
+                        pool.public(),
+                    )),
+                ))
+            },
+        },
+        #[cfg(feature = "github-agent")]
+        AgentDescriptor {
+            id: "github_get_repo_tree",
+            feature: "github-agent",
+            build: |cfgs, pool| {
+                Ok(Box::new(github::get_repo_tree::GetRepoTreeAgent::new(
+                    github::GithubClient::new(cfgs.github.clone(), pool.public()),
+                )))
+            },
+        },
+        #[cfg(feature = "github-agent")]
+        AgentDescriptor {
+            id: "github_search_code",
+            feature: "github-agent",
+            build: |cfgs, pool| {
+                Ok(Box::new(github::search_code::SearchCodeAgent::new(
+                    github::GithubClient::new(cfgs.github.clone(), pool.public()),
+                )))
+            },
+        },
+        #[cfg(feature = "github-agent")]
+        AgentDescriptor {
+            id: "github_list_org_repos",
+            feature: "github-agent",
+            build: |cfgs, pool| {
+                Ok(Box::new(github::list_org_repos::ListOrgReposAgent::new(
+                    github::GithubClient::new(cfgs.github.clone(), pool.public()),
+                )))
+            },
+        },
+        #[cfg(feature = "github-agent")]
+        AgentDescriptor {
+            id: "github_get_commit",
+            feature: "github-agent",
+            build: |cfgs, pool| {
+                Ok(Box::new(github::get_commit::GetCommitAgent::new(
+                    github::GithubClient::new(cfgs.github.clone(), pool.public()),
+                )))
+            },
+        },
         // Plan 1795597719369: the read-only Shortcut tools plus
         // `shortcut_list_teams` / `shortcut_list_templates` (local
         // vault read) / `shortcut_create_story` (the first write

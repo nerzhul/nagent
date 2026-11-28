@@ -7,6 +7,202 @@
 
 use serde_json::{json, Value};
 
+use crate::client::truncate;
+
+/// First line of a multi-line string (commit message, …).
+pub fn first_line(s: &str) -> &str {
+    s.lines().next().unwrap_or("")
+}
+
+/// Truncate a JSON string field to `cap` bytes at a char
+/// boundary (marker appended); non-strings pass through.
+fn cap_value(v: &Value, cap: usize) -> Value {
+    match v {
+        Value::String(s) => Value::String(truncate(s, cap)),
+        other => other.clone(),
+    }
+}
+
+/// `true` when a JSON string field exceeds `cap` bytes (before
+/// truncation), so the caller can set an explicit flag.
+fn is_over_cap(v: &Value, cap: usize) -> bool {
+    matches!(v, Value::String(s) if s.len() > cap)
+}
+
+/// Project one file entry from `GET /repos/{o}/{r}/pulls/{n}/files`
+/// or from the `files` array of
+/// `GET /repos/{o}/{r}/commits/{sha}` — the two shapes are the
+/// same. `patch` is capped at `max_patch_bytes`.
+pub fn project_file_change(f: &Value, max_patch_bytes: usize) -> Value {
+    let patch = f.get("patch").cloned().unwrap_or(Value::Null);
+    json!({
+        "filename": f.get("filename"),
+        "previous_filename": f.get("previous_filename"),
+        "status": f.get("status"),
+        "additions": f.get("additions"),
+        "deletions": f.get("deletions"),
+        "changes": f.get("changes"),
+        "sha": f.get("sha"),
+        "blob_url": f.get("blob_url"),
+        "patch_truncated": is_over_cap(&patch, max_patch_bytes),
+        "patch": cap_value(&patch, max_patch_bytes),
+    })
+}
+
+/// Project one commit from `GET /repos/{o}/{r}/pulls/{n}/commits`.
+/// Only the first line of the message is kept — the list is a
+/// navigation aid, not a full log.
+pub fn project_pr_commit(c: &Value) -> Value {
+    let message = c
+        .get("commit")
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.as_str())
+        .unwrap_or("");
+    let author = c
+        .get("author")
+        .and_then(|a| a.get("login"))
+        .cloned()
+        .unwrap_or_else(|| {
+            c.get("commit")
+                .and_then(|c| c.get("author"))
+                .and_then(|a| a.get("name"))
+                .cloned()
+                .unwrap_or(Value::Null)
+        });
+    json!({
+        "sha": c.get("sha"),
+        "message": first_line(message),
+        "author": author,
+        "authored_at": c.get("commit").and_then(|c| c.get("author")).and_then(|a| a.get("date")),
+        "html_url": c.get("html_url"),
+    })
+}
+
+/// Project one review from `GET /repos/{o}/{r}/pulls/{n}/reviews`.
+/// `body` is capped at `max_body_bytes`.
+pub fn project_review(r: &Value, max_body_bytes: usize) -> Value {
+    json!({
+        "id": r.get("id"),
+        "user": login_of(r),
+        "state": r.get("state"),
+        "body": cap_value(&r.get("body").cloned().unwrap_or(Value::Null), max_body_bytes),
+        "commit_id": r.get("commit_id"),
+        "submitted_at": r.get("submitted_at"),
+        "html_url": r.get("html_url"),
+    })
+}
+
+/// Project one review comment from
+/// `GET /repos/{o}/{r}/pulls/{n}/comments` or the issue-comments
+/// endpoint — the shapes overlap. `body` and `diff_hunk` are
+/// capped at `max_body_bytes`.
+pub fn project_review_comment(c: &Value, max_body_bytes: usize) -> Value {
+    json!({
+        "id": c.get("id"),
+        "user": login_of(c),
+        "path": c.get("path"),
+        "line": c.get("line"),
+        "original_line": c.get("original_line"),
+        "in_reply_to_id": c.get("in_reply_to_id"),
+        "body": cap_value(&c.get("body").cloned().unwrap_or(Value::Null), max_body_bytes),
+        "diff_hunk": cap_value(&c.get("diff_hunk").cloned().unwrap_or(Value::Null), max_body_bytes),
+        "created_at": c.get("created_at"),
+        "html_url": c.get("html_url"),
+    })
+}
+
+/// Project one entry of `GET /git/trees/{ref}?recursive=1`.
+fn project_tree_entry(t: &Value) -> Value {
+    json!({
+        "path": t.get("path"),
+        "mode": t.get("mode"),
+        "type": t.get("type"),
+        "sha": t.get("sha"),
+        "size": t.get("size"),
+    })
+}
+
+/// Project the whole tree response, capped at `max_entries`
+/// entries. `truncated` is true when either upstream truncated
+/// the walk (`"truncated": true` in the payload) or the cap
+/// clipped the list.
+pub fn project_tree_entries(raw: &Value, max_entries: usize) -> Value {
+    let all: Vec<Value> = raw
+        .get("tree")
+        .and_then(|t| t.as_array())
+        .map(|arr| arr.iter().map(project_tree_entry).collect())
+        .unwrap_or_default();
+    let upstream_truncated = raw
+        .get("truncated")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let truncated = upstream_truncated || all.len() > max_entries;
+    let entries: Vec<Value> = all.into_iter().take(max_entries.max(1)).collect();
+    json!({
+        "sha": raw.get("sha"),
+        "count": entries.len(),
+        "truncated": truncated,
+        "entries": entries,
+    })
+}
+
+/// Project one hit of `GET /search/code`.
+pub fn project_code_hit(item: &Value) -> Value {
+    json!({
+        "name": item.get("name"),
+        "path": item.get("path"),
+        "sha": item.get("sha"),
+        "repo": item.get("repository").and_then(|r| r.get("full_name")),
+        "html_url": item.get("html_url"),
+        "score": item.get("score"),
+    })
+}
+
+/// Project one repo object of a list endpoint (`/orgs/{org}/repos`,
+/// `/user/repos`, …) into the LLM-facing summary row.
+pub fn project_repo_list_item(v: &Value) -> Value {
+    json!({
+        "full_name": v.get("full_name"),
+        "description": v.get("description"),
+        "private": v.get("private"),
+        "archived": v.get("archived"),
+        "fork": v.get("fork"),
+        "default_branch": v.get("default_branch"),
+        "language": v.get("language"),
+        "stargazers_count": v.get("stargazers_count"),
+        "forks_count": v.get("forks_count"),
+        "open_issues_count": v.get("open_issues_count"),
+        "pushed_at": v.get("pushed_at"),
+        "html_url": v.get("html_url"),
+    })
+}
+
+/// Project `GET /repos/{o}/{r}/commits/{sha}` (commit detail).
+/// Each file's `patch` is capped at `max_patch_bytes`, like the
+/// PR-files projection.
+pub fn project_commit_detail(c: &Value, max_patch_bytes: usize) -> Value {
+    let files: Vec<Value> = c
+        .get("files")
+        .and_then(|f| f.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|f| project_file_change(f, max_patch_bytes))
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "sha": c.get("sha"),
+        "message": c.get("commit").and_then(|c| c.get("message")),
+        "author": c.get("commit").and_then(|c| c.get("author")),
+        "committer": c.get("commit").and_then(|c| c.get("committer")),
+        "parents": c.get("parents"),
+        "stats": c.get("stats"),
+        "files_count": files.len(),
+        "files": files,
+        "html_url": c.get("html_url"),
+    })
+}
+
 /// Extract `login` from a GitHub `user` object.
 pub fn login_of(v: &Value) -> Value {
     v.get("user")
@@ -183,5 +379,168 @@ mod tests {
         assert_eq!(s["private"], false);
         assert_eq!(s["default_branch"], "main");
         assert_eq!(s["html_url"], "https://github.com/octo/hello");
+    }
+
+    #[test]
+    fn first_line_strips_the_body() {
+        assert_eq!(first_line("fix: thing\n\nLong explanation."), "fix: thing");
+        assert_eq!(first_line(""), "");
+    }
+
+    #[test]
+    fn project_file_change_caps_the_patch() {
+        let raw = json!({
+            "filename": "src/main.rs",
+            "status": "modified",
+            "additions": 10,
+            "deletions": 2,
+            "changes": 12,
+            "patch": "x".repeat(100),
+        });
+        let f = project_file_change(&raw, 10);
+        assert_eq!(f["filename"], "src/main.rs");
+        assert_eq!(f["patch_truncated"], true);
+        assert!(f["patch"].as_str().unwrap().ends_with("…[truncated]"));
+        let small = project_file_change(&raw, 1_000);
+        assert_eq!(small["patch_truncated"], false);
+        assert_eq!(small["patch"].as_str().unwrap().len(), 100);
+        // A missing patch degrades to null, not a panic.
+        let no_patch = project_file_change(&json!({"filename": "a"}), 10);
+        assert_eq!(no_patch["patch"], Value::Null);
+        assert_eq!(no_patch["patch_truncated"], false);
+    }
+
+    #[test]
+    fn project_pr_commit_keeps_only_the_first_message_line() {
+        let raw = json!({
+            "sha": "abc123",
+            "commit": {
+                "message": "feat: x\n\nbody line",
+                "author": {"name": "Octo", "date": "2026-01-01T00:00:00Z"},
+            },
+            "author": {"login": "octo"},
+            "html_url": "https://github.com/octo/hello/commit/abc123",
+        });
+        let c = project_pr_commit(&raw);
+        assert_eq!(c["sha"], "abc123");
+        assert_eq!(c["message"], "feat: x");
+        assert_eq!(c["author"], "octo");
+        assert_eq!(c["authored_at"], "2026-01-01T00:00:00Z");
+        // No login on the author object → falls back to the
+        // commit author name.
+        let no_login = json!({"sha": "d", "commit": {"message": "m", "author": {"name": "Octo"}}});
+        assert_eq!(project_pr_commit(&no_login)["author"], "Octo");
+    }
+
+    #[test]
+    fn project_review_caps_the_body() {
+        let raw = json!({
+            "id": 9,
+            "user": {"login": "reviewer"},
+            "state": "CHANGES_REQUESTED",
+            "body": "y".repeat(500),
+        });
+        let r = project_review(&raw, 32);
+        assert_eq!(r["state"], "CHANGES_REQUESTED");
+        assert_eq!(r["user"], "reviewer");
+        assert!(r["body"].as_str().unwrap().ends_with("…[truncated]"));
+        assert!(r["body"].as_str().unwrap().len() < 500);
+    }
+
+    #[test]
+    fn project_review_comment_keeps_position_fields() {
+        let raw = json!({
+            "id": 3,
+            "user": {"login": "octo"},
+            "path": "src/lib.rs",
+            "line": 42,
+            "body": "nit",
+            "diff_hunk": "@@ -1 +1 @@",
+            "html_url": "https://github.com/octo/hello/pull/1#discussion_r3",
+        });
+        let c = project_review_comment(&raw, 1_000);
+        assert_eq!(c["path"], "src/lib.rs");
+        assert_eq!(c["line"], 42);
+        assert_eq!(c["body"], "nit");
+        assert_eq!(c["diff_hunk"], "@@ -1 +1 @@");
+    }
+
+    #[test]
+    fn project_tree_entries_caps_and_flags_truncation() {
+        let raw = json!({
+            "sha": "tree-sha",
+            "truncated": false,
+            "tree": [
+                {"path": "src", "mode": "040000", "type": "tree", "sha": "t1"},
+                {"path": "src/main.rs", "mode": "100644", "type": "blob", "sha": "b1", "size": 12},
+                {"path": "README.md", "mode": "100644", "type": "blob", "sha": "b2", "size": 5},
+            ],
+        });
+        let t = project_tree_entries(&raw, 2);
+        assert_eq!(t["count"], 2);
+        assert_eq!(t["truncated"], true);
+        assert_eq!(t["entries"][0]["path"], "src");
+        assert_eq!(t["entries"][1]["size"], 12);
+        // Upstream-side truncation is surfaced even under the cap.
+        let up = json!({"truncated": true, "tree": [{"path": "a", "type": "blob"}]});
+        let t2 = project_tree_entries(&up, 100);
+        assert_eq!(t2["truncated"], true);
+        assert_eq!(t2["count"], 1);
+    }
+
+    #[test]
+    fn project_code_hit_reads_the_repo_full_name() {
+        let raw = json!({
+            "name": "main.rs",
+            "path": "src/main.rs",
+            "sha": "b1",
+            "repository": {"full_name": "octo/hello"},
+            "html_url": "https://github.com/octo/hello/blob/main/src/main.rs",
+            "score": 1.5,
+        });
+        let h = project_code_hit(&raw);
+        assert_eq!(h["repo"], "octo/hello");
+        assert_eq!(h["path"], "src/main.rs");
+        assert_eq!(h["score"], 1.5);
+    }
+
+    #[test]
+    fn project_repo_list_item_keeps_the_list_columns() {
+        let raw = json!({
+            "full_name": "acme/api",
+            "private": true,
+            "archived": false,
+            "fork": false,
+            "default_branch": "main",
+            "language": "Rust",
+            "stargazers_count": 7,
+            "forks_count": 2,
+            "open_issues_count": 3,
+            "html_url": "https://github.com/acme/api",
+        });
+        let r = project_repo_list_item(&raw);
+        assert_eq!(r["full_name"], "acme/api");
+        assert_eq!(r["language"], "Rust");
+        assert_eq!(r["private"], true);
+        assert_eq!(r["stargazers_count"], 7);
+    }
+
+    #[test]
+    fn project_commit_detail_caps_file_patches() {
+        let raw = json!({
+            "sha": "deadbeef",
+            "commit": {"message": "fix", "author": {"name": "Octo"}, "committer": {"name": "Octo"}},
+            "stats": {"additions": 5, "deletions": 1, "total": 6},
+            "files": [
+                {"filename": "a.rs", "status": "modified", "patch": "p".repeat(50)},
+                {"filename": "b.rs", "status": "added", "patch": "small"},
+            ],
+        });
+        let c = project_commit_detail(&raw, 10);
+        assert_eq!(c["sha"], "deadbeef");
+        assert_eq!(c["message"], "fix");
+        assert_eq!(c["files_count"], 2);
+        assert_eq!(c["files"][0]["patch_truncated"], true);
+        assert_eq!(c["files"][1]["patch"], "small");
     }
 }

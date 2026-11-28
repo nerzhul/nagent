@@ -59,6 +59,14 @@ use crate::{GithubConfig, GithubError};
 /// GitHub API version header value pinned by the client.
 pub const GITHUB_API_VERSION: &str = "2022-11-28";
 
+/// Default `Accept` header — the JSON REST API.
+pub const ACCEPT_JSON: &str = "application/vnd.github+json";
+
+/// `Accept` header for the PR diff endpoint
+/// (`GET /repos/{owner}/{repo}/pulls/{n}` returns a unified diff
+/// instead of JSON when asked for it).
+pub const ACCEPT_DIFF: &str = "application/vnd.github.v3.diff";
+
 /// Hard cap on a raw upstream response body (4 MiB). List
 /// endpoints are capped by `per_page`, so this only fires on a
 /// pathological response; the JSON parse below never sees a
@@ -242,6 +250,53 @@ impl GithubClient {
         path: &str,
         query: &[(String, String)],
     ) -> Result<(Value, reqwest::header::HeaderMap), GithubError> {
+        self.get_raw_with_accept(token, path, query, ACCEPT_JSON)
+            .await
+    }
+
+    /// Like [`GithubClient::get_raw`] but with a caller-supplied
+    /// `Accept` header (e.g. [`ACCEPT_DIFF`] for the PR diff).
+    pub async fn get_raw_with_accept(
+        &self,
+        token: &SecretString,
+        path: &str,
+        query: &[(String, String)],
+        accept: &str,
+    ) -> Result<(Value, reqwest::header::HeaderMap), GithubError> {
+        let (status, headers, body) = self.send(token, path, query, accept).await?;
+        let parsed = serde_json::from_str(&body)
+            .map_err(|e| GithubError::Transport(format!("github parse (HTTP {status}): {e}")))?;
+        Ok((parsed, headers))
+    }
+
+    /// Like [`GithubClient::get`] but returns the raw response
+    /// body as text — used for endpoints that answer a
+    /// non-JSON payload (the PR diff with [`ACCEPT_DIFF`]). The
+    /// body is an upstream reply, safe to surface per AGENTS.md
+    /// §6.
+    pub async fn get_text_with_accept(
+        &self,
+        token: &SecretString,
+        path: &str,
+        query: &[(String, String)],
+        accept: &str,
+    ) -> Result<String, GithubError> {
+        let (_status, _headers, body) = self.send(token, path, query, accept).await?;
+        Ok(body)
+    }
+
+    /// Shared request path for every GET variant: egress
+    /// validation, authenticated send, status / rate-limit
+    /// mapping. Returns `(status, response headers, body text)`
+    /// on success. The token only ever travels inside the
+    /// `Authorization` header; no error path formats it.
+    async fn send(
+        &self,
+        token: &SecretString,
+        path: &str,
+        query: &[(String, String)],
+        accept: &str,
+    ) -> Result<(reqwest::StatusCode, reqwest::header::HeaderMap, String), GithubError> {
         let url = build_url(&self.cfg.base_url, path, query);
 
         // SSRF pre-flight + hostname allow-list, same posture as
@@ -259,7 +314,7 @@ impl GithubClient {
                 reqwest::header::AUTHORIZATION,
                 format!("Bearer {}", token.expose_secret()),
             )
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header(reqwest::header::ACCEPT, accept)
             .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
             .header(
                 reqwest::header::USER_AGENT,
@@ -302,9 +357,7 @@ impl GithubClient {
                 body: truncate(&body, ERROR_BODY_CAP),
             });
         }
-        let parsed = serde_json::from_str(&body)
-            .map_err(|e| GithubError::Transport(format!("github parse (HTTP {status}): {e}")))?;
-        Ok((parsed, headers))
+        Ok((status, headers, body))
     }
 
     /// `GET /user` returning the profile plus the `X-OAuth-Scopes`

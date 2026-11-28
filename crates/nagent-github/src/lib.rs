@@ -54,10 +54,14 @@ pub use client::{
     build_url, ci_status, get_pr_detail, get_repo, list_dashboard_prs, list_dashboard_prs_multi,
     list_owner_repos, list_owners, list_prs_for_repo, redact_authorization, resolve_repo_account,
     truncate, valid_owner_name, valid_repo_full_name, AccountToken, DashboardPrsQuery,
-    GithubClient, MultiDashboardPrsQuery, RepoPrsQuery, GITHUB_API_VERSION, MAX_DASHBOARD_REPOS,
-    MAX_RAW_RESPONSE_BYTES,
+    GithubClient, MultiDashboardPrsQuery, RepoPrsQuery, ACCEPT_DIFF, ACCEPT_JSON,
+    GITHUB_API_VERSION, MAX_DASHBOARD_REPOS, MAX_RAW_RESPONSE_BYTES,
 };
-pub use project::{project_pr_detail, project_pr_row, project_repo_summary};
+pub use project::{
+    first_line, project_code_hit, project_commit_detail, project_file_change, project_pr_commit,
+    project_pr_detail, project_pr_row, project_repo_list_item, project_repo_summary,
+    project_review, project_review_comment, project_tree_entries,
+};
 
 /// Errors surfaced by [`GithubClient`]. `nagent-agents` maps
 /// these onto `AgentError`; `nagent-server` maps them onto HTTP
@@ -134,6 +138,18 @@ pub struct GithubConfig {
     /// Bound on the concurrent fan-out of an `account: "all"`
     /// aggregation (chat tools + dashboard). Default 4.
     pub aggregate_concurrency: usize,
+    /// Cap on a single file's `patch` in the PR-files /
+    /// commit-detail projections (bytes). Default 8 KiB.
+    pub max_patch_bytes: usize,
+    /// Cap on the whole PR diff text returned by
+    /// `github_get_pr_diff` (bytes). Default 256 KiB.
+    pub max_diff_bytes: usize,
+    /// Cap on the number of entries returned by
+    /// `github_get_repo_tree`. Default 2 000.
+    pub max_tree_entries: usize,
+    /// Max number of pages fetched by the paginated tools
+    /// (`github_get_pr_files`). Default 3.
+    pub max_files_pages: usize,
 }
 
 impl Default for GithubConfig {
@@ -147,6 +163,10 @@ impl Default for GithubConfig {
             base_url: "https://api.github.com".to_string(),
             max_accounts: 8,
             aggregate_concurrency: 4,
+            max_patch_bytes: 8 * 1024,
+            max_diff_bytes: 256 * 1024,
+            max_tree_entries: 2_000,
+            max_files_pages: 3,
         }
     }
 }

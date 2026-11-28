@@ -195,7 +195,7 @@
 # allow_cleartext_smtp = false
 # strict_tls = true                         # refuse self-signed certs regardless of the user form
 
-# `github_*` agents — ten read-only GitHub tools (plan
+# `github_*` agents — twenty read-only GitHub tools (plan
 # 1795597719368) over the REST API with the per-user personal
 # access token stored in the credentials vault under the `github`
 # service id. The agents are only registered when the
@@ -214,6 +214,10 @@
 # cache_ttl_secs = 60                       # 0 disables the in-process cache
 # allowlist = ["api.github.com"]
 # base_url = "https://api.github.com"
+# max_patch_bytes = 8_192                   # per-file `patch` cap (github_get_pr_files, github_get_commit)
+# max_diff_bytes = 262_144                  # whole PR diff cap (github_get_pr_diff)
+# max_tree_entries = 2_000                  # repo tree entry cap (github_get_repo_tree)
+# max_files_pages = 3                       # max pages fetched by github_get_pr_files
 
 # `shortcut_*` agents — thirteen Shortcut (app.shortcut.com) tools
 # (twelve read-only + the `shortcut_create_story` write) over the

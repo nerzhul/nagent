@@ -581,8 +581,9 @@ pub struct TomlEmailConfig {
     pub strict_tls: Option<bool>,
 }
 
-/// Knobs for the ten read-only `github_*` agents (plan
-/// 1795597719368). Mirrors
+/// Knobs for the twenty read-only `github_*` agents (plan
+/// 1795597719368 + the nine project-analysis tools of plan
+/// 1795894436141 §1). Mirrors
 /// [`crate::config::agents::GithubConfig`]. Parsed
 /// unconditionally so a TOML typo surfaces at boot; the agents
 /// are only registered when the `github-agent` cargo feature is
@@ -602,6 +603,18 @@ pub struct TomlGithubConfig {
     /// Bound on the `account: "all"` fan-out. Env
     /// `GITHUB_AGENT_AGGREGATE_CONCURRENCY`.
     pub aggregate_concurrency: Option<usize>,
+    /// Cap on a single file's `patch` in the PR-files /
+    /// commit-detail tools. Env `GITHUB_AGENT_MAX_PATCH_BYTES`.
+    pub max_patch_bytes: Option<usize>,
+    /// Cap on the whole PR diff text (`github_get_pr_diff`).
+    /// Env `GITHUB_AGENT_MAX_DIFF_BYTES`.
+    pub max_diff_bytes: Option<usize>,
+    /// Cap on the entries returned by `github_get_repo_tree`.
+    /// Env `GITHUB_AGENT_MAX_TREE_ENTRIES`.
+    pub max_tree_entries: Option<usize>,
+    /// Max pages fetched by the paginated tools
+    /// (`github_get_pr_files`). Env `GITHUB_AGENT_MAX_FILES_PAGES`.
+    pub max_files_pages: Option<usize>,
 }
 
 /// Knobs for the ten read-only `shortcut_*` agents (plan
@@ -1162,6 +1175,10 @@ fn merge_toml_github(
             base_url: l.base_url.clone().or_else(|| e.base_url.clone()),
             max_accounts: l.max_accounts.or(e.max_accounts),
             aggregate_concurrency: l.aggregate_concurrency.or(e.aggregate_concurrency),
+            max_patch_bytes: l.max_patch_bytes.or(e.max_patch_bytes),
+            max_diff_bytes: l.max_diff_bytes.or(e.max_diff_bytes),
+            max_tree_entries: l.max_tree_entries.or(e.max_tree_entries),
+            max_files_pages: l.max_files_pages.or(e.max_files_pages),
         }),
     }
 }

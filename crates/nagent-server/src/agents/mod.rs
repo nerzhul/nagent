@@ -945,6 +945,10 @@ impl From<crate::config::agents::GithubConfig> for nagent_agents::GithubAgentCon
             base_url: c.base_url,
             max_accounts: c.max_accounts,
             aggregate_concurrency: c.aggregate_concurrency,
+            max_patch_bytes: c.max_patch_bytes,
+            max_diff_bytes: c.max_diff_bytes,
+            max_tree_entries: c.max_tree_entries,
+            max_files_pages: c.max_files_pages,
         }
     }
 }

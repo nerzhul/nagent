@@ -15,6 +15,15 @@
 //! | `github_search_issues` | `GET /search/issues` |
 //! | `github_read_file` | `GET /repos/{owner}/{repo}/contents/{path}` |
 //! | `github_list_accounts` | — (vault metadata, no network) |
+//! | `github_get_pr_files` | `GET /repos/{owner}/{repo}/pulls/{n}/files` (paginated) |
+//! | `github_get_pr_diff` | `GET /repos/{owner}/{repo}/pulls/{n}` + diff `Accept` |
+//! | `github_list_pr_commits` | `GET /repos/{owner}/{repo}/pulls/{n}/commits` |
+//! | `github_list_pr_reviews` | `GET /repos/{owner}/{repo}/pulls/{n}/reviews` |
+//! | `github_list_pr_comments` | `/pulls/{n}/comments` + `/issues/{n}/comments` (merged) |
+//! | `github_get_repo_tree` | `GET /git/trees/{ref}?recursive=1` |
+//! | `github_search_code` | `GET /search/code` (requires `repo:` in the query) |
+//! | `github_list_org_repos` | `GET /orgs/{org}/repos` |
+//! | `github_get_commit` | `GET /repos/{owner}/{repo}/commits/{sha}` |
 //!
 //! ## Multi-account (plan 1795793328177)
 //!
@@ -55,16 +64,25 @@
 
 pub mod accounts;
 pub mod client;
+pub mod get_commit;
 pub mod get_issue;
 pub mod get_pr;
+pub mod get_pr_diff;
+pub mod get_pr_files;
 pub mod get_repo;
+pub mod get_repo_tree;
 pub mod list_accounts;
 pub mod list_issues;
 pub mod list_notifications;
+pub mod list_org_repos;
+pub mod list_pr_comments;
+pub mod list_pr_commits;
+pub mod list_pr_reviews;
 pub mod list_prs;
 pub mod list_repos;
 pub mod me;
 pub mod read_file;
+pub mod search_code;
 pub mod search_issues;
 
 pub use accounts::Account;
@@ -102,6 +120,110 @@ where
     }
     let raw = client.get_with_account(account, path, &query).await?;
     let out = project(&raw, &client.cfg);
+    let encoded = serde_json::to_string(&out)
+        .map_err(|e| AgentError::AgentFailed(format!("github encode: {e}")))?;
+    client.cache_put(ctx.user_id(), &account.name, tool, args, encoded.clone());
+    Ok(encoded)
+}
+
+/// Text variant of [`run`]: same cache lookup → authenticated
+/// GET → projection → cache store funnel, but the upstream reply
+/// is raw text (not JSON) and the request carries a custom
+/// `Accept` header. `endpoint` is `(path, query, accept)` — e.g.
+/// `ACCEPT_DIFF` for the PR diff endpoint. `project` receives the
+/// body as `&str`.
+pub(crate) async fn run_text<F>(
+    client: &GithubClient,
+    ctx: &UserContext,
+    account: &Account,
+    tool: &str,
+    args: &Value,
+    endpoint: (&str, Vec<(String, String)>, &str),
+    project: F,
+) -> Result<String, AgentError>
+where
+    F: FnOnce(&str, &GithubAgentConfig) -> Value,
+{
+    let (path, query, accept) = endpoint;
+    if let Some(cached) = client.cache_get(ctx.user_id(), &account.name, tool, args) {
+        tracing::debug!(agent = tool, account = %account.name, user_id = %ctx.user_id(), "github cache hit");
+        return Ok(cached);
+    }
+    let text = client
+        .get_text_with_account(account, path, &query, accept)
+        .await?;
+    let out = project(&text, &client.cfg);
+    let encoded = serde_json::to_string(&out)
+        .map_err(|e| AgentError::AgentFailed(format!("github encode: {e}")))?;
+    client.cache_put(ctx.user_id(), &account.name, tool, args, encoded.clone());
+    Ok(encoded)
+}
+
+/// Paginated variant of [`run`]: walks up to
+/// `[agents.github].max_files_pages` pages of a list endpoint
+/// (`page=N` appended to `query`, which must already carry
+/// `per_page`), concatenates the array items, and hands the
+/// projection a wrapper object
+/// `{"items": [...], "pages_fetched": n, "complete": bool}` —
+/// `complete` is false when the walk stopped on the page cap with
+/// a full last page (more items may exist upstream). The whole
+/// merged result is cached under the single `(user, account,
+/// tool, args)` key.
+pub(crate) async fn run_pages<F>(
+    client: &GithubClient,
+    ctx: &UserContext,
+    account: &Account,
+    tool: &str,
+    args: &Value,
+    endpoint: (&str, Vec<(String, String)>),
+    project: F,
+) -> Result<String, AgentError>
+where
+    F: FnOnce(&Value, &GithubAgentConfig) -> Value,
+{
+    let (path, query) = endpoint;
+    if let Some(cached) = client.cache_get(ctx.user_id(), &account.name, tool, args) {
+        tracing::debug!(agent = tool, account = %account.name, user_id = %ctx.user_id(), "github cache hit");
+        return Ok(cached);
+    }
+    let per_page = query
+        .iter()
+        .find(|(k, _)| k == "per_page")
+        .and_then(|(_, v)| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let max_pages = client.cfg.max_files_pages.max(1);
+    let mut items: Vec<Value> = Vec::new();
+    let mut pages_fetched = 0usize;
+    let mut complete = true;
+    for page in 1..=max_pages {
+        let mut q = query.clone();
+        q.push(("page".to_string(), page.to_string()));
+        let raw = client.get_with_account(account, path, &q).await?;
+        let Some(arr) = raw.as_array() else {
+            return Err(AgentError::AgentFailed(format!(
+                "github {tool}: expected a JSON array from `{path}`, got {}",
+                if raw.is_null() { "null" } else { "an object" }
+            )));
+        };
+        let len = arr.len();
+        items.extend(arr.iter().cloned());
+        pages_fetched = page;
+        if per_page == 0 || len < per_page {
+            // A short (or empty) page ends the walk early.
+            break;
+        }
+        if page == max_pages {
+            // Stopped on the cap with a full page: more items may
+            // exist upstream.
+            complete = false;
+        }
+    }
+    let wrapped = serde_json::json!({
+        "items": items,
+        "pages_fetched": pages_fetched,
+        "complete": complete,
+    });
+    let out = project(&wrapped, &client.cfg);
     let encoded = serde_json::to_string(&out)
         .map_err(|e| AgentError::AgentFailed(format!("github encode: {e}")))?;
     client.cache_put(ctx.user_id(), &account.name, tool, args, encoded.clone());
@@ -385,6 +507,36 @@ pub(crate) fn parse_number(args: &Value) -> Result<u64, AgentError> {
         })
 }
 
+/// Parse and validate an optional git ref argument (`ref?`,
+/// `sha`, `tree?`, …). The value lands in a URL path segment
+/// chain, so it is validated **before any network call** against
+/// a conservative charset (alphanumeric plus `-` `_` `.` `/`, no
+/// leading/trailing `/`, no `..`, no `//`, max 255 chars) — a
+/// malformed value can never smuggle a path traversal into the
+/// API path. Returns `Ok(None)` when the argument is absent or
+/// blank.
+pub(crate) fn parse_git_ref(args: &Value, key: &str) -> Result<Option<String>, AgentError> {
+    let raw = match args.get(key).and_then(|v| v.as_str()).map(str::trim) {
+        None | Some("") => return Ok(None),
+        Some(s) => s,
+    };
+    let valid = raw.len() <= 255
+        && !raw.starts_with('/')
+        && !raw.ends_with('/')
+        && !raw.contains("..")
+        && !raw.contains("//")
+        && !raw.chars().any(|c| c.is_whitespace() || c.is_control())
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+    if !valid {
+        return Err(AgentError::InvalidArguments(format!(
+            "`{key}` is not a valid git ref / sha: `{raw}` (allowed: alphanumeric, `-`, `_`, `.`, `/`)"
+        )));
+    }
+    Ok(Some(raw.to_string()))
+}
+
 /// Truncate a JSON string field (`body`, file content, …) to
 /// `cap` bytes at a char boundary, appending a marker. Returns
 /// the original value when it fits.
@@ -479,6 +631,38 @@ mod tests {
     }
 
     #[test]
+    fn parse_git_ref_accepts_refs_and_rejects_traversal() {
+        assert_eq!(parse_git_ref(&json!({}), "ref").unwrap(), None);
+        assert_eq!(parse_git_ref(&json!({"ref": ""}), "ref").unwrap(), None);
+        assert_eq!(
+            parse_git_ref(&json!({"ref": "feature/x-y"}), "ref").unwrap(),
+            Some("feature/x-y".to_string())
+        );
+        assert_eq!(
+            parse_git_ref(&json!({"sha": "abc123def"}), "sha").unwrap(),
+            Some("abc123def".to_string())
+        );
+        for bad in [
+            "../etc",
+            "/abs",
+            "a//b",
+            "a/../b",
+            "with space",
+            "a%2fb",
+            "",
+        ] {
+            if bad.is_empty() {
+                continue; // empty means absent
+            }
+            let err = parse_git_ref(&json!({"ref": bad}), "ref").unwrap_err();
+            assert!(
+                matches!(err, AgentError::InvalidArguments(_)),
+                "expected InvalidArguments for `{bad}`, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
     fn cap_text_truncates_long_strings() {
         let long = "x".repeat(1000);
         let capped = cap_text(&json!(long), 100);
@@ -527,8 +711,9 @@ mod loopback {
     struct Fixture {
         addr: SocketAddr,
         /// Captured request lines (`GET /path?query HTTP/1.1`)
-        /// plus the `Authorization` header value of each request.
-        requests: Arc<Mutex<Vec<(String, String)>>>,
+        /// plus the `Authorization` and `Accept` header values of
+        /// each request.
+        requests: Arc<Mutex<Vec<(String, String, String)>>>,
         _task: tokio::task::JoinHandle<()>,
     }
 
@@ -536,7 +721,8 @@ mod loopback {
         async fn start() -> Self {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
-            let requests: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+            let requests: Arc<Mutex<Vec<(String, String, String)>>> =
+                Arc::new(Mutex::new(Vec::new()));
             let req_clone = requests.clone();
             let task = tokio::spawn(async move {
                 loop {
@@ -570,7 +756,19 @@ mod loopback {
                                     .unwrap_or_default()
                             })
                             .unwrap_or_default();
-                        req_clone.lock().unwrap().push((request_line.clone(), auth));
+                        let accept = text
+                            .lines()
+                            .find(|l| l.to_ascii_lowercase().starts_with("accept:"))
+                            .map(|l| {
+                                l.split_once(':')
+                                    .map(|(_, v)| v.trim().to_string())
+                                    .unwrap_or_default()
+                            })
+                            .unwrap_or_default();
+                        req_clone
+                            .lock()
+                            .unwrap()
+                            .push((request_line.clone(), auth, accept));
                         let path = request_line
                             .split_whitespace()
                             .nth(1)
@@ -602,7 +800,7 @@ mod loopback {
             format!("http://{}", self.addr)
         }
 
-        fn requests(&self) -> Vec<(String, String)> {
+        fn requests(&self) -> Vec<(String, String, String)> {
             self.requests.lock().unwrap().clone()
         }
     }
@@ -680,6 +878,16 @@ mod loopback {
                 })),
             );
         }
+        if path.starts_with("/repos/octo/hello/issues/7/comments") {
+            return (
+                200,
+                "OK",
+                vec![],
+                json(json!([
+                    {"id": 21, "user": {"login": "octo"}, "body": "issue comment", "created_at": "2026-01-02T00:00:00Z"},
+                ])),
+            );
+        }
         if path.starts_with("/repos/octo/hello/issues") {
             return (
                 200,
@@ -690,6 +898,139 @@ mod loopback {
                      "user": {"login": "octo"}, "labels": [{"name": "bug"}], "body": "x".repeat(500)},
                     {"number": 2, "title": "actually a PR", "pull_request": {"url": "..."}}
                 ])),
+            );
+        }
+        // --- Plan 1795894436141 §1 routes (project analysis tools) ---
+        if path.starts_with("/repos/octo/hello/pulls/7/files") {
+            // per_page=2: page 1 is full (2 files), page 2 is short
+            // (1 file) and ends the walk. (`&page=2` — a bare
+            // `page=2` substring would also match `per_page=2`.)
+            if path.contains("&page=2") {
+                return (
+                    200,
+                    "OK",
+                    vec![],
+                    json(json!([{
+                        "filename": "src/c.rs",
+                        "status": "added",
+                        "additions": 1,
+                        "deletions": 0,
+                        "changes": 1,
+                        "patch": "+c",
+                    }])),
+                );
+            }
+            return (
+                200,
+                "OK",
+                vec![],
+                json(json!([
+                    {"filename": "src/a.rs", "status": "modified", "additions": 3, "deletions": 1,
+                     "changes": 4, "patch": "p".repeat(64)},
+                    {"filename": "src/b.rs", "status": "removed", "additions": 0, "deletions": 9,
+                     "changes": 9, "patch": null},
+                ])),
+            );
+        }
+        if path.starts_with("/repos/octo/hello/pulls/7/commits") {
+            return (
+                200,
+                "OK",
+                vec![],
+                json(json!([
+                    {"sha": "aaa", "commit": {"message": "feat: first\n\nbody", "author": {"name": "Octo", "date": "2026-01-01T00:00:00Z"}}, "author": {"login": "octo"}},
+                    {"sha": "bbb", "commit": {"message": "fix: second", "author": {"name": "Octo", "date": "2026-01-02T00:00:00Z"}}, "author": {"login": "octo"}},
+                ])),
+            );
+        }
+        if path.starts_with("/repos/octo/hello/pulls/7/reviews") {
+            return (
+                200,
+                "OK",
+                vec![],
+                json(json!([
+                    {"id": 1, "user": {"login": "reviewer"}, "state": "APPROVED", "body": "lgtm".repeat(50), "submitted_at": "2026-01-03T00:00:00Z"},
+                ])),
+            );
+        }
+        if path.starts_with("/repos/octo/hello/pulls/7/comments") {
+            return (
+                200,
+                "OK",
+                vec![],
+                json(json!([
+                    {"id": 11, "user": {"login": "octo"}, "path": "src/a.rs", "line": 3,
+                     "body": "review note", "created_at": "2026-01-04T00:00:00Z"},
+                ])),
+            );
+        }
+        if path == "/repos/octo/hello/pulls/8" {
+            // The diff endpoint: raw unified diff (not JSON). The
+            // route is path-only; the caller must send the diff
+            // Accept header (asserted via the captured requests).
+            return (
+                200,
+                "OK",
+                vec![],
+                "diff --git a/src/a.rs b/src/a.rs\n@@ -1 +1 @@\n-old\n+new\n".repeat(20),
+            );
+        }
+        if path.starts_with("/git/trees/") {
+            return (
+                200,
+                "OK",
+                vec![],
+                json(json!({
+                    "sha": "tree-sha",
+                    "truncated": false,
+                    "tree": [
+                        {"path": "src", "mode": "040000", "type": "tree", "sha": "t1"},
+                        {"path": "src/a.rs", "mode": "100644", "type": "blob", "sha": "b1", "size": 10},
+                        {"path": "src/b.rs", "mode": "100644", "type": "blob", "sha": "b2", "size": 20},
+                        {"path": "README.md", "mode": "100644", "type": "blob", "sha": "b3", "size": 5},
+                    ],
+                })),
+            );
+        }
+        if path.starts_with("/search/code") {
+            return (
+                200,
+                "OK",
+                vec![],
+                json(json!({"total_count": 1, "items": [{
+                    "name": "main.rs",
+                    "path": "src/main.rs",
+                    "sha": "b9",
+                    "repository": {"full_name": "octo/hello"},
+                    "html_url": "https://github.com/octo/hello/blob/main/src/main.rs",
+                    "score": 1.0,
+                }]})),
+            );
+        }
+        if path.starts_with("/orgs/acme/repos") {
+            return (
+                200,
+                "OK",
+                vec![],
+                json(json!([
+                    {"id": 100, "full_name": "acme/api", "private": true, "default_branch": "main",
+                     "language": "Rust", "stargazers_count": 7, "html_url": "https://github.com/acme/api",
+                     "pushed_at": "2026-02-01T00:00:00Z"},
+                ])),
+            );
+        }
+        if path.starts_with("/repos/octo/hello/commits/deadbeef") {
+            return (
+                200,
+                "OK",
+                vec![],
+                json(json!({
+                    "sha": "deadbeef",
+                    "commit": {"message": "fix: thing", "author": {"name": "Octo", "date": "2026-01-05T00:00:00Z"}, "committer": {"name": "Octo", "date": "2026-01-05T00:00:00Z"}},
+                    "stats": {"additions": 2, "deletions": 1, "total": 3},
+                    "files": [{"filename": "src/a.rs", "status": "modified", "additions": 2, "deletions": 1, "changes": 3, "patch": "q".repeat(64)}],
+                    "html_url": "https://github.com/octo/hello/commit/deadbeef",
+                })),
             );
         }
         if path == "/boom401" {
@@ -932,6 +1273,298 @@ mod loopback {
         assert_eq!(issue["number"], 1);
         assert_eq!(issue["labels"], json!(["bug"]));
         assert!(issue["body"].as_str().unwrap().ends_with("…[truncated]"));
+    }
+
+    // ------------------------------------------------------------------
+    // Plan 1795894436141 §1 loopback: the nine project-analysis tools
+    // against the fixture (pagination, diff Accept header, caps,
+    // merged comments, input validation before any network call).
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn pr_files_walks_pages_until_a_short_page_and_caps_patches() {
+        let fx = Fixture::start().await;
+        let mut cfg = test_cfg(fx.base_url());
+        cfg.max_patch_bytes = 8;
+        let client = GithubClient::new(cfg, reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::get_pr_files::GetPrFilesAgent::new(client);
+        let out = agent
+            .invoke(&ctx, json!({"repo": "octo/hello", "number": 7, "limit": 2}))
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        let data = &parsed["data"];
+        assert_eq!(data["count"], 3);
+        assert_eq!(data["pages_fetched"], 2);
+        assert_eq!(data["more_pages_available"], false);
+        let files = data["files"].as_array().unwrap();
+        assert_eq!(files[0]["filename"], "src/a.rs");
+        assert_eq!(files[0]["patch_truncated"], true);
+        assert!(files[0]["patch"]
+            .as_str()
+            .unwrap()
+            .ends_with("…[truncated]"));
+        assert_eq!(files[1]["patch"], Value::Null);
+        assert_eq!(files[1]["patch_truncated"], false);
+        assert_eq!(files[2]["filename"], "src/c.rs");
+        let reqs = fx.requests();
+        let file_reqs: Vec<_> = reqs
+            .iter()
+            .filter(|r| r.0.contains("/pulls/7/files"))
+            .collect();
+        assert_eq!(file_reqs.len(), 2);
+        assert!(file_reqs[0].0.contains("page=1"));
+        assert!(file_reqs[1].0.contains("page=2"));
+        assert!(file_reqs[0].0.contains("per_page=2"));
+    }
+
+    #[tokio::test]
+    async fn pr_files_second_call_is_served_from_the_cache() {
+        let fx = Fixture::start().await;
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::get_pr_files::GetPrFilesAgent::new(client);
+        let args = json!({"repo": "octo/hello", "number": 7, "limit": 2});
+        agent.invoke(&ctx, args.clone()).await.unwrap();
+        let after_first = fx.requests().len();
+        agent.invoke(&ctx, args).await.unwrap();
+        assert_eq!(
+            fx.requests().len(),
+            after_first,
+            "the second identical call must not hit the network"
+        );
+    }
+
+    #[tokio::test]
+    async fn pr_diff_sends_the_diff_accept_and_caps_the_body() {
+        let fx = Fixture::start().await;
+        let mut cfg = test_cfg(fx.base_url());
+        cfg.max_diff_bytes = 32;
+        let client = GithubClient::new(cfg, reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::get_pr_diff::GetPrDiffAgent::new(client);
+        let out = agent
+            .invoke(&ctx, json!({"repo": "octo/hello", "number": 8}))
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["data"]["truncated"], true);
+        assert_eq!(parsed["data"]["max_diff_bytes"], 32);
+        assert!(parsed["data"]["diff"]
+            .as_str()
+            .unwrap()
+            .ends_with("…[truncated]"));
+        let reqs = fx.requests();
+        let diff_req = reqs
+            .iter()
+            .find(|r| r.0.contains("/pulls/8 "))
+            .expect("the diff endpoint was called");
+        assert_eq!(diff_req.2, nagent_github::ACCEPT_DIFF);
+        assert_eq!(diff_req.1, format!("Bearer {TEST_TOKEN}"));
+    }
+
+    #[tokio::test]
+    async fn repo_tree_defaults_to_head_and_caps_entries() {
+        let fx = Fixture::start().await;
+        let mut cfg = test_cfg(fx.base_url());
+        cfg.max_tree_entries = 2;
+        let client = GithubClient::new(cfg, reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::get_repo_tree::GetRepoTreeAgent::new(client);
+        let out = agent
+            .invoke(&ctx, json!({"repo": "octo/hello"}))
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        let data = &parsed["data"];
+        assert_eq!(data["ref"], "HEAD");
+        assert_eq!(data["count"], 2);
+        assert_eq!(data["truncated"], true);
+        assert_eq!(data["entries"][0]["path"], "src");
+        assert!(fx
+            .requests()
+            .iter()
+            .any(|r| r.0.contains("/git/trees/HEAD?recursive=1")));
+    }
+
+    #[tokio::test]
+    async fn repo_tree_rejects_traversal_refs_before_any_network_call() {
+        let fx = Fixture::start().await;
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::get_repo_tree::GetRepoTreeAgent::new(client);
+        let err = agent
+            .invoke(&ctx, json!({"repo": "octo/hello", "ref": "../../etc"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::InvalidArguments(_)));
+        assert!(fx.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_code_rejects_unscoped_query_without_network() {
+        let fx = Fixture::start().await;
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::search_code::SearchCodeAgent::new(client);
+        let err = agent
+            .invoke(&ctx, json!({"query": "fn main language:rust"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::InvalidArguments(_)));
+        assert!(fx.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_code_happy_path_projects_hits() {
+        let fx = Fixture::start().await;
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::search_code::SearchCodeAgent::new(client);
+        let out = agent
+            .invoke(
+                &ctx,
+                json!({"query": "repo:octo/hello fn main", "limit": 5}),
+            )
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["data"]["total_count"], 1);
+        assert_eq!(parsed["data"]["count"], 1);
+        assert_eq!(parsed["data"]["items"][0]["repo"], "octo/hello");
+        assert_eq!(parsed["data"]["items"][0]["path"], "src/main.rs");
+        assert!(fx
+            .requests()
+            .iter()
+            .any(|r| r.0.starts_with("GET /search/code?")));
+    }
+
+    #[tokio::test]
+    async fn list_org_repos_projects_rows_and_validates_org() {
+        let fx = Fixture::start().await;
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::list_org_repos::ListOrgReposAgent::new(client);
+        let out = agent
+            .invoke(&ctx, json!({"org": "acme", "limit": 10}))
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["data"]["org"], "acme");
+        assert_eq!(parsed["data"]["count"], 1);
+        assert_eq!(parsed["data"]["repos"][0]["full_name"], "acme/api");
+        assert_eq!(parsed["data"]["repos"][0]["language"], "Rust");
+        assert!(fx
+            .requests()
+            .iter()
+            .any(|r| r.0.starts_with("GET /orgs/acme/repos?")));
+        let err = agent.invoke(&ctx, json!({"org": "a/b"})).await.unwrap_err();
+        assert!(matches!(err, AgentError::InvalidArguments(_)));
+    }
+
+    #[tokio::test]
+    async fn get_commit_caps_file_patches() {
+        let fx = Fixture::start().await;
+        let mut cfg = test_cfg(fx.base_url());
+        cfg.max_patch_bytes = 8;
+        let client = GithubClient::new(cfg, reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::get_commit::GetCommitAgent::new(client);
+        let out = agent
+            .invoke(&ctx, json!({"repo": "octo/hello", "sha": "deadbeef"}))
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        let data = &parsed["data"];
+        assert_eq!(data["sha"], "deadbeef");
+        assert_eq!(data["message"], "fix: thing");
+        assert_eq!(data["files_count"], 1);
+        assert_eq!(data["files"][0]["patch_truncated"], true);
+        assert!(data["files"][0]["patch"]
+            .as_str()
+            .unwrap()
+            .ends_with("…[truncated]"));
+    }
+
+    #[tokio::test]
+    async fn get_commit_rejects_traversal_sha_before_any_network_call() {
+        let fx = Fixture::start().await;
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::get_commit::GetCommitAgent::new(client);
+        let err = agent
+            .invoke(&ctx, json!({"repo": "octo/hello", "sha": "../etc"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::InvalidArguments(_)));
+        assert!(fx.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn pr_comments_merges_review_and_issue_comments_sorted_by_date() {
+        let fx = Fixture::start().await;
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::list_pr_comments::ListPrCommentsAgent::new(client);
+        let out = agent
+            .invoke(
+                &ctx,
+                json!({"repo": "octo/hello", "number": 7, "limit": 10}),
+            )
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        let data = &parsed["data"];
+        assert_eq!(data["count"], 2);
+        // Issue comment (2026-01-02) sorts before the review
+        // comment (2026-01-04).
+        assert_eq!(data["comments"][0]["kind"], "issue");
+        assert_eq!(data["comments"][0]["body"], "issue comment");
+        assert_eq!(data["comments"][1]["kind"], "review");
+        assert_eq!(data["comments"][1]["path"], "src/a.rs");
+        assert!(fx
+            .requests()
+            .iter()
+            .any(|r| r.0.contains("/pulls/7/comments")));
+        assert!(fx
+            .requests()
+            .iter()
+            .any(|r| r.0.contains("/issues/7/comments")));
+    }
+
+    #[tokio::test]
+    async fn pr_commits_keep_only_the_first_message_line() {
+        let fx = Fixture::start().await;
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::list_pr_commits::ListPrCommitsAgent::new(client);
+        let out = agent
+            .invoke(&ctx, json!({"repo": "octo/hello", "number": 7}))
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["data"]["count"], 2);
+        assert_eq!(parsed["data"]["commits"][0]["message"], "feat: first");
+        assert_eq!(parsed["data"]["commits"][0]["author"], "octo");
+    }
+
+    #[tokio::test]
+    async fn pr_reviews_cap_the_body() {
+        let fx = Fixture::start().await;
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::list_pr_reviews::ListPrReviewsAgent::new(client);
+        let out = agent
+            .invoke(&ctx, json!({"repo": "octo/hello", "number": 7}))
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["data"]["count"], 1);
+        let review = &parsed["data"]["reviews"][0];
+        assert_eq!(review["state"], "APPROVED");
+        // test_cfg caps bodies at 64 bytes; the fixture body is 200.
+        assert!(review["body"].as_str().unwrap().ends_with("…[truncated]"));
     }
 
     // ------------------------------------------------------------------

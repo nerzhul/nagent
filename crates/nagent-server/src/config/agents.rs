@@ -850,8 +850,9 @@ impl EmailConfig {
     }
 }
 
-/// Knobs for the ten read-only `github_*` agents (plan
-/// 1795597719368). Mirrors the shape of the agents crate's
+/// Knobs for the twenty read-only `github_*` agents (plan
+/// 1795597719368 + the nine project-analysis tools of plan
+/// 1795894436141 §1). Mirrors the shape of the agents crate's
 /// `GithubAgentConfig`; the `From` impl in `crate::agents`
 /// converts one to the other.
 ///
@@ -882,6 +883,18 @@ pub struct GithubConfig {
     pub max_accounts: usize,
     /// Bound on the concurrent `account: "all"` fan-out. Default 4.
     pub aggregate_concurrency: usize,
+    /// Cap on a single file's `patch` in the PR-files /
+    /// commit-detail tools (bytes). Default 8 KiB.
+    pub max_patch_bytes: usize,
+    /// Cap on the whole PR diff text returned by
+    /// `github_get_pr_diff` (bytes). Default 256 KiB.
+    pub max_diff_bytes: usize,
+    /// Cap on the entries returned by `github_get_repo_tree`.
+    /// Default 2 000.
+    pub max_tree_entries: usize,
+    /// Max pages fetched by the paginated tools
+    /// (`github_get_pr_files`). Default 3.
+    pub max_files_pages: usize,
 }
 
 impl Default for GithubConfig {
@@ -895,6 +908,10 @@ impl Default for GithubConfig {
             base_url: "https://api.github.com".to_string(),
             max_accounts: 8,
             aggregate_concurrency: 4,
+            max_patch_bytes: 8 * 1024,
+            max_diff_bytes: 256 * 1024,
+            max_tree_entries: 2_000,
+            max_files_pages: 3,
         }
     }
 }
@@ -952,6 +969,30 @@ impl GithubConfig {
                 defaults.aggregate_concurrency,
                 "GITHUB_AGENT_AGGREGATE_CONCURRENCY",
             )?,
+            max_patch_bytes: resolve_primitive(
+                env_opt("GITHUB_AGENT_MAX_PATCH_BYTES").as_deref(),
+                toml.max_patch_bytes,
+                defaults.max_patch_bytes,
+                "GITHUB_AGENT_MAX_PATCH_BYTES",
+            )?,
+            max_diff_bytes: resolve_primitive(
+                env_opt("GITHUB_AGENT_MAX_DIFF_BYTES").as_deref(),
+                toml.max_diff_bytes,
+                defaults.max_diff_bytes,
+                "GITHUB_AGENT_MAX_DIFF_BYTES",
+            )?,
+            max_tree_entries: resolve_primitive(
+                env_opt("GITHUB_AGENT_MAX_TREE_ENTRIES").as_deref(),
+                toml.max_tree_entries,
+                defaults.max_tree_entries,
+                "GITHUB_AGENT_MAX_TREE_ENTRIES",
+            )?,
+            max_files_pages: resolve_primitive(
+                env_opt("GITHUB_AGENT_MAX_FILES_PAGES").as_deref(),
+                toml.max_files_pages,
+                defaults.max_files_pages,
+                "GITHUB_AGENT_MAX_FILES_PAGES",
+            )?,
         })
     }
 }
@@ -973,6 +1014,10 @@ mod github_config_tests {
         assert_eq!(cfg.base_url, "https://api.github.com");
         assert_eq!(cfg.max_accounts, 8);
         assert_eq!(cfg.aggregate_concurrency, 4);
+        assert_eq!(cfg.max_patch_bytes, 8 * 1024);
+        assert_eq!(cfg.max_diff_bytes, 256 * 1024);
+        assert_eq!(cfg.max_tree_entries, 2_000);
+        assert_eq!(cfg.max_files_pages, 3);
     }
 
     #[test]
@@ -990,6 +1035,10 @@ mod github_config_tests {
             base_url: Some("https://ghes.example.com/api/v3".to_string()),
             max_accounts: Some(3),
             aggregate_concurrency: Some(2),
+            max_patch_bytes: Some(1_024),
+            max_diff_bytes: Some(4_096),
+            max_tree_entries: Some(50),
+            max_files_pages: Some(2),
         };
         let cfg = GithubConfig::from_env_with_toml(Some(&toml)).expect("parses");
         assert_eq!(cfg.timeout_ms, 7_000);
@@ -1000,6 +1049,10 @@ mod github_config_tests {
         assert_eq!(cfg.base_url, "https://ghes.example.com/api/v3");
         assert_eq!(cfg.max_accounts, 3);
         assert_eq!(cfg.aggregate_concurrency, 2);
+        assert_eq!(cfg.max_patch_bytes, 1_024);
+        assert_eq!(cfg.max_diff_bytes, 4_096);
+        assert_eq!(cfg.max_tree_entries, 50);
+        assert_eq!(cfg.max_files_pages, 2);
     }
 
     #[test]

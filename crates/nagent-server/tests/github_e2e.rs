@@ -3,7 +3,7 @@
 //! Focused on the cross-cutting concerns the unit tests in
 //! `nagent-agents` cannot exercise:
 //!
-//! 1. `GET /v1/agents` lists exactly the eleven `github_*` tools when
+//! 1. `GET /v1/agents` lists exactly the twenty `github_*` tools when
 //!    the `github-agent` feature is on.
 //! 2. The `github` `ServiceDef` shape (PAT password field +
 //!    probe-filled `username`, both never echoed on edit).
@@ -41,6 +41,16 @@ const GITHUB_TOOLS: &[&str] = &[
     "github_search_issues",
     "github_read_file",
     "github_list_accounts",
+    // Plan 1795894436141 §1: project-analysis tools.
+    "github_get_pr_files",
+    "github_get_pr_diff",
+    "github_list_pr_commits",
+    "github_list_pr_reviews",
+    "github_list_pr_comments",
+    "github_get_repo_tree",
+    "github_search_code",
+    "github_list_org_repos",
+    "github_get_commit",
 ];
 
 async fn connect_db(cfg: &nagent_server::config::AuthConfig) -> nagent_db::Db {
@@ -198,14 +208,14 @@ fn route(path: &str) -> (u16, &'static str, String) {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn agent_registry_contains_exactly_eleven_github_tools() {
+fn agent_registry_contains_exactly_twenty_github_tools() {
     use nagent_agents::config::AgentConfigs;
     use nagent_agents::egress::EgressPool;
     use nagent_agents::AgentRegistry;
     let registry = AgentRegistry::from_config(&AgentConfigs::default(), true, &EgressPool::new());
     let names: Vec<String> = registry.iter().map(|a| a.name().to_string()).collect();
     let github: Vec<&String> = names.iter().filter(|n| n.starts_with("github_")).collect();
-    assert_eq!(github.len(), 11, "expected exactly eleven github_* tools");
+    assert_eq!(github.len(), 20, "expected exactly twenty github_* tools");
     for tool in GITHUB_TOOLS {
         assert!(
             names.iter().any(|n| n == tool),
@@ -500,7 +510,7 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         "probe + invoke both hit the fixture"
     );
 
-    // 4. GET /v1/agents lists the eleven github tools.
+    // 4. GET /v1/agents lists the twenty github tools.
     let resp = app
         .clone()
         .oneshot(
@@ -526,8 +536,8 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         .collect();
     assert_eq!(
         names.len(),
-        11,
-        "GET /v1/agents must list the eleven github tools"
+        20,
+        "GET /v1/agents must list the twenty github tools"
     );
     for tool in GITHUB_TOOLS {
         assert!(names.contains(tool), "missing `{tool}` in /v1/agents");

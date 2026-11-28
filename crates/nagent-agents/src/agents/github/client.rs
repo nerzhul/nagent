@@ -10,10 +10,10 @@
 //! - [`GithubClient::resolve_account`] — resolve a named account
 //!   (or the default) from the vault via `UserContext::secret`
 //!   (plan 1795793328177 §1.2);
-//! - [`GithubClient::get`] — the `ctx`-flavoured GET the ten
+//! - [`GithubClient::get`] — the `ctx`-flavoured GET the
 //!   `github_*` tools call (resolve the default account →
-//!   delegate); [`GithubClient::get_as`] takes an explicit
-//!   resolved account;
+//!   delegate); [`GithubClient::get_with_account`] takes an
+//!   explicit resolved account;
 //! - `From<GithubError> for AgentError` — map the wire client's
 //!   error type onto the agent error type.
 //!
@@ -129,6 +129,22 @@ impl GithubClient {
     ) -> Result<Value, AgentError> {
         self.inner
             .get(&account.token, path, query)
+            .await
+            .map_err(AgentError::from)
+    }
+
+    /// Authenticated GET returning the raw body as text with a
+    /// custom `Accept` header (e.g. `ACCEPT_DIFF` for the PR diff
+    /// endpoint). Same account rules as [`Self::get_with_account`].
+    pub async fn get_text_with_account(
+        &self,
+        account: &super::accounts::Account,
+        path: &str,
+        query: &[(String, String)],
+        accept: &str,
+    ) -> Result<String, AgentError> {
+        self.inner
+            .get_text_with_accept(&account.token, path, query, accept)
             .await
             .map_err(AgentError::from)
     }

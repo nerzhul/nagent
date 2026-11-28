@@ -245,17 +245,28 @@ File: `crates/nagent-agents/src/agents/*.rs`.
 | `github_search_issues` | `github-agent` | Per-user GitHub `GET /search/issues` (query passthrough). Read-only. Confirm-on-read. |
 | `github_read_file` | `github-agent` | Per-user GitHub `GET /repos/{owner}/{repo}/contents/{path}` — base64-decoded, capped. Read-only. Confirm-on-read. |
 | `github_list_accounts` | `github-agent` | Lists the configured GitHub accounts (name, username, scopes, is_default) — never the tokens. Read-only. Confirm-on-read. Plan 1795793328177. |
+| `github_get_pr_files` | `github-agent` | `GET /repos/{owner}/{repo}/pulls/{n}/files` (paginated, `max_files_pages` pages). Per-file `patch` capped at `max_patch_bytes`. Read-only. Confirm-on-read. Plan 1795894436141. |
+| `github_get_pr_diff` | `github-agent` | `GET /repos/{owner}/{repo}/pulls/{n}` with the diff `Accept` header; whole diff capped at `max_diff_bytes`. Read-only. Confirm-on-read. Plan 1795894436141. |
+| `github_list_pr_commits` | `github-agent` | `GET /repos/{owner}/{repo}/pulls/{n}/commits` (message first line only). Read-only. Confirm-on-read. Plan 1795894436141. |
+| `github_list_pr_reviews` | `github-agent` | `GET /repos/{owner}/{repo}/pulls/{n}/reviews` (body capped). Read-only. Confirm-on-read. Plan 1795894436141. |
+| `github_list_pr_comments` | `github-agent` | `GET …/pulls/{n}/comments` + `…/issues/{n}/comments`, merged and sorted (body capped). Read-only. Confirm-on-read. Plan 1795894436141. |
+| `github_get_repo_tree` | `github-agent` | `GET /git/trees/{ref}?recursive=1` (default `HEAD`), entries capped at `max_tree_entries`. Read-only. Confirm-on-read. Plan 1795894436141. |
+| `github_search_code` | `github-agent` | `GET /search/code` — query must carry a `repo:` qualifier; supports `account: "all"`. Read-only. Confirm-on-read. Plan 1795894436141. |
+| `github_list_org_repos` | `github-agent` | `GET /orgs/{org}/repos`; supports `account: "all"`. Read-only. Confirm-on-read. Plan 1795894436141. |
+| `github_get_commit` | `github-agent` | `GET /repos/{owner}/{repo}/commits/{sha}` (files + patch capped like PR files). Read-only. Confirm-on-read. Plan 1795894436141. |
 
-All eleven `github_*` tools take an optional `account` string argument
+All twenty `github_*` tools take an optional `account` string argument
 (plan 1795793328177): a named account, `"default"` (the
 `personal_access_token`), or `"all"` on the account-scoped tools
 (`github_me`, `github_list_repos`, `github_list_notifications`,
-`github_search_issues`) to fan out across every configured account and
-merge the results (items tagged `"account"`, deduped by upstream `id`,
-per-account failures collected in `account_errors`). Repo-scoped tools
-resolve the repo to the account that can read it via the persisted
-`github.repo_accounts` map (written by `probe-repo`), else by probing
-accounts in order. The response cache key includes the account name.
+`github_search_issues`, plus `github_search_code` and
+`github_list_org_repos` from plan 1795894436141) to fan out across
+every configured account and merge the results (items tagged
+`"account"`, deduped by upstream `id`, per-account failures collected
+in `account_errors`). Repo-scoped tools resolve the repo to the account
+that can read it via the persisted `github.repo_accounts` map (written
+by `probe-repo`), else by probing accounts in order. The response cache
+key includes the account name.
 | `shortcut_me` | `shortcut-agent` | Per-user Shortcut `GET /members` (member matched by mention name; the v3 API has no `/members/me`). Read-only. Confirm-on-read. Plan 1795597719369. |
 | `shortcut_list_workflows` | `shortcut-agent` | Per-user Shortcut `GET /workflows` (state id → name/category map). Read-only. Confirm-on-read. |
 | `shortcut_list_projects` | `shortcut-agent` | Per-user Shortcut `GET /projects`. Read-only. Confirm-on-read. |
@@ -409,7 +420,7 @@ false` and never rendered or submitted by the generic integration
 form). Each account's `orgs` list drives the repo picker: the owner
 list is the union of the selected orgs across accounts and an
 owner's repos are fetched with the token of the account that
-selected it. The eleven read-only `github_*` agents resolve the account
+selected it. The twenty read-only `github_*` agents resolve the account
 through `resolve_account` (explicit `account` arg → saved
 `default_account` → `"default"` PAT) and call `api.github.com`
 through the shared egress pool with the

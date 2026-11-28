@@ -389,8 +389,9 @@ impl Default for EmailAgentConfig {
     }
 }
 
-/// Knobs for the ten read-only `github_*` agents (plan
-/// 1795597719368).
+/// Knobs for the twenty read-only `github_*` agents (plan
+/// 1795597719368 + the nine project-analysis tools of plan
+/// 1795894436141 §1).
 ///
 /// The agent family shares one `[agents.github]` section: every
 /// tool goes through the same `GithubClient`, so one timeout /

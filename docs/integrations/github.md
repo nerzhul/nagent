@@ -1,7 +1,7 @@
 # GitHub integration (read-only)
 
 The `github-agent` cargo feature adds a per-user **GitHub**
-integration and ten **read-only** chat tools over the GitHub
+integration and twenty **read-only** chat tools over the GitHub
 REST API:
 
 | Tool | GitHub endpoint | Args |
@@ -16,11 +16,32 @@ REST API:
 | `github_list_notifications` | `GET /notifications` | `unread_only?`, `limit?` |
 | `github_search_issues` | `GET /search/issues` | `query` (GitHub search syntax, e.g. `author:@me is:open`), `limit?` |
 | `github_read_file` | `GET /repos/{owner}/{repo}/contents/{path}` | `repo`, `path`, `ref?` — base64-decoded, capped |
+| `github_list_accounts` | — (vault metadata, no network) | — |
+| `github_get_pr_files` | `GET /repos/{owner}/{repo}/pulls/{n}/files` (paginated, `max_files_pages` pages) | `repo`, `number`, `limit?` (per page) — per-file `patch` capped at `max_patch_bytes` |
+| `github_get_pr_diff` | `GET /repos/{owner}/{repo}/pulls/{n}` + `Accept: …v3.diff` | `repo`, `number` — whole diff capped at `max_diff_bytes` |
+| `github_list_pr_commits` | `GET /repos/{owner}/{repo}/pulls/{n}/commits` | `repo`, `number`, `limit?` — message first line only |
+| `github_list_pr_reviews` | `GET /repos/{owner}/{repo}/pulls/{n}/reviews` | `repo`, `number`, `limit?` — body capped |
+| `github_list_pr_comments` | `GET …/pulls/{n}/comments` + `GET …/issues/{n}/comments` | `repo`, `number`, `limit?` — merged, sorted by date, body capped |
+| `github_get_repo_tree` | `GET /git/trees/{ref}?recursive=1` | `repo`, `ref?` (default `HEAD`) — entries capped at `max_tree_entries` |
+| `github_search_code` | `GET /search/code` | `query` (**must** contain `repo:owner/name`), `limit?` |
+| `github_list_org_repos` | `GET /orgs/{org}/repos` | `org`, `type?`, `limit?` |
+| `github_get_commit` | `GET /repos/{owner}/{repo}/commits/{sha}` | `repo`, `sha` — files + patch capped like PR files |
+
+Every tool also takes an optional `account?` argument (a name from
+`github_list_accounts`, `"default"`, or — on the account-scoped
+tools `github_me`, `github_list_repos`, `github_list_notifications`,
+`github_search_issues`, `github_search_code`, `github_list_org_repos`
+— `"all"` to fan out across every configured account).
 
 The intended workflow: the user asks "review my GitHub account
 and propose a plan for next week" — the LLM chains `github_me` →
 `github_list_repos` → `github_search_issues` / `github_list_prs`
-→ `github_read_file`, then answers with a plan.
+→ `github_read_file`, then answers with a plan. For real code
+analysis of one project it chains `github_get_repo_tree` →
+`github_read_file` / `github_search_code`, or for a PR under
+review `github_get_pr` → `github_get_pr_files` / `github_get_pr_diff`
+→ `github_list_pr_reviews` / `github_list_pr_comments` /
+`github_list_pr_commits`.
 
 Write operations (`github_create_issue`, `github_create_pr`,
 `github_comment`) are deliberately **out of scope for v1**: they
@@ -326,10 +347,11 @@ just typed for a new account): the ticked orgs are persisted
 `default` via the generic form submit) and drive the repo picker's
 org-union view.
 
-**Chat tools.** All eleven `github_*` tools take an optional
-`account` argument: a name, `"default"`, or `"all"`. On the four
+**Chat tools.** All twenty `github_*` tools take an optional
+`account` argument: a name, `"default"`, or `"all"`. On the six
 account-scoped tools (`github_me`, `github_list_repos`,
-`github_list_notifications`, `github_search_issues`) `account: "all"`
+`github_list_notifications`, `github_search_issues`,
+`github_search_code`, `github_list_org_repos`) `account: "all"`
 fans out concurrently (bounded by
 `[agents.github].aggregate_concurrency`, default 4) and merges:
 items tagged `"account"`, sorted by `updated_at`/`pushed_at` desc,
@@ -366,6 +388,10 @@ allowlist              = ["api.github.com"]
 base_url               = "https://api.github.com"   # overridable for tests / GHES
 max_accounts           = 8          # cap on the github.accounts blob
 aggregate_concurrency  = 4          # max parallel accounts for account:"all"
+max_patch_bytes        = 8_192      # per-file `patch` cap (PR files, commit detail)
+max_diff_bytes         = 262_144    # whole PR diff cap (github_get_pr_diff)
+max_tree_entries       = 2_000      # repo tree entry cap (github_get_repo_tree)
+max_files_pages        = 3          # max pages fetched by github_get_pr_files
 ```
 
 Env equivalents (matching the existing `env > TOML > default`
@@ -381,6 +407,10 @@ precedence):
 | `agents.github.base_url`       | `GITHUB_AGENT_BASE_URL`          |
 | `agents.github.max_accounts`   | `GITHUB_AGENT_MAX_ACCOUNTS`      |
 | `agents.github.aggregate_concurrency` | `GITHUB_AGENT_AGGREGATE_CONCURRENCY` |
+| `agents.github.max_patch_bytes` | `GITHUB_AGENT_MAX_PATCH_BYTES`  |
+| `agents.github.max_diff_bytes` | `GITHUB_AGENT_MAX_DIFF_BYTES`    |
+| `agents.github.max_tree_entries` | `GITHUB_AGENT_MAX_TREE_ENTRIES` |
+| `agents.github.max_files_pages` | `GITHUB_AGENT_MAX_FILES_PAGES`  |
 
 ### GitHub Enterprise Server (GHES)
 
@@ -414,7 +444,21 @@ allowlist = ["ghes.example.com"]
   `cache_ttl_secs = 0` disables it.
 - **Body cap** — issue/PR bodies and file contents are truncated
   at `max_body_bytes` (default 64 KiB) with a `…[truncated]`
-  marker before the LLM sees them.
+  marker before the LLM sees them. The project-analysis tools add
+  three more caps: per-file `patch` at `max_patch_bytes` (default
+  8 KiB, with a `patch_truncated` flag per file), the whole PR
+  diff at `max_diff_bytes` (default 256 KiB, with a `truncated`
+  flag), and the repo tree at `max_tree_entries` entries (default
+  2 000, with a `truncated` flag that also surfaces upstream's
+  own `"truncated": true`). `github_get_pr_files` walks at most
+  `max_files_pages` pages (default 3) and reports
+  `more_pages_available` when the cap stopped the walk early.
+- **Input validation** — `ref` / `sha` arguments are validated
+  against a conservative charset (alphanumeric, `-`, `_`, `.`,
+  `/`) before any network call, and `github_search_code` rejects
+  queries without a `repo:owner/name` qualifier, so a malformed
+  value can never smuggle a path traversal into the API path and
+  an unscoped code search never burns quota.
 - **SSRF posture** — every URL goes through the shared egress
   pre-flight (scheme allow-list, DNS resolution, IP policy) and
   the `allowlist`. The default allowlist is
