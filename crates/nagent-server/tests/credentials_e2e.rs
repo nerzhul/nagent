@@ -314,6 +314,25 @@ async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
                 options: &[],
                 echo_on_edit: ECHO_ON_EDIT_PASSWORD,
             },
+            FieldDef {
+                key: "language",
+                label: "Language",
+                kind: FieldKind::Select,
+                required: false,
+                help: None,
+                placeholder: None,
+                options: &[
+                    nagent_agents::SelectOption {
+                        value: "auto",
+                        label: "Auto",
+                    },
+                    nagent_agents::SelectOption {
+                        value: "fr",
+                        label: "French",
+                    },
+                ],
+                echo_on_edit: ECHO_ON_EDIT_NON_PASSWORD,
+            },
         ],
         managed_fields: &[],
         docs_url: None,
@@ -349,6 +368,7 @@ async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
     let url_sealed = encrypt(&key, "https://cloud.example.com/cal/").expect("seal url");
     let user_sealed = encrypt(&key, "alice").expect("seal user");
     let pwd_sealed = encrypt(&key, "s3cr3t").expect("seal pwd");
+    let lang_sealed = encrypt(&key, "fr").expect("seal language");
     auth_store
         .admin()
         .credentials
@@ -366,6 +386,11 @@ async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
                     "password".to_string(),
                     pwd_sealed.nonce,
                     pwd_sealed.ciphertext,
+                ),
+                (
+                    "language".to_string(),
+                    lang_sealed.nonce,
+                    lang_sealed.ciphertext,
                 ),
             ],
         )
@@ -476,6 +501,7 @@ async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
     let url = by_key("url");
     let user = by_key("username");
     let pwd = by_key("password");
+    let lang = by_key("language");
     assert_eq!(
         url["value"].as_str(),
         Some("https://cloud.example.com/cal/"),
@@ -485,6 +511,11 @@ async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
         user["value"].as_str(),
         Some("alice"),
         "Text field must echo its saved plaintext; got: {user}"
+    );
+    assert_eq!(
+        lang["value"].as_str(),
+        Some("fr"),
+        "Select field must echo its saved choice so the dropdown re-selects it; got: {lang}"
     );
     assert!(
         pwd["value"].is_null(),

@@ -1631,6 +1631,45 @@ async fn first_party_assets_carry_etag_and_no_cache() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn version_drift_inputs_are_consistent() {
+    // The update banner compares the hash baked into the loaded
+    // app.js against `/api/version`'s `frontend`. For that check to
+    // fire exactly on a server rebuild (and not on every page load),
+    // the three values the browser can observe must be the same
+    // string: /api/version, /static/version.txt, and the constant
+    // baked into /static/app.js by build.rs.
+    let base = serve_once().await;
+
+    let resp = reqwest::get(format!("{base}/api/version")).await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let info: serde_json::Value = resp.json().await.unwrap();
+    let frontend = info["frontend"]
+        .as_str()
+        .expect("frontend field")
+        .to_string();
+    assert_eq!(frontend.len(), 16, "frontend hash shape: {frontend}");
+
+    let resp = reqwest::get(format!("{base}/static/version.txt"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let served_txt = resp.text().await.unwrap().trim().to_string();
+    assert_eq!(
+        served_txt, frontend,
+        "/static/version.txt must match /api/version.frontend"
+    );
+
+    let resp = reqwest::get(format!("{base}/static/app.js")).await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let app_js = resp.text().await.unwrap();
+    let baked = format!("const __nagentSelfFrontendVersion = \"{frontend}\";");
+    assert!(
+        app_js.contains(&baked),
+        "served app.js must carry the same hash baked in (expected `{baked}`)"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vendor_assets_carry_short_max_age_placeholder() {
     let base = serve_once().await;
     for path in [

@@ -118,7 +118,8 @@ pub fn credential_state_db(state: &Arc<crate::AppState>) -> nagent_db::Db {
 /// Build the `field_key → plaintext` map for every **non-Password**
 /// filled field of one service **whose `echo_on_edit` flag allows
 /// it**. Used by the GET routes so the integrations UI can echo
-/// the saved URL / username / host back to the form on edit.
+/// the saved URL / username / host / dropdown choice back to the
+/// form on edit.
 ///
 /// Three filters gate the decrypt path, each independent:
 ///
@@ -146,9 +147,11 @@ async fn build_plaintext_values(
         // `Checkbox` fields are echoed too (wire format
         // `"true"` / `"false"`) so a feature toggle like the
         // Shortcut stories dashboard stays ticked on reopen.
+        // `Select` fields (TLS mode, story language) echo their
+        // chosen option so the dropdown re-selects it on reopen.
         if !matches!(
             f.kind,
-            FieldKind::Text | FieldKind::Url | FieldKind::Checkbox
+            FieldKind::Text | FieldKind::Url | FieldKind::Checkbox | FieldKind::Select
         ) {
             continue;
         }
