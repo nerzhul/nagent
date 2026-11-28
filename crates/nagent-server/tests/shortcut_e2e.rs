@@ -326,7 +326,7 @@ fn shortcut_service_def_shape() {
     use nagent_agents::{FieldKind, ServiceRegistry};
     let reg = ServiceRegistry::new(&[SHORTCUT_SERVICE]);
     let svc = reg.get("shortcut").expect("shortcut service registered");
-    assert_eq!(svc.fields.len(), 11);
+    assert_eq!(svc.fields.len(), 14);
     let keys: Vec<&str> = svc.fields.iter().map(|f| f.key).collect();
     assert_eq!(
         keys,
@@ -341,7 +341,10 @@ fn shortcut_service_def_shape() {
             "username",
             "show_dashboard",
             "default_team",
+            "default_workflow",
+            "default_workflow_state",
             "story_templates",
+            "language",
         ]
     );
     let token = &svc.fields[0];
@@ -402,6 +405,21 @@ fn shortcut_service_def_shape() {
         assert!(!f.required);
         assert!(f.echo_on_edit);
     }
+    // The writing-language dropdown: a Select field backed by the
+    // shared LANGUAGE_OPTIONS list, optional, echoed back on edit
+    // (not a secret).
+    let language = svc
+        .fields
+        .iter()
+        .find(|f| f.key == "language")
+        .expect("language");
+    assert_eq!(language.kind, FieldKind::Select);
+    assert!(!language.required, "the language defaults to auto");
+    assert!(language.echo_on_edit);
+    assert!(
+        !language.options.is_empty() && language.options.iter().any(|o| o.value == "auto"),
+        "the language dropdown must offer the `auto` sentinel"
+    );
     // The OAuth rows are managed by the redirect flow, not the
     // form: the ServiceDef lists them in `managed_fields` so the UI
     // hides their inputs.

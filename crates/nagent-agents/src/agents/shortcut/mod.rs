@@ -169,6 +169,40 @@ pub(crate) async fn load_templates(ctx: &UserContext) -> Result<Vec<Value>, Agen
     }
 }
 
+/// Load the per-user `language` vault field (the writing language
+/// for stories / comments, picked in Settings → Integrations →
+/// Shortcut). Returns `Some((value, label))` where `value` is the
+/// canonical [`LANGUAGE_OPTIONS`] token (e.g. `"fr"`) and `label`
+/// its human-readable label. Absent / blank / `"auto"` yields
+/// `None` — the caller then matches the user's chat language. An
+/// unknown value is an `InvalidArguments` error pointing at the
+/// settings form (the raw value is never included in the message).
+pub(crate) async fn load_language(
+    ctx: &UserContext,
+) -> Result<Option<(&'static str, &'static str)>, AgentError> {
+    use secrecy::ExposeSecret;
+    let Some(secret) = optional_secret(ctx.secret("shortcut", "language").await)? else {
+        return Ok(None);
+    };
+    let text = secret.expose_secret();
+    let v = text.trim().to_lowercase();
+    if v.is_empty() || v == "auto" {
+        return Ok(None);
+    }
+    match crate::LANGUAGE_OPTIONS.iter().find(|o| o.value == v) {
+        Some(opt) => Ok(Some((opt.value, opt.label))),
+        None => Err(AgentError::InvalidArguments(format!(
+            "the saved `language` field is not one of {}; pick a language in \
+             Settings → Integrations → Shortcut",
+            crate::LANGUAGE_OPTIONS
+                .iter()
+                .map(|o| o.value)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
 /// Look up one template by name (case-insensitive) in the parsed
 /// `story_templates` array.
 pub(crate) fn find_template<'a>(templates: &'a [Value], name: &str) -> Option<&'a Value> {
@@ -297,6 +331,7 @@ pub(crate) fn cap_text(value: &Value, cap: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ServiceRegistry;
     use serde_json::json;
 
     fn cfg() -> ShortcutAgentConfig {
@@ -367,6 +402,97 @@ mod tests {
         assert!(capped.as_str().unwrap().ends_with("…[truncated]"));
         assert_eq!(cap_text(&json!("short"), 100), json!("short"));
         assert_eq!(cap_text(&json!(42), 100), json!(42));
+    }
+
+    /// `SecretSource` serving one saved `language` row.
+    struct LanguageSecrets(&'static str);
+
+    #[async_trait::async_trait]
+    impl crate::agents::SecretSource for LanguageSecrets {
+        async fn fetch(
+            &self,
+            _user_id: uuid::Uuid,
+            service: &str,
+            field: &str,
+        ) -> Result<Option<secrecy::SecretString>, AgentError> {
+            if service == "shortcut" && field == "language" {
+                Ok(Some(secrecy::SecretString::from(self.0)))
+            } else {
+                Ok(None)
+            }
+        }
+    }
+
+    fn ctx_with_language(lang: &'static str) -> UserContext {
+        UserContext::new(
+            uuid::Uuid::new_v4(),
+            std::sync::Arc::new(ServiceRegistry::empty()),
+            std::sync::Arc::new(LanguageSecrets(lang)),
+        )
+    }
+
+    #[tokio::test]
+    async fn load_language_returns_canonical_value_and_label() {
+        let (value, label) = load_language(&ctx_with_language(" FR "))
+            .await
+            .unwrap()
+            .expect("saved language present");
+        assert_eq!(value, "fr");
+        assert_eq!(label, "French");
+    }
+
+    #[tokio::test]
+    async fn load_language_absent_blank_or_auto_is_none() {
+        assert!(load_language(&ctx_with_language(""))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(load_language(&ctx_with_language("   "))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(load_language(&ctx_with_language("auto"))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(load_language(&ctx_with_language("Auto"))
+            .await
+            .unwrap()
+            .is_none());
+        // A truly absent vault row (CredentialsMissing) → None, not an error.
+        struct NoRows;
+        #[async_trait::async_trait]
+        impl crate::agents::SecretSource for NoRows {
+            async fn fetch(
+                &self,
+                _user_id: uuid::Uuid,
+                _service: &str,
+                _field: &str,
+            ) -> Result<Option<secrecy::SecretString>, AgentError> {
+                Err(AgentError::CredentialsMissing {
+                    service: "shortcut".into(),
+                    field: "language".into(),
+                })
+            }
+        }
+        let ctx = UserContext::new(
+            uuid::Uuid::new_v4(),
+            std::sync::Arc::new(ServiceRegistry::empty()),
+            std::sync::Arc::new(NoRows),
+        );
+        assert!(load_language(&ctx).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn load_language_rejects_unknown_value() {
+        let err = load_language(&ctx_with_language("xx")).await.unwrap_err();
+        match err {
+            AgentError::InvalidArguments(m) => {
+                assert!(m.contains("`language`"), "got: {m}");
+                assert!(m.contains("auto"), "lists the allowed values: {m}");
+            }
+            other => panic!("expected InvalidArguments, got {other:?}"),
+        }
     }
 
     // `mention_name_of` / `project_story` projection tests moved
@@ -1249,6 +1375,88 @@ mod loopback {
                 .any(|(l, _)| l.starts_with("GET /workflows")),
             "the derivation must read GET /workflows; got {:?}",
             fx.requests()
+        );
+    }
+
+    /// `SecretSource` with a saved `language = "fr"` row on top of
+    /// the classic token + username, to check `shortcut_create_story`
+    /// echoes the resolved writing language in its response.
+    struct LanguageSecrets;
+
+    #[async_trait::async_trait]
+    impl SecretSource for LanguageSecrets {
+        async fn fetch(
+            &self,
+            _user_id: uuid::Uuid,
+            service: &str,
+            field: &str,
+        ) -> Result<Option<secrecy::SecretString>, AgentError> {
+            if service == "shortcut" && field == "api_token" {
+                Ok(Some(secrecy::SecretString::from(TEST_TOKEN)))
+            } else if service == "shortcut" && field == "username" {
+                Ok(Some(secrecy::SecretString::from("jane")))
+            } else if service == "shortcut" && field == "language" {
+                Ok(Some(secrecy::SecretString::from("fr")))
+            } else {
+                Ok(None)
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn create_story_echoes_saved_writing_language() {
+        let fx = Fixture::start().await;
+        let client = ShortcutClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = UserContext::new(
+            uuid::Uuid::new_v4(),
+            Arc::new(ServiceRegistry::empty()),
+            Arc::new(LanguageSecrets),
+        );
+        let agent = super::create_story::CreateStoryAgent::new(client);
+        let out = agent
+            .invoke(
+                &ctx,
+                json!({
+                    "name": "Crash au login sur mobile",
+                    "story_type": "bug",
+                    "auto_epic": false,
+                }),
+            )
+            .await
+            .expect("invoke");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["data"]["language"]["value"], "fr");
+        assert_eq!(v["data"]["language"]["label"], "French");
+        assert_eq!(v["data"]["language"]["source"], "settings");
+        // The story content still goes upstream verbatim.
+        let sent: Value = serde_json::from_str(&fx.bodies()[0]).unwrap();
+        assert_eq!(sent["name"], "Crash au login sur mobile");
+    }
+
+    #[tokio::test]
+    async fn create_story_without_saved_language_omits_the_echo() {
+        let fx = Fixture::start().await;
+        let client = ShortcutClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::create_story::CreateStoryAgent::new(client);
+        let out = agent
+            .invoke(
+                &ctx,
+                json!({
+                    "name": "Crash at login",
+                    "story_type": "bug",
+                    "auto_epic": false,
+                }),
+            )
+            .await
+            .expect("invoke");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["ok"], true);
+        assert!(
+            v["data"].get("language").is_none(),
+            "no saved language → no echo, got {}",
+            v["data"]
         );
     }
 

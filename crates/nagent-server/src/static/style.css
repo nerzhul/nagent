@@ -603,6 +603,10 @@ select, input[type="checkbox"] {
   max-width: 1500px;
 }
 
+#view-prs {
+  max-width: 1500px;
+}
+
 /* ---- Discussion mode layout: sidebar + main column -----------------------
  *
  * `#view-discussion` is a flex container: a fixed-width sidebar on
@@ -2685,7 +2689,7 @@ select, input[type="checkbox"] {
 
 /* Per-user integrations drawer. Renders one row per registered
  * service with an icon, label, status pill, and a Configure / Edit
- * button. The modal form (`.chat-integration-modal`) is a child of
+ * button. The drawer form (`.chat-integration-drawer`) is a child of
  * `<body>` so its z-index can sit above the Advanced disclosure
  * without needing to escape `overflow: hidden`. */
 .chat-integrations {
@@ -2755,37 +2759,86 @@ select, input[type="checkbox"] {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
   z-index: 1000;
+  animation: chat-integration-fade-in 120ms ease;
 }
-.chat-integration-modal {
+.chat-integration-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(560px, 100vw);
   background: var(--chat-modal-bg, #1d1f23);
   color: var(--chat-modal-fg, #f1f1f1);
-  padding: 1.5rem 1.6rem 1.2rem;
-  border-radius: 0.6rem;
-  max-width: 540px;
-  width: 100%;
+  border-left: 1px solid var(--chat-input-border, #3a3d42);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.45);
   display: flex;
   flex-direction: column;
-  gap: 1.1rem;
-  border: 1px solid var(--chat-input-border, #3a3d42);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+  animation: chat-integration-slide-in 160ms ease;
 }
-.chat-integration-modal h3 {
+@keyframes chat-integration-fade-in {
+  from { opacity: 0; }
+}
+@keyframes chat-integration-slide-in {
+  from { transform: translateX(2rem); opacity: 0; }
+}
+.chat-integration-drawer-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1.4rem 1.6rem 1rem;
+  border-bottom: 1px solid var(--chat-input-border, #3a3d42);
+}
+.chat-integration-drawer-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.chat-integration-drawer h3 {
   margin: 0;
   font-size: 1.1rem;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.chat-integration-modal h3 .chat-integration-modal-subtitle {
+.chat-integration-drawer h3 .chat-integration-drawer-subtitle {
   display: block;
   margin-top: 0.2rem;
   font-size: 0.85rem;
   font-weight: 400;
   opacity: 0.7;
   letter-spacing: 0;
+}
+.chat-integration-drawer-close {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.4rem;
+  color: var(--chat-help-fg, #a8acb4);
+  font: inherit;
+  font-size: 1.15rem;
+  line-height: 1;
+  padding: 0.15rem 0.5rem;
+  cursor: pointer;
+}
+.chat-integration-drawer-close:hover,
+.chat-integration-drawer-close:focus-visible {
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  outline: none;
+}
+.chat-integration-drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.2rem 1.6rem 1.4rem;
+}
+@media (max-width: 640px) {
+  .chat-integration-drawer {
+    width: 100vw;
+    border-left: none;
+  }
 }
 .chat-integration-form {
   display: flex;
@@ -2949,7 +3002,7 @@ select, input[type="checkbox"] {
   flex: 1;
   min-width: 0;
 }
-.chat-integration-modal-docs {
+.chat-integration-drawer-docs {
   /* Operator-facing setup guide link. Sits between the
    * subtitle and the form so the user spots it before they
    * start typing — the form fields below assume the user has
@@ -2966,24 +3019,28 @@ select, input[type="checkbox"] {
   text-underline-offset: 0.2em;
   text-decoration-thickness: 1px;
 }
-.chat-integration-modal-docs:visited {
+.chat-integration-drawer-docs:visited {
   color: var(--chat-link-fg, #8ab4ff);
 }
-.chat-integration-modal-docs:hover,
-.chat-integration-modal-docs:focus-visible {
+.chat-integration-drawer-docs:hover,
+.chat-integration-drawer-docs:focus-visible {
   color: var(--chat-link-hover-fg, #b3c8ff);
   text-decoration-style: solid;
   text-decoration-thickness: 1.5px;
   outline: none;
 }
 .chat-integration-actions {
+  position: sticky;
+  bottom: 0;
   display: flex;
   justify-content: flex-end;
   align-items: center;
   gap: 0.6rem;
   margin-top: 0.4rem;
   padding-top: 1rem;
+  padding-bottom: 0.4rem;
   border-top: 1px solid var(--chat-input-border, #3a3d42);
+  background: var(--chat-modal-bg, #1d1f23);
 }
 .chat-integration-actions > .chat-integration-actions-spacer {
   flex: 1;
@@ -5417,17 +5474,63 @@ header .subtitle {
 .prs-table th[data-sort]:focus-visible {
   opacity: 1;
 }
-.prs-table td:nth-child(3) {
+.prs-table td.prs-repo {
+  white-space: nowrap;
+  position: relative;
+}
+.prs-table td.prs-title {
   white-space: normal;
   min-width: 14rem;
+  position: relative;
 }
-.prs-table tbody tr:hover {
+.prs-meta-toggle {
+  margin-left: 0.4rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-size: 0.62rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.3;
+  vertical-align: middle;
+}
+.prs-table tbody tr:hover .prs-meta-toggle,
+.prs-meta-toggle:hover,
+.prs-meta-toggle:focus-visible {
+  opacity: 1;
+}
+.prs-meta-pop {
+  display: none;
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  z-index: 30;
   background: var(--chat-input-bg, #2a2c30);
+  border: 1px solid var(--chat-input-border, #444);
+  border-radius: 0.4rem;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.8rem;
+  white-space: pre-line;
+  box-shadow: 0 0.3rem 0.9rem rgba(0, 0, 0, 0.45);
 }
-.prs-labels {
+.prs-meta-toggle:hover ~ .prs-meta-pop,
+.prs-meta-toggle:focus-visible ~ .prs-meta-pop,
+.prs-meta-pop:hover {
+  display: block;
+}
+.prs-meta-labels {
   display: flex;
   flex-wrap: wrap;
   gap: 0.3rem;
+  margin-top: 0.35rem;
+  white-space: normal;
+}
+.prs-table tbody tr:hover {
+  background: var(--chat-input-bg, #2a2c30);
 }
 .prs-label {
   font-size: 0.72rem;
@@ -5665,6 +5768,14 @@ header .subtitle {
   border-color: var(--chat-accent-fg, #8ab4ff);
   background: var(--chat-input-bg, #2a2c30);
 }
+.gh-picker-owner-account {
+  margin-left: 0.45rem;
+  font-size: 0.68rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--chat-input-border, #444);
+  opacity: 0.65;
+}
 .gh-picker-repos-toolbar {
   display: flex;
   align-items: center;
@@ -5877,4 +5988,34 @@ header .subtitle {
   padding: 0.6rem 0.75rem;
   border: 1px dashed var(--chat-input-border, #444);
   border-radius: 0.4rem;
+}
+.gh-accounts-orgs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.gh-accounts-org-badge {
+  font-size: 0.7rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--chat-accent-fg, #8ab4ff);
+  opacity: 0.85;
+}
+.gh-org-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--chat-input-border, #444);
+  border-radius: 0.4rem;
+}
+.gh-org-picker:empty {
+  display: none;
+}
+.gh-org-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+  cursor: pointer;
 }

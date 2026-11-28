@@ -29,6 +29,11 @@
 //!    vault field, else the first `unstarted` state (by position) of the
 //!    saved `default_workflow` vault field; when none is set the key is
 //!    omitted and Shortcut uses the team's default initial state.
+//! 8. `language` — the saved `language` vault field (picked in
+//!    Settings → Integrations → Shortcut) is the language the LLM must
+//!    write `name` / `description` in; `"auto"` / unset means "match the
+//!    user's chat language". The resolved language is echoed in the
+//!    response as `data.language` so the LLM can verify what was applied.
 //!
 //! The saved per-user defaults (`default_team`, `default_workflow` /
 //! `default_workflow_state`, owner = the caller) apply silently: the
@@ -47,8 +52,8 @@ use serde_json::{json, Value};
 
 use super::client::ShortcutClient;
 use super::{
-    cached_get, cached_get_groups, confirm_reason_write, find_team, find_template, load_templates,
-    optional_secret, parse_enum, parse_required_str, project_story,
+    cached_get, cached_get_groups, confirm_reason_write, find_team, find_template, load_language,
+    load_templates, optional_secret, parse_enum, parse_required_str, project_story,
 };
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
@@ -455,7 +460,11 @@ impl Agent for CreateStoryAgent {
          `auto_epic` (default true: when \
          `epic_id` is absent, rank the open epics with a local BM25 against name + \
          description and attach the top epic when confident — the response then carries \
-         `epic_match`; otherwise it carries `epic_candidates` and no epic is set). The \
+         `epic_match`; otherwise it carries `epic_candidates` and no epic is set). \
+         Write `name` and `description` in the user's configured Shortcut language — the \
+         `language` field saved in Settings → Integrations → Shortcut (the resolved value \
+         is echoed in the response as `data.language`); when it is `auto` or unset, use \
+         the language of the user's message. The \
          story is created with `group_id` = the resolved group and `owner_ids` = the \
          user's own member (resolved from the saved mention name), so it lands in their \
          default group and is assigned to them. IMPORTANT — do not ask the user for fields \
@@ -696,6 +705,14 @@ impl Agent for CreateStoryAgent {
         } else {
             (None, None)
         };
+
+        // Language for the story content: the saved `language` field
+        // (Settings → Integrations → Shortcut). Echoed in the
+        // response as `data.language` so the LLM can verify which
+        // language `name` / `description` were expected in; `None`
+        // means "auto" — match the user's chat language.
+        let language = load_language(ctx).await?;
+
         let mut body = json!({
             "name": name,
             "story_type": story_type,
@@ -745,6 +762,13 @@ impl Agent for CreateStoryAgent {
             "team": team_info,
             "owner_id": owner_id,
         });
+        if let Some((value, label)) = language {
+            data["language"] = json!({
+                "value": value,
+                "label": label,
+                "source": "settings",
+            });
+        }
         if let Some(w) = workflow_state_info {
             data["workflow_state"] = w;
         }
@@ -817,6 +841,14 @@ mod tests {
             json!(["feature", "bug", "chore"])
         );
         assert_eq!(schema["properties"]["auto_epic"]["default"], true);
+        // The description must tell the LLM to write the story
+        // content in the configured Shortcut language.
+        let desc = agent.description();
+        assert!(
+            desc.contains("configured Shortcut language"),
+            "description must mention the configured language: {desc}"
+        );
+        assert!(desc.contains("data.language"), "echo contract: {desc}");
     }
 
     struct NoSecrets;

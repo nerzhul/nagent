@@ -46,8 +46,9 @@ pub mod client;
 pub mod project;
 
 pub use accounts::{
-    account_meta, merge_owner_repos, merge_owners, merge_tagged, parse_accounts,
-    serialize_accounts, valid_account_name, AccountDef, ALL_ACCOUNTS, DEFAULT_ACCOUNT_NAME,
+    account_for_owner, account_meta, merge_owner_repos, merge_owners, merge_tagged, normalize_orgs,
+    parse_accounts, serialize_accounts, valid_account_name, AccountDef, ALL_ACCOUNTS,
+    DEFAULT_ACCOUNT_NAME, MAX_ORGS_PER_ACCOUNT,
 };
 pub use client::{
     build_url, ci_status, get_pr_detail, get_repo, list_dashboard_prs, list_dashboard_prs_multi,

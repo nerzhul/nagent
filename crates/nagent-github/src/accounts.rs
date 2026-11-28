@@ -56,6 +56,53 @@ pub struct AccountDef {
     pub username: Option<String>,
     /// `X-OAuth-Scopes` header captured by the probe (display only).
     pub scopes: Option<String>,
+    /// Org logins this account is responsible for: the repo picker
+    /// lists exactly these orgs (tagged with this account) and
+    /// fetches their repos with this token. Empty = the account
+    /// contributes no org to the picker.
+    pub orgs: Vec<String>,
+}
+
+/// Max number of orgs selectable per account.
+pub const MAX_ORGS_PER_ACCOUNT: usize = 64;
+
+/// Validate + dedupe (case-insensitive) a list of org logins.
+/// Errors carry the index at fault; org names are not credentials.
+pub fn normalize_orgs(raw: &[String]) -> Result<Vec<String>, GithubError> {
+    if raw.len() > MAX_ORGS_PER_ACCOUNT {
+        return Err(GithubError::InvalidArguments(format!(
+            "an account may select at most {MAX_ORGS_PER_ACCOUNT} orgs (got {})",
+            raw.len()
+        )));
+    }
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut out: Vec<String> = Vec::with_capacity(raw.len());
+    for (i, org) in raw.iter().enumerate() {
+        let org = org.trim();
+        if !crate::valid_owner_name(org) {
+            return Err(GithubError::InvalidArguments(format!(
+                "orgs[{i}] `{org}` is not a valid GitHub org/login name"
+            )));
+        }
+        if seen.insert(org.to_ascii_lowercase()) {
+            out.push(org.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// First account (in list order) whose selected orgs contain
+/// `owner` (case-insensitive). Used to route an org's repo list to
+/// the token associated with it.
+pub fn account_for_owner<'a>(
+    accounts: &'a [(String, Vec<String>)],
+    owner: &str,
+) -> Option<&'a str> {
+    let needle = owner.to_ascii_lowercase();
+    accounts
+        .iter()
+        .find(|(_, orgs)| orgs.iter().any(|o| o.to_ascii_lowercase() == needle))
+        .map(|(name, _)| name.as_str())
 }
 
 /// Validate an account name: `[a-z0-9][a-z0-9-_]{0,31}`. The
@@ -137,11 +184,36 @@ pub fn parse_accounts(blob: &str, max_accounts: usize) -> Result<Vec<AccountDef>
             .get("scopes")
             .and_then(|v| v.as_str())
             .map(str::to_string);
+        // `orgs` is optional on parse (older blobs lack it) but is
+        // always written back by serialize_accounts.
+        let orgs = match obj.get("orgs") {
+            None => Vec::new(),
+            Some(v) => {
+                let arr = v.as_array().ok_or_else(|| {
+                    GithubError::InvalidArguments(format!("accounts[{i}].orgs must be an array"))
+                })?;
+                let raw: Vec<String> = arr
+                    .iter()
+                    .enumerate()
+                    .map(|(j, o)| {
+                        o.as_str().map(str::to_string).ok_or_else(|| {
+                            GithubError::InvalidArguments(format!(
+                                "accounts[{i}].orgs[{j}] must be a string"
+                            ))
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
+                normalize_orgs(&raw).map_err(|e| {
+                    GithubError::InvalidArguments(format!("accounts[{i}].orgs: {e}"))
+                })?
+            }
+        };
         out.push(AccountDef {
             name: name.to_string(),
             token: SecretString::from(token.to_string()),
             username,
             scopes,
+            orgs,
         });
     }
     Ok(out)
@@ -165,6 +237,7 @@ pub fn serialize_accounts(accounts: &[AccountDef]) -> String {
             if let Some(s) = &a.scopes {
                 obj["scopes"] = Value::String(s.clone());
             }
+            obj["orgs"] = Value::Array(a.orgs.iter().map(|o| Value::String(o.clone())).collect());
             obj
         })
         .collect();
@@ -179,6 +252,7 @@ pub fn account_meta(a: &AccountDef, is_default: bool) -> Value {
         "name": a.name,
         "username": a.username,
         "scopes": a.scopes,
+        "orgs": a.orgs,
         "is_default": is_default,
     })
 }
@@ -300,12 +374,14 @@ mod tests {
                 token: SecretString::from(TOK_A),
                 username: Some("octo-a".into()),
                 scopes: Some("repo, read:user".into()),
+                orgs: vec!["acme".into()],
             },
             AccountDef {
                 name: "client-b".into(),
                 token: SecretString::from(TOK_B),
                 username: None,
                 scopes: None,
+                orgs: Vec::new(),
             },
         ]);
         let parsed = parse_accounts(&blob, 8).expect("parses");
@@ -314,6 +390,65 @@ mod tests {
         assert_eq!(parsed[0].token.expose_secret(), TOK_A);
         assert_eq!(parsed[0].username.as_deref(), Some("octo-a"));
         assert_eq!(parsed[1].scopes, None);
+        assert_eq!(parsed[0].orgs, vec!["acme".to_string()]);
+        assert!(parsed[1].orgs.is_empty());
+    }
+
+    #[test]
+    fn parse_accounts_normalizes_orgs_and_tolerates_missing() {
+        // missing orgs key → empty; provided orgs are validated +
+        // deduped case-insensitively.
+        let blob = format!(
+            concat!(
+                "[{{\"name\": \"a\", \"token\": \"{TOK_A}\"}}, ",
+                "{{\"name\": \"b\", \"token\": \"{TOK_B}\", ",
+                "\"orgs\": [\"Exoscale\", \"exoscale\", \"acme\"]}}]"
+            ),
+            TOK_A = TOK_A,
+            TOK_B = TOK_B
+        );
+        let parsed = parse_accounts(&blob, 8).expect("parses");
+        assert!(parsed[0].orgs.is_empty(), "missing orgs key → empty");
+        assert_eq!(
+            parsed[1].orgs,
+            vec!["Exoscale".to_string(), "acme".to_string()]
+        );
+        // invalid org name → error naming the index, no token leak
+        let bad = format!("[{{\"name\": \"a\", \"token\": \"{TOK_A}\", \"orgs\": [\"a..b\"]}}]");
+        let err = parse_accounts(&bad, 8).unwrap_err();
+        assert!(err.to_string().contains("orgs[0]"));
+        assert!(!err.to_string().contains(TOK_A));
+        // non-array orgs → error
+        let bad = format!("[{{\"name\": \"a\", \"token\": \"{TOK_A}\", \"orgs\": \"acme\"}}]");
+        let err = parse_accounts(&bad, 8).unwrap_err();
+        assert!(err.to_string().contains("must be an array"));
+        assert!(!err.to_string().contains(TOK_A));
+    }
+
+    #[test]
+    fn normalize_orgs_validates_dedupes_and_caps() {
+        assert_eq!(
+            normalize_orgs(&["a".into(), "B".into(), "b".into()]).unwrap(),
+            vec!["a".to_string(), "B".to_string()]
+        );
+        assert!(normalize_orgs(&["bad name".into()]).is_err());
+        let many: Vec<String> = (0..65).map(|i| format!("org{i}")).collect();
+        let err = normalize_orgs(&many).unwrap_err();
+        assert!(err.to_string().contains("at most"));
+    }
+
+    #[test]
+    fn account_for_owner_matches_case_insensitively_in_order() {
+        let accounts = vec![
+            ("default".to_string(), vec!["Acme".to_string()]),
+            (
+                "client-b".to_string(),
+                vec!["exoscale".to_string(), "acme".to_string()],
+            ),
+        ];
+        assert_eq!(account_for_owner(&accounts, "acme"), Some("default"));
+        assert_eq!(account_for_owner(&accounts, "EXOSCALE"), Some("client-b"));
+        assert_eq!(account_for_owner(&accounts, "unknown"), None);
     }
 
     #[test]
@@ -343,6 +478,7 @@ mod tests {
             token: SecretString::from(TOK_A),
             username: None,
             scopes: None,
+            orgs: Vec::new(),
         }]);
         let arr = format!("[{},{}]", blob, blob);
         // parse with max_accounts = 1 must fail; the blob itself
@@ -456,6 +592,7 @@ mod tests {
             token: SecretString::from(TOK_A),
             username: Some("octo".into()),
             scopes: Some("repo".into()),
+            orgs: vec!["acme".into()],
         };
         let meta = account_meta(&a, true);
         let s = meta.to_string();
@@ -465,5 +602,6 @@ mod tests {
         );
         assert_eq!(meta["name"], "client-a");
         assert_eq!(meta["is_default"], true);
+        assert_eq!(meta["orgs"][0], "acme");
     }
 }

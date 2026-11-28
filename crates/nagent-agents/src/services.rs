@@ -68,6 +68,77 @@ pub struct SelectOption {
     pub label: &'static str,
 }
 
+/// Shared dropdown options for a "writing language" field, reusable
+/// by any integration that writes user-visible content (stories,
+/// comments, emails, …). The `value` is a BCP-47 primary subtag
+/// (`"fr"`, `"en"`, …) except the first entry `"auto"`, which means
+/// "no explicit language — match the user's chat language" and is
+/// treated as absent by the readers. Keep the list short and
+/// ordered by likely usage; adding a language is a one-line change
+/// here and every `FieldKind::Select` field referencing this slice
+/// picks it up automatically.
+pub const LANGUAGE_OPTIONS: &[SelectOption] = &[
+    SelectOption {
+        value: "auto",
+        label: "Auto — match the language of the conversation",
+    },
+    SelectOption {
+        value: "en",
+        label: "English",
+    },
+    SelectOption {
+        value: "fr",
+        label: "French",
+    },
+    SelectOption {
+        value: "es",
+        label: "Spanish",
+    },
+    SelectOption {
+        value: "de",
+        label: "German",
+    },
+    SelectOption {
+        value: "it",
+        label: "Italian",
+    },
+    SelectOption {
+        value: "pt",
+        label: "Portuguese",
+    },
+    SelectOption {
+        value: "nl",
+        label: "Dutch",
+    },
+    SelectOption {
+        value: "ru",
+        label: "Russian",
+    },
+    SelectOption {
+        value: "ja",
+        label: "Japanese",
+    },
+    SelectOption {
+        value: "zh",
+        label: "Chinese",
+    },
+    SelectOption {
+        value: "ko",
+        label: "Korean",
+    },
+];
+
+/// Look up the human-readable label of a [`LANGUAGE_OPTIONS`] value
+/// (case-insensitive). Returns `None` for unknown values — callers
+/// decide whether to reject or fall back to `"auto"`.
+pub fn language_label(value: &str) -> Option<&'static str> {
+    let v = value.trim().to_lowercase();
+    LANGUAGE_OPTIONS
+        .iter()
+        .find(|o| o.value == v)
+        .map(|o| o.label)
+}
+
 /// Static description of a single configurable field.
 #[derive(Debug, Clone)]
 pub struct FieldDef {
@@ -647,6 +718,26 @@ mod tests {
         assert!(s.configured);
         let s = FAKE_SERVICE_CHECKBOX.to_summary(&[], &std::collections::HashMap::new());
         assert!(s.fields[0].value.is_none(), "unfilled → no value echoed");
+    }
+
+    /// The shared [`LANGUAGE_OPTIONS`] picker starts with the
+    /// `"auto"` sentinel and carries unique BCP-47-ish values so a
+    /// `FieldKind::Select` field can reuse it verbatim and the
+    /// `language_label` lookup round-trips every value.
+    #[test]
+    fn language_options_are_unique_and_labeled() {
+        assert_eq!(LANGUAGE_OPTIONS[0].value, "auto");
+        let mut values: Vec<&str> = LANGUAGE_OPTIONS.iter().map(|o| o.value).collect();
+        let len_before = values.len();
+        values.sort_unstable();
+        values.dedup();
+        assert_eq!(values.len(), len_before, "option values must be unique");
+        for o in LANGUAGE_OPTIONS {
+            assert_eq!(language_label(o.value), Some(o.label));
+            assert!(!o.label.is_empty());
+        }
+        assert_eq!(language_label(" FR "), Some(LANGUAGE_OPTIONS[2].label));
+        assert!(language_label("xx").is_none());
     }
 
     /// A `Number` field must NOT carry an `options` array in the

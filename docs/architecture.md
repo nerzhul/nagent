@@ -374,18 +374,23 @@ an arbitrary envelope sender. See
 `docs/integrations/email.md` for the operator-facing guide.
 
 When the `github-agent` cargo feature is on, the registry also
-contains the `github` `ServiceDef` (id `"github"`, seven fields:
+contains the `github` `ServiceDef` (id `"github"`, eight fields:
 `personal_access_token` (Password, the implicit `"default"` account),
 `username` (Text, filled by the probe), `show_dashboard` (Checkbox),
 `dashboard_repos` (Text, JSON array of `"owner/repo"`, the per-user
 confidential repo list of the PRs dashboard), `default_account`
 (Text, which named account the tools use when no `account` argument
-is given), and the two out-of-band `managed_fields` `accounts`
-(JSON array of extra named tokens `{name, token, username, scopes}`,
-capped by `[agents.github].max_accounts`) and `repo_accounts`
+is given), `default_orgs` (Text, JSON array of org logins the
+`"default"` account is responsible for in the repo picker), and the
+two out-of-band `managed_fields` `accounts`
+(JSON array of extra named tokens `{name, token, username, scopes,
+orgs}`, capped by `[agents.github].max_accounts`) and `repo_accounts`
 (JSON map `"owner/repo" → account name`) — both `echo_on_edit =
 false` and never rendered or submitted by the generic integration
-form). The eleven read-only `github_*` agents resolve the account
+form). Each account's `orgs` list drives the repo picker: the owner
+list is the union of the selected orgs across accounts and an
+owner's repos are fetched with the token of the account that
+selected it. The eleven read-only `github_*` agents resolve the account
 through `resolve_account` (explicit `account` arg → saved
 `default_account` → `"default"` PAT) and call `api.github.com`
 through the shared egress pool with the
@@ -407,7 +412,7 @@ deliberately not registered in v1.
 The GitHub plugin also ships **pure-API dashboard endpoints**
 that never go through the LLM — the PR list is proxied straight
 from the caller's vault token + `dashboard_repos` via
-`nagent-github`: `GET /api/integrations/github/prs?repo=&state=&limit=&account=`,
+`nagent-github`: `GET /api/integrations/github/prs?repo=&state=&limit=&include_drafts=&account=`,
 `GET /api/integrations/github/prs/{owner}/{repo}/{number}`, plus the
 repo-picker reads `GET /api/integrations/github/owners?account=` and
 `GET /api/integrations/github/owners/{owner}/repos?account=`
@@ -415,7 +420,8 @@ repo-picker reads `GET /api/integrations/github/owners?account=` and
 `?account=` is `"all"` (the default on `/prs` — cross-account
 aggregation, rows tagged `"account"`, merged by `updated_at` desc,
 per-repo errors isolated in `repo_errors`), a named account, or
-`"default"`. They back the
+`"default"`. Draft PRs are excluded unless `?include_drafts=true`
+(the PRs tab's "Drafts" checkbox). They back the
 "PRs" top-menu tab, which appears when the integration's
 `show_dashboard` checkbox is ticked (plans 1795686864347,
 1795793328177). See

@@ -1032,6 +1032,10 @@ pub struct DashboardPrsQuery<'a> {
     /// just-merged PR disappears immediately instead of lingering
     /// for up to `cache_ttl_secs`.
     pub refresh: bool,
+    /// Keep draft PRs in the merged list. Drafts are dropped by
+    /// default: they are work in progress, and the dashboard is
+    /// meant to answer "what is ready to review?".
+    pub include_drafts: bool,
 }
 
 /// Aggregate the open (or `state`-filtered) PRs of every repo in
@@ -1116,6 +1120,9 @@ pub async fn list_dashboard_prs(
     // drop rows flagged merged so the open list stays honest.
     if q.state == "open" {
         prs.retain(|p| !p.get("merged").and_then(|m| m.as_bool()).unwrap_or(false));
+    }
+    if !q.include_drafts {
+        prs.retain(|p| !p.get("draft").and_then(|d| d.as_bool()).unwrap_or(false));
     }
     // ISO 8601 timestamps sort lexicographically; missing values
     // sink to the bottom.
@@ -1321,6 +1328,9 @@ pub struct MultiDashboardPrsQuery<'a> {
     pub enrich: bool,
     /// Skip the response-cache reads for this call.
     pub refresh: bool,
+    /// Keep draft PRs in the merged list — see
+    /// [`DashboardPrsQuery::include_drafts`].
+    pub include_drafts: bool,
     /// The persisted `github.repo_accounts` map
     /// (`"owner/repo" → account name`), when present.
     pub repo_accounts: Option<&'a std::collections::HashMap<String, String>>,
@@ -1416,6 +1426,9 @@ pub async fn list_dashboard_prs_multi(
     }
     if q.state == "open" {
         prs.retain(|p| !p.get("merged").and_then(|m| m.as_bool()).unwrap_or(false));
+    }
+    if !q.include_drafts {
+        prs.retain(|p| !p.get("draft").and_then(|d| d.as_bool()).unwrap_or(false));
     }
     // Dedupe by (repo, number): the same repo reachable through two
     // accounts appears once — first account in the list wins.

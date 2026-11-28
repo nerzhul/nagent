@@ -645,8 +645,9 @@ async fn prs_list_aggregates_filters_and_isolates_repo_errors() {
     let fx = Fixture::start().await;
     let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
 
-    // Full aggregation: 3 PRs across hello+world, sorted by
-    // updated_at desc (world's PR is the newest), and octo/secret
+    // Full aggregation: the two non-draft PRs across hello+world,
+    // sorted by updated_at desc (world's PR is the newest); the
+    // draft #9 stays out of the default list and octo/secret is
     // isolated in repo_errors instead of failing the list.
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -654,20 +655,38 @@ async fn prs_list_aggregates_filters_and_isolates_repo_errors() {
     let data = &body["data"];
     assert_eq!(data["repos"].as_array().unwrap().len(), 3);
     assert_eq!(data["state"], "open");
-    assert_eq!(data["total"], 3);
-    assert_eq!(data["count"], 3);
+    assert_eq!(data["total"], 2);
+    assert_eq!(data["count"], 2);
     let prs = data["prs"].as_array().unwrap();
     assert_eq!(prs[0]["number"], 3, "newest updated_at first");
     assert_eq!(prs[0]["repo"], "octo/world");
-    assert_eq!(prs[1]["number"], 9);
-    assert_eq!(prs[2]["number"], 7);
+    assert_eq!(prs[1]["number"], 7);
     assert_eq!(prs[1]["labels"][0]["name"], "bug");
-    assert_eq!(prs[1]["head_ref"], "fix/9");
+    assert_eq!(prs[1]["head_ref"], "fix/7");
     assert_eq!(prs[1]["base_ref"], "main");
     let errs = data["repo_errors"].as_array().unwrap();
     assert_eq!(errs.len(), 1);
     assert_eq!(errs[0]["repo"], "octo/secret");
     assert_eq!(errs[0]["status"], 404);
+
+    // ?include_drafts=true opts the draft #9 back in.
+    let resp = get(
+        app.clone(),
+        &bearer,
+        "/api/integrations/github/prs?include_drafts=true",
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    let data = &body["data"];
+    assert_eq!(data["count"], 3);
+    let draft = data["prs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["number"] == 9)
+        .expect("draft PR must be listed when include_drafts=true");
+    assert_eq!(draft["draft"], true);
 
     // ?repo= filter to one configured repo.
     let resp = get(
@@ -680,7 +699,7 @@ async fn prs_list_aggregates_filters_and_isolates_repo_errors() {
     let body = body_json(resp).await;
     let data = &body["data"];
     assert_eq!(data["filter"], "octo/hello");
-    assert_eq!(data["count"], 2);
+    assert_eq!(data["count"], 1);
     assert!(data["prs"]
         .as_array()
         .unwrap()
@@ -729,10 +748,11 @@ async fn prs_enrich_attaches_cached_ci_status() {
     // With ?enrich=true each returned row carries a ci object:
     // world#3 → pending (status-API fallback), hello#9 → failure,
     // hello#7 → success; the url points at the PR's /checks tab.
+    // `include_drafts=true` keeps the draft #9 in the enriched set.
     let resp = get(
         app.clone(),
         &bearer,
-        "/api/integrations/github/prs?enrich=true",
+        "/api/integrations/github/prs?enrich=true&include_drafts=true",
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -768,7 +788,7 @@ async fn prs_enrich_attaches_cached_ci_status() {
     let resp = get(
         app.clone(),
         &bearer,
-        "/api/integrations/github/prs?enrich=true",
+        "/api/integrations/github/prs?enrich=true&include_drafts=true",
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -785,15 +805,20 @@ async fn prs_refresh_bypasses_cache_and_open_list_drops_merged() {
     let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
 
     // state=open drops rows flagged merged, even when a (stale)
-    // cached page carries one (#5).
+    // cached page carries one (#5); the draft #9 is dropped too
+    // because ?include_drafts is not set.
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
     let prs = body["data"]["prs"].as_array().unwrap();
-    assert_eq!(body["data"]["count"], 3);
+    assert_eq!(body["data"]["count"], 2);
     assert!(
         prs.iter().all(|p| p["number"] != 5),
         "merged PRs must be filtered out of the open list"
+    );
+    assert!(
+        prs.iter().all(|p| p["number"] != 9),
+        "draft PRs are hidden unless include_drafts=true"
     );
 
     // A plain call is served from the response cache: flipping the
@@ -801,7 +826,7 @@ async fn prs_refresh_bypasses_cache_and_open_list_drops_merged() {
     fx.set_extra_pr(true);
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
     let body = body_json(resp).await;
-    assert_eq!(body["data"]["count"], 3, "within TTL the cache answers");
+    assert_eq!(body["data"]["count"], 2, "within TTL the cache answers");
 
     // ?refresh=true skips the cache read and writes the fresh page
     // through.
@@ -813,7 +838,7 @@ async fn prs_refresh_bypasses_cache_and_open_list_drops_merged() {
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
-    assert_eq!(body["data"]["count"], 4, "refresh must bypass the cache");
+    assert_eq!(body["data"]["count"], 3, "refresh must bypass the cache");
     assert!(body["data"]["prs"]
         .as_array()
         .unwrap()
@@ -824,7 +849,7 @@ async fn prs_refresh_bypasses_cache_and_open_list_drops_merged() {
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
     let body = body_json(resp).await;
     assert_eq!(
-        body["data"]["count"], 4,
+        body["data"]["count"], 3,
         "refresh writes through to the cache"
     );
 }
@@ -878,7 +903,12 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     // Owners: self + orgs from /user/orgs + owners only reachable
     // through accessible repos (secretcorp is an outside-
     // collaborator org, absent from /user/orgs).
-    let resp = get(app.clone(), &bearer, "/api/integrations/github/owners").await;
+    let resp = get(
+        app.clone(),
+        &bearer,
+        "/api/integrations/github/owners?account=default",
+    )
+    .await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
     assert_eq!(body["data"]["user"], "octo");
@@ -918,7 +948,7 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     let resp = get(
         app.clone(),
         &bearer,
-        "/api/integrations/github/owners/secretcorp/repos",
+        "/api/integrations/github/owners/secretcorp/repos?account=default",
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -932,7 +962,7 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     let resp = get(
         app.clone(),
         &bearer,
-        "/api/integrations/github/owners/acme/repos",
+        "/api/integrations/github/owners/acme/repos?account=default",
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -945,7 +975,7 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     let resp = get(
         app.clone(),
         &bearer,
-        "/api/integrations/github/owners/octo/repos",
+        "/api/integrations/github/owners/octo/repos?account=default",
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -958,7 +988,7 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     let resp = get(
         app.clone(),
         &bearer,
-        "/api/integrations/github/owners/octo/repos?include_archived=true",
+        "/api/integrations/github/owners/octo/repos?account=default&include_archived=true",
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -985,7 +1015,7 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     let resp = get(
         app.clone(),
         &bearer,
-        "/api/integrations/github/owners/a..b/repos",
+        "/api/integrations/github/owners/a..b/repos?account=default",
     )
     .await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
@@ -996,7 +1026,7 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     let resp = get(
         app.clone(),
         &bearer,
-        "/api/integrations/github/owners/nope/repos",
+        "/api/integrations/github/owners/nope/repos?account=default",
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -1009,7 +1039,12 @@ async fn owners_pagination_walks_pages_until_short_page_and_caches() {
     let fx = Fixture::start_paged().await;
     let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
 
-    let resp = get(app.clone(), &bearer, "/api/integrations/github/owners").await;
+    let resp = get(
+        app.clone(),
+        &bearer,
+        "/api/integrations/github/owners?account=default",
+    )
+    .await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
     let owners = body["data"]["owners"].as_array().unwrap();
@@ -1046,7 +1081,7 @@ async fn owners_pagination_walks_pages_until_short_page_and_caches() {
     let resp = get(
         app.clone(),
         &bearer,
-        "/api/integrations/github/owners/octo/repos",
+        "/api/integrations/github/owners/octo/repos?account=default",
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -1063,7 +1098,7 @@ async fn owners_pagination_walks_pages_until_short_page_and_caches() {
     let resp = get(
         app.clone(),
         &bearer,
-        "/api/integrations/github/owners/secretcorp/repos",
+        "/api/integrations/github/owners/secretcorp/repos?account=default",
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -1083,8 +1118,8 @@ async fn dashboard_responses_never_carry_the_token() {
         "/api/integrations/github/prs",
         "/api/integrations/github/prs?repo=octo/nope",
         "/api/integrations/github/prs/octo/secret/1",
-        "/api/integrations/github/owners",
-        "/api/integrations/github/owners/nope/repos",
+        "/api/integrations/github/owners?account=default",
+        "/api/integrations/github/owners/nope/repos?account=default",
     ] {
         let resp = get(app.clone(), &bearer, uri).await;
         let bytes = axum::body::to_bytes(resp.into_body(), 8 * 1024 * 1024)

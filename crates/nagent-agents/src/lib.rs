@@ -74,6 +74,6 @@ pub use egress::{
     MIN_TIMEOUT_MS,
 };
 pub use services::{
-    FieldDef, FieldKind, FieldSummary, ServiceDef, ServiceRegistry, ServiceSummary,
-    ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD,
+    language_label, FieldDef, FieldKind, FieldSummary, SelectOption, ServiceDef, ServiceRegistry,
+    ServiceSummary, ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, LANGUAGE_OPTIONS,
 };

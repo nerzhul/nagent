@@ -148,6 +148,25 @@ pub const GITHUB_SERVICE: ServiceDef = ServiceDef {
             echo_on_edit: ECHO_ON_EDIT_NON_PASSWORD,
         },
         FieldDef {
+            key: "default_orgs",
+            label: "Default account organizations",
+            kind: FieldKind::Text,
+            required: false,
+            help: Some(
+                "Org logins the `default` account (the personal access token above) is \
+                 responsible for, as a JSON array of `\"org-login\"` strings (e.g. \
+                 `[\"exoscale\"]`). The repo picker lists exactly these orgs for the \
+                 default account and fetches their repos with its token. The \
+                 integrations form renders this as an org checkbox list fed by \
+                 `GET /api/integrations/github/owners?account=default`.",
+            ),
+            placeholder: Some("[\"exoscale\"]"),
+            options: &[],
+            // Org names are not secrets: the saved JSON echoes back
+            // so the checkbox list re-renders pre-checked.
+            echo_on_edit: ECHO_ON_EDIT_NON_PASSWORD,
+        },
+        FieldDef {
             key: "accounts",
             label: "Additional GitHub accounts",
             kind: FieldKind::Text,

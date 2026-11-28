@@ -1619,6 +1619,52 @@ function attachGithubReposPickerButton(form) {
 // (`accounts` is in `managed_fields`), and tokens are write-only in
 // this UI: never pre-filled, never echoed back (AGENTS.md §6).
 const GITHUB_ACCOUNTS_PATH = "/api/integrations/github/accounts";
+const GITHUB_PROBE_ORGS_PATH = "/api/integrations/github/probe-orgs";
+const GITHUB_OWNERS_PATH = "/api/integrations/github/owners";
+
+// Live org logins visible to one configured account (used to feed the
+// org checkbox list of that account). `?account=<name>` returns the
+// account's live owner list; self is excluded.
+async function fetchGithubOwnerOrgLogins(account) {
+  const body = await githubAccountsApi(
+    `${GITHUB_OWNERS_PATH}?account=${encodeURIComponent(account)}`,
+    { method: "GET" },
+  );
+  const owners = (body && body.data && body.data.owners) || [];
+  return owners
+    .filter((o) => o && o.via !== "self" && typeof o.login === "string")
+    .map((o) => o.login);
+}
+
+// Render a checkbox list of org logins into `container`; `selected`
+// pre-checks. `onChange(picked)` fires on every toggle with the
+// current selection (original casing preserved).
+function renderOrgCheckboxes(container, available, selected, onChange) {
+  container.replaceChildren();
+  const selectedLower = new Set((selected || []).map((s) => s.toLowerCase()));
+  if (!available.length) {
+    const small = document.createElement("small");
+    small.textContent = "No organizations visible with this token.";
+    container.appendChild(small);
+    onChange([]);
+    return;
+  }
+  const boxes = [];
+  const emit = () => onChange(boxes.filter((b) => b.checked).map((b) => b.dataset.org));
+  for (const login of available) {
+    const label = document.createElement("label");
+    label.className = "gh-org-option";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = selectedLower.has(login.toLowerCase());
+    cb.dataset.org = login;
+    cb.addEventListener("change", emit);
+    boxes.push(cb);
+    label.append(cb, document.createTextNode(` ${login}`));
+    container.appendChild(label);
+  }
+  emit();
+}
 
 async function githubAccountsApi(path, options) {
   const resp = await fetch(path, {
@@ -1682,6 +1728,21 @@ function attachGithubAccountsSection(form, actions, _svc) {
     form.appendChild(defaultSelect);
   }
 
+  // Same swap for `default_orgs`: the declared Text input becomes a
+  // hidden input carrying the JSON array (so the generic submit ships
+  // it), plus a checkbox list fed by the default account's live
+  // owner list. The checkboxes write the hidden input on every change.
+  const defaultOrgsInput = form.querySelector('[data-key="default_orgs"]');
+  let defaultOrgsHidden = null;
+  if (defaultOrgsInput && defaultOrgsInput.closest(".chat-integration-field")) {
+    defaultOrgsHidden = document.createElement("input");
+    defaultOrgsHidden.type = "hidden";
+    defaultOrgsHidden.name = "default_orgs";
+    defaultOrgsHidden.dataset.key = "default_orgs";
+    defaultOrgsHidden.value = defaultOrgsInput.value || "[]";
+    defaultOrgsInput.replaceWith(defaultOrgsHidden);
+  }
+
   const section = document.createElement("div");
   section.className = "chat-integration-field gh-accounts-section";
   const heading = document.createElement("span");
@@ -1709,14 +1770,60 @@ function attachGithubAccountsSection(form, actions, _svc) {
   tokenInput.type = "password";
   tokenInput.placeholder = "ghp_… personal access token";
   tokenInput.autocomplete = "new-password";
+  const loadOrgsBtn = document.createElement("button");
+  loadOrgsBtn.type = "button";
+  loadOrgsBtn.className = "ghost";
+  loadOrgsBtn.textContent = "Load orgs";
+  loadOrgsBtn.title = "List the organizations this token can see (GET /user/orgs)";
   const addBtn = document.createElement("button");
   addBtn.type = "button";
   addBtn.className = "ghost";
   addBtn.textContent = "Add account";
   addRow.appendChild(nameInput);
   addRow.appendChild(tokenInput);
+  addRow.appendChild(loadOrgsBtn);
   addRow.appendChild(addBtn);
   section.appendChild(addRow);
+
+  // Org checkboxes for the account being added (fed by probe-orgs
+  // with the token typed above).
+  const addOrgsBox = document.createElement("div");
+  addOrgsBox.className = "gh-org-picker";
+  section.appendChild(addOrgsBox);
+  let addOrgsAvailable = [];
+  const addOrgsSelected = new Set();
+
+  loadOrgsBtn.addEventListener("click", async () => {
+    const token = tokenInput.value;
+    if (!token) {
+      setStatus("Enter a token first to load its organizations.", "error");
+      return;
+    }
+    loadOrgsBtn.disabled = true;
+    setStatus("Loading organizations…", "pending");
+    try {
+      const body = await githubAccountsApi(GITHUB_PROBE_ORGS_PATH, {
+        method: "POST",
+        body: JSON.stringify({ token }),
+      });
+      addOrgsAvailable = (body.orgs || []).map((o) => o.login).filter(Boolean);
+      addOrgsSelected.clear();
+      renderOrgCheckboxes(addOrgsBox, addOrgsAvailable, [], (picked) => {
+        addOrgsSelected.clear();
+        for (const p of picked) addOrgsSelected.add(p);
+      });
+      setStatus(
+        addOrgsAvailable.length
+          ? `Loaded ${addOrgsAvailable.length} org(s) — tick the ones this account should serve.`
+          : "This token sees no organization.",
+        "ok",
+      );
+    } catch (e) {
+      setStatus(e.message, "error");
+    } finally {
+      loadOrgsBtn.disabled = false;
+    }
+  });
 
   const status = document.createElement("p");
   status.className = "prs-status";
@@ -1775,8 +1882,92 @@ function attachGithubAccountsSection(form, actions, _svc) {
           badge.textContent = "default";
           label.appendChild(badge);
         }
+        if (acc.orgs && acc.orgs.length) {
+          const orgsSpan = document.createElement("span");
+          orgsSpan.className = "gh-accounts-orgs";
+          for (const org of acc.orgs) {
+            const badge = document.createElement("span");
+            badge.className = "gh-accounts-org-badge";
+            badge.textContent = org;
+            orgsSpan.appendChild(badge);
+          }
+          label.appendChild(orgsSpan);
+        }
         top.appendChild(label);
         li.appendChild(top);
+
+        // Org editor for this account: checkboxes fed by the account's
+        // live owner list. For "default" the pick writes the hidden
+        // `default_orgs` input (saved by the generic form submit); for
+        // named accounts a Save button POSTs {name, orgs} without a
+        // token (the saved token is kept).
+        const orgsEditor = document.createElement("div");
+        orgsEditor.className = "gh-org-picker";
+        orgsEditor.hidden = true;
+        const editOrgsBtn = document.createElement("button");
+        editOrgsBtn.type = "button";
+        editOrgsBtn.className = "ghost";
+        editOrgsBtn.textContent = "Edit orgs";
+        let picked = [...(acc.orgs || [])];
+        editOrgsBtn.addEventListener("click", async () => {
+          if (!orgsEditor.hidden) {
+            orgsEditor.hidden = true;
+            editOrgsBtn.textContent = "Edit orgs";
+            return;
+          }
+          editOrgsBtn.disabled = true;
+          setStatus(`Loading organizations for \`${acc.name}\`…`, "pending");
+          try {
+            const available = await fetchGithubOwnerOrgLogins(acc.name);
+            renderOrgCheckboxes(orgsEditor, available, acc.orgs || [], (p) => {
+              picked = p;
+              if (acc.name === "default" && defaultOrgsHidden) {
+                defaultOrgsHidden.value = JSON.stringify(p);
+              }
+            });
+            orgsEditor.hidden = false;
+            editOrgsBtn.textContent = "Hide orgs";
+            setStatus("", "");
+          } catch (e) {
+            setStatus(e.message, "error");
+          } finally {
+            editOrgsBtn.disabled = false;
+          }
+        });
+        let saveOrgsBtn = null;
+        if (acc.name !== "default") {
+          saveOrgsBtn = document.createElement("button");
+          saveOrgsBtn.type = "button";
+          saveOrgsBtn.className = "ghost";
+          saveOrgsBtn.textContent = "Save orgs";
+          saveOrgsBtn.addEventListener("click", async () => {
+            saveOrgsBtn.disabled = true;
+            try {
+              await githubAccountsApi(GITHUB_ACCOUNTS_PATH, {
+                method: "POST",
+                body: JSON.stringify({ name: acc.name, orgs: picked }),
+              });
+              acc.orgs = picked;
+              setStatus(`Saved orgs for \`${acc.name}\`.`, "ok");
+              await renderAccounts();
+            } catch (e) {
+              setStatus(e.message, "error");
+              saveOrgsBtn.disabled = false;
+            }
+          });
+        }
+        li.appendChild(orgsEditor);
+        const orgsControls = document.createElement("div");
+        orgsControls.className = "gh-accounts-row-controls";
+        orgsControls.appendChild(editOrgsBtn);
+        if (saveOrgsBtn) orgsControls.appendChild(saveOrgsBtn);
+        if (acc.name === "default" && defaultOrgsHidden) {
+          const note = document.createElement("span");
+          note.className = "gh-accounts-note";
+          note.textContent = "Saved with the form's Save button.";
+          orgsControls.appendChild(note);
+        }
+        li.appendChild(orgsControls);
 
         const controls = document.createElement("div");
         controls.className = "gh-accounts-row-controls";
@@ -1867,12 +2058,19 @@ function attachGithubAccountsSection(form, actions, _svc) {
     }
     addBtn.disabled = true;
     try {
+      const body = { name, token };
+      // Only send `orgs` when the user actually loaded the org list —
+      // otherwise an update would silently clear a saved selection.
+      if (addOrgsAvailable.length) body.orgs = [...addOrgsSelected];
       await githubAccountsApi(GITHUB_ACCOUNTS_PATH, {
         method: "POST",
-        body: JSON.stringify({ name, token }),
+        body: JSON.stringify(body),
       });
       nameInput.value = "";
       tokenInput.value = "";
+      addOrgsBox.replaceChildren();
+      addOrgsAvailable = [];
+      addOrgsSelected.clear();
       setStatus(`Added \`${name}\`.`, "ok");
       await renderAccounts();
     } catch (e) {
@@ -2109,13 +2307,36 @@ async function openIntegrationEditor(svc) {
 }
 
 function openEditor(svc) {
+  const previouslyFocused = document.activeElement;
   const overlay = document.createElement("div");
   overlay.className = "chat-integration-overlay";
 
-  const modal = document.createElement("div");
-  modal.className = "chat-integration-modal";
-  modal.setAttribute("role", "dialog");
-  modal.setAttribute("aria-modal", "true");
+  const drawer = document.createElement("div");
+  drawer.className = "chat-integration-drawer";
+  drawer.setAttribute("role", "dialog");
+  drawer.setAttribute("aria-modal", "true");
+  drawer.setAttribute("aria-label", `Configure ${svc.display_name}`);
+
+  const close = () => {
+    document.removeEventListener("keydown", onKeydown, true);
+    overlay.remove();
+    if (previouslyFocused && typeof previouslyFocused.focus === "function") {
+      previouslyFocused.focus();
+    }
+  };
+  const onKeydown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  };
+
+  const header = document.createElement("div");
+  header.className = "chat-integration-drawer-head";
+
+  const titleRow = document.createElement("div");
+  titleRow.className = "chat-integration-drawer-title-row";
 
   const title = document.createElement("h3");
   title.textContent = `Configure ${svc.display_name}`;
@@ -2125,13 +2346,22 @@ function openEditor(svc) {
   // blurb; falls back to the generic "encrypted at rest"
   // reassurance for any future ServiceDef.
   const subtitle = document.createElement("span");
-  subtitle.className = "chat-integration-modal-subtitle";
+  subtitle.className = "chat-integration-drawer-subtitle";
   subtitle.textContent = MODAL_SUBTITLES[svc.id] ||
     "Credentials are encrypted with AES-256-GCM at rest. The chat agents use them when you ask the assistant to read or act on this service.";
   title.appendChild(subtitle);
-  modal.appendChild(title);
 
-  // Operator-facing setup guide. Lives inside the modal (not
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "chat-integration-drawer-close";
+  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", close);
+
+  titleRow.append(title, closeBtn);
+  header.appendChild(titleRow);
+
+  // Operator-facing setup guide. Lives inside the drawer (not
   // on the card) so the link is always one click away from
   // the form the user is filling out — CalDAV's
   // Nextcloud/Fastmail/iCloud specifics and the X Developer
@@ -2142,13 +2372,17 @@ function openEditor(svc) {
   // documentation still render cleanly.
   if (svc.docs_url) {
     const docs = document.createElement("a");
-    docs.className = "chat-integration-modal-docs";
+    docs.className = "chat-integration-drawer-docs";
     docs.href = svc.docs_url;
     docs.target = "_blank";
     docs.rel = "noopener noreferrer";
     docs.textContent = "Setup guide →";
-    modal.appendChild(docs);
+    header.appendChild(docs);
   }
+  drawer.appendChild(header);
+
+  const body = document.createElement("div");
+  body.className = "chat-integration-drawer-body";
 
   const form = document.createElement("form");
   form.className = "chat-integration-form";
@@ -2162,7 +2396,8 @@ function openEditor(svc) {
     if (managed.has(f.key)) continue;
     form.appendChild(buildFormField(f));
   }
-  modal.appendChild(form);
+  body.appendChild(form);
+  drawer.appendChild(body);
 
   // Plan 1790963194218: the CalDAV `ServiceDef` ships a
   // setup-only probe endpoint. The chat agents only know how
@@ -2174,7 +2409,7 @@ function openEditor(svc) {
   // /api/integrations/caldav/credentials` flow as any other
   // integration.
   if (svc.id === CALDAV_SERVICE_ID) {
-    attachCalDavDiscover(form, modal);
+    attachCalDavDiscover(form, drawer);
   }
 
   const actions = document.createElement("div");
@@ -2193,7 +2428,7 @@ function openEditor(svc) {
     del.addEventListener("click", async () => {
       try {
         await deleteCredentials(svc.id);
-        overlay.remove();
+        close();
         await renderList();
         document.dispatchEvent(
           new CustomEvent("integrationsupdated", { detail: { service: svc.id } }),
@@ -2218,7 +2453,7 @@ function openEditor(svc) {
   cancel.className = "ghost";
   cancel.textContent = "Cancel";
   cancel.dataset.action = "cancel";
-  cancel.addEventListener("click", () => overlay.remove());
+  cancel.addEventListener("click", close);
   actions.appendChild(cancel);
 
   const save = document.createElement("button");
@@ -2247,7 +2482,7 @@ function openEditor(svc) {
     // before the user starts changing the dropdown so
     // the very first `change` event surfaces a default.
     attachEmailPortAutofill(form, svc.id);
-    attachEmailTestButton(form, modal, actions, svc.id);
+    attachEmailTestButton(form, drawer, actions, svc.id);
   }
   if (svc.id === GITHUB_SERVICE_ID) {
     attachGithubTestButton(form, actions);
@@ -2291,7 +2526,7 @@ function openEditor(svc) {
     }
     try {
       await putCredentials(svc.id, fields);
-      overlay.remove();
+      close();
       await renderList();
       // Let the top-level UI re-evaluate integration-driven
       // surfaces (e.g. the Shortcut "Stories" tab visibility)
@@ -2304,8 +2539,16 @@ function openEditor(svc) {
       alert(`Save failed: ${err.message}`);
     }
   });
-  overlay.appendChild(modal);
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) close();
+  });
+  document.addEventListener("keydown", onKeydown, true);
+
+  overlay.appendChild(drawer);
   document.body.appendChild(overlay);
+
+  const firstControl = form.querySelector("input, select, textarea");
+  if (firstControl) firstControl.focus();
 }
 
 async function putCredentials(serviceId, fields) {

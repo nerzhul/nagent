@@ -51,6 +51,11 @@
 //! - `story_templates` (Text, JSON array) — the per-user story
 //!   shortcuts applied through `shortcut_create_story`'s
 //!   `template` argument.
+//! - `language` (Select, [`LANGUAGE_OPTIONS`]) — the BCP-47
+//!   language the write tools (`shortcut_create_story`, and the
+//!   future `shortcut_add_comment`) write story names /
+//!   descriptions / comments in. `"auto"` (or empty) means "match
+//!   the language of the user's chat message".
 //!
 //! Per `docs/architecture.md` §2.6, `ServiceDef` is plain data so
 //! the file lives in the `nagent-agents` crate; the runtime
@@ -60,6 +65,7 @@
 
 use crate::services::{
     FieldDef, FieldKind, ServiceDef, ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD,
+    LANGUAGE_OPTIONS,
 };
 
 /// `shortcut` integration entry in the per-user service catalogue.
@@ -278,6 +284,25 @@ pub const SHORTCUT_SERVICE: ServiceDef = ServiceDef {
             options: &[],
             // Not a secret: the saved JSON echoes back so the editor
             // reopens with the templates intact.
+            echo_on_edit: ECHO_ON_EDIT_NON_PASSWORD,
+        },
+        FieldDef {
+            key: "language",
+            label: "Language for new stories and comments",
+            kind: FieldKind::Select,
+            required: false,
+            help: Some(
+                "Language the Shortcut write tools write story names, descriptions and \
+                 comments in (`shortcut_create_story`, and the future `shortcut_add_comment`). \
+                 Pick a language in the dropdown — `Auto` (the default) matches the language \
+                 of the user's chat message. The saved value is a BCP-47 primary subtag \
+                 (`fr`, `en`, …) stored in the vault; the chat tool reports the resolved \
+                 language in its response.",
+            ),
+            placeholder: None,
+            options: LANGUAGE_OPTIONS,
+            // Not a secret: the saved language echoes back so the
+            // dropdown re-selects it when the form reopens.
             echo_on_edit: ECHO_ON_EDIT_NON_PASSWORD,
         },
     ],

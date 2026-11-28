@@ -1,15 +1,16 @@
 // nagent — GitHub dashboard repo picker (plan 1795686864347).
 //
 // Dedicated UI for choosing which repositories the "PRs" dashboard
-// shows. It lists the owners the saved PAT has access to (the user's
-// own login + every org they belong to), then shows each owner's
-// repos as a checkbox list; repos already present in the per-user
-// `dashboard_repos` vault field render pre-checked.
+// shows. It lists the orgs selected per configured GitHub account
+// (plus the caller's own login, served by the "default" account),
+// then shows each owner's repos as a checkbox list — fetched with the
+// token of the account that selected the org. Repos already present
+// in the per-user `dashboard_repos` vault field render pre-checked.
 //
 // Data sources (pure API, never the LLM):
 //   GET /api/integrations/github            → current dashboard_repos
-//   GET /api/integrations/github/owners     → {user, orgs:[…]}
-//   GET /api/integrations/github/owners/:owner/repos → {owner, repos:[…]}
+//   GET /api/integrations/github/owners     → {user, owners:[{login, via, account}]}
+//   GET /api/integrations/github/owners/:owner/repos?account=<acc> → {owner, repos:[…]}
 // Every repo offered comes from an access-scoped GitHub call, so
 // checking a box is inherently an access-verified add.
 //
@@ -91,8 +92,11 @@
   async function open() {
     // --- state -------------------------------------------------------------
     let saved = [];
-    let owners = null; // {user, orgs:[{login, avatar_url}]}
+    let owners = null; // {user, owners:[{login, via, account}]}
     let selectedOwner = null;
+    // owner login → the account whose selected orgs contain it; its
+    // token serves that owner's repo list.
+    const ownerAccounts = new Map();
     let ownerRepos = []; // [{full_name, private, archived, description, …}]
     let showArchived = false;
     const selected = new Set();
@@ -114,7 +118,7 @@
     const sub = el(
       "p",
       "gh-picker-sub",
-      "Tick the repositories shown in the PRs tab. Only owners and repos your GitHub token can access are listed.",
+      "Tick the repositories shown in the PRs tab. Owners and repos are merged across every configured GitHub account.",
     );
     header.appendChild(sub);
     header.id = "gh-picker-title";
@@ -192,12 +196,12 @@
     function renderOwners() {
       ownersList.replaceChildren();
       if (!owners) return;
-      // `owners.owners` = [{login, via: "self"|"org"|"repo"}]; the
-      // self entry renders as "Your repositories (@login)", the rest
-      // as plain owner names (orgs AND owners only reachable through
-      // accessible repos, e.g. private outside-collaborator repos).
+      // `owners.owners` = [{login, via, account}]; the self entry
+      // renders as "Your repositories (@login)", org entries as the
+      // org name with a small badge naming the account that serves it.
       const entries = (owners.owners || []).map((o) => ({
         login: o.login,
+        account: o.account || "default",
         self: o.via === "self",
       }));
       for (const entry of entries) {
@@ -205,9 +209,16 @@
         const btn = el(
           "button",
           "gh-picker-owner" + (entry.login === selectedOwner ? " active" : ""),
-          entry.self ? `Your repositories (@${entry.login})` : entry.login,
         );
         btn.type = "button";
+        btn.appendChild(
+          document.createTextNode(
+            entry.self ? `Your repositories (@${entry.login})` : entry.login,
+          ),
+        );
+        if (!entry.self) {
+          btn.appendChild(el("span", "gh-picker-owner-account", entry.account));
+        }
         btn.addEventListener("click", () => {
           selectedOwner = entry.login;
           renderOwners();
@@ -263,9 +274,12 @@
       loaderLi.appendChild(loaderEl(`Loading ${owner}'s repositories…`));
       reposList.appendChild(loaderLi);
       try {
-        const qs = showArchived ? "?include_archived=true" : "";
+        // The owner's repo list is fetched with the token of the
+        // account that selected this org.
+        const qs = new URLSearchParams({ account: ownerAccounts.get(owner) || "default" });
+        if (showArchived) qs.set("include_archived", "true");
         const body = await apiFetch(
-          `${OWNERS_PATH}/${encodeURIComponent(owner)}/repos${qs}`,
+          `${OWNERS_PATH}/${encodeURIComponent(owner)}/repos?${qs.toString()}`,
         );
         ownerRepos = (body.data && body.data.repos) || [];
         renderRepos();
@@ -275,7 +289,7 @@
         renderRepos();
         setStatus(
           e.status === 404
-            ? `No access to ${owner} with the saved token.`
+            ? `No configured account covers ${owner} — add the org to an account first.`
             : `Failed to load ${owner}'s repositories: ${e.message}`,
           "error",
         );
@@ -323,6 +337,10 @@
       for (const r of saved) selected.add(r);
       updateCount();
       owners = (await apiFetch(OWNERS_PATH)).data;
+      ownerAccounts.clear();
+      for (const o of owners.owners || []) {
+        if (o.login) ownerAccounts.set(o.login, o.account || "default");
+      }
       const ownerList = owners.owners || [];
       selectedOwner =
         owners.user || (ownerList[0] && ownerList[0].login) || null;

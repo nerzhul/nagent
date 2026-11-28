@@ -145,6 +145,11 @@ pub struct ListPrsQuery {
     /// resolved to the account that can read it.
     #[serde(default)]
     pub account: Option<String>,
+    /// Keep draft PRs in the list. Defaults to `false` — the
+    /// dashboard shows ready-to-review work only; the UI's
+    /// "Drafts" checkbox opts back in.
+    #[serde(default)]
+    pub include_drafts: Option<bool>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -220,17 +225,38 @@ async fn vault_accounts(
     state: &GithubApiState,
     user_id: Uuid,
 ) -> Result<Vec<(String, SecretString)>, Response> {
+    Ok(vault_accounts_full(state, user_id)
+        .await?
+        .into_iter()
+        .map(|(n, t, _)| (n, t))
+        .collect())
+}
+
+/// Every configured account as `(name, token, orgs)`, default first
+/// (`personal_access_token` + the saved `default_orgs`), then the
+/// parsed `github.accounts` blob (cap `max_accounts`). The `orgs`
+/// list is what the repo picker exposes for that account.
+// See `vault_field` for why the `Response` error variant is not boxed.
+#[allow(clippy::result_large_err)]
+async fn vault_accounts_full(
+    state: &GithubApiState,
+    user_id: Uuid,
+) -> Result<Vec<(String, SecretString, Vec<String>)>, Response> {
     use secrecy::ExposeSecret;
-    let mut out: Vec<(String, SecretString)> = Vec::new();
+    let mut out: Vec<(String, SecretString, Vec<String>)> = Vec::new();
     if let Some(pat) = vault_field(state, user_id, "personal_access_token").await? {
-        out.push((nagent_github::DEFAULT_ACCOUNT_NAME.to_string(), pat));
+        out.push((
+            nagent_github::DEFAULT_ACCOUNT_NAME.to_string(),
+            pat,
+            vault_default_orgs(state, user_id).await,
+        ));
     }
     if let Some(blob) = vault_field(state, user_id, "accounts").await? {
         let defs =
             nagent_github::parse_accounts(blob.expose_secret(), state.client.cfg.max_accounts)
                 .map_err(|e| error_response(StatusCode::BAD_REQUEST, e.to_string()))?;
         for def in defs {
-            out.push((def.name, def.token));
+            out.push((def.name, def.token, def.orgs));
         }
     }
     if out.is_empty() {
@@ -242,6 +268,53 @@ async fn vault_accounts(
         ));
     }
     Ok(out)
+}
+
+/// The caller's `github.default_orgs` vault field: the org logins
+/// the `default` account (the personal access token) is responsible
+/// for. Parsed leniently — a corrupt blob yields an empty list.
+async fn vault_default_orgs(state: &GithubApiState, user_id: Uuid) -> Vec<String> {
+    use secrecy::ExposeSecret;
+    match vault_field(state, user_id, "default_orgs").await {
+        Ok(Some(v)) => serde_json::from_str::<Vec<String>>(v.expose_secret())
+            .ok()
+            .and_then(|orgs| nagent_github::normalize_orgs(&orgs).ok())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// `(account, orgs)` pairs for every configured account, default
+/// first — the input of [`nagent_github::account_for_owner`].
+// See `vault_field` for why the `Response` error variant is not boxed.
+#[allow(clippy::result_large_err)]
+async fn vault_account_orgs(
+    state: &GithubApiState,
+    user_id: Uuid,
+) -> Result<Vec<(String, Vec<String>)>, Response> {
+    Ok(vault_accounts_full(state, user_id)
+        .await?
+        .into_iter()
+        .map(|(n, _, orgs)| (n, orgs))
+        .collect())
+}
+
+/// The saved `github.username` (the default account's GitHub login),
+/// if any — the picker's "self" owner is always served by the
+/// `default` account.
+async fn vault_username(state: &GithubApiState, user_id: Uuid) -> Option<String> {
+    use secrecy::ExposeSecret;
+    match vault_field(state, user_id, "username").await {
+        Ok(Some(v)) => {
+            let s = v.expose_secret().trim().to_string();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        }
+        _ => None,
+    }
 }
 
 /// The caller's `github.default_account` vault field, defaulting to
@@ -396,7 +469,7 @@ fn audit_outcome(e: &GithubError) -> ProbeOutcome {
     }
 }
 
-/// `GET /api/integrations/github/prs?repo=&state=open&limit=&enrich=&refresh=&account=`
+/// `GET /api/integrations/github/prs?repo=&state=open&limit=&enrich=&refresh=&account=&include_drafts=`
 ///
 /// `?account=` (plan 1795793328177): absent or `all` aggregates
 /// across every configured account (each `dashboard_repos` entry
@@ -477,6 +550,7 @@ pub async fn list_prs(
                 limit: q.limit.unwrap_or(50),
                 enrich: q.enrich.unwrap_or(false),
                 refresh: q.refresh.unwrap_or(false),
+                include_drafts: q.include_drafts.unwrap_or(false),
                 repo_accounts: Some(&repo_accounts),
             };
             match nagent_github::list_dashboard_prs_multi(&state.client, &refs, user.id, &query)
@@ -515,6 +589,7 @@ pub async fn list_prs(
                 limit: q.limit.unwrap_or(50),
                 enrich: q.enrich.unwrap_or(false),
                 refresh: q.refresh.unwrap_or(false),
+                include_drafts: q.include_drafts.unwrap_or(false),
             };
             match nagent_github::list_dashboard_prs(
                 &state.client,
@@ -639,11 +714,18 @@ pub async fn get_pr(
     }
 }
 
-/// `GET /api/integrations/github/owners?account=` — user login +
-/// orgs, backing the repo picker's owner list. `?account=` (plan
-/// 1795793328177): a name or `"default"` (the default — the saved
-/// `default_account` when set); `"all"` merges the owner lists
-/// across every configured account, deduped by login.
+/// `GET /api/integrations/github/owners?account=` — backing the
+/// repo picker's owner list.
+///
+/// - no `account` param: the picker's org-union view — the union of
+///   the orgs **selected per account** (`github.default_orgs` for
+///   `default`, `orgs` inside each `github.accounts` entry), each
+///   tagged with the `account` that will serve its repos, plus the
+///   caller's own login (`via: "self"`, served by `default`). No
+///   upstream call: the list is exactly what the user selected.
+/// - `?account=all`: live fan-out across every configured account,
+///   merged + deduped by login (plan 1795793328177).
+/// - `?account=<name>` / `"default"`: one account's live owner list.
 pub async fn list_owners(
     State(state): State<GithubApiState>,
     axum::Extension(user): axum::Extension<AuthUser>,
@@ -654,6 +736,43 @@ pub async fn list_owners(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    // Org-union mode (no `account` param): build the picker's owner
+    // list from the per-account org selections — no live GitHub call.
+    if account_param.is_none() {
+        let orgs = match vault_account_orgs(&state, user.id).await {
+            Ok(v) => v,
+            Err(resp) => {
+                write_api_audit(&state.store, user.id, "owners", ProbeOutcome::BadRequest);
+                return Ok(resp);
+            }
+        };
+        let user_login = vault_username(&state, user.id).await.unwrap_or_default();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut owners: Vec<serde_json::Value> = Vec::new();
+        if !user_login.is_empty() && seen.insert(user_login.to_ascii_lowercase()) {
+            owners.push(serde_json::json!({
+                "login": user_login,
+                "via": "self",
+                "account": nagent_github::DEFAULT_ACCOUNT_NAME,
+            }));
+        }
+        for (account, org_list) in &orgs {
+            for org in org_list {
+                if seen.insert(org.to_ascii_lowercase()) {
+                    owners.push(serde_json::json!({
+                        "login": org,
+                        "via": "org",
+                        "account": account,
+                    }));
+                }
+            }
+        }
+        write_api_audit(&state.store, user.id, "owners", ProbeOutcome::Ok);
+        return Ok(Json(serde_json::json!({
+            "data": { "user": user_login, "owners": owners }
+        }))
+        .into_response());
+    }
     let accounts = match vault_accounts(&state, user.id).await {
         Ok(a) => a,
         Err(resp) => {
@@ -754,8 +873,10 @@ pub async fn list_owner_repos(
             format!("invalid owner name `{owner}`"),
         ));
     }
-    // `?account=`: name / `"default"` (saved `default_account` when
-    // set) / `"all"` (merge across accounts, deduped by full_name).
+    // `?account=`: absent → the owner is resolved to the account that
+    // selected it in its orgs list (the caller's own login → the
+    // `default` account); `"all"` merges across accounts (deduped by
+    // full_name); a name / `"default"` forces that one account.
     let account_param = q
         .account
         .as_deref()
@@ -796,9 +917,48 @@ pub async fn list_owner_repos(
             }
         },
         None => {
-            let name = vault_default_account_name(&state, user.id).await;
-            match accounts.iter().find(|(n, _)| n == &name).cloned() {
-                Some(a) => vec![a],
+            // Resolve the owner to the account that selected it: the
+            // caller's own login is served by the `default` account,
+            // any other owner by the first account whose `orgs` list
+            // contains it. No matching account → 404.
+            let orgs = match vault_account_orgs(&state, user.id).await {
+                Ok(v) => v,
+                Err(resp) => {
+                    write_api_audit(
+                        &state.store,
+                        user.id,
+                        "owner_repos",
+                        ProbeOutcome::BadRequest,
+                    );
+                    return Ok(resp);
+                }
+            };
+            let self_login = vault_username(&state, user.id).await;
+            let resolved = if self_login
+                .as_deref()
+                .map(|u| u.eq_ignore_ascii_case(&owner))
+                .unwrap_or(false)
+            {
+                Some(nagent_github::DEFAULT_ACCOUNT_NAME.to_string())
+            } else {
+                nagent_github::account_for_owner(&orgs, &owner).map(str::to_string)
+            };
+            match resolved {
+                Some(name) => match accounts.iter().find(|(n, _)| n == &name).cloned() {
+                    Some(a) => vec![a],
+                    None => {
+                        write_api_audit(
+                            &state.store,
+                            user.id,
+                            "owner_repos",
+                            ProbeOutcome::BadRequest,
+                        );
+                        return Ok(error_response(
+                            StatusCode::BAD_REQUEST,
+                            format!("the GitHub account `{name}` is not configured"),
+                        ));
+                    }
+                },
                 None => {
                     write_api_audit(
                         &state.store,
@@ -807,8 +967,11 @@ pub async fn list_owner_repos(
                         ProbeOutcome::BadRequest,
                     );
                     return Ok(error_response(
-                        StatusCode::BAD_REQUEST,
-                        format!("the default GitHub account `{name}` is not configured"),
+                        StatusCode::NOT_FOUND,
+                        format!(
+                            "no configured GitHub account covers `{owner}` — add it to an \
+                             account's organization list in Settings → Integrations first"
+                        ),
                     ));
                 }
             }

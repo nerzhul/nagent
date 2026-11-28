@@ -28,6 +28,7 @@
     filter: document.getElementById("prs-repo-filter"),
     state: document.getElementById("prs-state"),
     enrich: document.getElementById("prs-enrich"),
+    drafts: document.getElementById("prs-include-drafts"),
     refresh: document.getElementById("prs-refresh"),
     manageRepos: document.getElementById("prs-manage-repos"),
     table: document.getElementById("prs-table"),
@@ -45,6 +46,7 @@
   // Whether to attach CI status (?enrich=true): one extra cached call
   // per PR, so opt-in.
   let enrichCi = false;
+  let includeDrafts = false;
   // The rows of the last successful load, so header clicks can
   // re-sort client-side without refetching.
   let lastRows = [];
@@ -188,32 +190,69 @@
   function renderRow(pr) {
     const tr = document.createElement("tr");
 
-    const repoTd = cell(pr.repo);
+    const repoTd = document.createElement("td");
+    repoTd.className = "prs-repo";
+    repoTd.textContent = pr.repo || "";
+    if (pr.account) {
+      const accBtn = document.createElement("button");
+      accBtn.type = "button";
+      accBtn.className = "prs-meta-toggle";
+      accBtn.textContent = "i";
+      accBtn.setAttribute(
+        "aria-label",
+        `Source account of #${pr.number ?? ""}: ${pr.account}`,
+      );
+      const accPop = document.createElement("span");
+      accPop.className = "prs-meta-pop";
+      accPop.textContent = `via ${pr.account}`;
+      repoTd.append(accBtn, accPop);
+    }
     tr.appendChild(repoTd);
-
-    // Account facet (plan 1795793328177): every row is tagged with
-    // the account whose token fetched it.
-    tr.appendChild(cell(pr.account));
 
     const numTd = document.createElement("td");
     const link = prLink(pr);
     numTd.appendChild(link || document.createTextNode(`#${pr.number ?? ""}`));
     tr.appendChild(numTd);
 
-    tr.appendChild(cell(pr.title));
-    tr.appendChild(cell(pr.user));
-
-    const labelsTd = document.createElement("td");
-    labelsTd.className = "prs-labels";
-    for (const label of pr.labels || []) {
-      labelsTd.appendChild(labelBadge(label));
+    const titleTd = document.createElement("td");
+    titleTd.className = "prs-title";
+    titleTd.textContent = pr.title || "";
+    const branch =
+      pr.head_ref && pr.base_ref ? `${pr.head_ref} → ${pr.base_ref}` : pr.head_ref || "";
+    const labels = pr.labels || [];
+    if (pr.user || branch || labels.length) {
+      const metaBtn = document.createElement("button");
+      metaBtn.type = "button";
+      metaBtn.className = "prs-meta-toggle";
+      metaBtn.textContent = "i";
+      metaBtn.setAttribute(
+        "aria-label",
+        `Author, branch and labels of #${pr.number ?? ""}: ${[pr.user, branch]
+          .filter(Boolean)
+          .concat(labels.map((l) => (l && l.name ? l.name : String(l))))
+          .join(", ")}`,
+      );
+      const metaPop = document.createElement("span");
+      metaPop.className = "prs-meta-pop";
+      const lines = [];
+      if (pr.user) lines.push(`by ${pr.user}`);
+      if (branch) lines.push(branch);
+      if (lines.length) {
+        const text = document.createElement("span");
+        text.textContent = lines.join("\n");
+        metaPop.appendChild(text);
+      }
+      if (labels.length) {
+        const labelWrap = document.createElement("span");
+        labelWrap.className = "prs-meta-labels";
+        for (const label of labels) {
+          labelWrap.appendChild(labelBadge(label));
+        }
+        metaPop.appendChild(labelWrap);
+      }
+      titleTd.append(metaBtn, metaPop);
     }
-    tr.appendChild(labelsTd);
-
-    const branchTd = cell(
-      pr.head_ref && pr.base_ref ? `${pr.head_ref} → ${pr.base_ref}` : pr.head_ref || "",
-    );
-    tr.appendChild(branchTd);
+    tr.appendChild(titleTd);
 
     const stateTd = document.createElement("td");
     const stateSpan = document.createElement("span");
@@ -270,7 +309,7 @@
     els.tbody.replaceChildren();
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 11;
+    td.colSpan = 7;
     td.className = "prs-loader-cell";
     td.appendChild(loaderEl(label));
     tr.appendChild(td);
@@ -287,7 +326,7 @@
     els.tbody.replaceChildren();
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 11;
+    td.colSpan = 7;
     td.className = "prs-empty prs-error";
     td.textContent = message;
     tr.appendChild(td);
@@ -302,7 +341,7 @@
     if (!rows.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 11;
+      td.colSpan = 7;
       td.className = "prs-empty";
       td.textContent = "No pull requests to show.";
       tr.appendChild(td);
@@ -385,6 +424,7 @@
       // filter explicitly so a named account narrows the list.
       q.set("account", currentAccount || "all");
       if (enrichCi) q.set("enrich", "true");
+      if (includeDrafts) q.set("include_drafts", "true");
       // Refresh bypasses the server-side response cache so a
       // just-merged PR disappears immediately.
       if (refresh) q.set("refresh", "true");
@@ -484,6 +524,13 @@
     if (els.enrich) {
       els.enrich.addEventListener("change", () => {
         enrichCi = els.enrich.checked;
+        sortSpec = null;
+        loadList();
+      });
+    }
+    if (els.drafts) {
+      els.drafts.addEventListener("change", () => {
+        includeDrafts = els.drafts.checked;
         sortSpec = null;
         loadList();
       });

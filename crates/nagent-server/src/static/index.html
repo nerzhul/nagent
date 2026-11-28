@@ -900,6 +900,10 @@
             <input id="prs-enrich" type="checkbox">
             CI status
           </label>
+          <label class="prs-enrich" title="Include draft pull requests (hidden by default)">
+            <input id="prs-include-drafts" type="checkbox">
+            Drafts
+          </label>
           <button id="prs-manage-repos" type="button" class="ghost">Repositories</button>
           <button id="prs-refresh" type="button" class="ghost">Refresh</button>
         </div>
@@ -910,12 +914,8 @@
           <thead>
             <tr>
               <th data-sort="repo" scope="col">Repo</th>
-              <th data-sort="account" scope="col">Account</th>
               <th data-sort="number" scope="col">#</th>
               <th data-sort="title" scope="col">Title</th>
-              <th data-sort="author" scope="col">Author</th>
-              <th scope="col">Labels</th>
-              <th scope="col">Branch</th>
               <th data-sort="state" scope="col">State</th>
               <th scope="col">CI</th>
               <th data-sort="created_at" scope="col">Created</th>

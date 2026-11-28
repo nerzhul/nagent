@@ -229,7 +229,8 @@ fn github_service_def_shape() {
     let svc = reg.get("github").expect("github service registered");
     // Plan 1795686864347: PAT + username + the two dashboard fields.
     // Plan 1795793328177: + default_account + accounts + repo_accounts.
-    assert_eq!(svc.fields.len(), 7);
+    // Org-selection model: + default_orgs (the default account's orgs).
+    assert_eq!(svc.fields.len(), 8);
     let pat = &svc.fields[0];
     assert_eq!(pat.key, "personal_access_token");
     assert_eq!(pat.kind, FieldKind::Password);
@@ -258,14 +259,22 @@ fn github_service_def_shape() {
         default_account.echo_on_edit,
         "the account name is not a secret; it echoes"
     );
-    let accounts = &svc.fields[5];
+    let default_orgs = &svc.fields[5];
+    assert_eq!(default_orgs.key, "default_orgs");
+    assert_eq!(default_orgs.kind, FieldKind::Text);
+    assert!(!default_orgs.required);
+    assert!(
+        default_orgs.echo_on_edit,
+        "org names are not secrets; they echo"
+    );
+    let accounts = &svc.fields[6];
     assert_eq!(accounts.key, "accounts");
     assert!(!accounts.required);
     assert!(
         !accounts.echo_on_edit,
         "the accounts blob holds tokens — never echoed (AGENTS.md §6)"
     );
-    let repo_accounts = &svc.fields[6];
+    let repo_accounts = &svc.fields[7];
     assert_eq!(repo_accounts.key, "repo_accounts");
     assert!(!repo_accounts.required);
     assert!(!repo_accounts.echo_on_edit);

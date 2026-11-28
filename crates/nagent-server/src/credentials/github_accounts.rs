@@ -79,9 +79,15 @@ pub struct AddAccountBody {
     /// Account name — charset `[a-z0-9][a-z0-9-_]{0,31}`,
     /// `"default"` reserved. Never logged.
     pub name: String,
-    /// The PAT to probe + store. Never logged, never echoed,
-    /// never written to an audit row (AGENTS.md §6).
-    pub token: String,
+    /// The PAT to probe + store. Optional on update: when omitted,
+    /// only the `orgs` list is changed and the saved token is kept.
+    /// Never logged, never echoed, never written to an audit row
+    /// (AGENTS.md §6).
+    pub token: Option<String>,
+    /// Org logins this account is responsible for (the repo picker
+    /// serves these orgs with this token). When omitted on update,
+    /// the saved list is kept.
+    pub orgs: Option<Vec<String>>,
 }
 
 /// One account row of the `GET …/accounts` response — token-free.
@@ -90,6 +96,8 @@ pub struct AccountRow {
     pub name: String,
     pub username: Option<String>,
     pub scopes: Option<String>,
+    /// Selected org logins for this account.
+    pub orgs: Vec<String>,
     pub is_default: bool,
 }
 
@@ -208,6 +216,18 @@ async fn vault_default_account(state: &GithubAccountsState, user_id: Uuid) -> St
     }
 }
 
+/// The saved `default_orgs` (org logins of the `default` account),
+/// parsed leniently — a corrupt blob yields an empty list.
+async fn vault_default_orgs(state: &GithubAccountsState, user_id: Uuid) -> Vec<String> {
+    match vault_field(state, user_id, "default_orgs").await {
+        Ok(Some(v)) => serde_json::from_str::<Vec<String>>(v.expose_secret())
+            .ok()
+            .and_then(|orgs| nagent_github::normalize_orgs(&orgs).ok())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 /// Persist the `accounts` blob, carrying every other `github`
 /// field's ciphertext over verbatim (the DB upsert replaces all
 /// rows of the service — same rule as the generic PUT).
@@ -275,6 +295,7 @@ pub async fn list_accounts(
             name: nagent_github::DEFAULT_ACCOUNT_NAME.to_string(),
             username: username_field,
             scopes: None,
+            orgs: vault_default_orgs(&state, user.id).await,
             is_default: default_name == nagent_github::DEFAULT_ACCOUNT_NAME,
         });
     }
@@ -292,6 +313,7 @@ pub async fn list_accounts(
             name: def.name.clone(),
             username: def.username.clone(),
             scopes: def.scopes.clone(),
+            orgs: def.orgs.clone(),
             is_default: def.name == default_name,
         });
     }
@@ -323,63 +345,88 @@ pub async fn add_account(
             ),
         ));
     }
-    if body.token.trim().is_empty() {
+    // Normalize the org selection when provided (validated, deduped,
+    // capped by MAX_ORGS_PER_ACCOUNT). Org names are not credentials.
+    let orgs = match &body.orgs {
+        Some(raw) => match nagent_github::normalize_orgs(raw) {
+            Ok(o) => Some(o),
+            Err(e) => {
+                write_accounts_audit(&state.store, user.id, "add", ProbeOutcome::BadRequest);
+                return Ok(error_response(StatusCode::BAD_REQUEST, e.to_string()));
+            }
+        },
+        None => None,
+    };
+    let new_token = body
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| SecretString::from(s.to_string()));
+    if new_token.is_none() && orgs.is_none() {
         write_accounts_audit(&state.store, user.id, "add", ProbeOutcome::BadRequest);
         return Ok(error_response(
             StatusCode::BAD_REQUEST,
-            "`token` is required".into(),
+            "at least one of `token` or `orgs` is required".into(),
         ));
     }
-    // Probe the token with GET /user; capture login + scopes. The
-    // token is only ever placed in the Authorization header.
-    let token = SecretString::from(body.token.trim().to_string());
-    let (profile, scopes) = match state.client.get_user(&token).await {
-        Ok(v) => v,
-        Err(e) => {
-            let outcome = match &e {
-                GithubError::Unauthorized(_) => ProbeOutcome::AuthRejected,
-                GithubError::RateLimited { .. } | GithubError::Upstream { .. } => {
-                    ProbeOutcome::UpstreamError
-                }
-                GithubError::SandboxDenied(_) | GithubError::InvalidArguments(_) => {
-                    ProbeOutcome::ValidationFailed
-                }
-                _ => ProbeOutcome::TransportError,
-            };
-            write_accounts_audit(&state.store, user.id, "add", outcome);
-            return Ok(match e {
-                GithubError::Unauthorized(msg) => error_response(StatusCode::UNAUTHORIZED, msg),
-                GithubError::RateLimited { hint } => {
-                    error_response(StatusCode::TOO_MANY_REQUESTS, hint)
-                }
-                GithubError::Upstream { status, body } => error_response(
-                    StatusCode::BAD_GATEWAY,
-                    format!("GitHub returned HTTP {status}: {body}"),
-                ),
-                other => error_response(StatusCode::BAD_GATEWAY, other.to_string()),
-            });
+    // Probe the token with GET /user when one is supplied; capture
+    // login + scopes. The token is only ever placed in the
+    // Authorization header.
+    let mut probed: Option<(String, Option<String>)> = None;
+    if let Some(token) = &new_token {
+        let (profile, scopes) = match state.client.get_user(token).await {
+            Ok(v) => v,
+            Err(e) => {
+                let outcome = match &e {
+                    GithubError::Unauthorized(_) => ProbeOutcome::AuthRejected,
+                    GithubError::RateLimited { .. } | GithubError::Upstream { .. } => {
+                        ProbeOutcome::UpstreamError
+                    }
+                    GithubError::SandboxDenied(_) | GithubError::InvalidArguments(_) => {
+                        ProbeOutcome::ValidationFailed
+                    }
+                    _ => ProbeOutcome::TransportError,
+                };
+                write_accounts_audit(&state.store, user.id, "add", outcome);
+                return Ok(match e {
+                    GithubError::Unauthorized(msg) => error_response(StatusCode::UNAUTHORIZED, msg),
+                    GithubError::RateLimited { hint } => {
+                        error_response(StatusCode::TOO_MANY_REQUESTS, hint)
+                    }
+                    GithubError::Upstream { status, body } => error_response(
+                        StatusCode::BAD_GATEWAY,
+                        format!("GitHub returned HTTP {status}: {body}"),
+                    ),
+                    other => error_response(StatusCode::BAD_GATEWAY, other.to_string()),
+                });
+            }
+        };
+        let login = profile
+            .get("login")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if login.is_empty() {
+            write_accounts_audit(&state.store, user.id, "add", ProbeOutcome::UpstreamError);
+            return Ok(error_response(
+                StatusCode::BAD_GATEWAY,
+                "GitHub /user response has no `login` field".into(),
+            ));
         }
-    };
-    let login = profile
-        .get("login")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    if login.is_empty() {
-        write_accounts_audit(&state.store, user.id, "add", ProbeOutcome::UpstreamError);
-        return Ok(error_response(
-            StatusCode::BAD_GATEWAY,
-            "GitHub /user response has no `login` field".into(),
-        ));
+        probed = Some((login, scopes));
     }
-    // Upsert into the accounts blob (duplicate name = update).
+    // Upsert into the accounts blob (duplicate name = update). On an
+    // update without a new token, the saved token/username/scopes are
+    // kept and only the orgs change.
     let mut defs = vault_account_defs(&state, user.id).await.map_err(|resp| {
         let _ = resp;
         AuthError::BadRequest(
             "the saved github.accounts blob is invalid; re-add the accounts".into(),
         )
     })?;
-    let updated = defs.iter().any(|d| d.name == name);
+    let existing = defs.iter().find(|d| d.name == name).cloned();
+    let updated = existing.is_some();
     if !updated && defs.len() >= state.client.cfg.max_accounts {
         write_accounts_audit(&state.store, user.id, "add", ProbeOutcome::BadRequest);
         return Ok(error_response(
@@ -390,11 +437,21 @@ pub async fn add_account(
             ),
         ));
     }
-    let entry = nagent_github::AccountDef {
-        name: name.clone(),
-        token,
-        username: Some(login),
-        scopes,
+    let entry = match (existing, new_token, probed) {
+        (Some(old), None, _) => nagent_github::AccountDef {
+            orgs: orgs.unwrap_or(old.orgs),
+            ..old
+        },
+        (old, Some(token), Some((login, scopes))) => nagent_github::AccountDef {
+            name: name.clone(),
+            token,
+            username: Some(login),
+            scopes,
+            orgs: orgs.or(old.map(|o| o.orgs)).unwrap_or_default(),
+        },
+        // token supplied but no probe result is unreachable; token
+        // absent + orgs absent was rejected above.
+        _ => unreachable!("token/orgs presence checked above"),
     };
     defs.retain(|d| d.name != name);
     defs.push(entry);
@@ -411,6 +468,7 @@ pub async fn add_account(
         name,
         username: defs.last().and_then(|d| d.username.clone()),
         scopes: defs.last().and_then(|d| d.scopes.clone()),
+        orgs: defs.last().map(|d| d.orgs.clone()).unwrap_or_default(),
         is_default,
     };
     Ok((
@@ -487,6 +545,108 @@ pub async fn delete_account(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+/// Body of `POST …/probe-orgs`.
+#[derive(Debug, Deserialize)]
+pub struct ProbeOrgsBody {
+    /// PAT typed in the form (nothing saved yet). Never logged,
+    /// never echoed, never written to an audit row (AGENTS.md §6).
+    pub token: String,
+}
+
+/// `POST /api/integrations/github/probe-orgs` — setup-only helper:
+/// with a just-entered token, list the orgs it can see (`GET /user` +
+/// `GET /user/orgs`) so the accounts UI can render the org checkboxes
+/// the user selects for that account. CSRF-protected; the token only
+/// ever enters the `Authorization` header of those two calls.
+/// Audit kind `github_account_probe_orgs_<outcome>`.
+pub async fn probe_orgs(
+    State(state): State<GithubAccountsState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ProbeOrgsBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let token = SecretString::from(body.token.trim().to_string());
+    if token.expose_secret().is_empty() {
+        write_accounts_audit(
+            &state.store,
+            user.id,
+            "probe_orgs",
+            ProbeOutcome::BadRequest,
+        );
+        return Ok(error_response(
+            StatusCode::BAD_REQUEST,
+            "`token` is required".into(),
+        ));
+    }
+    let fail = |state: &GithubAccountsState, user_id: Uuid, e: GithubError| -> Response {
+        let outcome = match &e {
+            GithubError::Unauthorized(_) => ProbeOutcome::AuthRejected,
+            GithubError::RateLimited { .. } | GithubError::Upstream { .. } => {
+                ProbeOutcome::UpstreamError
+            }
+            GithubError::SandboxDenied(_) | GithubError::InvalidArguments(_) => {
+                ProbeOutcome::ValidationFailed
+            }
+            _ => ProbeOutcome::TransportError,
+        };
+        write_accounts_audit(&state.store, user_id, "probe_orgs", outcome);
+        match e {
+            GithubError::Unauthorized(msg) => error_response(StatusCode::UNAUTHORIZED, msg),
+            GithubError::RateLimited { hint } => {
+                error_response(StatusCode::TOO_MANY_REQUESTS, hint)
+            }
+            GithubError::Upstream { status, body } => error_response(
+                StatusCode::BAD_GATEWAY,
+                format!("GitHub returned HTTP {status}: {body}"),
+            ),
+            other => error_response(StatusCode::BAD_GATEWAY, other.to_string()),
+        }
+    };
+    let user_json = match state.client.get(&token, "/user", &[]).await {
+        Ok(v) => v,
+        Err(e) => return Ok(fail(&state, user.id, e)),
+    };
+    let login = user_json
+        .get("login")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let orgs_raw = match state
+        .client
+        .get(
+            &token,
+            "/user/orgs",
+            &[("per_page".to_string(), "100".to_string())],
+        )
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => return Ok(fail(&state, user.id, e)),
+    };
+    let orgs: Vec<serde_json::Value> = orgs_raw
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|o| {
+            o.get("login")
+                .and_then(|v| v.as_str())
+                .map(|l| serde_json::json!({ "login": l, "avatar_url": o.get("avatar_url") }))
+        })
+        .collect();
+    write_accounts_audit(&state.store, user.id, "probe_orgs", ProbeOutcome::Ok);
+    Ok((
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "user": login,
+            "orgs": orgs,
+        })),
+    )
+        .into_response())
+}
+
 /// Build the accounts router subtree. Feature-gated on
 /// `github-agent` at the call site, mounted inside the
 /// auth-protected subtree next to the other GitHub routes.
@@ -521,6 +681,10 @@ pub fn build_github_accounts_router(
             "/api/integrations/github/accounts/:name",
             axum::routing::delete(delete_account),
         )
+        .route(
+            "/api/integrations/github/probe-orgs",
+            axum::routing::post(probe_orgs),
+        )
         .with_state(accounts_state)
 }
 
@@ -546,6 +710,7 @@ mod tests {
             name: "client-a".into(),
             username: Some("octo".into()),
             scopes: Some("repo".into()),
+            orgs: vec!["acme".into()],
             is_default: true,
         };
         let s = serde_json::to_string(&row).unwrap();

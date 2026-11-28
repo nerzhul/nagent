@@ -72,7 +72,7 @@ goes through the LLM; the server reads the caller's
 GitHub API through the shared `nagent-github` crate:
 
 ```
-GET /api/integrations/github/prs?repo=&state=open&limit=&enrich=&account=
+GET /api/integrations/github/prs?repo=&state=open&limit=&enrich=&account=&include_drafts=
 → 200 {"data": {"repos": ["octocat/hello", …],   // configured dashboard_repos
                 "filter": null | "owner/repo",
                 "state": "open",
@@ -102,6 +102,10 @@ GET /api/integrations/github/prs/{owner}/{repo}/{number}
   name is a 400 listing the configured account names (never tokens).
 - `?repo=` filters to one repo and must be one of the configured
   `dashboard_repos` entries (400 otherwise).
+- Draft PRs are **excluded by default**: the dashboard answers "what
+  is ready to review?". `?include_drafts=true` (the UI's "Drafts"
+  checkbox) keeps them, and the `draft` flag stays on every row so
+  the client can tell them apart.
 - `?refresh=true` skips the response-cache **reads** for this call
   (fresh values still write through), so the UI's Refresh button
   shows just-merged PRs as gone immediately instead of after
@@ -137,15 +141,25 @@ row like every other field.
 
 The UI manages it through a **dedicated repo picker** (opened from
 the GitHub integration form's "Choose repositories…" button, or
-from the "Repositories" button in the PRs tab header). The picker
-lists the **owners the saved PAT has access to** — the user's own
-login plus every org they belong to — then shows the selected
-owner's repos as a checkbox list; repos already in
-`dashboard_repos` render pre-checked. It is backed by two more
-pure-API endpoints (vault PAT, never the LLM):
+from the "Repositories" button in the PRs tab header). Each
+configured account (the `default` personal token plus every named
+account) has a **selected list of organizations** (chosen in the
+integrations form when the token is entered — see *Multiple
+accounts* below). The picker's left pane lists the **union of those
+selected orgs across all accounts**, each tagged with the account
+that serves it, plus the caller's own login; clicking an owner
+fetches its repos **with the token of the associated account**.
+Repos already in `dashboard_repos` render pre-checked. It is backed
+by two more pure-API endpoints (vault tokens, never the LLM):
 
 ```
-GET /api/integrations/github/owners?account=          # default | "all" | <name>
+GET /api/integrations/github/owners            # org-union view (no upstream call)
+→ 200 {"data": {"user": "octocat",
+                "owners": [{"login": "octocat", "via": "self", "account": "default"},
+                           {"login": "acme", "via": "org", "account": "default"},
+                           {"login": "exoscale", "via": "org", "account": "client-a"}]}}
+
+GET /api/integrations/github/owners?account=   # default | "all" | <name> — live list
 → 200 {"data": {"user": "octocat",
                 "owners": [{"login": "octocat", "via": "self"},
                            {"login": "acme", "via": "org", "avatar_url": "…"},
@@ -153,10 +167,12 @@ GET /api/integrations/github/owners?account=          # default | "all" | <name>
                           // with ?account=all the lists of every account are
                           // merged and deduped by login
 
-GET /api/integrations/github/owners/{owner}/repos?account=
+GET /api/integrations/github/owners/{owner}/repos            # owner → its account
+GET /api/integrations/github/owners/{owner}/repos?account=   # forced account / "all"
 → 200 {"data": {"owner": "secretcorp", "count": 1,
                 "repos": [{full_name, description, private, archived,
                            default_branch, pushed_at, html_url}]}}
+→ 404 when no account has selected {owner} in its org list
 ```
 
 - Both endpoints draw from **one access-scoped source**:
@@ -234,14 +250,24 @@ field)` key-value):
   `ServiceDef`, `github.accounts` holds only the *extra* tokens).
 - `github.accounts` — JSON array (cap `[agents.github].max_accounts`,
   default 8) of `{"name": "client-a", "token": "ghp_…", "username":
-  "octocat", "scopes": "repo, read:user"}`. Name charset
-  `[a-z0-9][a-z0-9-_]{0,31}`; `"default"` is reserved. Stored
-  AES-256-GCM like every vault row. This is a **multi-credential
-  field** under AGENTS.md §6: `echo_on_edit = false`, listed in
-  `managed_fields` (never rendered or submitted by the generic
-  integration form), never logged, never formatted into an error
-  string (parse errors name the key/index at fault, not the blob),
-  never shown in audit rows (which carry account **names** only).
+  "octocat", "scopes": "repo, read:user", "orgs": ["exoscale"]}`.
+  Name charset `[a-z0-9][a-z0-9-_]{0,31}`; `"default"` is reserved.
+  `orgs` is the list of organization logins this account is
+  responsible for (validated with the GitHub name rules, deduped
+  case-insensitively, capped at 64 per account; absent on older
+  blobs = empty). Stored AES-256-GCM like every vault row. This is a
+  **multi-credential field** under AGENTS.md §6: `echo_on_edit =
+  false`, listed in `managed_fields` (never rendered or submitted by
+  the generic integration form), never logged, never formatted into
+  an error string (parse errors name the key/index at fault, not the
+  blob), never shown in audit rows (which carry account **names**
+  only).
+- `github.default_orgs` — JSON array of org logins for the
+  `"default"` account (the personal access token), same shape and
+  validation as `accounts[].orgs`. Echoed on edit (org names are not
+  secrets); the integrations form renders it as a checkbox list fed
+  by `GET …/owners?account=default` and persists it through the
+  generic credentials PUT.
 - `github.default_account` — name of the account the `github_*`
   tools use when no explicit `account` argument is given
   (default `"default"`; echoed on edit — an account name is not a
@@ -257,19 +283,30 @@ CSRF-protected; the token in the POST body is only ever placed in the
 ```
 GET    /api/integrations/github/accounts
 → 200 {"accounts": [{"name": "default", "username": "octocat",
-                     "scopes": null, "is_default": true},
+                     "scopes": null, "orgs": ["acme"], "is_default": true},
                     {"name": "client-a", "username": "clientbot",
-                     "scopes": "repo", "is_default": false}],
+                     "scopes": "repo", "orgs": ["exoscale"], "is_default": false}],
        "default_account": "default"}          # tokens absent (AGENTS.md §6)
 
-POST   /api/integrations/github/accounts     {"name": "client-a", "token": "ghp_…"}
+POST   /api/integrations/github/accounts
+       {"name": "client-a", "token": "ghp_…", "orgs": ["exoscale"]}
 → 200 {"ok": true, "updated": false,
        "account": {"name": "client-a", "username": "clientbot", "scopes": "repo",
-                   "is_default": false}}
+                   "orgs": ["exoscale"], "is_default": false}}
    Probes GET /user with the token, captures login + X-OAuth-Scopes,
-   upserts (duplicate name = update; cap enforced → 400). 401 from
-   upstream → 401 with the reconnect hint. Audit:
+   upserts (duplicate name = update; cap enforced → 400). Both
+   `token` and `orgs` are optional but at least one is required: an
+   update with only `orgs` keeps the saved token (no probe fired).
+   401 from upstream → 401 with the reconnect hint. Audit:
    github_account_add_<outcome> / github_account_update_<outcome>.
+
+POST   /api/integrations/github/probe-orgs    {"token": "ghp_…"}
+→ 200 {"ok": true, "user": "clientbot",
+       "orgs": [{"login": "exoscale", "avatar_url": "…"}]}
+   Setup-only helper (token in the body, nothing saved yet): lists
+   the orgs the token can see (GET /user + GET /user/orgs) so the
+   form can render the org checkboxes. Audit:
+   github_account_probe_orgs_<outcome>.
 
 DELETE /api/integrations/github/accounts/:name
 → 204. Refuses "default" (400) and the current default_account
@@ -281,7 +318,13 @@ block inside the GitHub editor form (one card per account with
 add / update-token / remove; token inputs are write-only, and the
 `default` account shows a note instead — its token is the personal
 access token field above), plus a **Default account** dropdown fed by
-the GET.
+the GET. Every account card — including `default` — has an
+**Edit orgs** checkbox list fed by that account's live owner list
+(`GET …/owners?account=<name>`, or `POST …/probe-orgs` with the token
+just typed for a new account): the ticked orgs are persisted
+(`orgs` in the blob for named accounts, `github.default_orgs` for
+`default` via the generic form submit) and drive the repo picker's
+org-union view.
 
 **Chat tools.** All eleven `github_*` tools take an optional
 `account` argument: a name, `"default"`, or `"all"`. On the four
@@ -300,10 +343,14 @@ negative results cached in-memory for `cache_ttl_secs`); if every
 account 404s the error lists the accounts tried (names only).
 
 **Dashboard.** `GET /api/integrations/github/prs` aggregates across
-accounts by default (`?account=all`); `/owners` and
-`/owners/{owner}/repos` take `?account=` too (`all` merges and
-dedupes by login/name). The PRs tab shows an account column and an
-account filter dropdown.
+accounts by default (`?account=all`). `/owners` without `?account=`
+returns the org-union view (the selected orgs of every account, each
+tagged with its `account`, no upstream call) and
+`/owners/{owner}/repos` without `?account=` resolves the owner to
+the account that selected it (the caller's own login → `default`;
+404 when uncovered); both still take `?account=` (`all` merges live
+and dedupes by login/name). The PRs tab shows an account column and
+an account filter dropdown.
 
 ## Configuration
 

@@ -975,3 +975,236 @@ async fn accounts_blob_is_stored_encrypted() {
 
     seen.assert_no_tokens();
 }
+
+#[tokio::test]
+async fn accounts_orgs_selection_and_probe_orgs() {
+    let fx = Fixture::start().await;
+    let h = boot(&fx, 8, true).await;
+    let mut seen = Seen::new();
+
+    // probe-orgs lists the orgs a just-entered token can see; the
+    // token is never echoed (asserted via seen.assert_no_tokens()).
+    let (status, body) = send(
+        &h,
+        &mut seen,
+        "POST",
+        "/api/integrations/github/probe-orgs",
+        Some(serde_json::json!({"token": CLIENT_TOKEN})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "probe-orgs: {body}");
+    assert_eq!(body["user"], "clientbot");
+    assert_eq!(body["orgs"][0]["login"], "clientorg");
+
+    // Bad token → 401 hint, no token in body.
+    let (status, _) = send(
+        &h,
+        &mut seen,
+        "POST",
+        "/api/integrations/github/probe-orgs",
+        Some(serde_json::json!({"token": BAD_TOKEN})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Add an account WITH an org selection (deduped case-insensitively).
+    let (status, body) = send(
+        &h,
+        &mut seen,
+        "POST",
+        "/api/integrations/github/accounts",
+        Some(serde_json::json!({
+            "name": "client-a", "token": CLIENT_TOKEN,
+            "orgs": ["ClientOrg", "clientorg"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "add with orgs: {body}");
+    assert_eq!(body["account"]["orgs"], serde_json::json!(["ClientOrg"]));
+
+    // GET lists the orgs on the row.
+    let (status, body) = get(&h, &mut seen, "/api/integrations/github/accounts").await;
+    assert_eq!(status, StatusCode::OK);
+    let acc = body["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "client-a")
+        .unwrap();
+    assert_eq!(acc["orgs"], serde_json::json!(["ClientOrg"]));
+
+    // Orgs-only update (no token) keeps the saved token: no /user
+    // probe is fired and the blob still decrypts to CLIENT_TOKEN.
+    let probes_before = fx
+        .requests()
+        .iter()
+        .filter(|(l, _)| l.starts_with("GET /user "))
+        .count();
+    let (status, body) = send(
+        &h,
+        &mut seen,
+        "POST",
+        "/api/integrations/github/accounts",
+        Some(serde_json::json!({"name": "client-a", "orgs": ["otherorg"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "orgs-only update: {body}");
+    assert_eq!(body["updated"], true);
+    assert_eq!(body["account"]["orgs"], serde_json::json!(["otherorg"]));
+    assert_eq!(body["account"]["username"], "clientbot", "username kept");
+    let probes_after = fx
+        .requests()
+        .iter()
+        .filter(|(l, _)| l.starts_with("GET /user "))
+        .count();
+    assert_eq!(
+        probes_before, probes_after,
+        "no token probe on orgs-only update"
+    );
+    let blob = vault_plaintext(&h, "accounts").await.expect("decrypt");
+    assert!(blob.contains(CLIENT_TOKEN), "saved token must be kept");
+    let defs = nagent_github::parse_accounts(&blob, 8).expect("parse");
+    assert_eq!(defs[0].orgs, vec!["otherorg".to_string()]);
+
+    // Neither token nor orgs → 400. Invalid org name → 400.
+    let (status, _) = send(
+        &h,
+        &mut seen,
+        "POST",
+        "/api/integrations/github/accounts",
+        Some(serde_json::json!({"name": "client-a"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(
+        &h,
+        &mut seen,
+        "POST",
+        "/api/integrations/github/accounts",
+        Some(serde_json::json!({"name": "client-a", "orgs": ["bad org"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    seen.assert_no_tokens();
+}
+
+#[tokio::test]
+async fn owners_union_mode_lists_selected_orgs_and_routes_repos_to_their_account() {
+    let fx = Fixture::start().await;
+    let h = boot(&fx, 8, true).await;
+    let mut seen = Seen::new();
+
+    // Select orgs for the default account through the generic PUT
+    // (`default_orgs` is a declared, echoed field).
+    let (status, _) = send(
+        &h,
+        &mut seen,
+        "PUT",
+        "/api/integrations/github/credentials",
+        Some(serde_json::json!({"fields": {"default_orgs": "[\"acme\"]"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // Named account serving the clientorg org.
+    let (status, _) = send(
+        &h,
+        &mut seen,
+        "POST",
+        "/api/integrations/github/accounts",
+        Some(serde_json::json!({
+            "name": "client-a", "token": CLIENT_TOKEN, "orgs": ["clientorg"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // GET /owners without `account` → the org-union view: self +
+    // default's orgs + the named account's orgs, each tagged with its
+    // account, and NO upstream call.
+    let before = fx.requests().len();
+    let (status, body) = get(&h, &mut seen, "/api/integrations/github/owners").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        fx.requests().len(),
+        before,
+        "the union owner list is built from saved selections, no live call"
+    );
+    assert_eq!(body["data"]["user"], "octo");
+    let owners = body["data"]["owners"].as_array().unwrap();
+    let entry = |login: &str| {
+        owners
+            .iter()
+            .find(|o| o["login"] == login)
+            .cloned()
+            .unwrap_or(serde_json::Value::Null)
+    };
+    assert_eq!(entry("octo")["via"], "self");
+    assert_eq!(entry("octo")["account"], "default");
+    assert_eq!(entry("acme")["via"], "org");
+    assert_eq!(entry("acme")["account"], "default");
+    assert_eq!(entry("clientorg")["account"], "client-a");
+    assert_eq!(owners.len(), 3);
+
+    // Repos of clientorg resolve to the client-a account → the
+    // upstream /user/repos call carries CLIENT_TOKEN.
+    let (status, body) = get(
+        &h,
+        &mut seen,
+        "/api/integrations/github/owners/clientorg/repos",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "org-routed repos: {body}");
+    assert!(
+        fx.requests().iter().any(
+            |(l, a)| l.starts_with("GET /user/repos") && a == &format!("Bearer {CLIENT_TOKEN}")
+        ),
+        "clientorg repos must be fetched with the client token: {:?}",
+        fx.requests()
+    );
+
+    // The caller's own login resolves to the default account.
+    let (status, _) = get(&h, &mut seen, "/api/integrations/github/owners/octo/repos").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        fx.requests()
+            .iter()
+            .any(|(l, a)| l.starts_with("GET /user/repos")
+                && a == &format!("Bearer {DEFAULT_TOKEN}")),
+        "self repos must be fetched with the default token"
+    );
+
+    // An org no account selected → 404, no upstream call.
+    let before = fx.requests().len();
+    let (status, body) = get(
+        &h,
+        &mut seen,
+        "/api/integrations/github/owners/unknownorg/repos",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "uncovered org: {body}");
+    assert_eq!(
+        fx.requests().len(),
+        before,
+        "no upstream call for an uncovered org"
+    );
+
+    // Explicit ?account= still forces one account (live list).
+    let (status, body) = get(
+        &h,
+        &mut seen,
+        "/api/integrations/github/owners?account=client-a",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let logins: Vec<&str> = body["data"]["owners"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["login"].as_str().unwrap())
+        .collect();
+    assert!(logins.contains(&"clientorg"), "live list: {logins:?}");
+
+    seen.assert_no_tokens();
+}

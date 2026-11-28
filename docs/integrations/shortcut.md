@@ -84,6 +84,10 @@ Resolution order (explicit args always win):
    (by position) of the saved `default_workflow` field; when none is
    set the key is omitted and Shortcut uses the team's default
    initial state.
+8. **Writing language** — not an arg: the saved `language` field
+   (Settings → Integrations → Shortcut) tells the LLM which language
+   to write `name` / `description` in (`auto`/unset = the chat
+   language); the resolved value is echoed as `data.language`.
 
 The saved per-user defaults (`default_team`, `default_workflow` /
 `default_workflow_state`, owner = the caller) apply silently — the
@@ -206,6 +210,7 @@ When both are saved, the OAuth `access_token` wins everywhere
 | `default_workflow` | Text (JSON `{"id","name"}` — numeric workflow id) | workflow dropdown |
 | `default_workflow_state` | Text (JSON `{"id","name","category"}` — numeric state id) | state dropdown (scoped to `default_workflow`) |
 | `story_templates` | Text (JSON array) | user |
+| `language` | Select (BCP-47 subtag, e.g. `fr`; `auto` = match chat language) | language dropdown (shared `LANGUAGE_OPTIONS` list) |
 
 The OAuth callback writes its rows with a **merge** (not the
 atomic full-service replace), so connecting via OAuth never erases
@@ -317,7 +322,18 @@ chat tool accepts an explicit `project_id` argument.
   call, no confirmation) and `shortcut_create_story`'s `template`
   argument applies one.
 
-Both fields are `echo_on_edit` (not secrets; rows still encrypted at
+- **`language`** — the writing language of the Shortcut write tools,
+  picked in a dropdown backed by the shared `LANGUAGE_OPTIONS` list
+  (`auto`, `en`, `fr`, `es`, … — BCP-47 primary subtags). The value
+  is stored verbatim in the vault. `shortcut_create_story` tells the
+  LLM to write the story's `name` / `description` in that language
+  and echoes the resolved value in its response as
+  `data.language = {"value": "fr", "label": "French", "source": "settings"}`;
+  `auto` (or an empty field) means "match the language of the user's
+  chat message" and no echo is emitted. The same field will drive the
+  future `shortcut_add_comment` tool for comment text.
+
+These fields are `echo_on_edit` (not secrets; rows still encrypted at
 rest) and round-trip through `GET /api/integrations/shortcut`.
 
 ## Stories dashboard tab (pure API, no LLM)
