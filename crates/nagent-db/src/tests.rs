@@ -1458,3 +1458,137 @@ mod memories {
         assert_eq!(rows[0].value_nonce, vec![0xAA; 12]);
     }
 }
+
+#[cfg(test)]
+mod saved_prompts {
+    use super::*;
+    use crate::saved_prompts::is_valid_name;
+    use crate::types::NewSavedPrompt;
+
+    fn req(name: &str) -> NewSavedPrompt {
+        NewSavedPrompt {
+            name: name.to_string(),
+            description: format!("desc for {name}"),
+            prompt: format!("prompt for {name} with {{repo}}"),
+            variables: "[\"repo\"]".to_string(),
+        }
+    }
+
+    #[test]
+    fn name_slug_validation() {
+        assert!(is_valid_name("pr-review"));
+        assert!(is_valid_name("a"));
+        assert!(is_valid_name("9lives"));
+        assert!(!is_valid_name(""));
+        assert!(!is_valid_name("Pr-Review"));
+        assert!(!is_valid_name("-lead"));
+        assert!(!is_valid_name("has space"));
+        assert!(!is_valid_name(&"x".repeat(42)));
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn crud_and_conflict_and_scoping() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bob = db
+            .admin()
+            .users
+            .create("bob@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+
+        let created = db
+            .for_user(alice)
+            .saved_prompts()
+            .create(req("pr-review"))
+            .await
+            .expect("create");
+        assert_eq!(created.name, "pr-review");
+        assert_eq!(created.position, 0);
+        assert_eq!(created.variables, "[\"repo\"]");
+
+        let dup = db
+            .for_user(alice)
+            .saved_prompts()
+            .create(req("pr-review"))
+            .await;
+        assert!(
+            matches!(dup, Err(crate::Error::Conflict(_))),
+            "duplicate name must conflict, got {dup:?}"
+        );
+
+        let second = db
+            .for_user(alice)
+            .saved_prompts()
+            .create(req("backlog-summary"))
+            .await
+            .expect("create second");
+        assert_eq!(second.position, 1);
+
+        let list = db.for_user(alice).saved_prompts().list().await.unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "pr-review");
+        assert_eq!(list[1].name, "backlog-summary");
+
+        let renamed = db
+            .for_user(alice)
+            .saved_prompts()
+            .update("pr-review", req("pr-audit"))
+            .await
+            .expect("update")
+            .expect("row exists");
+        assert_eq!(renamed.name, "pr-audit");
+        assert!(db
+            .for_user(alice)
+            .saved_prompts()
+            .get("pr-review")
+            .await
+            .unwrap()
+            .is_none());
+
+        let collide = db
+            .for_user(alice)
+            .saved_prompts()
+            .update("pr-audit", req("backlog-summary"))
+            .await;
+        assert!(matches!(collide, Err(crate::Error::Conflict(_))));
+
+        let bob_list = db.for_user(bob).saved_prompts().list().await.unwrap();
+        assert!(bob_list.is_empty(), "bob must not see alice's prompts");
+        let cross_get = db
+            .for_user(bob)
+            .saved_prompts()
+            .get("backlog-summary")
+            .await
+            .unwrap();
+        assert!(cross_get.is_none());
+        let cross_delete = db
+            .for_user(bob)
+            .saved_prompts()
+            .delete("backlog-summary")
+            .await
+            .unwrap();
+        assert_eq!(cross_delete, 0);
+
+        let affected = db
+            .for_user(alice)
+            .saved_prompts()
+            .delete("backlog-summary")
+            .await
+            .unwrap();
+        assert_eq!(affected, 1);
+        let missing = db
+            .for_user(alice)
+            .saved_prompts()
+            .update("nope", req("nope2"))
+            .await
+            .unwrap();
+        assert!(missing.is_none());
+    }
+}

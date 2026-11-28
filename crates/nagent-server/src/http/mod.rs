@@ -321,6 +321,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(shortcut_probe_workflows_routes)
             .merge(shortcut_api_routes)
             .merge(mount_memories(state.clone()))
+            .merge(mount_prompts(state.clone()))
             .layer(auth_layer);
         // Layer order is applied bottom-up; the LAST `.layer()`
         // becomes the OUTERMOST. The access log is the outermost
@@ -492,4 +493,13 @@ fn mount_tts(state: Arc<AppState>) -> Router<Arc<AppState>> {
 /// state.config.auth.enabled { ... }` block.
 fn mount_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::memories::routes::build_memories_router(state)
+}
+
+/// Saved prompts CRUD — `GET/POST /api/prompts`,
+/// `PUT/DELETE /api/prompts/:name` (plan 1795894436142). Same
+/// mounting contract as `mount_memories`: only fires inside the
+/// `auth.enabled` block, so the protected subtree's `RequireAuth` +
+/// CSRF middleware applies automatically.
+fn mount_prompts(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    crate::prompts::routes::build_prompts_router(state)
 }

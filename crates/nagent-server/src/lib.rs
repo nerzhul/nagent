@@ -75,6 +75,7 @@ pub mod llm;
 pub mod memories;
 pub mod oauth;
 pub mod probe;
+pub mod prompts;
 pub mod rate_limit;
 pub mod state;
 pub mod stt;

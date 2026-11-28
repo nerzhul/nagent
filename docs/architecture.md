@@ -61,6 +61,9 @@ the codebase reaches the network.
    `/v1/*` envelope (CORS, per-IP rate limit, bearer-auth gate).
    The subtree is built by conditionally merging:
    - `mount_features` — `GET /api/features` (feature discovery).
+   - `mount_prompts` — `GET/POST /api/prompts`, `PUT/DELETE /api/prompts/:name`
+     (per-user saved prompts, plan 1795894436142; powers the always-visible
+     "Tasks" top-menu tab and the `/name` composer slash commands).
    - `mount_agents` — `GET /v1/agents`, `POST /v1/agents/:name/invoke`.
    - `mount_llm_proxy` — `POST /v1/chat/completions`, `GET /v1/models`.
    - `mount_documents` — Discussion-mode document upload/download.
@@ -104,7 +107,7 @@ The subsystems it stitches together:
 | LLM proxy | `llm/` | Optional OpenAI-compatible proxy to a local LLM or a hosted provider (`[llm].provider`: `ollama` / `mistral` / `openai-compatible`; `llm/provider.rs` adapts the request body per provider). Hosts the tool loop (§3). |
 | Agents | `agents/` + `nagent-agents` | Chat-agent subsystem (§2). |
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |
-| Auth | `auth/`, `credentials/`, `oauth/`, `memories/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`). |
+| Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `prompts/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user named saved prompts (`saved_prompts` table via migration `0014`, plan 1795894436142). |
 | TTS | `tts/` | Local Piper text-to-speech engine. Runtime-gated by `[tts].enabled` / `TTS_ENABLED`. |
 | Static frontend | `static/`, `static_assets.rs` | Vendored UI served by the static handler. |
 
@@ -265,7 +268,7 @@ accounts in order. The response cache key includes the account name.
 | `shortcut_list_labels` | `shortcut-agent` | Per-user Shortcut `GET /labels`. Read-only. Confirm-on-read. |
 | `shortcut_list_teams` | `shortcut-agent` | Per-user Shortcut `GET /groups` (UUID / name / mention name per group). Read-only. Confirm-on-read. |
 | `shortcut_list_templates` | `shortcut-agent` | Local read of the per-user `story_templates` vault field (the saved story shortcuts). No network call: no confirmation, trusted output (like `get_datetime`). |
-| `shortcut_create_story` | `shortcut-agent` | Per-user Shortcut `POST /stories` — the first Shortcut **write** tool. Resolves `template` (per-user `story_templates`), `team` (arg or saved `default_team` → `group_id`), optional `project_id` (arg), `owner_ids` (caller's member from the saved `username`), and auto-classifies the epic with a local BM25 over open epics (`auto_epic`, default true). Confirm-on-write; session override allowed. |
+| `shortcut_create_story` | `shortcut-agent` | Per-user Shortcut `POST /stories` — the first Shortcut **write** tool. Resolves `template` (per-user `story_templates`), `team` (arg or saved `default_team` → `group_id`), optional `project_id` (arg), `owner_ids` (caller's member from the saved `username`), and auto-classifies the epic with a local BM25 over open epics (`auto_epic`, default true). Confirm-on-write; session override allowed. `preview: true` (plan 1795894436143 §4.5) resolves everything and returns the exact POST payload + echoed args under `data.preview`/`data.payload`/`data.args` **without writing and without confirmation**, powering the chat publish-preview card. The writing language is the saved `language` vault field, injected by the LLM proxy as a per-user system block (`USER_SHORTCUT_LANGUAGE_MARKER`, kill-switch `LLM_ALLOW_USER_SHORTCUT_LANGUAGE`) so the model drafts `name`/`description` in it before the call; the tool also echoes it as `data.language`. |
 
 The Shortcut plugin also ships **pure-API dashboard endpoints**
 that never go through the LLM (the story list / detail is proxied
@@ -281,6 +284,22 @@ group UUID is saved into the `default_team` vault field and sent as
 The stories endpoints back the "Stories" top-menu tab, which
 appears when the integration's `show_dashboard` checkbox is ticked.
 See `docs/integrations/shortcut.md`.
+
+The **saved prompts** routes (`prompts/routes.rs`, plan 1795894436142)
+are plain per-user CRUD over the `saved_prompts` table — never proxied
+to a third party: `GET /api/prompts`, `POST /api/prompts`,
+`PUT /api/prompts/:name`, `DELETE /api/prompts/:name`. They back the
+always-visible **Tasks** top-menu tab (`static/tasks.js`: list pane +
+sandbox editor with a "Try it in chat" button) and the `/name` slash
+commands in the chat composer (`chat.js` autocomplete over the same
+list). The prompt `name` is the slash-command handle; the
+`UNIQUE(user_id, name)` index is the duplicate protection, so a
+`/name` command can never be ambiguous (duplicate save → `409`).
+Running a prompt is client-side only: the composer expands `{var}`
+placeholders and sends the result as a normal user message through
+`globalThis.__nagentChat.send()` — no server execution path exists for
+prompts. `tasks.js` also exposes `globalThis.__nagentPrompts`
+(`list` / `expand`) so `chat.js` shares the same expansion code.
 | `config_doc` | `web-agent` (same as `web_fetch`) | Returns the LLM-facing description of the per-user service catalogue. |
 
 Each agent declares its `untrusted_output` impl at the type level:

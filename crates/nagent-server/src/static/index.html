@@ -143,6 +143,13 @@
         </svg>
         <span>PRs</span>
       </button>
+      <button role="tab" id="mode-tasks-btn" aria-selected="false"
+              data-mode="tasks">
+        <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 5h-2v6l5.2 3.1 1-1.6-4.2-2.5z"/>
+        </svg>
+        <span>Tasks</span>
+      </button>
       <button role="tab" id="mode-settings-btn" aria-selected="false"
               data-mode="settings">
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -554,6 +561,62 @@
     </div>
   </main>
 
+  <main id="view-tasks" class="view" hidden>
+    <div class="tasks-dashboard">
+      <header class="tasks-header">
+        <div class="tasks-header-text">
+          <h2>Recurring tasks</h2>
+          <p class="tasks-sub">Saved prompts you can re-run in chat with a <code>/name</code> command.</p>
+        </div>
+        <div class="tasks-header-actions">
+          <button id="tasks-new" type="button" class="primary">+ New task</button>
+          <button id="tasks-refresh" type="button" class="ghost">Refresh</button>
+        </div>
+      </header>
+      <p id="tasks-status" class="tasks-status" role="status" aria-live="polite"></p>
+      <div class="tasks-body">
+        <ul id="tasks-list" class="tasks-list"></ul>
+        <section id="tasks-sandbox" class="tasks-sandbox" hidden>
+          <header class="tasks-sandbox-header">
+            <h3 id="tasks-sandbox-title">Sandbox</h3>
+            <button id="tasks-sandbox-close" type="button" class="ghost">Close</button>
+          </header>
+          <div class="tasks-sandbox-grid">
+            <label class="tasks-field">
+              <span>Name <em>— becomes the /name command</em></span>
+              <span class="tasks-name-wrap"><span class="tasks-name-prefix">/</span><input id="tasks-f-name" type="text" maxlength="41"
+                   placeholder="pr-review" autocomplete="off" spellcheck="false"></span>
+            </label>
+            <label class="tasks-field">
+              <span>Description <em>— shown in the list</em></span>
+              <input id="tasks-f-description" type="text" maxlength="512"
+                     placeholder="Review the open PRs of my repos" autocomplete="off">
+            </label>
+          </div>
+          <label class="tasks-field">
+            <span>Prompt <em>— write <code>{placeholders}</code> for values asked at run time</em></span>
+            <textarea id="tasks-f-prompt" rows="7"
+                      placeholder="Analyse the PR {pr} …"></textarea>
+          </label>
+          <div class="tasks-placeholders" id="tasks-f-placeholders" hidden>
+            <span>Detected in the prompt:</span>
+            <span class="tasks-placeholder-chips" id="tasks-f-placeholder-chips"></span>
+          </div>
+          <label class="tasks-field">
+            <span>Variables <em>— comma-separated names; each <code>{name}</code> in the prompt is asked for when the task runs</em></span>
+            <input id="tasks-f-variables" type="text"
+                   placeholder="pr,repo" autocomplete="off" spellcheck="false">
+          </label>
+          <p id="tasks-sandbox-error" class="tasks-error" role="alert" hidden></p>
+          <div class="tasks-sandbox-actions">
+            <button id="tasks-f-try" type="button" class="ghost">Try it in chat (does not save)</button>
+            <button id="tasks-f-save" type="button" class="primary">Save</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
   <main id="view-settings" class="view" hidden>
     <!--
       Settings tab. Top-level view reachable via the gear-icon tab in
@@ -920,6 +983,7 @@
               <th scope="col">CI</th>
               <th data-sort="created_at" scope="col">Created</th>
               <th data-sort="updated_at" scope="col">Updated</th>
+              <th scope="col">Actions</th>
             </tr>
           </thead>
           <tbody id="prs-list"></tbody>
@@ -933,6 +997,7 @@
        top-level await + scoped imports cleanly. Both are independent
        of the UMD globals above. -->
   <script src="/static/mode.js" defer></script>
+  <script src="/static/tasks.js" defer></script>
   <script src="/static/shortcut-stories.js" defer></script>
   <script src="/static/github-prs.js" defer></script>
   <script src="/static/github-repo-picker.js" defer></script>

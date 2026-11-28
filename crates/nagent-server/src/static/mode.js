@@ -1,6 +1,6 @@
-// nagent — mode toggle (Transcript / Discussion / Settings / Stories / PRs).
+// nagent — mode toggle (Transcript / Discussion / Tasks / Settings / Stories / PRs).
 //
-// Five views, only one visible at a time. The active mode is
+// Six views, only one visible at a time. The active mode is
 // persisted in `localStorage` so a reload lands the user where
 // they left off. `applyMode` flips the DOM nodes by-id from the
 // PAIRS table without any per-mode branching.
@@ -27,7 +27,7 @@
   "use strict";
 
   const STORAGE_KEY = "nagent.mode";
-  const VALID_MODES = new Set(["transcript", "discussion", "settings", "stories", "prs"]);
+  const VALID_MODES = new Set(["transcript", "discussion", "tasks", "settings", "stories", "prs"]);
   const DEFAULT_MODE = "transcript";
   // Whether the Stories / PRs tabs are currently available (driven
   // by the integrations' `show_dashboard` checkboxes — see
@@ -42,6 +42,7 @@
   const PAIRS = {
     transcript: { btn: "mode-transcript-btn", view: "view-transcript" },
     discussion: { btn: "mode-discussion-btn", view: "view-discussion" },
+    tasks:      { btn: "mode-tasks-btn",      view: "view-tasks"      },
     settings:   { btn: "mode-settings-btn",   view: "view-settings"   },
     stories:    { btn: "mode-stories-btn",    view: "view-stories"    },
     prs:        { btn: "mode-prs-btn",        view: "view-prs"        },

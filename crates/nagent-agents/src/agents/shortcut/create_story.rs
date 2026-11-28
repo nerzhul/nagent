@@ -464,12 +464,16 @@ impl Agent for CreateStoryAgent {
          Write `name` and `description` in the user's configured Shortcut language — the \
          `language` field saved in Settings → Integrations → Shortcut (the resolved value \
          is echoed in the response as `data.language`); when it is `auto` or unset, use \
-         the language of the user's message. The \
-         story is created with `group_id` = the resolved group and `owner_ids` = the \
+         the language of the user's message. \
+         `preview` (default false): when true, resolve everything as usual but return \
+         the exact POST payload under `data.preview` / `data.payload` WITHOUT creating \
+         the story — use it to show the user what would be published, then call again \
+         with `preview: false` and the same args to actually create it. \
+         The story is created with `group_id` = the resolved group and `owner_ids` = the \
          user's own member (resolved from the saved mention name), so it lands in their \
          default group and is assigned to them. IMPORTANT — do not ask the user for fields \
          that have saved defaults (`team`, `workflow_state_id`, owner): they are applied \
-         automatically; only ask when the user explicitly requests something different, \
+         automatically; only ask when the user explicitly requests something different, \\
          or about `story_type` when it is unclear, or about `project_id` / `epic_id` when the \
          request genuinely needs one. Returns the created story plus the \
          template / team / workflow / epic resolution details. WRITE operation — always \
@@ -527,6 +531,11 @@ impl Agent for CreateStoryAgent {
                     "default": true,
                     "description": "When epic_id is absent, auto-attach the best-matching open epic if confident (BM25), else return epic_candidates."
                 },
+                "preview": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "When true, resolve everything and return the exact POST payload WITHOUT creating the story (no write, no confirmation). Use it to show the user a preview before publishing; publish by calling again with preview=false and the same args."
+                },
             },
             "required": ["name"],
             "additionalProperties": false,
@@ -549,6 +558,17 @@ impl Agent for CreateStoryAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, args: &Value) -> ConfirmationDecision {
+        // A preview performs no write: it only resolves the same
+        // defaults a real call would use (cached reads) and returns
+        // the POST payload, so it is allowed without an approval
+        // card (plan 1795894436143 §4.5).
+        if args
+            .get("preview")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            return ConfirmationDecision::Allow;
+        }
         let name = args
             .get("name")
             .and_then(|v| v.as_str())
@@ -741,6 +761,59 @@ impl Agent for CreateStoryAgent {
                 .map(|l| json!({ "name": l }))
                 .collect::<Vec<_>>()
                 .into();
+        }
+
+        // Preview mode (plan 1795894436143 §4.5): return the exact
+        // POST payload without writing anything. No cache
+        // invalidation either — nothing was created.
+        if args
+            .get("preview")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            // Echo the original args (minus `preview`) so the UI's
+            // Publish button can re-issue the exact same call with
+            // preview=false without the LLM guessing.
+            let mut echo_args = args.clone();
+            if let Some(obj) = echo_args.as_object_mut() {
+                obj.remove("preview");
+            }
+            let mut data = json!({
+                "preview": true,
+                "args": echo_args,
+                "payload": body,
+                "template": template.and_then(|t| t.get("name").cloned()),
+                "team": team_info,
+                "owner_id": owner_id,
+            });
+            if let Some((value, label)) = &language {
+                data["language"] = json!({
+                    "value": value,
+                    "label": label,
+                    "source": "settings",
+                });
+            }
+            if let Some(w) = workflow_state_info {
+                data["workflow_state"] = w;
+            }
+            if let Some((wf_id, wf_name)) = &default_workflow {
+                data["workflow"] = json!({
+                    "id": wf_id,
+                    "name": wf_name,
+                    "source": "default_workflow",
+                });
+            }
+            if let Some(m) = &epic_match {
+                data["epic_match"] = m.clone();
+            }
+            if let Some(c) = &epic_candidates {
+                data["epic_candidates"] = c.clone();
+            }
+            data["publish_hint"] = json!(
+                "call shortcut_create_story again with the SAME args but preview=false to create this story"
+            );
+            return serde_json::to_string(&json!({ "ok": true, "data": data }))
+                .map_err(|e| AgentError::AgentFailed(format!("shortcut encode: {e}")));
         }
 
         // Goes through the wrapper so the OAuth token is resolved

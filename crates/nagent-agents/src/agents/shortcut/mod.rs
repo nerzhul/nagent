@@ -1245,6 +1245,65 @@ mod loopback {
     }
 
     #[tokio::test]
+    async fn create_story_preview_returns_payload_and_posts_nothing() {
+        let fx = Fixture::start().await;
+        let client = ShortcutClient::new(test_cfg(fx.base_url()), reqwest::Client::new());
+        let ctx = test_ctx();
+        let agent = super::create_story::CreateStoryAgent::new(client);
+
+        // Preview needs no confirmation; the real call still does.
+        let preview_args = json!({"name": "Crash at login", "story_type": "bug", "preview": true});
+        assert!(
+            agent
+                .requires_confirmation(&ctx, &preview_args)
+                .is_allowed(),
+            "preview must be allowed without an approval card"
+        );
+        assert!(
+            !agent
+                .requires_confirmation(
+                    &ctx,
+                    &json!({"name": "Crash at login", "story_type": "bug"})
+                )
+                .is_allowed(),
+            "a real create must still need confirmation"
+        );
+
+        let out = agent
+            .invoke(&ctx, preview_args.clone())
+            .await
+            .expect("invoke preview");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["data"]["preview"], true);
+        let payload = &v["data"]["payload"];
+        assert_eq!(payload["name"], "Crash at login");
+        assert_eq!(payload["story_type"], "bug");
+        assert_eq!(payload["group_id"], "team-uuid-1");
+        assert_eq!(
+            payload["owner_ids"][0],
+            "12345678-9012-3456-7890-123456789012"
+        );
+        assert_eq!(payload["workflow_state_id"], 500000002);
+        assert!(v["data"]["publish_hint"]
+            .as_str()
+            .unwrap()
+            .contains("preview=false"));
+
+        // The resolution reads happened, but NO write reached upstream.
+        let reqs = fx.requests();
+        let posts: Vec<_> = reqs
+            .iter()
+            .filter(|(l, _)| l.starts_with("POST /stories"))
+            .collect();
+        assert!(
+            posts.is_empty(),
+            "preview must not POST /stories: {posts:?}"
+        );
+        assert!(fx.bodies().is_empty(), "preview must not send a body");
+    }
+
+    #[tokio::test]
     async fn create_story_with_unclear_type_asks_the_user_and_posts_nothing() {
         let fx = Fixture::start().await;
         let client = ShortcutClient::new(test_cfg(fx.base_url()), reqwest::Client::new());

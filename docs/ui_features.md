@@ -84,6 +84,50 @@ The shared-code contract means a future mode (or a re-skin) can
 mount a third instance of the widget without touching `createScope`
 or `AudioCapture` — only the DOM anchor changes.
 
+### 1.4 Recurring tasks tab (saved prompts)
+
+- A fifth mode, **Tasks** (`#mode-tasks-btn` / `#view-tasks`), is
+  always visible (no integration checkbox gates it) and sits before
+  Settings in `#mode-toggle`. Backed by `static/tasks.js` and the
+  per-user `GET/POST /api/prompts`, `PUT/DELETE /api/prompts/:name`
+  CRUD routes (plan 1795894436142).
+- Layout: two-column grid (`#tasks-list` left, `#tasks-sandbox` right,
+  stacked under 900 px); the sandbox is a sticky panel hidden until
+  "New task" / "Edit" opens it.
+- **List pane** (`#tasks-list`): one card per saved prompt showing a
+  `/name` chip, the description, and one `{var}` chip per declared
+  variable, with Run (primary) / Edit / Delete actions. Run expands
+  the prompt's `{variables}` (each value asked via a prompt dialog;
+  missing values stay literal), switches to Discussion and sends the
+  expanded text through `__nagentChat.sendNew()` — **a fresh chat
+  session every time**, so a task run never pollutes the conversation
+  in progress. The empty state is a
+  dashed card with its own "+ New task" call to action.
+- **Sandbox pane** (`#tasks-sandbox`): editor form (name with a `/`
+  prefix adornment, description, prompt, variables) opened by
+  "New task" or "Edit". Placeholders `{like-this}` found in the
+  prompt are detected live and shown as chips under the textarea; if
+  the variables field is left empty at save time, the detected
+  placeholders become the variables. "Try it in chat (does not
+  save)" runs the current draft exactly like Run — in a fresh session,
+  without saving — so the user sees the result in the chat before
+  committing; "Save"
+  validates and persists (a duplicate name returns `409` and shows an
+  inline error). The name is the `/name` slash command.
+- **Slash commands**: typing `/` at the **start of the message or
+  after a space** in `#chat-input` opens an autocomplete dropdown of
+  saved prompts (cached, refreshed on `prompts-changed`); a `/`
+  inside a word or path (e.g. `api/v1`) never opens it, so the
+  recurring tasks are only surfaced on demand — otherwise they live
+  exclusively on this tab (nothing about them is injected into the
+  LLM system prompt). ArrowUp/Down + Enter/Tab select, Esc closes,
+  clicking an item selects. Selecting replaces the `/token` with the
+  expanded prompt as a **prefill** — the user still presses Enter to
+  send, and history stores the expanded text. Unknown `/foo` stays
+  literal text. The command namespace is the `saved_prompts.name`
+  column with its `UNIQUE(user_id, name)` index, so no duplicate
+  `/command` can ever exist.
+
 ## 2. Audio capture pipeline (shared)
 
 The audio stack is identical in both modes. It is implemented in
@@ -360,6 +404,8 @@ falling back to defaults.
   - **Enter**: send the message.
   - **Ctrl+Enter / Shift+Enter**: insert a newline.
   - **Ctrl+Shift+D**: toggle voice recording.
+  - **`/`**: opens the saved-prompt autocomplete (see §1.4); selecting
+    an entry prefills the composer with the expanded prompt.
 - `#chat-location-share`: opt-in button that calls
   `navigator.geolocation.getCurrentPosition` on first click. Hidden
   once a position is cached (the header pill + Settings-tab
@@ -588,13 +634,43 @@ with a tool that has no widget renderer has no widget inset, and so on.
 ### 4.7 Available widget renderers
 
 The widget inset described in §4.6.3 is filled in by a per-tool
-renderer keyed on the tool name. Today the only renderable tool is
-`get_weather` (§4.7.1); every other tool result — including
-`calculate`, `web_fetch`, `wikipedia`, … — is surfaced through the
-generic tool trace only, with no dedicated widget. Adding a new
-widget means writing a renderer that appends a card under its
-`.chat-tool-bubble` (mirroring the weather card below); the bubble
-layout itself does not need to change.
+renderer keyed on the tool name. Renderable tools today:
+`get_weather` (§4.7.1) and `shortcut_create_story` in preview mode
+(§4.7.2); every other tool result — including `calculate`,
+`web_fetch`, `wikipedia`, … — is surfaced through the generic tool
+trace only, with no dedicated widget. Adding a new widget means
+writing a renderer that appends a card under its `.chat-tool-bubble`
+(mirroring the weather card below); the bubble layout itself does not
+need to change.
+
+#### 4.7.2 Shortcut story preview
+
+- **Renderer**: `renderStoryPreviewCard(container, data)` in `chat.js`.
+- **Triggered by**: a `shortcut_create_story` tool result whose
+  `data.preview === true` (the tool's `preview: true` arg, plan
+  1795894436143 §4.5 — resolves template/team/owner/epic/workflow and
+  returns the exact POST payload without writing).
+- **Layout**: badge "Preview — nothing published yet", story name,
+  meta grid (type / template / team / workflow state / epic / labels),
+  the description rendered as markdown, a `<details>` with the raw
+  payload JSON, and two buttons:
+  - **Publish to Shortcut** sends a chat turn telling the LLM to call
+    `shortcut_create_story` with the echoed `data.args` but
+    `preview: false` — the real call still goes through the normal
+    write approval card, so the single write path stays gated.
+  - **Refine…** prefills the composer with
+    `Refine the pending story preview "<name>": ` so the user can ask
+    for changes (the LLM may use `web_fetch`, the local-fs agent when
+    plan 1795894436141 P2 lands, or the `github_*` tools) and then
+    re-issues the preview. Loop until Publish.
+- The PRs dashboard rows each carry **Analyze** and **Stories**
+  buttons (`github-prs.js`); both switch to Discussion and send a
+  prepared prompt through `__nagentChat.sendNew()` (fresh session) —
+  Stories drafts follow-up stories with `preview: true` only.
+- `__nagentChat` exposes `prefill(text)`, `send(text)` (current
+  session) and `sendNew(text)` (creates a fresh session via
+  `newSession()` then sends — used by every "launch from outside the
+  chat" flow: Tasks Run / Try, PR Analyze / Stories).
 
 #### 4.7.1 Weather
 
@@ -1060,5 +1136,7 @@ reasonable reader might assume they are:
 - No drag-and-drop file upload for transcription.
 - No export of chat sessions as a downloadable file (only the
   Transcript mode offers `.txt` export).
-- No custom system prompt presets library.
+- No custom system prompt presets library (saved chat prompts — the
+  Recurring tasks tab, §1.4 — exist, but they are user messages, not
+  system-prompt presets).
 - No multi-model concurrent comparison.

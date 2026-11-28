@@ -316,6 +316,37 @@ pub struct DocumentRow {
     pub pages_dir: Option<std::path::PathBuf>,
 }
 
+// ---- Saved prompts (recurring tasks, plan 1795894436142) ---------------
+
+/// One row of the `saved_prompts` table: a user-authored named prompt
+/// that can be re-launched from the "Recurring tasks" tab or with a
+/// `/name` slash command in the chat composer.
+#[derive(Debug, Clone)]
+pub struct SavedPrompt {
+    pub id: Uuid,
+    pub name: String,
+    pub description: String,
+    pub prompt: String,
+    /// JSON array of placeholder names (`["repo"]`); `{repo}`
+    /// occurrences in `prompt` are substituted at launch time.
+    /// Stored as TEXT, parsed by the caller.
+    pub variables: String,
+    pub position: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Parameters for [`crate::saved_prompts::SavedPrompts::create`] /
+/// `update`. `variables` is the raw JSON array text (validated by the
+/// HTTP layer before it reaches the repository).
+#[derive(Debug, Clone)]
+pub struct NewSavedPrompt {
+    pub name: String,
+    pub description: String,
+    pub prompt: String,
+    pub variables: String,
+}
+
 // ---- AuthUser (request identity) ---------------------------------------
 
 /// Public-facing identity attached to every authenticated request.

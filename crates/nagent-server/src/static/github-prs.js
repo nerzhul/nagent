@@ -274,7 +274,61 @@
     updatedTd.title = fmtDateTimeTitle(pr.updated_at);
     tr.appendChild(updatedTd);
 
+    const actionsTd = document.createElement("td");
+    actionsTd.className = "prs-actions";
+    const analyzeBtn = document.createElement("button");
+    analyzeBtn.type = "button";
+    analyzeBtn.className = "ghost prs-action";
+    analyzeBtn.textContent = "Analyze";
+    analyzeBtn.title = "Analyse this PR in chat";
+    analyzeBtn.addEventListener("click", () => openInChat(analyzePromptFor(pr)));
+    const storiesBtn = document.createElement("button");
+    storiesBtn.type = "button";
+    storiesBtn.className = "ghost prs-action";
+    storiesBtn.textContent = "Stories";
+    storiesBtn.title = "Draft Shortcut follow-up stories from this PR (preview only, nothing is published)";
+    storiesBtn.addEventListener("click", () => openInChat(storiesPromptFor(pr)));
+    actionsTd.append(analyzeBtn, storiesBtn);
+    tr.appendChild(actionsTd);
+
     return tr;
+  }
+
+  function openInChat(prompt) {
+    const btn = document.getElementById("mode-discussion-btn");
+    if (btn) btn.click();
+    const chat = window.__nagentChat;
+    if (chat && typeof chat.sendNew === "function") {
+      chat.sendNew(prompt);
+    } else if (chat && typeof chat.send === "function") {
+      chat.send(prompt);
+    } else {
+      setStatus("Chat is not available in this view.", "error");
+    }
+  }
+
+  function prRef(pr) {
+    return `${pr.repo || ""}#${pr.number ?? ""}`;
+  }
+
+  function analyzePromptFor(pr) {
+    const title = (pr.title || "").replace(/"/g, "\\\"");
+    return `Analyse the GitHub PR \`${prRef(pr)}\` titled "${title}". `
+      + `Use \`github_get_pr\` for the metadata and body`
+      + `${pr.account ? ` with \`account\`="${pr.account}"` : ""}. `
+      + `Produce: 1) summary of intent, 2) risk areas, 3) missing tests / docs, `
+      + `4) suggested review comments, 5) follow-up tasks. `
+      + `Answer in the user's chat language.`;
+  }
+
+  function storiesPromptFor(pr) {
+    const title = (pr.title || "").replace(/"/g, "\\\"");
+    return `Analyse the GitHub PR \`${prRef(pr)}\` titled "${title}"`
+      + `${pr.html_url ? ` (${pr.html_url})` : ""} and draft up to 5 Shortcut follow-up stories from it. `
+      + `For each draft, call \`shortcut_create_story\` with \`preview: true\` — NEVER \`preview: false\` in this turn, nothing must be published yet. `
+      + `Pick the best matching saved template via \`shortcut_list_templates\`, set \`story_type\` per item (feature/bug/chore), `
+      + `and link the PR URL in each description. `
+      + `Answer in the user's chat language.`;
   }
 
   function sortRows(rows, spec) {

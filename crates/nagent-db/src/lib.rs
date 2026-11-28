@@ -59,6 +59,7 @@ pub mod migrate;
 pub mod passkeys;
 pub mod pool;
 pub mod preferences;
+pub mod saved_prompts;
 pub mod sessions;
 pub mod types;
 pub mod users;
@@ -76,8 +77,9 @@ pub use pool::{DbEngine, DbOptions};
 pub use error::Error;
 pub use types::{
     AuthUser, AuthUserRecord, DocumentRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
-    NewAuthEvent, NewMemoryRequest, NewPasskeyRecord, PasskeyRecord, SessionRecord, SessionSource,
-    SessionTokenHash, UserCredentialRow, UserPreferences, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
+    NewAuthEvent, NewMemoryRequest, NewPasskeyRecord, NewSavedPrompt, PasskeyRecord, SavedPrompt,
+    SessionRecord, SessionSource, SessionTokenHash, UserCredentialRow, UserPreferences,
+    SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -167,6 +169,7 @@ impl Db {
             chat_sessions: chat_sessions::ChatSessions::new(&self.pool),
             chat_messages: chat_messages::ChatMessages::new(&self.pool),
             memories: memories::Memories::new(&self.pool),
+            saved_prompts: saved_prompts::SavedPrompts::new(&self.pool),
         }
     }
 
@@ -446,6 +449,14 @@ impl UserDb {
     pub fn memories(&self) -> memories::ScopedMemories {
         memories::Memories::new(&self.inner.pool).for_user(self.user_id)
     }
+
+    /// Scoped saved prompts (plan 1795894436142): `list` / `get` /
+    /// `create` / `update` / `delete` filter by `user_id`
+    /// automatically, so a route handler cannot read or mutate
+    /// another user's prompts.
+    pub fn saved_prompts(&self) -> saved_prompts::ScopedSavedPrompts {
+        saved_prompts::SavedPrompts::new(&self.inner.pool).for_user(self.user_id)
+    }
 }
 
 /// Capability-narrowed handle for unscoped, cross-user
@@ -469,6 +480,7 @@ pub struct AdminDb {
     pub chat_sessions: chat_sessions::ChatSessions,
     pub chat_messages: chat_messages::ChatMessages,
     pub memories: memories::Memories,
+    pub saved_prompts: saved_prompts::SavedPrompts,
 }
 
 impl AdminDb {
@@ -487,6 +499,7 @@ impl AdminDb {
             chat_sessions: chat_sessions::ChatSessions::new(pool),
             chat_messages: chat_messages::ChatMessages::new(pool),
             memories: memories::Memories::new(pool),
+            saved_prompts: saved_prompts::SavedPrompts::new(pool),
         }
     }
 }
