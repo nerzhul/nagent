@@ -105,6 +105,16 @@ async fn index_html_references_markdown_vendors() {
         html.contains("/static/vendor/katex/contrib/auto-render.min.js"),
         "index.html does not include the KaTeX auto-render script tag"
     );
+    // highlight.js (C8): stylesheet + core bundle for code-block
+    // syntax highlighting in assistant bubbles.
+    assert!(
+        html.contains("/static/vendor/highlight/github-dark.min.css"),
+        "index.html does not include the highlight.js theme stylesheet link"
+    );
+    assert!(
+        html.contains("/static/vendor/highlight/highlight.min.js"),
+        "index.html does not include the highlight.js core script tag"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -177,6 +187,11 @@ async fn existing_static_assets_still_return_200() {
     for (path, banner) in [
         ("/static/vendor/ort/ort.min.js", "ort"),
         ("/static/vendor/sanitize/purify.min.js", "DOMPurify"),
+        ("/static/vendor/highlight/highlight.min.js", "Highlight.js"),
+        (
+            "/static/vendor/highlight/github-dark.min.css",
+            "GitHub Dark",
+        ),
     ] {
         let resp = reqwest::get(format!("{base}{path}")).await.unwrap();
         assert_eq!(
@@ -188,6 +203,41 @@ async fn existing_static_assets_still_return_200() {
         assert!(
             body.contains(banner),
             "{path} body did not contain expected banner `{banner}` — was the asset replaced?"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_module_cores_are_served_with_js_mime() {
+    // chat.js is an ES module that statically imports these core
+    // modules (chat-fork-core.js since the C5 fork-pairing fix,
+    // settings-io-core.js since C7). A 404 on any of them would
+    // make the WHOLE chat module fail to load (the browser refuses
+    // the import graph), so guard the 200 + JS MIME explicitly.
+    let base = serve_once().await;
+    for path in [
+        "/static/chat-fork-core.js",
+        "/static/settings-io-core.js",
+        "/static/chat-sessions.js",
+        "/static/chat-export.js",
+    ] {
+        let resp = reqwest::get(format!("{base}{path}")).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            reqwest::StatusCode::OK,
+            "{path} did not return 200 — chat.js statically imports it, so the \
+             entire chat module would fail to load in the browser"
+        );
+        let ctype = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            ctype.starts_with("application/javascript") || ctype.starts_with("text/javascript"),
+            "{path} returned Content-Type `{ctype}`; browsers refuse to execute \
+             an ES module import unless the MIME is a JavaScript type"
         );
     }
 }

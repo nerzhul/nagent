@@ -4443,6 +4443,75 @@ kbd {
   margin-top: 1rem;
 }
 
+.settings-io-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.settings-io-status {
+  margin: 0.4rem 0 0;
+  font-size: 0.78rem;
+  color: var(--fg-mute);
+  min-height: 1em;
+}
+
+/* Password gate for the settings export (plan C7): the export file
+ * carries the integration credentials in clear text, so the dialog
+ * warns explicitly before asking for the account password. */
+.settings-export-dialog {
+  display: none;
+  position: relative;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 1rem;
+  background: var(--bg-elev);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+  max-width: 26rem;
+}
+.settings-export-dialog[open] {
+  display: block;
+}
+.settings-export-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+.settings-export-dialog__title {
+  font-weight: 600;
+  font-size: 0.88rem;
+  margin: 0 0 0.5rem;
+}
+.settings-export-dialog__warning {
+  font-size: 0.78rem;
+  color: var(--fg-mute);
+  margin: 0 0 0.6rem;
+}
+.settings-export-dialog__label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+}
+.settings-export-dialog__label input {
+  font: inherit;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--border, var(--fg-mute));
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+}
+.settings-export-dialog__error {
+  font-size: 0.78rem;
+  color: var(--danger, #c0392b);
+  margin: 0.4rem 0 0;
+}
+.settings-export-dialog__buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+}
+
 /* Narrow viewports: rail goes horizontal and full-width above the
  * pane. Sticky positioning is dropped so the rail does not leave
  * a phantom gap above the pane on short screens. The compact
@@ -4609,13 +4678,62 @@ header .subtitle {
 
 /* Code blocks: slightly more breathing room, softer border. */
 .chat-assistant pre {
+  position: relative;
   margin: 0.8em 0;
-  padding: 0.9em 1.1em;
+  padding: 0.9em 2.6rem 0.9em 1.1em;
   background: var(--bg-surface);
   border: 1px solid var(--border-refined);
   border-radius: 8px;
   font-size: 0.9em;
   line-height: 1.5;
+}
+
+.chat-assistant pre code.hljs {
+  display: inline;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+  color: inherit;
+}
+
+.code-copy-btn {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  width: 1.7rem;
+  height: 1.7rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-refined);
+  border-radius: 6px;
+  background: var(--bg-elev-2);
+  color: var(--fg-mute);
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  transition: opacity 150ms ease, color 120ms ease, border-color 120ms ease;
+}
+.chat-assistant pre:hover .code-copy-btn,
+.chat-assistant pre:focus-within .code-copy-btn {
+  opacity: 1;
+}
+.code-copy-btn:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+.code-copy-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  opacity: 1;
+}
+.code-copy-btn .code-copy-icon-ok { display: none; }
+.code-copy-btn--ok .code-copy-icon-idle { display: none; }
+.code-copy-btn--ok .code-copy-icon-ok { display: block; }
+.code-copy-btn--ok {
+  color: var(--ok, #5fc88f);
+  border-color: var(--ok, #5fc88f);
+  opacity: 1;
 }
 
 .chat-assistant code {

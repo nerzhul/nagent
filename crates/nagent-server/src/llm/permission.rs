@@ -543,6 +543,26 @@ pub(crate) fn approval_prompt_json(p: &ApprovalPrompt) -> serde_json::Value {
     })
 }
 
+/// Strict upstreams (Mistral) require the LAST message of a chat
+/// request to be `user` or `tool` — an `assistant` tail is rejected
+/// with 400 code 3230 "Expected last role User or Tool … but got
+/// assistant". After the decision sentinel is stripped, the tail can
+/// be an `assistant` (e.g. a forked session whose history ends on the
+/// fork-point assistant, or a curl body with messages after the
+/// sentinel). Append a minimal user nudge so round 0 is servable.
+fn ensure_servable_tail(new_messages: &mut Vec<serde_json::Value>) {
+    let servable = new_messages
+        .last()
+        .and_then(|m| m.get("role").and_then(|r| r.as_str()))
+        .is_some_and(|role| role == "user" || role == "tool");
+    if !servable {
+        new_messages.push(json!({
+            "role": "user",
+            "content": "Please continue.",
+        }));
+    }
+}
+
 /// Lightweight wrapper that drives a permission-decision prefix when
 /// the latest user message carries one. Returns a fresh body with the
 /// sentinel stripped (and a synthetic `tool` entry appended for the
@@ -614,11 +634,13 @@ pub(crate) fn shape_permission_body(
                     "content": "[error] approval expired or unknown; please ask the user again",
                 }));
             }
+            ensure_servable_tail(new_messages);
             Some(new_body)
         }
         DecisionPrefix::ApproveAlways { tool_name: _ } => {
             // The caller has already persisted the session
             // override. The LLM just acks the decision.
+            ensure_servable_tail(new_messages);
             Some(new_body)
         }
         DecisionPrefix::Deny {
@@ -630,6 +652,7 @@ pub(crate) fn shape_permission_body(
                 "tool_call_id": tool_call_id,
                 "content": deny_message(&reason),
             }));
+            ensure_servable_tail(new_messages);
             Some(new_body)
         }
     }
@@ -739,6 +762,7 @@ pub(crate) async fn run_permission_intercept(
                         None,
                         json!("[error] approval expired or unknown; please ask the user again"),
                     );
+                    ensure_servable_tail(new_messages);
                     return Some((new_body, frames));
                 }
             };
@@ -754,6 +778,7 @@ pub(crate) async fn run_permission_intercept(
                             pending.tool_name
                         )),
                     );
+                    ensure_servable_tail(new_messages);
                     return Some((new_body, frames));
                 }
             };
@@ -766,6 +791,7 @@ pub(crate) async fn run_permission_intercept(
                         None,
                         json!(format!("[error] unknown agent: `{}`", pending.tool_name)),
                     );
+                    ensure_servable_tail(new_messages);
                     return Some((new_body, frames));
                 }
             };
@@ -821,6 +847,7 @@ pub(crate) async fn run_permission_intercept(
                 })),
                 json!(payload),
             );
+            ensure_servable_tail(new_messages);
             Some((new_body, frames))
         }
         DecisionPrefix::ApproveAlways { tool_name } => {
@@ -828,7 +855,11 @@ pub(crate) async fn run_permission_intercept(
                 permission_store.add_override(sid, tool_name.clone());
             }
             // No synthetic tool round — the LLM just acks the
-            // override on its next response.
+            // override on its next response. When the sentinel was
+            // the only user message after an assistant tail (forked
+            // session), stripping it would leave an `assistant` as
+            // the last message, which strict upstreams reject.
+            ensure_servable_tail(new_messages);
             Some((new_body, frames))
         }
         DecisionPrefix::Deny {
@@ -848,6 +879,7 @@ pub(crate) async fn run_permission_intercept(
                 &deny_msg,
             )));
             splice_tool_result(new_messages, &tool_call_id, None, json!(deny_msg));
+            ensure_servable_tail(new_messages);
             Some((new_body, frames))
         }
     }
@@ -1257,5 +1289,55 @@ mod tests {
         let content = msgs[0].get("content").unwrap().as_str().unwrap();
         assert!(content.contains("refusé"));
         assert!(content.contains("pas maintenant"));
+    }
+
+    #[test]
+    fn shape_body_approve_always_after_assistant_tail_appends_user_nudge() {
+        // Regression for the fork bug: in a forked session the
+        // history can end on the fork-point assistant, so stripping
+        // the sentinel would leave an `assistant` as the LAST
+        // message — Mistral rejects that with 400 code 3230
+        // "Expected last role User or Tool … but got assistant".
+        let body = json!({"messages": [
+            {"role":"user","content":"hi"},
+            {"role":"assistant","content":"voici la réponse"},
+            {"role":"user","content":"[APPROVE_ALWAYS:web_fetch]"}
+        ]});
+        let out = shape_permission_body(&body, |_| None).unwrap();
+        let msgs = out.get("messages").unwrap().as_array().unwrap();
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[2].get("role").unwrap(), "user");
+        assert_eq!(msgs[2].get("content").unwrap(), "Please continue.");
+    }
+
+    #[test]
+    fn shape_body_approve_always_sentinel_only_appends_user_nudge() {
+        // Degenerate curl body: the sentinel is the only message.
+        // After removal the array would be empty — still not
+        // servable — so a user nudge is appended.
+        let body = json!({"messages": [{"role":"user","content":"[APPROVE_ALWAYS:web_fetch]"}]});
+        let out = shape_permission_body(&body, |_| None).unwrap();
+        let msgs = out.get("messages").unwrap().as_array().unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].get("role").unwrap(), "user");
+    }
+
+    #[test]
+    fn shape_body_approve_always_keeps_tool_tail_untouched() {
+        // Normal approval flow: the sentinel follows the `tool` wait
+        // message, so the tail is already servable and no nudge is
+        // appended.
+        let body = json!({"messages": [
+            {"role":"user","content":"hi"},
+            {"role":"assistant","content":"","tool_calls":[
+                {"id":"call_1","type":"function","function":{"name":"web_fetch","arguments":"{}"}}
+            ]},
+            {"role":"tool","tool_call_id":"call_1","content":"needs approval"},
+            {"role":"user","content":"[APPROVE_ALWAYS:web_fetch]"}
+        ]});
+        let out = shape_permission_body(&body, |_| None).unwrap();
+        let msgs = out.get("messages").unwrap().as_array().unwrap();
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[2].get("role").unwrap(), "tool");
     }
 }

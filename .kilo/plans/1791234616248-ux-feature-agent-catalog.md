@@ -266,28 +266,6 @@ Existing reference points:
 - **UX gap**: 2. **Effort**: M. **Dependencies**: extend
   `parse_decision_prefix`.
 
-### C7. Settings export / import
-
-- **Problem**: an operator who fine-tunes a system prompt,
-  presets, and theme across many machines re-does the work
-  every time.
-- **Proposal**: `Export settings` / `Import settings` buttons on
-  the Settings tab. JSON file with every `user_preferences`
-  field + the localStorage mirror keys the user has set. Import
-  is gated by a confirm dialog.
-- **UX gap**: 2. **Effort**: S. **Dependencies**: A5 (theme
-  field exists in `user_preferences`).
-
-### C8. Inline code-block copy + syntax highlighting
-
-- **Problem**: code blocks copy as raw text and lack syntax
-  highlighting.
-- **Proposal**: highlight.js vendored under
-  `static/vendor/highlight/`, applied to `<pre><code>` after
-  `DOMPurify`. A copy button is prepended via `decorateCodeBlocks`
-  post-processor (parallel to `decorateSafeLinks`).
-- **UX gap**: 2. **Effort**: S. **Dependencies**: vendor bump.
-
 ## Suggested top 5 quick wins (UX gap ≥ 4, Effort ≤ S/M)
 
 If the user wants a "where do we start" list:

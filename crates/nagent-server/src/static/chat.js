@@ -83,6 +83,7 @@ import {
   saveCachedLocation,
   setLocationEnabled,
 } from "/static/geolocation.js";
+import { computeForkPrefix, toWireMessages } from "/static/chat-fork-core.js";
 import {
   currentFlags as acquireCurrentPreferenceFlags,
   getMemoryEnabled,
@@ -557,6 +558,77 @@ function renderMath(root) {
   }
 }
 
+const HLJS_AVAILABLE = typeof window.hljs?.highlightElement === "function";
+
+function decorateCodeBlocks(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return;
+  for (const pre of root.querySelectorAll("pre")) {
+    if (pre.querySelector(":scope > .code-copy-btn")) continue;
+    const code = pre.querySelector(":scope > code");
+    if (code && HLJS_AVAILABLE) {
+      const langMatch = /(?:^|\s)language-([a-z0-9+#-]+)/i.exec(code.className || "");
+      const lang = langMatch ? langMatch[1].toLowerCase() : null;
+      try {
+        if (lang && window.hljs.getLanguage(lang)) {
+          window.hljs.highlightElement(code);
+        } else if (!lang && code.textContent && code.textContent.trim()) {
+          const result = window.hljs.highlightAuto(code.textContent);
+          code.innerHTML = result.value;
+          code.classList.add("hljs");
+        }
+      } catch (e) {
+        console.warn("hljs highlight failed:", e);
+      }
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-copy-btn";
+    btn.setAttribute("aria-label", "Copy code");
+    btn.title = "Copy code";
+    btn.innerHTML = `
+      <svg class="code-copy-icon-idle" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+        <path d="M19 2h-4.18C14.4.84 13.3 0 12 0s-2.4.84-2.82 2H5C3.9 2 3 2.9 3 4v16c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 18H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V10h10v2z" fill="currentColor"/>
+      </svg>
+      <svg class="code-copy-icon-ok" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+        <path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" fill="currentColor"/>
+      </svg>`;
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const text = code ? code.textContent || "" : pre.textContent || "";
+      let ok = true;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "absolute";
+          ta.style.left = "-9999px";
+          document.body.appendChild(ta);
+          ta.select();
+          ok = document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+      } catch (e) {
+        console.warn("code copy failed", e);
+        ok = false;
+      }
+      btn.classList.toggle("code-copy-btn--ok", ok);
+      btn.setAttribute("aria-label", ok ? "Copied" : "Copy failed");
+      btn.title = ok ? "Copied" : "Copy failed";
+      if (btn._copyFlashTimer) clearTimeout(btn._copyFlashTimer);
+      btn._copyFlashTimer = setTimeout(() => {
+        btn.classList.remove("code-copy-btn--ok");
+        btn.setAttribute("aria-label", "Copy code");
+        btn.title = "Copy code";
+        btn._copyFlashTimer = null;
+      }, 1400);
+    });
+    pre.appendChild(btn);
+  }
+}
+
 function applyMarkdown(bubbleEl, text) {
   // Cache the raw markdown source on the bubble so the A9 copy
   // button always has the latest text after a streaming
@@ -565,6 +637,7 @@ function applyMarkdown(bubbleEl, text) {
   bubbleEl._rawText = text;
   bubbleEl.innerHTML = renderMarkdown(text);
   decorateSafeLinks(bubbleEl);
+  decorateCodeBlocks(bubbleEl);
   renderMath(bubbleEl);
   // `innerHTML = ...` above wiped every child including the
   // per-bubble replay / copy / edit / regenerate buttons.
@@ -876,9 +949,13 @@ async function forkFromBubble(bubbleEl) {
   const sid = activeSessionId();
   const messageId = bubbleEl.dataset.messageId;
   const history = loadHistory(sid);
-  const idx = history.findIndex((m) => m.id === messageId);
-  if (idx === -1) return;
-  const prefix = history.slice(0, idx + 1).map((m) => ({ ...m }));
+  // `computeForkPrefix` copies up to and including the fork-point
+  // bubble, extending through the following `tool` entries when the
+  // bubble is an assistant turn with `tool_calls` — cutting there
+  // would leave an unanswered `tool_calls[]` on the wire and strict
+  // upstreams (Mistral 400 / code 3230) would reject the next turn.
+  const prefix = computeForkPrefix(history, messageId);
+  if (prefix.length === 0) return;
   const parent = loadSessions().find((s) => s.id === sid);
   const baseTitle = (parent && parent.title) || DEFAULT_TITLE;
   const session = createSessionObj(`${baseTitle} (fork)`.slice(0, TITLE_MAX));
@@ -4327,23 +4404,16 @@ async function streamReply(sessionId, userText, opts = {}) {
   // cut it off so the new reply isn't drowned out by the old one.
   if (tts && ttsSettings.stopOnSend) tts.stopAll();
 
+  // `toWireMessages` (chat-fork-core.js) projects the persisted
+  // history onto the wire shape AND repairs the tool-call pairing:
+  // an assistant `tool_calls[]` not answered by the following `tool`
+  // records (e.g. a fork cut at the assistant bubble) would make
+  // strict upstreams reject the whole request with 400 code 3230.
   const messages = [
     ...(systemEl.value.trim()
       ? [{ role: "system", content: systemEl.value.trim() }]
       : []),
-    ...earlier
-      .filter((m) => m.role !== "system")
-      .map((m) => {
-        const out = { role: m.role, content: m.content == null ? "" : m.content };
-        if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
-          out.tool_calls = m.tool_calls;
-        }
-        if (m.role === "tool" && m.tool_call_id) {
-          out.tool_call_id = m.tool_call_id;
-          if (m.name) out.name = m.name;
-        }
-        return out;
-      }),
+    ...toWireMessages(earlier),
     { role: "user", content: userText != null ? userText : last.content },
   ];
   // The location block is *ephemeral*: it travels only in the
@@ -6535,6 +6605,13 @@ globalThis.__nagentChat = {
   sendNew(text) {
     newSession();
     sendTyped(String(text));
+  },
+  refreshSettingsUi() {
+    renderLocationUi();
+    renderTimezoneUi();
+    renderReplyLanguageUi();
+    renderLlmSettingsUi();
+    renderMemoryUi();
   },
 };
 

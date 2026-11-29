@@ -7,6 +7,10 @@
 //!   timezone sharing toggles + reply-language picker, formerly held in
 //!   `localStorage`).
 //! - `PUT  /api/me/preferences` — same shape, CSRF-protected.
+//! - `POST /api/me/settings/export` — password-gated settings export
+//!   (plan C7): preferences (incl. the privacy toggles), every saved
+//!   integration field decrypted from the vault, and the saved
+//!   prompts. Used to migrate settings to another instance.
 //! - `POST /api/auth/logout` — deletes the current session and
 //!   clears the cookie. Requires both the session cookie AND the
 //!   matching CSRF token (constant-time compared).
@@ -15,15 +19,20 @@
 //! routes live in [`crate::auth::password`], [`crate::auth::oidc`]
 //! and [`crate::auth::passkey`]; the router wires them all up.
 
-use axum::extract::State;
+use std::net::SocketAddr;
+
+use axum::extract::{ConnectInfo, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use secrecy::ExposeSecret;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::error::{require_admin_store_from_auth, require_auth_store_from_auth, AuthError};
+use crate::auth::login_rate_limit::LoginRateLimitDecision;
 use crate::auth::middleware::check_csrf;
+use crate::auth::password::verify_password_bounded;
 use crate::auth::session;
 use crate::auth::AuthUser;
 
@@ -182,6 +191,166 @@ pub async fn put_preferences_handler(
         "temperature": prefs.temperature,
         "memory_enabled": prefs.memory_enabled,
         "updated_at": prefs.updated_at.to_rfc3339(),
+    }))
+    .into_response())
+}
+
+/// Body for `POST /api/me/settings/export`.
+#[derive(Debug, Deserialize)]
+pub struct ExportSettingsBody {
+    /// The caller's account password, re-verified before anything is
+    /// released. Never logged, never echoed in an error body
+    /// (AGENTS.md §6).
+    pub password: String,
+}
+
+/// `POST /api/me/settings/export` — password-gated settings export
+/// (plan C7).
+///
+/// The export exists so an operator can migrate their settings to
+/// another instance. It therefore contains, next to the preferences
+/// (including the privacy toggles) and the saved prompts, every
+/// integration field **decrypted from the vault** — the target
+/// instance has a different credentials key, so vault ciphertext
+/// cannot be migrated as-is. AGENTS.md §6 analysis: the plaintext
+/// secrets appear ONLY in this success response, to the already
+/// authenticated owner who just re-entered their account password —
+/// the explicit "download my data" path. They are never written to
+/// a log, never returned by the `GET /api/integrations*` routes,
+/// and never placed in an error body. The submitted password itself
+/// is never logged either.
+///
+/// The password re-check is argon2 work, so it goes through the same
+/// rate limiter as login (brute-force posture) and the bounded
+/// blocking pool (plan R1a). A wrong password answers a generic 401
+/// — the response must not distinguish "wrong password" from any
+/// other auth failure.
+pub async fn export_settings_handler(
+    State(state): State<crate::AuthState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ExportSettingsBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    if body.password.len() > 1024 {
+        return Err(AuthError::BadRequest("password too long".into()));
+    }
+    let admin = require_admin_store_from_auth(&state)?;
+    let store = require_auth_store_from_auth(&state)?;
+    let ip = addr.ip();
+    if let LoginRateLimitDecision::Deny {
+        retry_after_secs, ..
+    } = state.login_rate_limiter.check(&user.email, ip)
+    {
+        tracing::warn!(
+            event = "auth.settings_export",
+            outcome = "rate_limited",
+            user_id = %user.id,
+            retry_after_secs,
+            "settings export rate-limited"
+        );
+        return Err(AuthError::RateLimited { retry_after_secs });
+    }
+    let record = admin
+        .users
+        .get_by_id(user.id)
+        .await?
+        .ok_or(AuthError::Unauthenticated)?;
+    let Some(hash) = record.password_hash else {
+        return Err(AuthError::BadRequest(
+            "this account has no local password (OIDC/passkey login); export is unavailable".into(),
+        ));
+    };
+    let ok = verify_password_bounded(state.password_semaphore.clone(), &body.password, &hash)
+        .await
+        .map_err(|e| AuthError::Internal(format!("argon2 verify failed: {e}")))?;
+    if !ok {
+        admin.events.record(nagent_db::NewAuthEvent::auth(
+            Some(user.id),
+            "settings_export_denied",
+            user.provider.clone(),
+        ));
+        return Err(AuthError::Unauthenticated);
+    }
+
+    // Preferences, including the privacy toggles (location / timezone
+    // sharing, memory opt-in).
+    let prefs = store.for_user(user.id).preferences().get().await?;
+
+    // Integrations: decrypt every saved field of every registered
+    // service (including out-of-band managed fields such as OAuth
+    // tokens — they live in the same per-service vault rows). A
+    // single undecryptable row is skipped, never surfaced — same
+    // rule as the GET routes.
+    let mut integrations = serde_json::Map::new();
+    if let Some(key) = state.credentials_key.as_ref() {
+        let creds = store.for_user(user.id).credentials();
+        for svc in state.services.list() {
+            let keys = creds.list_field_keys(svc.id).await?;
+            if keys.is_empty() {
+                continue;
+            }
+            let mut fields = serde_json::Map::new();
+            for field_key in keys {
+                if let Some(row) = creds.fetch(svc.id, &field_key).await? {
+                    let sealed = crate::credentials::EncryptedSecret {
+                        nonce: row.nonce,
+                        ciphertext: row.ciphertext,
+                    };
+                    match crate::credentials::decrypt(key, &sealed) {
+                        Ok(secret) => {
+                            fields.insert(field_key, json!(secret.expose_secret()));
+                        }
+                        Err(_) => {
+                            tracing::warn!(
+                                service = svc.id,
+                                "settings export: undecryptable field skipped"
+                            );
+                        }
+                    }
+                }
+            }
+            if !fields.is_empty() {
+                integrations.insert(svc.id.to_string(), serde_json::Value::Object(fields));
+            }
+        }
+    }
+
+    // Saved prompts.
+    let rows = store.for_user(user.id).saved_prompts().list().await?;
+    let prompts: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|p| {
+            let variables: serde_json::Value =
+                serde_json::from_str(&p.variables).unwrap_or_else(|_| json!([]));
+            json!({
+                "name": p.name,
+                "description": p.description,
+                "prompt": p.prompt,
+                "variables": variables,
+            })
+        })
+        .collect();
+
+    admin.events.record(nagent_db::NewAuthEvent::auth(
+        Some(user.id),
+        "settings_export",
+        user.provider.clone(),
+    ));
+    Ok(Json(json!({
+        "app": "nagent",
+        "preferences": {
+            "share_location_enabled": prefs.share_location_enabled,
+            "share_timezone_enabled": prefs.share_timezone_enabled,
+            "reply_language": prefs.reply_language,
+            "additional_instructions": prefs.additional_instructions,
+            "temperature": prefs.temperature,
+            "memory_enabled": prefs.memory_enabled,
+            "updated_at": prefs.updated_at.to_rfc3339(),
+        },
+        "integrations": integrations,
+        "prompts": prompts,
     }))
     .into_response())
 }

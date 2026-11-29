@@ -377,6 +377,49 @@ Two sections, in vertical rhythm with the rest of the UI
     the two LLM inputs to their UI baseline and writes `null` on
     the wire for `additional_instructions` so the server keeps
     SQL `NULL`.
+  - **Export / Import settings** (`#settings-export-btn` /
+    `#settings-import-btn` + hidden `#settings-import-file`,
+    status line `#settings-io-status`; logic in
+    `static/settings-io.js` + the pure, Deno-tested
+    `static/settings-io-core.js`):
+    - **Export** is **password-gated**: clicking the button opens
+      `#settings-export-dialog`, which warns that the file contains
+      integration credentials in clear text and asks for the account
+      password. The password is POSTed to
+      `POST /api/me/settings/export` (CSRF-protected, same argon2 +
+      rate-limiter posture as login); a wrong password answers a
+      generic 401 and is never echoed or logged. On success the
+      server returns the preferences (incl. the privacy toggles) and
+      every saved integration field **decrypted from the vault** —
+      the target instance has a different credentials key, so this is
+      the only way to migrate integrations — plus the saved prompts;
+      the browser merges in the allow-listed `nagent.chat.*`
+      localStorage mirrors and downloads
+      `nagent-settings-<yyyymmdd-hhmm>.json`. Payload:
+      `{app, kind: "nagent-settings-export", version: 2,
+      exported_at, preferences, integrations, localStorage,
+      prompts}`. The localStorage allow-list
+      (`settings-io-core.js::ALLOWED_LS_KEYS`) still excludes the
+      precise-location cache, the server session id, sessions and
+      histories. On `auth.enabled = false` builds (no vault, no
+      password) the button falls back to a local-only export
+      (integrations section empty).
+    - **Import** parses + validates the file (`kind` / `version`
+      check, localStorage keys filtered against the same
+      allow-list, prompt names re-validated against the
+      `/name` slug contract, integration service/field keys
+      validated against a slug regex and length-capped), gates on a
+      `confirm()` dialog summarising what will be overwritten (with
+      an explicit credentials warning when integrations are
+      present), then writes the localStorage mirrors, PUTs the
+      preferences through `saveToServer`, restores each integration
+      via `PUT /api/integrations/:id/credentials` (re-encrypted
+      into this instance's vault), upserts each prompt
+      (`POST /api/prompts`, on `409` → `PUT /api/prompts/:name`),
+      repaints the Settings inputs, and reports counts in the
+      status line. This is the supported path for migrating
+      settings — including credentials — between two nagent
+      instances.
 
 Header also hosts the **Agents banner** (`#chat-agents-banner`,
 moved here from the old Advanced disclosure): shown when the
@@ -606,9 +649,15 @@ with a tool that has no widget renderer has no widget inset, and so on.
      `\frac{5000W}{500W}` becomes a stacked fraction.
   5. `decorateSafeLinks` post-processes `<a>` tags so external links
      get `rel="noopener noreferrer"` and `target="_blank"`.
+  6. `decorateCodeBlocks` (C8) runs `highlight.js` (vendored
+     `vendor/highlight/`, `window.hljs`) over every `<pre><code>`:
+     a `language-*` class maps to `hljs.highlightElement`, no class
+     falls back to `hljs.highlightAuto`; each `<pre>` also gets a
+     hover-revealed `.code-copy-btn` (top-right) that copies the raw
+     code text to the clipboard with a 1.4 s check-mark flash.
 - During the stream the markdown is re-rendered on each accumulated
-  delta so links and math stay current; the final render happens
-  once on the full reply.
+  delta so links, math, highlighting and code-copy buttons stay
+  current; the final render happens once on the full reply.
 
 #### 4.6.5 Finalised state — TTS replay button
 
@@ -653,11 +702,30 @@ with a tool that has no widget renderer has no widget inset, and so on.
   bubble's right edge, hover-revealed like the other
   affordances, hidden while streaming or on widget-only
   bubbles). User bubbles do not carry it.
-- **Click semantics** (chat.js `forkFromBubble`): creates a new
+- **Click semantics** (chat.js `forkFromBubble` →
+  `computeForkPrefix` in `chat-fork-core.js`): creates a new
   local session whose history is the parent's messages up to
   and including the bubble's message, titled
   `<parent title> (fork)`, and switches to it. The parent is
-  untouched.
+  untouched. When the fork-point bubble is an assistant turn with
+  `tool_calls`, the `tool` result entries that answer those calls
+  (the immediately following `role: "tool"` records) are copied
+  too, so the forked prefix stays a valid `assistant(tool_calls) →
+  tool…` sequence — cutting there would make strict upstreams
+  (Mistral 400 code 3230) reject the next turn. Tool entries that
+  were still awaiting approval keep their wait text but lose
+  `needs_approval` / `prompt` (the server-side pending entry is
+  keyed to the parent session id, so a card in the fork could
+  never resolve).
+- **Wire-shape repair**: `streamReply` projects the history
+  through `toWireMessages` (same module), which strips any
+  `tool_calls` not answered by the following `tool` records and
+  drops orphan `tool` / empty-assistant entries. The server
+  applies the same repair in `llm::provider::sanitize_messages`
+  on every round, and `llm::permission::run_permission_intercept`
+  appends a synthetic `user` nudge when stripping a decision
+  sentinel would leave an `assistant` as the last message —
+  Mistral requires the last message to be `user` or `tool`.
 - **Server side**: when the `chat_messages` feature is on, the
   client first POSTs `/v1/chat/session/:sid/fork` with
   `{up_to_message_id}`. The server mints + binds a fresh
@@ -936,6 +1004,13 @@ with no network round-trip and no build step:
 - `sanitize/` — `DOMPurify` (HTML sanitiser).
 - `katex/` — KaTeX (math), including `auto-render` and WOFF2 fonts
   under `katex/fonts/`.
+- `highlight/` — `highlight.js 11.12.0` UMD bundle +
+  `github-dark` theme + `LICENSE` (BSD-3-Clause). Applied to
+  `<pre><code>` blocks in assistant bubbles by
+  `chat.js::decorateCodeBlocks` (runs after DOMPurify in
+  `applyMarkdown`): `language-*` class → `hljs.highlightElement`,
+  no class → `hljs.highlightAuto`; every `<pre>` also gets a
+  hover-revealed `.code-copy-btn` that copies the raw code text.
 - `version.txt` — frontend build identifier polled for the update banner.
 
 `index.html` documents inline why CDN loading was abandoned (jsdelivr

@@ -37,6 +37,15 @@
   <script src="/static/vendor/marked/marked.min.js"></script>
   <script src="/static/vendor/sanitize/purify.min.js"></script>
   <!--
+    Syntax highlighting for code blocks in Discussion-mode bubbles.
+    Vendored like marked/DOMPurify (no CDN at runtime); exposes the
+    `window.hljs` global, loaded with `defer` so it is ready before
+    the chat.js module runs. The github-dark theme styles `.hljs`
+    elements inside `pre` blocks.
+  -->
+  <link rel="stylesheet" href="/static/vendor/highlight/github-dark.min.css">
+  <script src="/static/vendor/highlight/highlight.min.js" defer></script>
+  <!--
     Math rendering for Discussion-mode assistant bubbles. The chat model
     frequently emits LaTeX (`\frac{a}{b}`, `\sqrt{x}`, `\int`, sums,
     Greek letters) that marked passes through as plain text; without
@@ -853,6 +862,19 @@
       <button id="settings-llm-reset" type="button" class="ghost">
         Reset to defaults
       </button>
+      <div class="settings-io settings-row">
+        <div class="settings-io-actions">
+          <button id="settings-export-btn" type="button" class="ghost">
+            Export settings
+          </button>
+          <button id="settings-import-btn" type="button" class="ghost">
+            Import settings…
+          </button>
+          <input id="settings-import-file" type="file"
+                 accept="application/json,.json" hidden>
+        </div>
+        <p id="settings-io-status" class="settings-io-status"></p>
+      </div>
     </section>
 
     <!--
@@ -1086,6 +1108,7 @@
     (after `auth.js` has confirmed a session exists).
   -->
   <script type="module" src="/static/preferences.js"></script>
+  <script type="module" src="/static/settings-io.js"></script>
   <!--
     Documents panel. Loaded as a module so `chat.js` can import
     the same `setSessionId` / `refresh` helpers it calls on
@@ -1114,6 +1137,39 @@
         <button type="button" class="chat-approval-modal__button chat-approval-modal__button--allow"     data-decision="approve">✓ Autoriser</button>
         <button type="button" class="chat-approval-modal__button chat-approval-modal__button--always"    data-decision="approve-always">✓ Toujours pour cette session</button>
         <button type="button" class="chat-approval-modal__button chat-approval-modal__button--deny"      data-decision="deny">✕ Refuser</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!--
+    Password gate for the settings export (plan C7). The export file
+    contains the integration credentials (passwords, tokens) in clear
+    text — that is what makes migration to another instance possible —
+    so the download is only released after the user re-enters their
+    account password (verified server-side against the argon2 hash).
+    The password never leaves this dialog except in the POST body to
+    /api/me/settings/export, and is never displayed or logged.
+  -->
+  <dialog id="settings-export-dialog" class="settings-export-dialog" aria-labelledby="settings-export-dialog-title">
+    <form id="settings-export-form" class="settings-export-dialog__form">
+      <header class="settings-export-dialog__header">
+        <h2 id="settings-export-dialog-title" class="settings-export-dialog__title">Export settings</h2>
+      </header>
+      <p class="settings-export-dialog__warning">
+        The export file contains your integration credentials
+        (passwords, API tokens) in clear text — it is needed to migrate
+        to another instance. Store the file somewhere safe and delete it
+        when you are done. Enter your account password to continue.
+      </p>
+      <label class="settings-export-dialog__label">
+        Account password
+        <input id="settings-export-password" type="password"
+               autocomplete="current-password" required>
+      </label>
+      <p id="settings-export-error" class="settings-export-dialog__error" hidden></p>
+      <div class="settings-export-dialog__buttons">
+        <button type="button" id="settings-export-cancel" class="ghost" formnovalidate>Cancel</button>
+        <button type="submit" id="settings-export-confirm" class="primary">Export</button>
       </div>
     </form>
   </dialog>

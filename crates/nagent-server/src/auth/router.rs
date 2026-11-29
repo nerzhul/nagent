@@ -22,7 +22,8 @@ use crate::auth::passkey::{
 };
 use crate::auth::password::{login_handler, register_handler};
 use crate::auth::routes::{
-    get_preferences_handler, logout_handler, me_handler, put_preferences_handler,
+    export_settings_handler, get_preferences_handler, logout_handler, me_handler,
+    put_preferences_handler,
 };
 
 #[cfg(feature = "x-agent")]
@@ -90,6 +91,10 @@ pub fn build_protected_auth_router(state: Arc<AppState>) -> Router<Arc<AppState>
             "/api/me/preferences",
             get(get_preferences_handler).put(put_preferences_handler),
         )
+        // Plan C7: password-gated settings export (preferences +
+        // integrations with decrypted vault fields + prompts), used
+        // to migrate settings to another instance.
+        .route("/api/me/settings/export", post(export_settings_handler))
         .route("/api/auth/logout", post(logout_handler));
     if auth_state.passkey.as_ref().is_some() {
         protected = protected

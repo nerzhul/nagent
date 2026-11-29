@@ -72,7 +72,10 @@ the codebase reaches the network.
    - `GET /ws` — the STT WebSocket upgrade.
 3. **Auth subtree** (when `auth.enabled = true`) — login routes
    (`/api/auth/login/*`) merge into `public`; identity routes
-   (`/api/me`, `/api/auth/logout`, passkey register) and credentials
+   (`/api/me`, `/api/me/preferences`, `POST /api/me/settings/export`
+   (plan C7: password-gated settings export returning preferences +
+   decrypted integration fields + saved prompts for instance
+   migration), `/api/auth/logout`, passkey register) and credentials
    routes (`/v1/credentials/*`) merge into `protected` and are
    wrapped with `RequireAuth`.
 4. **Outermost layers** — security headers

@@ -77,10 +77,71 @@ pub(crate) fn upstream_url(base_url: &str, path: &str) -> String {
 /// has no matching assistant tool call. Ollama tolerates both; hosted
 /// APIs do not. Runs for every provider — the dropped entries carry no
 /// information.
+///
+/// The tool-call pairing is also repaired in place: an `assistant`
+/// `tool_calls[]` that is NOT immediately followed by the matching
+/// `tool` messages (e.g. a fork cut at the assistant bubble, or a
+/// hand-crafted curl body) has the unanswered calls stripped first,
+/// because strict upstreams reject `assistant(tool_calls)` followed
+/// by a non-`tool` message with 400 code 3230
+/// "invalid_request_message_order".
 fn sanitize_messages(body: &mut Value) {
     let Some(arr) = body.get_mut("messages").and_then(|m| m.as_array_mut()) else {
         return;
     };
+    // Pass 1: strip the tool_calls that the contiguous run of `tool`
+    // messages right after the assistant does not answer.
+    let len = arr.len();
+    for i in 0..len {
+        if arr[i].get("role").and_then(|r| r.as_str()) != Some("assistant") {
+            continue;
+        }
+        let Some(calls) = arr[i].get("tool_calls").and_then(|t| t.as_array()) else {
+            continue;
+        };
+        if calls.is_empty() {
+            continue;
+        }
+        let call_ids: std::collections::HashSet<String> = calls
+            .iter()
+            .filter_map(|tc| tc.get("id").and_then(|v| v.as_str()).map(str::to_string))
+            .collect();
+        let mut covered: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut j = i + 1;
+        while j < len {
+            let m = &arr[j];
+            if m.get("role").and_then(|r| r.as_str()) != Some("tool") {
+                break;
+            }
+            match m.get("tool_call_id").and_then(|v| v.as_str()) {
+                Some(id) if call_ids.contains(id) => {
+                    covered.insert(id.to_string());
+                    j += 1;
+                }
+                _ => break,
+            }
+        }
+        if covered.len() == call_ids.len() {
+            continue;
+        }
+        let strip_empty = match arr[i].get_mut("tool_calls").and_then(|t| t.as_array_mut()) {
+            Some(calls_mut) => {
+                calls_mut.retain(|tc| {
+                    tc.get("id")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|id| covered.contains(id))
+                });
+                calls_mut.is_empty()
+            }
+            None => false,
+        };
+        if strip_empty {
+            if let Some(obj) = arr[i].as_object_mut() {
+                obj.remove("tool_calls");
+            }
+        }
+    }
+    // Pass 2: drop empty assistants and orphan tool messages.
     let call_ids: std::collections::HashSet<String> = arr
         .iter()
         .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("assistant"))
@@ -318,6 +379,95 @@ mod tests {
         assert_eq!(roles, ["user", "assistant", "tool", "assistant"]);
         assert_eq!(msgs[1]["tool_calls"][0]["id"], "call_1");
         assert_eq!(msgs[2]["tool_call_id"], "call_1");
+    }
+
+    #[test]
+    fn sanitize_strips_unanswered_tool_calls_when_tool_run_is_cut() {
+        // Regression for the C5 fork bug: forking at an assistant
+        // bubble with tool_calls used to cut the `tool` results off,
+        // and the next turn sent `assistant(tool_calls) -> user`,
+        // which Mistral rejects with 400 code 3230. The unanswered
+        // call must be stripped; the now-empty assistant (no content)
+        // is dropped too.
+        let cfg = cfg(LlmProvider::Mistral);
+        let mut b = json!({
+            "messages": [
+                {"role": "user", "content": "what time is it?"},
+                {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {"name": "get_datetime", "arguments": "{}"}}
+                ]},
+                {"role": "user", "content": "and tomorrow?"}
+            ]
+        });
+        adapt_request_body(&mut b, &cfg);
+        let msgs = b["messages"].as_array().unwrap();
+        let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "user"]);
+    }
+
+    #[test]
+    fn sanitize_keeps_assistant_with_content_when_calls_are_stripped() {
+        // Same cut, but the fork-point assistant had prose: the prose
+        // survives, only the unanswered tool_calls are stripped.
+        let cfg = cfg(LlmProvider::Mistral);
+        let mut b = json!({
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "let me check", "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {"name": "get_datetime", "arguments": "{}"}}
+                ]},
+                {"role": "user", "content": "so?"}
+            ]
+        });
+        adapt_request_body(&mut b, &cfg);
+        let msgs = b["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[1]["role"], "assistant");
+        assert_eq!(msgs[1]["content"], "let me check");
+        assert!(msgs[1].get("tool_calls").is_none());
+    }
+
+    #[test]
+    fn sanitize_keeps_fully_answered_tool_round_untouched() {
+        let cfg = cfg(LlmProvider::Mistral);
+        let mut b = json!({
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {"name": "get_datetime", "arguments": "{}"}}
+                ]},
+                {"role": "tool", "tool_call_id": "call_1", "content": "{}"},
+                {"role": "assistant", "content": "done"},
+                {"role": "user", "content": "thanks"}
+            ]
+        });
+        let before = b.clone();
+        adapt_request_body(&mut b, &cfg);
+        assert_eq!(b["messages"], before["messages"]);
+    }
+
+    #[test]
+    fn sanitize_keeps_only_the_answered_calls_on_partial_coverage() {
+        // Two calls, one result: the answered call stays paired with
+        // its tool message, the unanswered one is stripped.
+        let cfg = cfg(LlmProvider::Mistral);
+        let mut b = json!({
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "call_a", "type": "function", "function": {"name": "x", "arguments": "{}"}},
+                    {"id": "call_b", "type": "function", "function": {"name": "y", "arguments": "{}"}}
+                ]},
+                {"role": "tool", "tool_call_id": "call_a", "content": "{}"},
+                {"role": "user", "content": "ok"}
+            ]
+        });
+        adapt_request_body(&mut b, &cfg);
+        let msgs = b["messages"].as_array().unwrap();
+        let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "user"]);
+        assert_eq!(msgs[1]["tool_calls"].as_array().unwrap().len(), 1);
+        assert_eq!(msgs[1]["tool_calls"][0]["id"], "call_a");
     }
 
     #[test]
