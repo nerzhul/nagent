@@ -741,17 +741,72 @@ The `0002_credentials.sql` migration adds:
 
 ### Kubernetes overlays
 
-`deploy/k8s/` ships one base manifest and three overlays. Pick exactly one
+`deploy/k8s/` ships one base manifest and four overlays. Pick exactly one
 overlay per cluster.
 
 | Overlay                                | What it adds                                                                                                  |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `deploy/k8s/base`                      | Deployment, Service, PVC, ServiceAccount/RBAC, model-downloader Job, default ConfigMap.                      |
+| `deploy/k8s/base`                      | Shared baseline for **all** overlays: Mistral LLM (`mistral-large-latest`, bearer on `/v1/*`), mandatory postgres auth, all agents, docs cache, TTS off, secrets wiring, plus the Whisper/STT plumbing (model PVC + downloader Job + `/models` mount). |
 | `deploy/k8s/overlays/dev`              | Namespaced service patch for local development (no ingress).                                                  |
 | `deploy/k8s/overlays/prod`             | `stt` namespace, 2 replicas, image pinned to `v0.1.0`, ingress, prod-sized resources, `RUST_LOG` toned down.   |
-| `deploy/k8s/overlays/prod-gpu-nvidia`  | Reuses `prod` and requests one NVIDIA GPU per pod with the matching toleration.                               |
+| `deploy/k8s/overlays/prod-gpu-nvidia`  | Inherits everything from `prod`, adds only the NVIDIA GPU request + toleration (no duplication).              |
+| `deploy/k8s/overlays/mistral`          | Headless on top of the base: STT off, Whisper resources dropped, Traefik HTTPRoute, 1 replica. See below.     |
+
+Every overlay expects the two Secrets (`nagent-secrets`, `nagent-config`)
+to exist in its namespace — the base Deployment wires them via `envFrom`
++ a `/etc/nagent/config.toml` mount.
 
 Render any overlay locally with `make kustomize-build-<name>` (see `make help`).
+
+#### Headless Mistral overlay (`overlays/mistral`)
+
+The base already provides the Mistral LLM (`LLM_PROVIDER=mistral`,
+`LLM_MODEL=mistral-large-latest`), mandatory postgres auth
+(`NAGENT_AUTH_ENABLED=true`, `NAGENT_AUTH_DB_BACKEND=postgres`), all chat
+agents (image built with `--build-arg BACKEND=mock --build-arg AGENTS=all`,
+see `make docker-build-mistral`) and TTS off. The `overlays/mistral`
+overlay only adds the headless specifics: `STT_ENABLED=false` (no local
+Whisper at all), deletion of the Whisper model PVC + downloader Job and of
+the `/models` mount, exposure through a Gateway API `HTTPRoute` (Traefik)
+instead of an Ingress, and a single replica.
+
+Cluster prerequisites:
+
+- Traefik with the `kubernetesGateway` provider enabled, a
+  `GatewayClass traefik`, and a `Gateway` with an `https` listener (TLS via
+  cert-manager or an existing certificate). Set the Gateway name (and
+  namespace if it lives elsewhere) plus the real hostname in
+  `overlays/mistral/httproute.yaml`.
+- A postgres database reachable from the cluster (the base NetworkPolicy
+  already allows egress TCP/5432 to private ranges).
+
+Create the two Secrets (templates in `overlays/mistral/secret.example.yaml`;
+never commit real values):
+
+```
+kubectl create secret generic nagent-secrets -n nagent \
+  --from-literal=MISTRAL_API_KEY=... \
+  --from-literal=LLM_API_KEY=... \
+  --from-literal=NAGENT_AUTH_DB_URL=postgres://user:pass@host:5432/nagent \
+  --from-literal=WEATHER_API_KEY=...   # optional, enables get_weather
+kubectl create secret generic nagent-config -n nagent \
+  --from-literal=config.toml="$(printf '[auth.credentials]\nkey = "%s"\n' "$(openssl rand -hex 32)")"
+```
+
+`nagent-secrets` feeds the pod environment (`envFrom`);
+`nagent-config` is mounted at `/etc/nagent/config.toml` (the server's
+system config path) and carries the AES-256-GCM key of the per-user
+credentials vault — without it the credential-backed agents (email,
+caldav, x, github, shortcut) cannot decrypt stored credentials. Postgres
+never auto-bootstraps the first admin (unlike sqlite): create it with the
+CLI after applying the overlay.
+
+The overlay runs a single replica on purpose: the chat permission store
+(pending tool approvals, `crates/nagent-server/src/llm/permission.rs`) is
+in-memory per pod, so scaling out would need session affinity at the
+gateway or a shared store.
+
+Render / apply with `make kustomize-build-mistral` / `make apply-mistral`.
 
 ### Build / run targets
 
@@ -764,7 +819,22 @@ Render any overlay locally with `make kustomize-build-<name>` (see `make help`).
 - `make run-llm` — CPU backend + LLM proxy enabled (`LLM_ENABLED=true`).
 - `make run-mistral` — CPU Whisper backend + LLM proxy pointed at the Mistral API (`LLM_ENABLED=true LLM_PROVIDER=mistral`, requires `WHISPER_MODEL_PATH` + `MISTRAL_API_KEY`).
 - `make docker-build[-<backend>]` and `make docker-run[-gpu-*]` — image and container entry points per backend.
-- `make kustomize-build-{base,dev,prod}` / `make apply-prod` — Kubernetes workflow.
+- `make docker-build-mistral` — headless image for the Mistral k8s overlay (`BACKEND=mock AGENTS=all`: no Whisper compiled in, all agents).
+- `make docker-buildx-mistral` / `make docker-push-mistral` — multi-arch buildx build/push of the same image (`PLATFORMS ?= linux/amd64,linux/arm64`).
+- `make kustomize-build-{base,dev,prod,mistral}` / `make apply-prod` / `make apply-mistral` — Kubernetes workflow.
+
+### Releasing images (multi-arch)
+
+Normal CI (`ci.yml`) is single-arch (linux/amd64 on ubuntu-latest runners)
+and never pushes an image. Pushing happens only in
+`.github/workflows/release.yml`, triggered by a version tag
+(`git tag vX.Y.Z && git push origin vX.Y.Z`): it builds the headless Mistral
+image (`BACKEND=mock AGENTS=all`) for `linux/amd64,linux/arm64` — arm64 under
+QEMU emulation — and pushes `nagent/nagent-server:mistral` plus
+`:mistral-<tag>`. It requires the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`
+repository secrets. Locally, the same multi-arch build/push is available via
+`make docker-buildx-mistral` (build only, `--load` is incompatible with
+multiple platforms) and `make docker-push-mistral` (build + `--push`).
 
 Every local `cargo build` / `test` / `clippy` run from this repository treats
 warnings as errors: `.cargo/config.toml` sets `[build] rustflags = ["-D",

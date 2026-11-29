@@ -30,7 +30,7 @@ use crate::stt::session::{register, unregister, OutboundMessage};
 use crate::stt::validation::FrameError;
 use crate::stt::ws_concurrency::AdmitDecision;
 use crate::version::VersionInfo;
-use crate::SttState;
+use crate::{AppState, SttState};
 
 /// Handle a WebSocket upgrade request.
 ///
@@ -560,11 +560,21 @@ pub async fn static_path_handler(
 /// does not block the injection. A JSON-typed `<script>` block is
 /// not executed by the browser — only read via
 /// `/healthz` handler.
-pub async fn healthz(State(stt): State<SttState>) -> impl IntoResponse {
-    if stt.ready.load(std::sync::atomic::Ordering::Acquire) {
-        (axum::http::StatusCode::OK, "ok")
+pub async fn healthz(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    // `/healthz` is registered unconditionally (it is the k8s
+    // liveness/readiness probe target), so it must NOT extract
+    // `SttState`: with `STT_ENABLED=false` the sub-state is `None` and
+    // that extractor would panic. STT-off is healthy, not "starting" —
+    // only a wired-but-still-loading STT returns 503 so the readiness
+    // probe holds traffic during model warm-up.
+    let ready = state
+        .stt
+        .as_ref()
+        .is_none_or(|stt| stt.ready.load(std::sync::atomic::Ordering::Acquire));
+    if ready {
+        (StatusCode::OK, "ok")
     } else {
-        (axum::http::StatusCode::SERVICE_UNAVAILABLE, "starting")
+        (StatusCode::SERVICE_UNAVAILABLE, "starting")
     }
 }
 

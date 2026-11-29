@@ -1,11 +1,36 @@
+# Base configuration shared by EVERY overlay (dev / prod /
+# prod-gpu-nvidia / mistral). Mistral is the LLM for the whole setup:
+# the hosted Mistral API, mistral-large-latest, bearer auth on /v1/*.
+# Authentication is mandatory on postgres, all chat agents are on, the
+# documents cache is on, TTS is off (no Piper voices for now). STT stays
+# on here (Whisper model on the stt-model PVC) — the mistral overlay is
+# the only one that turns it off.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: nagent-server-config
 data:
   BIND_ADDR: "0.0.0.0:8080"
-  WHISPER_MODEL_PATH: "/models/ggml-base.bin"
   RUST_LOG: "info,nagent_server=debug,stt_core=debug"
+  # STT (Whisper) — inert when STT_ENABLED=false (mistral overlay).
+  WHISPER_MODEL_PATH: "/models/ggml-base.bin"
   MAX_QUEUE: "32"
   INFER_TIMEOUT_MS: "30000"
   SESSION_IDLE_TIMEOUT_MS: "30000"
+  # LLM proxy — Mistral for all overlays.
+  LLM_ENABLED: "true"
+  LLM_PROVIDER: "mistral"
+  LLM_MODEL: "mistral-large-latest"
+  LLM_AUTH_MODE: "bearer"
+  # TTS off everywhere for now (no Piper voices deployed).
+  TTS_ENABLED: "false"
+  # All chat agents.
+  AGENTS_ENABLED: "true"
+  # Documents (read_document agent) on the nagent-docs-cache PVC.
+  DOCS_ENABLED: "true"
+  DOCS_CACHE_DIR: "/var/cache/nagent/docs"
+  # Mandatory auth on postgres.
+  NAGENT_AUTH_ENABLED: "true"
+  NAGENT_AUTH_BACKENDS: "local"
+  NAGENT_AUTH_DB_BACKEND: "postgres"
+  NAGENT_AUTH_DB_AUTO_MIGRATE: "true"

@@ -1,0 +1,19 @@
+# Headless-only patch: remove the `model` volume and its /models mount
+# from the base Deployment. The nagent-secrets envFrom and the
+# nagent-config TOML mount are already wired by the base, so they are
+# NOT repeated here. volumeMounts merge on mountPath, volumes on name.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nagent-server
+spec:
+  template:
+    spec:
+      containers:
+        - name: nagent-server
+          volumeMounts:
+            - mountPath: /models
+              $patch: delete
+      volumes:
+        - name: model
+          $patch: delete

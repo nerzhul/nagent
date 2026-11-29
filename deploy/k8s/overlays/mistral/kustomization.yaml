@@ -1,0 +1,58 @@
+# Headless overlay on top of the base: the base already provides the
+# Mistral LLM (mistral-large-latest), mandatory postgres auth, all agents,
+# the docs cache, the secrets wiring and TTS off. This overlay ONLY:
+#   - turns STT off (no local Whisper model at all),
+#   - drops the Whisper model PVC + downloader Job and the /models mount,
+#   - exposes the server through a Traefik Gateway API HTTPRoute,
+#   - runs a single replica (see the replicas note below).
+#
+# Prerequisites (cluster infrastructure, NOT created here):
+#   - Traefik with the kubernetesGateway provider enabled and a GatewayClass
+#     `traefik`, plus a Gateway with an `https` listener (TLS certificate,
+#     e.g. issued by cert-manager) — see httproute.yaml.
+#   - The two Secrets described in secret.example.yaml (required by the
+#     base, hence by every overlay).
+#   - A postgres database reachable from the cluster (NetworkPolicy in the
+#     base already allows egress TCP/5432 to private ranges).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: nagent
+
+resources:
+  - ../../base
+  - httproute.yaml
+
+# Single replica on purpose: the chat permission store (pending tool-call
+# approvals, crates/nagent-server/src/llm/permission.rs) is in-memory per
+# pod, so scaling out would need session affinity at the gateway or a
+# shared store.
+replicas:
+  - name: nagent-server
+    count: 1
+
+images:
+  - name: nagent/nagent-server
+    newName: nagent/nagent-server
+    newTag: mistral
+
+# Headless override merged into the base ConfigMap: STT off (no local
+# model). Everything else (Mistral LLM, auth, agents, docs, TTS off)
+# is inherited from the base.
+configMapGenerator:
+  - name: nagent-server-config
+    behavior: merge
+    literals:
+      - STT_ENABLED=false
+      - RUST_LOG=info,nagent_server=debug
+
+patches:
+  # Drop the Whisper model PVC + downloader Job: this overlay runs no
+  # local model at all.
+  - path: drop-whisper-resources.yaml
+  # Remove the /models volume + mount (the env Secret and the TOML config
+  # mount are already wired by the base Deployment).
+  - path: deployment-patch.yaml
+    target:
+      kind: Deployment
+      name: nagent-server

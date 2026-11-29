@@ -37,6 +37,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: nagent-server-config
+            # Secrets (MISTRAL_API_KEY, LLM_API_KEY, NAGENT_AUTH_DB_URL, …)
+            # required by every overlay — see overlays/mistral/secret.example.yaml.
+            - secretRef:
+                name: nagent-secrets
           env:
             - name: POD_NAME
               valueFrom:
@@ -60,6 +64,12 @@ spec:
             - name: docs-cache
               mountPath: /var/cache/nagent/docs
               readOnly: false
+            # Server TOML config (holds the AES-256-GCM vault key in
+            # [auth.credentials].key) at the system config path.
+            - name: config
+              mountPath: /etc/nagent/config.toml
+              subPath: config.toml
+              readOnly: true
           livenessProbe:
             httpGet:
               path: /healthz
@@ -89,3 +99,6 @@ spec:
         - name: docs-cache
           persistentVolumeClaim:
             claimName: nagent-docs-cache
+        - name: config
+          secret:
+            secretName: nagent-config

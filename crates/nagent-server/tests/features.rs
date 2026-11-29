@@ -323,6 +323,25 @@ async fn features_stt_disabled_reports_false() {
     );
 }
 
+/// Regression: `/healthz` is registered even when STT is off
+/// (headless deployments, `STT_ENABLED=false`) and is the k8s probe
+/// target — it must answer 200, not panic on the missing `SttState`.
+#[tokio::test]
+async fn healthz_returns_200_when_stt_disabled() {
+    let state = app_state().without_stt().build();
+    let app = build_router(state);
+    let resp = app
+        .oneshot(
+            HttpRequest::builder()
+                .uri("/healthz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
 /// Anonymous (no session) calls are 401 under auth gating.
 #[tokio::test]
 async fn features_anonymous_returns_401_when_auth_enabled() {

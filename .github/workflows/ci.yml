@@ -55,6 +55,12 @@ jobs:
       - name: cargo check (all CI-buildable features)
         run: cargo check --workspace --all-targets --features all-agents,real-backend
 
+      # Feature combo used by the headless Mistral image
+      # (`docker build --build-arg BACKEND=mock --build-arg AGENTS=all`):
+      # all agents, no real Whisper backend. Must compile without libclang.
+      - name: cargo check (headless combo, all-agents without real-backend)
+        run: cargo check --workspace --all-targets --features all-agents
+
       - name: cargo clippy (default features)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -150,6 +156,38 @@ jobs:
           path: syft-sbom.cdx.json
           retention-days: 30
           if-no-files-found: error
+
+      # Validate the headless Mistral image path (BACKEND=mock compiles no
+      # whisper.cpp, so this needs neither libclang nor a GPU toolchain).
+      # Build only, no push, no SBOM.
+      - name: Build headless image (mock backend, all agents, no push)
+        run: |
+          docker buildx build \
+            --builder "${{ steps.buildx.outputs.name }}" \
+            --file Dockerfile \
+            --build-arg BACKEND=mock \
+            --build-arg AGENTS=all \
+            --cache-from type=gha \
+            --cache-to type=gha,mode=max \
+            --tag nagent/nagent-server:mistral-ci \
+            .
+
+  kustomize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install kustomize (standalone binary)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: kustomize
+
+      - name: Render all kustomize overlays
+        run: |
+          for overlay in base overlays/dev overlays/prod overlays/prod-gpu-nvidia overlays/mistral; do
+            echo "== deploy/k8s/$overlay"
+            kustomize build "deploy/k8s/$overlay" > /dev/null
+          done
 
   test-postgres:
     runs-on: ubuntu-latest
