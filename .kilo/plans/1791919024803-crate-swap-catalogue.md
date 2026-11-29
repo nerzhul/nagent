@@ -17,6 +17,21 @@ BSD / Unlicense), verified against crates.io at re-audit time.
 
 ## Re-audit log
 
+- **2026-11-29** — candidates 2 and 5 implemented and removed from
+  this catalogue. `TtlMap` is now a newtype over `moka::sync::Cache`
+  (the wrapper keeps the oldest-first cap policy and the
+  `InsertOutcome` accounting because moka's timer wheel is ~1 s
+  coarse and its `iter()` hides expired entries — sub-second TTL
+  enforcement stays in the wrapper), and `tools_router` delegates
+  scoring to `nagent_support::bm25` (only the `bm25` crate swap
+  itself stays deferred). Remaining candidates renumbered.
+- **2026-11-29 (later)** — the `ipnet` SSRF classifier simplification
+  landed too: `is_addr_allowed` is now a `const BLOCKED_V4/BLOCKED_V6`
+  `&[IpNet]` lookup in `nagent-support/src/egress.rs` (IPv4-mapped
+  IPv6 still defers to the IPv4 policy), the dead
+  `Ipv4AddrLinkbackExt` shim is deleted, and the link-local check now
+  covers the full fe80::/10 as its comment always claimed. Candidate
+  removed, remaining renumbered.
 - **2026-11-28** — full re-audit against HEAD `9108c4f`. All line
   references, LOC counts, and dependency versions below were re-measured
   against the current tree; crates.io versions re-checked by web search.
@@ -96,32 +111,7 @@ Migration sketch**. LOC counts are non-test lines measured on
   `governor`'s background task in favour of the existing `SweepClock`
   tick so the eviction cadence stays deterministic.
 
-### 2. TTL map / in-memory cache — `moka` ≈ 260 LOC
-- **Where:** `crates/nagent-support/src/ttl_map.rs:1-258`
-  (`InsertOutcome` at 33, `Entry` at 49, `TtlMap` + impl at 55-244;
-  tests from 259, file total 410).
-- **What:** Hand-rolled `DashMap<K, Entry<V>>` with `expires_at`,
-  opportunistic sweep on `insert`, periodic `sweep_expired` hook,
-  LRU eviction on cap.
-- **Consumers (5 sites, all keep working through a newtype):**
-  `nagent-agents/src/agents/credential_cache.rs`,
-  `nagent-server/src/credentials/{mod,resolver}.rs`,
-  `nagent-server/src/auth/passkey.rs`,
-  `nagent-server/src/oauth/state.rs`.
-- **Crate:** `moka = "0.12"` with the `future` feature (MIT; two
-  internal components are Apache-2.0-only — still permissive).
-- **Why:** `moka::future::Cache::builder().time_to_live(ttl).max_capacity(cap).build()`
-  gives the exact primitive.
-- **LOC saved:** ~260.
-- **Risk:** `InsertOutcome { Inserted, EvictedExpired, EvictedOldest }`
-  drives per-subsystem observability; keep that as a wrapper around
-  `Cache::entry()` if needed.
-- **Migration sketch:** Replace the struct with a thin newtype over
-  `moka::future::Cache<K, V>`. Translate `insert` outcomes through
-  the wrapper. Keep the `sweep_expired` hook but make it a no-op
-  (`moka` sweeps in the background).
-
-### 3. iCalendar parser (RFC 5545) — `icalendar` ≈ 500 LOC — **unblocked at re-audit**
+### 2. iCalendar parser (RFC 5545) — `icalendar` ≈ 500 LOC — **unblocked at re-audit**
 - **Where:** `crates/nagent-agents/src/agents/caldav/mod.rs:138-215`
   (`EventPatch::to_ical`, `ical_escape`) and
   `crates/nagent-agents/src/agents/caldav/mod.rs:893-1329`
@@ -154,7 +144,7 @@ Migration sketch**. LOC counts are non-test lines measured on
   `icalendar` iterators, keep `Event` (the local struct at line 102)
   as the projection target so the agent surface does not change.
 
-### 4. PROPFIND / multistatus XML parser — `quick-xml` ≈ 450 LOC
+### 3. PROPFIND / multistatus XML parser — `quick-xml` ≈ 450 LOC
 - **Where:** `crates/nagent-agents/src/agents/caldav/mod.rs:445-892`
   (`extract_propfind_responses`, `extract_calendar_home_hrefs`,
   `is_user_calendar`, `PropfindResponse`, `find_open_tag`,
@@ -174,56 +164,7 @@ Migration sketch**. LOC counts are non-test lines measured on
   handles them natively. No wire changes. Bundle with candidate 3 in
   one plan to avoid two migrations of the same module.
 
-### 5. BM25 router — internal dedup first, `bm25` crate second ≈ 425 LOC surface
-- **Where (now duplicated):**
-  `crates/nagent-agents/src/tools_router.rs:1-327` (non-test;
-  `ToolsRouter`, `IndexedTool`, `ToolSearchHit`, own K1/B at line 83,
-  own IDF math at 244, `tokenise_query` 281, `tokenise_doc` 296,
-  `count_term` 320; tests from 328, file total 725) **and**
-  `crates/nagent-support/src/bm25.rs:1-99` (non-test;
-  `tokenise`, `bm25_scores`; tests from 100) used by
-  `crates/nagent-shortcut/src/rank.rs:1-81` (`rank_open_epics`, the
-  `auto_epic` classifier).
-- **What:** Two copies of the same hand-rolled BM25 recipe
-  (lowercased `[a-z0-9_]+` split, stop-word list, IDF from a
-  document-frequency map, K1=1.2 / B=0.75). `bm25.rs`'s doc claims it
-  is "shared by the tools router", but `tools_router.rs` does not
-  reference it — the dedup was never finished.
-- **Step 1 (no new dep):** make `tools_router` call
-  `nagent_support::bm25::bm25_scores` and delete its own
-  tokenise/IDF/scoring (~150-200 LOC). Preserves the custom routing
-  surface (`search_tools` exclusion, `description_lower +
-  keywords_lower` docs, top-K tie-break by name) — the router keeps
-  its index build and only the scoring call changes.
-- **Step 2 (crate):** `bm25` crate (MIT) for the shared module —
-  defer until the tool registry grows past the current ~30 agents;
-  at that size the ~99 LOC in `bm25.rs` is not worth a dependency.
-- **LOC saved:** ~150-200 from step 1 alone; ~425 total if the crate
-  swap ever happens.
-
-### 6. SSRF IP classifier — `ipnet` allowlist (dep already) ≈ 115 LOC
-- **Where:** `crates/nagent-support/src/egress.rs:506-623`
-  (`is_addr_allowed` 506, `is_v4_allowed` 513, the dead
-  `Ipv4AddrLinkbackExt` shim at 554-559, `is_v6_allowed` 561,
-  `host_matches_allowlist` 590; tests from 625). **Moved** from
-  `crates/nagent-agents/src/egress.rs` since the first pass;
-  `nagent-agents` re-exports it as `crate::egress`.
-- **What:** Manual IPv4/IPv6 policy with octet-level checks for
-  RFC1918, 100.64.0.0/10 CGNAT, ULA `fc00::/7`, IPv4-mapped IPv6, etc.
-- **Crate:** `ipnet = "2"` — already in `Cargo.lock` at **2.12.2**,
-  used for `TrustedProxiesConfig`.
-- **Why:** Build a
-  `const BLOCKLIST: &[IpNet] = &[ ... ]` and reduce
-  `is_addr_allowed` to `!BLOCKLIST.iter().any(|n| n.contains(&addr))`.
-  `ipnet` handles IPv4-mapped IPv6 internally.
-- **LOC saved:** ~100 (the `is_v4_allowed` / `is_v6_allowed` octet
-  walks; `host_matches_allowlist` stays — it is glob matching, not IP
-  policy).
-- **Risk:** None — current logic is correct; swap is one-to-one plus
-  a never-variant for IPv6 unspecified / multicast. Delete the dead
-  `Ipv4AddrLinkbackExt` shim in the same commit.
-
-### 7. Config env > TOML > default precedence — `figment` ≈ 300-500 LOC
+### 4. Config env > TOML > default precedence — `figment` ≈ 300-500 LOC
 - **Where:**
   `crates/nagent-server/src/config/mod.rs:79-160`
   (`env_opt` 79, `resolve_primitive` 89, `resolve_opt_string` 109,
@@ -249,7 +190,7 @@ Migration sketch**. LOC counts are non-test lines measured on
   `deny_unknown_fields` on the TOML schema must be preserved
   (figment has no equivalent — the schema layer stays serde).
 
-### 8. SSE byte-stream parser — `sse-stream` / `eventsource-stream` ≈ 85 LOC
+### 5. SSE byte-stream parser — `sse-stream` / `eventsource-stream` ≈ 85 LOC
 - **Where:** `crates/nagent-server/src/llm/sse.rs:224-309`
   (`SseStream` 224-275, `parse_sse_frame` 277-309; tests from 407,
   file total 521).
@@ -269,7 +210,7 @@ Migration sketch**. LOC counts are non-test lines measured on
 - **Migration sketch:** Borderline; only worth doing if other SSE
   surfaces (real upstream, not just OpenAI) appear.
 
-### 9. Cookie Set-Cookie builder / parser — `cookie` ≈ 40 LOC — **premise changed**
+### 6. Cookie Set-Cookie builder / parser — `cookie` ≈ 40 LOC — **premise changed**
 - **Where:** `crates/nagent-server/src/auth/session.rs:64-158`
   (`extract_session_token` 64, `build_set_cookie` 123,
   `build_clear_cookie` 144; tests from 180, file total 392).
@@ -292,7 +233,7 @@ Migration sketch**. LOC counts are non-test lines measured on
   (`split(';')`) could be replaced in isolation if behaviour parity
   is verified. Deferred.
 
-### 10. PKCE S256 pair — `oauth2` built-in (dep already) ≈ 120 LOC — **new at re-audit**
+### 7. PKCE S256 pair — `oauth2` built-in (dep already) ≈ 120 LOC — **new at re-audit**
 - **Where:** `crates/nagent-server/src/oauth/pkce.rs` (161 LOC;
   hand-rolled `PkcePair` with `VERIFIER_LEN = 64`, base64-url engine,
   SHA-256 challenge); consumers `oauth/mod.rs`, `oauth/shortcut.rs`,
@@ -309,7 +250,7 @@ Migration sketch**. LOC counts are non-test lines measured on
   constructor; swap the type, keep the `PkcePair` newtype as a thin
   alias so call sites do not move.
 
-### 11. OIDC id_token handling — `openidconnect` / `jsonwebtoken` — **security-motivated, new at re-audit**
+### 8. OIDC id_token handling — `openidconnect` / `jsonwebtoken` — **security-motivated, new at re-audit**
 - **Where:** `crates/nagent-server/src/auth/oidc.rs` (152 LOC).
   The module doc (lines 5-6) states the current gap plainly: claims
   (`iss`, `aud`, `exp`, `nonce`) are checked, but the **RS256/PS256
@@ -326,41 +267,33 @@ Migration sketch**. LOC counts are non-test lines measured on
 
 ## Total swing
 
-≈ **3 500 LOC** of hand-rolled code still deletable on top of crates
+≈ **2 900 LOC** of hand-rolled code still deletable on top of crates
 that already exist (several already in the dep tree). Largest
 remaining deltas: rate limiting (~1 100), iCalendar (~500),
-PROPFIND XML (~450), BM25 surface (~425), config layer (~300-500).
+PROPFIND XML (~450), config layer (~300-500).
 
 ## Recommended implementation order (remaining)
 
 Based on LOC savings × migration risk, updated at re-audit:
 
-1. **`moka`** — drops the `SweepClock` dependency from `ttl_map`;
-   low risk; five consumer sites keep working through a newtype;
-   existing tests use mostly `insert` / `get`.
-2. **`ipnet` allowlist** — already a dep at 2.12.2; pure
-   simplification; delete the dead `Ipv4AddrLinkbackExt` shim too.
-3. **`oauth2` PKCE** — dep already at 5.0.0; replaces `pkce.rs` with
+1. **`oauth2` PKCE** — dep already at 5.0.0; replaces `pkce.rs` with
    the crate's built-in; smallest possible diff.
-4. **BM25 internal dedup** — `tools_router` delegates to
-   `nagent_support::bm25`; no new dependency; the `bm25` crate swap
-   itself stays deferred.
-5. **`governor`** — biggest win; the loopback bypass is a per-IP
+2. **`governor`** — biggest win; the loopback bypass is a per-IP
    early-return at the `check` site (confirmed at
    `rate_limit.rs:142-151`), so the adapter shim keeps that guard in
    front of governor and translates `BucketKind` diagnostics.
-6. **`quick-xml` + `icalendar 0.11`** — both CalDAV-shaped; bundle
+3. **`quick-xml` + `icalendar 0.11`** — both CalDAV-shaped; bundle
    into one plan. The 0.7-era rejection comment at
    `caldav/mod.rs:37-43` is outdated and must be rewritten in the
    same commit.
-7. **`figment` config layer** — touches every `from_env_with_toml`
+4. **`figment` config layer** — touches every `from_env_with_toml`
    constructor (14 files); needs a single PR with all section files
    updated together; `config_file.rs` schema stays serde.
-8. **`sse-stream`** — only if another SSE surface appears; defer.
-9. **`cookie`** — defer; would now mean re-adding a removed crate, and
+5. **`sse-stream`** — only if another SSE surface appears; defer.
+6. **`cookie`** — defer; would now mean re-adding a removed crate, and
    the rejection comment at `session.rs:124-127` is current.
-10. **`openidconnect` for OIDC** — separate security track, not a LOC
-    swap; plan it on its own.
+7. **`openidconnect` for OIDC** — separate security track, not a LOC
+   swap; plan it on its own.
 
 ## Open questions
 
@@ -373,8 +306,9 @@ Based on LOC savings × migration risk, updated at re-audit:
 - **`governor` loopback bypass** — RESOLVED at re-audit: per-IP, not
   per-bucket; `RateLimiter::check` early-returns for loopback before
   any bucket is touched.
-- **`bm25` crate vs internal module** — deferred until the registry
-  grows; dedup to `nagent_support::bm25` happens first regardless.
+- **`bm25` crate vs internal module** — RESOLVED 2026-11-29: the
+  tools router now delegates to `nagent_support::bm25`; only the
+  `bm25` crate swap itself stays deferred until the registry grows.
 
 ## Validation (catalogue)
 
