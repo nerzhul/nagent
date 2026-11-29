@@ -1750,6 +1750,7 @@ select, input[type="checkbox"] {
  * dictionary, stock, unit_convert, datetime; High for email_*. */
 .chat-approval-modal {
   display: none;
+  position: relative;
   border: 1px solid var(--accent);
   border-radius: 6px;
   padding: 1rem;
@@ -1833,6 +1834,7 @@ select, input[type="checkbox"] {
  * `sendPermissionDecision` which dispatches the sentinel.
  */
 .chat-approval-card {
+  position: relative;
   margin: 0.6rem 0;
   padding: 0.7rem 0.85rem;
   border: 1px solid var(--border);
@@ -1983,6 +1985,49 @@ select, input[type="checkbox"] {
 }
 .chat-approval-card__result--deny {
   color: var(--error);
+}
+.chat-approval-card__deny-popover {
+  position: absolute;
+  z-index: 30;
+  min-width: 240px;
+  max-width: 320px;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  box-shadow: 0 4px 14px rgba(0,0,0,0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.chat-approval-card__deny-option {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--fg);
+  cursor: pointer;
+}
+.chat-approval-card__deny-option input {
+  accent-color: var(--error);
+  margin: 0;
+}
+.chat-approval-card__deny-input {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.82rem;
+}
+.chat-approval-card__deny-input:focus {
+  outline: 1px solid var(--accent);
+}
+.chat-approval-card__deny-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.2rem;
 }
 
 /* Round paused (plan 1791834996882). The tool loop halted on

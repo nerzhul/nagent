@@ -1695,6 +1695,109 @@ function renderHistory(sessionId) {
   refreshExportMenuVisibility();
 }
 
+let denyPopoverSeq = 0;
+
+function sanitizeDenyReason(text) {
+  const kept = [];
+  for (const ch of String(text)) {
+    const code = ch.codePointAt(0);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) continue;
+    if (ch === "]") continue;
+    kept.push(ch);
+    if (kept.length >= 500) break;
+  }
+  return kept.join("");
+}
+
+function closeDenyReasonPopover() {
+  document
+    .querySelectorAll(".chat-approval-card__deny-popover")
+    .forEach((el) => {
+      if (typeof el._cleanup === "function") el._cleanup();
+      el.remove();
+    });
+}
+
+function openDenyReasonPopover(anchorEl, onConfirm) {
+  closeDenyReasonPopover();
+  const host =
+    anchorEl.closest(".chat-approval-card, .chat-approval-modal") ||
+    anchorEl.parentElement;
+  if (!host) return;
+  const seq = (denyPopoverSeq += 1);
+  const popover = document.createElement("div");
+  popover.className = "chat-approval-card__deny-popover";
+  const choices = ["Données sensibles", "Mauvais moment", "Demander autrement"];
+  const radios = choices.map((label) => {
+    const row = document.createElement("label");
+    row.className = "chat-approval-card__deny-option";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = `deny-reason-${seq}`;
+    radio.value = label;
+    const text = document.createElement("span");
+    text.textContent = label;
+    row.appendChild(radio);
+    row.appendChild(text);
+    popover.appendChild(row);
+    return radio;
+  });
+  const freeText = document.createElement("input");
+  freeText.type = "text";
+  freeText.className = "chat-approval-card__deny-input";
+  freeText.maxLength = 500;
+  freeText.placeholder = "Précision facultative…";
+  popover.appendChild(freeText);
+  const actions = document.createElement("div");
+  actions.className = "chat-approval-card__deny-actions";
+  const confirmBtn = document.createElement("button");
+  confirmBtn.type = "button";
+  confirmBtn.className =
+    "chat-approval-card__button chat-approval-card__button--deny";
+  confirmBtn.textContent = "Confirmer le refus";
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "chat-approval-card__button";
+  cancelBtn.textContent = "Annuler";
+  actions.appendChild(confirmBtn);
+  actions.appendChild(cancelBtn);
+  popover.appendChild(actions);
+  host.appendChild(popover);
+  const anchorRect = anchorEl.getBoundingClientRect();
+  const hostRect = host.getBoundingClientRect();
+  popover.style.left = `${Math.max(0, anchorRect.left - hostRect.left)}px`;
+  popover.style.top = `${anchorRect.bottom - hostRect.top + 4}px`;
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") closeDenyReasonPopover();
+  };
+  const onDocClick = (e) => {
+    if (popover.contains(e.target) || anchorEl.contains(e.target)) return;
+    closeDenyReasonPopover();
+  };
+  popover._cleanup = () => {
+    document.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("click", onDocClick);
+  };
+  setTimeout(() => {
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("click", onDocClick);
+  }, 0);
+  confirmBtn.addEventListener("click", () => {
+    const checked = radios.find((r) => r.checked);
+    const free = freeText.value.trim();
+    let reason = "";
+    if (checked && free) reason = `${checked.value} — ${free}`;
+    else if (checked) reason = checked.value;
+    else if (free) reason = free;
+    closeDenyReasonPopover();
+    onConfirm(reason);
+  });
+  cancelBtn.addEventListener("click", () => {
+    closeDenyReasonPopover();
+  });
+  freeText.focus();
+}
+
 /**
  * Build the standalone inline approval card and append it to
  * `assistantEl` (NOT inside the per-tool `<details>` trace, so it
@@ -1783,7 +1886,9 @@ function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, args })
   deny.className = "chat-approval-card__button chat-approval-card__button--deny";
   deny.textContent = "✕ Refuser";
   deny.addEventListener("click", () => {
-    sendPermissionDecision(toolCallId, toolName, "deny");
+    openDenyReasonPopover(deny, (reason) => {
+      sendPermissionDecision(toolCallId, toolName, "deny", reason || null);
+    });
   });
   buttons.appendChild(allow);
   buttons.appendChild(always);
@@ -1814,7 +1919,8 @@ function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, args })
  * the user sees an immediate visual confirmation that the click
  * landed even before the LLM round completes.
  */
-function setApprovalCardState(toolCallId, kind, toolName) {
+function setApprovalCardState(toolCallId, kind, toolName, reason = null) {
+  closeDenyReasonPopover();
   const card = messagesEl.querySelector(
     `.chat-approval-card[data-tool-id="${CSS.escape(toolCallId)}"]`,
   );
@@ -1831,7 +1937,12 @@ function setApprovalCardState(toolCallId, kind, toolName) {
     result.textContent = `✓ Toujours autoriser \`${toolName}\` pour cette session`;
   } else if (kind === "deny") {
     result.classList.add("chat-approval-card__result--deny");
-    result.textContent = "✕ Action refusée";
+    if (reason) {
+      const short = reason.length > 80 ? `${reason.slice(0, 80)}…` : reason;
+      result.textContent = `✕ Action refusée — ${short}`;
+    } else {
+      result.textContent = "✕ Action refusée";
+    }
   }
 }
 
@@ -2758,12 +2869,16 @@ function guessArgs(entry) {
  * "pending"` (CSS mutes the buttons), and the matching `tool_result`
  * SSE event resolves the entry in the next round.
  */
-function sendPermissionDecision(toolCallId, toolName, kind) {
+function sendPermissionDecision(toolCallId, toolName, kind, reason = null) {
   let sentinel;
   if (kind === "allow") sentinel = `[APPROVE:${toolCallId}]`;
   else if (kind === "always") sentinel = `[APPROVE_ALWAYS:${toolName}]`;
-  else if (kind === "deny") sentinel = `[DENY:${toolCallId}]`;
-  else return;
+  else if (kind === "deny") {
+    const cleanReason = reason ? sanitizeDenyReason(reason) : "";
+    sentinel = cleanReason
+      ? `[DENY:${toolCallId}|${cleanReason}]`
+      : `[DENY:${toolCallId}]`;
+  } else return;
   // Stamp the user's decision on the tool entry so the matching
   // `tool_result` event can preserve the decision label instead of
   // flipping the entry to "errored" when the synthetic deny result
@@ -2782,7 +2897,7 @@ function sendPermissionDecision(toolCallId, toolName, kind) {
   // user sees an immediate visual confirmation. The card's
   // buttons are hidden by CSS once `[data-state="decided"]` is
   // set, so a double-click cannot dispatch two decisions.
-  setApprovalCardState(toolCallId, kind, toolName);
+  setApprovalCardState(toolCallId, kind, toolName, reason);
   // Clear the streaming UI in case the user clicked before the
   // `round_paused` SSE frame landed (or on a build where the
   // frame races the click). The loader and `--streaming` class
@@ -2871,19 +2986,20 @@ function openApprovalModal(prompt, toolCallId, toolName) {
   const closeBtn = dialog.querySelector(".chat-approval-modal__button--deny");
   if (closeBtn) {
     closeBtn.addEventListener("click", () => {
-      dialog.dataset.state = "closed";
-      dialog.classList.remove("dialog");
-      sendPermissionDecision(toolCallId, toolName, "deny");
+      openDenyReasonPopover(closeBtn, (reason) => {
+        dialog.dataset.state = "closed";
+        dialog.classList.remove("dialog");
+        sendPermissionDecision(toolCallId, toolName, "deny", reason || null);
+      });
     });
   }
   // The ESC key is handled by the browser's dialog default behavior
   // (close when the user presses Escape). We also intercept the
-  // backdrop click so that the modal closes and a DENY decision
-  // is sent.
+  // backdrop click so that the modal closes and a plain DENY
+  // decision is sent (the deny button itself opens the reason
+  // popover via its own listener above).
   dialog.addEventListener("click", (e) => {
-    if (e.target === dialog || e.target.classList.contains(
-      "chat-approval-modal__button--deny"
-    )) {
+    if (e.target === dialog) {
       sendPermissionDecision(toolCallId, toolName, "deny");
     }
   });

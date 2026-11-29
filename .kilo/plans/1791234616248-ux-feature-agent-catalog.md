@@ -122,19 +122,6 @@ Existing reference points:
 - **UX gap**: 2. **Effort**: M. **Dependencies**: none (assets are
   already served by the Rust static handler).
 
-### A9. Approval card: deny with reason
-
-- **Problem**: `requires_confirmation` denial today only emits
-  `"Utilisateur refusé"`; the LLM cannot learn *why*.
-- **Proposal**: in the inline approval card (per `docs/ui_features.md`
-  §3.4.1) the Deny button opens a tiny popover with three
-  radio choices (sensitive data / wrong moment / ask differently)
-  plus a free-text field. The chosen reason is appended to the
-  denial string the tool emits.
-- **UX gap**: 2. **Effort**: S. **Dependencies**: extend
-  `[APPROVE_DENY_REASON:...]` parsing in
-  `parse_decision_prefix`.
-
 ## B. New chat agents (LLM-callable)
 
 ### B1. Reminders / tasks (`reminder-agent`)

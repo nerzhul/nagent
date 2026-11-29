@@ -11,8 +11,9 @@
 //! 2. The user clicks one of the three buttons
 //!    (Autoriser / Toujours pour cette session / Refuser); `chat.js`
 //!    sends a synthetic user message whose first token is a sentinel
-//!    (`[APPROVE:tool_call_id]`, `[APPROVE_ALWAYS:tool_name]`, or
-//!    `[DENY:tool_call_id]`).
+//!    (`[APPROVE:tool_call_id]`, `[APPROVE_ALWAYS:tool_name]`,
+//!    `[DENY:tool_call_id]`, or `[DENY:tool_call_id|reason]` when the
+//!    user picked a refusal reason in the deny popover).
 //! 3. [`parse_decision_prefix`] recognises the sentinel on the next
 //!    chat-completion request, BEFORE the upstream round begins. The
 //!    chat route handler drives the appropriate path (re-invoke the
@@ -63,7 +64,13 @@ pub(crate) enum DecisionPrefix {
     /// Approve every future call of the named tool within this session.
     ApproveAlways { tool_name: String },
     /// Cancel a pending tool call; the LLM sees a denial tool_result.
-    Deny { tool_call_id: String },
+    /// `reason` carries the optional free-text explanation the user
+    /// picked in the deny popover, so the LLM can learn why the
+    /// operation was refused.
+    Deny {
+        tool_call_id: String,
+        reason: Option<String>,
+    },
 }
 
 /// Recognise one of the three decision prefixes at the start of a user
@@ -76,6 +83,10 @@ pub(crate) enum DecisionPrefix {
 /// - `[APPROVE:<tool_call_id>]`
 /// - `[APPROVE_ALWAYS:<tool_name>]`
 /// - `[DENY:<tool_call_id>]`
+/// - `[DENY:<tool_call_id>|<reason>]` — optional refusal reason; the
+///   reason is everything between the first `|` and the closing `]`
+///   (so `]` itself can never appear inside it), stripped of control
+///   characters, trimmed, and truncated to 500 chars.
 ///
 /// `tool_call_id` is a server-issued UUID-shaped id (short ASCII
 /// alphabet). `tool_name` is a snake_case agent name. Anything that
@@ -114,19 +125,53 @@ pub(crate) fn parse_decision_prefix(text: &str) -> Option<(DecisionPrefix, &str)
     }
     if let Some(rest) = trimmed.strip_prefix("[DENY:") {
         let close = rest.find(']')?;
-        let id = &rest[..close];
+        let inner = &rest[..close];
+        let (id, reason_raw) = match inner.find('|') {
+            Some(pipe) => (&inner[..pipe], Some(&inner[pipe + 1..])),
+            None => (inner, None),
+        };
         if !is_safe_id(id) {
             return None;
         }
+        let reason = reason_raw.and_then(sanitize_reason);
         let remainder = &rest[close + 1..];
         return Some((
             DecisionPrefix::Deny {
                 tool_call_id: id.to_string(),
+                reason,
             },
             remainder,
         ));
     }
     None
+}
+
+/// Max length of a deny reason, in chars. The chat UI's free-text
+/// input is capped at the same value so client and server agree.
+const MAX_DENY_REASON_LEN: usize = 500;
+
+/// Normalise a raw deny reason: strip control characters (a reason
+/// must stay a single line), trim, and truncate to
+/// [`MAX_DENY_REASON_LEN`] chars. Empty after trimming → `None`
+/// (plain deny, backward compatible).
+fn sanitize_reason(raw: &str) -> Option<String> {
+    let stripped: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = stripped.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let reason: String = trimmed.chars().take(MAX_DENY_REASON_LEN).collect();
+    Some(reason)
+}
+
+/// Compose the denial `tool_result` content the LLM sees. With a
+/// reason the message carries it so the model can adapt; without one
+/// it stays the historical one-liner.
+fn deny_message(reason: &Option<String>) -> String {
+    match reason {
+        Some(r) => format!("Utilisateur a refusé l'opération. Raison : {r}"),
+        None => "Utilisateur a refusé l'opération.".to_string(),
+    }
 }
 
 fn is_safe_id(s: &str) -> bool {
@@ -576,11 +621,14 @@ pub(crate) fn shape_permission_body(
             // override. The LLM just acks the decision.
             Some(new_body)
         }
-        DecisionPrefix::Deny { tool_call_id } => {
+        DecisionPrefix::Deny {
+            tool_call_id,
+            reason,
+        } => {
             new_messages.push(json!({
                 "role": "tool",
                 "tool_call_id": tool_call_id,
-                "content": "Utilisateur a refusé l'opération.",
+                "content": deny_message(&reason),
             }));
             Some(new_body)
         }
@@ -783,18 +831,21 @@ pub(crate) async fn run_permission_intercept(
             // override on its next response.
             Some((new_body, frames))
         }
-        DecisionPrefix::Deny { tool_call_id } => {
+        DecisionPrefix::Deny {
+            tool_call_id,
+            reason,
+        } => {
             // Drop the pending entry if present so a later
             // re-approval request must come from the LLM again.
             if let Some(sid) = session_id {
                 let _ = permission_store.take_pending(sid, &tool_call_id);
             }
-            let deny_msg = "Utilisateur a refusé l'opération.";
+            let deny_msg = deny_message(&reason);
             frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_result_event(
                 &tool_call_id,
                 "<denied>",
                 false,
-                deny_msg,
+                &deny_msg,
             )));
             splice_tool_result(new_messages, &tool_call_id, None, json!(deny_msg));
             Some((new_body, frames))
@@ -848,9 +899,89 @@ mod tests {
         assert_eq!(
             d,
             DecisionPrefix::Deny {
-                tool_call_id: "abc".into()
+                tool_call_id: "abc".into(),
+                reason: None,
             }
         );
+    }
+
+    #[test]
+    fn parse_deny_with_reason() {
+        let (d, rest) = parse_decision_prefix("[DENY:abc|données sensibles]").unwrap();
+        assert_eq!(
+            d,
+            DecisionPrefix::Deny {
+                tool_call_id: "abc".into(),
+                reason: Some("données sensibles".into()),
+            }
+        );
+        assert_eq!(rest, "");
+    }
+
+    #[test]
+    fn parse_deny_empty_reason_is_none() {
+        let (d, _rest) = parse_decision_prefix("[DENY:abc|]").unwrap();
+        assert_eq!(
+            d,
+            DecisionPrefix::Deny {
+                tool_call_id: "abc".into(),
+                reason: None,
+            }
+        );
+        let (d, _rest) = parse_decision_prefix("[DENY:abc|   ]").unwrap();
+        assert_eq!(
+            d,
+            DecisionPrefix::Deny {
+                tool_call_id: "abc".into(),
+                reason: None,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_deny_reason_stops_at_close_bracket() {
+        let (d, rest) = parse_decision_prefix("[DENY:abc|stops here] trailing").unwrap();
+        assert_eq!(
+            d,
+            DecisionPrefix::Deny {
+                tool_call_id: "abc".into(),
+                reason: Some("stops here".into()),
+            }
+        );
+        assert_eq!(rest, " trailing");
+    }
+
+    #[test]
+    fn parse_deny_reason_truncated_to_500_chars() {
+        let long = "x".repeat(600);
+        let input = format!("[DENY:abc|{long}]");
+        let (d, _rest) = parse_decision_prefix(&input).unwrap();
+        match d {
+            DecisionPrefix::Deny { reason, .. } => {
+                let r = reason.unwrap();
+                assert_eq!(r.chars().count(), 500);
+                assert!(r.chars().all(|c| c == 'x'));
+            }
+            _ => panic!("expected Deny"),
+        }
+    }
+
+    #[test]
+    fn parse_deny_reason_control_chars_stripped() {
+        let (d, _rest) = parse_decision_prefix("[DENY:abc|pas\nmaintenant\tici]").unwrap();
+        assert_eq!(
+            d,
+            DecisionPrefix::Deny {
+                tool_call_id: "abc".into(),
+                reason: Some("pasmaintenantici".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn parse_deny_unsafe_id_with_pipe_rejected() {
+        assert!(parse_decision_prefix("[DENY:abc def|x]").is_none());
+        assert!(parse_decision_prefix("[DENY:|x]").is_none());
     }
 
     #[test]
@@ -1115,5 +1246,16 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("refusé"));
+    }
+
+    #[test]
+    fn shape_body_deny_with_reason() {
+        let body = json!({"messages": [{"role":"user","content":"[DENY:abc|pas maintenant]"}]});
+        let out = shape_permission_body(&body, |_| None).unwrap();
+        let msgs = out.get("messages").unwrap().as_array().unwrap();
+        assert_eq!(msgs.len(), 1);
+        let content = msgs[0].get("content").unwrap().as_str().unwrap();
+        assert!(content.contains("refusé"));
+        assert!(content.contains("pas maintenant"));
     }
 }

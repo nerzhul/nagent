@@ -31,7 +31,7 @@ import { preselectFromBrowser } from "/static/lang-preselect.js";
 // lifetime of the loaded bundle; a reload that picks up a new build
 // picks up a new value. See `maybeShowUpdateBanner` for the
 // comparison logic.
-const __nagentSelfFrontendVersion = "9ee20a19684488c0";
+const __nagentSelfFrontendVersion = "7dbb8976014c7703";
 
 // ---- DOM --------------------------------------------------------------------
 

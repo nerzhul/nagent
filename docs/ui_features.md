@@ -510,6 +510,21 @@ with a tool that has no widget renderer has no widget inset, and so on.
   `streamReply` and `resolveToolBubble` drop the class on
   success **and** on tool error so the prose becomes visible
   regardless of which tool ran.
+- **Deny with reason**: clicking `✕ Refuser` on the
+  inline approval card (or on the legacy `<dialog>` modal) opens a
+  small popover anchored to the button with three radio choices
+  (`Données sensibles` / `Mauvais moment` / `Demander autrement`)
+  plus a free-text input (max 500 chars) and `Confirmer le refus` /
+  `Annuler` buttons; Escape and outside-click cancel. The chosen
+  reason is sent to the server inside the deny sentinel
+  (`[DENY:<tool_call_id>|<reason>]`, control chars stripped and
+  truncated to 500 chars on both client and server) and is
+  appended to the synthetic denial `tool_result` the LLM receives
+  on the next round (`"Utilisateur a refusé l'opération. Raison :
+  …"`), so the model can adapt its follow-up. With no reason
+  selected the plain `[DENY:<id>]` sentinel and the historical
+  one-line denial are emitted unchanged. The decided card shows
+  `✕ Action refusée — <reason truncated to ~80 chars>`.
 
 #### 4.6.3 Widget inset
 
