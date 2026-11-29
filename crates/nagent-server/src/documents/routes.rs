@@ -105,6 +105,10 @@ pub fn build_chat_session_router(
             "/v1/chat/session/:sid/regenerate",
             axum::routing::post(crate::chat::messages::regenerate_handler),
         )
+        .route(
+            "/v1/chat/session/:sid/fork",
+            axum::routing::post(crate::chat::messages::fork_handler),
+        )
         .with_state(chat_messages);
     mint_router.merge(messages_router)
 }

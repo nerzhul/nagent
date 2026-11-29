@@ -1,19 +1,22 @@
 //! `CalDavClient` — thin async wrapper around `reqwest` for the
-//! CalDAV protocol subset that v1 needs.
+//! CalDAV protocol subset the chat agents need.
 //!
-//! v1 exposes **only** the following verbs:
+//! The client exposes the following verbs:
 //!
 //! - `PROPFIND` with `Depth: 0|1` for calendar discovery
 //!   (`probe_calendars`).
 //! - `REPORT calendar-query` with `<C:time-range>` for
-//!   `list_events`.
+//!   `list_events` / `get_event`.
 //! - `GET` for `get_event` (a single `.ics` resource).
 //! - `PUT` for `create_event` (creating a new `<uid>.ics`).
+//! - `update` (PUT over an existing event href, `If-Match: *`)
+//!   for `caldav_update_event` — added in v1.1.
+//! - `delete` (DELETE over an existing event href) for
+//!   `caldav_delete_event` — added in v1.1.
 //!
-//! `UPDATE` (PUT over an existing href) and `DELETE` are
-//! **forbidden** in v1. The client does not even expose those
-//! methods; a code review check ("grep for `DELETE` in the caldav
-//! module") makes the restriction enforceable.
+//! Both write verbs are gated behind the same `caldav-agent`
+//! cargo feature and the same confirm-on-write policy as
+//! `create_event` at the agent layer.
 //!
 //! ## Hardening
 //!
@@ -153,6 +156,15 @@ impl EventPatch {
             chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0),
             random_hex_suffix()
         );
+        self.to_ical_with_uid(&uid)
+    }
+
+    /// Render to a minimal RFC 5545 VCALENDAR / VEVENT body that
+    /// **keeps an existing UID** (used by `caldav_update_event`:
+    /// a PUT over an existing href must not change the event's
+    /// UID, or CalDAV clients treat it as a new event). The
+    /// DTSTAMP is always refreshed so servers bump the etag.
+    pub fn to_ical_with_uid(&self, uid: &str) -> String {
         let dtstamp = Utc::now().format("%Y%m%dT%H%M%SZ");
         let dtstart = self.start.format("%Y%m%dT%H%M%SZ");
         let dtend_line = match self.end {
@@ -381,10 +393,107 @@ impl CalDavClient {
         Ok(())
     }
 
-    // NOTE: There is no `delete()` / `update()` method on this
-    // client on purpose — see module docs. v1 ships read + add
-    // only. A code-review grep for `DELETE` in the caldav
-    // module is a cheap guard against an accidental re-add.
+    /// `PUT` an iCalendar body over an **existing** event
+    /// resource (v1.1 — `caldav_update_event`). Unlike
+    /// [`Self::put`] (which targets a fresh `<uid>.ics` stem),
+    /// this takes the absolute href of an existing event and
+    /// sends `If-Match: *` so the server refuses to create a
+    /// resource that does not exist yet (a 412 surfaces as an
+    /// upstream error) — update semantics, not upsert.
+    pub async fn update(&self, url: &str, body: &str) -> Result<(), AgentError> {
+        let validated = self.http.validate(url).await.map_err(map_egress)?;
+        let auth = self.auth.header_value();
+        let resp = self
+            .http
+            .inner()
+            .request(reqwest::Method::PUT, validated.url.as_str())
+            .header(reqwest::header::AUTHORIZATION, auth)
+            .header("If-Match", "*")
+            .header("Content-Type", "text/calendar; charset=utf-8")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| AgentError::AgentFailed(format!("PUT update transport: {e}")))?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(AgentError::Upstream {
+                status: status.as_u16(),
+                body: truncate_str(&body),
+            });
+        }
+        Ok(())
+    }
+
+    /// `DELETE` an existing event resource (v1.1 —
+    /// `caldav_delete_event`). Takes the absolute href of the
+    /// event; a 404 surfaces as
+    /// `AgentError::Upstream { status: 404, .. }` so the agent
+    /// can map it to a clean "no such event" message.
+    pub async fn delete(&self, url: &str) -> Result<(), AgentError> {
+        let validated = self.http.validate(url).await.map_err(map_egress)?;
+        let auth = self.auth.header_value();
+        let resp = self
+            .http
+            .inner()
+            .request(reqwest::Method::DELETE, validated.url.as_str())
+            .header(reqwest::header::AUTHORIZATION, auth)
+            .send()
+            .await
+            .map_err(|e| AgentError::AgentFailed(format!("DELETE transport: {e}")))?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(AgentError::Upstream {
+                status: status.as_u16(),
+                body: truncate_str(&body),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Resolve the absolute href of the event with `uid` in the
+/// calendar collection `calendar_url`. Shared by
+/// `caldav_get_event` / `caldav_update_event` /
+/// `caldav_delete_event`.
+///
+/// Strategy (same as `get_event`): a broad 1-year
+/// `calendar-query` REPORT filtered client-side on the UID —
+/// most servers do not support UID-scoped queries. When the
+/// REPORT misses, fall back to `{uid}.ics` under the
+/// collection (the href convention `create_event` writes with)
+/// and confirm with a `GET`. Returns `AgentError::AgentFailed`
+/// when no event with that UID exists.
+pub async fn resolve_event_href(client: &CalDavClient, uid: &str) -> Result<String, AgentError> {
+    let now = chrono::Utc::now();
+    let start = now - chrono::Duration::days(366);
+    let end = now + chrono::Duration::days(366);
+    let body = build_calendar_query_body(start, end);
+    if let Ok(bytes) = client.report(client.principal.as_str(), &body).await {
+        let events = extract_events_from_multistatus(
+            std::str::from_utf8(&bytes).unwrap_or(""),
+            &client.principal,
+        )?;
+        if let Some(e) = events.into_iter().find(|e| e.uid == uid) {
+            if !e.href.is_empty() {
+                return Ok(e.href);
+            }
+        }
+    }
+    // Fallback: the `<uid>.ics` href convention.
+    let href = format!("{uid}.ics");
+    let full = client
+        .principal
+        .join(&href)
+        .map_err(|e| AgentError::InvalidArguments(format!("href join: {e}")))?;
+    match client.get(full.as_str()).await {
+        Ok(_) => Ok(full.to_string()),
+        Err(AgentError::Upstream { status: 404, .. }) => Err(AgentError::AgentFailed(format!(
+            "no event with uid `{uid}` in the configured calendar"
+        ))),
+        Err(other) => Err(other),
+    }
 }
 
 /// Map the egress error variants onto agent errors.
@@ -1322,14 +1431,16 @@ pub fn extract_events_from_multistatus(
 // ===========================================================================
 //
 // Each submodule implements one `Agent` trait; the static
-// factory table in `agents.rs` registers exactly three of
-// them. `caldav_list_calendars`, `caldav_update_event`, and
-// `caldav_delete_event` are NOT registered (see the
-// "Forbidden operations" section of the plan).
+// factory table in `agents.rs` registers all five of them.
+// `caldav_list_calendars` is NOT registered — it stays a
+// setup-only HTTP endpoint (see the plan's "Forbidden
+// operations" note in `docs/integrations/caldav.md`).
 
 pub mod create_event;
+pub mod delete_event;
 pub mod get_event;
 pub mod list_events;
+pub mod update_event;
 
 #[cfg(test)]
 mod tests {
@@ -1997,15 +2108,16 @@ END:VCALENDAR
         assert_eq!(auth.header_value(), expected);
     }
 
-    /// Negative test — guards the v1 invariant that the
-    /// `CalDavClient` struct does not expose any
-    /// `delete()` / `update()` method and does not emit a
-    /// `DELETE` request on the wire. The check inspects the
-    /// module's source lines outside of `#[cfg(test)]` blocks
-    /// so the tripwire's own comments / `include_str!`
-    /// references do not match themselves.
+    /// Positive test — locks the v1.1 write surface: the
+    /// `CalDavClient` exposes exactly one `update()` and one
+    /// `delete()` method, and the `DELETE` verb is emitted only
+    /// inside `delete()` (a second emission site would be the
+    /// wire-side mistake this tripwire exists to catch). The
+    /// check inspects the module's source lines outside of
+    /// `#[cfg(test)]` blocks so the tripwire's own comments /
+    /// `include_str!` references do not match themselves.
     #[test]
-    fn caldav_client_struct_has_no_delete_or_update_method() {
+    fn caldav_client_exposes_exactly_one_update_and_one_delete() {
         let src = include_str!("mod.rs");
         // Strip `#[cfg(test)] mod tests { ... }` so the
         // tripwire's own documentation / test fixtures do
@@ -2014,7 +2126,9 @@ END:VCALENDAR
         // `#[cfg(test)]`.
         let mut in_tests = false;
         let mut depth: i32 = 0;
-        let mut offenders: Vec<&str> = Vec::new();
+        let mut updates = 0usize;
+        let mut deletes = 0usize;
+        let mut delete_verb_emissions = 0usize;
         for line in src.lines() {
             let trimmed = line.trim_start();
             if trimmed.starts_with("#[cfg(test)]") {
@@ -2033,30 +2147,21 @@ END:VCALENDAR
                 }
                 continue;
             }
-            // Tripwires: a `pub fn delete(` / `pub fn update(`
-            // would expose a destructive method on the
-            // client. `reqwest::Method::from_bytes(b"DELETE")`
-            // would be the actual wire-side mistake.
-            if trimmed.starts_with("pub fn delete")
-                || trimmed.starts_with("async fn delete")
-                || trimmed.starts_with("pub async fn delete")
-            {
-                offenders.push("pub fn delete");
+            if trimmed.starts_with("pub async fn update") {
+                updates += 1;
             }
-            if trimmed.starts_with("pub fn update")
-                || trimmed.starts_with("async fn update")
-                || trimmed.starts_with("pub async fn update")
-            {
-                offenders.push("pub fn update");
+            if trimmed.starts_with("pub async fn delete") {
+                deletes += 1;
             }
-            if line.contains(r#"reqwest::Method::from_bytes(b"DELETE")"#) {
-                offenders.push("Method::DELETE emit");
+            if line.contains("reqwest::Method::DELETE") {
+                delete_verb_emissions += 1;
             }
         }
-        assert!(
-            offenders.is_empty(),
-            "CalDavClient must not expose destructive methods (v1 is read+add only); \
-             tripwire fired on: {offenders:?}"
+        assert_eq!(updates, 1, "exactly one `update()` method expected");
+        assert_eq!(deletes, 1, "exactly one `delete()` method expected");
+        assert_eq!(
+            delete_verb_emissions, 1,
+            "the DELETE verb must be emitted only inside `delete()`"
         );
     }
 }

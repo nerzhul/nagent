@@ -1,8 +1,7 @@
 //! `caldav_list_events` agent — list VEVENTs in a calendar
 //! between two timestamps.
 //!
-//! v1: read + add only. No edit / delete tools. The
-//! per-user calendar collection URL is stored in the
+//! The per-user calendar collection URL is stored in the
 //! per-user vault under the `caldav` service id (`url`,
 //! `username`, `password`).
 
@@ -119,9 +118,8 @@ impl Agent for ListEventsAgent {
          call runs (the agent refuses on the first invocation in a turn) — calendar contents are \
          sensitive and the user expects a per-call gate. Re-invoke `caldav_list_events` with the \
          same arguments on the next turn to proceed; the second invocation runs the read. \
-         Ce plugin supporte uniquement la lecture et l'ajout d'événements. L'édition et la \
-         suppression ne sont pas disponibles dans cette version — utilisez votre client CalDAV \
-         habituel pour ces opérations."
+         To modify or cancel an existing event, use `caldav_update_event` / \
+         `caldav_delete_event`."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -332,11 +330,11 @@ mod tests {
     }
 
     #[test]
-    fn description_warns_about_no_edit_or_delete() {
+    fn description_points_at_update_and_delete_tools() {
         let agent = ListEventsAgent::new(CalDavAgentConfig::default());
         let desc = agent.description();
-        assert!(desc.contains("lecture et l'ajout"));
-        assert!(desc.contains("L'édition et la suppression"));
+        assert!(desc.contains("caldav_update_event"));
+        assert!(desc.contains("caldav_delete_event"));
     }
 
     #[test]

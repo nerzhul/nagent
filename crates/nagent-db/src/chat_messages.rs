@@ -258,6 +258,57 @@ impl ScopedChatMessages {
             ChatMessages::Postgres(s) => s.last_ordinal(self.user_id, session_id).await,
         }
     }
+
+    /// Copy the prefix of `source_session_id` into
+    /// `target_session_id` (conversation forking, plan C5).
+    ///
+    /// When `up_to_message_id` is `Some(id)`, every row with
+    /// `ordinal <=` that row's ordinal is copied (the row itself
+    /// included); an unknown id returns
+    /// [`MessageError::NotFound`]. When `None`, the whole
+    /// session is copied. Copied rows get fresh ids, fresh
+    /// `version = 1`, and ordinals restarting at 1 — the target
+    /// session must be freshly bound (see
+    /// [`crate::chat_sessions::ChatSessions::bind`]) so the
+    /// `(session_id, ordinal)` unique index cannot collide.
+    ///
+    /// Implemented engine-agnostically on top of [`Self::list`]
+    /// and [`Self::append`] so both backends share the exact same
+    /// semantics without a second SQL dialect to maintain.
+    ///
+    /// Returns the number of rows copied.
+    pub async fn fork_into(
+        &self,
+        source_session_id: Uuid,
+        target_session_id: Uuid,
+        up_to_message_id: Option<Uuid>,
+    ) -> Result<usize, MessageError> {
+        let rows = self.list(source_session_id).await?;
+        let cutoff = match up_to_message_id {
+            Some(id) => {
+                rows.iter()
+                    .find(|r| r.id == id)
+                    .ok_or(MessageError::NotFound(id, source_session_id))?
+                    .ordinal
+            }
+            None => rows.iter().map(|r| r.ordinal).max().unwrap_or(0),
+        };
+        let mut copied = 0usize;
+        for row in rows.into_iter().filter(|r| r.ordinal <= cutoff) {
+            self.append(
+                target_session_id,
+                NewMessage {
+                    id: Uuid::new_v4(),
+                    role: row.role,
+                    content: row.content,
+                    model: row.model,
+                },
+            )
+            .await?;
+            copied += 1;
+        }
+        Ok(copied)
+    }
 }
 
 pub(crate) mod sqlite {
@@ -914,6 +965,148 @@ mod tests {
         // And a direct `get` must surface NotFound, never the row.
         let err = bob_messages.get(session, row.id).await.unwrap_err();
         assert!(matches!(err, MessageError::NotFound(_, _)));
+    }
+
+    #[tokio::test]
+    async fn fork_into_copies_prefix_with_fresh_ids() {
+        let db = fresh().await;
+        let user = Uuid::new_v4();
+        let source = Uuid::new_v4();
+        let target = Uuid::new_v4();
+        seed_user(&db, user).await;
+        db.admin().chat_sessions.bind(source, user).await.unwrap();
+        db.admin().chat_sessions.bind(target, user).await.unwrap();
+        let messages = db.for_user(user).chat_messages();
+        let mut ids = Vec::new();
+        for (role, content) in [
+            ("user", "q1"),
+            ("assistant", "a1"),
+            ("user", "q2"),
+            ("assistant", "a2"),
+        ] {
+            let rec = messages
+                .append(
+                    source,
+                    NewMessage {
+                        id: Uuid::new_v4(),
+                        role: role.into(),
+                        content: content.into(),
+                        model: None,
+                    },
+                )
+                .await
+                .unwrap();
+            ids.push(rec.id);
+        }
+        // Fork at the second message (a1): the copy must contain
+        // q1 + a1 only, with fresh ids and ordinals 1..=2.
+        let copied = messages
+            .fork_into(source, target, Some(ids[1]))
+            .await
+            .unwrap();
+        assert_eq!(copied, 2);
+        let forked = messages.list(target).await.unwrap();
+        assert_eq!(forked.len(), 2);
+        assert_eq!(forked[0].content, "q1");
+        assert_eq!(forked[1].content, "a1");
+        assert_eq!(forked[0].ordinal, 1);
+        assert_eq!(forked[1].ordinal, 2);
+        assert_ne!(forked[0].id, ids[0]);
+        assert_ne!(forked[1].id, ids[1]);
+        assert_eq!(forked[0].version, 1);
+        // The source session is untouched.
+        assert_eq!(messages.list(source).await.unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn fork_into_without_cutoff_copies_everything() {
+        let db = fresh().await;
+        let user = Uuid::new_v4();
+        let source = Uuid::new_v4();
+        let target = Uuid::new_v4();
+        seed_user(&db, user).await;
+        db.admin().chat_sessions.bind(source, user).await.unwrap();
+        db.admin().chat_sessions.bind(target, user).await.unwrap();
+        let messages = db.for_user(user).chat_messages();
+        for i in 0..3 {
+            messages
+                .append(
+                    source,
+                    NewMessage {
+                        id: Uuid::new_v4(),
+                        role: "user".into(),
+                        content: format!("m{i}"),
+                        model: None,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        let copied = messages.fork_into(source, target, None).await.unwrap();
+        assert_eq!(copied, 3);
+        assert_eq!(messages.list(target).await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn fork_into_rejects_unknown_cutoff_message() {
+        let db = fresh().await;
+        let user = Uuid::new_v4();
+        let source = Uuid::new_v4();
+        let target = Uuid::new_v4();
+        seed_user(&db, user).await;
+        db.admin().chat_sessions.bind(source, user).await.unwrap();
+        db.admin().chat_sessions.bind(target, user).await.unwrap();
+        let messages = db.for_user(user).chat_messages();
+        messages
+            .append(
+                source,
+                NewMessage {
+                    id: Uuid::new_v4(),
+                    role: "user".into(),
+                    content: "hi".into(),
+                    model: None,
+                },
+            )
+            .await
+            .unwrap();
+        let err = messages
+            .fork_into(source, target, Some(Uuid::new_v4()))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, MessageError::NotFound(_, _)));
+        assert!(messages.list(target).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn fork_into_cannot_reach_another_users_session() {
+        let db = fresh().await;
+        let alice = Uuid::new_v4();
+        let bob = Uuid::new_v4();
+        let source = Uuid::new_v4();
+        let target = Uuid::new_v4();
+        seed_user(&db, alice).await;
+        seed_user(&db, bob).await;
+        db.admin().chat_sessions.bind(source, alice).await.unwrap();
+        db.admin().chat_sessions.bind(target, bob).await.unwrap();
+        let alice_messages = db.for_user(alice).chat_messages();
+        alice_messages
+            .append(
+                source,
+                NewMessage {
+                    id: Uuid::new_v4(),
+                    role: "user".into(),
+                    content: "secret".into(),
+                    model: None,
+                },
+            )
+            .await
+            .unwrap();
+        // Bob's scoped view sees zero rows in Alice's session, so
+        // the fork copies nothing (and a cutoff id is NotFound).
+        let bob_messages = db.for_user(bob).chat_messages();
+        let copied = bob_messages.fork_into(source, target, None).await.unwrap();
+        assert_eq!(copied, 0);
+        assert!(bob_messages.list(target).await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -2548,6 +2548,47 @@ select, input[type="checkbox"] {
   gap: 0.4rem;
 }
 
+.link-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  text-decoration: none;
+  font-size: 0.85rem;
+  line-height: 1.35;
+  max-width: 32rem;
+  overflow: hidden;
+}
+.link-preview-card:hover {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+.link-preview-site {
+  color: var(--fg-mute);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.link-preview-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-preview-desc {
+  color: var(--fg-mute);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 #chat-input {
   flex: 1 1 auto;
   min-width: 0;
@@ -3447,6 +3488,7 @@ select, input[type="checkbox"] {
  */
 .chat-message-copy,
 .chat-message-edit-pencil,
+.chat-message-fork,
 .chat-message-regenerate,
 .chat-message-replay {
   position: absolute;
@@ -3484,6 +3526,8 @@ select, input[type="checkbox"] {
 .chat-message:focus-within .chat-message-copy,
 .chat-message:hover .chat-message-edit-pencil,
 .chat-message:focus-within .chat-message-edit-pencil,
+.chat-message:hover .chat-message-fork,
+.chat-message:focus-within .chat-message-fork,
 .chat-message:hover .chat-message-regenerate,
 .chat-message:focus-within .chat-message-regenerate,
 .chat-message:hover .chat-message-replay,
@@ -3492,6 +3536,7 @@ select, input[type="checkbox"] {
 }
 .chat-message-copy:hover,
 .chat-message-edit-pencil:hover,
+.chat-message-fork:hover,
 .chat-message-regenerate:hover,
 .chat-message-replay:hover {
   color: var(--text);
@@ -3522,6 +3567,7 @@ select, input[type="checkbox"] {
 }
 .chat-message-copy:focus-visible,
 .chat-message-edit-pencil:focus-visible,
+.chat-message-fork:focus-visible,
 .chat-message-regenerate:focus-visible,
 .chat-message-replay:focus-visible {
   outline: 2px solid var(--accent, #4a90e2);
@@ -3537,18 +3583,22 @@ select, input[type="checkbox"] {
  * very corner, the next one (copy) drops 2.4rem down. */
 .chat-message-replay { top: 0.5rem; right: 0.5rem; }
 .chat-message-copy { top: 2.7rem; right: 0.5rem; }
-.chat-message-regenerate { top: 4.9rem; right: 0.5rem; }
+.chat-message-fork { top: 4.9rem; right: 0.5rem; }
+.chat-message-regenerate { top: 7.1rem; right: 0.5rem; }
 .chat-message-edit-pencil { top: 0.5rem; right: 0.5rem; }
 .chat-message-regenerate[hidden],
 .chat-message-copy[hidden],
 .chat-message-edit-pencil[hidden],
+.chat-message-fork[hidden],
 .chat-message-replay[hidden] { display: none; }
 .chat-message--streaming > .chat-message-copy,
 .chat-message--streaming > .chat-message-edit-pencil,
+.chat-message--streaming > .chat-message-fork,
 .chat-message--streaming > .chat-message-regenerate,
 .chat-message--streaming > .chat-message-replay { display: none; }
 .chat-message--widget-only > .chat-message-copy,
 .chat-message--widget-only > .chat-message-edit-pencil,
+.chat-message--widget-only > .chat-message-fork,
 .chat-message--widget-only > .chat-message-regenerate,
 .chat-message--widget-only > .chat-message-replay { display: none; }
 /* Hide the edit + copy + regenerate affordances when the
@@ -4675,6 +4725,7 @@ header .subtitle {
  * nothing shifts vertically. */
 .chat-message-copy,
 .chat-message-edit-pencil,
+.chat-message-fork,
 .chat-message-regenerate,
 .chat-message-replay {
   width: 1.75rem;
@@ -4697,6 +4748,7 @@ header .subtitle {
  * state. */
 .chat-message-copy:hover,
 .chat-message-edit-pencil:hover,
+.chat-message-fork:hover,
 .chat-message-regenerate:hover,
 .chat-message-replay:hover {
   background: var(--bg-elev-2);

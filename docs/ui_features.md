@@ -646,6 +646,52 @@ with a tool that has no widget renderer has no widget inset, and so on.
   button is hidden again if the user starts a new turn while the
   replay is playing (`stopOnSend` semantics).
 
+#### 4.6.7 Fork-from-here button (C5)
+
+- Every **assistant** bubble carries a branch-icon button
+  (`.chat-message-fork`, stacked under replay / copy on the
+  bubble's right edge, hover-revealed like the other
+  affordances, hidden while streaming or on widget-only
+  bubbles). User bubbles do not carry it.
+- **Click semantics** (chat.js `forkFromBubble`): creates a new
+  local session whose history is the parent's messages up to
+  and including the bubble's message, titled
+  `<parent title> (fork)`, and switches to it. The parent is
+  untouched.
+- **Server side**: when the `chat_messages` feature is on, the
+  client first POSTs `/v1/chat/session/:sid/fork` with
+  `{up_to_message_id}`. The server mints + binds a fresh
+  session id, copies the prefix (`fork_into`: fresh ids,
+  ordinals restart at 1, `version = 1`), and returns
+  `201 {id, source_session_id, copied}`. The client adopts the
+  returned id as its server session id, marks the new local
+  session migrated (no re-POST), and reconciles the local
+  history ids with the server's via
+  `GET /v1/chat/session/:newSid/messages` so later
+  edit / regenerate / fork calls hit the right rows. On any
+  server failure the fork stays local-only (localStorage),
+  so the button keeps working on auth-disabled builds.
+- Note: the server session id is per-browser (one
+  `X-Chat-Session-Id` for every local session); after a fork
+  the browser adopts the new id, so later appends from *other*
+  local sessions also land under the fork's server session.
+  This conflation predates C5 — the fork just makes it visible.
+
+#### 4.6.8 Link-preview cards on user bubbles (B5)
+
+- When a user message contains a bare `http(s)://` URL and the
+  server registers the `link_preview` agent
+  (`/api/features` `agent_names`), chat.js POSTs
+  `/v1/agents/link_preview/invoke` (fire-and-forget, after the
+  bubble is appended) and renders a one-line
+  `.link-preview-card` anchor inside the user bubble:
+  `site_name` (or host) + `title` + 2-line-clamped
+  `description`, linking to the final URL.
+- The card is stored on the history record (`linkPreview`) so a
+  reload re-renders it without a second fetch. If the agent is
+  absent, the call fails, or the host is sandbox-denied, no card
+  is rendered — the plain-text URL in the bubble is enough.
+
 ### 4.7 Available widget renderers
 
 The widget inset described in §4.6.3 is filled in by a per-tool

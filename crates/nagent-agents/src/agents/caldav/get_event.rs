@@ -4,8 +4,6 @@
 //! UID, then returns the first matching `VEVENT`. The
 //! per-user calendar collection URL is stored in the
 //! per-user vault under the `caldav` service id.
-//!
-//! v1: read + add only. No edit / delete tools.
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -96,9 +94,8 @@ impl Agent for GetEventAgent {
          first invocation in a turn) — calendar contents are sensitive. Re-invoke \
          `caldav_get_event` with the same arguments on the next turn to proceed; the second \
          invocation runs the read. \
-         Ce plugin supporte uniquement la lecture et l'ajout d'événements. L'édition et la \
-         suppression ne sont pas disponibles dans cette version — utilisez votre client CalDAV \
-         habituel pour ces opérations."
+         To modify or cancel an existing event, use `caldav_update_event` / \
+         `caldav_delete_event`."
     }
 
     fn parameters_schema(&self) -> Value {

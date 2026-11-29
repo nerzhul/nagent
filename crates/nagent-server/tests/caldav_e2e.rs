@@ -183,10 +183,10 @@ fn user_context_user_id_is_scoped_per_request() {
 /// `caldav_list_calendars`, `caldav_update_event`, and
 /// `caldav_delete_event` must not exist as LLM-callable
 /// tools. The check below calls `AgentRegistry::iter` and
-/// asserts the only CalDAV-prefixed tool is the three
-/// legitimate ones.
+/// asserts the only CalDAV-prefixed tools are the five
+/// legitimate ones (list / get / create / update / delete).
 #[test]
-fn agent_registry_contains_exactly_three_caldav_tools() {
+fn agent_registry_contains_exactly_five_caldav_tools() {
     use nagent_agents::config::AgentConfigs;
     use nagent_agents::egress::EgressPool;
     use nagent_agents::AgentRegistry;
@@ -195,8 +195,8 @@ fn agent_registry_contains_exactly_three_caldav_tools() {
     let caldav: Vec<&String> = names.iter().filter(|n| n.starts_with("caldav_")).collect();
     assert_eq!(
         caldav.len(),
-        3,
-        "exactly three caldav_* tools must be registered (read+add only); \
+        5,
+        "exactly five caldav_* tools must be registered (list/get/create/update/delete); \
          got: {caldav:?}"
     );
     let caldav_set: std::collections::HashSet<&str> = caldav.iter().map(|s| s.as_str()).collect();
@@ -204,6 +204,8 @@ fn agent_registry_contains_exactly_three_caldav_tools() {
         "caldav_list_events",
         "caldav_get_event",
         "caldav_create_event",
+        "caldav_update_event",
+        "caldav_delete_event",
     ] {
         assert!(
             caldav_set.contains(expected),

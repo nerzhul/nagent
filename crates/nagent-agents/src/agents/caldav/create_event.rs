@@ -1,9 +1,9 @@
 //! `caldav_create_event` agent — append a new VEVENT to a
 //! CalDAV calendar collection.
 //!
-//! v1: read + add only. The CalDAV client does not expose
-//! `update()` or `delete()`; the only mutation v1 ships is
-//! the create flow below. The agent opts in to the
+//! The mutation siblings (`caldav_update_event` /
+//! `caldav_delete_event`) live in their own modules. The agent
+//! opts in to the
 //! `requires_confirmation` flow (first call returns
 //! `NeedsConfirmation`, second call in the same chat turn
 //! returns `Allow`) so the LLM cannot fire-and-forget a
@@ -95,9 +95,8 @@ impl Agent for CreateEventAgent {
          `description`, `location`. Returns the new event's UID and href. The LLM must ask the \
          user to confirm before this call runs (the agent refuses on the first invocation in a \
          turn). \
-         Ce plugin supporte uniquement la lecture et l'ajout d'événements. L'édition et la \
-         suppression ne sont pas disponibles dans cette version — utilisez votre client CalDAV \
-         habituel pour ces opérations."
+         To modify or cancel an existing event, use `caldav_update_event` / \
+         `caldav_delete_event`."
     }
 
     fn parameters_schema(&self) -> Value {

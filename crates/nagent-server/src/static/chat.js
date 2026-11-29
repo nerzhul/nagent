@@ -45,6 +45,7 @@ import { preselectFromBrowser } from "/static/lang-preselect.js";
 import * as Documents from "/static/documents.js";
 import {
   DEFAULT_TITLE,
+  TITLE_MAX,
   TIMEZONE_ENABLED_KEY,
   createSessionObj,
   deleteSession as storeDeleteSession,
@@ -583,6 +584,9 @@ function applyMarkdown(bubbleEl, text) {
   if (bubbleEl._regenBtn) {
     ensureRegenerateButton(bubbleEl);
   }
+  if (bubbleEl._forkBtn && bubbleEl.classList.contains("chat-assistant")) {
+    ensureForkButton(bubbleEl);
+  }
   // The tools footer holds every tool entry as a child. Re-mount
   // it once (the footer itself tracks its own list of entries).
   // We re-mount unconditionally: the `innerHTML = ...` above just
@@ -833,6 +837,89 @@ function refreshRegenerateButtonVisibility() {
       && !last.classList.contains("chat-message--widget-only")) {
     ensureRegenerateButton(last);
   }
+}
+
+function ensureForkButton(bubbleEl) {
+  let btn = bubbleEl._forkBtn;
+  if (btn && btn.isConnected) return btn;
+  btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "chat-message-fork";
+  btn.setAttribute("aria-label", "Fork the conversation from this message");
+  btn.title = "Fork from here";
+  btn.innerHTML = `
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+         fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round" stroke-linejoin="round">
+      <line x1="6" y1="3" x2="6" y2="15"/>
+      <circle cx="18" cy="6" r="3"/>
+      <circle cx="6" cy="18" r="3"/>
+      <path d="M18 9a9 9 0 0 1-9 9"/>
+    </svg>`;
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    forkFromBubble(bubbleEl);
+  });
+  bubbleEl.appendChild(btn);
+  bubbleEl._forkBtn = btn;
+  return btn;
+}
+
+function adoptServerSessionId(id) {
+  serverSessionId = id;
+  try {
+    localStorage.setItem(SERVER_SESSION_STORAGE_KEY, id);
+  } catch (_e) {}
+}
+
+async function forkFromBubble(bubbleEl) {
+  const sid = activeSessionId();
+  const messageId = bubbleEl.dataset.messageId;
+  const history = loadHistory(sid);
+  const idx = history.findIndex((m) => m.id === messageId);
+  if (idx === -1) return;
+  const prefix = history.slice(0, idx + 1).map((m) => ({ ...m }));
+  const parent = loadSessions().find((s) => s.id === sid);
+  const baseTitle = (parent && parent.title) || DEFAULT_TITLE;
+  const session = createSessionObj(`${baseTitle} (fork)`.slice(0, TITLE_MAX));
+  saveHistory(session.id, prefix);
+  persistNewSession(session);
+  let forkedServerId = null;
+  if (chatMessagesEnabled() && messageId) {
+    try {
+      const serverSid = await getServerSessionId();
+      const resp = await fetch(`/v1/chat/session/${serverSid}/fork`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...window.nagentAuth?.csrfHeaders(),
+        },
+        body: JSON.stringify({ up_to_message_id: messageId }),
+      });
+      if (resp.ok) {
+        const body = await resp.json();
+        if (body && typeof body.id === "string") {
+          forkedServerId = body.id;
+          markMigrated(session.id);
+          const listResp = await fetch(`/v1/chat/session/${forkedServerId}/messages`);
+          if (listResp.ok) {
+            const rows = (await listResp.json()).data || [];
+            if (rows.length === prefix.length) {
+              for (let i = 0; i < rows.length; i += 1) {
+                prefix[i].id = rows[i].id;
+                prefix[i].version = rows[i].version;
+              }
+              saveHistory(session.id, prefix);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.warn("chat.js: server fork failed, keeping local-only fork", e);
+    }
+  }
+  if (forkedServerId) adoptServerSessionId(forkedServerId);
+  switchToSession(session.id);
 }
 
 function startEditUserBubble(bubbleEl, btn) {
@@ -1653,6 +1740,7 @@ function renderHistory(sessionId) {
       // re-renders the chip row inside the bubble — historical
       // chips are display-only (no remove button).
       attachments: msg.attachments || null,
+      linkPreview: msg.linkPreview || null,
     });
     lastUserOrFinalAssistantEl = bubble;
     toolAnchorEl = null;
@@ -1948,7 +2036,7 @@ function setApprovalCardState(toolCallId, kind, toolName, reason = null) {
 
 function appendBubble(role, text, {
   persist = true, model = null, markdown = false, sessionId = null,
-  attachments = null, messageId = null, version = null,
+  attachments = null, messageId = null, version = null, linkPreview = null,
 } = {}) {
   // `sessionId` is required on every persist path: a missing id is a
   // programming error, and silently dropping into the active session
@@ -2016,6 +2104,9 @@ function appendBubble(role, text, {
     div.appendChild(tray);
     window.__nagentAttachments?.renderChips(tray, attachments);
   }
+  if (linkPreview && role === "user") {
+    renderLinkPreviewCard(div, linkPreview);
+  }
   // Replay button: appended AFTER the markdown render so it sits
   // outside the sanitized HTML and can't be stripped by DOMPurify.
   // Only on assistant messages (user / error bubbles don't speak).
@@ -2030,6 +2121,7 @@ function appendBubble(role, text, {
   // would otherwise destroy the button.
   if (role === "assistant") {
     ensureReplayButton(div);
+    ensureForkButton(div);
   }
   // A9: per-bubble copy-as-markdown button. Assistant only —
   // the user already knows what they typed, so a copy
@@ -2075,6 +2167,7 @@ function appendBubble(role, text, {
       // keep the on-disk shape unchanged for turns without
       // attachments (older clients ignore unknown fields).
       attachments: attachments?.length ? attachments : undefined,
+      linkPreview: linkPreview || undefined,
     });
     saveHistory(sid, history);
     // First user message of a session seeds its title. We only do
@@ -4699,6 +4792,86 @@ async function streamReply(sessionId, userText, opts = {}) {
 
 // ---- User turn entry points ------------------------------------------------
 
+const CHAT_URL_RE = /\bhttps?:\/\/[^\s<>"'`\])}]+/i;
+
+function detectFirstUrl(text) {
+  const m = CHAT_URL_RE.exec(String(text || ""));
+  if (!m) return null;
+  return m[0].replace(/[.,;:!?]+$/, "");
+}
+
+function safeHostOf(url) {
+  try {
+    return new URL(url).host || url;
+  } catch (_e) {
+    return url;
+  }
+}
+
+function renderLinkPreviewCard(bubbleEl, preview) {
+  if (!preview || bubbleEl.querySelector(":scope > .link-preview-card")) return;
+  const url = preview.final_url || preview.url;
+  if (!url) return;
+  const card = document.createElement("a");
+  card.className = "link-preview-card";
+  card.href = url;
+  card.target = "_blank";
+  card.rel = "noopener noreferrer";
+  const site = document.createElement("span");
+  site.className = "link-preview-site";
+  site.textContent = preview.site_name || safeHostOf(url);
+  const title = document.createElement("span");
+  title.className = "link-preview-title";
+  title.textContent = preview.title || url;
+  card.append(site, title);
+  if (preview.description) {
+    const desc = document.createElement("span");
+    desc.className = "link-preview-desc";
+    desc.textContent = preview.description;
+    card.appendChild(desc);
+  }
+  bubbleEl.appendChild(card);
+}
+
+async function maybeFetchLinkPreview(sessionId, bubbleEl, messageId, text) {
+  const agentNames = window.__nagentFeatures?.agent_names;
+  if (!Array.isArray(agentNames) || !agentNames.includes("link_preview")) return;
+  const url = detectFirstUrl(text);
+  if (!url) return;
+  let preview = null;
+  try {
+    const resp = await fetch("/v1/agents/link_preview/invoke", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...window.nagentAuth?.csrfHeaders(),
+      },
+      body: JSON.stringify({ arguments: { url } }),
+    });
+    if (!resp.ok) return;
+    const body = await resp.json();
+    if (body && typeof body.result === "string") {
+      try {
+        preview = JSON.parse(body.result);
+      } catch (_e) {
+        return;
+      }
+    }
+  } catch (_e) {
+    return;
+  }
+  if (!preview || typeof preview !== "object") return;
+  if (!preview.title && !preview.description && !preview.site_name) return;
+  bubbleEl._linkPreview = preview;
+  renderLinkPreviewCard(bubbleEl, preview);
+  const history = loadHistory(sessionId);
+  const idx = history.findIndex((m) => m.id === messageId);
+  if (idx !== -1) {
+    history[idx].linkPreview = preview;
+    saveHistory(sessionId, history);
+  }
+}
+
 async function submitUserTurn(sessionId, text) {
   const trimmed = (text || "").trim();
   if (!trimmed) return;
@@ -4715,7 +4888,10 @@ async function submitUserTurn(sessionId, text) {
   // loaded) is a no-op rather than a crash.
   const { hint, summaries } = window.__nagentAttachments?.consumeOnSend()
     ?? { hint: "", summaries: [] };
-  appendBubble("user", trimmed, { sessionId, attachments: summaries });
+  const userBubble = appendBubble("user", trimmed, { sessionId, attachments: summaries });
+  if (userBubble) {
+    maybeFetchLinkPreview(sessionId, userBubble, userBubble.dataset.messageId, trimmed);
+  }
   await streamReply(sessionId, trimmed, { attachmentsHint: hint });
 }
 

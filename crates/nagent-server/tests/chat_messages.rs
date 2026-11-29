@@ -213,3 +213,53 @@ async fn list_returns_rows_in_ordinal_order() {
     let ordinals: Vec<i64> = list.iter().map(|r| r.ordinal).collect();
     assert_eq!(ordinals, vec![1, 2, 3]);
 }
+
+#[tokio::test]
+async fn fork_copies_prefix_into_a_newly_bound_session() {
+    let store = fresh_store().await;
+    let user = Uuid::new_v4();
+    insert_user(&store, user).await;
+    let (messages, session_id) = build_handle(store.clone(), user).await;
+    let m1 = append(&messages, session_id, user, "user", "q1")
+        .await
+        .unwrap();
+    append(&messages, session_id, user, "assistant", "a1")
+        .await
+        .unwrap();
+    let m3 = append(&messages, session_id, user, "user", "q2")
+        .await
+        .unwrap();
+    // The fork route's two-step contract: mint + bind a new
+    // session, then fork_into the parent prefix.
+    let new_session = Uuid::new_v4();
+    messages.bind_session(user, new_session).await.unwrap();
+    let copied = messages
+        .for_user(user)
+        .fork_into(session_id, new_session, Some(m1))
+        .await
+        .unwrap();
+    assert_eq!(copied, 1);
+    let forked = messages.for_user(user).list(new_session).await.unwrap();
+    assert_eq!(forked.len(), 1);
+    assert_eq!(forked[0].content, "q1");
+    assert_eq!(forked[0].ordinal, 1);
+    assert_ne!(forked[0].id, m1);
+    // Parent untouched; unknown cutoff id is NotFound (404 at
+    // the route layer).
+    assert_eq!(
+        messages
+            .for_user(user)
+            .list(session_id)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+    let _ = m3;
+    let err = messages
+        .for_user(user)
+        .fork_into(session_id, Uuid::new_v4(), Some(Uuid::new_v4()))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, MessageError::NotFound(_, _)));
+}

@@ -1,11 +1,11 @@
 # CalDAV integration
 
-The CalDAV plugin (plan 1790963194218) lets each user connect
-their personal calendar (Nextcloud, Radicale, Fastmail,
-iCloud, …) to the chat agent. v1 ships **read + add only**:
-the agent can list events, fetch a single event, and create
-a new one. Edit and delete are explicitly out of scope (see
-"Forbidden operations" below).
+The CalDAV plugin (plan 1790963194218 + the B2 follow-up) lets
+each user connect their personal calendar (Nextcloud, Radicale,
+Fastmail, iCloud, …) to the chat agent. The agent can list
+events, fetch a single event, create a new one, **and** update
+or delete an existing one (the write tools landed in v1.1 —
+see "Write tools (v1.1)" below).
 
 ## Wire surface
 
@@ -14,6 +14,8 @@ a new one. Edit and delete are explicitly out of scope (see
 | `caldav_list_events` | read | confirm (inline card) | `start`, `end`, `calendar_url?`, `max_events?` |
 | `caldav_get_event` | read | confirm (inline card) | `uid` |
 | `caldav_create_event` | write | confirm (inline card) | `summary`, `start`, `end?`, `description?`, `location?` |
+| `caldav_update_event` | write | confirm (inline card) | `uid`, `summary?`, `start?`, `end?`, `description?`, `location?` |
+| `caldav_delete_event` | write | confirm (inline card) | `uid` |
 
 The agent reads per-user credentials from the existing
 AES-GCM vault (service id `caldav`, fields `url`,
@@ -80,7 +82,7 @@ the LLM tries to call it.
 | `timeout_ms` | 15 000 | Per-request connect+read timeout. |
 | `allowlist` | `[]` | Hostname allow-list (suffix match, `*.foo` glob). Fail-closed when empty. |
 | `max_events` | 250 | Cap on `caldav_list_events` payload. |
-| `max_body_bytes` | 2 MiB | Cap on `.ics` body size for `get_event` / `create_event`. |
+| `max_body_bytes` | 2 MiB | Cap on `.ics` body size for `get_event` / `create_event` / `update_event`. |
 
 The chat agents and the probe endpoint share the same
 allowlist — a misconfigured vault row cannot escape the
@@ -105,30 +107,37 @@ re-validates the saved `url` on every call.
   <https://appleid.apple.com>. The principal URL is
   `https://caldav.icloud.com/`.
 
-## Forbidden operations (v1)
+## Write tools (v1.1)
 
-`caldav_update_event` and `caldav_delete_event` are
-**explicitly not shipped** in v1:
+`caldav_update_event` and `caldav_delete_event` ship behind the
+same `caldav-agent` cargo feature and the same confirm-on-write
+policy as `caldav_create_event` (every call surfaces the inline
+approval card; only the "Toujours pour cette session" override
+skips it):
 
-- The `CalDavClient` does not expose `update()` /
-  `delete()` methods, so the plugin cannot emit
-  `PUT` over an existing href or `DELETE` requests.
-- The `AGENT_DESCRIPTORS` table does not register any such
-  agent, so the LLM tool loop returns `"unknown tool"` if
-  it tries.
-- `caldav_list_calendars` is only reachable through the
-  setup HTTP endpoint — never through the chat tool loop.
-- Every agent's `description()` ends with the explicit
-  message that edit and delete are not supported in this
-  version.
+- `CalDavClient::update()` PUTs the re-rendered iCalendar body
+  over the event's **existing** href with `If-Match: *`, so the
+  server refuses to create a resource that does not exist
+  (update semantics, never upsert). The event's `UID` is
+  preserved — CalDAV clients keep tracking the same event —
+  and `DTSTAMP` is refreshed so the etag bumps.
+- `caldav_update_event` is a true patch: fields the LLM omits
+  (`summary` / `start` / `end` / `description` / `location`)
+  keep their current value, read from the existing `.ics`.
+- `CalDavClient::delete()` issues the `DELETE` verb on the
+  event href. A unit tripwire in `caldav/mod.rs` asserts the
+  `DELETE` verb is emitted in exactly one place.
+- Both agents resolve the event href from its `UID` through
+  the shared `resolve_event_href` helper (broad REPORT query,
+  then the `<uid>.ics` href-convention fallback).
 
-This is a deliberate v1 scope cut. The user reviews the
-plan; v2 will add edit + delete once the read/add path is
-stable and audited.
+`caldav_list_calendars` is **not** an LLM tool — it stays a
+setup-only HTTP endpoint (`POST /api/integrations/caldav/probe-calendars`);
+the chat tool loop returns `"unknown tool"` if the LLM tries to
+call it.
 
 ## Out of scope (deferred to v2)
 
-- Edit / delete (`caldav_update_event`, `caldav_delete_event`).
 - Promoting `caldav_list_calendars` to an LLM tool.
 - CardDAV (same plumbing, separate tools; deliver after
   this lands).

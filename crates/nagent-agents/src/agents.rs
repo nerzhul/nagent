@@ -1282,6 +1282,21 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] =
                 )))
             },
         },
+        // Plan B5: `link_preview` rides on the same `web-agent`
+        // feature, the same `WebFetchAgentConfig` knobs, and the
+        // same strict egress pool as `web_fetch` — it only reads
+        // the first 256 KiB and extracts OG/Twitter meta.
+        #[cfg(feature = "web-agent")]
+        AgentDescriptor {
+            id: "link_preview",
+            feature: "web-agent",
+            build: |cfgs, pool| {
+                Ok(Box::new(link_preview::LinkPreviewAgent::with_pool(
+                    pool.strict(),
+                    cfgs.web_fetch.clone(),
+                )))
+            },
+        },
         #[cfg(feature = "datetime-agent")]
         AgentDescriptor {
             id: "get_datetime",
@@ -1358,13 +1373,14 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] =
                 ))
             },
         },
-        // Plan 1790963194218: CalDAV plugin (read + add only). The
-        // three agents share the same `CalDavAgentConfig` and the
+        // Plan 1790963194218 + the B2 follow-up: the CalDAV plugin
+        // ships five LLM tools (list / get / create / update /
+        // delete). They share the same `CalDavAgentConfig` and the
         // same per-call `CalDavClient` shape — built inside `invoke`
-        // because credentials must be fresh per request. v1 does NOT
-        // register `caldav_list_calendars`, `caldav_update_event`, or
-        // `caldav_delete_event`; the LLM tool loop returns "unknown
-        // tool" if it tries.
+        // because credentials must be fresh per request.
+        // `caldav_list_calendars` is NOT registered: it stays a
+        // setup-only HTTP endpoint, so the LLM tool loop returns
+        // "unknown tool" if it tries.
         #[cfg(feature = "caldav-agent")]
         AgentDescriptor {
             id: "caldav_list_events",
@@ -1391,6 +1407,26 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] =
             feature: "caldav-agent",
             build: |cfgs, _pool| {
                 Ok(Box::new(caldav::create_event::CreateEventAgent::new(
+                    cfgs.caldav.clone(),
+                )))
+            },
+        },
+        #[cfg(feature = "caldav-agent")]
+        AgentDescriptor {
+            id: "caldav_update_event",
+            feature: "caldav-agent",
+            build: |cfgs, _pool| {
+                Ok(Box::new(caldav::update_event::UpdateEventAgent::new(
+                    cfgs.caldav.clone(),
+                )))
+            },
+        },
+        #[cfg(feature = "caldav-agent")]
+        AgentDescriptor {
+            id: "caldav_delete_event",
+            feature: "caldav-agent",
+            build: |cfgs, _pool| {
+                Ok(Box::new(caldav::delete_event::DeleteEventAgent::new(
                     cfgs.caldav.clone(),
                 )))
             },
@@ -1948,30 +1984,33 @@ mod descriptor_table_tests {
         }
     }
 
-    /// Plan 1790963194218: v1 ships **read + add only** for
-    /// CalDAV. `caldav_update_event`, `caldav_delete_event`, and
-    /// `caldav_list_calendars` must NOT be registered in
-    /// `AGENT_DESCRIPTORS` — a model that tries to call them
-    /// would receive `"unknown tool"`. The setup-only probe
-    /// endpoint is the only path to calendar discovery.
+    /// The CalDAV plugin ships five LLM tools (list / get /
+    /// create / update / delete). `caldav_list_calendars` must
+    /// NOT be registered in `AGENT_DESCRIPTORS` — a model that
+    /// tries to call it gets `"unknown tool"`; the setup-only
+    /// probe endpoint is the only path to calendar discovery.
     #[cfg(feature = "caldav-agent")]
     #[test]
-    fn caldav_forbidden_tools_are_not_in_descriptor_table() {
-        let forbidden = [
+    fn caldav_descriptor_table_registers_five_tools_but_not_list_calendars() {
+        let expected = [
+            "caldav_list_events",
+            "caldav_get_event",
+            "caldav_create_event",
             "caldav_update_event",
             "caldav_delete_event",
-            "caldav_list_calendars",
         ];
         let registered: std::collections::HashSet<&str> =
             AGENT_DESCRIPTORS.iter().map(|d| d.id).collect();
-        for name in forbidden {
+        for name in expected {
             assert!(
-                !registered.contains(name),
-                "`{name}` must not be registered as an LLM tool in v1 (read+add only); \
-                 update/delete are forbidden and `caldav_list_calendars` is a setup-only \
-                 HTTP endpoint, not a chat tool"
+                registered.contains(name),
+                "`{name}` must be registered as an LLM tool; got: {registered:?}"
             );
         }
+        assert!(
+            !registered.contains("caldav_list_calendars"),
+            "`caldav_list_calendars` is a setup-only HTTP endpoint, not a chat tool"
+        );
     }
 
     #[test]
@@ -2157,6 +2196,7 @@ pub mod credential_cache;
 
 /// Plain per-agent *Config structs (defaults only).
 pub mod config_doc;
+pub mod link_preview;
 pub mod web_fetch;
 
 #[cfg(feature = "caldav-agent")]

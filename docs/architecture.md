@@ -67,7 +67,7 @@ the codebase reaches the network.
    - `mount_agents` — `GET /v1/agents`, `POST /v1/agents/:name/invoke`.
    - `mount_llm_proxy` — `POST /v1/chat/completions`, `GET /v1/models`.
    - `mount_documents` — Discussion-mode document upload/download.
-   - `mount_chat_sessions` — `POST /v1/chat/session` (chat-session id mint).
+   - `mount_chat_sessions` — `POST /v1/chat/session` (chat-session id mint) plus the `/v1/chat/session/:sid/messages*` family and `POST /v1/chat/session/:sid/fork` (plan C5: conversation forking — mint + bind a new session id and copy the parent's prefix into it).
    - `mount_tts` — `POST /v1/audio/speech`, `GET /v1/audio/voices`.
    - `GET /ws` — the STT WebSocket upgrade.
 3. **Auth subtree** (when `auth.enabled = true`) — login routes
@@ -213,6 +213,7 @@ File: `crates/nagent-agents/src/agents/*.rs`.
 | Agent | Cargo feature | Description |
 | --- | --- | --- |
 | `web_fetch` | `web-agent` | Server-side HTTP GET → clean text. Hardened egress client (SSRF policy, DNS-rebinding mitigation, allow-list). |
+| `link_preview` | `web-agent` | Same egress client/policy as `web_fetch`, but reads only the first 256 KiB and returns Open Graph / Twitter-card meta (`title`, `description`, `image_url`, `site_name`) for a one-line unfurl. Rides on `WebFetchAgentConfig` — no separate knob set. Same allow-list confirmation gate as `web_fetch`. |
 | `read_document` | `read-document-agent` | Fetches a single uploaded document by name, scoped to the current chat session. Danger: Low. |
 | `get_datetime` | `datetime-agent` | Pure local date math (`chrono`, `chrono-tz`). Danger: Low. No confirmation — reading the clock is side-effect-free. |
 | `calculate` | `calculate-agent` | Pure local expression evaluator (`meval`, sandboxed by a deny-list). Danger: Low. No confirmation — pure arithmetic on a sandboxed parser. |
@@ -224,6 +225,8 @@ File: `crates/nagent-agents/src/agents/*.rs`.
 | `caldav_list_events` | `caldav-agent` | Per-user CalDAV calendar: list `VEVENT`s in a time range. Confirm-on-read — calendar contents are sensitive. |
 | `caldav_get_event` | `caldav-agent` | Per-user CalDAV calendar: fetch a single `VEVENT` by `UID`. Confirm-on-read. |
 | `caldav_create_event` | `caldav-agent` | Per-user CalDAV calendar: append a new `VEVENT` (confirm-on-write). |
+| `caldav_update_event` | `caldav-agent` | Per-user CalDAV calendar: patch an existing `VEVENT` by `UID` (PUT over its href with `If-Match: *`, UID preserved; omitted fields keep their current value). Confirm-on-write. |
+| `caldav_delete_event` | `caldav-agent` | Per-user CalDAV calendar: `DELETE` a `VEVENT` by `UID`. Confirm-on-write (destructive). |
 | `x_timeline` | `x-agent` | Per-user X (Twitter) home timeline via the v2 API (mode "Abonnements" / "Pour Vous"). Read-only. Refreshes the OAuth access token itself on 401. Danger: Medium — the user must confirm before the tool runs. |
 | `email_list_inbox` | `email-agent` | Per-user IMAP: list the most recent `limit` summaries in a folder (default `INBOX`). Danger: High. Confirm-on-read. Plan 1791566269874. |
 | `email_get_message` | `email-agent` | Per-user IMAP: fetch the full body of one message by `UID`. Danger: High. Confirm-on-read. |
@@ -316,11 +319,13 @@ prompts. `tasks.js` also exposes `globalThis.__nagentPrompts`
 Each agent declares its `untrusted_output` impl at the type level:
 pure-local agents return `false`, every other agent returns `true`.
 
-The CalDAV plugin (plan 1790963194218) ships **read + add only** in
-v1 — `caldav_update_event` and `caldav_delete_event` are explicitly
-forbidden (the `CalDavClient` does not expose `update()` / `delete()`
-methods and no such agent is registered in `AGENT_DESCRIPTORS`).
-`caldav_list_calendars` is a setup-only HTTP endpoint
+The CalDAV plugin (plan 1790963194218 + the B2 follow-up) ships five
+LLM tools: the v1 read/add trio plus `caldav_update_event` and
+`caldav_delete_event` (v1.1 write tools — the `CalDavClient` exposes
+`update()` (PUT with `If-Match: *`) and `delete()`, and both agents
+are registered in `AGENT_DESCRIPTORS` under the same `caldav-agent`
+feature and the same confirm-on-write policy as `create_event`).
+`caldav_list_calendars` remains a setup-only HTTP endpoint
 (`POST /api/integrations/caldav/probe-calendars`), not an LLM tool.
 See `docs/integrations/caldav.md` for the operator-facing guide.
 

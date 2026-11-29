@@ -20,7 +20,9 @@ wikipedia-agent = []
 dictionary-agent = []
 web-agent = []
 read-document-agent = []
-caldav-agent = ["dep:icalendar", "dep:chrono-tz", "dep:rand"]
+# `base64` is needed by the CalDAV client's Basic-auth header
+# (previously only pulled in transitively via email/github).
+caldav-agent = ["dep:icalendar", "dep:chrono-tz", "dep:rand", "dep:base64"]
 x-agent = ["dep:oauth2"]
 email-agent = ["dep:imap", "dep:imap-proto", "dep:async-smtp", "dep:mailparse", "dep:base64", "dep:rustls", "dep:tokio-rustls", "dep:webpki-roots"]
 # `memory_*` chat tools. The agents only need the existing

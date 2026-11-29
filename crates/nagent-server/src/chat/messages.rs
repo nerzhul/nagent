@@ -9,6 +9,8 @@
 //! | PATCH  | `/v1/chat/session/:sid/messages/:mid`               | Edit content, requires `version`      |
 //! | DELETE | `/v1/chat/session/:sid/messages/:mid`               | Delete one message                    |
 //! | POST   | `/v1/chat/session/:sid/regenerate`                  | Delete the last assistant message     |
+//! | POST   | `/v1/chat/session/:sid/fork`                        | Fork the session (plan C5) — mint +  |
+//! |        |                                                     | bind a new id, copy the prefix        |
 //!
 //! The streaming path (`/v1/chat/completions`) is unchanged: the
 //! browser keeps using it to stream the LLM reply, then persists
@@ -177,6 +179,17 @@ impl ChatMessages {
             .sessions
             .touch_and_verify(session_id, user_id)
             .await
+    }
+
+    /// Bind a freshly-minted `session_id` to `user_id`. Used by
+    /// the fork route (plan C5) to register the new session before
+    /// copying the parent's prefix into it.
+    pub async fn bind_session(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+    ) -> Result<(), crate::chat::sessions::ChatSessionError> {
+        self.inner.sessions.for_user(user_id).bind(session_id).await
     }
 }
 
@@ -379,6 +392,66 @@ pub async fn regenerate_handler(
         .delete(session_id, last_id)
         .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Request body for `POST /v1/chat/session/:sid/fork`. All
+/// fields optional — an empty body `{}` forks the whole session.
+#[derive(Debug, Deserialize)]
+pub struct ForkRequest {
+    /// When set, only messages up to and including this one are
+    /// copied into the new session. Unknown id → 404.
+    pub up_to_message_id: Option<Uuid>,
+}
+
+/// Response shape of `POST /v1/chat/session/:sid/fork`.
+#[derive(Debug, Clone, Serialize)]
+pub struct ForkResponse {
+    /// The freshly-minted + bound session id the caller should
+    /// switch to.
+    pub id: Uuid,
+    pub source_session_id: Uuid,
+    /// Number of message rows copied into the new session.
+    pub copied: usize,
+}
+
+/// Create a new chat session whose history is the truncated
+/// parent (conversation forking, plan C5). The server mints
+/// AND binds the new session id (same SEV 2 contract as the
+/// mint route), copies the prefix of `:sid` into it, and
+/// returns the new id. The parent session is left untouched.
+pub async fn fork_handler(
+    State(state): State<crate::ChatMessagesState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    headers: HeaderMap,
+    AxPath(session_id): AxPath<Uuid>,
+    Json(req): Json<ForkRequest>,
+) -> Result<Response, RouteError> {
+    crate::auth::middleware::check_csrf(&headers, &user).map_err(|_| RouteError::Forbidden)?;
+    state
+        .messages
+        .verify_session(user.id, session_id)
+        .await
+        .map_err(RouteError::from)?;
+    let new_id = Uuid::new_v4();
+    state
+        .messages
+        .bind_session(user.id, new_id)
+        .await
+        .map_err(RouteError::from)?;
+    let copied = state
+        .messages
+        .for_user(user.id)
+        .fork_into(session_id, new_id, req.up_to_message_id)
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ForkResponse {
+            id: new_id,
+            source_session_id: session_id,
+            copied,
+        }),
+    )
+        .into_response())
 }
 
 #[cfg(test)]

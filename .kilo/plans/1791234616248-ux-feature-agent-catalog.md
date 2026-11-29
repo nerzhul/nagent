@@ -140,19 +140,6 @@ Existing reference points:
   migration `0009_reminders.sql`; per-session WebSocket channel
   (already exists).
 
-### B2. Calendar update / delete (`caldav-agent` extension)
-
-- **Problem**: the CalDAV agents ship read + add only by design
-  (`docs/architecture.md` §2.4). The user can create an event but
-  not move or cancel it.
-- **Proposal**: add `caldav_update_event` and `caldav_delete_event`
-  agents behind the same `confirm-on-write` policy as
-  `caldav_create_event`. Requires opening up
-  `CalDavClient::update` / `delete` (gated by a feature flag in
-  v1.1). Audit row per write.
-- **UX gap**: 3. **Effort**: S–M. **Dependencies**: `caldav-agent`
-  feature already on; `CalDavClient` plumbing.
-
 ### B3. Home Assistant (`home-assistant-agent`)
 
 - **Problem**: same shape as email — already named in the README as
@@ -178,19 +165,6 @@ Existing reference points:
   `/`-keyed search bar at the top of `#chat-messages`.
 - **UX gap**: 3. **Effort**: S–M.
   **Dependencies**: permission scope ("may read every session").
-
-### B5. URL preview / unfurl (`link_preview-agent`)
-
-- **Problem**: the user pastes a URL in chat; the LLM has to call
-  `web_fetch` (a full GET + clean text) just to render a one-line
-  preview.
-- **Proposal**: a lightweight `link_preview(url)` agent that returns
-  just `{ title, description, image_url, site_name }` (Open Graph
-  + Twitter card meta). Same egress hardening as `web_fetch`
-  (allow-list, SSRF guard). The chat UI auto-detects bare URLs in
-  the user message and emits a one-line card before sending.
-- **UX gap**: 2. **Effort**: S. **Dependencies**: reuses
-  `web_fetch` egress client.
 
 ### B6. Timer / stopwatch (`timer-agent`)
 
@@ -279,16 +253,6 @@ Existing reference points:
   focus stays in the input.
 - **UX gap**: 2. **Effort**: S. **Dependencies**: none.
 
-### C5. Conversation forking
-
-- **Problem**: the user wants to ask "what if I'd asked this
-  differently?" without losing the current thread.
-- **Proposal**: a "Fork from here" button on every assistant
-  bubble. Creates a new chat session whose history is the
-  truncated parent. Backed by the server-side per-session store.
-- **UX gap**: 2. **Effort**: M. **Dependencies**: server-side
-  per-session store.
-
 ### C6. Tool call retry vs whole-turn retry
 
 - **Problem**: today if a tool fails, the LLM retries on the next
@@ -336,8 +300,6 @@ If the user wants a "where do we start" list:
    existing `user_preferences` pattern.
 4. **B6 — Timers** — 30-line agent + WebSocket reuse; rides on
    the same notification path as B1.
-5. **B5 — URL preview / unfurl** — cheap, reuses the `web_fetch`
-   egress client, makes pasted links readable in chat.
 
 ## Open questions
 

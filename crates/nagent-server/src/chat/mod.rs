@@ -17,6 +17,9 @@
 //! `/v1/chat/session/:sid/messages*` are defined in
 //! [`crate::documents::routes::build_chat_session_router`] (the
 //! same router that already carries `POST /v1/chat/session`).
+//! The router also carries `POST /v1/chat/session/:sid/fork`
+//! (plan C5 — conversation forking: mint + bind a new session
+//! and copy the parent's prefix into it).
 
 pub mod messages;
 pub mod sessions;
