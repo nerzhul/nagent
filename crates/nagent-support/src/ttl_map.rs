@@ -3,16 +3,25 @@
 //! The canonical in-memory store for every map reachable from an
 //! unauthenticated or low-privilege request — passkey ceremonies,
 //! OAuth state, chat-session bindings, the credentials cache, STT
-//! sessions (plan R2). The map is backed by `dashmap` so reads /
-//! writes are lock-free on a per-shard basis (matching the rest of
-//! the server's in-memory state).
+//! sessions (plan R2). Storage and read-time expiry are backed by
+//! [`moka::sync::Cache`], which replaced the hand-rolled `DashMap` +
+//! sweep machinery. Known pitfall: moka's expiration timer wheel has
+//! ~1 s tiers and its `iter()` hides already-expired entries, so its
+//! own `time_to_live` cannot enforce (or account for) sub-second
+//! TTLs — expiry is therefore enforced entirely by this wrapper's
+//! `Entry::expires_at`, checked on read and removed by the sweeps.
+//! moka provides the sharded storage, invalidation and pending-task
+//! accounting.
 //!
 //! Two knobs keep the memory footprint bounded:
 //!
-//! - A per-entry TTL — an entry whose `expires_at` is in the past
-//!   is removed on the next read / sweep.
+//! - A per-entry TTL — an entry whose `expires_at` is in the past is
+//!   invisible to reads and removed on the next sweep.
 //! - A hard `max_entries` cap — when an `insert` would exceed the
-//!   cap, the oldest live entry is dropped to make room.
+//!   cap, the oldest live entry is dropped to make room. The cap
+//!   policy stays in this wrapper (moka's own capacity eviction is
+//!   frequency-based, not oldest-first) so the observable behaviour
+//!   is unchanged.
 //!
 //! ## Sweep strategy
 //!
@@ -25,7 +34,7 @@
 
 use std::time::{Duration, Instant};
 
-use dashmap::DashMap;
+use moka::sync::Cache;
 
 /// Outcome of [`TtlMap::insert`]. Tells the caller whether the map
 /// had to evict anything to make room for the new value.
@@ -42,10 +51,10 @@ pub enum InsertOutcome {
     EvictedOldest,
 }
 
-/// One live entry. `expires_at` is set at insert / update time; the
-/// opportunistic sweep + [`TtlMap::sweep_expired`] compare it
+/// One live entry. `expires_at` is set at insert / update time; reads
+/// and the opportunistic sweep + [`TtlMap::sweep_expired`] compare it
 /// against `Instant::now()`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Entry<V> {
     value: V,
     expires_at: Instant,
@@ -53,14 +62,15 @@ struct Entry<V> {
 
 /// Bounded `K -> V` map with per-entry TTL.
 pub struct TtlMap<K, V> {
-    inner: DashMap<K, Entry<V>>,
+    inner: Cache<K, Entry<V>>,
     ttl: Duration,
     max_entries: usize,
 }
 
 impl<K, V> TtlMap<K, V>
 where
-    K: Eq + std::hash::Hash + Clone,
+    K: Eq + std::hash::Hash + Clone + Send + Sync + 'static,
+    V: Clone + Send + Sync + 'static,
 {
     /// Construct a new map. `max_entries` of `0` is rejected —
     /// the map exists to bound memory, so a zero cap would defeat
@@ -68,7 +78,9 @@ where
     pub fn new(ttl: Duration, max_entries: usize) -> Self {
         assert!(max_entries > 0, "TtlMap requires max_entries > 0");
         Self {
-            inner: DashMap::new(),
+            // No moka `time_to_live` here on purpose: see the module
+            // doc — the wrapper owns expiry via `Entry::expires_at`.
+            inner: Cache::builder().build(),
             ttl,
             max_entries,
         }
@@ -85,47 +97,52 @@ where
         self.max_entries
     }
 
-    /// Insert `value` under `key`, returning the new key's view of
-    /// the map (existing entries with the same key are overwritten;
-    /// their TTL is reset).
+    /// Insert `value` under `key`, returning the outcome of the
+    /// eviction passes (existing entries with the same key are
+    /// overwritten; their TTL is reset).
     ///
     /// Side effects, in order:
     ///
     /// 1. Opportunistic sweep: remove every entry whose TTL has
     ///    elapsed.
-    /// 2. Insert the new value with a fresh `expires_at = now + ttl`.
-    /// 3. Cap enforcement: if the map is over the cap, drop the
-    ///    oldest live entry by `expires_at` until we are at or
-    ///    under the cap. This post-insert loop converges under
-    ///    contention — even if N threads race past the check,
-    ///    each thread's loop runs until `len() <= max_entries`.
+    /// 2. Cap enforcement: while the map is at the cap, drop the
+    ///    oldest live entry by `expires_at`.
+    /// 3. Insert the new value with a fresh `expires_at = now + ttl`.
     pub fn insert(&self, key: K, value: V) -> InsertOutcome {
         let now = Instant::now();
-        let expires_at = now + self.ttl;
 
         // Update of an existing key: no cap concern, no eviction.
-        if let Some(mut entry) = self.inner.get_mut(&key) {
-            entry.value = value;
-            entry.expires_at = expires_at;
+        // `contains_key` is a non-recording probe, so this check
+        // does not perturb moka's access statistics.
+        if self.inner.contains_key(&key) {
+            self.inner.insert(
+                key,
+                Entry {
+                    value,
+                    expires_at: now + self.ttl,
+                },
+            );
             return InsertOutcome::Inserted;
         }
 
         let evicted_expired = self.sweep_expired_at(now);
 
-        self.inner.insert(key, Entry { value, expires_at });
-
-        // Cap enforcement. DashMap's `len()` is eventually
-        // consistent across shards — under contention the post-
-        // insert length can briefly exceed `max_entries`. The loop
-        // drains the overshoot one eviction at a time; concurrent
-        // threads racing past the loop will each drop one entry,
-        // which over-evicts harmlessly (they were already on the
-        // chopping block) without dropping any fresh entry.
+        // Cap enforcement. The pre-insert loop converges under
+        // contention — even if N threads race past the check, each
+        // thread's loop evicts until the count is below the cap.
         let mut cap_hit = false;
-        while self.inner.len() > self.max_entries {
-            self.evict_oldest_at(now);
+        while self.live_count() >= self.max_entries {
+            self.evict_oldest();
             cap_hit = true;
         }
+
+        self.inner.insert(
+            key,
+            Entry {
+                value,
+                expires_at: now + self.ttl,
+            },
+        );
 
         if cap_hit {
             InsertOutcome::EvictedOldest
@@ -139,39 +156,34 @@ where
     /// Read `key`. Returns `None` if the entry is absent or has
     /// expired (in the latter case it is removed from the map).
     /// The value is cloned — `TtlMap` does not expose interior
-    /// references because `DashMap` would deadlock on a long-lived
-    /// `Ref` under a concurrent `insert`.
-    pub fn get(&self, key: &K) -> Option<V>
-    where
-        V: Clone,
-    {
+    /// references.
+    pub fn get(&self, key: &K) -> Option<V> {
         let now = Instant::now();
         let entry = self.inner.get(key)?;
         if entry.expires_at <= now {
-            // Drop the read guard before mutating; otherwise the
-            // `remove` call would deadlock on the shard lock.
-            drop(entry);
-            self.inner.remove(key);
+            self.inner.invalidate(key);
             return None;
         }
-        Some(entry.value.clone())
+        Some(entry.value)
     }
 
     /// Remove `key` regardless of its TTL. Returns the removed
     /// value, or `None` if the key was absent.
     pub fn remove(&self, key: &K) -> Option<V> {
-        self.inner.remove(key).map(|(_, entry)| entry.value)
+        let entry = self.inner.get(key)?;
+        self.inner.invalidate(key);
+        Some(entry.value)
     }
 
     /// Number of live entries (including ones whose TTL has just
     /// elapsed but have not been swept yet — sweep on demand with
     /// [`Self::sweep_expired`] if you need an exact count).
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.live_count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.len() == 0
     }
 
     /// Drop every entry, running each value through its `Drop`
@@ -181,7 +193,8 @@ where
     /// e.g. the per-request `SecretCache` in `nagent-agents`.
     /// O(n) over the live set.
     pub fn clear(&self) {
-        self.inner.clear();
+        self.inner.invalidate_all();
+        self.inner.run_pending_tasks();
     }
 
     /// Remove every entry whose TTL has elapsed. Returns the number
@@ -191,65 +204,57 @@ where
         self.sweep_expired_at(Instant::now())
     }
 
+    /// Entry count with expired / invalidated entries physically
+    /// removed. The sweep runs first (moka's timer wheel is too
+    /// coarse to evict sub-second TTLs promptly), then moka's
+    /// pending tasks so `entry_count` is exact.
+    fn live_count(&self) -> usize {
+        self.sweep_expired_at(Instant::now());
+        self.inner.run_pending_tasks();
+        self.inner.entry_count() as usize
+    }
+
     fn sweep_expired_at(&self, now: Instant) -> usize {
-        let mut evicted = 0usize;
-        self.inner.retain(|_, entry| {
-            if entry.expires_at <= now {
-                evicted += 1;
-                false
-            } else {
-                true
-            }
-        });
+        // Collect the dead keys first: `iter` clones entries out of
+        // the shards, and invalidating while iterating could stall
+        // on a shard lock.
+        let dead: Vec<K> = self
+            .inner
+            .iter()
+            .filter(|(_, entry)| entry.expires_at <= now)
+            .map(|(key, _)| key.as_ref().clone())
+            .collect();
+        let evicted = dead.len();
+        for key in dead {
+            self.inner.invalidate(&key);
+        }
         evicted
     }
 
-    fn evict_oldest_at(&self, now: Instant) {
+    fn evict_oldest(&self) {
         // Walk the live set, find the entry with the smallest
         // `expires_at` (== the oldest insert), then remove it.
         // O(n) but only runs when the cap is hit, which is by
         // definition an exceptional condition.
-        let _ = now;
-        let mut oldest: Option<(Instant, K)> = None;
-        for entry in self.inner.iter() {
-            let ts = entry.value().expires_at;
-            match &oldest {
-                None => oldest = Some((ts, entry.key().clone())),
-                Some((cur, _)) if ts < *cur => {
-                    oldest = Some((ts, entry.key().clone()));
-                }
-                _ => {}
-            }
-        }
+        let oldest = self
+            .inner
+            .iter()
+            .map(|(key, entry)| (entry.expires_at, key.as_ref().clone()))
+            .min_by(|a, b| a.0.cmp(&b.0));
         if let Some((_, key)) = oldest {
-            self.inner.remove(&key);
+            self.inner.invalidate(&key);
         }
     }
 }
 
-// `DashMap` is `Sync` when its key/value are `Send + Sync`; this
-// blanket impl matches the rest of the server's in-memory stores.
-unsafe impl<K, V> Send for TtlMap<K, V>
-where
-    K: Eq + std::hash::Hash + Send,
-    V: Send,
-{
-}
-unsafe impl<K, V> Sync for TtlMap<K, V>
-where
-    K: Eq + std::hash::Hash + Send + Sync,
-    V: Send + Sync,
-{
-}
-
 impl<K, V> std::fmt::Debug for TtlMap<K, V>
 where
-    K: Eq + std::hash::Hash + std::fmt::Debug,
-    V: std::fmt::Debug,
+    K: Eq + std::hash::Hash + Clone + Send + Sync + 'static + std::fmt::Debug,
+    V: Clone + Send + Sync + 'static + std::fmt::Debug,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TtlMap")
-            .field("len", &self.inner.len())
+            .field("len", &self.len())
             .field("max_entries", &self.max_entries)
             .field("ttl", &self.ttl)
             .finish()
@@ -385,7 +390,7 @@ mod tests {
 
     #[test]
     fn concurrent_inserts_do_not_panic() {
-        // Sanity check that the `DashMap`-backed map holds up under
+        // Sanity check that the cache-backed map holds up under
         // concurrent inserts from many threads. We only assert the
         // post-condition (len <= max_entries, all keys present) — the
         // stress is whether the cap is honoured.

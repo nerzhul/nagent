@@ -36,6 +36,10 @@ uuid = { version = "1", features = ["v4", "serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dashmap = "6"
+# `moka` backs `nagent-support`'s `TtlMap` (per-entry TTL + bounded
+# concurrent map). The `sync` feature matches the map's synchronous
+# API; the `future` feature stays off until a caller needs it.
+moka = { version = "0.12", default-features = false, features = ["sync"] }
 anyhow = "1"
 whisper-rs = { version = "0.16", default-features = false }
 axum = { version = "0.7", features = ["ws", "macros", "multipart"] }

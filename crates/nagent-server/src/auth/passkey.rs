@@ -84,7 +84,7 @@ impl std::fmt::Debug for PasskeyState {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CeremonyEntry {
     pub kind: CeremonyKind,
     /// For registration: the user being enrolled.

@@ -9,6 +9,7 @@ description = "Shared building blocks (sweep clock, TTL map, bounded blocking he
 [dependencies]
 tokio = { workspace = true }
 dashmap = { workspace = true }
+moka = { workspace = true }
 thiserror = { workspace = true }
 # The `egress` module owns the hardened HTTP egress client; it is
 # shared by `nagent-shortcut` and `nagent-agents` alike.
