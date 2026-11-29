@@ -10,6 +10,9 @@ description = "Shared building blocks (sweep clock, TTL map, bounded blocking he
 tokio = { workspace = true }
 dashmap = { workspace = true }
 moka = { workspace = true }
+# Same inline pin as `nagent-agents` / `nagent-server` — the SSRF
+# block-list in `egress.rs` is a `const &[IpNet]`.
+ipnet = "2"
 thiserror = { workspace = true }
 # The `egress` module owns the hardened HTTP egress client; it is
 # shared by `nagent-shortcut` and `nagent-agents` alike.

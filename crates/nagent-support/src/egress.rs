@@ -57,6 +57,7 @@ use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
+use ipnet::{Ipv4Net, Ipv6Net};
 
 /// Maximum number of redirects an [`EgressClient`] will follow.
 pub const MAX_REDIRECTS: usize = 5;
@@ -499,88 +500,49 @@ impl EgressPool {
 
 // ---- Network policy (shared) --------------------------------------------
 
+/// IPv4 ranges that are never egress targets, regardless of
+/// `allow_public`: loopback, link-local, "this network" (0.0.0.0/8,
+/// which also covers the unspecified address), carrier-grade NAT,
+/// RFC1918 private, multicast and broadcast.
+const BLOCKED_V4: &[Ipv4Net] = &[
+    Ipv4Net::new_assert(Ipv4Addr::LOCALHOST, 8), // 127.0.0.0/8
+    Ipv4Net::new_assert(Ipv4Addr::new(169, 254, 0, 0), 16), // link-local
+    Ipv4Net::new_assert(Ipv4Addr::UNSPECIFIED, 8), // 0.0.0.0/8
+    Ipv4Net::new_assert(Ipv4Addr::new(100, 64, 0, 0), 10), // CGNAT 100.64.0.0/10
+    Ipv4Net::new_assert(Ipv4Addr::new(10, 0, 0, 0), 8), // RFC1918
+    Ipv4Net::new_assert(Ipv4Addr::new(172, 16, 0, 0), 12), // RFC1918
+    Ipv4Net::new_assert(Ipv4Addr::new(192, 168, 0, 0), 16), // RFC1918
+    Ipv4Net::new_assert(Ipv4Addr::new(224, 0, 0, 0), 4), // multicast 224.0.0.0/4
+    Ipv4Net::new_assert(Ipv4Addr::BROADCAST, 32), // 255.255.255.255
+];
+
+/// IPv6 ranges that are never egress targets, regardless of
+/// `allow_public`: loopback, unspecified, link-local, ULA and
+/// multicast. IPv4-mapped addresses are not listed here — they defer
+/// to the IPv4 policy (see [`is_addr_allowed`]).
+const BLOCKED_V6: &[Ipv6Net] = &[
+    Ipv6Net::new_assert(Ipv6Addr::LOCALHOST, 128),   // ::1
+    Ipv6Net::new_assert(Ipv6Addr::UNSPECIFIED, 128), // ::
+    Ipv6Net::new_assert(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 10), // fe80::/10
+    Ipv6Net::new_assert(Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), 7), // fc00::/7 ULA
+    Ipv6Net::new_assert(Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0), 8), // ff00::/8
+];
+
 /// True when `ip` is allowed by the egress IP policy. Always rejects
-/// loopback / link-local / private / multicast / broadcast ranges,
-/// and additionally rejects *public* IPs unless `allow_public` is
-/// set.
+/// the [`BLOCKED_V4`] / [`BLOCKED_V6`] ranges, and additionally
+/// rejects *public* IPs unless `allow_public` is set. IPv4-mapped
+/// IPv6 addresses (::ffff:0:0/96) defer to the IPv4 policy so an
+/// IPv6 literal cannot bypass it.
 pub fn is_addr_allowed(ip: IpAddr, allow_public: bool) -> bool {
     match ip {
-        IpAddr::V4(v4) => is_v4_allowed(v4, allow_public),
-        IpAddr::V6(v6) => is_v6_allowed(v6, allow_public),
+        IpAddr::V4(v4) => allow_public && !BLOCKED_V4.iter().any(|net| net.contains(&v4)),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_addr_allowed(IpAddr::V4(v4), allow_public);
+            }
+            allow_public && !BLOCKED_V6.iter().any(|net| net.contains(&v6))
+        }
     }
-}
-
-fn is_v4_allowed(v4: Ipv4Addr, allow_public: bool) -> bool {
-    // Loopback and link-local are always blocked (SSRF protection).
-    if v4.is_loopback() || v4.is_linkback_compat() || v4.is_link_local() {
-        return false;
-    }
-    let octets = v4.octets();
-    // 169.254.0.0/16 — be explicit so a future upstream API change
-    // does not silently re-open it (`is_link_local` should already
-    // catch it but the second check is cheap).
-    if octets[0] == 169 && octets[1] == 254 {
-        return false;
-    }
-    // 0.0.0.0/8 — non-routable.
-    if octets[0] == 0 {
-        return false;
-    }
-    // 100.64.0.0/10 — carrier-grade NAT. Treat as private: most
-    // LLM tools do not have legitimate reasons to reach into an
-    // ISP's shared address pool.
-    if octets[0] == 100 && (octets[1] >= 64 && octets[1] <= 127) {
-        return false;
-    }
-    // 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 — RFC1918 private.
-    if v4.is_private() {
-        return false;
-    }
-    // Multicast / broadcast / reserved are also non-routable for HTTP.
-    if v4.is_multicast() || v4.is_broadcast() || v4.is_unspecified() {
-        return false;
-    }
-    // Everything else is "public" and subject to the `allow_public`
-    // gate.
-    allow_public
-}
-
-// Compatibility shim — `Ipv4Addr::is_linkback_compat` is unstable,
-// but the loopback range (`127.0.0.0/8`) is already covered by
-// `is_loopback()`. We keep this function for forward-compatibility:
-// if the standard library stabilises it we will swap the call site
-// without changing the signature.
-#[allow(dead_code)]
-trait Ipv4AddrLinkbackExt {
-    fn is_linkback_compat(&self) -> bool {
-        false
-    }
-}
-impl Ipv4AddrLinkbackExt for Ipv4Addr {}
-
-fn is_v6_allowed(v6: Ipv6Addr, allow_public: bool) -> bool {
-    if v6.is_loopback() || v6.is_unspecified() {
-        return false;
-    }
-    let segments = v6.segments();
-    // fe80::/10 — link-local.
-    if segments[0] == 0xfe80 {
-        return false;
-    }
-    // fc00::/7 — unique local addresses (ULA).
-    if (segments[0] & 0xfe00) == 0xfc00 {
-        return false;
-    }
-    // ff00::/8 — multicast.
-    if (segments[0] & 0xff00) == 0xff00 {
-        return false;
-    }
-    // ::ffff:0:0/96 — IPv4-mapped. Apply the IPv4 policy to the
-    // embedded address so an IPv6 literal cannot bypass it.
-    if let Some(v4) = v6.to_ipv4_mapped() {
-        return is_v4_allowed(v4, allow_public);
-    }
-    allow_public
 }
 
 /// True when `host` matches an entry of `allowlist`. Matches exact
@@ -714,6 +676,55 @@ mod tests {
             false
         ));
         assert!(is_addr_allowed(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), true));
+    }
+
+    #[test]
+    fn sandbox_blocklist_boundaries() {
+        // CGNAT 100.64.0.0/10 edges.
+        assert!(!is_addr_allowed(
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
+            true
+        ));
+        assert!(!is_addr_allowed(
+            IpAddr::V4(Ipv4Addr::new(100, 127, 255, 255)),
+            true
+        ));
+        assert!(is_addr_allowed(
+            IpAddr::V4(Ipv4Addr::new(100, 63, 255, 255)),
+            true
+        ));
+        assert!(is_addr_allowed(
+            IpAddr::V4(Ipv4Addr::new(100, 128, 0, 1)),
+            true
+        ));
+        // 172.16.0.0/12 edges.
+        assert!(!is_addr_allowed(
+            IpAddr::V4(Ipv4Addr::new(172, 31, 255, 255)),
+            true
+        ));
+        assert!(is_addr_allowed(
+            IpAddr::V4(Ipv4Addr::new(172, 15, 0, 1)),
+            true
+        ));
+        assert!(is_addr_allowed(
+            IpAddr::V4(Ipv4Addr::new(172, 32, 0, 1)),
+            true
+        ));
+        // Multicast / broadcast.
+        assert!(!is_addr_allowed(
+            IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),
+            true
+        ));
+        assert!(!is_addr_allowed(IpAddr::V4(Ipv4Addr::BROADCAST), true));
+        // IPv6 multicast.
+        assert!(!is_addr_allowed(
+            IpAddr::V6(Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1)),
+            true
+        ));
+        // IPv4-mapped public: allowed only when public is allowed.
+        let mapped_public = IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0x0808, 0x0808));
+        assert!(is_addr_allowed(mapped_public, true));
+        assert!(!is_addr_allowed(mapped_public, false));
     }
 
     #[test]
