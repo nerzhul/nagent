@@ -891,8 +891,10 @@ keep the dependency tree auditable:
   mirrored in `deny.toml`; the file documents why no fixed
   release is reachable from the current `webauthn-rs` /
   `crypto-glue` chain.
-- `cargo cyclonedx` — emits `target/sbom.cargo.json`, uploaded
-  as a build artefact for downstream consumers.
+- `cargo cyclonedx` — emits one `sbom.cargo.json` per workspace member
+  (the `nagent-server` one is uploaded as a build artefact for
+  downstream consumers; `--manifest-path crates/nagent-server/Cargo.toml`
+  selects the crate, current cargo-cyclonedx has no `--target-crate`).
 - Syft (`anchore/sbom-action`) — emits a CycloneDX manifest of
   the runtime Docker image, uploaded alongside the cargo one.
   Together the two SBOMs cover the source tree and the shipped

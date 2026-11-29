@@ -98,14 +98,14 @@ jobs:
       - name: Generate CycloneDX SBOM (cargo-cyclonedx)
         run: |
           cargo cyclonedx --format json \
-            --override-filename target/sbom.cargo \
-            --target-crate nagent-server
+            --override-filename sbom.cargo \
+            --manifest-path crates/nagent-server/Cargo.toml
 
       - name: Upload CycloneDX SBOM
         uses: actions/upload-artifact@v4
         with:
           name: sbom-cargo-cyclonedx
-          path: target/sbom.cargo.json
+          path: crates/nagent-server/sbom.cargo.json
           retention-days: 30
           if-no-files-found: error
 

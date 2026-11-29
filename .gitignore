@@ -2,6 +2,8 @@
 /target/
 **/*.rs.bk
 *.pdb
+# cargo-cyclonedx workspace output (one per member)
+sbom.cargo.json
 
 # Cargo
 Cargo.lock.bak
