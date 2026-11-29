@@ -29,8 +29,14 @@ data:
   # Documents (read_document agent) on the nagent-docs-cache PVC.
   DOCS_ENABLED: "true"
   DOCS_CACHE_DIR: "/var/cache/nagent/docs"
-  # Mandatory auth on postgres.
+  # Mandatory auth on postgres. The NON-SECRET connection coordinates
+  # (host / port / database) live here in the ConfigMap — override
+  # PG_HOST per overlay if the database is not the in-cluster default.
+  # PG_USERNAME / PG_PASSWORD come from the nagent-secrets Secret.
   NAGENT_AUTH_ENABLED: "true"
   NAGENT_AUTH_BACKENDS: "local"
   NAGENT_AUTH_DB_BACKEND: "postgres"
   NAGENT_AUTH_DB_AUTO_MIGRATE: "true"
+  PG_HOST: "postgres"
+  PG_PORT: "5432"
+  PG_DATABASE: "nagent"

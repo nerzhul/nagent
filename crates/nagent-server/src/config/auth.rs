@@ -333,8 +333,10 @@ impl AuthConfig {
             }
             if db.url.is_empty() {
                 return Err(ConfigError::InvalidAuth(
-                    "auth.enabled = true but [auth.db].url is unset; \
-                         set it to a sqlite://… or postgres://… URL"
+                    "auth.enabled = true but no DB URL is configured; \
+                         set NAGENT_AUTH_DB_URL / [auth.db].url to a sqlite://… \
+                         or postgres://… URL, or set PG_HOST + PG_USERNAME + \
+                         PG_PASSWORD for postgres (PG_PORT defaults to 5432)"
                         .into(),
                 ));
             }
@@ -448,17 +450,18 @@ impl AuthDbConfig {
     ) -> Result<Self, ConfigError> {
         let defaults = Self::default();
         let toml = toml.cloned().unwrap_or_default();
+        let backend = resolve_opt_string(
+            env_opt("NAGENT_AUTH_DB_BACKEND").as_deref(),
+            toml.backend.as_deref(),
+        )
+        .unwrap_or_default();
+        let explicit_url = resolve_opt_string(
+            env_opt("NAGENT_AUTH_DB_URL").as_deref(),
+            toml.url.as_deref(),
+        );
         Ok(Self {
-            backend: resolve_opt_string(
-                env_opt("NAGENT_AUTH_DB_BACKEND").as_deref(),
-                toml.backend.as_deref(),
-            )
-            .unwrap_or_default(),
-            url: resolve_opt_string(
-                env_opt("NAGENT_AUTH_DB_URL").as_deref(),
-                toml.url.as_deref(),
-            )
-            .unwrap_or_default(),
+            url: resolve_db_url(explicit_url, &backend, env_opt),
+            backend,
             max_connections: resolve_primitive(
                 env_opt("NAGENT_AUTH_DB_MAX_CONNECTIONS").as_deref(),
                 toml.max_connections,
@@ -474,6 +477,70 @@ impl AuthDbConfig {
             )?,
         })
     }
+}
+
+/// Resolve the auth DB URL: an explicit `NAGENT_AUTH_DB_URL` /
+/// `[auth.db].url` always wins; when it is unset and the backend is
+/// `postgres`, the URL is composed from the discrete `PG_*` variables
+/// (Kubernetes-friendly: each part is its own Secret key). Pure in the
+/// `read` closure so unit tests do not touch the process environment.
+fn resolve_db_url(
+    explicit: Option<String>,
+    backend: &str,
+    read: impl Fn(&str) -> Option<String>,
+) -> String {
+    if let Some(url) = explicit {
+        if !url.is_empty() {
+            return url;
+        }
+    }
+    if backend == "postgres" {
+        if let Some(url) = postgres_url_from_pg_env(&read) {
+            return url;
+        }
+    }
+    String::new()
+}
+
+/// Compose a `postgres://user:pass@host:port/db` URL from the `PG_*`
+/// variables. Composition triggers on `PG_HOST` being set;
+/// `PG_USERNAME` and `PG_PASSWORD` are then required, `PG_PORT`
+/// defaults to 5432 and `PG_DATABASE` to `nagent`. Username and
+/// password are percent-encoded so special characters survive in the
+/// userinfo component of the URL.
+fn postgres_url_from_pg_env(read: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    let host = read("PG_HOST")?;
+    let username = read("PG_USERNAME")?;
+    let password = read("PG_PASSWORD")?;
+    let port: u16 = read("PG_PORT")
+        .unwrap_or_else(|| "5432".into())
+        .parse()
+        .ok()?;
+    let database = read("PG_DATABASE").unwrap_or_else(|| "nagent".into());
+    Some(format!(
+        "postgres://{}:{}@{}:{}/{}",
+        percent_encode_userinfo(&username),
+        percent_encode_userinfo(&password),
+        host,
+        port,
+        database
+    ))
+}
+
+/// Percent-encode a userinfo component (username / password): keep the
+/// RFC 3986 unreserved set, `%XX`-encode everything else.
+fn percent_encode_userinfo(s: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
+            _ => write!(out, "%{b:02X}").expect("writing to a String cannot fail"),
+        }
+    }
+    out
 }
 
 impl AuthCredentialsConfig {
@@ -960,5 +1027,103 @@ mod tests {
         assert_eq!(cfg.auth.backends, vec![AuthBackendKind::Local]);
         assert_eq!(cfg.auth.db.backend, "sqlite");
         assert!(cfg.auth.db.url.contains("auth.db"));
+    }
+
+    /// Test double for the env reader: a fixed key/value map.
+    fn env_reader<'a>(map: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |key| {
+            map.iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| (*v).to_string())
+        }
+    }
+
+    #[test]
+    fn pg_env_composes_url_with_default_port_and_database() {
+        let read = env_reader(&[
+            ("PG_HOST", "db.internal"),
+            ("PG_USERNAME", "nagent"),
+            ("PG_PASSWORD", "s3cret"),
+        ]);
+        let url = postgres_url_from_pg_env(&read).unwrap();
+        assert_eq!(url, "postgres://nagent:s3cret@db.internal:5432/nagent");
+    }
+
+    #[test]
+    fn pg_env_honours_explicit_port_and_database() {
+        let read = env_reader(&[
+            ("PG_HOST", "10.0.0.5"),
+            ("PG_USERNAME", "app"),
+            ("PG_PASSWORD", "pw"),
+            ("PG_PORT", "6543"),
+            ("PG_DATABASE", "nagent_prod"),
+        ]);
+        let url = postgres_url_from_pg_env(&read).unwrap();
+        assert_eq!(url, "postgres://app:pw@10.0.0.5:6543/nagent_prod");
+    }
+
+    #[test]
+    fn pg_env_percent_encodes_password_and_username() {
+        let read = env_reader(&[
+            ("PG_HOST", "db"),
+            ("PG_USERNAME", "u@ser"),
+            ("PG_PASSWORD", "p@ss:w/rd?x"),
+        ]);
+        let url = postgres_url_from_pg_env(&read).unwrap();
+        assert_eq!(url, "postgres://u%40ser:p%40ss%3Aw%2Frd%3Fx@db:5432/nagent");
+    }
+
+    #[test]
+    fn pg_env_requires_host_username_password_and_valid_port() {
+        // No PG_HOST → no composition.
+        let read = env_reader(&[("PG_USERNAME", "u"), ("PG_PASSWORD", "p")]);
+        assert!(postgres_url_from_pg_env(&read).is_none());
+        // Missing password → None.
+        let read = env_reader(&[("PG_HOST", "h"), ("PG_USERNAME", "u")]);
+        assert!(postgres_url_from_pg_env(&read).is_none());
+        // Non-numeric port → None.
+        let read = env_reader(&[
+            ("PG_HOST", "h"),
+            ("PG_USERNAME", "u"),
+            ("PG_PASSWORD", "p"),
+            ("PG_PORT", "not-a-port"),
+        ]);
+        assert!(postgres_url_from_pg_env(&read).is_none());
+    }
+
+    #[test]
+    fn resolve_db_url_explicit_url_wins_over_pg_env() {
+        let read = env_reader(&[
+            ("PG_HOST", "pg"),
+            ("PG_USERNAME", "u"),
+            ("PG_PASSWORD", "p"),
+        ]);
+        let url = resolve_db_url(
+            Some("postgres://explicit:pw@other:5433/db".into()),
+            "postgres",
+            &read,
+        );
+        assert_eq!(url, "postgres://explicit:pw@other:5433/db");
+    }
+
+    #[test]
+    fn resolve_db_url_pg_env_only_for_postgres_backend() {
+        let read = env_reader(&[
+            ("PG_HOST", "pg"),
+            ("PG_USERNAME", "u"),
+            ("PG_PASSWORD", "p"),
+        ]);
+        // sqlite backend must NOT pick up PG_* (the URL is a file path).
+        let url = resolve_db_url(None, "sqlite", &read);
+        assert!(url.is_empty());
+        // postgres backend composes from PG_*.
+        let url = resolve_db_url(None, "postgres", &read);
+        assert_eq!(url, "postgres://u:p@pg:5432/nagent");
+    }
+
+    #[test]
+    fn percent_encode_userinfo_keeps_unreserved() {
+        assert_eq!(percent_encode_userinfo("abc-DEF_123.~"), "abc-DEF_123.~");
+        assert_eq!(percent_encode_userinfo("a b+c"), "a%20b%2Bc");
     }
 }

@@ -177,10 +177,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install kustomize (standalone binary)
-        uses: taiki-e/install-action@v2
-        with:
-          tool: kustomize
+      - name: Install kustomize (standalone binary from GitHub releases)
+        # Direct download of the release tarball, pinned + checksum-verified
+        # against the release's checksums.txt (no third-party installer).
+        env:
+          KUSTOMIZE_VERSION: v5.8.0
+        run: |
+          set -e
+          asset="kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          base="https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}"
+          cd /tmp
+          curl -fsSL "${base}/${asset}" -o "${asset}"
+          curl -fsSL "${base}/checksums.txt" -o checksums.txt
+          grep -F "${asset}" checksums.txt | sha256sum -c -
+          tar -xzf "${asset}"
+          sudo mv kustomize /usr/local/bin/kustomize
+          kustomize version
 
       - name: Render all kustomize overlays
         run: |

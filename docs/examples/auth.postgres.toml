@@ -34,7 +34,10 @@ backend = "postgres"
 url = "postgres://nagent:CHANGE_ME@db.internal/nagent?sslmode=require"
 # `url` is intentionally the production example; the actual
 # credentials should come from `NAGENT_AUTH_DB_URL` at runtime so
-# they do not land in version control.
+# they do not land in version control — or, equivalently, from the
+# discrete PG_HOST / PG_PORT (default 5432) / PG_DATABASE /
+# PG_USERNAME / PG_PASSWORD env vars, which the server composes into
+# the postgres:// URL itself (an explicit `url` wins over PG_*).
 max_connections = 32
 
 [auth.password]

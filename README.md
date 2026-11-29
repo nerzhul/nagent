@@ -238,7 +238,12 @@ that disables STT can leave it unset.
 | `NAGENT_AUTH_ENABLED`        | `false`                                       | Auth           | Master switch. When `false`, the server keeps the single-user trust boundary (no `/api/me`, no `RequireAuth`, no login routes). |
 | `NAGENT_AUTH_BACKENDS`       | _(empty)_                                     | Auth           | Comma-separated subset of `local`, `oidc`, `passkey`. Each enabled backend exposes its own login route.       |
 | `NAGENT_AUTH_DB_BACKEND`     | _(empty)_                                     | Auth           | `"sqlite"` or `"postgres"`. Required when `auth.enabled = true`. The choice is runtime — both engines compile into the same binary. |
-| `NAGENT_AUTH_DB_URL`         | _(empty)_                                     | Auth           | Connection URL — e.g. `sqlite://./data/auth.db?mode=rwc` or `postgres://user:pwd@host/nagent`. Required when `auth.enabled = true`. |
+| `NAGENT_AUTH_DB_URL`         | _(empty)_                                     | Auth           | Connection URL — e.g. `sqlite://./data/auth.db?mode=rwc` or `postgres://user:pwd@host/nagent`. Required when `auth.enabled = true` unless the `PG_*` variables below are set. Wins over `PG_*` when both are set. |
+| `PG_HOST`                    | _(empty)_                                     | Auth / postgres | Postgres host. When set (with `PG_USERNAME` + `PG_PASSWORD`) and no explicit `NAGENT_AUTH_DB_URL`, the server composes `postgres://user:pass@host:port/db` itself. Only used when `NAGENT_AUTH_DB_BACKEND=postgres`. In k8s, set in the ConfigMap (non-secret), not the Secret. |
+| `PG_PORT`                    | `5432`                                        | Auth / postgres | Postgres TCP port used in the composed URL. Must be numeric. In k8s, ConfigMap. |
+| `PG_DATABASE`                | `nagent`                                      | Auth / postgres | Database name used in the composed URL. In k8s, ConfigMap. |
+| `PG_USERNAME`                | _(required with `PG_HOST`)_                   | Auth / postgres | Postgres user; percent-encoded into the URL userinfo. In k8s, `nagent-secrets` Secret. |
+| `PG_PASSWORD`                | _(required with `PG_HOST`)_                   | Auth / postgres | Postgres password; percent-encoded into the URL userinfo (never logged). In k8s, `nagent-secrets` Secret. |
 | `NAGENT_AUTH_DB_MAX_CONNECTIONS` | `16`                                      | Auth           | Maximum simultaneous DB connections. Clamped to ≥ 1.                                                          |
 | `NAGENT_AUTH_PUBLIC_URL`     | _(empty)_                                     | Auth           | Public origin used for OIDC/Passkey callback URLs + cookie `Secure` flag. E.g. `https://nagent.example.com`.   |
 | `NAGENT_AUTH_SESSION_TTL_DAYS` | `7`                                         | Auth           | Absolute session TTL (NIST SP 800-63B). Range `1..=90`. The session is created with `expires_at = now() + ttl` and is **never** extended by activity. |
@@ -787,11 +792,18 @@ never commit real values):
 kubectl create secret generic nagent-secrets -n nagent \
   --from-literal=MISTRAL_API_KEY=... \
   --from-literal=LLM_API_KEY=... \
-  --from-literal=NAGENT_AUTH_DB_URL=postgres://user:pass@host:5432/nagent \
+  --from-literal=PG_USERNAME=nagent \
+  --from-literal=PG_PASSWORD=... \
   --from-literal=WEATHER_API_KEY=...   # optional, enables get_weather
 kubectl create secret generic nagent-config -n nagent \
   --from-literal=config.toml="$(printf '[auth.credentials]\nkey = "%s"\n' "$(openssl rand -hex 32)")"
 ```
+
+The Secret carries **only credentials** (API keys, `PG_USERNAME`,
+`PG_PASSWORD`). The non-secret PG coordinates — `PG_HOST`, `PG_PORT`,
+`PG_DATABASE` — live in the base ConfigMap (`deploy/k8s/base/configmap.yaml`,
+default `postgres:5432/nagent`) and can be overridden per overlay via
+`configMapGenerator`; set the real database host there.
 
 `nagent-secrets` feeds the pod environment (`envFrom`);
 `nagent-config` is mounted at `/etc/nagent/config.toml` (the server's

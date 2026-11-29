@@ -37,8 +37,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: nagent-server-config
-            # Secrets (MISTRAL_API_KEY, LLM_API_KEY, NAGENT_AUTH_DB_URL, …)
-            # required by every overlay — see overlays/mistral/secret.example.yaml.
+            # Credential Secret (MISTRAL_API_KEY, LLM_API_KEY, PG_USERNAME,
+            # PG_PASSWORD, …) required by every overlay — see
+            # overlays/mistral/secret.example.yaml. Non-secret PG coordinates
+            # (PG_HOST/PG_PORT/PG_DATABASE) come from the ConfigMap above.
             - secretRef:
                 name: nagent-secrets
           env:
