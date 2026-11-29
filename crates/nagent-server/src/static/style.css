@@ -596,12 +596,14 @@ select, input[type="checkbox"] {
 /* Discussion mode needs a wider canvas than the default `.view`
  * cap (920px) — the 260px sidebar eats into that, leaving the chat
  * main column cramped on a typical desktop viewport. We override
- * the max-width to ~1500px so the main area comfortably exceeds
- * 50% of the viewport on any screen ≥ 1024px wide, while still
- * capping on huge monitors so individual lines don't get
- * unwieldy to read. */
+ * the max-width to 1725px (the original ~1500px widened by 15% after
+ * user feedback that the chat bubbles felt too narrow) so the main
+ * area comfortably exceeds 50% of the viewport on any screen
+ * ≥ 1024px wide, while still capping on huge monitors so individual
+ * lines don't get unwieldy to read. The sidebar stays at a fixed
+ * 260px, so the whole 225px gain goes to the message column. */
 #view-discussion {
-  max-width: 1500px;
+  max-width: 1725px;
 }
 
 #view-prs {
@@ -935,7 +937,9 @@ select, input[type="checkbox"] {
 .chat-message {
   padding: 0.7rem 1rem;
   border-radius: 10px;
-  max-width: 80%;
+  /* 92% (was 80%, +15% after user feedback): wider bubbles wrap less,
+   * so a long assistant reply takes fewer lines on desktop. */
+  max-width: 92%;
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.45;
@@ -969,7 +973,7 @@ select, input[type="checkbox"] {
    * `min-width` guarantees a readable footprint. */
   width: fit-content;
   min-width: 4rem;
-  max-width: 80%;
+  max-width: 92%;
 }
 
 .chat-assistant {
@@ -983,7 +987,7 @@ select, input[type="checkbox"] {
  * Scoped under `.chat-assistant` so user bubbles (plain text) keep the
  * monospaced look without ever being parsed as markdown. Color tokens
  * come from the existing `:root` palette; spacing is tightened to fit
- * inside the bubble's modest max-width. */
+ * inside the bubble's max-width (92% since the +15% bubble widening). */
 .chat-assistant > :first-child { margin-top: 0; }
 .chat-assistant > :last-child  { margin-bottom: 0; }
 
@@ -1244,7 +1248,7 @@ select, input[type="checkbox"] {
   font-size: 0.82rem;
   color: var(--fg-mute);
   font-family: var(--font-mono);
-  max-width: 80%;
+  max-width: 92%;
   word-break: break-word;
   line-height: 1.35;
 }
