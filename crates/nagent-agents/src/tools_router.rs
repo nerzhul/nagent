@@ -8,10 +8,10 @@
 //! per-session discovered-tools store to build the round's
 //! `tools=[]`.
 //!
-//! The router is purely local and dependency-free: a tiny
-//! hand-rolled BM25 (lowercased split on `[a-z0-9_]+`, small
-//! stop-word list, IDF from a one-time document-frequency map).
-//! No stemming, no embeddings — that is the v2 candidate list in
+//! The router is purely local: scoring is delegated to the shared
+//! [`nagent_support::bm25`] ranker (lowercased split on `[a-z0-9_]+`,
+//! small stop-word list, IDF from a document-frequency map). No
+//! stemming, no embeddings — that is the v2 candidate list in
 //! the plan and explicitly out of scope for v1.
 //!
 //! `search_tools` itself is excluded from the index: every other
@@ -20,6 +20,8 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+
+use nagent_support::bm25;
 
 use crate::agents::AgentRegistry;
 
@@ -64,36 +66,19 @@ pub struct ToolSearchHit {
 /// `Arc`); the proxy stashes it on `LlmState`.
 #[derive(Debug, Clone)]
 pub struct ToolsRouter {
-    /// Per-agent token list + bag, in registry order (the score
+    /// Per-agent index entry, in registry order (the score
     /// tie-break). Owns the `String` tokens so the lifetime is
     /// `'static` after construction.
     docs: Vec<IndexedTool>,
     /// `(name → index in docs)` lookup.
     by_name: HashMap<String, usize>,
-    /// Document frequency per term (how many indexed tools
-    /// contain it). Used for IDF.
-    df: HashMap<String, u32>,
-    /// Average document length, in tokens.
-    avg_dl: f64,
-    /// Total token count across the index — kept so we can size
-    /// `df` changes without recomputing.
-    n_docs: u32,
+    /// One searchable document per indexed tool
+    /// (`description_lower` + keywords), parallel to `docs`. Fed
+    /// to [`bm25::bm25_scores`], which owns tokenisation, IDF and
+    /// scoring — the router only keeps the index build and the
+    /// name/description mapping.
+    doc_texts: Vec<String>,
 }
-
-/// Standard BM25 parameters. `k1` controls term-frequency
-/// saturation (higher = the second occurrence matters more);
-/// `b` controls document-length normalisation (0 = ignore length,
-/// 1 = full linear penalty).
-const K1: f64 = 1.2;
-const B: f64 = 0.75;
-
-/// Small English stop-word list. Matches the function name in
-/// the plan; kept inline to keep the router dependency-free.
-const STOP_WORDS: &[&str] = &[
-    "a", "an", "and", "are", "as", "at", "be", "by", "do", "for", "from", "has", "have", "in",
-    "is", "it", "of", "on", "or", "that", "the", "this", "to", "was", "were", "will", "with",
-    "you", "your",
-];
 
 impl ToolsRouter {
     /// Build the router from the supplied registry. `search_tools`
@@ -147,30 +132,26 @@ impl ToolsRouter {
             by_name.insert(doc.name.as_ref().to_string(), idx);
         }
 
-        // Document frequency map + average document length.
-        let mut df: HashMap<String, u32> = HashMap::new();
-        let mut total_len: usize = 0;
-        for doc in &docs {
-            let tokens = tokenise_doc(doc);
-            let unique: std::collections::HashSet<&str> = tokens.iter().copied().collect();
-            for term in unique {
-                *df.entry(term.to_string()).or_insert(0) += 1;
-            }
-            total_len += tokens.len();
-        }
-        let n_docs = docs.len() as u32;
-        let avg_dl = if n_docs == 0 {
-            0.0
-        } else {
-            total_len as f64 / n_docs as f64
-        };
+        // One searchable document per tool: lowercased description +
+        // keywords. `bm25::tokenise` drops stop words and 1-char
+        // tokens, so joining with a space is equivalent to the old
+        // per-part tokenisation.
+        let doc_texts: Vec<String> = docs
+            .iter()
+            .map(|doc| {
+                let mut text = doc.description_lower.clone();
+                for kw in &doc.keywords_lower {
+                    text.push(' ');
+                    text.push_str(kw);
+                }
+                text
+            })
+            .collect();
 
         Self {
             docs,
             by_name,
-            df,
-            avg_dl,
-            n_docs,
+            doc_texts,
         }
     }
 
@@ -217,52 +198,17 @@ impl ToolsRouter {
     }
 
     /// Internal scoring. Returns `(name, score)` ordered by
-    /// descending score, then ascending name. Both lists are
-    /// empty when the query is blank or the registry was empty.
+    /// descending score, then ascending name (`bm25_scores` sorts
+    /// by score, tie-broken on index, and `docs` is name-sorted).
+    /// Both lists are empty when the query is blank or the registry
+    /// was empty.
     fn score(&self, query: &str, top_k: usize) -> Vec<(Arc<str>, f64)> {
-        if top_k == 0 || self.n_docs == 0 {
+        if top_k == 0 || self.docs.is_empty() {
             return Vec::new();
         }
-        let query_terms = tokenise_query(query);
-        if query_terms.is_empty() {
-            return Vec::new();
-        }
-        let mut scores: Vec<(usize, f64)> = self
-            .docs
-            .iter()
-            .enumerate()
-            .map(|(idx, doc)| {
-                let tokens = tokenise_doc(doc);
-                let dl = tokens.len() as f64;
-                let mut s = 0.0;
-                for term in &query_terms {
-                    let tf = count_term(&tokens, term) as f64;
-                    if tf == 0.0 {
-                        continue;
-                    }
-                    let df = self.df.get(term.as_str()).copied().unwrap_or(0) as f64;
-                    // BM25 IDF: log(1 + (N - df + 0.5) / (df + 0.5)).
-                    // The `+1` keeps the score non-negative when a
-                    // term appears in every document (df == N).
-                    let idf = ((self.n_docs as f64 - df + 0.5) / (df + 0.5) + 1.0).ln();
-                    let norm =
-                        tf * (K1 + 1.0) / (tf + K1 * (1.0 - B + B * dl / self.avg_dl.max(1.0)));
-                    s += idf * norm;
-                }
-                (idx, s)
-            })
-            .collect();
-        // Sort descending by score; stable sort so the
-        // alphabetical name tie-break survives.
-        scores.sort_by(|a, b| {
-            b.1.partial_cmp(&a.1)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.0.cmp(&b.0))
-        });
-        scores
+        bm25::bm25_scores(query, &self.doc_texts)
             .into_iter()
             .take(top_k)
-            .filter(|(_, s)| *s > 0.0)
             .map(|(idx, s)| (self.docs[idx].name.clone(), s))
             .collect()
     }
@@ -276,49 +222,6 @@ impl ToolsRouter {
     pub fn is_empty(&self) -> bool {
         self.docs.is_empty()
     }
-}
-
-fn tokenise_query(query: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for raw in query.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
-        if raw.is_empty() {
-            continue;
-        }
-        let lc = raw.to_lowercase();
-        if lc.len() < 2 || STOP_WORDS.contains(&lc.as_str()) {
-            continue;
-        }
-        out.push(lc);
-    }
-    out
-}
-
-fn tokenise_doc(doc: &IndexedTool) -> Vec<&str> {
-    let mut out: Vec<&str> = Vec::new();
-    for raw in doc
-        .description_lower
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-    {
-        if raw.is_empty() {
-            continue;
-        }
-        if raw.len() < 2 || STOP_WORDS.contains(&raw) {
-            continue;
-        }
-        out.push(raw);
-    }
-    for kw in &doc.keywords_lower {
-        // The keyword was lower-cased at construction time so we
-        // can match `STOP_WORDS` directly.
-        if !STOP_WORDS.contains(kw) {
-            out.push(kw);
-        }
-    }
-    out
-}
-
-fn count_term<'a>(tokens: &'a [&'a str], term: &str) -> usize {
-    tokens.iter().filter(|t| **t == term).count()
 }
 
 // ---------------------------------------------------------------------------
@@ -614,11 +517,11 @@ mod tests {
 
     #[test]
     fn tokenise_strips_punctuation_and_lowercases() {
-        // Underscores are part of the token alphabet per the
-        // plan ("split on `[a-z0-9_]+`"); "what_is" stays as
-        // one token, "Hello, WORLD!" loses the punctuation but
-        // keeps the words.
-        let q = tokenise_query("Hello, WORLD! what_is-up?");
+        // Underscores are part of the token alphabet ("split on
+        // `[a-z0-9_]+`"); "what_is" stays as one token, "Hello,
+        // WORLD!" loses the punctuation but keeps the words. The
+        // tokeniser now lives in `nagent_support::bm25`.
+        let q = bm25::tokenise("Hello, WORLD! what_is-up?");
         assert_eq!(q, vec!["hello", "world", "what_is", "up"]);
     }
 

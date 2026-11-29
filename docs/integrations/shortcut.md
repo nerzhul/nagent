@@ -112,7 +112,7 @@ re-fetches. Writes are never cached.
 With `auto_epic: true` (default) and no explicit `epic_id`, the
 agent ranks the workspace's **open** epics (`GET /epics`, filtered
 to `!archived` and `state != done`) against the story text using the
-shared BM25 ranker (`nagent_support::bm25`, same recipe as the
+shared BM25 ranker (`nagent_support::bm25`, also used by the
 tools router — no embeddings, no extra LLM call). The document for
 each epic is `name + label names + description` (capped at
 `max_body_bytes`). The top candidate is attached automatically

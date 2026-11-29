@@ -3,9 +3,9 @@
 //! callers that need to rank free-text documents locally (e.g.
 //! `nagent-shortcut`'s automatic epic classification).
 //!
-//! Same recipe as the router: lowercased split on
-//! `[a-z0-9_]+`, a small stop-word list, IDF from a one-time
-//! document-frequency map. No stemming, no embeddings.
+//! Lowercased split on `[a-z0-9_]+`, a small stop-word list, IDF
+//! from a one-time document-frequency map. No stemming, no
+//! embeddings.
 
 use std::collections::HashMap;
 

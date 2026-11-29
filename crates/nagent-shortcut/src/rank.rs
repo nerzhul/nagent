@@ -4,7 +4,7 @@
 //! (`auto_epic: true`).
 //!
 //! Pure and dependency-free: the BM25 scorer lives in
-//! `nagent_support::bm25` (same recipe as the tools router). No
+//! `nagent_support::bm25` (also used by the tools router). No
 //! network, no LLM call — the caller decides what to do with the
 //! ranked candidates (auto-assign on a confident top-1, or surface
 //! the candidates and let the LLM ask the user).
