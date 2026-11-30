@@ -51,9 +51,11 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use nagent_support::egress::{EgressClient, EgressConfig, EgressError};
 
+use crate::cache_store::{global_cache_store, CacheStoreKey, CacheStoreRow, GithubCacheStore};
 use crate::{GithubConfig, GithubError};
 
 /// GitHub API version header value pinned by the client.
@@ -81,8 +83,11 @@ const ERROR_BODY_CAP: usize = 2048;
 /// the fan-out of `GET /api/integrations/github/prs`.
 pub const MAX_DASHBOARD_REPOS: usize = 50;
 
-/// One cached response: `(fetched_at, payload)`.
-type CacheEntry = (DateTime<Utc>, String);
+/// One cached response: `(fetched_at, payload, etag)`. The etag is
+/// the upstream `ETag` of the raw response that produced the
+/// payload (L2 revalidation key); `None` when the response carried
+/// none.
+type CacheEntry = (DateTime<Utc>, String, Option<String>);
 
 /// Cache map keyed by
 /// `(user_id, account_name, tool_name, canonical_args_json)` — the
@@ -95,6 +100,50 @@ type CacheMap = std::collections::HashMap<(uuid::Uuid, String, String, String), 
 /// `None` means "every account answered 404" — negative results are
 /// cached too because 404s count against the rate limit.
 type RepoAccountEntry = (Option<String>, DateTime<Utc>);
+
+/// Per-account rate-limit state tracked from
+/// `X-RateLimit-Remaining` / `X-RateLimit-Reset` response headers.
+/// `reset` is a unix epoch second. Used to short-circuit calls when
+/// the primary quota is exhausted instead of burning requests
+/// (plan 1795894436141 residual §1.3).
+#[derive(Debug, Clone, Copy)]
+struct RateLimitState {
+    remaining: i64,
+    reset: i64,
+}
+
+/// Parameters of one [`GithubClient::get_cached`] call — grouped
+/// so the method signature stays small (clippy
+/// `too_many_arguments`). All fields are references / `Copy`, so
+/// the struct is `Copy` and callers pass `&CachedGetRequest`.
+#[derive(Debug, Clone, Copy)]
+pub struct CachedGetRequest<'a> {
+    pub token: &'a SecretString,
+    pub user_id: uuid::Uuid,
+    pub account: &'a str,
+    pub tool: &'a str,
+    pub args: &'a Value,
+    pub path: &'a str,
+    pub query: &'a [(String, String)],
+    pub accept: &'a str,
+}
+
+/// Outcome of [`GithubClient::get_cached`].
+#[derive(Debug)]
+pub enum GetCached {
+    /// Served without any network call — an L1 hit, or an L2 row
+    /// that is still live and carries no etag to revalidate.
+    Cached { payload: String },
+    /// A conditional revalidation answered `304 Not Modified`: the
+    /// L2 row's `fetched_at` / `expires_at` were refreshed (free —
+    /// 304s are not billed) and the stored payload is served.
+    NotModified { payload: String },
+    /// A network call happened (plain GET, or a revalidation that
+    /// answered 200). `body` is the raw upstream reply (JSON or
+    /// text, depending on the `Accept` used); `etag` is the response
+    /// `ETag` to persist next to the projected payload.
+    Fetched { body: String, etag: Option<String> },
+}
 
 /// Shared client behind every GitHub API call. `Clone` is
 /// cheap: the cache is an `Arc<Mutex<…>>` and the HTTP client is
@@ -113,6 +162,16 @@ pub struct GithubClient {
     /// token can read a repo. Populated by successful repo-scoped
     /// calls and by the probe-repo endpoint; TTL = `cache_ttl_secs`.
     repo_accounts: Arc<Mutex<std::collections::HashMap<(uuid::Uuid, String), RepoAccountEntry>>>,
+    /// Optional persistent L2 cache store. When `None`, the
+    /// process-wide slot installed by [`crate::cache_store::set_global_cache_store`]
+    /// is consulted instead (the server wires its DB-backed impl
+    /// there at boot).
+    cache_store: Option<Arc<dyn GithubCacheStore>>,
+    /// Per-`(user_id, account)` rate-limit state, refreshed from
+    /// every response's `X-RateLimit-*` headers. Short-circuits
+    /// with [`GithubError::RateLimited`] when the remaining quota
+    /// hits 0 (plan 1795894436141 residual §1.3).
+    rate_limits: Arc<Mutex<std::collections::HashMap<(uuid::Uuid, String), RateLimitState>>>,
 }
 
 impl std::fmt::Debug for GithubClient {
@@ -138,7 +197,22 @@ impl GithubClient {
             http,
             cache: Arc::new(Mutex::new(CacheMap::new())),
             repo_accounts: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            cache_store: None,
+            rate_limits: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
+    }
+
+    /// Attach a persistent L2 cache store to this client. When not
+    /// called, the client falls back to the process-wide store (see
+    /// [`crate::cache_store::set_global_cache_store`]).
+    pub fn with_cache_store(mut self, store: Arc<dyn GithubCacheStore>) -> Self {
+        self.cache_store = Some(store);
+        self
+    }
+
+    /// The effective L2 store: this client's own, else the global.
+    fn store(&self) -> Option<Arc<dyn GithubCacheStore>> {
+        self.cache_store.clone().or_else(global_cache_store)
     }
 
     fn build_egress(&self) -> EgressClient {
@@ -155,7 +229,8 @@ impl GithubClient {
     }
 
     /// Read the cached payload for `(user_id, account, tool, args)`
-    /// when it is still fresh. `cache_ttl_secs = 0` always misses.
+    /// when it is still fresh (L1 only). `cache_ttl_secs = 0`
+    /// always misses.
     pub fn cache_get(
         &self,
         user_id: uuid::Uuid,
@@ -163,6 +238,18 @@ impl GithubClient {
         tool: &str,
         args: &Value,
     ) -> Option<String> {
+        self.cache_get_l1(user_id, account, tool, args)
+            .map(|(_, payload, _)| payload)
+    }
+
+    /// L1 lookup returning the full entry (payload + etag).
+    fn cache_get_l1(
+        &self,
+        user_id: uuid::Uuid,
+        account: &str,
+        tool: &str,
+        args: &Value,
+    ) -> Option<(DateTime<Utc>, String, Option<String>)> {
         if self.cfg.cache_ttl_secs == 0 {
             return None;
         }
@@ -170,15 +257,16 @@ impl GithubClient {
         let Ok(g) = self.cache.lock() else {
             return None;
         };
-        let (fetched_at, payload) = g.get(&key)?;
+        let (fetched_at, payload, etag) = g.get(&key)?;
         let age = Utc::now().signed_duration_since(*fetched_at).num_seconds();
         if age < 0 || age >= self.cfg.cache_ttl_secs as i64 {
             return None;
         }
-        Some(payload.clone())
+        Some((*fetched_at, payload.clone(), etag.clone()))
     }
 
-    /// Store `payload` under `(user_id, account, tool, args)`.
+    /// Store `payload` under `(user_id, account, tool, args)` (L1
+    /// only, no etag).
     pub fn cache_put(
         &self,
         user_id: uuid::Uuid,
@@ -187,12 +275,171 @@ impl GithubClient {
         args: &Value,
         payload: String,
     ) {
+        self.cache_put_l1(user_id, account, tool, args, payload, None);
+    }
+
+    /// L1 store with an optional etag.
+    fn cache_put_l1(
+        &self,
+        user_id: uuid::Uuid,
+        account: &str,
+        tool: &str,
+        args: &Value,
+        payload: String,
+        etag: Option<String>,
+    ) {
         if self.cfg.cache_ttl_secs == 0 {
             return;
         }
         let key = cache_key(user_id, account, tool, args);
         if let Ok(mut g) = self.cache.lock() {
-            g.insert(key, (Utc::now(), payload));
+            g.insert(key, (Utc::now(), payload, etag));
+        }
+    }
+
+    // ---- Two-tier (L1 + persistent L2) cache -----------------------------
+
+    /// Two-tier read: L1 first, then the persistent L2 store. A
+    /// **live** L2 row (regardless of its etag) is served and
+    /// repopulates L1. L2 is skipped entirely when
+    /// `cache_persist_ttl_secs = 0` (feature disabled).
+    pub async fn cache_get_tiered(
+        &self,
+        user_id: uuid::Uuid,
+        account: &str,
+        tool: &str,
+        args: &Value,
+    ) -> Option<String> {
+        if let Some(payload) = self.cache_get(user_id, account, tool, args) {
+            return Some(payload);
+        }
+        let row = self
+            .l2_row(&CacheStoreKey {
+                user_id,
+                account,
+                tool,
+                args_hash: &args_hash(args),
+            })
+            .await?;
+        if row.expires_at > Utc::now() {
+            self.cache_put_l1(
+                user_id,
+                account,
+                tool,
+                args,
+                row.payload.clone(),
+                row.etag.clone(),
+            );
+            return Some(row.payload);
+        }
+        None
+    }
+
+    /// Fetch the raw L2 row (any freshness) — used by
+    /// [`GithubClient::get_cached`] to find an etag to revalidate.
+    async fn l2_row(&self, key: &CacheStoreKey<'_>) -> Option<CacheStoreRow> {
+        if self.cfg.cache_persist_ttl_secs == 0 {
+            return None;
+        }
+        let store = self.store()?;
+        store.get(key).await
+    }
+
+    /// Two-tier write: L1 (when `cache_ttl_secs > 0`) + L2 (when
+    /// `cache_persist_ttl_secs > 0`, with `expires_at =
+    /// now + cache_persist_ttl_secs`). `etag` is persisted in both
+    /// tiers.
+    pub async fn cache_put_tiered(
+        &self,
+        user_id: uuid::Uuid,
+        account: &str,
+        tool: &str,
+        args: &Value,
+        payload: String,
+        etag: Option<String>,
+    ) {
+        self.cache_put_l1(user_id, account, tool, args, payload.clone(), etag.clone());
+        if self.cfg.cache_persist_ttl_secs == 0 {
+            return;
+        }
+        if let Some(store) = self.store() {
+            let now = Utc::now();
+            let expires_at =
+                now + chrono::Duration::seconds(self.cfg.cache_persist_ttl_secs as i64);
+            store
+                .put(
+                    &CacheStoreKey {
+                        user_id,
+                        account,
+                        tool,
+                        args_hash: &args_hash(args),
+                    },
+                    &payload,
+                    etag.as_deref(),
+                    now,
+                    expires_at,
+                )
+                .await;
+        }
+    }
+
+    // ---- Rate-limit tracking (per account) --------------------------------
+
+    /// Short-circuit: when the tracked `X-RateLimit-Remaining` for
+    /// `(user_id, account)` is 0 and the reset is still in the
+    /// future, return the [`GithubError::RateLimited`] hint without
+    /// any network call (plan residual §1.3).
+    pub fn rate_limit_short_circuit(
+        &self,
+        user_id: uuid::Uuid,
+        account: &str,
+    ) -> Option<GithubError> {
+        let Ok(g) = self.rate_limits.lock() else {
+            return None;
+        };
+        let state = *g.get(&(user_id, account.to_string()))?;
+        if state.remaining > 0 {
+            return None;
+        }
+        let now = Utc::now().timestamp();
+        if state.reset <= now {
+            return None;
+        }
+        let at = DateTime::from_timestamp(state.reset, 0)
+            .map(|d| d.to_rfc3339())
+            .unwrap_or_else(|| state.reset.to_string());
+        Some(GithubError::RateLimited {
+            hint: format!(
+                "GitHub rate limit exhausted for this account; quota resets at {at} \
+                 (tracked from the last response's X-RateLimit headers)"
+            ),
+        })
+    }
+
+    /// Record `X-RateLimit-Remaining` / `X-RateLimit-Reset` from a
+    /// response (any status — 403/429 responses carry them too).
+    /// Response headers only; never contains the token.
+    pub fn record_rate_limit(
+        &self,
+        user_id: uuid::Uuid,
+        account: &str,
+        headers: &reqwest::header::HeaderMap,
+    ) {
+        let remaining = headers
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<i64>().ok());
+        let reset = headers
+            .get("x-ratelimit-reset")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<i64>().ok());
+        if let (Some(remaining), Some(reset)) = (remaining, reset) {
+            if let Ok(mut g) = self.rate_limits.lock() {
+                g.insert(
+                    (user_id, account.to_string()),
+                    RateLimitState { remaining, reset },
+                );
+            }
         }
     }
 
@@ -285,6 +532,163 @@ impl GithubClient {
         Ok(body)
     }
 
+    /// Rate-limit-aware GET: short-circuits with
+    /// [`GithubError::RateLimited`] when the tracked quota for
+    /// `(user_id, account)` is exhausted, otherwise performs the GET
+    /// and records the response's `X-RateLimit-*` headers. Used by
+    /// every call site that knows the `(user_id, account)` pair
+    /// (dashboard helpers, paginated fan-outs).
+    pub async fn get_tracked(
+        &self,
+        token: &SecretString,
+        user_id: uuid::Uuid,
+        account: &str,
+        path: &str,
+        query: &[(String, String)],
+    ) -> Result<Value, GithubError> {
+        if let Some(e) = self.rate_limit_short_circuit(user_id, account) {
+            return Err(e);
+        }
+        let (status, headers, body) = self
+            .send_full(
+                token,
+                path,
+                query,
+                ACCEPT_JSON,
+                None,
+                Some((user_id, account)),
+            )
+            .await?;
+        let _ = status;
+        let _ = headers;
+        serde_json::from_str(&body)
+            .map_err(|e| GithubError::Transport(format!("github parse (HTTP {status}): {e}")))
+    }
+
+    /// Conditional GET: sends `If-None-Match: <etag>`. Returns
+    /// `Ok(None)` on `304 Not Modified` (the caller serves the
+    /// cached payload and refreshes the entry), `Ok(Some((body,
+    /// headers)))` on a 200 with the raw body. Rate-limit headers
+    /// are recorded under `(user_id, account)` on both paths.
+    pub async fn get_conditional(
+        &self,
+        req: &CachedGetRequest<'_>,
+        etag: &str,
+    ) -> Result<Option<(String, reqwest::header::HeaderMap)>, GithubError> {
+        if let Some(e) = self.rate_limit_short_circuit(req.user_id, req.account) {
+            return Err(e);
+        }
+        let (status, headers, body) = self
+            .send_full(
+                req.token,
+                req.path,
+                req.query,
+                req.accept,
+                Some(etag),
+                Some((req.user_id, req.account)),
+            )
+            .await?;
+        if status.as_u16() == 304 {
+            return Ok(None);
+        }
+        Ok(Some((body, headers)))
+    }
+
+    /// The full two-tier cached GET used by the `github_*` chat
+    /// tools (plan 1795894436141 residual §1):
+    ///
+    /// 1. rate-limit short-circuit for `(user_id, account)`;
+    /// 2. L1 hit → [`GetCached::Cached`];
+    /// 3. L2 row with an etag → conditional revalidation
+    ///    (`If-None-Match`): `304` → refresh `fetched_at` /
+    ///    `expires_at` in L2, repopulate L1, return
+    ///    [`GetCached::NotModified`]; `200` → [`GetCached::Fetched`]
+    ///    with the new body + etag;
+    /// 4. L2 row still live but etag-less → served directly
+    ///    ([`GetCached::Cached`]);
+    /// 5. no L2 row → plain GET → [`GetCached::Fetched`].
+    ///
+    /// `body` in [`GetCached::Fetched`] is the **raw** upstream
+    /// reply; the caller projects it and persists the projection
+    /// with [`GithubClient::cache_put_tiered`]. The payload cached
+    /// in both tiers is always the projection, never a credential
+    /// (AGENTS.md §6).
+    pub async fn get_cached(&self, req: &CachedGetRequest<'_>) -> Result<GetCached, GithubError> {
+        let CachedGetRequest {
+            token,
+            user_id,
+            account,
+            tool,
+            args,
+            path,
+            query,
+            accept,
+        } = *req;
+        if let Some(e) = self.rate_limit_short_circuit(user_id, account) {
+            return Err(e);
+        }
+        if let Some((_, payload, _)) = self.cache_get_l1(user_id, account, tool, args) {
+            return Ok(GetCached::Cached { payload });
+        }
+        let key = CacheStoreKey {
+            user_id,
+            account,
+            tool,
+            args_hash: &args_hash(args),
+        };
+        if let Some(row) = self.l2_row(&key).await {
+            if let Some(etag) = row.etag.clone() {
+                match self.get_conditional(req, &etag).await? {
+                    None => {
+                        // 304: refresh the L2 entry for free and
+                        // serve the stored projection.
+                        let now = Utc::now();
+                        let expires_at =
+                            now + chrono::Duration::seconds(self.cfg.cache_persist_ttl_secs as i64);
+                        if let Some(store) = self.store() {
+                            store.touch(&key, now, expires_at).await;
+                        }
+                        self.cache_put_l1(
+                            user_id,
+                            account,
+                            tool,
+                            args,
+                            row.payload.clone(),
+                            Some(etag),
+                        );
+                        tracing::debug!(tool, account, "github L2 revalidated (304)");
+                        return Ok(GetCached::NotModified {
+                            payload: row.payload,
+                        });
+                    }
+                    Some((body, headers)) => {
+                        let new_etag = etag_of(&headers);
+                        return Ok(GetCached::Fetched {
+                            body,
+                            etag: new_etag,
+                        });
+                    }
+                }
+            } else if row.expires_at > Utc::now() {
+                // Live L2 row without an etag: nothing to
+                // revalidate against, serve it directly.
+                self.cache_put_l1(user_id, account, tool, args, row.payload.clone(), None);
+                return Ok(GetCached::Cached {
+                    payload: row.payload,
+                });
+            }
+            // Expired etag-less row: fall through to a plain GET.
+        }
+        let (status, headers, body) = self
+            .send_full(token, path, query, accept, None, Some((user_id, account)))
+            .await?;
+        let _ = status;
+        Ok(GetCached::Fetched {
+            body,
+            etag: etag_of(&headers),
+        })
+    }
+
     /// Shared request path for every GET variant: egress
     /// validation, authenticated send, status / rate-limit
     /// mapping. Returns `(status, response headers, body text)`
@@ -297,6 +701,24 @@ impl GithubClient {
         query: &[(String, String)],
         accept: &str,
     ) -> Result<(reqwest::StatusCode, reqwest::header::HeaderMap, String), GithubError> {
+        self.send_full(token, path, query, accept, None, None).await
+    }
+
+    /// Full request path: like [`Self::send`] but optionally sends
+    /// `If-None-Match: <etag>` (conditional revalidation — a `304`
+    /// is returned as `Ok((304, …))` instead of an error) and
+    /// optionally records the response's rate-limit headers under
+    /// `(user_id, account)` (`rl`). `304` bodies are empty; the
+    /// caller serves the cached payload instead.
+    async fn send_full(
+        &self,
+        token: &SecretString,
+        path: &str,
+        query: &[(String, String)],
+        accept: &str,
+        if_none_match: Option<&str>,
+        rl: Option<(uuid::Uuid, &str)>,
+    ) -> Result<(reqwest::StatusCode, reqwest::header::HeaderMap, String), GithubError> {
         let url = build_url(&self.cfg.base_url, path, query);
 
         // SSRF pre-flight + hostname allow-list, same posture as
@@ -306,7 +728,7 @@ impl GithubClient {
         let egress = self.build_egress();
         let validated = egress.validate(&url).await.map_err(map_egress_error)?;
 
-        let resp = self
+        let mut req = self
             .http
             .get(validated.url.as_str())
             .timeout(std::time::Duration::from_millis(self.cfg.timeout_ms))
@@ -319,7 +741,11 @@ impl GithubClient {
             .header(
                 reqwest::header::USER_AGENT,
                 format!("nagent-github/{}", env!("CARGO_PKG_VERSION")),
-            )
+            );
+        if let Some(etag) = if_none_match {
+            req = req.header(reqwest::header::IF_NONE_MATCH, etag);
+        }
+        let resp = req
             .send()
             .await
             // reqwest's error Display carries the URL but never
@@ -328,6 +754,12 @@ impl GithubClient {
 
         let status = resp.status();
         let headers = resp.headers().clone();
+        // Track the per-account rate limit from every response
+        // (403/429 responses carry the headers too). Response
+        // headers only — the token is never in here.
+        if let Some((user_id, account)) = rl {
+            self.record_rate_limit(user_id, account, &headers);
+        }
         let body_bytes = resp
             .bytes()
             .await
@@ -339,6 +771,12 @@ impl GithubClient {
         }
         let body = String::from_utf8_lossy(&body_bytes).into_owned();
 
+        // 304 is a successful revalidation, not an error: hand it
+        // back to the caller (an empty body) so it can serve the
+        // cached payload and refresh the entry.
+        if status.as_u16() == 304 {
+            return Ok((status, headers, body));
+        }
         if status.as_u16() == 401 {
             return Err(GithubError::Unauthorized(
                 "GitHub rejected the personal access token (HTTP 401); reconnect the GitHub \
@@ -387,6 +825,35 @@ fn cache_key(
 ) -> (uuid::Uuid, String, String, String) {
     let canonical = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
     (user_id, account.to_string(), tool.to_string(), canonical)
+}
+
+/// SHA-256 hex of the canonical args JSON — the `args_hash` column
+/// of the L2 `github_cache` table. The full args stay out of the
+/// primary key so it stays narrow; the digest is collision-safe for
+/// cache-key purposes.
+pub fn args_hash(args: &Value) -> String {
+    let canonical = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
+    let digest = Sha256::digest(canonical.as_bytes());
+    hex_encode(&digest)
+}
+
+/// Lowercase hex encode (no `hex` crate dependency).
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// Extract the `ETag` response header, if present. Response
+/// headers only — never contains the token (AGENTS.md §6).
+fn etag_of(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    headers
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 /// `true` when the response headers say the primary rate limit is
@@ -585,24 +1052,36 @@ pub async fn get_repo(
     repo: &str,
 ) -> Result<Value, GithubError> {
     let args = serde_json::json!({ "repo": format!("{owner}/{repo}") });
-    if let Some(cached) = client.cache_get(user_id, account, API_PROBE_REPO_TOOL, &args) {
+    if let Some(cached) = client
+        .cache_get_tiered(user_id, account, API_PROBE_REPO_TOOL, &args)
+        .await
+    {
         tracing::debug!(user_id = %user_id, "github api cache hit");
         return serde_json::from_str(&cached)
             .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
     }
     let raw = client
-        .get(token, &format!("/repos/{owner}/{repo}"), &[])
+        .get_tracked(
+            token,
+            user_id,
+            account,
+            &format!("/repos/{owner}/{repo}"),
+            &[],
+        )
         .await?;
     let out = crate::project::project_repo_summary(&raw);
     let encoded = serde_json::to_string(&out)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))?;
-    client.cache_put(
-        user_id,
-        account,
-        API_PROBE_REPO_TOOL,
-        &args,
-        encoded.clone(),
-    );
+    client
+        .cache_put_tiered(
+            user_id,
+            account,
+            API_PROBE_REPO_TOOL,
+            &args,
+            encoded.clone(),
+            None,
+        )
+        .await;
     serde_json::from_str(&encoded)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))
 }
@@ -641,7 +1120,10 @@ pub async fn list_prs_for_repo(
         "per_page": per_page,
     });
     if !q.refresh {
-        if let Some(cached) = client.cache_get(user_id, account, API_LIST_PRS_TOOL, &args) {
+        if let Some(cached) = client
+            .cache_get_tiered(user_id, account, API_LIST_PRS_TOOL, &args)
+            .await
+        {
             tracing::debug!(user_id = %user_id, "github api cache hit");
             return serde_json::from_str(&cached)
                 .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
@@ -652,7 +1134,13 @@ pub async fn list_prs_for_repo(
         ("per_page".to_string(), per_page.to_string()),
     ];
     let raw = client
-        .get(token, &format!("/repos/{owner}/{repo}/pulls"), &query)
+        .get_tracked(
+            token,
+            user_id,
+            account,
+            &format!("/repos/{owner}/{repo}/pulls"),
+            &query,
+        )
         .await?;
     let full_name = format!("{owner}/{repo}");
     let prs: Vec<Value> = raw
@@ -665,7 +1153,16 @@ pub async fn list_prs_for_repo(
         .unwrap_or_default();
     let encoded = serde_json::to_string(&prs)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))?;
-    client.cache_put(user_id, account, API_LIST_PRS_TOOL, &args, encoded.clone());
+    client
+        .cache_put_tiered(
+            user_id,
+            account,
+            API_LIST_PRS_TOOL,
+            &args,
+            encoded.clone(),
+            None,
+        )
+        .await;
     serde_json::from_str(&encoded)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))
 }
@@ -693,18 +1190,36 @@ pub async fn get_pr_detail(
         "repo": format!("{owner}/{repo}"),
         "number": number,
     });
-    if let Some(cached) = client.cache_get(user_id, account, API_PR_DETAIL_TOOL, &args) {
+    if let Some(cached) = client
+        .cache_get_tiered(user_id, account, API_PR_DETAIL_TOOL, &args)
+        .await
+    {
         tracing::debug!(user_id = %user_id, "github api cache hit");
         return serde_json::from_str(&cached)
             .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
     }
     let raw = client
-        .get(token, &format!("/repos/{owner}/{repo}/pulls/{number}"), &[])
+        .get_tracked(
+            token,
+            user_id,
+            account,
+            &format!("/repos/{owner}/{repo}/pulls/{number}"),
+            &[],
+        )
         .await?;
     let out = crate::project::project_pr_detail(&format!("{owner}/{repo}"), &raw);
     let encoded = serde_json::to_string(&out)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))?;
-    client.cache_put(user_id, account, API_PR_DETAIL_TOOL, &args, encoded.clone());
+    client
+        .cache_put_tiered(
+            user_id,
+            account,
+            API_PR_DETAIL_TOOL,
+            &args,
+            encoded.clone(),
+            None,
+        )
+        .await;
     serde_json::from_str(&encoded)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))
 }
@@ -747,7 +1262,10 @@ async fn accessible_repos(
     account: &str,
 ) -> Result<Vec<Value>, GithubError> {
     let args = serde_json::json!({});
-    if let Some(cached) = client.cache_get(user_id, account, API_USER_REPOS_TOOL, &args) {
+    if let Some(cached) = client
+        .cache_get_tiered(user_id, account, API_USER_REPOS_TOOL, &args)
+        .await
+    {
         tracing::debug!(user_id = %user_id, "github api cache hit");
         return serde_json::from_str::<Value>(&cached)
             .map(|v| v.as_array().cloned().unwrap_or_default())
@@ -760,7 +1278,9 @@ async fn accessible_repos(
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         query.push(("page".to_string(), page.to_string()));
-        let raw = client.get(token, "/user/repos", &query).await?;
+        let raw = client
+            .get_tracked(token, user_id, account, "/user/repos", &query)
+            .await?;
         let items = raw.as_array().cloned().unwrap_or_default();
         let count = items.len();
         all.extend(items);
@@ -770,7 +1290,9 @@ async fn accessible_repos(
     }
     let encoded = serde_json::to_string(&all)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))?;
-    client.cache_put(user_id, account, API_USER_REPOS_TOOL, &args, encoded);
+    client
+        .cache_put_tiered(user_id, account, API_USER_REPOS_TOOL, &args, encoded, None)
+        .await;
     Ok(all)
 }
 
@@ -792,12 +1314,17 @@ pub async fn list_owners(
     account: &str,
 ) -> Result<Value, GithubError> {
     let args = serde_json::json!({});
-    if let Some(cached) = client.cache_get(user_id, account, API_OWNERS_TOOL, &args) {
+    if let Some(cached) = client
+        .cache_get_tiered(user_id, account, API_OWNERS_TOOL, &args)
+        .await
+    {
         tracing::debug!(user_id = %user_id, "github api cache hit");
         return serde_json::from_str(&cached)
             .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
     }
-    let user = client.get(token, "/user", &[]).await?;
+    let user = client
+        .get_tracked(token, user_id, account, "/user", &[])
+        .await?;
     let login = user.get("login").and_then(|v| v.as_str()).unwrap_or("");
     let orgs_raw = client
         .get(
@@ -846,7 +1373,16 @@ pub async fn list_owners(
     });
     let encoded = serde_json::to_string(&out)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))?;
-    client.cache_put(user_id, account, API_OWNERS_TOOL, &args, encoded.clone());
+    client
+        .cache_put_tiered(
+            user_id,
+            account,
+            API_OWNERS_TOOL,
+            &args,
+            encoded.clone(),
+            None,
+        )
+        .await;
     serde_json::from_str(&encoded)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))
 }
@@ -879,7 +1415,10 @@ pub async fn list_owner_repos(
         )));
     }
     let args = serde_json::json!({ "owner": owner, "include_archived": include_archived });
-    if let Some(cached) = client.cache_get(user_id, account, API_OWNER_REPOS_TOOL, &args) {
+    if let Some(cached) = client
+        .cache_get_tiered(user_id, account, API_OWNER_REPOS_TOOL, &args)
+        .await
+    {
         tracing::debug!(user_id = %user_id, "github api cache hit");
         return serde_json::from_str(&cached)
             .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
@@ -907,13 +1446,16 @@ pub async fn list_owner_repos(
     });
     let encoded = serde_json::to_string(&out)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))?;
-    client.cache_put(
-        user_id,
-        account,
-        API_OWNER_REPOS_TOOL,
-        &args,
-        encoded.clone(),
-    );
+    client
+        .cache_put_tiered(
+            user_id,
+            account,
+            API_OWNER_REPOS_TOOL,
+            &args,
+            encoded.clone(),
+            None,
+        )
+        .await;
     serde_json::from_str(&encoded)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))
 }
@@ -997,7 +1539,10 @@ pub async fn ci_status(
 ) -> Result<Value, GithubError> {
     let args = serde_json::json!({ "repo": repo, "sha": sha });
     if !refresh {
-        if let Some(cached) = client.cache_get(user_id, account, API_CI_TOOL, &args) {
+        if let Some(cached) = client
+            .cache_get_tiered(user_id, account, API_CI_TOOL, &args)
+            .await
+        {
             tracing::debug!(user_id = %user_id, "github api cache hit");
             return serde_json::from_str(&cached)
                 .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
@@ -1061,7 +1606,9 @@ pub async fn ci_status(
     };
     let encoded = serde_json::to_string(&out)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))?;
-    client.cache_put(user_id, account, API_CI_TOOL, &args, encoded.clone());
+    client
+        .cache_put_tiered(user_id, account, API_CI_TOOL, &args, encoded.clone(), None)
+        .await;
     serde_json::from_str(&encoded)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))
 }
@@ -1295,7 +1842,13 @@ pub async fn resolve_repo_account(
     let mut first_non_404_err: Option<GithubError> = None;
     for acc in accounts {
         match client
-            .get(acc.token, &format!("/repos/{owner}/{name}"), &[])
+            .get_tracked(
+                acc.token,
+                user_id,
+                acc.name,
+                &format!("/repos/{owner}/{name}"),
+                &[],
+            )
             .await
         {
             Ok(_) => {

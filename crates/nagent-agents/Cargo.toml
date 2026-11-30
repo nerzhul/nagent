@@ -39,6 +39,10 @@ github-agent = ["dep:base64"]
 # `shortcut_*` read-only tools (Shortcut REST API v3, per-user
 # API token). No extra dep beyond the unconditional `reqwest`.
 shortcut-agent = []
+# `local_list_files` / `local_read_file` — read-only local-FS
+# tools sandboxed to `[agents.local_fs].allowed_roots`. Pure
+# `std::fs`, no extra dep.
+local-fs-agent = []
 all-agents = [
     "datetime-agent",
     "weather-agent",
@@ -56,6 +60,7 @@ all-agents = [
     "tool-search-agent",
     "github-agent",
     "shortcut-agent",
+    "local-fs-agent",
 ]
 
 [dependencies]

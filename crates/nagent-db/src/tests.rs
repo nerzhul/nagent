@@ -1592,3 +1592,168 @@ mod saved_prompts {
         assert!(missing.is_none());
     }
 }
+
+// ---- github_cache (persistent L2, plan 1795894436141 residual §1) --------
+
+#[cfg(test)]
+mod github_cache {
+    use super::*;
+    use crate::types::NewGithubCacheEntry;
+
+    fn entry(
+        user: Uuid,
+        account: &str,
+        tool: &str,
+        hash: &str,
+        payload: &str,
+    ) -> NewGithubCacheEntry {
+        NewGithubCacheEntry {
+            user_id: user,
+            account: account.to_string(),
+            tool: tool.to_string(),
+            args_hash: hash.to_string(),
+            payload: payload.to_string(),
+            etag: Some("\"v1\"".to_string()),
+            fetched_at: chrono::Utc::now(),
+            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+        }
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn put_get_upsert_touch_and_scoping() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bob = db
+            .admin()
+            .users
+            .create("bob@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let cache = &db.admin().github_cache;
+
+        // Miss on an empty table.
+        assert!(cache
+            .get(alice, "default", "github_me", "h1")
+            .await
+            .unwrap()
+            .is_none());
+
+        cache
+            .put(&entry(alice, "default", "github_me", "h1", "{\"ok\":true}"))
+            .await
+            .unwrap();
+        let row = cache
+            .get(alice, "default", "github_me", "h1")
+            .await
+            .unwrap()
+            .expect("row after put");
+        assert_eq!(row.payload, "{\"ok\":true}");
+        assert_eq!(row.etag.as_deref(), Some("\"v1\""));
+        assert_eq!(row.account, "default");
+
+        // Same key, new payload + etag → upsert, not a duplicate row.
+        let mut e2 = entry(alice, "default", "github_me", "h1", "{\"ok\":2}");
+        e2.etag = Some("\"v2\"".to_string());
+        cache.put(&e2).await.unwrap();
+        let row = cache
+            .get(alice, "default", "github_me", "h1")
+            .await
+            .unwrap()
+            .expect("row after upsert");
+        assert_eq!(row.payload, "{\"ok\":2}");
+        assert_eq!(row.etag.as_deref(), Some("\"v2\""));
+
+        // Per-account and per-user isolation: the same tool+hash
+        // under another account or another user is a distinct row.
+        cache
+            .put(&entry(alice, "work", "github_me", "h1", "{\"ok\":3}"))
+            .await
+            .unwrap();
+        cache
+            .put(&entry(bob, "default", "github_me", "h1", "{\"ok\":4}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            cache
+                .get(alice, "work", "github_me", "h1")
+                .await
+                .unwrap()
+                .unwrap()
+                .payload,
+            "{\"ok\":3}"
+        );
+        assert_eq!(
+            cache
+                .get(bob, "default", "github_me", "h1")
+                .await
+                .unwrap()
+                .unwrap()
+                .payload,
+            "{\"ok\":4}"
+        );
+        assert!(cache
+            .get(bob, "work", "github_me", "h1")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(cache
+            .get(alice, "default", "github_list_repos", "h1")
+            .await
+            .unwrap()
+            .is_none());
+
+        // touch refreshes fetched_at/expires_at without rewriting
+        // the payload; touching a missing key is a no-op (0 rows).
+        let later = chrono::Utc::now() + chrono::Duration::minutes(30);
+        let touched = cache
+            .touch(
+                alice,
+                "default",
+                "github_me",
+                "h1",
+                later,
+                later + chrono::Duration::hours(1),
+            )
+            .await
+            .unwrap();
+        assert_eq!(touched, 1);
+        let row = cache
+            .get(alice, "default", "github_me", "h1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.payload, "{\"ok\":2}",
+            "touch must not rewrite the payload"
+        );
+        assert!(row.fetched_at >= later - chrono::Duration::seconds(2));
+        let touched_missing = cache
+            .touch(alice, "default", "nope", "nope", later, later)
+            .await
+            .unwrap();
+        assert_eq!(touched_missing, 0);
+
+        // delete_expired removes only the expired rows.
+        let mut expired = entry(alice, "default", "github_list_repos", "h9", "old");
+        expired.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
+        cache.put(&expired).await.unwrap();
+        let removed = cache.delete_expired(chrono::Utc::now()).await.unwrap();
+        assert_eq!(removed, 1);
+        assert!(cache
+            .get(alice, "default", "github_list_repos", "h9")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(cache
+            .get(alice, "default", "github_me", "h1")
+            .await
+            .unwrap()
+            .is_some());
+    }
+}

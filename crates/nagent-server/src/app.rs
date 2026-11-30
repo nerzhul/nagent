@@ -337,6 +337,19 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     };
     info!("{credentials_key_init_log}");
 
+    // ---- GitHub persistent L2 cache (plan 1795894436141 residual §1) ----
+    //
+    // When the auth DB is reachable, install the `github_cache`-backed
+    // `GithubCacheStore` process-wide so every `GithubClient` (the
+    // chat-tool clients built by the descriptor table AND the
+    // dashboard client in `credentials::github_api`) uses the
+    // two-tier cache with ETag revalidation. Without a DB
+    // (`auth.enabled = false`) the clients keep L1-only behaviour.
+    #[cfg(feature = "github-agent")]
+    if let Some(db) = auth_store.clone() {
+        agents::github_cache_store::install_global_cache_store(db);
+    }
+
     // ---- Agent registry ---------------------------------------------------
     let agents = agents::build_registry(
         &cfg.agents,

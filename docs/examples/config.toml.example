@@ -211,7 +211,8 @@
 # timeout_ms = 10_000
 # max_items = 100                           # hard cap on `limit` for every list tool
 # max_body_bytes = 65_536                   # cap on issue/PR/file bodies the LLM sees
-# cache_ttl_secs = 60                       # 0 disables the in-process cache
+# cache_ttl_secs = 60                       # 0 disables the in-process cache (L1)
+# cache_persist_ttl_secs = 3_600            # 0 disables the persistent L2 cache (github_cache table)
 # allowlist = ["api.github.com"]
 # base_url = "https://api.github.com"
 # max_patch_bytes = 8_192                   # per-file `patch` cap (github_get_pr_files, github_get_commit)
@@ -241,6 +242,20 @@
 # allowlist = ["api.app.shortcut.com"]
 # base_url = "https://api.app.shortcut.com/api/v3"
 # backlog_query = "is:story is:backlog !is:archived"   # default query of shortcut_list_backlog
+
+# `local_list_files` / `local_read_file` agents — read-only tools
+# over the server's local filesystem, sandboxed to `allowed_roots`.
+# The agents are only registered when the `local-fs-agent` cargo
+# feature is on AND `allowed_roots` is non-empty (empty = feature
+# disabled). Every path is canonicalised and must stay inside a
+# canonical root; `..` traversal and symlink escapes are refused.
+# See `docs/integrations/local-fs.md`.
+# [agents.local_fs]
+# allowed_roots = ["/srv/repos"]           # comma-separated env: LOCAL_FS_ALLOWED_ROOTS
+# max_file_bytes = 262_144                 # 256 KiB cap on one file's content
+# max_total_bytes = 2_097_152              # 2 MiB cap per call
+# max_files = 500                          # cap on one listing's entries
+# follow_symlinks = false                  # refuse any symlinked path component
 
 # Per-user Shortcut OAuth ("Connect with Shortcut" button). Top-level
 # section (not under `[auth.*]`): it is a per-user integration, not a

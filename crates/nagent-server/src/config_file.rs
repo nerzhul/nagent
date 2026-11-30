@@ -417,6 +417,37 @@ pub struct TomlAgentConfig {
     /// feature is on.
     #[serde(default)]
     pub shortcut: Option<TomlShortcutConfig>,
+    /// Knobs for the `local_list_files` / `local_read_file`
+    /// agents (plan 1795894436141 residual §2). Mirrors
+    /// [`crate::config::agents::LocalFsConfig`]. Parsed
+    /// unconditionally so a TOML typo surfaces at boot; the agents
+    /// are only registered when the `local-fs-agent` cargo feature
+    /// is on AND `allowed_roots` is non-empty.
+    #[serde(default)]
+    pub local_fs: Option<TomlLocalFsConfig>,
+}
+
+/// Knobs for the `local_list_files` / `local_read_file` agents
+/// (plan 1795894436141 residual §2) — read-only local-FS tools
+/// sandboxed to `allowed_roots`. Mirrors
+/// [`crate::config::agents::LocalFsConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlLocalFsConfig {
+    /// Absolute paths the tools may read under. Empty = feature
+    /// disabled. Env `LOCAL_FS_ALLOWED_ROOTS` (comma-separated).
+    pub allowed_roots: Option<Vec<String>>,
+    /// Cap on a single file's returned content (bytes). Env
+    /// `LOCAL_FS_MAX_FILE_BYTES`.
+    pub max_file_bytes: Option<usize>,
+    /// Cap on the total content bytes per call. Env
+    /// `LOCAL_FS_MAX_TOTAL_BYTES`.
+    pub max_total_bytes: Option<usize>,
+    /// Cap on the entries one listing returns. Env `LOCAL_FS_MAX_FILES`.
+    pub max_files: Option<usize>,
+    /// Follow symlinks whose target stays inside the root. Env
+    /// `LOCAL_FS_FOLLOW_SYMLINKS`.
+    pub follow_symlinks: Option<bool>,
 }
 
 /// Knobs for the `memory_*` agents (plan 1791267136806).
@@ -595,6 +626,9 @@ pub struct TomlGithubConfig {
     pub max_items: Option<usize>,
     pub max_body_bytes: Option<usize>,
     pub cache_ttl_secs: Option<u64>,
+    /// Persistent L2 cache TTL (plan 1795894436141 residual §1).
+    /// Env `GITHUB_AGENT_CACHE_PERSIST_TTL_SECS`.
+    pub cache_persist_ttl_secs: Option<u64>,
     pub allowlist: Option<Vec<String>>,
     pub base_url: Option<String>,
     /// Cap on named accounts in `github.accounts` (plan
@@ -1154,6 +1188,7 @@ fn merge_toml_agents(
             email: merge_toml_email(e.email.as_ref(), l.email.as_ref()),
             github: merge_toml_github(e.github.as_ref(), l.github.as_ref()),
             shortcut: merge_toml_shortcut(e.shortcut.as_ref(), l.shortcut.as_ref()),
+            local_fs: merge_toml_local_fs(e.local_fs.as_ref(), l.local_fs.as_ref()),
         }),
     }
 }
@@ -1171,6 +1206,7 @@ fn merge_toml_github(
             max_items: l.max_items.or(e.max_items),
             max_body_bytes: l.max_body_bytes.or(e.max_body_bytes),
             cache_ttl_secs: l.cache_ttl_secs.or(e.cache_ttl_secs),
+            cache_persist_ttl_secs: l.cache_persist_ttl_secs.or(e.cache_persist_ttl_secs),
             allowlist: l.allowlist.clone().or_else(|| e.allowlist.clone()),
             base_url: l.base_url.clone().or_else(|| e.base_url.clone()),
             max_accounts: l.max_accounts.or(e.max_accounts),
@@ -1213,6 +1249,24 @@ fn merge_toml_memory(
         (None, Some(l)) => Some(l.clone()),
         (Some(e), Some(l)) => Some(TomlMemoryConfig {
             recalled_top_k: l.recalled_top_k.or(e.recalled_top_k),
+        }),
+    }
+}
+
+fn merge_toml_local_fs(
+    earlier: Option<&TomlLocalFsConfig>,
+    later: Option<&TomlLocalFsConfig>,
+) -> Option<TomlLocalFsConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlLocalFsConfig {
+            allowed_roots: l.allowed_roots.clone().or_else(|| e.allowed_roots.clone()),
+            max_file_bytes: l.max_file_bytes.or(e.max_file_bytes),
+            max_total_bytes: l.max_total_bytes.or(e.max_total_bytes),
+            max_files: l.max_files.or(e.max_files),
+            follow_symlinks: l.follow_symlinks.or(e.follow_symlinks),
         }),
     }
 }

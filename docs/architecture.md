@@ -23,8 +23,8 @@ The workspace has eight crates, listed under `Cargo.toml`
 | `crates/stt-core` | `WhisperBackend` trait, `whisper-rs` implementation, inference worker and queue. | infra |
 | `crates/nagent-support` | Shared small types and utilities (TTL-map, bounded-blocking, sweep-clock) **plus the hardened HTTP egress client** (`egress` module: SSRF pre-flight, hostname allow-list, timeouts, body-size budget) shared by every wire client. | infra |
 | `crates/nagent-shortcut` | Pure Shortcut REST API v3 client (`ShortcutClient`, token as a parameter, response cache, JSON projections). No LLM / agent dependency, so both `nagent-agents` (chat tools) and `nagent-server` (pure-API dashboard endpoints) share it. | domain |
-| `crates/nagent-github` | Pure GitHub REST API client (`GithubClient`, PAT as a parameter, response cache, JSON projections + the PR-dashboard aggregation). Same split as `nagent-shortcut`: shared by the `github_*` chat tools and by `nagent-server`'s pure-API PR dashboard endpoints + repo probe. | domain |
-| `crates/nagent-db` | `Db` wrapper around `sqlx::Pool` plus migrations / row types shared by auth, credentials, and documents. | infra |
+| `crates/nagent-github` | Pure GitHub REST API client (`GithubClient`, PAT as a parameter, two-tier response cache — in-process L1 + persistent L2 behind the `GithubCacheStore` trait with ETag revalidation and per-account rate-limit tracking — JSON projections + the PR-dashboard aggregation). Same split as `nagent-shortcut`: shared by the `github_*` chat tools and by `nagent-server`'s pure-API PR dashboard endpoints + repo probe. | domain |
+| `crates/nagent-db` | `Db` wrapper around `sqlx::Pool` plus migrations / row types shared by auth, credentials, documents, and the `github_cache` L2 table. | infra |
 | `crates/nagent-agents` | Chat-agent subsystem (§2). Pure: no dependency on `nagent-server`, `sqlx`, or `whisper-rs`. Re-exports `nagent_support::egress` as its own `egress` module, `nagent_shortcut::ShortcutConfig` as `ShortcutAgentConfig`, and `nagent_github::GithubConfig` as `GithubAgentConfig`. | domain |
 | `crates/nagent-server` | The `axum` HTTP/WebSocket server (§1, §3). The only binary in the workspace. | transport |
 
@@ -272,7 +272,17 @@ every configured account and merge the results (items tagged
 in `account_errors`). Repo-scoped tools resolve the repo to the account
 that can read it via the persisted `github.repo_accounts` map (written
 by `probe-repo`), else by probing accounts in order. The response cache
-key includes the account name.
+key includes the account name. Responses go through a **two-tier
+cache** (plan 1795894436141 residual §1): an in-process L1 map
+(`cache_ttl_secs`, default 60 s) plus the persistent `github_cache`
+table (`cache_persist_ttl_secs`, default 1 h, migration `0015`) behind
+the `nagent_github::GithubCacheStore` trait — the server installs its
+`nagent-db` impl process-wide at boot (`agents::github_cache_store`),
+so the chat tools and the dashboard share it. L2 rows keep the
+upstream `ETag` and are revalidated with `If-None-Match` on L1 miss
+(a `304` refreshes the entry without consuming quota). Per-account
+`X-RateLimit-Remaining` is tracked from every response and
+short-circuits with a `RateLimited` hint when it hits 0.
 | `shortcut_me` | `shortcut-agent` | Per-user Shortcut `GET /members` (member matched by mention name; the v3 API has no `/members/me`). Read-only. Confirm-on-read. Plan 1795597719369. |
 | `shortcut_list_workflows` | `shortcut-agent` | Per-user Shortcut `GET /workflows` (state id → name/category map). Read-only. Confirm-on-read. |
 | `shortcut_list_projects` | `shortcut-agent` | Per-user Shortcut `GET /projects`. Read-only. Confirm-on-read. |
@@ -302,6 +312,27 @@ The stories endpoints back the "Stories" top-menu tab, which
 appears when the integration's `show_dashboard` checkbox is ticked.
 See `docs/integrations/shortcut.md`.
 
+The `local_fs` plugin (plan 1795894436141 residual §2) ships two
+**read-only** LLM tools — `local_list_files(root, glob?)` and
+`local_read_file(root, path)` — so the model can analyse a local
+checkout on the server's disk without uploading files through the
+Documents flow. No shell, no writes: only `read_dir` / `metadata` /
+`open`+`read`. The sandbox lives in
+`crates/nagent-agents/src/agents/local_fs/sandbox.rs` and is
+fail-closed: `allowed_roots` empty = feature disabled (the
+descriptor table refuses to register the agents); the `root`
+argument must canonicalise to exactly one allowed root; the `path`
+argument is validated lexically (no `..`, no absolute paths), checked
+for symlink components (`follow_symlinks = false` by default), and
+finally canonicalised and required to stay inside the canonical root
+— so neither traversal nor a symlink planted inside the root can
+escape the sandbox. Caps: `max_file_bytes` per file,
+`max_total_bytes` per call, `max_files` per listing, a depth-16 walk
+cap, and a binary-extension skip list. Every call surfaces the
+inline approval card (session override allowed); output is
+untrusted (fence-wrapped). Config `[agents.local_fs]` +
+`LOCAL_FS_*` env vars. See `docs/integrations/local-fs.md`.
+
 The **saved prompts** routes (`prompts/routes.rs`, plan 1795894436142)
 are plain per-user CRUD over the `saved_prompts` table — never proxied
 to a third party: `GET /api/prompts`, `POST /api/prompts`,
@@ -317,6 +348,8 @@ placeholders and sends the result as a normal user message through
 `globalThis.__nagentChat.send()` — no server execution path exists for
 prompts. `tasks.js` also exposes `globalThis.__nagentPrompts`
 (`list` / `expand`) so `chat.js` shares the same expansion code.
+| `local_list_files` | `local-fs-agent` | Read-only recursive listing of one `[agents.local_fs].allowed_roots` root (optional glob, `max_files` cap, binary skip list). Sandboxed: canonicalised paths must stay inside the canonical root. Confirm-on-read (reads the user's disk). Plan 1795894436141 residual §2. |
+| `local_read_file` | `local-fs-agent` | Read-only read of one text file under an allowed root, capped at `min(max_file_bytes, max_total_bytes)`. Same sandbox; `..` traversal and symlink escapes refused. Confirm-on-read. Plan 1795894436141 residual §2. |
 | `config_doc` | `web-agent` (same as `web_fetch`) | Returns the LLM-facing description of the per-user service catalogue. |
 
 Each agent declares its `untrusted_output` impl at the type level:

@@ -1,0 +1,35 @@
+# Example `[agents.local_fs]` section (plan 1795894436141 residual
+# §2) — the read-only local-filesystem tools `local_list_files` /
+# `local_read_file`.
+#
+# Copy into your main config file under `[agents.local_fs]` (or point
+# the server at this file with `--config examples/local-fs.toml` for
+# a local-fs-only test rig). Env vars win over the TOML values.
+#
+# SECURITY: an empty `allowed_roots` disables the feature entirely —
+# the agents are not even registered. Every path the tools touch is
+# canonicalised and must stay inside one of the canonical roots;
+# `..` traversal and symlink escapes are refused.
+
+[agents.local_fs]
+# Absolute paths the tools may read under. The `root` argument of
+# both tools must be exactly one of these paths.
+allowed_roots = ["/srv/repos", "/home/alice/projects"]
+# Hard cap on a single file's returned content (bytes).
+max_file_bytes = 262_144        # 256 KiB
+# Hard cap on the total content bytes one call may return.
+max_total_bytes = 2_097_152     # 2 MiB
+# Hard cap on the entries one local_list_files call returns.
+max_files = 500
+# When false (default), any symlinked path component is refused,
+# even when the link target stays inside the root. When true,
+# symlinks are followed but the canonicalised target must still be
+# inside the canonical root (escapes are refused either way).
+follow_symlinks = false
+
+# Env equivalents (env > TOML > default):
+#   LOCAL_FS_ALLOWED_ROOTS     (comma-separated absolute paths)
+#   LOCAL_FS_MAX_FILE_BYTES
+#   LOCAL_FS_MAX_TOTAL_BYTES
+#   LOCAL_FS_MAX_FILES
+#   LOCAL_FS_FOLLOW_SYMLINKS

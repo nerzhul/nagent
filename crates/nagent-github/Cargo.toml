@@ -8,11 +8,13 @@ description = "Pure GitHub REST API client shared by the chat agents and the ser
 
 [dependencies]
 nagent-support = { path = "../nagent-support" }
+async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = "1"
 thiserror = { workspace = true }
 uuid = { workspace = true }
 secrecy = "0.10"
+sha2 = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls"] }
 url = "2"
 chrono = { version = "0.4", features = ["clock", "serde"] }

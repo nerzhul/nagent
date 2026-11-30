@@ -347,6 +347,44 @@ pub struct NewSavedPrompt {
     pub variables: String,
 }
 
+// ---- GitHub L2 cache (plan 1795894436141 residual §1) ------------------
+
+/// One row of the `github_cache` table — the persistent second
+/// tier of the GitHub response cache, keyed by
+/// `(user_id, account, tool, args_hash)`.
+///
+/// `payload` is the already-projected LLM-shaped response (never a
+/// raw upstream body, never a credential — AGENTS.md §6). `etag`
+/// is the upstream `ETag` kept for `If-None-Match` revalidation
+/// after a restart.
+#[derive(Debug, Clone)]
+pub struct GithubCacheRow {
+    pub user_id: Uuid,
+    pub account: String,
+    pub tool: String,
+    pub args_hash: String,
+    pub payload: String,
+    pub etag: Option<String>,
+    pub fetched_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Parameters for [`crate::github_cache::GithubCache::put`] — the
+/// upsert entry. `fetched_at` is set by the caller (the moment the
+/// upstream answered); `expires_at` is
+/// `fetched_at + cache_persist_ttl_secs`.
+#[derive(Debug, Clone)]
+pub struct NewGithubCacheEntry {
+    pub user_id: Uuid,
+    pub account: String,
+    pub tool: String,
+    pub args_hash: String,
+    pub payload: String,
+    pub etag: Option<String>,
+    pub fetched_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
 // ---- AuthUser (request identity) ---------------------------------------
 
 /// Public-facing identity attached to every authenticated request.

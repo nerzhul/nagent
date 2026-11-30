@@ -195,6 +195,50 @@ impl Default for ReadDocumentAgentConfig {
     }
 }
 
+/// Knobs for the `local_fs` agent family (plan 1795894436141
+/// residual §2): `local_list_files` / `local_read_file`, two
+/// **read-only** tools over the server's local filesystem.
+///
+/// The sandbox is fail-closed: `allowed_roots` empty means the
+/// feature is disabled (the descriptor table refuses to register
+/// the agents), and every path is canonicalised and checked
+/// against the canonical roots before any read, so neither `..`
+/// traversal nor symlink escapes can leave the sandbox.
+#[derive(Debug, Clone)]
+pub struct LocalFsAgentConfig {
+    /// Absolute paths the tools may read under. Canonicalised at
+    /// agent construction; a root that does not exist is dropped
+    /// with a warning. Empty = feature disabled.
+    pub allowed_roots: Vec<std::path::PathBuf>,
+    /// Hard cap on a single file's returned content (bytes).
+    /// Default 256 KiB.
+    pub max_file_bytes: usize,
+    /// Hard cap on the total content bytes one call may return.
+    /// Default 2 MiB.
+    pub max_total_bytes: usize,
+    /// Hard cap on the number of entries one `local_list_files`
+    /// call returns. Default 500.
+    pub max_files: usize,
+    /// When `false` (default), any symlinked path component is
+    /// refused, even when the link target stays inside the root.
+    /// When `true`, symlinks are followed but the canonicalised
+    /// target must still be inside the canonical root (escape is
+    /// refused either way).
+    pub follow_symlinks: bool,
+}
+
+impl Default for LocalFsAgentConfig {
+    fn default() -> Self {
+        Self {
+            allowed_roots: Vec::new(),
+            max_file_bytes: 256 * 1024,
+            max_total_bytes: 2 * 1024 * 1024,
+            max_files: 500,
+            follow_symlinks: false,
+        }
+    }
+}
+
 /// Knobs for the CalDAV agent family (plan 1790963194218).
 ///
 /// v1 ships three agents — `caldav_list_events`,

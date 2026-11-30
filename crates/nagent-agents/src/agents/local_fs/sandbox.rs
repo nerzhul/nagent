@@ -1,0 +1,361 @@
+//! Path sandbox for the `local_fs` agents (plan 1795894436141
+//! residual §2).
+//!
+//! The sandbox is the whole security model of the local-fs tools,
+//! so it is deliberately paranoid and layered:
+//!
+//! 1. **Root confinement** — the `root` argument must canonicalise
+//!    to exactly one of the operator-configured `allowed_roots`
+//!    (canonicalised at agent construction). Anything else is
+//!    refused.
+//! 2. **Lexical validation** — the `path` argument must be relative
+//!    (`..`, absolute paths, and control chars are rejected before
+//!    any filesystem access).
+//! 3. **Symlink policy** — with `follow_symlinks = false` (default)
+//!    every path component is checked with `symlink_metadata` and
+//!    any symlink is refused, even when its target would stay
+//!    inside the root.
+//! 4. **Canonical confinement** — the joined path is canonicalised
+//!    (which resolves any remaining symlinks) and must
+//!    `starts_with` the canonical root. `Path::starts_with` is
+//!    component-wise, so `/srv/root2` does not match `/srv/root`.
+//!
+//! Even if one layer is bypassed, layer 4 still holds: a path that
+//! escapes the root after canonicalisation is refused with
+//! [`AgentError::SandboxDenied`]. Error strings carry only the
+//! caller-supplied path argument and metadata (sizes) — never file
+//! contents (AGENTS.md §6 by extension: nothing read from disk is
+//! echoed into an error).
+
+use std::path::{Component, Path, PathBuf};
+
+use crate::agents::AgentError;
+use crate::LocalFsAgentConfig;
+
+/// Maximum directory depth walked by `local_list_files`. Bounds
+/// the recursion independently of the entry cap.
+pub const MAX_LIST_DEPTH: usize = 16;
+
+/// Extensions the tools refuse to return content for (skip list).
+/// Lowercase, without the leading dot. Deliberately broad: the
+/// point is "never hand binary blobs to the LLM", not perfect MIME
+/// detection — unknown extensions are treated as text and read
+/// with a lossy UTF-8 conversion under the byte caps.
+pub const BINARY_EXTENSIONS: &[&str] = &[
+    "exe", "dll", "so", "dylib", "o", "a", "lib", "obj", "class", "jar", "war", "pyc", "pyo",
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "bmp", "tif", "tiff", "pdf", "zip", "gz",
+    "bz2", "xz", "zst", "tar", "rar", "7z", "lz4", "lzma", "mp3", "mp4", "mkv", "avi", "mov",
+    "webm", "wav", "flac", "ogg", "m4a", "sqlite", "sqlite3", "db", "mdb", "DS_Store", "woff",
+    "woff2", "ttf", "otf", "eot", "dmg", "iso", "img", "bin", "dat", "pak", "wasm", "node", "elc",
+    "beam", "pdb", "nupkg", "snappy", "lz",
+];
+
+/// `true` when `path`'s extension is on the binary skip list.
+pub fn is_binary_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| {
+            let lower = e.to_ascii_lowercase();
+            BINARY_EXTENSIONS.iter().any(|b| *b == lower)
+        })
+        .unwrap_or(false)
+}
+
+/// The resolved, canonicalised sandbox shared by both local-fs
+/// agents.
+#[derive(Debug, Clone)]
+pub struct FsSandbox {
+    /// Canonicalised allowed roots. Empty = feature disabled.
+    roots: Vec<PathBuf>,
+    follow_symlinks: bool,
+}
+
+impl FsSandbox {
+    /// Build from the agent config. Roots that fail to canonicalise
+    /// (missing on disk) are dropped with a warning — a typo'd root
+    /// must not widen the sandbox, and the agent refuses to run when
+    /// no root survives.
+    pub fn new(cfg: &LocalFsAgentConfig) -> Self {
+        let roots = cfg
+            .allowed_roots
+            .iter()
+            .filter_map(|r| match r.canonicalize() {
+                Ok(c) => Some(c),
+                Err(e) => {
+                    tracing::warn!(
+                        root = %r.display(),
+                        error = %e,
+                        "local-fs: allowed_root does not exist / cannot be canonicalised; dropped"
+                    );
+                    None
+                }
+            })
+            .collect();
+        Self {
+            roots,
+            follow_symlinks: cfg.follow_symlinks,
+        }
+    }
+
+    /// `false` when no allowed root survived canonicalisation — the
+    /// feature is disabled.
+    pub fn is_enabled(&self) -> bool {
+        !self.roots.is_empty()
+    }
+
+    /// The canonical allowed roots (for the LLM-facing description).
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
+    /// Resolve the `root` argument to one of the canonical allowed
+    /// roots. Exact canonical equality — a subdirectory of an
+    /// allowed root is NOT accepted as `root` (the `path` argument
+    /// is the way to reach inside).
+    pub fn resolve_root(&self, root_arg: &str) -> Result<PathBuf, AgentError> {
+        let trimmed = root_arg.trim();
+        if trimmed.is_empty() {
+            return Err(AgentError::InvalidArguments(
+                "`root` is required and must be one of the configured allowed_roots".into(),
+            ));
+        }
+        let as_path = Path::new(trimmed);
+        // Lexical guard on the root argument itself: `..` components
+        // are never meaningful in an allowed-root path.
+        if as_path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+        {
+            return Err(AgentError::InvalidArguments(
+                "`root` must not contain `..` components".into(),
+            ));
+        }
+        let canonical = as_path.canonicalize().map_err(|_| {
+            AgentError::InvalidArguments(format!(
+                "unknown root `{trimmed}` — it does not exist or is not one of the configured \
+                 allowed_roots"
+            ))
+        })?;
+        if !self.roots.contains(&canonical) {
+            return Err(AgentError::SandboxDenied(format!(
+                "root `{trimmed}` is not in the operator-configured allowed_roots"
+            )));
+        }
+        Ok(canonical)
+    }
+
+    /// Resolve `path_arg` (relative to the canonical `root`) to a
+    /// canonical path guaranteed to stay inside `root`. See the
+    /// module docs for the four layers.
+    pub fn resolve_target(&self, root: &Path, path_arg: &str) -> Result<PathBuf, AgentError> {
+        validate_relative_path(path_arg)?;
+        let joined = root.join(path_arg);
+        if !self.follow_symlinks {
+            refuse_symlink_components(root, &joined)?;
+        }
+        let canonical = joined.canonicalize().map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                AgentError::InvalidArguments(format!(
+                    "`{path_arg}` does not exist under the allowed root"
+                ))
+            } else {
+                AgentError::AgentFailed(format!("cannot resolve `{path_arg}`: {e}"))
+            }
+        })?;
+        if !canonical.starts_with(root) {
+            tracing::warn!(
+                root = %root.display(),
+                path = path_arg,
+                canonical = %canonical.display(),
+                "local-fs: refusing path that escapes the allowed root after canonicalisation"
+            );
+            return Err(AgentError::SandboxDenied(format!(
+                "`{path_arg}` resolves outside the allowed root"
+            )));
+        }
+        Ok(canonical)
+    }
+}
+
+/// Lexical validation of the relative `path` argument, run before
+/// any filesystem access: rejects empty, absolute, `..`-bearing and
+/// control-char paths.
+fn validate_relative_path(path_arg: &str) -> Result<(), AgentError> {
+    if path_arg.is_empty() {
+        return Err(AgentError::InvalidArguments(
+            "`path` must not be empty".into(),
+        ));
+    }
+    if path_arg.chars().any(|c| c.is_control()) {
+        return Err(AgentError::InvalidArguments(
+            "`path` must not contain control characters".into(),
+        ));
+    }
+    let p = Path::new(path_arg);
+    if p.is_absolute() {
+        return Err(AgentError::InvalidArguments(
+            "`path` must be relative to `root` (absolute paths are not allowed)".into(),
+        ));
+    }
+    for c in p.components() {
+        match c {
+            Component::Normal(_) | Component::CurDir => {}
+            _ => {
+                return Err(AgentError::InvalidArguments(
+                    "`path` must not contain `..` or root/prefix components".into(),
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Walk the components of `joined` below `root` and refuse the
+/// whole path when any component is a symlink (only called when
+/// `follow_symlinks = false`). The root itself is already
+/// canonical, so it is not re-checked.
+fn refuse_symlink_components(root: &Path, joined: &Path) -> Result<(), AgentError> {
+    let rel = joined.strip_prefix(root).unwrap_or_else(|_| Path::new(""));
+    let mut prefix = root.to_path_buf();
+    for comp in rel.components() {
+        if let Component::Normal(name) = comp {
+            prefix.push(name);
+        } else {
+            continue;
+        }
+        match std::fs::symlink_metadata(&prefix) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(AgentError::SandboxDenied(format!(
+                    "`{}` traverses a symlink, which is refused (follow_symlinks = false)",
+                    joined.display()
+                )));
+            }
+            Ok(_) => {}
+            // Vanished between the walk and the check: the
+            // canonicalise step right after reports the NotFound.
+            Err(_) => return Ok(()),
+        }
+    }
+    Ok(())
+}
+
+/// Match a relative path (`a/b/c.rs`, `/`-separated) against a glob
+/// pattern. `*` and `?` stay within one path segment, `**` matches
+/// zero or more whole segments, `[...]` is a char class within a
+/// segment (`!`/`^` negates). No filesystem access — pure matching
+/// so it can be unit-tested without a fixture tree.
+pub fn glob_match(pattern: &str, path: &str) -> bool {
+    let pat: Vec<&str> = pattern.split('/').collect();
+    let p: Vec<&str> = path.split('/').collect();
+    match_segments(&pat, &p)
+}
+
+fn match_segments(pat: &[&str], path: &[&str]) -> bool {
+    match pat.first() {
+        None => path.is_empty(),
+        Some(&"**") => (0..=path.len()).any(|i| match_segments(&pat[1..], &path[i..])),
+        Some(&seg) => {
+            !path.is_empty() && seg_match(seg, path[0]) && match_segments(&pat[1..], &path[1..])
+        }
+    }
+}
+
+fn seg_match(pat: &str, seg: &str) -> bool {
+    seg_match_chars(
+        &pat.chars().collect::<Vec<_>>(),
+        &seg.chars().collect::<Vec<_>>(),
+    )
+}
+
+fn seg_match_chars(p: &[char], s: &[char]) -> bool {
+    match p.first() {
+        None => s.is_empty(),
+        Some('*') => (0..=s.len()).any(|i| seg_match_chars(&p[1..], &s[i..])),
+        Some('?') => !s.is_empty() && seg_match_chars(&p[1..], &s[1..]),
+        Some('[') => {
+            if s.is_empty() {
+                return false;
+            }
+            let mut i = 1;
+            let negate = matches!(p.get(1), Some('!') | Some('^'));
+            if negate {
+                i = 2;
+            }
+            let c = s[0];
+            let mut matched = false;
+            while i < p.len() && p[i] != ']' {
+                if i + 2 < p.len() && p[i + 1] == '-' && p[i + 2] != ']' {
+                    if p[i] <= c && c <= p[i + 2] {
+                        matched = true;
+                    }
+                    i += 3;
+                } else {
+                    if p[i] == c {
+                        matched = true;
+                    }
+                    i += 1;
+                }
+            }
+            if i >= p.len() {
+                // Unterminated class: treat `[` as a literal.
+                return s[0] == '[' && seg_match_chars(&p[1..], &s[1..]);
+            }
+            (matched != negate) && seg_match_chars(&p[i + 1..], &s[1..])
+        }
+        Some(&c) => !s.is_empty() && s[0] == c && seg_match_chars(&p[1..], &s[1..]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glob_star_stays_in_segment() {
+        assert!(glob_match("*.rs", "main.rs"));
+        assert!(!glob_match("*.rs", "src/main.rs"));
+        assert!(glob_match("src/*.rs", "src/main.rs"));
+        assert!(!glob_match("src/*.rs", "src/a/main.rs"));
+    }
+
+    #[test]
+    fn glob_doublestar_crosses_segments() {
+        assert!(glob_match("**/*.rs", "main.rs"));
+        assert!(glob_match("**/*.rs", "src/a/main.rs"));
+        assert!(glob_match("src/**", "src/a/b/c.txt"));
+        assert!(glob_match("src/**/main.rs", "src/main.rs"));
+        assert!(!glob_match("**/*.rs", "src/main.py"));
+    }
+
+    #[test]
+    fn glob_question_and_class() {
+        assert!(glob_match("?.rs", "a.rs"));
+        assert!(!glob_match("?.rs", "ab.rs"));
+        assert!(glob_match("[abc].rs", "b.rs"));
+        assert!(!glob_match("[abc].rs", "d.rs"));
+        assert!(glob_match("[!abc].rs", "d.rs"));
+        assert!(glob_match("[a-c].rs", "b.rs"));
+        assert!(!glob_match("[a-c].rs", "e.rs"));
+    }
+
+    #[test]
+    fn relative_path_validation() {
+        assert!(validate_relative_path("src/main.rs").is_ok());
+        assert!(validate_relative_path("./src/main.rs").is_ok());
+        for bad in ["", "../etc/passwd", "a/../../b", "/abs/path", "a\0b"] {
+            assert!(
+                validate_relative_path(bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn binary_extension_detection() {
+        assert!(is_binary_path(Path::new("a/b.PNG")));
+        assert!(is_binary_path(Path::new("x.so")));
+        assert!(is_binary_path(Path::new("db.sqlite3")));
+        assert!(!is_binary_path(Path::new("src/main.rs")));
+        assert!(!is_binary_path(Path::new("README")));
+    }
+}

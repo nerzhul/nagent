@@ -53,8 +53,8 @@ pub use server::{Config, ConfigError};
 // canonical paths resolving unchanged for downstream users (lib,
 /// agents/*, llm/*, …).
 pub use agents::{
-    AgentConfig, DictionaryConfig, GithubConfig, MemoryConfig, ReadDocumentConfig, ShortcutConfig,
-    StockConfig, UnitConvertConfig, WeatherConfig, WebFetchConfig, WikipediaConfig,
+    AgentConfig, DictionaryConfig, GithubConfig, LocalFsConfig, MemoryConfig, ReadDocumentConfig,
+    ShortcutConfig, StockConfig, UnitConvertConfig, WeatherConfig, WebFetchConfig, WikipediaConfig,
     XTimelineConfig,
 };
 pub use allowed_origins::AllowedOriginsConfig;

@@ -80,6 +80,12 @@ pub struct AgentConfig {
     /// agents are only registered when the `shortcut-agent` cargo
     /// feature is on.
     pub shortcut: ShortcutConfig,
+    /// Knobs for the `local_list_files` / `local_read_file` agents
+    /// (plan 1795894436141 residual §2). The field is always
+    /// parsed; the actual agents are only registered when the
+    /// `local-fs-agent` cargo feature is on AND `allowed_roots` is
+    /// non-empty (empty = feature disabled).
+    pub local_fs: LocalFsConfig,
 }
 
 impl Default for AgentConfig {
@@ -99,6 +105,7 @@ impl Default for AgentConfig {
             email: EmailConfig::default(),
             github: GithubConfig::default(),
             shortcut: ShortcutConfig::default(),
+            local_fs: LocalFsConfig::default(),
         }
     }
 }
@@ -127,6 +134,7 @@ impl AgentConfig {
             email: EmailConfig::from_env_with_toml(toml.email.as_ref())?,
             github: GithubConfig::from_env_with_toml(toml.github.as_ref())?,
             shortcut: ShortcutConfig::from_env_with_toml(toml.shortcut.as_ref())?,
+            local_fs: LocalFsConfig::from_env_with_toml(toml.local_fs.as_ref())?,
         })
     }
 }
@@ -870,6 +878,13 @@ pub struct GithubConfig {
     /// In-process response cache TTL keyed by
     /// `(user_id, tool, args)`. `0` disables the cache.
     pub cache_ttl_secs: u64,
+    /// Persistent L2 cache TTL (the `github_cache` table behind
+    /// `nagent_github::GithubCacheStore`), keyed by
+    /// `(user_id, account, tool, args_hash)`. Survives restarts;
+    /// entries with an etag are revalidated with `If-None-Match`
+    /// (a 304 refreshes the entry without consuming quota).
+    /// Default 3 600 s (1 h); `0` disables L2.
+    pub cache_persist_ttl_secs: u64,
     /// Hostname allow-list applied to every GitHub API URL.
     /// Default `["api.github.com"]`. GitHub Enterprise Server
     /// deployments override `base_url` AND this list.
@@ -904,6 +919,7 @@ impl Default for GithubConfig {
             max_items: 100,
             max_body_bytes: 65_536,
             cache_ttl_secs: 60,
+            cache_persist_ttl_secs: 3_600,
             allowlist: vec!["api.github.com".to_string()],
             base_url: "https://api.github.com".to_string(),
             max_accounts: 8,
@@ -946,6 +962,12 @@ impl GithubConfig {
                 toml.cache_ttl_secs,
                 defaults.cache_ttl_secs,
                 "GITHUB_AGENT_CACHE_TTL_SECS",
+            )?,
+            cache_persist_ttl_secs: resolve_primitive(
+                env_opt("GITHUB_AGENT_CACHE_PERSIST_TTL_SECS").as_deref(),
+                toml.cache_persist_ttl_secs,
+                defaults.cache_persist_ttl_secs,
+                "GITHUB_AGENT_CACHE_PERSIST_TTL_SECS",
             )?,
             allowlist: resolve_csv(
                 env_opt("GITHUB_AGENT_ALLOWLIST").as_deref(),
@@ -997,6 +1019,91 @@ impl GithubConfig {
     }
 }
 
+/// Knobs for the `local_list_files` / `local_read_file` agents
+/// (plan 1795894436141 residual §2) — read-only local-filesystem
+/// tools sandboxed to `allowed_roots`.
+///
+/// The sandbox is fail-closed: an empty `allowed_roots` disables
+/// the feature (the descriptor table refuses to register the
+/// agents), and every path is canonicalised and confined to a
+/// canonical root before any read.
+#[derive(Debug, Clone)]
+pub struct LocalFsConfig {
+    /// Absolute paths the local-fs tools may read under. Empty =
+    /// feature disabled. TOML `[agents.local_fs].allowed_roots`,
+    /// env `LOCAL_FS_ALLOWED_ROOTS` (comma-separated).
+    pub allowed_roots: Vec<std::path::PathBuf>,
+    /// Hard cap on a single file's returned content (bytes).
+    /// Env `LOCAL_FS_MAX_FILE_BYTES`. Default 256 KiB.
+    pub max_file_bytes: usize,
+    /// Hard cap on the total content bytes one call may return.
+    /// Env `LOCAL_FS_MAX_TOTAL_BYTES`. Default 2 MiB.
+    pub max_total_bytes: usize,
+    /// Hard cap on the entries one `local_list_files` call returns.
+    /// Env `LOCAL_FS_MAX_FILES`. Default 500.
+    pub max_files: usize,
+    /// Follow symlinks whose target stays inside the root. When
+    /// `false` (default) any symlinked path component is refused.
+    /// Env `LOCAL_FS_FOLLOW_SYMLINKS`.
+    pub follow_symlinks: bool,
+}
+
+impl Default for LocalFsConfig {
+    fn default() -> Self {
+        Self {
+            allowed_roots: Vec::new(),
+            max_file_bytes: 256 * 1024,
+            max_total_bytes: 2 * 1024 * 1024,
+            max_files: 500,
+            follow_symlinks: false,
+        }
+    }
+}
+
+impl LocalFsConfig {
+    pub fn from_env_with_toml(
+        toml: Option<&crate::config::file::TomlLocalFsConfig>,
+    ) -> Result<Self, ConfigError> {
+        let defaults = Self::default();
+        let toml = toml.cloned().unwrap_or_default();
+        let roots_csv = resolve_csv(
+            env_opt("LOCAL_FS_ALLOWED_ROOTS").as_deref(),
+            toml.allowed_roots,
+            Vec::new(),
+        );
+        Ok(Self {
+            allowed_roots: roots_csv
+                .into_iter()
+                .map(std::path::PathBuf::from)
+                .collect(),
+            max_file_bytes: resolve_primitive(
+                env_opt("LOCAL_FS_MAX_FILE_BYTES").as_deref(),
+                toml.max_file_bytes,
+                defaults.max_file_bytes,
+                "LOCAL_FS_MAX_FILE_BYTES",
+            )?,
+            max_total_bytes: resolve_primitive(
+                env_opt("LOCAL_FS_MAX_TOTAL_BYTES").as_deref(),
+                toml.max_total_bytes,
+                defaults.max_total_bytes,
+                "LOCAL_FS_MAX_TOTAL_BYTES",
+            )?,
+            max_files: resolve_primitive(
+                env_opt("LOCAL_FS_MAX_FILES").as_deref(),
+                toml.max_files,
+                defaults.max_files,
+                "LOCAL_FS_MAX_FILES",
+            )?,
+            follow_symlinks: resolve_primitive(
+                env_opt("LOCAL_FS_FOLLOW_SYMLINKS").as_deref(),
+                toml.follow_symlinks,
+                defaults.follow_symlinks,
+                "LOCAL_FS_FOLLOW_SYMLINKS",
+            )?,
+        })
+    }
+}
+
 #[cfg(test)]
 mod github_config_tests {
     use super::*;
@@ -1010,6 +1117,7 @@ mod github_config_tests {
         assert_eq!(cfg.max_items, 100);
         assert_eq!(cfg.max_body_bytes, 65_536);
         assert_eq!(cfg.cache_ttl_secs, 60);
+        assert_eq!(cfg.cache_persist_ttl_secs, 3_600);
         assert_eq!(cfg.allowlist, vec!["api.github.com".to_string()]);
         assert_eq!(cfg.base_url, "https://api.github.com");
         assert_eq!(cfg.max_accounts, 8);
@@ -1031,6 +1139,7 @@ mod github_config_tests {
             max_items: Some(25),
             max_body_bytes: Some(1_024),
             cache_ttl_secs: Some(0),
+            cache_persist_ttl_secs: Some(120),
             allowlist: Some(vec!["ghes.example.com".to_string()]),
             base_url: Some("https://ghes.example.com/api/v3".to_string()),
             max_accounts: Some(3),
@@ -1045,6 +1154,7 @@ mod github_config_tests {
         assert_eq!(cfg.max_items, 25);
         assert_eq!(cfg.max_body_bytes, 1_024);
         assert_eq!(cfg.cache_ttl_secs, 0);
+        assert_eq!(cfg.cache_persist_ttl_secs, 120);
         assert_eq!(cfg.allowlist, vec!["ghes.example.com".to_string()]);
         assert_eq!(cfg.base_url, "https://ghes.example.com/api/v3");
         assert_eq!(cfg.max_accounts, 3);
@@ -1202,5 +1312,50 @@ mod shortcut_config_tests {
     fn agent_config_carries_shortcut_section() {
         let cfg = AgentConfig::from_env_with_toml(None).expect("defaults parse");
         assert_eq!(cfg.shortcut.base_url, "https://api.app.shortcut.com/api/v3");
+    }
+}
+
+#[cfg(test)]
+mod local_fs_config_tests {
+    use super::*;
+
+    #[test]
+    fn local_fs_defaults_match_docs() {
+        let cfg = LocalFsConfig::default();
+        assert!(cfg.allowed_roots.is_empty(), "empty = feature disabled");
+        assert_eq!(cfg.max_file_bytes, 256 * 1024);
+        assert_eq!(cfg.max_total_bytes, 2 * 1024 * 1024);
+        assert_eq!(cfg.max_files, 500);
+        assert!(!cfg.follow_symlinks);
+    }
+
+    #[test]
+    fn local_fs_from_env_with_toml_prefers_toml_over_default() {
+        let toml = crate::config::file::TomlLocalFsConfig {
+            allowed_roots: Some(vec!["/srv/repos".to_string(), "/home/alice".to_string()]),
+            max_file_bytes: Some(1_024),
+            max_total_bytes: Some(4_096),
+            max_files: Some(50),
+            follow_symlinks: Some(true),
+        };
+        let cfg = LocalFsConfig::from_env_with_toml(Some(&toml)).expect("parses");
+        assert_eq!(
+            cfg.allowed_roots,
+            vec![
+                std::path::PathBuf::from("/srv/repos"),
+                std::path::PathBuf::from("/home/alice")
+            ]
+        );
+        assert_eq!(cfg.max_file_bytes, 1_024);
+        assert_eq!(cfg.max_total_bytes, 4_096);
+        assert_eq!(cfg.max_files, 50);
+        assert!(cfg.follow_symlinks);
+    }
+
+    #[test]
+    fn agent_config_carries_local_fs_section() {
+        let cfg = AgentConfig::from_env_with_toml(None).expect("defaults parse");
+        assert!(cfg.local_fs.allowed_roots.is_empty());
+        assert_eq!(cfg.local_fs.max_files, 500);
     }
 }

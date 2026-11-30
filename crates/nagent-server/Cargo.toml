@@ -34,6 +34,10 @@ github-agent = ["nagent-agents/github-agent"]
 # `POST /api/integrations/shortcut/probe` endpoint (plan
 # 1795597719369).
 shortcut-agent = ["nagent-agents/shortcut-agent"]
+# `local_list_files` / `local_read_file` — read-only local-FS
+# tools sandboxed to `[agents.local_fs].allowed_roots` (plan
+# 1795894436141 residual §2).
+local-fs-agent = ["nagent-agents/local-fs-agent"]
 # `search_tools` meta-agent + BM25 router. Always compiled in
 # alongside `all-agents` so every target that dispatches tools
 # has the discovery surface.
@@ -61,6 +65,7 @@ all-agents = [
     "email-agent",
     "github-agent",
     "shortcut-agent",
+    "local-fs-agent",
     "tool-search-agent",
 ]
 # Piper TTS; pulls piper-rs + ort + espeak-ng FFI through

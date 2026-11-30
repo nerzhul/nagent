@@ -12,9 +12,15 @@ timeout_ms = 10_000
 max_items = 100
 # Cap on issue / PR / file bodies the LLM ever sees (bytes).
 max_body_bytes = 65_536
-# In-process response cache TTL, keyed by
+# In-process (L1) response cache TTL, keyed by
 # (user_id, account, tool, args). 0 disables the cache.
 cache_ttl_secs = 60
+# Persistent (L2) cache TTL in the github_cache table, keyed by
+# (user_id, account, tool, args_hash). Survives restarts; entries
+# with an etag are revalidated with If-None-Match on L1 miss (a 304
+# refreshes the entry without consuming rate-limit quota).
+# 0 disables L2.
+cache_persist_ttl_secs = 3_600
 # Hostname allow-list applied to every GitHub API URL (SSRF
 # fail-closed). Set together with base_url for GitHub Enterprise
 # Server.
@@ -35,6 +41,7 @@ aggregate_concurrency = 4
 #   GITHUB_AGENT_MAX_ITEMS
 #   GITHUB_AGENT_MAX_BODY_BYTES
 #   GITHUB_AGENT_CACHE_TTL_SECS
+#   GITHUB_AGENT_CACHE_PERSIST_TTL_SECS
 #   GITHUB_AGENT_ALLOWLIST            (comma-separated)
 #   GITHUB_AGENT_BASE_URL
 #   GITHUB_AGENT_MAX_ACCOUNTS

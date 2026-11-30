@@ -42,6 +42,7 @@
 //! is not.
 
 pub mod accounts;
+pub mod cache_store;
 pub mod client;
 pub mod project;
 
@@ -50,12 +51,16 @@ pub use accounts::{
     parse_accounts, serialize_accounts, valid_account_name, AccountDef, ALL_ACCOUNTS,
     DEFAULT_ACCOUNT_NAME, MAX_ORGS_PER_ACCOUNT,
 };
+pub use cache_store::{
+    global_cache_store, set_global_cache_store, CacheStoreKey, CacheStoreRow, GithubCacheStore,
+};
 pub use client::{
-    build_url, ci_status, get_pr_detail, get_repo, list_dashboard_prs, list_dashboard_prs_multi,
-    list_owner_repos, list_owners, list_prs_for_repo, redact_authorization, resolve_repo_account,
-    truncate, valid_owner_name, valid_repo_full_name, AccountToken, DashboardPrsQuery,
-    GithubClient, MultiDashboardPrsQuery, RepoPrsQuery, ACCEPT_DIFF, ACCEPT_JSON,
-    GITHUB_API_VERSION, MAX_DASHBOARD_REPOS, MAX_RAW_RESPONSE_BYTES,
+    args_hash, build_url, ci_status, get_pr_detail, get_repo, list_dashboard_prs,
+    list_dashboard_prs_multi, list_owner_repos, list_owners, list_prs_for_repo,
+    redact_authorization, resolve_repo_account, truncate, valid_owner_name, valid_repo_full_name,
+    AccountToken, CachedGetRequest, DashboardPrsQuery, GetCached, GithubClient,
+    MultiDashboardPrsQuery, RepoPrsQuery, ACCEPT_DIFF, ACCEPT_JSON, GITHUB_API_VERSION,
+    MAX_DASHBOARD_REPOS, MAX_RAW_RESPONSE_BYTES,
 };
 pub use project::{
     first_line, project_code_hit, project_commit_detail, project_file_change, project_pr_commit,
@@ -122,6 +127,15 @@ pub struct GithubConfig {
     /// PAT quota is 5 000 req/h, so a short TTL keeps repeated
     /// "what's open?" questions cheap.
     pub cache_ttl_secs: u64,
+    /// Persistent L2 cache TTL (the `github_cache` table behind the
+    /// [`crate::cache_store::GithubCacheStore`] trait), keyed by
+    /// `(user_id, account, tool, args_hash)`. Survives restarts;
+    /// entries with an etag are revalidated with `If-None-Match`
+    /// (a 304 refreshes the entry without consuming quota).
+    /// Default 3 600 s (1 h); `0` disables L2. Payloads are response
+    /// projections, so no credential can land in the table
+    /// (AGENTS.md §6).
+    pub cache_persist_ttl_secs: u64,
     /// Hostname allow-list applied by the egress client to every
     /// GitHub API URL. Default `["api.github.com"]`. A GitHub
     /// Enterprise Server deployment overrides `base_url` AND this
@@ -159,6 +173,7 @@ impl Default for GithubConfig {
             max_items: 100,
             max_body_bytes: 65_536,
             cache_ttl_secs: 60,
+            cache_persist_ttl_secs: 3_600,
             allowlist: vec!["api.github.com".to_string()],
             base_url: "https://api.github.com".to_string(),
             max_accounts: 8,

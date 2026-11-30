@@ -54,6 +54,7 @@ pub mod credentials;
 pub mod documents;
 pub mod error;
 pub mod events;
+pub mod github_cache;
 pub mod memories;
 pub mod migrate;
 pub mod passkeys;
@@ -76,10 +77,10 @@ pub use pool::{DbEngine, DbOptions};
 // domain module they came from.
 pub use error::Error;
 pub use types::{
-    AuthUser, AuthUserRecord, DocumentRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
-    NewAuthEvent, NewMemoryRequest, NewPasskeyRecord, NewSavedPrompt, PasskeyRecord, SavedPrompt,
-    SessionRecord, SessionSource, SessionTokenHash, UserCredentialRow, UserPreferences,
-    SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
+    AuthUser, AuthUserRecord, DocumentRow, GithubCacheRow, MemoryMeta, MemoryRow, MigrationRow,
+    MigrationStatus, NewAuthEvent, NewGithubCacheEntry, NewMemoryRequest, NewPasskeyRecord,
+    NewSavedPrompt, PasskeyRecord, SavedPrompt, SessionRecord, SessionSource, SessionTokenHash,
+    UserCredentialRow, UserPreferences, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -170,6 +171,7 @@ impl Db {
             chat_messages: chat_messages::ChatMessages::new(&self.pool),
             memories: memories::Memories::new(&self.pool),
             saved_prompts: saved_prompts::SavedPrompts::new(&self.pool),
+            github_cache: github_cache::GithubCache::new(&self.pool),
         }
     }
 
@@ -481,6 +483,7 @@ pub struct AdminDb {
     pub chat_messages: chat_messages::ChatMessages,
     pub memories: memories::Memories,
     pub saved_prompts: saved_prompts::SavedPrompts,
+    pub github_cache: github_cache::GithubCache,
 }
 
 impl AdminDb {
@@ -500,6 +503,7 @@ impl AdminDb {
             chat_messages: chat_messages::ChatMessages::new(pool),
             memories: memories::Memories::new(pool),
             saved_prompts: saved_prompts::SavedPrompts::new(pool),
+            github_cache: github_cache::GithubCache::new(pool),
         }
     }
 }

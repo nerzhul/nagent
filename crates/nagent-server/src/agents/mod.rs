@@ -21,6 +21,7 @@
 //!   module wraps it with the server-only `read_document`
 //!   registration.
 
+pub mod github_cache_store;
 pub mod routes;
 
 use std::sync::Arc;
@@ -708,6 +709,7 @@ pub fn build_registry(
         email: cfg.email.clone().into(),
         github: cfg.github.clone().into(),
         shortcut: cfg.shortcut.clone().into(),
+        local_fs: cfg.local_fs.clone().into(),
         // Plan 1791317253718: the `search_tools` meta-agent has
         // its own per-feature knob (`default_top_k`); the v1
         // server-side config does not surface it — `default()` is
@@ -941,6 +943,7 @@ impl From<crate::config::agents::GithubConfig> for nagent_agents::GithubAgentCon
             max_items: c.max_items,
             max_body_bytes: c.max_body_bytes,
             cache_ttl_secs: c.cache_ttl_secs,
+            cache_persist_ttl_secs: c.cache_persist_ttl_secs,
             allowlist: c.allowlist,
             base_url: c.base_url,
             max_accounts: c.max_accounts,
@@ -963,6 +966,18 @@ impl From<crate::config::agents::ShortcutConfig> for nagent_agents::ShortcutAgen
             allowlist: c.allowlist,
             base_url: c.base_url,
             backlog_query: c.backlog_query,
+        }
+    }
+}
+
+impl From<crate::config::agents::LocalFsConfig> for nagent_agents::LocalFsAgentConfig {
+    fn from(c: crate::config::agents::LocalFsConfig) -> Self {
+        Self {
+            allowed_roots: c.allowed_roots,
+            max_file_bytes: c.max_file_bytes,
+            max_total_bytes: c.max_total_bytes,
+            max_files: c.max_files,
+            follow_symlinks: c.follow_symlinks,
         }
     }
 }

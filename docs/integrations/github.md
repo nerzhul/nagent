@@ -383,7 +383,8 @@ an account filter dropdown.
 timeout_ms             = 10_000
 max_items              = 100        # hard cap on `limit` for every list tool
 max_body_bytes         = 65_536     # cap on issue/PR/file bodies the LLM sees
-cache_ttl_secs         = 60         # 0 disables the in-process cache
+cache_ttl_secs         = 60         # 0 disables the in-process cache (L1)
+cache_persist_ttl_secs = 3_600      # persistent L2 cache (github_cache table); 0 disables L2
 allowlist              = ["api.github.com"]
 base_url               = "https://api.github.com"   # overridable for tests / GHES
 max_accounts           = 8          # cap on the github.accounts blob
@@ -403,6 +404,7 @@ precedence):
 | `agents.github.max_items`      | `GITHUB_AGENT_MAX_ITEMS`         |
 | `agents.github.max_body_bytes` | `GITHUB_AGENT_MAX_BODY_BYTES`    |
 | `agents.github.cache_ttl_secs` | `GITHUB_AGENT_CACHE_TTL_SECS`    |
+| `agents.github.cache_persist_ttl_secs` | `GITHUB_AGENT_CACHE_PERSIST_TTL_SECS` |
 | `agents.github.allowlist`      | `GITHUB_AGENT_ALLOWLIST`         |
 | `agents.github.base_url`       | `GITHUB_AGENT_BASE_URL`          |
 | `agents.github.max_accounts`   | `GITHUB_AGENT_MAX_ACCOUNTS`      |
@@ -436,12 +438,27 @@ allowlist = ["ghes.example.com"]
   `Retry-After` / `X-RateLimit-Reset` hint; 404 → upstream 404;
   any other non-2xx → upstream error with the body truncated to
   2 KiB.
-- **Cache** — responses are cached in-process per
-  `(user_id, account, tool, args)` for `cache_ttl_secs` (default
-  60 s), so the same call against two different accounts never
-  shares a cache entry. GitHub PAT quota is 5 000 req/h **per
-  token**, so repeated "what's open?" questions stay cheap.
-  `cache_ttl_secs = 0` disables it.
+- **Cache** — a two-tier cache keeps repeated "what's open?"
+  questions cheap against the 5 000 req/h **per token** quota:
+  - **L1** — in-process map per `(user_id, account, tool, args)`
+    for `cache_ttl_secs` (default 60 s; `0` disables L1). The same
+    call against two different accounts never shares an entry.
+  - **L2** — the persistent `github_cache` table (migration
+    `0015`), keyed by `(user_id, account, tool, args_hash)` with
+    TTL `cache_persist_ttl_secs` (default 1 h; `0` disables L2), so
+    entries survive restarts. Rows store the **projected**
+    response plus the upstream `ETag`; on an L1 miss with an L2
+    etag the client revalidates with `If-None-Match` — a `304`
+    refreshes the entry for free (GitHub does not bill 304s), a
+    `200` replaces the payload. Payloads are LLM-shaped
+    projections, so no credential can leak into the table.
+  - A background sweeper deletes expired L2 rows every 10 min.
+- **Rate limit** — `X-RateLimit-Remaining` / `X-RateLimit-Reset`
+  are tracked per `(user_id, account)` from every response; when
+  the remaining quota hits 0 before the reset, calls short-circuit
+  with a `RateLimited` hint instead of burning requests (403/429
+  with `X-RateLimit-Remaining: 0` map to the same error on the
+  wire).
 - **Body cap** — issue/PR bodies and file contents are truncated
   at `max_body_bytes` (default 64 KiB) with a `…[truncated]`
   marker before the LLM sees them. The project-analysis tools add

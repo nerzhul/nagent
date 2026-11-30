@@ -71,6 +71,19 @@ impl GithubClient {
         }
     }
 
+    /// Attach a persistent L2 cache store (tests, or a server that
+    /// builds clients outside the descriptor table). Production
+    /// descriptor-built clients pick up the process-wide store
+    /// installed by `nagent_github::set_global_cache_store`.
+    pub fn with_cache_store(
+        self,
+        store: std::sync::Arc<dyn nagent_github::GithubCacheStore>,
+    ) -> Self {
+        Self {
+            inner: self.inner.with_cache_store(store),
+        }
+    }
+
     /// Resolve the per-user personal access token as the
     /// `"default"` account. Missing field surfaces as
     /// `CredentialsMissing` so the chat UI prompts the user to
@@ -129,6 +142,23 @@ impl GithubClient {
     ) -> Result<Value, AgentError> {
         self.inner
             .get(&account.token, path, query)
+            .await
+            .map_err(AgentError::from)
+    }
+
+    /// Rate-limit-aware variant of [`Self::get_with_account`]: takes
+    /// the `user_id` so the client can short-circuit when the
+    /// account's tracked quota is exhausted and record the response
+    /// `X-RateLimit-*` headers (plan 1795894436141 residual §1.3).
+    pub async fn get_with_account_tracked(
+        &self,
+        user_id: uuid::Uuid,
+        account: &super::accounts::Account,
+        path: &str,
+        query: &[(String, String)],
+    ) -> Result<Value, AgentError> {
+        self.inner
+            .get_tracked(&account.token, user_id, &account.name, path, query)
             .await
             .map_err(AgentError::from)
     }

@@ -96,11 +96,14 @@ use serde_json::Value;
 use crate::agents::{AgentError, ConfirmationDecision, UserContext};
 use crate::GithubAgentConfig;
 
-/// Run one tool end-to-end for one resolved account: cache lookup
-/// → authenticated GET → projection → JSON encode → cache store.
-/// `project` receives the raw upstream JSON and the agent config
-/// and returns the LLM-facing envelope. The cache key is
-/// `(user_id, account_name, tool, args)` (plan §1.3).
+/// Run one tool end-to-end for one resolved account through the
+/// two-tier cache (plan 1795894436141 residual §1):
+/// L1 hit / live L2 row → served without network; L2 row with an
+/// etag → `If-None-Match` revalidation (a `304` refreshes the entry
+/// for free); otherwise an authenticated GET → projection → JSON
+/// encode → cache store (L1 + L2). `project` receives the raw
+/// upstream JSON and the agent config and returns the LLM-facing
+/// envelope. The cache key is `(user_id, account_name, tool, args)`.
 pub(crate) async fn run<F>(
     client: &GithubClient,
     ctx: &UserContext,
@@ -114,24 +117,51 @@ where
     F: FnOnce(&Value, &GithubAgentConfig) -> Value,
 {
     let (path, query) = endpoint;
-    if let Some(cached) = client.cache_get(ctx.user_id(), &account.name, tool, args) {
-        tracing::debug!(agent = tool, account = %account.name, user_id = %ctx.user_id(), "github cache hit");
-        return Ok(cached);
+    use nagent_github::GetCached;
+    match client
+        .get_cached(&nagent_github::CachedGetRequest {
+            token: &account.token,
+            user_id: ctx.user_id(),
+            account: &account.name,
+            tool,
+            args,
+            path,
+            query: &query,
+            accept: nagent_github::ACCEPT_JSON,
+        })
+        .await
+        .map_err(AgentError::from)?
+    {
+        GetCached::Cached { payload } | GetCached::NotModified { payload } => {
+            tracing::debug!(agent = tool, account = %account.name, user_id = %ctx.user_id(), "github cache hit");
+            Ok(payload)
+        }
+        GetCached::Fetched { body, etag } => {
+            let raw: Value = serde_json::from_str(&body)
+                .map_err(|e| AgentError::AgentFailed(format!("github parse: {e}")))?;
+            let out = project(&raw, &client.cfg);
+            let encoded = serde_json::to_string(&out)
+                .map_err(|e| AgentError::AgentFailed(format!("github encode: {e}")))?;
+            client
+                .cache_put_tiered(
+                    ctx.user_id(),
+                    &account.name,
+                    tool,
+                    args,
+                    encoded.clone(),
+                    etag,
+                )
+                .await;
+            Ok(encoded)
+        }
     }
-    let raw = client.get_with_account(account, path, &query).await?;
-    let out = project(&raw, &client.cfg);
-    let encoded = serde_json::to_string(&out)
-        .map_err(|e| AgentError::AgentFailed(format!("github encode: {e}")))?;
-    client.cache_put(ctx.user_id(), &account.name, tool, args, encoded.clone());
-    Ok(encoded)
 }
 
-/// Text variant of [`run`]: same cache lookup → authenticated
-/// GET → projection → cache store funnel, but the upstream reply
-/// is raw text (not JSON) and the request carries a custom
-/// `Accept` header. `endpoint` is `(path, query, accept)` — e.g.
-/// `ACCEPT_DIFF` for the PR diff endpoint. `project` receives the
-/// body as `&str`.
+/// Text variant of [`run`]: same two-tier cache + revalidation
+/// funnel, but the upstream reply is raw text (not JSON) and the
+/// request carries a custom `Accept` header. `endpoint` is
+/// `(path, query, accept)` — e.g. `ACCEPT_DIFF` for the PR diff
+/// endpoint. `project` receives the body as `&str`.
 pub(crate) async fn run_text<F>(
     client: &GithubClient,
     ctx: &UserContext,
@@ -145,18 +175,42 @@ where
     F: FnOnce(&str, &GithubAgentConfig) -> Value,
 {
     let (path, query, accept) = endpoint;
-    if let Some(cached) = client.cache_get(ctx.user_id(), &account.name, tool, args) {
-        tracing::debug!(agent = tool, account = %account.name, user_id = %ctx.user_id(), "github cache hit");
-        return Ok(cached);
+    use nagent_github::GetCached;
+    match client
+        .get_cached(&nagent_github::CachedGetRequest {
+            token: &account.token,
+            user_id: ctx.user_id(),
+            account: &account.name,
+            tool,
+            args,
+            path,
+            query: &query,
+            accept,
+        })
+        .await
+        .map_err(AgentError::from)?
+    {
+        GetCached::Cached { payload } | GetCached::NotModified { payload } => {
+            tracing::debug!(agent = tool, account = %account.name, user_id = %ctx.user_id(), "github cache hit");
+            Ok(payload)
+        }
+        GetCached::Fetched { body, etag } => {
+            let out = project(&body, &client.cfg);
+            let encoded = serde_json::to_string(&out)
+                .map_err(|e| AgentError::AgentFailed(format!("github encode: {e}")))?;
+            client
+                .cache_put_tiered(
+                    ctx.user_id(),
+                    &account.name,
+                    tool,
+                    args,
+                    encoded.clone(),
+                    etag,
+                )
+                .await;
+            Ok(encoded)
+        }
     }
-    let text = client
-        .get_text_with_account(account, path, &query, accept)
-        .await?;
-    let out = project(&text, &client.cfg);
-    let encoded = serde_json::to_string(&out)
-        .map_err(|e| AgentError::AgentFailed(format!("github encode: {e}")))?;
-    client.cache_put(ctx.user_id(), &account.name, tool, args, encoded.clone());
-    Ok(encoded)
 }
 
 /// Paginated variant of [`run`]: walks up to
@@ -182,9 +236,17 @@ where
     F: FnOnce(&Value, &GithubAgentConfig) -> Value,
 {
     let (path, query) = endpoint;
-    if let Some(cached) = client.cache_get(ctx.user_id(), &account.name, tool, args) {
+    if let Some(cached) = client
+        .cache_get_tiered(ctx.user_id(), &account.name, tool, args)
+        .await
+    {
         tracing::debug!(agent = tool, account = %account.name, user_id = %ctx.user_id(), "github cache hit");
         return Ok(cached);
+    }
+    // Rate-limit short-circuit before burning page requests (the
+    // paginated walk spends one quota unit per page).
+    if let Some(e) = client.rate_limit_short_circuit(ctx.user_id(), &account.name) {
+        return Err(AgentError::from(e));
     }
     let per_page = query
         .iter()
@@ -198,7 +260,9 @@ where
     for page in 1..=max_pages {
         let mut q = query.clone();
         q.push(("page".to_string(), page.to_string()));
-        let raw = client.get_with_account(account, path, &q).await?;
+        let raw = client
+            .get_with_account_tracked(ctx.user_id(), account, path, &q)
+            .await?;
         let Some(arr) = raw.as_array() else {
             return Err(AgentError::AgentFailed(format!(
                 "github {tool}: expected a JSON array from `{path}`, got {}",
@@ -226,7 +290,19 @@ where
     let out = project(&wrapped, &client.cfg);
     let encoded = serde_json::to_string(&out)
         .map_err(|e| AgentError::AgentFailed(format!("github encode: {e}")))?;
-    client.cache_put(ctx.user_id(), &account.name, tool, args, encoded.clone());
+    // Paginated merges have no single upstream etag — persist with
+    // `etag: None` (the entry is served from L2 while live, and
+    // re-fetched plainly once expired).
+    client
+        .cache_put_tiered(
+            ctx.user_id(),
+            &account.name,
+            tool,
+            args,
+            encoded.clone(),
+            None,
+        )
+        .await;
     Ok(encoded)
 }
 
@@ -352,8 +428,11 @@ where
         set.spawn(async move {
             let _permit = sem.acquire_owned().await;
             // Per-account item cache (distinct namespace from the
-            // single-account envelope cache).
-            if let Some(cached) = client.cache_get(user_id, &acc.name, &items_tool, &args) {
+            // single-account envelope cache), two-tier: L1 + L2.
+            if let Some(cached) = client
+                .cache_get_tiered(user_id, &acc.name, &items_tool, &args)
+                .await
+            {
                 return match serde_json::from_str::<Vec<Value>>(&cached) {
                     Ok(items) => Ok((acc.name.clone(), items, Value::Null)),
                     Err(e) => Err((
@@ -365,7 +444,9 @@ where
             match call(acc.clone()).await {
                 Ok((items, meta)) => {
                     if let Ok(encoded) = serde_json::to_string(&items) {
-                        client.cache_put(user_id, &acc.name, &items_tool, &args, encoded);
+                        client
+                            .cache_put_tiered(user_id, &acc.name, &items_tool, &args, encoded, None)
+                            .await;
                     }
                     Ok((acc.name, items, meta))
                 }
@@ -708,12 +789,17 @@ mod loopback {
         }
     }
 
+    /// One captured request: `(request line, Authorization, Accept,
+    /// If-None-Match)`.
+    type CapturedRequest = (String, String, String, String);
+    type CapturedRequests = Arc<Mutex<Vec<CapturedRequest>>>;
+
     struct Fixture {
         addr: SocketAddr,
         /// Captured request lines (`GET /path?query HTTP/1.1`)
-        /// plus the `Authorization` and `Accept` header values of
-        /// each request.
-        requests: Arc<Mutex<Vec<(String, String, String)>>>,
+        /// plus the `Authorization`, `Accept` and `If-None-Match`
+        /// header values of each request.
+        requests: CapturedRequests,
         _task: tokio::task::JoinHandle<()>,
     }
 
@@ -721,8 +807,7 @@ mod loopback {
         async fn start() -> Self {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
-            let requests: Arc<Mutex<Vec<(String, String, String)>>> =
-                Arc::new(Mutex::new(Vec::new()));
+            let requests: CapturedRequests = Arc::new(Mutex::new(Vec::new()));
             let req_clone = requests.clone();
             let task = tokio::spawn(async move {
                 loop {
@@ -765,16 +850,27 @@ mod loopback {
                                     .unwrap_or_default()
                             })
                             .unwrap_or_default();
-                        req_clone
-                            .lock()
-                            .unwrap()
-                            .push((request_line.clone(), auth, accept));
+                        let if_none_match = text
+                            .lines()
+                            .find(|l| l.to_ascii_lowercase().starts_with("if-none-match:"))
+                            .map(|l| {
+                                l.split_once(':')
+                                    .map(|(_, v)| v.trim().to_string())
+                                    .unwrap_or_default()
+                            })
+                            .unwrap_or_default();
+                        req_clone.lock().unwrap().push((
+                            request_line.clone(),
+                            auth,
+                            accept,
+                            if_none_match.clone(),
+                        ));
                         let path = request_line
                             .split_whitespace()
                             .nth(1)
                             .unwrap_or("/")
                             .to_string();
-                        let (status, reason, extra, body) = route(&path);
+                        let (status, reason, extra, body) = route(&path, &if_none_match);
                         let mut resp = format!(
                             "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n",
                             body.len()
@@ -800,15 +896,53 @@ mod loopback {
             format!("http://{}", self.addr)
         }
 
-        fn requests(&self) -> Vec<(String, String, String)> {
+        fn requests(&self) -> Vec<CapturedRequest> {
             self.requests.lock().unwrap().clone()
         }
     }
 
     /// Route table for the fixture. Paths are matched on the
-    /// exact request target (path + query).
-    fn route(path: &str) -> (u16, &'static str, Vec<(&'static str, String)>, String) {
+    /// exact request target (path + query); `if_none_match` carries
+    /// the request's `If-None-Match` header value (empty when
+    /// absent) so the ETag routes can answer 304.
+    fn route(
+        path: &str,
+        if_none_match: &str,
+    ) -> (u16, &'static str, Vec<(&'static str, String)>, String) {
         let json = |v: Value| v.to_string();
+        // ETag route: `ETag: "v1"` on a plain GET; a conditional
+        // request carrying `If-None-Match: "v1"` gets a 304 with an
+        // empty body (GitHub does not bill 304s).
+        if path == "/etag/thing" {
+            if if_none_match == "\"v1\"" {
+                return (
+                    304,
+                    "Not Modified",
+                    vec![("etag", "\"v1\"".to_string())],
+                    String::new(),
+                );
+            }
+            return (
+                200,
+                "OK",
+                vec![("etag", "\"v1\"".to_string())],
+                json(json!({"thing": "v1-body", "n": 1})),
+            );
+        }
+        // Quota route: a 200 whose rate-limit headers say the
+        // primary quota is exhausted until ~30 min from now.
+        if path == "/quota/now" {
+            let reset = chrono::Utc::now().timestamp() + 1_800;
+            return (
+                200,
+                "OK",
+                vec![
+                    ("x-ratelimit-remaining", "0".to_string()),
+                    ("x-ratelimit-reset", reset.to_string()),
+                ],
+                json(json!({"ok": true})),
+            );
+        }
         if path == "/user" {
             return (
                 200,
@@ -1937,5 +2071,440 @@ mod loopback {
         let reqs = fx.requests();
         let last = reqs.last().unwrap();
         assert_eq!(last.1, format!("Bearer {TOKEN_A}"));
+    }
+
+    // ------------------------------------------------------------------
+    // Plan 1795894436141 residual §1: two-tier cache (L1 + persistent
+    // L2), ETag revalidation (304 free / 200 refresh), rate-limit
+    // short-circuit, per-account L2 isolation.
+    // ------------------------------------------------------------------
+
+    /// In-memory `GithubCacheStore` for the two-tier cache tests.
+    type StoreKey = (uuid::Uuid, String, String, String);
+
+    #[derive(Default)]
+    struct MemStore {
+        rows: Mutex<std::collections::HashMap<StoreKey, nagent_github::CacheStoreRow>>,
+    }
+
+    #[async_trait::async_trait]
+    impl nagent_github::GithubCacheStore for MemStore {
+        async fn get(
+            &self,
+            key: &nagent_github::CacheStoreKey<'_>,
+        ) -> Option<nagent_github::CacheStoreRow> {
+            self.rows
+                .lock()
+                .unwrap()
+                .get(&(
+                    key.user_id,
+                    key.account.to_string(),
+                    key.tool.to_string(),
+                    key.args_hash.to_string(),
+                ))
+                .cloned()
+        }
+        async fn put(
+            &self,
+            key: &nagent_github::CacheStoreKey<'_>,
+            payload: &str,
+            etag: Option<&str>,
+            fetched_at: chrono::DateTime<chrono::Utc>,
+            expires_at: chrono::DateTime<chrono::Utc>,
+        ) {
+            self.rows.lock().unwrap().insert(
+                (
+                    key.user_id,
+                    key.account.to_string(),
+                    key.tool.to_string(),
+                    key.args_hash.to_string(),
+                ),
+                nagent_github::CacheStoreRow {
+                    payload: payload.to_string(),
+                    etag: etag.map(str::to_string),
+                    fetched_at,
+                    expires_at,
+                },
+            );
+        }
+        async fn touch(
+            &self,
+            key: &nagent_github::CacheStoreKey<'_>,
+            fetched_at: chrono::DateTime<chrono::Utc>,
+            expires_at: chrono::DateTime<chrono::Utc>,
+        ) {
+            if let Some(row) = self.rows.lock().unwrap().get_mut(&(
+                key.user_id,
+                key.account.to_string(),
+                key.tool.to_string(),
+                key.args_hash.to_string(),
+            )) {
+                row.fetched_at = fetched_at;
+                row.expires_at = expires_at;
+            }
+        }
+    }
+
+    impl MemStore {
+        fn row(
+            &self,
+            user_id: uuid::Uuid,
+            account: &str,
+            tool: &str,
+            args: &Value,
+        ) -> Option<nagent_github::CacheStoreRow> {
+            self.get_blocking(user_id, account, tool, &nagent_github::args_hash(args))
+        }
+        fn get_blocking(
+            &self,
+            user_id: uuid::Uuid,
+            account: &str,
+            tool: &str,
+            args_hash: &str,
+        ) -> Option<nagent_github::CacheStoreRow> {
+            self.rows
+                .lock()
+                .unwrap()
+                .get(&(
+                    user_id,
+                    account.to_string(),
+                    tool.to_string(),
+                    args_hash.to_string(),
+                ))
+                .cloned()
+        }
+        fn seed(
+            &self,
+            user_id: uuid::Uuid,
+            account: &str,
+            tool: &str,
+            args: &Value,
+            row: nagent_github::CacheStoreRow,
+        ) {
+            self.rows.lock().unwrap().insert(
+                (
+                    user_id,
+                    account.to_string(),
+                    tool.to_string(),
+                    nagent_github::args_hash(args),
+                ),
+                row,
+            );
+        }
+    }
+
+    fn store_row(
+        payload: &str,
+        etag: Option<&str>,
+        expires_in_secs: i64,
+    ) -> nagent_github::CacheStoreRow {
+        let now = chrono::Utc::now();
+        nagent_github::CacheStoreRow {
+            payload: payload.to_string(),
+            etag: etag.map(str::to_string),
+            fetched_at: now,
+            expires_at: now + chrono::Duration::seconds(expires_in_secs),
+        }
+    }
+
+    #[tokio::test]
+    async fn l2_revalidation_304_after_restart_serves_cached_payload() {
+        let fx = Fixture::start().await;
+        let store = Arc::new(MemStore::default());
+        let client_a = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new())
+            .with_cache_store(store.clone());
+        let ctx = test_ctx();
+        let account = default_account();
+        let args = json!({"x": 1});
+        // First call: plain GET (200 + ETag "v1"), stored in L1+L2.
+        let out1 = run(
+            &client_a,
+            &ctx,
+            &account,
+            "github_test_etag",
+            &args,
+            ("/etag/thing", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(out1.contains("v1-body"));
+        assert_eq!(fx.requests().len(), 1);
+        assert_eq!(fx.requests()[0].3, "", "first call sends no If-None-Match");
+        let uid = ctx.user_id();
+        let row = store
+            .row(uid, "default", "github_test_etag", &args)
+            .unwrap();
+        assert_eq!(row.etag.as_deref(), Some("\"v1\""));
+
+        // "Restart": a fresh client (empty L1) sharing the L2 store.
+        // L1 miss → L2 row has an etag → conditional GET → 304 →
+        // the stored projection is served, the entry refreshed.
+        let client_b = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new())
+            .with_cache_store(store.clone());
+        let out2 = run(
+            &client_b,
+            &ctx,
+            &account,
+            "github_test_etag",
+            &args,
+            ("/etag/thing", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out1, out2, "the 304 path serves the L2 payload verbatim");
+        let reqs = fx.requests();
+        assert_eq!(reqs.len(), 2, "exactly one revalidation request");
+        assert_eq!(
+            reqs[1].3, "\"v1\"",
+            "the revalidation must carry If-None-Match"
+        );
+        // The store entry was refreshed, not rewritten.
+        let row = store
+            .row(uid, "default", "github_test_etag", &args)
+            .unwrap();
+        assert_eq!(row.etag.as_deref(), Some("\"v1\""));
+        assert!(row.payload.contains("v1-body"));
+    }
+
+    #[tokio::test]
+    async fn l2_revalidation_200_refreshes_payload_and_etag() {
+        let fx = Fixture::start().await;
+        let store = Arc::new(MemStore::default());
+        let ctx = test_ctx();
+        let account = default_account();
+        let args = json!({"x": 9});
+        // Seed L2 with a stale payload + an etag the fixture does
+        // not recognise → the conditional GET answers 200 with the
+        // new body + ETag "v1".
+        store.seed(
+            ctx.user_id(),
+            "default",
+            "github_test_etag",
+            &args,
+            store_row("{\"stale\":true}", Some("\"old\""), 3_600),
+        );
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new())
+            .with_cache_store(store.clone());
+        let out = run(
+            &client,
+            &ctx,
+            &account,
+            "github_test_etag",
+            &args,
+            ("/etag/thing", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            out.contains("v1-body"),
+            "200 revalidation replaces the payload: {out}"
+        );
+        let reqs = fx.requests();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].3, "\"old\"");
+        let row = store
+            .row(ctx.user_id(), "default", "github_test_etag", &args)
+            .unwrap();
+        assert_eq!(row.etag.as_deref(), Some("\"v1\""), "new etag persisted");
+    }
+
+    #[tokio::test]
+    async fn live_l2_row_without_etag_is_served_without_network() {
+        let fx = Fixture::start().await;
+        let store = Arc::new(MemStore::default());
+        let ctx = test_ctx();
+        let account = default_account();
+        let args = json!({"x": 2});
+        store.seed(
+            ctx.user_id(),
+            "default",
+            "github_test_etag",
+            &args,
+            store_row("{\"cached\":true}", None, 3_600),
+        );
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new())
+            .with_cache_store(store.clone());
+        let out = run(
+            &client,
+            &ctx,
+            &account,
+            "github_test_etag",
+            &args,
+            ("/etag/thing", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out, "{\"cached\":true}");
+        assert_eq!(
+            fx.requests().len(),
+            0,
+            "live etag-less L2 row: no network call"
+        );
+    }
+
+    #[tokio::test]
+    async fn expired_l2_row_without_etag_is_refetched_plainly() {
+        let fx = Fixture::start().await;
+        let store = Arc::new(MemStore::default());
+        let ctx = test_ctx();
+        let account = default_account();
+        let args = json!({"x": 3});
+        store.seed(
+            ctx.user_id(),
+            "default",
+            "github_test_etag",
+            &args,
+            store_row("{\"expired\":true}", None, -10),
+        );
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new())
+            .with_cache_store(store.clone());
+        let out = run(
+            &client,
+            &ctx,
+            &account,
+            "github_test_etag",
+            &args,
+            ("/etag/thing", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            out.contains("v1-body"),
+            "expired row must be re-fetched: {out}"
+        );
+        let reqs = fx.requests();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].3, "", "no etag → plain GET, no If-None-Match");
+    }
+
+    #[tokio::test]
+    async fn rate_limit_short_circuit_burns_no_call() {
+        let fx = Fixture::start().await;
+        let store = Arc::new(MemStore::default());
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new())
+            .with_cache_store(store.clone());
+        let ctx = test_ctx();
+        let account = default_account();
+        // First call: 200 with X-RateLimit-Remaining: 0 + a reset
+        // 30 min in the future → tracked per (user, account).
+        let out = run(
+            &client,
+            &ctx,
+            &account,
+            "github_test_quota",
+            &json!({"n": 1}),
+            ("/quota/now", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("\"ok\":true"));
+        assert_eq!(fx.requests().len(), 1);
+        // Second call (different args → cache miss): the tracked
+        // remaining=0 short-circuits BEFORE any network call.
+        let err = run(
+            &client,
+            &ctx,
+            &account,
+            "github_test_quota",
+            &json!({"n": 2}),
+            ("/quota/now", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap_err();
+        match err {
+            AgentError::RateLimited { hint } => assert!(hint.contains("resets at"), "hint: {hint}"),
+            other => panic!("expected RateLimited, got {other:?}"),
+        }
+        assert_eq!(
+            fx.requests().len(),
+            1,
+            "the short-circuited call must not hit the network"
+        );
+    }
+
+    #[tokio::test]
+    async fn l2_rows_are_isolated_per_account() {
+        let fx = Fixture::start().await;
+        let store = Arc::new(MemStore::default());
+        let client = GithubClient::new(test_cfg(fx.base_url()), reqwest::Client::new())
+            .with_cache_store(store.clone());
+        let ctx = test_ctx();
+        let args = json!({"same": true});
+        let default_acc = default_account();
+        let work_acc = Account {
+            name: "work".to_string(),
+            token: secrecy::SecretString::from(TEST_TOKEN),
+        };
+        let out_default = run(
+            &client,
+            &ctx,
+            &default_acc,
+            "github_test_etag",
+            &args,
+            ("/etag/thing", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap();
+        let out_work = run(
+            &client,
+            &ctx,
+            &work_acc,
+            "github_test_etag",
+            &args,
+            ("/etag/thing", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap();
+        // Same tool + args but a different account → a second
+        // upstream call and a distinct L2 row (the account is part
+        // of the key).
+        assert_eq!(fx.requests().len(), 2);
+        assert!(store
+            .row(ctx.user_id(), "default", "github_test_etag", &args)
+            .is_some());
+        assert!(store
+            .row(ctx.user_id(), "work", "github_test_etag", &args)
+            .is_some());
+        assert!(store
+            .row(ctx.user_id(), "other", "github_test_etag", &args)
+            .is_none());
+        // Repeat both: fully cached, no new calls.
+        run(
+            &client,
+            &ctx,
+            &default_acc,
+            "github_test_etag",
+            &args,
+            ("/etag/thing", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap();
+        run(
+            &client,
+            &ctx,
+            &work_acc,
+            "github_test_etag",
+            &args,
+            ("/etag/thing", vec![]),
+            |raw, _| raw.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fx.requests().len(),
+            2,
+            "per-account cache hits add no calls"
+        );
+        assert_eq!(out_default, out_work);
     }
 }
