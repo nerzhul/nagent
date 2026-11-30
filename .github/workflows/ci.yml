@@ -102,7 +102,7 @@ jobs:
             --manifest-path crates/nagent-server/Cargo.toml
 
       - name: Upload CycloneDX SBOM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sbom-cargo-cyclonedx
           path: crates/nagent-server/sbom.cargo.json
@@ -150,7 +150,7 @@ jobs:
           output-file: syft-sbom.cdx.json
 
       - name: Upload Syft SBOM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sbom-syft
           path: syft-sbom.cdx.json
