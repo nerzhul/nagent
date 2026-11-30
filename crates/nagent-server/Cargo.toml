@@ -38,6 +38,10 @@ shortcut-agent = ["nagent-agents/shortcut-agent"]
 # tools sandboxed to `[agents.local_fs].allowed_roots` (plan
 # 1795894436141 residual §2).
 local-fs-agent = ["nagent-agents/local-fs-agent"]
+# `local_exec` — run one allowlisted command (no shell) inside the
+# same `allowed_roots` sandbox (plan 1796022909851 gap G1).
+# Deliberately NOT in `all-agents`: default OFF, operator opt-in.
+local-exec-agent = ["nagent-agents/local-exec-agent", "local-fs-agent"]
 # `search_tools` meta-agent + BM25 router. Always compiled in
 # alongside `all-agents` so every target that dispatches tools
 # has the discovery surface.

@@ -43,6 +43,11 @@ shortcut-agent = []
 # tools sandboxed to `[agents.local_fs].allowed_roots`. Pure
 # `std::fs`, no extra dep.
 local-fs-agent = []
+# `local_exec` — run one allowlisted command (no shell) inside the
+# same sandbox. Implies `local-fs-agent` for the shared FsSandbox.
+# Deliberately NOT in `all-agents`: default OFF, operator opt-in
+# (plan 1796022909851 gap G1).
+local-exec-agent = ["local-fs-agent"]
 all-agents = [
     "datetime-agent",
     "weather-agent",

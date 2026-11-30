@@ -239,6 +239,42 @@ impl Default for LocalFsAgentConfig {
     }
 }
 
+/// Knobs for the `local_exec` agent (plan 1796022909851 gap G1):
+/// `local_exec` runs ONE allowlisted command (argv array, no shell)
+/// with its working directory inside the
+/// `[agents.local_fs].allowed_roots` sandbox.
+///
+/// The tool is fail-closed: it is only registered when the
+/// `local-exec-agent` cargo feature is on (default OFF — not part of
+/// `all-agents`) AND `allowed_roots` is non-empty.
+#[derive(Debug, Clone)]
+pub struct LocalExecAgentConfig {
+    /// Bare program names the tool may exec. No paths, no shell —
+    /// argv is executed directly. `git` is additionally restricted
+    /// to read-only verbs. Default: cargo, make, git, rg, tail.
+    pub allowed_commands: Vec<String>,
+    /// Per-call timeout in milliseconds; the child process is
+    /// killed when it expires. Default 60 000 (60 s).
+    pub timeout_ms: u64,
+    /// Hard cap on the captured stdout bytes AND on the captured
+    /// stderr bytes returned per call (each capped separately, read
+    /// with a hard byte limit). Default 64 KiB.
+    pub max_output_bytes: usize,
+}
+
+impl Default for LocalExecAgentConfig {
+    fn default() -> Self {
+        Self {
+            allowed_commands: ["cargo", "make", "git", "rg", "tail"]
+                .into_iter()
+                .map(|s| s.to_string())
+                .collect(),
+            timeout_ms: 60_000,
+            max_output_bytes: 64 * 1024,
+        }
+    }
+}
+
 /// Knobs for the CalDAV agent family (plan 1790963194218).
 ///
 /// v1 ships three agents — `caldav_list_events`,

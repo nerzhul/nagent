@@ -710,6 +710,7 @@ pub fn build_registry(
         github: cfg.github.clone().into(),
         shortcut: cfg.shortcut.clone().into(),
         local_fs: cfg.local_fs.clone().into(),
+        local_exec: cfg.local_exec.clone().into(),
         // Plan 1791317253718: the `search_tools` meta-agent has
         // its own per-feature knob (`default_top_k`); the v1
         // server-side config does not surface it — `default()` is
@@ -978,6 +979,16 @@ impl From<crate::config::agents::LocalFsConfig> for nagent_agents::LocalFsAgentC
             max_total_bytes: c.max_total_bytes,
             max_files: c.max_files,
             follow_symlinks: c.follow_symlinks,
+        }
+    }
+}
+
+impl From<crate::config::agents::LocalExecConfig> for nagent_agents::LocalExecAgentConfig {
+    fn from(c: crate::config::agents::LocalExecConfig) -> Self {
+        Self {
+            allowed_commands: c.allowed_commands,
+            timeout_ms: c.timeout_ms,
+            max_output_bytes: c.max_output_bytes,
         }
     }
 }

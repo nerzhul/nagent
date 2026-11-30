@@ -1997,6 +1997,25 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
             )))
         },
     },
+    // Plan 1796022909851 gap G1: `local_exec` — run ONE allowlisted
+    // command (argv array, no shell) inside the same `allowed_roots`
+    // sandbox. Gated on the `local-exec-agent` feature (NOT part of
+    // `all-agents`: default OFF, operator opt-in) AND on a non-empty
+    // `allowed_roots`, same fail-closed posture as local-fs.
+    #[cfg(feature = "local-exec-agent")]
+    AgentDescriptor {
+        id: "local_exec",
+        feature: "local-exec-agent",
+        build: |cfgs, _pool| {
+            if cfgs.local_fs.allowed_roots.is_empty() {
+                return Err("local-exec disabled: [agents.local_fs].allowed_roots is empty".into());
+            }
+            Ok(Box::new(local_exec::ExecAgent::from_config(
+                cfgs.local_fs.clone(),
+                cfgs.local_exec.clone(),
+            )))
+        },
+    },
 ];
 
 #[cfg(test)]
@@ -2085,6 +2104,26 @@ mod descriptor_table_tests {
         let pool = EgressPool::new();
         for d in AGENT_DESCRIPTORS {
             if d.feature == "local-fs-agent" {
+                assert!(
+                    (d.build)(&cfgs, &pool).is_err(),
+                    "descriptor {} must refuse an empty allowed_roots",
+                    d.id
+                );
+            }
+        }
+    }
+
+    /// Same fail-closed posture for `local_exec` (plan 1796022909851
+    /// gap G1): an empty `allowed_roots` must make the descriptor
+    /// refuse to build so the registry never exposes a tool that
+    /// could exec outside the sandbox.
+    #[cfg(feature = "local-exec-agent")]
+    #[test]
+    fn local_exec_descriptor_refuses_empty_allowed_roots() {
+        let cfgs = AgentConfigs::default();
+        let pool = EgressPool::new();
+        for d in AGENT_DESCRIPTORS {
+            if d.feature == "local-exec-agent" {
                 assert!(
                     (d.build)(&cfgs, &pool).is_err(),
                     "descriptor {} must refuse an empty allowed_roots",
@@ -2283,6 +2322,11 @@ pub mod calculate_agent;
 pub mod datetime_agent;
 #[cfg(feature = "dictionary-agent")]
 pub mod dictionary_agent;
+/// Plan 1796022909851 gap G1: `local_exec` — run one allowlisted
+/// command (argv array, no shell) inside the same `allowed_roots`
+/// sandbox. Default OFF: `local-exec-agent` is not in `all-agents`.
+#[cfg(feature = "local-exec-agent")]
+pub mod local_exec;
 /// Plan 1795894436141 residual §2: `local_list_files` /
 /// `local_read_file` — read-only local-filesystem tools confined to
 /// the operator-configured `allowed_roots` sandbox.

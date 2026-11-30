@@ -333,6 +333,25 @@ inline approval card (session override allowed); output is
 untrusted (fence-wrapped). Config `[agents.local_fs]` +
 `LOCAL_FS_*` env vars. See `docs/integrations/local-fs.md`.
 
+The `local_exec` agent (plan 1796022909851 gap G1) complements it
+with **one allowlisted command per call**: `local_exec(root, argv,
+cwd?)` executes the argv array directly (no shell — metacharacters
+are inert), with `argv[0]` matched against
+`[agents.local_exec].allowed_commands` (default `cargo`, `make`,
+`git`, `rg`, `tail`; `git` restricted to read-only verbs and denied
+the `-c` / `-C` / `--git-dir` / `--work-tree` / `--exec` /
+`--upload-pack` flags). The cwd is confined to the same
+`allowed_roots` sandbox via the shared
+`crates/nagent-agents/src/agents/local_fs/sandbox.rs`, the child
+environment is scrubbed to a small allowlist (no server secrets), and
+per-call timeout + output caps apply. Commands are rendered through
+`redact_argv` (sensitive `key=value` / `--flag value` arguments become
+`<redacted>`) in the confirmation card, error strings and result
+envelope (AGENTS.md §6). The feature is `local-exec-agent`, **default
+OFF** (not in `all-agents`), and empty `allowed_roots` disables it.
+Config `[agents.local_exec]` + `LOCAL_EXEC_*` env vars. See
+`docs/integrations/local-exec.md`.
+
 The **saved prompts** routes (`prompts/routes.rs`, plan 1795894436142)
 are plain per-user CRUD over the `saved_prompts` table — never proxied
 to a third party: `GET /api/prompts`, `POST /api/prompts`,
@@ -350,6 +369,7 @@ prompts. `tasks.js` also exposes `globalThis.__nagentPrompts`
 (`list` / `expand`) so `chat.js` shares the same expansion code.
 | `local_list_files` | `local-fs-agent` | Read-only recursive listing of one `[agents.local_fs].allowed_roots` root (optional glob, `max_files` cap, binary skip list). Sandboxed: canonicalised paths must stay inside the canonical root. Confirm-on-read (reads the user's disk). Plan 1795894436141 residual §2. |
 | `local_read_file` | `local-fs-agent` | Read-only read of one text file under an allowed root, capped at `min(max_file_bytes, max_total_bytes)`. Same sandbox; `..` traversal and symlink escapes refused. Confirm-on-read. Plan 1795894436141 residual §2. |
+| `local_exec` | `local-exec-agent` (default OFF) | Run one allowlisted command (argv array, no shell) with cwd inside the `allowed_roots` sandbox; `git` read-only verbs only; scrubbed child env; per-call timeout + output caps; redacted command rendering (AGENTS.md §6). Confirm-per-call. Plan 1796022909851 gap G1. |
 | `config_doc` | `web-agent` (same as `web_fetch`) | Returns the LLM-facing description of the per-user service catalogue. |
 
 Each agent declares its `untrusted_output` impl at the type level:

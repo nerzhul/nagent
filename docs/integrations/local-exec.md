@@ -1,0 +1,128 @@
+# Local command execution (`local_exec`)
+
+The `local_exec` agent (plan 1796022909851 gap G1) lets the chat run
+**one allowlisted local command** inside the `local_fs` sandbox —
+so it can run the test suite, boot a dev server or inspect git
+history on the server's disk, complementing the read-only
+`local_list_files` / `local_read_file` tools.
+
+## Wire surface
+
+| Tool | Kind | Confirmation | Args |
+| --- | --- | --- | --- |
+| `local_exec` | exec (sandboxed) | confirm (inline card) | `root`, `argv`, `cwd?` |
+
+`argv` is an **array of strings executed directly — there is no
+shell**, so `;`, `|`, `&&`, backticks and `$(…)` are inert literal
+arguments. `argv[0]` must be a bare program name (no `/`) present in
+`[agents.local_exec].allowed_commands`.
+
+Every call triggers the inline approval card (it executes code on
+the server); the "Toujours pour cette session" override applies. Tool
+output is wrapped in the untrusted-input fence, because command
+output from a cloned repo can carry prompt-injection content.
+
+## Security model
+
+- **Allowlist.** Only bare names in `allowed_commands` (default
+  `cargo`, `make`, `git`, `rg`, `tail`) can run. Anything else —
+  including paths like `/bin/sh` — is refused with `SandboxDenied`.
+- **`git` is read-only.** Only the verbs `status`, `log`, `diff`,
+  `show`, `branch`, `rev-parse`, `ls-files`, `grep`, `blame`,
+  `describe`, `remote`, `tag`, `shortlog` are accepted. Write verbs
+  (`commit`, `push`, `add`, `rm`, `checkout`, `merge`, `rebase`,
+  `reset`, …) and dangerous flags (`-c` inline config which can
+  smuggle `http.extraHeader` tokens, `-C` / `--git-dir` /
+  `--work-tree` path changes, `--exec`, `--upload-pack`) are refused.
+- **Sandbox.** `root` must canonicalise to exactly one of
+  `[agents.local_fs].allowed_roots` (the same roots as the read-only
+  tools — empty list disables `local_exec` too). The optional `cwd`
+  goes through the same four-layer validation as `local_read_file`
+  (lexical → symlink components → canonicalise → confine) and must
+  be a directory inside the root.
+- **Scrubbed environment.** The child runs with `env_clear()` plus a
+  small allowlist (`PATH`, `HOME`, `TERM`, `LANG`, `LC_ALL`,
+  `LC_CTYPE`, `TMPDIR`, `CARGO_HOME`, `RUSTUP_HOME`), so toolchains
+  work but no server secret (API keys, vault key, DB URL) is ever
+  visible to the child process.
+- **Caps.** Per-call timeout (`timeout_ms`, the child is killed on
+  expiry, result carries `timed_out: true`), a combined output cap
+  (`max_output_bytes` applied separately to stdout and stderr, read
+  with a hard byte limit so a runaway command cannot exhaust
+  memory), argv capped at 64 entries of 4 KiB each.
+- **Redaction (AGENTS.md §6).** The command is rendered through
+  `redact_argv` in the confirmation card, in every error string and
+  in the result envelope: `key=value` / `key:value` arguments with a
+  sensitive key (`token`, `secret`, `password`, `api_key`,
+  `authorization`, `credential`, `private_key`, …) and the value
+  after a bare `--token`-style flag are replaced by `<redacted>`.
+  Command output is never embedded in an error string.
+
+## Configuration
+
+### `[agents.local_exec]` (operator, optional)
+
+```toml
+[agents.local_exec]
+allowed_commands  = ["cargo", "make", "git", "rg", "tail"]  # bare names, no paths
+timeout_ms        = 60_000    # per-call timeout; child killed on expiry
+max_output_bytes  = 65_536    # 64 KiB cap on stdout AND on stderr, per call
+```
+
+The sandbox roots are **shared** with the read-only tools:
+`[agents.local_fs].allowed_roots` (env `LOCAL_FS_ALLOWED_ROOTS`).
+
+Env equivalents (`env > TOML > default`):
+
+| TOML field                        | Env var                          |
+| ---                               | ---                              |
+| `agents.local_exec.allowed_commands` | `LOCAL_EXEC_ALLOWED_COMMANDS` (comma-separated) |
+| `agents.local_exec.timeout_ms`    | `LOCAL_EXEC_TIMEOUT_MS`          |
+| `agents.local_exec.max_output_bytes` | `LOCAL_EXEC_MAX_OUTPUT_BYTES` |
+
+### Cargo feature
+
+`local-exec-agent` — **default OFF** (deliberately not part of
+`all-agents`, unlike `local-fs-agent`). Enable it explicitly:
+
+```sh
+cargo run -p nagent-server --features all-agents,local-exec-agent
+```
+
+The agent is only registered when the feature is on AND
+`allowed_roots` is non-empty; otherwise the descriptor table refuses
+to build it and the LLM never sees the tool.
+
+## Result envelope
+
+```json
+{
+  "ok": true,
+  "data": {
+    "root": "/srv/repos/nagent",
+    "cwd": "/srv/repos/nagent",
+    "command": "cargo test -p nagent-server",
+    "exit_code": 0,
+    "timed_out": false,
+    "duration_ms": 812,
+    "stdout": "…",
+    "stderr": "…",
+    "stdout_truncated": false,
+    "stderr_truncated": false,
+    "max_output_bytes": 65536
+  }
+}
+```
+
+`command` is the **redacted** rendering. `exit_code` is `null` when
+the call timed out (the child was killed).
+
+## See also
+
+- `docs/integrations/local-fs.md` — the read-only tools and the
+  shared `FsSandbox`.
+- `docs/architecture.md` §2.4 — agent table entry.
+- `crates/nagent-agents/src/agents/local_exec.rs` — allowlist, git
+  verb rules, redaction and caps, with unit tests.
+- `docs/examples/config.toml.example` — commented `[agents.local_exec]`
+  block.

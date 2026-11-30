@@ -86,6 +86,11 @@ pub struct AgentConfig {
     /// `local-fs-agent` cargo feature is on AND `allowed_roots` is
     /// non-empty (empty = feature disabled).
     pub local_fs: LocalFsConfig,
+    /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1).
+    /// Always parsed; the agent is only registered when the
+    /// `local-exec-agent` cargo feature is on (default OFF) AND
+    /// `local_fs.allowed_roots` is non-empty.
+    pub local_exec: LocalExecConfig,
 }
 
 impl Default for AgentConfig {
@@ -106,6 +111,7 @@ impl Default for AgentConfig {
             github: GithubConfig::default(),
             shortcut: ShortcutConfig::default(),
             local_fs: LocalFsConfig::default(),
+            local_exec: LocalExecConfig::default(),
         }
     }
 }
@@ -135,6 +141,7 @@ impl AgentConfig {
             github: GithubConfig::from_env_with_toml(toml.github.as_ref())?,
             shortcut: ShortcutConfig::from_env_with_toml(toml.shortcut.as_ref())?,
             local_fs: LocalFsConfig::from_env_with_toml(toml.local_fs.as_ref())?,
+            local_exec: LocalExecConfig::from_env_with_toml(toml.local_exec.as_ref())?,
         })
     }
 }
@@ -1104,6 +1111,71 @@ impl LocalFsConfig {
     }
 }
 
+/// Knobs for the `local_exec` agent (plan 1796022909851 gap G1) —
+/// run one allowlisted command (no shell) inside the
+/// `[agents.local_fs].allowed_roots` sandbox.
+///
+/// The sandbox roots are shared with local-fs; the exec-specific
+/// knobs live here. The agent is only registered when the
+/// `local-exec-agent` cargo feature is on (default OFF — not part
+/// of `all-agents`) AND `local_fs.allowed_roots` is non-empty.
+#[derive(Debug, Clone)]
+pub struct LocalExecConfig {
+    /// Bare program names the tool may exec. TOML
+    /// `[agents.local_exec].allowed_commands`, env
+    /// `LOCAL_EXEC_ALLOWED_COMMANDS` (comma-separated).
+    /// Default: cargo, make, git, rg, tail.
+    pub allowed_commands: Vec<String>,
+    /// Per-call timeout in milliseconds; the child is killed on
+    /// expiry. Env `LOCAL_EXEC_TIMEOUT_MS`. Default 60 000.
+    pub timeout_ms: u64,
+    /// Hard cap on captured stdout bytes AND on captured stderr
+    /// bytes per call (each capped separately). Env
+    /// `LOCAL_EXEC_MAX_OUTPUT_BYTES`. Default 64 KiB.
+    pub max_output_bytes: usize,
+}
+
+impl Default for LocalExecConfig {
+    fn default() -> Self {
+        Self {
+            allowed_commands: ["cargo", "make", "git", "rg", "tail"]
+                .into_iter()
+                .map(|s| s.to_string())
+                .collect(),
+            timeout_ms: 60_000,
+            max_output_bytes: 64 * 1024,
+        }
+    }
+}
+
+impl LocalExecConfig {
+    pub fn from_env_with_toml(
+        toml: Option<&crate::config::file::TomlLocalExecConfig>,
+    ) -> Result<Self, ConfigError> {
+        let defaults = Self::default();
+        let toml = toml.cloned().unwrap_or_default();
+        Ok(Self {
+            allowed_commands: resolve_csv(
+                env_opt("LOCAL_EXEC_ALLOWED_COMMANDS").as_deref(),
+                toml.allowed_commands,
+                defaults.allowed_commands,
+            ),
+            timeout_ms: resolve_primitive(
+                env_opt("LOCAL_EXEC_TIMEOUT_MS").as_deref(),
+                toml.timeout_ms,
+                defaults.timeout_ms,
+                "LOCAL_EXEC_TIMEOUT_MS",
+            )?,
+            max_output_bytes: resolve_primitive(
+                env_opt("LOCAL_EXEC_MAX_OUTPUT_BYTES").as_deref(),
+                toml.max_output_bytes,
+                defaults.max_output_bytes,
+                "LOCAL_EXEC_MAX_OUTPUT_BYTES",
+            )?,
+        })
+    }
+}
+
 #[cfg(test)]
 mod github_config_tests {
     use super::*;
@@ -1357,5 +1429,39 @@ mod local_fs_config_tests {
         let cfg = AgentConfig::from_env_with_toml(None).expect("defaults parse");
         assert!(cfg.local_fs.allowed_roots.is_empty());
         assert_eq!(cfg.local_fs.max_files, 500);
+    }
+
+    #[test]
+    fn local_exec_defaults_match_docs() {
+        let cfg = LocalExecConfig::default();
+        assert_eq!(
+            cfg.allowed_commands,
+            ["cargo", "make", "git", "rg", "tail"]
+                .into_iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(cfg.timeout_ms, 60_000);
+        assert_eq!(cfg.max_output_bytes, 64 * 1024);
+    }
+
+    #[test]
+    fn local_exec_from_env_with_toml_prefers_toml_over_default() {
+        let toml = crate::config::file::TomlLocalExecConfig {
+            allowed_commands: Some(vec!["cargo".to_string(), "rg".to_string()]),
+            timeout_ms: Some(5_000),
+            max_output_bytes: Some(8_192),
+        };
+        let cfg = LocalExecConfig::from_env_with_toml(Some(&toml)).expect("parses");
+        assert_eq!(cfg.allowed_commands, vec!["cargo", "rg"]);
+        assert_eq!(cfg.timeout_ms, 5_000);
+        assert_eq!(cfg.max_output_bytes, 8_192);
+    }
+
+    #[test]
+    fn agent_config_carries_local_exec_section() {
+        let cfg = AgentConfig::from_env_with_toml(None).expect("defaults parse");
+        assert_eq!(cfg.local_exec.timeout_ms, 60_000);
+        assert_eq!(cfg.local_exec.allowed_commands.len(), 5);
     }
 }

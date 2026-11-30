@@ -257,6 +257,18 @@
 # max_files = 500                          # cap on one listing's entries
 # follow_symlinks = false                  # refuse any symlinked path component
 
+# `local_exec` agent — run ONE allowlisted command (argv array, NO
+# shell) with cwd inside [agents.local_fs].allowed_roots. The agent
+# is only registered when the `local-exec-agent` cargo feature is on
+# (default OFF — not part of `all-agents`) AND allowed_roots is
+# non-empty. git is restricted to read-only verbs; the child runs
+# with a scrubbed environment (no server secrets), a per-call
+# timeout and output caps. See `docs/integrations/local-exec.md`.
+# [agents.local_exec]
+# allowed_commands = ["cargo", "make", "git", "rg", "tail"]  # env: LOCAL_EXEC_ALLOWED_COMMANDS
+# timeout_ms = 60_000                       # child killed on expiry; env: LOCAL_EXEC_TIMEOUT_MS
+# max_output_bytes = 65_536                 # cap on stdout AND stderr per call; env: LOCAL_EXEC_MAX_OUTPUT_BYTES
+
 # Per-user Shortcut OAuth ("Connect with Shortcut" button). Top-level
 # section (not under `[auth.*]`): it is a per-user integration, not a
 # nagent login backend — same posture as `[x_oauth]`. Register a

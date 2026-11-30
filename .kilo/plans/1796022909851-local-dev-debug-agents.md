@@ -1,12 +1,13 @@
 # nagent agents needed for local dev & debug of nagent itself
 
-Status: catalogue-only plan, written 2026-11-30 against HEAD `0020a75`.
-Clarification: "agents" here means **nagent's own LLM-callable agents** —
-the `Agent` implementations registered in `AGENT_DESCRIPTORS`
-(`crates/nagent-agents/src/agents.rs`), each behind a cargo feature and
-exposed to the chat LLM as tools (e.g. `local_read_file`,
-`github_search_code`). Not Vibe subagents. An earlier version of this
-file described Vibe subagents and was deleted.
+Status: written 2026-11-30 against HEAD `0020a75`; **gap G1 landed the
+same day** (`local_exec` agent, cargo feature `local-exec-agent`,
+default OFF — see §2). Clarification: "agents" here means **nagent's
+own LLM-callable agents** — the `Agent` implementations registered in
+`AGENT_DESCRIPTORS` (`crates/nagent-agents/src/agents.rs`), each behind
+a cargo feature and exposed to the chat LLM as tools (e.g.
+`local_read_file`, `github_search_code`). Not Vibe subagents. An
+earlier version of this file described Vibe subagents and was deleted.
 
 Purpose: define which of these agents are useful when developing and
 debugging nagent locally, what each one requires from the operator
@@ -33,18 +34,19 @@ the user tracks nagent tasks in Shortcut).
 
 ## 2. Gaps — what does not exist yet and would complete the picture
 
-- **G1 — `local-exec` agent (proposed, not built).** The main missing
-  piece: `local-fs` is read-only, so from chat nobody can run the test
-  suite, boot `make run-mock`, or inspect `git log`. A future
-  feature-gated `local-exec-agent` (default OFF, unlike `local-fs`)
-  would run a strict command allowlist (`cargo`, `make`, read-only `git`
-  verbs, `rg`, `tail`) with: cwd restricted to
-  `[agents.local_fs].allowed_roots`, argv exec without a shell (no
-  metacharacters), per-call confirmation card + session override,
-  output byte caps, timeouts, and credential redaction in error paths
-  (AGENTS.md §6, same `redact_command` pattern as the IMAP client).
-  Needs its own implementation plan and security review — deliberately
-  out of scope here.
+- **G1 — `local-exec` agent — LANDED 2026-11-30.** `local_exec` is
+  implemented exactly along the lines above: feature
+  `local-exec-agent` (default OFF, not in `all-agents`, implies
+  `local-fs-agent` for the shared `FsSandbox`), tool
+  `local_exec(root, argv, cwd?)` in
+  `crates/nagent-agents/src/agents/local_exec.rs`, allowlist
+  (`cargo`, `make`, `git`, `rg`, `tail`) with `git` restricted to
+  read-only verbs and dangerous flags refused, argv exec without a
+  shell, cwd confined to `[agents.local_fs].allowed_roots`, scrubbed
+  child environment, per-call confirmation card + session override,
+  timeout + output caps, and `redact_argv` credential redaction
+  (AGENTS.md §6). Config `[agents.local_exec]` +
+  `LOCAL_EXEC_*` env vars; docs in `docs/integrations/local-exec.md`.
 - **G2 — GitHub Actions / CI logs.** The `github_*` tools cover PRs,
   issues and code, but no workflow-run or job-log tool exists. Add
   `github_list_workflow_runs(repo, pr?)` and `github_get_job_log(...)`
@@ -67,7 +69,9 @@ the user tracks nagent tasks in Shortcut).
 3. A decision on `WEB_FETCH_ALLOW_PUBLIC` vs a `WEB_FETCH_ALLOWLIST`
    for `web_fetch` / `link_preview`.
 4. Per-user memory toggle if cross-session debugging notes are wanted.
-5. A go / no-go on building `local-exec` (G1) as a separate plan.
+5. ~~A go / no-go on building `local-exec` (G1)~~ **DONE** — G1 landed;
+   enable it with `--features local-exec-agent` and a non-empty
+   `allowed_roots`.
 
 ## 4. Validation
 

@@ -425,6 +425,13 @@ pub struct TomlAgentConfig {
     /// is on AND `allowed_roots` is non-empty.
     #[serde(default)]
     pub local_fs: Option<TomlLocalFsConfig>,
+    /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1).
+    /// Mirrors [`crate::config::agents::LocalExecConfig`]. Parsed
+    /// unconditionally; the agent is only registered when the
+    /// `local-exec-agent` cargo feature is on (default OFF) AND
+    /// `local_fs.allowed_roots` is non-empty.
+    #[serde(default)]
+    pub local_exec: Option<TomlLocalExecConfig>,
 }
 
 /// Knobs for the `local_list_files` / `local_read_file` agents
@@ -448,6 +455,24 @@ pub struct TomlLocalFsConfig {
     /// Follow symlinks whose target stays inside the root. Env
     /// `LOCAL_FS_FOLLOW_SYMLINKS`.
     pub follow_symlinks: Option<bool>,
+}
+
+/// Knobs for the `local_exec` agent (plan 1796022909851 gap G1) —
+/// run one allowlisted command (argv array, no shell) inside the
+/// `[agents.local_fs].allowed_roots` sandbox. Mirrors
+/// [`crate::config::agents::LocalExecConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlLocalExecConfig {
+    /// Bare program names the tool may exec. Env
+    /// `LOCAL_EXEC_ALLOWED_COMMANDS` (comma-separated).
+    pub allowed_commands: Option<Vec<String>>,
+    /// Per-call timeout in milliseconds (child killed on expiry).
+    /// Env `LOCAL_EXEC_TIMEOUT_MS`.
+    pub timeout_ms: Option<u64>,
+    /// Cap on captured stdout bytes and on stderr bytes per call.
+    /// Env `LOCAL_EXEC_MAX_OUTPUT_BYTES`.
+    pub max_output_bytes: Option<usize>,
 }
 
 /// Knobs for the `memory_*` agents (plan 1791267136806).
@@ -1189,6 +1214,7 @@ fn merge_toml_agents(
             github: merge_toml_github(e.github.as_ref(), l.github.as_ref()),
             shortcut: merge_toml_shortcut(e.shortcut.as_ref(), l.shortcut.as_ref()),
             local_fs: merge_toml_local_fs(e.local_fs.as_ref(), l.local_fs.as_ref()),
+            local_exec: merge_toml_local_exec(e.local_exec.as_ref(), l.local_exec.as_ref()),
         }),
     }
 }
@@ -1267,6 +1293,25 @@ fn merge_toml_local_fs(
             max_total_bytes: l.max_total_bytes.or(e.max_total_bytes),
             max_files: l.max_files.or(e.max_files),
             follow_symlinks: l.follow_symlinks.or(e.follow_symlinks),
+        }),
+    }
+}
+
+fn merge_toml_local_exec(
+    earlier: Option<&TomlLocalExecConfig>,
+    later: Option<&TomlLocalExecConfig>,
+) -> Option<TomlLocalExecConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlLocalExecConfig {
+            allowed_commands: l
+                .allowed_commands
+                .clone()
+                .or_else(|| e.allowed_commands.clone()),
+            timeout_ms: l.timeout_ms.or(e.timeout_ms),
+            max_output_bytes: l.max_output_bytes.or(e.max_output_bytes),
         }),
     }
 }

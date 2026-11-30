@@ -6,10 +6,10 @@
 
 pub use crate::agents::config_doc::{
     CalDavAgentConfig, CalculateAgentConfig, DateTimeAgentConfig, DictionaryAgentConfig,
-    EmailAgentConfig, GithubAgentConfig, LocalFsAgentConfig, MemoryAgentConfig,
-    ReadDocumentAgentConfig, ShortcutAgentConfig, StockAgentConfig, ToolSearchAgentConfig,
-    UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig, WikipediaAgentConfig,
-    XTimelineAgentConfig,
+    EmailAgentConfig, GithubAgentConfig, LocalExecAgentConfig, LocalFsAgentConfig,
+    MemoryAgentConfig, ReadDocumentAgentConfig, ShortcutAgentConfig, StockAgentConfig,
+    ToolSearchAgentConfig, UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig,
+    WikipediaAgentConfig, XTimelineAgentConfig,
 };
 
 /// Bag of every per-agent config. Plain data only — the server
@@ -33,4 +33,5 @@ pub struct AgentConfigs {
     pub github: GithubAgentConfig,
     pub shortcut: ShortcutAgentConfig,
     pub local_fs: LocalFsAgentConfig,
+    pub local_exec: LocalExecAgentConfig,
 }
