@@ -31,7 +31,7 @@ use crate::oauth::x::{
     callback_handler as x_callback, disconnect_handler as x_disconnect, start_handler as x_start,
 };
 
-#[cfg(feature = "shortcut-agent")]
+#[cfg(feature = "shortcut-api")]
 use crate::oauth::shortcut::{
     callback_handler as shortcut_callback, disconnect_handler as shortcut_disconnect,
     start_handler as shortcut_start,
@@ -123,7 +123,7 @@ pub fn build_protected_auth_router(state: Arc<AppState>) -> Router<Arc<AppState>
     // all three endpoints live under `RequireAuth` so the tokens
     // bind to the calling user; the URL surface keeps the
     // `/api/auth/login/shortcut/...` prefix.
-    #[cfg(feature = "shortcut-agent")]
+    #[cfg(feature = "shortcut-api")]
     if auth_state.shortcut_oauth.is_some() {
         protected = protected
             .route("/api/auth/login/shortcut/start", get(shortcut_start))
@@ -131,6 +131,23 @@ pub fn build_protected_auth_router(state: Arc<AppState>) -> Router<Arc<AppState>
             .route(
                 "/api/auth/login/shortcut/disconnect",
                 post(shortcut_disconnect),
+            );
+    }
+    // Plan 1796030114001 phase 2b: per-user MCP OAuth (RFC 9728
+    // discovery + RFC 7591 DCR + PKCE). Mounted under RequireAuth so
+    // the tokens bind to the calling user; the callback redirect URI
+    // is `<public_url>/api/auth/mcp/callback` (the server name travels
+    // in the `state`).
+    #[cfg(feature = "mcp-agent")]
+    if state.mcp.as_ref().and_then(|m| m.oauth.as_ref()).is_some() {
+        protected = protected
+            .route(
+                "/api/auth/mcp/:name/start",
+                get(crate::mcp::oauth::start_handler),
+            )
+            .route(
+                "/api/auth/mcp/callback",
+                get(crate::mcp::oauth::callback_handler),
             );
     }
     protected.with_state(state)

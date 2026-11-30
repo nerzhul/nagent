@@ -107,7 +107,7 @@ pub struct Config {
     /// backend. The routes are mounted only when
     /// `shortcut_oauth.enabled = true` AND
     /// `shortcut_oauth.client_id` is non-empty AND the
-    /// `shortcut-agent` cargo feature is on.
+    /// `shortcut-api` cargo feature is on.
     pub shortcut_oauth: ShortcutOAuthConfig,
 }
 
@@ -381,4 +381,9 @@ pub enum ConfigError {
     /// at boot from `app::build_app` via `LlmConfig::validate`.
     #[error("invalid llm config: {0}")]
     InvalidLlm(String),
+    /// A generic section-level validation failure (e.g. an invalid
+    /// slug in `[agents.mcp].servers[]`). The message names the
+    /// section and the offending key, never a secret value.
+    #[error("invalid config: {0}")]
+    Invalid(String),
 }

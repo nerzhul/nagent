@@ -28,7 +28,7 @@ pub mod state;
 #[cfg(feature = "x-agent")]
 pub mod x;
 
-#[cfg(feature = "shortcut-agent")]
+#[cfg(feature = "shortcut-api")]
 pub mod shortcut;
 
 pub use pkce::{PkcePair, PkceVerifier};

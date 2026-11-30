@@ -1757,3 +1757,111 @@ mod github_cache {
             .is_some());
     }
 }
+
+mod mcp_servers {
+    use super::*;
+    use crate::types::NewMcpServer;
+
+    fn req(name: &str) -> NewMcpServer {
+        NewMcpServer {
+            name: name.to_string(),
+            url: "https://mcp.example.internal/mcp".to_string(),
+            auth_kind: "bearer".to_string(),
+            enabled: true,
+            tool_allowlist: "[\"run\"]".to_string(),
+        }
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn crud_conflict_and_scoping() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice-mcp@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bob = db
+            .admin()
+            .users
+            .create("bob-mcp@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+
+        let created = db
+            .for_user(alice)
+            .mcp_servers()
+            .create(req("sandbox"))
+            .await
+            .expect("create");
+        assert_eq!(created.name, "sandbox");
+        assert!(created.enabled);
+        assert_eq!(created.auth_kind, "bearer");
+        assert_eq!(created.tool_allowlist, "[\"run\"]");
+
+        // Duplicate name → Conflict (409 at the HTTP layer).
+        let dup = db
+            .for_user(alice)
+            .mcp_servers()
+            .create(req("sandbox"))
+            .await;
+        assert!(
+            matches!(dup, Err(crate::Error::Conflict(_))),
+            "duplicate name must conflict, got {dup:?}"
+        );
+
+        // Cross-user invisibility: bob cannot see or delete alice's row.
+        assert!(db
+            .for_user(bob)
+            .mcp_servers()
+            .get("sandbox")
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            db.for_user(bob)
+                .mcp_servers()
+                .delete("sandbox")
+                .await
+                .unwrap(),
+            0
+        );
+
+        // Update (incl. rename + allowlist change).
+        let mut renamed = req("sandbox2");
+        renamed.tool_allowlist = "[]".to_string();
+        renamed.enabled = false;
+        let updated = db
+            .for_user(alice)
+            .mcp_servers()
+            .update("sandbox", renamed)
+            .await
+            .unwrap()
+            .expect("update hits");
+        assert_eq!(updated.name, "sandbox2");
+        assert!(!updated.enabled);
+        assert_eq!(updated.tool_allowlist, "[]");
+
+        assert_eq!(db.for_user(alice).mcp_servers().count().await.unwrap(), 1);
+        let list = db.for_user(alice).mcp_servers().list().await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "sandbox2");
+
+        assert_eq!(
+            db.for_user(alice)
+                .mcp_servers()
+                .delete("sandbox2")
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(db
+            .for_user(alice)
+            .mcp_servers()
+            .list()
+            .await
+            .unwrap()
+            .is_empty());
+    }
+}

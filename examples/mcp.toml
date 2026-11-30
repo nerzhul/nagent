@@ -1,0 +1,68 @@
+# Example `[agents.mcp]` section (plan 1796030114001) — remote MCP
+# servers projected into the agent registry as `mcp_<name>_<tool>`
+# agents, e.g. a remote code-execution sandbox.
+#
+# Copy into your main config file under `[agents.mcp]` (or point the
+# server at this file with `--config examples/mcp.toml` for an
+# MCP-only test rig). Env vars win over the TOML values.
+#
+# SECURITY: every server URL passes the hardened egress client (SSRF
+# pre-flight, DNS-rebinding mitigation, redirect hops re-validated)
+# AND the per-server `host_allowlist` AND the global `allowlist`
+# below — all fail-closed. The bearer token is read from the named
+# env var, sent only in the `Authorization` header, and never
+# logged, audited, or surfaced in an error path. Tools not listed in
+# `tool_allowlist` are never registered. A remote sandbox's `run`
+# tool is always confirm-on-call (MCP `destructiveHint` /
+# `openWorldHint` annotations) and its output is always fenced as
+# untrusted.
+#
+# Per-user MCP servers are NOT configured here — each user registers
+# their own through Settings → Integrations → "MCP servers"
+# (`/v1/mcp/servers*`), with the token stored in their credentials
+# vault.
+
+[agents.mcp]
+# Operator-level MCP servers, streamable HTTP transport only.
+servers = [
+  { name = "sandbox",
+    url = "https://mcp.example.internal/",
+    token_env = "MCP_SANDBOX_TOKEN",            # env var holding the bearer token
+    tool_allowlist = ["run", "read_file"],      # absent = all exposed tools
+    host_allowlist = ["mcp.example.internal"],  # required, fail-closed
+    enabled = true },
+]
+
+# Global host allowlist applied on top of every server's own
+# host_allowlist (comma-separated env: MCP_ALLOWLIST). Host-based, never
+# IP-based: exact hosts, `*.suffix` wildcards, or `*`. When a host
+# matches, the resolved-IP public check is skipped (the operator vouches
+# for the host) — this is what unblocks e.g. mcp.shortcut.com:
+#   allowlist = ["mcp.shortcut.com", "*.example.internal"]
+# With an empty allowlist and allow_public = false, every endpoint is
+# refused fail-closed.
+allowlist = []
+# When false (default), MCP URLs resolving to public IPs are
+# refused unless allow_public = true (env: MCP_ALLOW_PUBLIC).
+allow_public = false
+# Per-request connect + initialize/tools/list timeout (env:
+# MCP_CONNECT_TIMEOUT_MS).
+connect_timeout_ms = 10_000
+# Per tools/call timeout — a remote sandbox `run` is bounded by
+# this (env: MCP_CALL_TIMEOUT_MS).
+call_timeout_ms = 60_000
+# TTL of the cached tools/list schema per server; refreshed lazily,
+# never a blocking call at boot (env: MCP_SCHEMA_CACHE_SECS).
+schema_cache_secs = 300
+# Cap on the text returned by one tools/call (env:
+# MCP_MAX_OUTPUT_BYTES).
+max_output_bytes = 65_536
+# Cap on the raw tools/list payload accepted from a remote server
+# (env: MCP_MAX_SCHEMA_BYTES).
+max_schema_bytes = 262_144
+# Per-user registration cap enforced by /v1/mcp/servers (env:
+# MCP_MAX_SERVERS_PER_USER).
+max_servers_per_user = 16
+
+# Env-only alternative to `servers` (JSON array, wins over TOML):
+#   MCP_SERVERS='[{"name":"sandbox","url":"https://mcp.example.internal/","token_env":"MCP_SANDBOX_TOKEN","host_allowlist":["mcp.example.internal"]}]'

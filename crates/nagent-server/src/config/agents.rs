@@ -91,6 +91,10 @@ pub struct AgentConfig {
     /// `local-exec-agent` cargo feature is on (default OFF) AND
     /// `local_fs.allowed_roots` is non-empty.
     pub local_exec: LocalExecConfig,
+    /// Knobs for the `mcp_*` agents (plan 1796030114001) — remote
+    /// MCP servers. Always parsed; registration only happens when
+    /// the `mcp-agent` cargo feature is on.
+    pub mcp: McpConfig,
 }
 
 impl Default for AgentConfig {
@@ -112,6 +116,7 @@ impl Default for AgentConfig {
             shortcut: ShortcutConfig::default(),
             local_fs: LocalFsConfig::default(),
             local_exec: LocalExecConfig::default(),
+            mcp: McpConfig::default(),
         }
     }
 }
@@ -142,6 +147,7 @@ impl AgentConfig {
             shortcut: ShortcutConfig::from_env_with_toml(toml.shortcut.as_ref())?,
             local_fs: LocalFsConfig::from_env_with_toml(toml.local_fs.as_ref())?,
             local_exec: LocalExecConfig::from_env_with_toml(toml.local_exec.as_ref())?,
+            mcp: McpConfig::from_env_with_toml(toml.mcp.as_ref())?,
         })
     }
 }
@@ -1174,6 +1180,191 @@ impl LocalExecConfig {
             )?,
         })
     }
+}
+
+/// Runtime knobs for the `mcp_*` agents (plan 1796030114001). The
+/// agents-crate twin is [`nagent_agents::McpAgentConfig`]; this
+/// struct owns the TOML / env parsing, including reading the
+/// per-server bearer token from its `token_env` env var (the
+/// token itself never lands in the TOML mirror).
+#[derive(Debug, Clone)]
+pub struct McpConfig {
+    /// Operator-configured MCP servers, registered at boot.
+    pub servers: Vec<nagent_agents::McpServerConfig>,
+    /// Global hostname allowlist for every MCP connection. Empty =
+    /// per-user servers refused (fail-closed).
+    pub allowlist: Vec<String>,
+    /// Allow public-IP endpoints when the host is not allowlisted.
+    pub allow_public: bool,
+    pub connect_timeout_ms: u64,
+    pub call_timeout_ms: u64,
+    pub schema_cache_secs: u64,
+    pub max_output_bytes: usize,
+    pub max_schema_bytes: usize,
+    pub max_servers_per_user: usize,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self {
+            servers: Vec::new(),
+            allowlist: Vec::new(),
+            allow_public: false,
+            connect_timeout_ms: 10_000,
+            call_timeout_ms: 60_000,
+            schema_cache_secs: 300,
+            max_output_bytes: 64 * 1024,
+            max_schema_bytes: 256 * 1024,
+            max_servers_per_user: 16,
+        }
+    }
+}
+
+/// Slug validation for a server name — the name lands in the agent
+/// prefix `mcp_<name>_…`, so it must stay URL- and tool-name-safe.
+pub fn is_valid_mcp_server_name(name: &str) -> bool {
+    let len = name.len();
+    if len == 0 || len > 41 {
+        return false;
+    }
+    let mut chars = name.chars();
+    let first = chars.next().unwrap();
+    if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+impl McpConfig {
+    pub fn from_env_with_toml(
+        toml: Option<&crate::config::file::TomlMcpConfig>,
+    ) -> Result<Self, ConfigError> {
+        let defaults = Self::default();
+        let toml = toml.cloned().unwrap_or_default();
+
+        // `servers` is a list of structs: TOML carries it natively,
+        // the env override is a JSON array of the same shape
+        // (`MCP_SERVERS='[{"name":"sandbox","url":"https://…"}]'`).
+        let servers_toml: Option<Vec<nagent_agents::McpServerConfig>> = toml
+            .servers
+            .map(|servers| {
+                servers
+                    .into_iter()
+                    .map(mcp_server_from_toml)
+                    .collect::<Result<Vec<_>, ConfigError>>()
+            })
+            .transpose()?;
+        let servers_env: Option<Vec<nagent_agents::McpServerConfig>> = match env_opt("MCP_SERVERS")
+        {
+            Some(raw) => {
+                let parsed: Vec<crate::config::file::TomlMcpServer> = serde_json::from_str(&raw)
+                    .map_err(|e| {
+                        ConfigError::Invalid(format!("MCP_SERVERS is not valid JSON: {e}"))
+                    })?;
+                Some(
+                    parsed
+                        .into_iter()
+                        .map(mcp_server_from_toml)
+                        .collect::<Result<Vec<_>, ConfigError>>()?,
+                )
+            }
+            None => None,
+        };
+        let servers = servers_env.or(servers_toml).unwrap_or_default();
+
+        Ok(Self {
+            servers,
+            allowlist: resolve_csv(
+                env_opt("MCP_ALLOWLIST").as_deref(),
+                toml.allowlist,
+                Vec::new(),
+            ),
+            allow_public: resolve_primitive(
+                env_opt("MCP_ALLOW_PUBLIC").as_deref(),
+                toml.allow_public,
+                defaults.allow_public,
+                "MCP_ALLOW_PUBLIC",
+            )?,
+            connect_timeout_ms: resolve_primitive(
+                env_opt("MCP_CONNECT_TIMEOUT_MS").as_deref(),
+                toml.connect_timeout_ms,
+                defaults.connect_timeout_ms,
+                "MCP_CONNECT_TIMEOUT_MS",
+            )?,
+            call_timeout_ms: resolve_primitive(
+                env_opt("MCP_CALL_TIMEOUT_MS").as_deref(),
+                toml.call_timeout_ms,
+                defaults.call_timeout_ms,
+                "MCP_CALL_TIMEOUT_MS",
+            )?,
+            schema_cache_secs: resolve_primitive(
+                env_opt("MCP_SCHEMA_CACHE_SECS").as_deref(),
+                toml.schema_cache_secs,
+                defaults.schema_cache_secs,
+                "MCP_SCHEMA_CACHE_SECS",
+            )?,
+            max_output_bytes: resolve_primitive(
+                env_opt("MCP_MAX_OUTPUT_BYTES").as_deref(),
+                toml.max_output_bytes,
+                defaults.max_output_bytes,
+                "MCP_MAX_OUTPUT_BYTES",
+            )?,
+            max_schema_bytes: resolve_primitive(
+                env_opt("MCP_MAX_SCHEMA_BYTES").as_deref(),
+                toml.max_schema_bytes,
+                defaults.max_schema_bytes,
+                "MCP_MAX_SCHEMA_BYTES",
+            )?,
+            max_servers_per_user: resolve_primitive(
+                env_opt("MCP_MAX_SERVERS_PER_USER").as_deref(),
+                toml.max_servers_per_user,
+                defaults.max_servers_per_user,
+                "MCP_MAX_SERVERS_PER_USER",
+            )?,
+        })
+    }
+}
+
+/// Convert one TOML server entry into the agents-crate config,
+/// resolving `token_env` against the process environment. A
+/// missing env var is a boot-time config error (the var NAME is
+/// reported, never a value).
+fn mcp_server_from_toml(
+    s: crate::config::file::TomlMcpServer,
+) -> Result<nagent_agents::McpServerConfig, ConfigError> {
+    if !is_valid_mcp_server_name(&s.name) {
+        return Err(ConfigError::Invalid(format!(
+            "[agents.mcp] server name `{}` is not a valid slug (1-41 chars, \
+             starts with a lowercase letter or digit, then [a-z0-9-_])",
+            s.name
+        )));
+    }
+    let token = match &s.token_env {
+        Some(var) => {
+            let raw = env_opt(var).ok_or_else(|| {
+                ConfigError::Invalid(format!(
+                    "[agents.mcp] server `{}` references token_env `{var}` but that env var is not set",
+                    s.name
+                ))
+            })?;
+            if raw.is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "[agents.mcp] server `{}` token_env `{var}` is set but empty",
+                    s.name
+                )));
+            }
+            Some(secrecy::SecretString::from(raw))
+        }
+        None => None,
+    };
+    Ok(nagent_agents::McpServerConfig {
+        name: s.name,
+        url: s.url,
+        token,
+        tool_allowlist: s.tool_allowlist.unwrap_or_default(),
+        host_allowlist: s.host_allowlist.unwrap_or_default(),
+        enabled: s.enabled.unwrap_or(true),
+    })
 }
 
 #[cfg(test)]

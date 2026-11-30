@@ -12,6 +12,7 @@
 //! surfaces as a cache miss / a swallowed write, so a broken L2 can
 //! never take the GitHub API path down with it.
 
+#[cfg_attr(not(feature = "github-agent"), allow(unused_imports))]
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};

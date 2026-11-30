@@ -11,6 +11,101 @@ pub use crate::agents::config_doc::{
     ToolSearchAgentConfig, UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig,
     WikipediaAgentConfig, XTimelineAgentConfig,
 };
+// ---- MCP remote servers (plan 1796030114001) ---------------------------
+//
+// Plain data, always compiled (like every other per-agent config);
+// the `mcp-agent` cargo feature only gates the client / agent code
+// that consumes them.
+
+/// How a per-user MCP server authenticates to its remote endpoint.
+/// The bearer token itself lives in the credentials vault under
+/// service `mcp_<name>`, field `access_token` — never in the
+/// `mcp_servers` row. `Oauth` uses the same `access_token` field
+/// (populated by the `/api/auth/mcp/:name/callback` round-trip) plus
+/// `refresh_token` / `oauth_token_endpoint` for silent refresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpAuthKind {
+    None,
+    Bearer,
+    Oauth,
+}
+
+/// One operator-configured MCP server (`[agents.mcp].servers[]`).
+/// The endpoint is fixed at boot; `token` is resolved from the
+/// configured env var by the server-side TOML parser.
+#[derive(Debug, Clone)]
+pub struct McpServerConfig {
+    /// Slug used in the agent-name prefix `mcp_<name>_…`.
+    /// `[a-z0-9][a-z0-9-_]{0,40}`.
+    pub name: String,
+    /// Streamable-HTTP endpoint URL.
+    pub url: String,
+    /// Bearer token for the endpoint (from `token_env`), if any.
+    pub token: Option<secrecy::SecretString>,
+    /// When non-empty, only these MCP tools are registered.
+    pub tool_allowlist: Vec<String>,
+    /// Extra hostnames this server may be reached at, unioned with
+    /// the global `[agents.mcp].allowlist` for the SSRF check.
+    pub host_allowlist: Vec<String>,
+    pub enabled: bool,
+}
+
+/// One per-user MCP server row, as resolved through the
+/// `McpServerSource` capability trait at invoke time.
+#[derive(Debug, Clone)]
+pub struct McpUserServer {
+    pub name: String,
+    pub url: String,
+    pub auth: McpAuthKind,
+    pub tool_allowlist: Vec<String>,
+    pub enabled: bool,
+}
+
+/// Knobs for the `mcp_*` agent family (plan 1796030114001).
+#[derive(Debug, Clone)]
+pub struct McpAgentConfig {
+    /// Operator-level servers, registered at boot.
+    pub servers: Vec<McpServerConfig>,
+    /// Global hostname allowlist applied to every MCP connection
+    /// (operator servers union it with their own `host_allowlist`;
+    /// per-user servers rely on it alone). Empty = per-user servers
+    /// are refused (fail-closed) and operator servers only reach
+    /// their own `host_allowlist`.
+    pub allowlist: Vec<String>,
+    /// When `false` (default), MCP endpoints must not resolve to
+    /// public IPs unless their host is allowlisted — same posture
+    /// as the strict egress pool.
+    pub allow_public: bool,
+    /// Connect + initialize timeout per server, milliseconds.
+    pub connect_timeout_ms: u64,
+    /// Per `tools/call` timeout, milliseconds.
+    pub call_timeout_ms: u64,
+    /// TTL of the cached `tools/list` schema per endpoint, seconds.
+    pub schema_cache_secs: u64,
+    /// Cap on one `tools/call` result payload, bytes.
+    pub max_output_bytes: usize,
+    /// Cap on the whole `tools/list` payload, bytes (the remote
+    /// descriptions are untrusted input).
+    pub max_schema_bytes: usize,
+    /// Max MCP servers one user may register (phase 2 guard).
+    pub max_servers_per_user: usize,
+}
+
+impl Default for McpAgentConfig {
+    fn default() -> Self {
+        Self {
+            servers: Vec::new(),
+            allowlist: Vec::new(),
+            allow_public: false,
+            connect_timeout_ms: 10_000,
+            call_timeout_ms: 60_000,
+            schema_cache_secs: 300,
+            max_output_bytes: 64 * 1024,
+            max_schema_bytes: 256 * 1024,
+            max_servers_per_user: 16,
+        }
+    }
+}
 
 /// Bag of every per-agent config. Plain data only — the server
 /// wraps it with its `from_env_with_toml` parser.
@@ -34,4 +129,7 @@ pub struct AgentConfigs {
     pub shortcut: ShortcutAgentConfig,
     pub local_fs: LocalFsAgentConfig,
     pub local_exec: LocalExecAgentConfig,
+    /// MCP knobs (plan 1796030114001). Parsed unconditionally; the
+    /// `mcp-agent` cargo feature gates registration only.
+    pub mcp: McpAgentConfig,
 }

@@ -362,6 +362,55 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     } else {
         info!("agent registry empty (no agents compiled in or AGENTS_ENABLED=false)");
     }
+
+    // ---- MCP remote servers (plan 1796030114001) -----------------------
+    // Operator-level `[agents.mcp].servers[]` are discovered now, so
+    // the empty→None conversion below sees the MCP agents and the
+    // BM25 router built later indexes them. The registry handle is a
+    // cheap clone sharing the inner list, so pushing through it lands
+    // in the `agents` value consumed below.
+    #[cfg(feature = "mcp-agent")]
+    let mcp_state: Option<crate::mcp::McpState> = {
+        let registry_handle = agents.clone();
+        let mcp_cfg: nagent_agents::McpAgentConfig = cfg.agents.mcp.clone().into();
+        let state = crate::mcp::build_mcp_state(&registry_handle, &mcp_cfg);
+        if cfg.agents.enabled {
+            crate::mcp::register_operator_servers(&state).await;
+        }
+        // Process-wide per-user server source so `McpToolAgent` can
+        // resolve `mcp_servers` rows at invoke time.
+        if let Some(store) = auth_store.as_ref() {
+            crate::mcp::DbMcpServerSource::install(store.clone());
+        }
+        // OAuth dance for per-user servers (`/api/auth/mcp/:name/start`
+        // + `/callback`): needs the auth DB + the vault key, same
+        // prerequisites as the X / Shortcut OAuth flows.
+        let public_url_ok = {
+            let pu = cfg.auth.public_url.trim();
+            !pu.is_empty()
+                && reqwest::Url::parse(pu)
+                    .map(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
+                    .unwrap_or(false)
+        };
+        if !public_url_ok {
+            tracing::warn!(
+                "MCP OAuth: [auth].public_url is not an absolute http(s) URL; \
+                 OAuth redirect URIs will be derived from request Host / X-Forwarded-* headers — \
+                 set `public_url` / NAGENT_AUTH_PUBLIC_URL for reverse-proxy deployments"
+            );
+        }
+        let state = match (auth_store.as_ref(), credentials_key.as_ref()) {
+            (Some(store), Some(key)) => state.with_oauth(crate::mcp::oauth::McpOAuthState::new(
+                store.clone(),
+                key.clone(),
+                cfg.auth.public_url.clone(),
+                Arc::new(mcp_cfg.clone()),
+            )),
+            _ => state,
+        };
+        Some(state)
+    };
+
     let agents = if agents.is_empty() {
         None
     } else {
@@ -400,7 +449,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         nagent_agents::email_smtp_service::EMAIL_SMTP_SERVICE,
         #[cfg(feature = "github-agent")]
         nagent_agents::github_service::GITHUB_SERVICE,
-        #[cfg(feature = "shortcut-agent")]
+        #[cfg(feature = "shortcut-api")]
         nagent_agents::shortcut_service::SHORTCUT_SERVICE,
     ];
     let services = ServiceRegistry::new(SERVICES).into_arc();
@@ -434,11 +483,11 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     }
 
     // Shortcut OAuth (agent-app install flow). Same feature gate
-    // as the X flow: `shortcut-agent` cargo feature AND the
+    // as the X flow: `shortcut-api` cargo feature AND the
     // operator supplied a `client_id` (`shortcut_oauth.enabled`,
     // defaulted to `false`). Shares the vault encryption key and
     // the `shortcut` service id with the classic API-token path.
-    #[cfg(feature = "shortcut-agent")]
+    #[cfg(feature = "shortcut-api")]
     let auth_shortcut_oauth_opt = match (auth_store.clone(), credentials_key.clone()) {
         (Some(store), Some(key)) => crate::oauth::shortcut::build_state(
             Arc::new(cfg.shortcut_oauth.clone()),
@@ -448,7 +497,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         ),
         _ => None,
     };
-    #[cfg(feature = "shortcut-agent")]
+    #[cfg(feature = "shortcut-api")]
     if auth_shortcut_oauth_opt.is_some() {
         tracing::info!("Shortcut OAuth backend ready");
     }
@@ -479,7 +528,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             passkey: auth_passkey,
             #[cfg(feature = "x-agent")]
             x: auth_x_opt.map(Arc::new),
-            #[cfg(feature = "shortcut-agent")]
+            #[cfg(feature = "shortcut-api")]
             shortcut_oauth: auth_shortcut_oauth_opt.map(Arc::new),
             login_rate_limiter: LoginRateLimiter::new(),
             services: services.clone(),
@@ -530,6 +579,8 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         chat_sessions: chat_sessions_state,
         chat_messages: chat_messages_state,
         tts,
+        #[cfg(feature = "mcp-agent")]
+        mcp: mcp_state,
         permission_store: crate::llm::permission::PermissionStore::new(),
         discovered_tools: DiscoveredTools::new(),
         config: cfg,

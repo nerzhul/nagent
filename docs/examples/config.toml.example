@@ -269,16 +269,47 @@
 # timeout_ms = 60_000                       # child killed on expiry; env: LOCAL_EXEC_TIMEOUT_MS
 # max_output_bytes = 65_536                 # cap on stdout AND stderr per call; env: LOCAL_EXEC_MAX_OUTPUT_BYTES
 
+# `mcp_<server>_<tool>` agents — remote MCP servers projected into the
+# agent registry (plan 1796030114001). Only registered when the
+# `mcp-agent` cargo feature is on. Each entry in `servers` is one
+# operator-level MCP server (streamable HTTP transport only); its
+# tools are discovered at boot (lazily on failure) and registered as
+# `mcp_<name>_<tool>` agents. Every URL passes the hardened egress
+# client (SSRF pre-flight) AND the per-server `host_allowlist` AND
+# the global `allowlist` below — fail-closed. The bearer token is
+# read from the named env var, sent only in the `Authorization`
+# header, never logged or surfaced in an error path. Per-user servers
+# are registered at runtime through /v1/mcp/servers* (not here).
+# See `docs/integrations/mcp.md`.
+# [agents.mcp]
+# servers = [
+#   { name = "sandbox", url = "https://mcp.example.internal/",
+#     token_env = "MCP_SANDBOX_TOKEN",          # env var holding the bearer token
+#     tool_allowlist = ["run", "read_file"],    # empty/absent = all tools registered
+#     host_allowlist = ["mcp.example.internal"],
+#     enabled = true },
+# ]
+# allowlist = []                    # global host allowlist on top of per-server ones; env: MCP_ALLOWLIST
+# allow_public = false              # allow public-IP MCP URLs; env: MCP_ALLOW_PUBLIC
+# connect_timeout_ms = 10_000       # env: MCP_CONNECT_TIMEOUT_MS
+# call_timeout_ms = 60_000          # per tools/call timeout; env: MCP_CALL_TIMEOUT_MS
+# schema_cache_secs = 300           # tools/list cache TTL (lazy refresh); env: MCP_SCHEMA_CACHE_SECS
+# max_output_bytes = 65_536         # cap on one tools/call text output; env: MCP_MAX_OUTPUT_BYTES
+# max_schema_bytes = 262_144        # cap on the raw tools/list payload; env: MCP_MAX_SCHEMA_BYTES
+# max_servers_per_user = 16         # per-user registration cap; env: MCP_MAX_SERVERS_PER_USER
+# Env-only alternative to `servers`: MCP_SERVERS='[{"name":"sandbox","url":"https://…","token_env":"…"}]'
+
 # Per-user Shortcut OAuth ("Connect with Shortcut" button). Top-level
 # section (not under `[auth.*]`): it is a per-user integration, not a
 # nagent login backend — same posture as `[x_oauth]`. Register a
 # Shortcut agent app in the workspace settings, add
 # <NAGENT_AUTH_PUBLIC_URL><redirect_path> as its OAuth redirect URL,
 # and fill in the client id/secret. The routes mount only when the
-# `shortcut-agent` cargo feature is on AND `enabled = true` AND
-# `client_id` is non-empty; the chat agents also read
-# SHORTCUT_OAUTH_CLIENT_ID / _CLIENT_SECRET / _TOKEN_URL to refresh
-# expired tokens. See `docs/integrations/shortcut.md`.
+# `shortcut-api` cargo feature is on (part of `all-agents`) AND
+# `enabled = true` AND `client_id` is non-empty; the opt-in
+# `shortcut-agent` chat tools also read SHORTCUT_OAUTH_CLIENT_ID /
+# _CLIENT_SECRET / _TOKEN_URL to refresh expired tokens. See
+# `docs/integrations/shortcut.md`.
 # [shortcut_oauth]
 # enabled = true
 # client_id = "…"

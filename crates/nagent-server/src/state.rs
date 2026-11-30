@@ -47,7 +47,7 @@ use crate::{agents, llm, tts};
 use nagent_agents::ServiceRegistry;
 use nagent_agents::ToolsRouter;
 
-#[cfg(feature = "shortcut-agent")]
+#[cfg(feature = "shortcut-api")]
 use crate::oauth::shortcut::ShortcutOAuthState;
 #[cfg(feature = "x-agent")]
 use crate::oauth::x::XOAuthState;
@@ -138,7 +138,7 @@ pub struct AuthState {
     pub passkey: Option<PasskeyState>,
     #[cfg(feature = "x-agent")]
     pub x: Option<Arc<XOAuthState>>,
-    #[cfg(feature = "shortcut-agent")]
+    #[cfg(feature = "shortcut-api")]
     pub shortcut_oauth: Option<Arc<ShortcutOAuthState>>,
     pub login_rate_limiter: LoginRateLimiter,
     pub services: Arc<ServiceRegistry>,
@@ -167,10 +167,10 @@ impl std::fmt::Debug for AuthState {
             )
             .field(
                 "shortcut_oauth",
-                #[cfg(feature = "shortcut-agent")]
+                #[cfg(feature = "shortcut-api")]
                 &self.shortcut_oauth.as_ref().map(|_| "<ShortcutOAuthState>"),
-                #[cfg(not(feature = "shortcut-agent"))]
-                &"<shortcut-agent off>",
+                #[cfg(not(feature = "shortcut-api"))]
+                &"<shortcut-api off>",
             )
             .field("login_rate_limiter", &self.login_rate_limiter)
             .field("services", &self.services)
@@ -201,7 +201,7 @@ impl AuthState {
             passkey: None,
             #[cfg(feature = "x-agent")]
             x: None,
-            #[cfg(feature = "shortcut-agent")]
+            #[cfg(feature = "shortcut-api")]
             shortcut_oauth: None,
             login_rate_limiter: LoginRateLimiter::new(),
             services: ServiceRegistry::empty().into_arc(),
@@ -281,6 +281,10 @@ pub struct AppState {
     /// Per-session pending approvals and session-wide tool overrides.
     /// Always present; consulted by the tool loop's confirmation
     /// short-circuit and the chat-completion intercept path.
+    /// MCP remote-server subsystem state (plan 1796030114001).
+    /// `None` when the `mcp-agent` cargo feature is off.
+    #[cfg(feature = "mcp-agent")]
+    pub mcp: Option<crate::mcp::McpState>,
     pub permission_store: PermissionStore,
     /// Per-session tool-discovery store (plan 1791317253718).
     /// Always present; the chat-completions route writes here
@@ -289,6 +293,21 @@ pub struct AppState {
     /// round.
     pub discovered_tools: DiscoveredTools,
     pub config: Arc<Config>,
+}
+
+impl AppState {
+    /// Debug projection of the MCP state field; `None` when the
+    /// `mcp-agent` feature is off so the Debug impl can reference it
+    /// unconditionally.
+    #[cfg(feature = "mcp-agent")]
+    fn mcp_dbg(&self) -> Option<&'static str> {
+        self.mcp.as_ref().map(|_| "<McpState>")
+    }
+
+    #[cfg(not(feature = "mcp-agent"))]
+    fn mcp_dbg(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 impl std::fmt::Debug for AppState {
@@ -311,6 +330,7 @@ impl std::fmt::Debug for AppState {
                 &self.chat_messages.as_ref().map(|_| "<ChatMessagesState>"),
             )
             .field("tts", &self.tts.as_ref().map(|_| "<TtsState>"))
+            .field("mcp", &self.mcp_dbg())
             .field("permission_store", &self.permission_store)
             .field("config", &self.config)
             .finish()

@@ -136,6 +136,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         protected = protected.merge(mount_agents(state.clone()));
     }
 
+    // Plan 1796030114001 phase 2: per-user MCP server registry. Mounted
+    // when the `mcp-agent` feature is on (the routes need `state.mcp`).
+    #[cfg(feature = "mcp-agent")]
+    if state.mcp.is_some() {
+        protected = protected.merge(mount_mcp(state.clone()));
+    }
+
     if state.llm.is_some() {
         protected = protected.merge(mount_llm_proxy(state.clone()));
     }
@@ -271,41 +278,41 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         let github_accounts_routes = axum::Router::new();
         // Plan 1795597719369: the Shortcut setup-only probe endpoint
         // is mounted the same way as the GitHub probe —
-        // feature-gated on `shortcut-agent`, empty router otherwise.
-        #[cfg(feature = "shortcut-agent")]
+        // feature-gated on `shortcut-api`, empty router otherwise.
+        #[cfg(feature = "shortcut-api")]
         let shortcut_probe_routes =
             crate::credentials::shortcut_probe::build_shortcut_probe_router(state.clone());
-        #[cfg(not(feature = "shortcut-agent"))]
+        #[cfg(not(feature = "shortcut-api"))]
         let shortcut_probe_routes = axum::Router::new();
         // Teams probe (`POST /api/integrations/shortcut/probe-teams`,
         // token in the request body) — feeds the integrations UI's
         // "Default team" dropdown before the token is saved to the
-        // vault. Same `shortcut-agent` gate as the token probe.
-        #[cfg(feature = "shortcut-agent")]
+        // vault. Same `shortcut-api` gate as the token probe.
+        #[cfg(feature = "shortcut-api")]
         let shortcut_probe_teams_routes =
             crate::credentials::shortcut_probe::build_shortcut_probe_teams_router(state.clone());
-        #[cfg(not(feature = "shortcut-agent"))]
+        #[cfg(not(feature = "shortcut-api"))]
         let shortcut_probe_teams_routes = axum::Router::new();
         // Workflows probe (`POST /api/integrations/shortcut/probe-workflows`,
         // token in the request body) — feeds the integrations UI's
         // "Default workflow state" dropdown before the token is saved
-        // to the vault. Same `shortcut-agent` gate as the token probe.
-        #[cfg(feature = "shortcut-agent")]
+        // to the vault. Same `shortcut-api` gate as the token probe.
+        #[cfg(feature = "shortcut-api")]
         let shortcut_probe_workflows_routes =
             crate::credentials::shortcut_probe::build_shortcut_probe_workflows_router(
                 state.clone(),
             );
-        #[cfg(not(feature = "shortcut-agent"))]
+        #[cfg(not(feature = "shortcut-api"))]
         let shortcut_probe_workflows_routes = axum::Router::new();
         // Pure-API dashboard endpoints for the "Stories" tab
         // (`GET /api/integrations/shortcut/stories…`) — same
-        // `shortcut-agent` gate as the probe: they read the
+        // `shortcut-api` gate as the probe: they read the
         // caller's vault token and call the Shortcut API
         // directly, never through the LLM.
-        #[cfg(feature = "shortcut-agent")]
+        #[cfg(feature = "shortcut-api")]
         let shortcut_api_routes =
             crate::credentials::shortcut_api::build_shortcut_api_router(state.clone());
-        #[cfg(not(feature = "shortcut-agent"))]
+        #[cfg(not(feature = "shortcut-api"))]
         let shortcut_api_routes = axum::Router::new();
         let protected_with_auth = protected
             .merge(identity)
@@ -417,6 +424,14 @@ fn mount_agents(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/v1/agents", get(crate::llm::agents_list))
         .route("/v1/agents/:name/invoke", post(crate::llm::agent_invoke));
     v1_envelope(&state, agents_app)
+}
+
+/// MCP server registry routes — `/v1/mcp/servers*` (plan
+/// 1796030114001 phase 2).
+#[cfg(feature = "mcp-agent")]
+fn mount_mcp(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    let app = crate::mcp::routes::build_mcp_router(state.clone());
+    v1_envelope(&state, app)
 }
 
 /// LLM proxy — `POST /v1/chat/completions` and `GET /v1/models`.

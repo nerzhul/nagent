@@ -1010,12 +1010,21 @@ pub struct AgentRegistry {
 
 #[derive(Default)]
 struct AgentRegistryInner {
-    agents: Vec<Arc<dyn Agent>>,
+    /// Write-locked so agents can be registered / removed after
+    /// the registry was shared into `AppState` (plan
+    /// 1796030114001: per-user MCP servers are materialised into
+    /// the global registry at CRUD time). All critical sections
+    /// are short and never held across an `.await`.
+    agents: std::sync::RwLock<Vec<Arc<dyn Agent>>>,
 }
 
 impl AgentRegistryInner {
-    fn push(&mut self, agent: Arc<dyn Agent>) {
-        self.agents.push(agent);
+    fn read_agents(&self) -> std::sync::RwLockReadGuard<'_, Vec<Arc<dyn Agent>>> {
+        self.agents.read().expect("agent registry lock poisoned")
+    }
+
+    fn write_agents(&self) -> std::sync::RwLockWriteGuard<'_, Vec<Arc<dyn Agent>>> {
+        self.agents.write().expect("agent registry lock poisoned")
     }
 }
 
@@ -1026,7 +1035,7 @@ impl std::fmt::Debug for AgentRegistry {
                 "agents",
                 &self
                     .inner
-                    .agents
+                    .read_agents()
                     .iter()
                     .map(|a| a.name())
                     .collect::<Vec<_>>(),
@@ -1091,22 +1100,25 @@ impl AgentRegistry {
 
     /// Push an additional agent that was constructed outside the
     /// static per-feature factory table (e.g. `read_document`, which
-    /// needs a server-built `DocumentSource`). The boxed trait
-    /// object is converted to an `Arc<dyn Agent>` and appended; if
-    /// the registry was already shared (cloned) we rebuild from
-    /// the current list so the mutation lands.
+    /// needs a server-built `DocumentSource`, or the `mcp_*` agents
+    /// materialised when a user registers a remote MCP server). The
+    /// boxed trait object is converted to an `Arc<dyn Agent>` and
+    /// appended under the write lock, so the mutation lands even
+    /// when the registry was already shared (cloned into `AppState`).
     pub fn push_agent_boxed(&mut self, agent: Box<dyn Agent>) {
         let agent: Arc<dyn Agent> = Arc::from(agent);
-        if let Some(inner) = Arc::get_mut(&mut self.inner) {
-            inner.push(agent);
-        } else {
-            // Already shared — rebuild.
-            let mut next = AgentRegistryInner {
-                agents: self.inner.agents.clone(),
-            };
-            next.push(agent);
-            self.inner = Arc::new(next);
-        }
+        self.inner.write_agents().push(agent);
+    }
+
+    /// Remove every agent whose name starts with `prefix`, returning
+    /// the number of agents removed. Used when a per-user MCP server
+    /// is deleted and its `mcp_<server>_*` agents must leave the
+    /// global registry (plan 1796030114001 §2).
+    pub fn remove_prefix(&mut self, prefix: &str) -> usize {
+        let mut agents = self.inner.write_agents();
+        let before = agents.len();
+        agents.retain(|a| !a.name().starts_with(prefix));
+        before - agents.len()
     }
 
     /// Convenience wrapper that boxes a concrete agent and appends
@@ -1117,10 +1129,12 @@ impl AgentRegistry {
         self.push_agent_boxed(Box::new(agent));
     }
 
-    /// Iterate every registered agent. Used by the test helpers and
-    /// the (rare) /debug/agents endpoint.
-    pub fn iter(&self) -> impl Iterator<Item = Arc<dyn Agent>> + '_ {
-        self.inner.agents.iter().cloned()
+    /// Snapshot every registered agent (cloned `Arc`s). Used by the
+    /// test helpers, the boot log line, and the BM25 router build.
+    /// Returns an owned `Vec` because the inner list now lives behind
+    /// a `RwLock` (post-boot registration, plan 1796030114001).
+    pub fn iter(&self) -> Vec<Arc<dyn Agent>> {
+        self.inner.read_agents().clone()
     }
 
     /// Post-build wiring hook. Walks every registered agent
@@ -1144,7 +1158,7 @@ impl AgentRegistry {
     /// `tools` array, not the browser.
     pub fn list(&self) -> Vec<AgentSummary> {
         self.inner
-            .agents
+            .read_agents()
             .iter()
             .map(|a| {
                 let dummy_ctx =
@@ -1166,7 +1180,7 @@ impl AgentRegistry {
     /// the LLM recover gracefully.
     pub fn get(&self, name: &str) -> Option<Arc<dyn Agent>> {
         self.inner
-            .agents
+            .read_agents()
             .iter()
             .find(|a| a.name() == name)
             .map(Arc::clone)
@@ -1176,7 +1190,7 @@ impl AgentRegistry {
     /// into the LLM request body. Empty when no agents are registered.
     pub fn tools_schema(&self) -> Vec<Value> {
         self.inner
-            .agents
+            .read_agents()
             .iter()
             .map(|a| {
                 serde_json::json!({
@@ -1193,12 +1207,12 @@ impl AgentRegistry {
 
     /// Number of registered agents.
     pub fn len(&self) -> usize {
-        self.inner.agents.len()
+        self.inner.read_agents().len()
     }
 
     /// Whether the registry has no agents.
     pub fn is_empty(&self) -> bool {
-        self.inner.agents.is_empty()
+        self.inner.read_agents().is_empty()
     }
 }
 
@@ -2071,6 +2085,7 @@ mod descriptor_table_tests {
         // produces an agent whose `name()` matches the
         // descriptor's `id`. Guards against a future
         // copy-paste typo in either field.
+        #[cfg_attr(not(feature = "local-fs-agent"), allow(unused_mut))]
         let mut cfgs = AgentConfigs::default();
         // The local-fs descriptors refuse to build with an empty
         // `allowed_roots` (feature disabled) — give them a real
@@ -2332,6 +2347,12 @@ pub mod local_exec;
 /// the operator-configured `allowed_roots` sandbox.
 #[cfg(feature = "local-fs-agent")]
 pub mod local_fs;
+/// Plan 1796030114001: remote MCP servers (streamable HTTP) projected
+/// into the registry as `mcp_<server>_<tool>` agents. Client half of
+/// the official `rmcp` SDK; the per-user server rows resolve through
+/// the [`crate::agents::mcp::McpServerSource`] capability trait.
+#[cfg(feature = "mcp-agent")]
+pub mod mcp;
 #[cfg(feature = "memory-agent")]
 pub mod memory;
 #[cfg(feature = "read-document-agent")]

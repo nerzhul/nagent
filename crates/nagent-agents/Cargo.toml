@@ -36,8 +36,7 @@ tool-search-agent = []
 # Only `base64` is needed beyond the unconditional deps (the
 # contents endpoint returns base64-encoded file bodies).
 github-agent = ["dep:base64"]
-# `shortcut_*` read-only tools (Shortcut REST API v3, per-user
-# API token). No extra dep beyond the unconditional `reqwest`.
+# `shortcut_*` read-write tools
 shortcut-agent = []
 # `local_list_files` / `local_read_file` — read-only local-FS
 # tools sandboxed to `[agents.local_fs].allowed_roots`. Pure
@@ -64,9 +63,14 @@ all-agents = [
     "memory-agent",
     "tool-search-agent",
     "github-agent",
-    "shortcut-agent",
     "local-fs-agent",
+    "mcp-agent",
 ]
+# `mcp_*` tools — remote MCP servers (streamable HTTP) projected
+# into the AgentRegistry. rmcp 0.15 rides reqwest 0.12, the same
+# major line the workspace pins, so the egress-hardened
+# `reqwest::Client` can be handed to the transport directly.
+mcp-agent = ["dep:rmcp"]
 
 [dependencies]
 nagent-support = { path = "../nagent-support" }
@@ -115,6 +119,19 @@ mailparse = { version = "0.18", optional = true }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["logging", "std", "tls12"] }
 tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["logging", "tls12"] }
 webpki-roots = { version = "1", optional = true }
+# Official MCP SDK, pinned to the last 0.x line that depends on
+# reqwest 0.12 (0.16+ moved to reqwest 0.13 — a second HTTP stack
+# and a rustls provider conflict). Client-side only; the reqwest
+# variant lets us inject the egress-hardened client via
+# `StreamableHttpClientTransport::with_client`.
+rmcp = { version = "=0.15.0", features = ["client", "transport-streamable-http-client-reqwest"], optional = true }
+
+[dev-dependencies]
+# The `shortcut-agent` feature is out of `all-agents` (the MCP server
+# is the default Shortcut surface), but its unit tests must still run
+# in test builds — self dev-dependency re-enables the feature for the
+# crate's own test targets only.
+nagent-agents = { path = ".", features = ["shortcut-agent"] }
 
 [lints.cargo]
 # `icalendar` and `mailparse` are only referenced from the

@@ -38,7 +38,12 @@ pub mod email_smtp_service;
 #[cfg(feature = "github-agent")]
 pub mod github_service;
 pub mod services;
-#[cfg(feature = "shortcut-agent")]
+// Ungated on purpose: `SHORTCUT_SERVICE` is the per-user credentials
+// catalogue entry for the Shortcut integration (API token / OAuth
+// pair used by the pure-API stories dashboard and probes), not part
+// of the `shortcut_*` chat agents — it stays available even when
+// `shortcut-agent` is off (plan 1796030114001: MCP is the default
+// Shortcut surface in chat).
 pub mod shortcut_service;
 pub mod tools_router;
 #[cfg(feature = "x-agent")]
@@ -52,9 +57,10 @@ pub use agents::{
 pub use config::{
     AgentConfigs, CalDavAgentConfig, CalculateAgentConfig, DateTimeAgentConfig,
     DictionaryAgentConfig, EmailAgentConfig, GithubAgentConfig, LocalExecAgentConfig,
-    LocalFsAgentConfig, ReadDocumentAgentConfig, ShortcutAgentConfig, StockAgentConfig,
-    ToolSearchAgentConfig, UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig,
-    WikipediaAgentConfig, XTimelineAgentConfig,
+    LocalFsAgentConfig, McpAgentConfig, McpAuthKind, McpServerConfig, McpUserServer,
+    ReadDocumentAgentConfig, ShortcutAgentConfig, StockAgentConfig, ToolSearchAgentConfig,
+    UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig, WikipediaAgentConfig,
+    XTimelineAgentConfig,
 };
 pub use tools_router::{ToolsRouter, SEARCH_TOOLS_NAME};
 

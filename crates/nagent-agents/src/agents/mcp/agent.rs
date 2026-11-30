@@ -1,0 +1,651 @@
+//! `McpToolAgent` — one remote MCP tool exposed as an
+//! [`Agent`](crate::agents::Agent) named `mcp_<server>_<tool>`.
+//!
+//! The name prefix is the collision guard: a remote tool named
+//! `web_fetch` registers as `mcp_sandbox_web_fetch`, never as
+//! `web_fetch`, so it cannot shadow a built-in agent.
+
+use std::sync::Arc;
+
+use secrecy::ExposeSecret;
+use serde_json::Value;
+
+use crate::agents::mcp::client::{McpClient, McpClientCache, McpConnectParams, McpToolSpec};
+use crate::agents::mcp::mcp_server_source;
+use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
+use crate::config::{McpAgentConfig, McpAuthKind, McpServerConfig};
+
+/// Max length of each slug component in the agent name.
+const MAX_SLUG_PART: usize = 32;
+/// Max total length of the `mcp_<server>_<tool>` agent name.
+const MAX_AGENT_NAME: usize = 96;
+/// Cap on the description surfaced to the LLM (remote descriptions
+/// are untrusted input).
+const MAX_DESCRIPTION: usize = 2048;
+
+/// Sanitise a remote name component to `[a-z0-9_]` so it is safe to
+/// embed in the agent name (the LLM tool-call parser and the
+/// `/v1/agents/:name/invoke` URL both expect that charset).
+pub fn sanitize_slug(s: &str) -> String {
+    let mut out = String::with_capacity(s.len().min(MAX_SLUG_PART));
+    for c in s.chars() {
+        let c = if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            c
+        } else if c.is_ascii_uppercase() {
+            c.to_ascii_lowercase()
+        } else {
+            '_'
+        };
+        if out.len() >= MAX_SLUG_PART {
+            break;
+        }
+        out.push(c);
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() {
+        out.push('x');
+    }
+    out
+}
+
+/// Where the connection parameters for this agent's server come from.
+#[derive(Debug, Clone)]
+pub enum McpEndpoint {
+    /// Operator-configured server (`[agents.mcp].servers[]`).
+    Static(McpServerConfig),
+    /// Per-user server: the row is resolved through the process-wide
+    /// [`McpServerSource`](crate::agents::mcp::McpServerSource) and the bearer token through the vault
+    /// (`UserContext::secret("mcp_<name>", "access_token")`).
+    User { server_name: String },
+}
+
+/// One remote MCP tool as a chat agent.
+pub struct McpToolAgent {
+    agent_name: String,
+    description: String,
+    server_name: String,
+    tool: McpToolSpec,
+    endpoint: McpEndpoint,
+    clients: Arc<McpClientCache>,
+    cfg: Arc<McpAgentConfig>,
+}
+
+impl std::fmt::Debug for McpToolAgent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpToolAgent")
+            .field("agent_name", &self.agent_name)
+            .field("server_name", &self.server_name)
+            .field("tool", &self.tool.name)
+            .finish()
+    }
+}
+
+impl McpToolAgent {
+    /// Build one agent for `tool` on the server described by
+    /// `endpoint`.
+    pub fn new(
+        server_name: &str,
+        tool: McpToolSpec,
+        endpoint: McpEndpoint,
+        clients: Arc<McpClientCache>,
+        cfg: Arc<McpAgentConfig>,
+    ) -> Self {
+        let server_slug = sanitize_slug(server_name);
+        let tool_slug = sanitize_slug(&tool.name);
+        let mut agent_name = format!("mcp_{server_slug}_{tool_slug}");
+        agent_name.truncate(MAX_AGENT_NAME);
+        let mut description = format!(
+            "[MCP server `{server_name}`] {}",
+            if tool.description.is_empty() {
+                tool.name.as_str()
+            } else {
+                tool.description.as_str()
+            }
+        );
+        if description.len() > MAX_DESCRIPTION {
+            description.truncate(MAX_DESCRIPTION);
+            description.push('…');
+        }
+        Self {
+            agent_name,
+            description,
+            server_name: server_name.to_string(),
+            tool,
+            endpoint,
+            clients,
+            cfg,
+        }
+    }
+
+    /// Resolve the connection parameters for the calling user.
+    /// Returns `(cache_key, url, token, allowlist)`.
+    async fn resolve_endpoint(
+        &self,
+        ctx: &UserContext,
+    ) -> Result<(String, String, Option<secrecy::SecretString>, Vec<String>), AgentError> {
+        match &self.endpoint {
+            McpEndpoint::Static(server) => {
+                if !server.enabled {
+                    return Err(AgentError::AgentFailed(format!(
+                        "mcp server '{}' is disabled by the operator",
+                        self.server_name
+                    )));
+                }
+                let mut allowlist = self.cfg.allowlist.clone();
+                allowlist.extend(server.host_allowlist.iter().cloned());
+                Ok((
+                    format!("op:{}", self.server_name),
+                    server.url.clone(),
+                    server.token.clone(),
+                    allowlist,
+                ))
+            }
+            McpEndpoint::User { server_name } => {
+                let Some(source) = mcp_server_source() else {
+                    return Err(AgentError::AgentFailed(
+                        "mcp: per-user server source not wired in this build".into(),
+                    ));
+                };
+                let row = source
+                    .server(ctx.user_id(), server_name)
+                    .await?
+                    .ok_or_else(|| {
+                        AgentError::AgentFailed(format!(
+                            "mcp server '{server_name}' is not registered for this user"
+                        ))
+                    })?;
+                if !row.enabled {
+                    return Err(AgentError::AgentFailed(format!(
+                        "mcp server '{server_name}' is disabled"
+                    )));
+                }
+                // Per-user servers are guarded by the global
+                // operator allowlist only — fail-closed when empty.
+                if self.cfg.allowlist.is_empty() && !self.cfg.allow_public {
+                    return Err(AgentError::SandboxDenied(
+                        "mcp: no [agents.mcp].allowlist configured, per-user MCP servers are refused"
+                            .into(),
+                    ));
+                }
+                let token = match row.auth {
+                    McpAuthKind::None => None,
+                    McpAuthKind::Bearer | McpAuthKind::Oauth => {
+                        let service = format!("mcp_{server_name}");
+                        let stored = match ctx.secret(&service, "access_token").await {
+                            Ok(Some(t)) => Some(t),
+                            Ok(None) => None,
+                            Err(e) => return Err(e),
+                        };
+                        // OAuth: proactively refresh when the stored
+                        // access token is expired (or within 60 s of
+                        // expiry) so the MCP call does not 401 first.
+                        let token = if row.auth == McpAuthKind::Oauth {
+                            match maybe_refresh_oauth(ctx, &service, &row.url, &self.cfg).await? {
+                                Some(fresh) => Some(fresh),
+                                None => stored,
+                            }
+                        } else {
+                            stored
+                        };
+                        match token {
+                            Some(t) => Some(t),
+                            None => {
+                                return Err(AgentError::CredentialsMissing {
+                                    service,
+                                    field: "access_token".into(),
+                                })
+                            }
+                        }
+                    }
+                };
+                Ok((
+                    format!("user:{}:{server_name}", ctx.user_id()),
+                    row.url,
+                    token,
+                    self.cfg.allowlist.clone(),
+                ))
+            }
+        }
+    }
+
+    /// Whether this server's `tool_allowlist` (if any) admits the
+    /// tool. Checked on every invoke because per-user rows can
+    /// change between registration and call.
+    fn tool_allowed(&self) -> Result<(), AgentError> {
+        let allow = match &self.endpoint {
+            McpEndpoint::Static(s) => &s.tool_allowlist,
+            McpEndpoint::User { .. } => {
+                // Resolved per call in `invoke` (the row is
+                // user-scoped); the static spec here is the
+                // registration-time snapshot, checked again below.
+                return Ok(());
+            }
+        };
+        if !allow.is_empty() && !allow.iter().any(|t| t == &self.tool.name) {
+            return Err(AgentError::InvalidArguments(format!(
+                "tool '{}' is not in the allowlist of mcp server '{}'",
+                self.tool.name, self.server_name
+            )));
+        }
+        Ok(())
+    }
+
+    async fn client_for(&self, ctx: &UserContext) -> Result<Arc<McpClient>, AgentError> {
+        let (key, url, token, allowlist) = self.resolve_endpoint(ctx).await?;
+        let cfg = Arc::clone(&self.cfg);
+        self.clients
+            .get_or_build(&key, move || {
+                let url = url.clone();
+                let token = token.clone();
+                let allowlist = allowlist.clone();
+                Box::pin(async move {
+                    McpClient::connect(McpConnectParams::from_config(
+                        &cfg,
+                        &url,
+                        token,
+                        allowlist,
+                        "nagent-mcp",
+                    ))
+                    .await
+                })
+            })
+            .await
+    }
+}
+
+/// True when an `AgentError` from a remote call looks like an
+/// authentication failure ("401", "auth required", "unauthorized").
+/// rmcp surfaces HTTP 401s inside the transport error string, so a
+/// substring match on the lowercased message is the practical signal.
+fn looks_like_auth_error(e: &AgentError) -> bool {
+    let s = e.to_string().to_lowercase();
+    s.contains("401") || s.contains("auth required") || s.contains("unauthorized")
+}
+
+/// Refresh the OAuth access token for `service` (`mcp_<name>`) when
+/// the stored `token_expires_at` is missing, unparseable, or within
+/// 60 s of expiry. Returns the fresh access token, or `None` when no
+/// refresh was needed / possible (the caller then falls back to the
+/// stored token and lets a 401 trigger the reactive path).
+async fn maybe_refresh_oauth(
+    ctx: &UserContext,
+    service: &str,
+    server_url: &str,
+    cfg: &McpAgentConfig,
+) -> Result<Option<secrecy::SecretString>, AgentError> {
+    let expires_raw = match ctx.secret(service, "token_expires_at").await {
+        Ok(Some(v)) => v,
+        _ => return Ok(None),
+    };
+    let Ok(expires) = chrono::DateTime::parse_from_rfc3339(expires_raw.expose_secret()) else {
+        return Ok(None);
+    };
+    let now = chrono::Utc::now();
+    if expires > now + chrono::Duration::seconds(60) {
+        return Ok(None); // still valid
+    }
+    force_refresh_oauth(ctx, service, server_url, cfg).await
+}
+
+/// Force a `grant_type=refresh_token` round-trip against the stored
+/// `oauth_token_endpoint`, persist the rotated tokens through
+/// `UserContext::update_secret`, and return the new access token.
+/// `Ok(None)` when no refresh token is stored (bearer servers, or an
+/// OAuth server that never issued one).
+async fn force_refresh_oauth(
+    ctx: &UserContext,
+    service: &str,
+    server_url: &str,
+    cfg: &McpAgentConfig,
+) -> Result<Option<secrecy::SecretString>, AgentError> {
+    let refresh_token = match ctx.secret(service, "refresh_token").await {
+        Ok(Some(t)) if !t.expose_secret().is_empty() => t,
+        _ => return Ok(None),
+    };
+    let token_endpoint = match ctx.secret(service, "oauth_token_endpoint").await {
+        Ok(Some(t)) if !t.expose_secret().is_empty() => t,
+        _ => return Ok(None),
+    };
+    let client_id = ctx.secret(service, "oauth_client_id").await.ok().flatten();
+    let client_secret = ctx
+        .secret(service, "oauth_client_secret")
+        .await
+        .ok()
+        .flatten();
+
+    // The token endpoint was vetted at `/start` time; re-validate it
+    // here anyway (vault rows are user-editable in theory) with the
+    // global allowlist plus the MCP server's own host.
+    let mut allowlist = cfg.allowlist.clone();
+    if let Ok(u) = reqwest::Url::parse(server_url) {
+        if let Some(host) = u.host_str() {
+            allowlist.push(host.to_string());
+        }
+    }
+    let egress = nagent_support::egress::EgressClient::from_shared_client(
+        reqwest::Client::new(),
+        nagent_support::egress::EgressConfig {
+            timeout_ms: cfg.connect_timeout_ms,
+            allow_public: cfg.allow_public,
+            allowlist: allowlist.clone(),
+            max_bytes: cfg.max_schema_bytes.max(1024),
+            user_agent: "nagent-mcp".to_string(),
+        },
+    );
+    egress
+        .validate(token_endpoint.expose_secret())
+        .await
+        .map_err(|e| {
+            AgentError::AgentFailed(format!("mcp oauth: token endpoint refused by egress: {e}"))
+        })?;
+
+    let http = super::client::build_http_client(
+        std::time::Duration::from_millis(cfg.connect_timeout_ms),
+        &allowlist,
+        cfg.allow_public,
+        "nagent-mcp",
+    );
+    let mut form = vec![
+        ("grant_type", "refresh_token".to_string()),
+        ("refresh_token", refresh_token.expose_secret().to_string()),
+    ];
+    if let Some(cid) = &client_id {
+        form.push(("client_id", cid.expose_secret().to_string()));
+    }
+    let req = http.post(token_endpoint.expose_secret()).form(&form);
+    // RFC 7591 public clients use `token_endpoint_auth_method: "none"`
+    // (client_id in the body); confidential clients authenticate with
+    // HTTP Basic. Never put the secret in the URL or the form.
+    let req = match &client_secret {
+        Some(sec) => req.basic_auth(
+            client_id
+                .as_ref()
+                .map(|c| c.expose_secret().to_string())
+                .unwrap_or_default(),
+            Some(sec.expose_secret()),
+        ),
+        None => req,
+    };
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| AgentError::AgentFailed(format!("mcp oauth refresh transport: {e}")))?;
+    let status = resp.status();
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| AgentError::AgentFailed(format!("mcp oauth refresh read: {e}")))?;
+    if !status.is_success() {
+        return Err(AgentError::AgentFailed(format!(
+            "mcp oauth refresh rejected with HTTP {status}"
+        )));
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| AgentError::AgentFailed(format!("mcp oauth refresh parse: {e}")))?;
+    let Some(access) = parsed.get("access_token").and_then(|v| v.as_str()) else {
+        return Err(AgentError::AgentFailed(
+            "mcp oauth refresh: response missing access_token".into(),
+        ));
+    };
+    let new_refresh = parsed
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let expires_in = parsed
+        .get("expires_in")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(3600)
+        .max(60);
+    let expires_at = chrono::Utc::now() + chrono::Duration::seconds(expires_in);
+    let access_secret = secrecy::SecretString::from(access.to_string());
+    let mut fields: Vec<(&str, secrecy::SecretString)> =
+        vec![("access_token", access_secret.clone())];
+    if !new_refresh.is_empty() {
+        fields.push((
+            "refresh_token",
+            secrecy::SecretString::from(new_refresh.to_string()),
+        ));
+    }
+    fields.push((
+        "token_expires_at",
+        secrecy::SecretString::from(expires_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+    ));
+    ctx.update_secret(service, &fields).await?;
+    Ok(Some(access_secret))
+}
+
+#[async_trait::async_trait]
+impl Agent for McpToolAgent {
+    fn name(&self) -> &str {
+        &self.agent_name
+    }
+
+    fn description(&self) -> &str {
+        &self.description
+    }
+
+    fn parameters_schema(&self) -> Value {
+        // Pass the remote inputSchema through verbatim — it is
+        // already the `{type: object, …}` shape the tool loop
+        // expects. A non-object schema (hostile server) is replaced
+        // by an empty object schema so the LLM layer never sees a
+        // malformed `parameters`.
+        if self.tool.schema.is_object() {
+            self.tool.schema.clone()
+        } else {
+            serde_json::json!({"type": "object", "properties": {}})
+        }
+    }
+
+    async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
+        self.tool_allowed()?;
+        // Per-user rows carry their own allowlist — re-check it here.
+        if let McpEndpoint::User { server_name } = &self.endpoint {
+            if let Some(source) = mcp_server_source() {
+                if let Some(row) = source.server(ctx.user_id(), server_name).await? {
+                    if !row.tool_allowlist.is_empty()
+                        && !row.tool_allowlist.iter().any(|t| t == &self.tool.name)
+                    {
+                        return Err(AgentError::InvalidArguments(format!(
+                            "tool '{}' is not in the allowlist of mcp server '{server_name}'",
+                            self.tool.name
+                        )));
+                    }
+                }
+            }
+        }
+        let client = self.client_for(ctx).await?;
+        let result = client.call_tool(&self.tool.name, args.clone()).await;
+        // Reactive OAuth refresh: on an auth-looking failure from a
+        // per-user server, rotate the token once, drop the cached
+        // client, and retry the call a single time.
+        match result {
+            Err(e) => {
+                if looks_like_auth_error(&e) {
+                    if let McpEndpoint::User { server_name } = &self.endpoint {
+                        let service = format!("mcp_{server_name}");
+                        if let Ok((key, url, _token, _allow)) = self.resolve_endpoint(ctx).await {
+                            if let Ok(Some(_fresh)) =
+                                force_refresh_oauth(ctx, &service, &url, &self.cfg).await
+                            {
+                                self.clients.remove(&key);
+                                if let Ok(client) = self.client_for(ctx).await {
+                                    return client.call_tool(&self.tool.name, args).await;
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e)
+            }
+            ok => ok,
+        }
+    }
+
+    fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
+        // MCP annotation hints → confirmation posture. Defaults are
+        // the safe ones (unannotated remote tool = gated):
+        // destructive or open-world → always ask; read-only → allow.
+        if self.tool.destructive || self.tool.open_world {
+            ConfirmationDecision::NeedsConfirmation {
+                reason: format!(
+                    "MCP tool `{}` on server `{}` may modify external state (destructive/open-world); confirm before running",
+                    self.tool.name, self.server_name
+                ),
+            }
+        } else if self.tool.read_only {
+            ConfirmationDecision::Allow
+        } else {
+            ConfirmationDecision::NeedsConfirmation {
+                reason: format!(
+                    "MCP tool `{}` on remote server `{}` is not marked read-only; confirm before running",
+                    self.tool.name, self.server_name
+                ),
+            }
+        }
+    }
+
+    fn untrusted_output(&self) -> bool {
+        // Remote content is untrusted by definition — the tool loop
+        // wraps the result in the untrusted-input fence.
+        true
+    }
+
+    fn allow_session_override(&self) -> bool {
+        // Destructive remote tools never get the session-wide
+        // "always allow" bypass — every call asks.
+        !self.tool.destructive
+    }
+
+    fn keywords(&self) -> &'static [&'static str] {
+        &["mcp", "remote", "server"]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::mcp::client::McpToolSpec;
+    use crate::config::McpAgentConfig;
+    use crate::services::ServiceRegistry;
+
+    fn spec(name: &str, read_only: bool, destructive: bool, open_world: bool) -> McpToolSpec {
+        McpToolSpec {
+            name: name.to_string(),
+            description: format!("desc of {name}"),
+            schema: serde_json::json!({"type": "object", "properties": {}}),
+            read_only,
+            destructive,
+            open_world,
+        }
+    }
+
+    fn agent(server: &str, tool: McpToolSpec) -> McpToolAgent {
+        McpToolAgent::new(
+            server,
+            tool,
+            McpEndpoint::Static(crate::config::McpServerConfig {
+                name: server.to_string(),
+                url: "https://mcp.example.internal/".into(),
+                token: None,
+                tool_allowlist: Vec::new(),
+                host_allowlist: vec!["mcp.example.internal".into()],
+                enabled: true,
+            }),
+            Arc::new(crate::agents::mcp::client::McpClientCache::new()),
+            Arc::new(McpAgentConfig::default()),
+        )
+    }
+
+    fn ctx() -> UserContext {
+        UserContext::for_tests(uuid::Uuid::nil(), ServiceRegistry::empty().into_arc())
+    }
+
+    #[test]
+    fn sanitize_slug_normalises_hostile_names() {
+        assert_eq!(sanitize_slug("My Tool!"), "my_tool");
+        assert_eq!(sanitize_slug("../../etc"), "______etc");
+        assert_eq!(sanitize_slug(""), "x");
+        assert!(sanitize_slug("averylongnamecomponentslugvalue").len() <= MAX_SLUG_PART);
+    }
+
+    #[test]
+    fn remote_tool_named_web_fetch_cannot_shadow_builtin() {
+        let a = agent("sandbox", spec("web_fetch", false, true, true));
+        assert_eq!(a.name(), "mcp_sandbox_web_fetch");
+        assert_ne!(a.name(), "web_fetch");
+    }
+
+    #[test]
+    fn confirmation_mapping_follows_annotations() {
+        // destructive → always confirm, no session override
+        let a = agent("sandbox", spec("run", false, true, true));
+        match a.requires_confirmation(&ctx(), &Value::Null) {
+            ConfirmationDecision::NeedsConfirmation { reason } => {
+                assert!(reason.contains("run"));
+            }
+            other => panic!("expected NeedsConfirmation, got {other:?}"),
+        }
+        assert!(!a.allow_session_override());
+        assert!(a.untrusted_output());
+
+        // read-only → allow, session override ok
+        let ro = agent("sandbox", spec("list", true, false, false));
+        assert!(ro.requires_confirmation(&ctx(), &Value::Null).is_allowed());
+        assert!(ro.allow_session_override());
+
+        // unannotated (defaults: not read-only) → confirm
+        let un = agent("sandbox", spec("mystery", false, false, false));
+        assert!(!un.requires_confirmation(&ctx(), &Value::Null).is_allowed());
+    }
+
+    #[test]
+    fn schema_passthrough_and_non_object_fallback() {
+        let a = agent("sandbox", spec("run", false, true, true));
+        assert_eq!(
+            a.parameters_schema().get("type").and_then(|t| t.as_str()),
+            Some("object")
+        );
+        let mut bad = spec("bad", true, false, false);
+        bad.schema = Value::String("not a schema".into());
+        let b = agent("sandbox", bad);
+        assert_eq!(
+            b.parameters_schema().get("type").and_then(|t| t.as_str()),
+            Some("object")
+        );
+    }
+
+    #[test]
+    fn static_tool_allowlist_gates_invoke() {
+        let mut server = crate::config::McpServerConfig {
+            name: "sandbox".into(),
+            url: "https://mcp.example.internal/".into(),
+            token: None,
+            tool_allowlist: vec!["run".into()],
+            host_allowlist: vec!["mcp.example.internal".into()],
+            enabled: true,
+        };
+        let a = McpToolAgent::new(
+            "sandbox",
+            spec("delete_everything", false, true, true),
+            McpEndpoint::Static(server.clone()),
+            Arc::new(crate::agents::mcp::client::McpClientCache::new()),
+            Arc::new(McpAgentConfig::default()),
+        );
+        server.tool_allowlist = vec!["run".into()];
+        let b = McpToolAgent::new(
+            "sandbox",
+            spec("run", false, true, true),
+            McpEndpoint::Static(server),
+            Arc::new(crate::agents::mcp::client::McpClientCache::new()),
+            Arc::new(McpAgentConfig::default()),
+        );
+        // `a`'s tool is not in the allowlist → tool_allowed refuses
+        // before any network call.
+        let err = a.tool_allowed();
+        assert!(matches!(err, Err(AgentError::InvalidArguments(_))));
+        assert!(b.tool_allowed().is_ok());
+    }
+}

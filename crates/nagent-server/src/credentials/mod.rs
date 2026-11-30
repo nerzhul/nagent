@@ -45,10 +45,10 @@ pub mod github_probe;
 #[cfg(feature = "github-agent")]
 pub mod github_probe_repo;
 
-#[cfg(feature = "shortcut-agent")]
+#[cfg(feature = "shortcut-api")]
 pub mod shortcut_api;
 
-#[cfg(feature = "shortcut-agent")]
+#[cfg(feature = "shortcut-api")]
 pub mod shortcut_probe;
 
 pub use crypto::{decrypt, encrypt, EncryptedSecret};

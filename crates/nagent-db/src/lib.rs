@@ -55,6 +55,7 @@ pub mod documents;
 pub mod error;
 pub mod events;
 pub mod github_cache;
+pub mod mcp_servers;
 pub mod memories;
 pub mod migrate;
 pub mod passkeys;
@@ -77,10 +78,11 @@ pub use pool::{DbEngine, DbOptions};
 // domain module they came from.
 pub use error::Error;
 pub use types::{
-    AuthUser, AuthUserRecord, DocumentRow, GithubCacheRow, MemoryMeta, MemoryRow, MigrationRow,
-    MigrationStatus, NewAuthEvent, NewGithubCacheEntry, NewMemoryRequest, NewPasskeyRecord,
-    NewSavedPrompt, PasskeyRecord, SavedPrompt, SessionRecord, SessionSource, SessionTokenHash,
-    UserCredentialRow, UserPreferences, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
+    AuthUser, AuthUserRecord, DocumentRow, GithubCacheRow, McpServerRow, MemoryMeta, MemoryRow,
+    MigrationRow, MigrationStatus, NewAuthEvent, NewGithubCacheEntry, NewMcpServer,
+    NewMemoryRequest, NewPasskeyRecord, NewSavedPrompt, PasskeyRecord, SavedPrompt, SessionRecord,
+    SessionSource, SessionTokenHash, UserCredentialRow, UserPreferences, SESSION_HASH_BYTES,
+    SESSION_TOKEN_BYTES,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -172,6 +174,7 @@ impl Db {
             memories: memories::Memories::new(&self.pool),
             saved_prompts: saved_prompts::SavedPrompts::new(&self.pool),
             github_cache: github_cache::GithubCache::new(&self.pool),
+            mcp_servers: mcp_servers::McpServers::new(&self.pool),
         }
     }
 
@@ -459,6 +462,14 @@ impl UserDb {
     pub fn saved_prompts(&self) -> saved_prompts::ScopedSavedPrompts {
         saved_prompts::SavedPrompts::new(&self.inner.pool).for_user(self.user_id)
     }
+
+    /// Scoped MCP servers (plan 1796030114001 phase 2): `list` /
+    /// `get` / `create` / `update` / `delete` filter by `user_id`
+    /// automatically, so a route handler cannot read or mutate
+    /// another user's registered servers.
+    pub fn mcp_servers(&self) -> mcp_servers::ScopedMcpServers {
+        mcp_servers::McpServers::new(&self.inner.pool).for_user(self.user_id)
+    }
 }
 
 /// Capability-narrowed handle for unscoped, cross-user
@@ -484,6 +495,7 @@ pub struct AdminDb {
     pub memories: memories::Memories,
     pub saved_prompts: saved_prompts::SavedPrompts,
     pub github_cache: github_cache::GithubCache,
+    pub mcp_servers: mcp_servers::McpServers,
 }
 
 impl AdminDb {
@@ -504,6 +516,7 @@ impl AdminDb {
             memories: memories::Memories::new(pool),
             saved_prompts: saved_prompts::SavedPrompts::new(pool),
             github_cache: github_cache::GithubCache::new(pool),
+            mcp_servers: mcp_servers::McpServers::new(pool),
         }
     }
 }

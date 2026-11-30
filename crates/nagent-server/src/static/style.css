@@ -3327,6 +3327,76 @@ select, input[type="checkbox"] {
   flex-direction: column;
   gap: 0.75rem;
 }
+
+/* ---- Settings > MCP tab (plan 1796030114001) ----------------------- */
+/* URL-first add form: the endpoint field is the primary input (like
+   "paste the MCP URL, press Add"), name + auth live one row below or
+   inside the Advanced details. */
+.mcp-server-add-form {
+  margin: 0.6rem 0 1rem 0;
+  border: 1px solid var(--chat-input-border, #444);
+  border-radius: 0.5rem;
+  padding: 0.9rem 1rem;
+  background: var(--chat-input-bg, #232529);
+}
+.mcp-url-field input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.mcp-server-add-advanced {
+  margin: 0.4rem 0;
+}
+.mcp-server-add-advanced summary {
+  cursor: pointer;
+  opacity: 0.8;
+}
+.mcp-server-form-status {
+  font-size: 0.85rem;
+  opacity: 0.9;
+}
+.mcp-server-form-status.mcp-form-error {
+  color: var(--danger, #e5534b);
+  opacity: 1;
+}
+.mcp-server-row {
+  border: 1px solid var(--chat-input-border, #444);
+  border-radius: 0.5rem;
+  padding: 0.9rem 1rem;
+  background: var(--chat-input-bg, #232529);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.mcp-server-row-header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.mcp-server-row-url {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  opacity: 0.75;
+  word-break: break-all;
+}
+.mcp-server-badge {
+  margin-left: auto;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--chat-input-border, #444);
+  border-radius: 999px;
+  padding: 0.05rem 0.5rem;
+  opacity: 0.8;
+}
+.mcp-server-row-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+.mcp-server-probe-result {
+  font-size: 0.82rem;
+  opacity: 0.85;
+  word-break: break-word;
+}
 .settings-integration-row {
   border: 1px solid var(--chat-input-border, #444);
   border-radius: 0.5rem;

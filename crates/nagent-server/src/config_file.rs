@@ -191,7 +191,7 @@ pub struct TomlConfig {
     /// Shortcut OAuth 2.0 (agent-app install) flow config. Same
     /// top-level posture as `[x_oauth]`: a per-user integration, not
     /// a nagent login backend. Always parsed so a build without the
-    /// `shortcut-agent` cargo feature still surfaces typos in the
+    /// `shortcut-api` cargo feature still surfaces typos in the
     /// section.
     #[serde(default)]
     pub shortcut_oauth: Option<TomlShortcutOAuthConfig>,
@@ -432,6 +432,70 @@ pub struct TomlAgentConfig {
     /// `local_fs.allowed_roots` is non-empty.
     #[serde(default)]
     pub local_exec: Option<TomlLocalExecConfig>,
+    /// Knobs for the `mcp_*` agents (plan 1796030114001) — remote
+    /// MCP servers projected into the registry. Mirrors
+    /// [`crate::config::agents::McpConfig`]. Parsed unconditionally;
+    /// registration only happens when the `mcp-agent` cargo feature
+    /// is on.
+    #[serde(default)]
+    pub mcp: Option<TomlMcpConfig>,
+}
+
+/// `[agents.mcp]` — operator-level remote MCP servers + the global
+/// knobs (plan 1796030114001). Mirrors
+/// [`crate::config::agents::McpConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlMcpConfig {
+    /// Operator-configured MCP servers (streamable-HTTP endpoints).
+    /// Env `MCP_SERVERS` overrides with a JSON array of the same
+    /// shape as `TomlMcpServer`.
+    pub servers: Option<Vec<TomlMcpServer>>,
+    /// Global hostname allowlist applied to every MCP connection.
+    /// Empty = per-user MCP servers are refused (fail-closed); env
+    /// `MCP_ALLOWLIST` (comma-separated).
+    pub allowlist: Option<Vec<String>>,
+    /// Allow MCP endpoints that resolve to public IPs when their
+    /// host is not allowlisted. Env `MCP_ALLOW_PUBLIC`.
+    pub allow_public: Option<bool>,
+    /// Connect + initialize timeout per server, ms. Env
+    /// `MCP_CONNECT_TIMEOUT_MS`.
+    pub connect_timeout_ms: Option<u64>,
+    /// Per `tools/call` timeout, ms. Env `MCP_CALL_TIMEOUT_MS`.
+    pub call_timeout_ms: Option<u64>,
+    /// TTL of the cached `tools/list` schema, seconds. Env
+    /// `MCP_SCHEMA_CACHE_SECS`.
+    pub schema_cache_secs: Option<u64>,
+    /// Cap on one `tools/call` result payload, bytes. Env
+    /// `MCP_MAX_OUTPUT_BYTES`.
+    pub max_output_bytes: Option<usize>,
+    /// Cap on the whole `tools/list` payload, bytes. Env
+    /// `MCP_MAX_SCHEMA_BYTES`.
+    pub max_schema_bytes: Option<usize>,
+    /// Max MCP servers one user may register. Env
+    /// `MCP_MAX_SERVERS_PER_USER`.
+    pub max_servers_per_user: Option<usize>,
+}
+
+/// One entry of `[agents.mcp].servers[]` (plan 1796030114001).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlMcpServer {
+    /// Slug used in the agent-name prefix `mcp_<name>_…`.
+    pub name: String,
+    /// Streamable-HTTP endpoint URL.
+    pub url: String,
+    /// Name of the env var holding the bearer token (optional).
+    /// The token is read once at config parse and never logged.
+    pub token_env: Option<String>,
+    /// When non-empty, only these MCP tools are registered.
+    pub tool_allowlist: Option<Vec<String>>,
+    /// Extra hostnames this server may be reached at, unioned with
+    /// the global allowlist for the SSRF check.
+    pub host_allowlist: Option<Vec<String>>,
+    /// Env `MCP_SERVER_<NAME>_ENABLED`-style master switch; here a
+    /// plain per-server flag, default true.
+    pub enabled: Option<bool>,
 }
 
 /// Knobs for the `local_list_files` / `local_read_file` agents
@@ -595,7 +659,7 @@ pub struct TomlXOAuthConfig {
 /// Knobs for the Shortcut OAuth 2.0 agent-app install flow. Mirrors
 /// [`crate::config::shortcut_oauth::ShortcutOAuthConfig`]. Always
 /// parsed so a TOML typo surfaces at boot; the routes are only
-/// registered when the `shortcut-agent` cargo feature is on AND
+/// registered when the `shortcut-api` cargo feature is on AND
 /// `client_id` is non-empty AND `enabled = true`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1215,6 +1279,29 @@ fn merge_toml_agents(
             shortcut: merge_toml_shortcut(e.shortcut.as_ref(), l.shortcut.as_ref()),
             local_fs: merge_toml_local_fs(e.local_fs.as_ref(), l.local_fs.as_ref()),
             local_exec: merge_toml_local_exec(e.local_exec.as_ref(), l.local_exec.as_ref()),
+            mcp: merge_toml_mcp(e.mcp.as_ref(), l.mcp.as_ref()),
+        }),
+    }
+}
+
+fn merge_toml_mcp(
+    earlier: Option<&TomlMcpConfig>,
+    later: Option<&TomlMcpConfig>,
+) -> Option<TomlMcpConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlMcpConfig {
+            servers: l.servers.clone().or_else(|| e.servers.clone()),
+            allowlist: l.allowlist.clone().or_else(|| e.allowlist.clone()),
+            allow_public: l.allow_public.or(e.allow_public),
+            connect_timeout_ms: l.connect_timeout_ms.or(e.connect_timeout_ms),
+            call_timeout_ms: l.call_timeout_ms.or(e.call_timeout_ms),
+            schema_cache_secs: l.schema_cache_secs.or(e.schema_cache_secs),
+            max_output_bytes: l.max_output_bytes.or(e.max_output_bytes),
+            max_schema_bytes: l.max_schema_bytes.or(e.max_schema_bytes),
+            max_servers_per_user: l.max_servers_per_user.or(e.max_servers_per_user),
         }),
     }
 }

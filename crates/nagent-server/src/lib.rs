@@ -72,6 +72,8 @@ pub mod credentials;
 pub mod documents;
 pub mod http;
 pub mod llm;
+#[cfg(feature = "mcp-agent")]
+pub mod mcp;
 pub mod memories;
 pub mod oauth;
 pub mod probe;

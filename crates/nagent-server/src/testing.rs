@@ -124,6 +124,10 @@ pub struct AppStateBuilder {
     /// limiter (e.g. `rate_limit.rs`) override via
     /// [`Self::with_stt_rate_per_min`].
     pub stt_rate_per_min: Option<u32>,
+    /// MCP sub-state. `None` by default; set via
+    /// [`Self::with_mcp`] (feature `mcp-agent`).
+    #[cfg(feature = "mcp-agent")]
+    pub mcp: Option<crate::mcp::McpState>,
     /// When `true` (the default) the builder wires a real
     /// `SttState` into the resulting `AppState`. Tests that
     /// exercise the runtime `STT_ENABLED=false` branch set this
@@ -198,7 +202,18 @@ impl AppStateBuilder {
             stt_rate_per_min: None,
             llm_rate_per_min: None,
             stt_enabled: true,
+            #[cfg(feature = "mcp-agent")]
+            mcp: None,
         }
+    }
+
+    /// Wire the MCP subsystem (`AppState.mcp`). Tests for the
+    /// `/v1/mcp/servers*` routes build an `McpState` and attach it
+    /// here.
+    #[cfg(feature = "mcp-agent")]
+    pub fn with_mcp(mut self, mcp: crate::mcp::McpState) -> Self {
+        self.mcp = Some(mcp);
+        self
     }
 
     /// Convenience: identical to [`Self::new`] — kept for the
@@ -349,7 +364,7 @@ impl AppStateBuilder {
                 passkey: self.auth_passkey,
                 #[cfg(feature = "x-agent")]
                 x: None,
-                #[cfg(feature = "shortcut-agent")]
+                #[cfg(feature = "shortcut-api")]
                 shortcut_oauth: None,
                 login_rate_limiter: LoginRateLimiter::new(),
                 services: self
@@ -411,6 +426,8 @@ impl AppStateBuilder {
             permission_store: crate::llm::permission::PermissionStore::new(),
             discovered_tools: crate::llm::discovered_tools::DiscoveredTools::new(),
             config: self.config,
+            #[cfg(feature = "mcp-agent")]
+            mcp: self.mcp,
         })
     }
 }

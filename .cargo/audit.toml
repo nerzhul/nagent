@@ -26,4 +26,24 @@ ignore = [
     # `crypto-glue` accepts `rsa` 0.10.0 stable (`rsa 0.9`, once
     # pulled by the unused `openidconnect` dependency, is gone).
     "RUSTSEC-2023-0071",
+    # RUSTSEC-2026-0189 — "DNS rebinding vulnerability in rmcp
+    # Streamable HTTP *server* transport". nagent only ever runs the
+    # rmcp *client* (we connect out to MCP servers); the server
+    # transport is compiled in but never bound. On top of that, every
+    # MCP URL — and every redirect hop — passes our own
+    # `EgressClient::validate` SSRF pre-flight, so the rmcp-level
+    # rebinding surface is not reachable from nagent's usage.
+    "RUSTSEC-2026-0189",
+    # RUSTSEC-2026-0462 — "Unbounded response body buffering in
+    # Streamable HTTP clients" (fixed in rmcp >= 3.9.0). We are pinned
+    # to rmcp =0.15.0 because rmcp >= 0.16 moved to reqwest 0.13, which
+    # would double the HTTP stack and clash with the workspace's ring
+    # crypto provider; no 0.x line carries the fix. Compensating
+    # controls: MCP endpoints are operator-allowlisted or explicitly
+    # user-registered, every call has a connect/total timeout, the
+    # parsed `tools/list` payload and tool outputs are byte-capped
+    # (`max_schema_bytes` / `max_output_bytes`, applied after parse),
+    # and all remote output is fenced as untrusted. Revisit when the
+    # workspace moves to reqwest 0.13 and rmcp can be bumped to >= 3.9.
+    "RUSTSEC-2026-0462",
 ]

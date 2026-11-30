@@ -65,6 +65,14 @@ the codebase reaches the network.
      (per-user saved prompts, plan 1795894436142; powers the always-visible
      "Tasks" top-menu tab and the `/name` composer slash commands).
    - `mount_agents` — `GET /v1/agents`, `POST /v1/agents/:name/invoke`.
+   - `mount_mcp` (feature `mcp-agent`, when at least one MCP server is
+     configured) — `GET/POST /v1/mcp/servers`, `PUT/DELETE
+     /v1/mcp/servers/:name`, `POST /v1/mcp/servers/:name/probe`
+     (per-user MCP server registry, plan 1796030114001).
+   - auth subtree, when the MCP OAuth state is wired — `GET
+     /api/auth/mcp/:name/start`, `GET /api/auth/mcp/callback`
+     (RFC 9728 discovery + RFC 7591 DCR + PKCE round-trip for
+     per-user MCP servers, plan 1796030114001 phase 2b).
    - `mount_llm_proxy` — `POST /v1/chat/completions`, `GET /v1/models`.
    - `mount_documents` — Discussion-mode document upload/download.
    - `mount_chat_sessions` — `POST /v1/chat/session` (chat-session id mint) plus the `/v1/chat/session/:sid/messages*` family and `POST /v1/chat/session/:sid/fork` (plan C5: conversation forking — mint + bind a new session id and copy the parent's prefix into it).
@@ -109,6 +117,7 @@ The subsystems it stitches together:
 | STT | `stt/` | WebSocket upgrade, session map, whisper backend, watchdog. Runtime-gated by `[stt].enabled` / `STT_ENABLED` — when off, the `/ws` route is not registered and `AppState.stt` is `None`. |
 | LLM proxy | `llm/` | Optional OpenAI-compatible proxy to a local LLM or a hosted provider (`[llm].provider`: `ollama` / `mistral` / `openai-compatible`; `llm/provider.rs` adapts the request body per provider). Hosts the tool loop (§3). |
 | Agents | `agents/` + `nagent-agents` | Chat-agent subsystem (§2). |
+| MCP client | `mcp/` + `nagent-agents/src/agents/mcp/` | Remote MCP servers (streamable HTTP, official `rmcp` SDK) projected into the agent registry as `mcp_<server>_<tool>` agents. Operator-level servers from `[agents.mcp].servers[]` at boot + per-user servers from the `mcp_servers` table (migration `0016`) at request time. Feature `mcp-agent`; when off, `AppState.mcp` is `None` and the `/v1/mcp/servers*` routes are not mounted. |
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |
 | Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `prompts/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user named saved prompts (`saved_prompts` table via migration `0014`, plan 1795894436142). |
 | TTS | `tts/` | Local Piper text-to-speech engine. Runtime-gated by `[tts].enabled` / `TTS_ENABLED`. |
@@ -260,6 +269,7 @@ File: `crates/nagent-agents/src/agents/*.rs`.
 | `github_search_code` | `github-agent` | `GET /search/code` — query must carry a `repo:` qualifier; supports `account: "all"`. Read-only. Confirm-on-read. Plan 1795894436141. |
 | `github_list_org_repos` | `github-agent` | `GET /orgs/{org}/repos`; supports `account: "all"`. Read-only. Confirm-on-read. Plan 1795894436141. |
 | `github_get_commit` | `github-agent` | `GET /repos/{owner}/{repo}/commits/{sha}` (files + patch capped like PR files). Read-only. Confirm-on-read. Plan 1795894436141. |
+| `mcp_<server>_<tool>` | `mcp-agent` | One agent per tool exposed by a registered MCP server (operator-level via `[agents.mcp].servers[]`, or per-user via `mcp_servers` + `/v1/mcp/servers*`). Name is collision-proof against local tools. Streamable-HTTP transport over the hardened egress client (SSRF pre-flight + host allowlist); `tools/call` `isError` maps to `AgentError::AgentFailed`; output byte cap + per-call timeout. Confirmation is derived from the MCP tool annotations (`destructiveHint` / `openWorldHint` → `NeedsConfirmation` with no session override; `readOnlyHint` → `Allow`); output is always fenced as untrusted. Plan 1796030114001. See `docs/integrations/mcp.md`. |
 
 All twenty `github_*` tools take an optional `account` string argument
 (plan 1795793328177): a named account, `"default"` (the
@@ -518,8 +528,13 @@ per-repo errors isolated in `repo_errors`), a named account, or
 1795793328177). See
 `docs/integrations/github.md`.
 
-When the `shortcut-agent` cargo feature is on, the registry also
-contains the `shortcut` `ServiceDef` (id `"shortcut"`, eleven fields).
+The `shortcut` `ServiceDef` (id `"shortcut"`, eleven fields) is
+always in the catalogue when the `shortcut-api` cargo feature is on
+(part of `all-agents`) — it backs the pure-API Stories dashboard and
+probes, not a chat agent. The `shortcut_*` chat agents register only
+when the opt-in `shortcut-agent` feature is on (not part of
+`all-agents` since plan 1796030114001 — in chat, Shortcut is served
+by `mcp_shortcut_*` MCP agents by default).
 Auth is dual-mode: the OAuth rows — `access_token` / `refresh_token`
 (Password), `token_expires_at`, `token_scope`, `permission_id`,
 `auth_mode` (Text) — written by the OAuth flow at
@@ -559,6 +574,55 @@ comment wire (`nagent_shortcut::add_story_comment`) is ready but no
 `shortcut_add_comment` agent is registered yet, and move/delete
 stay out of scope. See `docs/integrations/shortcut.md` for the
 operator-facing guide.
+
+When the `mcp-agent` cargo feature is on, remote MCP servers are
+registered at **two levels** (plan 1796030114001):
+
+- **Operator level** — `[agents.mcp].servers[]` in the TOML config
+  (or the `MCP_SERVERS` JSON env var) lists trusted servers shared
+  by all users. At boot, `mcp::register_operator_servers` probes
+  each one concurrently (`initialize` + `tools/list` through the
+  `rmcp` streamable-HTTP client over the hardened egress client);
+  an unreachable server logs a `warn` and contributes zero agents,
+  discovery retries lazily on first invoke. One `McpToolAgent`
+  per discovered tool is appended to the registry via
+  `push_agent_boxed` and to the BM25 router via `ToolsRouter::add`,
+  under the name `mcp_<server>_<tool>`. The bearer token comes from
+  an operator env var (`token_env`), is sent only in the
+  `Authorization` header, and never appears in an error path.
+- **Per-user level** — the `mcp_servers` table (migration `0016`)
+  holds one row per `(user_id, name)` with `url`, `auth_kind`,
+  `enabled`, and a JSON `tool_allowlist`. New rows default to
+  `enabled = true` (MCP is active by default); `enabled = false`
+  unregisters the server's `mcp_<name>_*` agents (zero agents in the
+  registry/router/LLM tool surface), and the
+  invoke-time check in `McpToolAgent` refuses calls for rows that are
+  disabled (covers the cross-user same-name case). The bearer token lives in
+  the credentials vault as service `mcp_<name>` field
+  `access_token` (`echo_on_edit = false`). CRUD + probe routes
+  (`/v1/mcp/servers*`, §1.1) manage the rows and write
+  `mcp_probe_<outcome>` / `mcp_server_<create|update|delete>_ok`
+  audit rows — never the token. At request time the
+  `McpServerSource` hook (installed by the server from the auth
+  DB) resolves the row for `UserContext::user_id`, and the
+  `McpToolAgent` reads the token per call through
+  `ctx.secret("mcp_<name>", "access_token")`; vault secrets are
+  **never** forwarded to the MCP server beyond that header.
+  With `auth_kind = "oauth"` the row is populated by the
+  `/api/auth/mcp/*` round-trip (`mcp/oauth.rs`: RFC 9728 PRM →
+  RFC 8414 AS metadata → RFC 7591 DCR → PKCE authorize/callback);
+  the agent refreshes the access token itself (proactive on
+  `token_expires_at`, reactive once on a 401-looking error) and
+  writes the rotated tokens back through
+  `UserContext::update_secret` — the same locked
+  refresh-in-the-agent pattern as `x_timeline`.
+
+Every server URL — operator or per-user — passes
+`EgressClient::validate` (SSRF pre-flight, DNS-rebinding
+mitigation, redirect hops re-validated) **and** the per-server
+`host_allowlist` (plus the global `[agents.mcp].allowlist`),
+fail-closed like the IMAP/SMTP/GitHub allowlists. See
+`docs/integrations/mcp.md` for the operator + per-user guide.
 
 #### 2.7 Setup-only helpers
 
@@ -620,7 +684,10 @@ surface composed of three sources via
    small hand-rolled BM25 (no stemming, no embeddings; matches
    the crate's "no external services" posture) that scores
    `name + description + keywords` against the query. Default
-   `top_k` = 5.
+   `top_k` = 5. Remote MCP tools (`mcp_<server>_<tool>`,
+   plan 1796030114001) are indexed like any other agent
+   (`ToolsRouter::add` on registration, `remove_prefix` on
+   unregister), so the router sees them without a special case.
 3. The per-session
    `llm::discovered_tools::DiscoveredTools` store tracks the
    tool names the LLM has already invoked in the current

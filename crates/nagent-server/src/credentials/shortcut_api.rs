@@ -468,7 +468,7 @@ pub async fn get_story(
 }
 
 /// Build the Shortcut dashboard router subtree. Feature-gated on
-/// `shortcut-agent` at the call site, mounted inside the
+/// `shortcut-api` at the call site, mounted inside the
 /// auth-protected subtree next to the setup probe.
 pub fn build_shortcut_api_router(
     state: Arc<crate::AppState>,

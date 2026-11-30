@@ -290,7 +290,11 @@ fn agent_registry_contains_exactly_thirteen_shortcut_tools() {
     use nagent_agents::egress::EgressPool;
     use nagent_agents::AgentRegistry;
     let registry = AgentRegistry::from_config(&AgentConfigs::default(), true, &EgressPool::new());
-    let names: Vec<String> = registry.iter().map(|a| a.name().to_string()).collect();
+    let names: Vec<String> = registry
+        .iter()
+        .iter()
+        .map(|a| a.name().to_string())
+        .collect();
     let shortcut: Vec<&String> = names
         .iter()
         .filter(|n| n.starts_with("shortcut_"))

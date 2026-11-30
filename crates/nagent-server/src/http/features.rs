@@ -148,7 +148,7 @@ pub struct Features {
     #[serde(rename = "tools")]
     pub tools: Vec<String>,
     /// The Shortcut OAuth flow ("Connect with Shortcut" button in
-    /// the integrations UI) is wired — i.e. the `shortcut-agent`
+    /// the integrations UI) is wired — i.e. the `shortcut-api`
     /// cargo feature is on AND `[shortcut_oauth].enabled = true`
     /// AND a `client_id` is configured. When false the user falls
     /// back to the classic API-token field.
@@ -207,13 +207,13 @@ impl Features {
             None => (false, Vec::new(), Vec::new()),
         };
 
-        #[cfg(feature = "shortcut-agent")]
+        #[cfg(feature = "shortcut-api")]
         let shortcut_oauth_enabled = state
             .auth
             .as_ref()
             .and_then(|a| a.shortcut_oauth.as_ref())
             .is_some();
-        #[cfg(not(feature = "shortcut-agent"))]
+        #[cfg(not(feature = "shortcut-api"))]
         let shortcut_oauth_enabled = false;
 
         Self {

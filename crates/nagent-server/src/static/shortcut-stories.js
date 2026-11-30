@@ -102,7 +102,7 @@
       const field = (svc.fields || []).find((f) => f.key === "show_dashboard");
       return !!field && field.value === "true";
     } catch (e) {
-      // Not logged in / server without the shortcut-agent feature:
+      // Not logged in / server without the shortcut-api feature:
       // the tab simply stays hidden.
       return false;
     }

@@ -30,10 +30,20 @@ email-agent = ["nagent-agents/email-agent"]
 # `POST /api/integrations/github/probe` endpoint (plan
 # 1795597719368).
 github-agent = ["nagent-agents/github-agent"]
-# Ten read-only `shortcut_*` chat tools + the setup-only
-# `POST /api/integrations/shortcut/probe` endpoint (plan
-# 1795597719369).
-shortcut-agent = ["nagent-agents/shortcut-agent"]
+# Pure-API side of the Shortcut integration: the `shortcut` vault
+# service catalogue entry, the setup probes
+# (`POST /api/integrations/shortcut/probe{,-teams,-workflows}`), the
+# OAuth connect flow (`/api/auth/login/shortcut/*`), and the
+# stories-dashboard endpoints (`/api/integrations/shortcut/stories*`).
+# No LLM, no chat agents — stays in `all-agents` so the Stories view
+# and the API-token flow keep working when the chat agent is off
+# (plan 1796030114001).
+shortcut-api = []
+# The `shortcut_*` chat tools (Shortcut REST API v3 via the LLM tool
+# loop). Deliberately NOT in `all-agents`: the MCP server
+# (`mcp-agent`) is the default Shortcut surface in chat. Opt-in only;
+# implies `shortcut-api` (the agents read the same vault rows).
+shortcut-agent = ["nagent-agents/shortcut-agent", "shortcut-api"]
 # `local_list_files` / `local_read_file` — read-only local-FS
 # tools sandboxed to `[agents.local_fs].allowed_roots` (plan
 # 1795894436141 residual §2).
@@ -42,6 +52,10 @@ local-fs-agent = ["nagent-agents/local-fs-agent"]
 # same `allowed_roots` sandbox (plan 1796022909851 gap G1).
 # Deliberately NOT in `all-agents`: default OFF, operator opt-in.
 local-exec-agent = ["nagent-agents/local-exec-agent", "local-fs-agent"]
+# `mcp_*` tools — remote MCP servers (streamable HTTP) projected into
+# the agent registry; operator-level `[agents.mcp].servers[]` at boot
+# plus per-user registration via `/v1/mcp/servers` (plan 1796030114001).
+mcp-agent = ["nagent-agents/mcp-agent"]
 # `search_tools` meta-agent + BM25 router. Always compiled in
 # alongside `all-agents` so every target that dispatches tools
 # has the discovery surface.
@@ -68,9 +82,10 @@ all-agents = [
     "x-agent",
     "email-agent",
     "github-agent",
-    "shortcut-agent",
+    "shortcut-api",
     "local-fs-agent",
     "tool-search-agent",
+    "mcp-agent",
 ]
 # Piper TTS; pulls piper-rs + ort + espeak-ng FFI through
 # `nagent-tts` so the engine can be split into its own
@@ -173,7 +188,10 @@ humantime = { workspace = true }
 oauth2 = { version = "5", default-features = false, features = ["reqwest", "rustls-tls"] }
 
 [dev-dependencies]
-nagent-server = { path = ".", features = ["test-util", "all-agents"] }
+# `shortcut-agent` is deliberately out of `all-agents`; test builds
+# re-enable it explicitly so the shortcut e2e tests keep exercising
+# the opt-in agent.
+nagent-server = { path = ".", features = ["test-util", "all-agents", "shortcut-agent"] }
 nagent-db      = { path = "../nagent-db", features = ["test-util"] }
 tokio = { workspace = true, features = ["full", "test-util"] }
 futures = "0.3"

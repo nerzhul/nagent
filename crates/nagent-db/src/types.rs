@@ -347,6 +347,36 @@ pub struct NewSavedPrompt {
     pub variables: String,
 }
 
+// ---- Per-user MCP servers (plan 1796030114001 phase 2) -----------------
+
+/// One row of the `mcp_servers` table: a user-registered remote MCP
+/// server. The bearer token is NOT here — it lives in the credentials
+/// vault under service `mcp_<name>`, field `access_token`.
+#[derive(Debug, Clone)]
+pub struct McpServerRow {
+    pub id: Uuid,
+    pub name: String,
+    pub url: String,
+    /// `"none"` | `"bearer"` — mirrors the wire enum.
+    pub auth_kind: String,
+    pub enabled: bool,
+    /// JSON array of MCP tool names, stored as TEXT (`"[]"` = all).
+    pub tool_allowlist: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Parameters for [`crate::mcp_servers::McpServers::create`] /
+/// `update`. `tool_allowlist` is the raw JSON array text.
+#[derive(Debug, Clone)]
+pub struct NewMcpServer {
+    pub name: String,
+    pub url: String,
+    pub auth_kind: String,
+    pub enabled: bool,
+    pub tool_allowlist: String,
+}
+
 // ---- GitHub L2 cache (plan 1795894436141 residual §1) ------------------
 
 /// One row of the `github_cache` table — the persistent second

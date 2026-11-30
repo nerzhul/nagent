@@ -343,7 +343,7 @@ sibling of `#view-transcript` / `#view-discussion`; the existing
 `modechange` event already supports a third value (`"settings"`),
 so no event-bus change was needed.
 
-Two sections, in vertical rhythm with the rest of the UI
+Four sections, in vertical rhythm with the rest of the UI
 (`border-bottom: 1px solid var(--border)` dividers):
 
 - **Privacy & context** (`#settings-privacy`):
@@ -424,6 +424,27 @@ Two sections, in vertical rhythm with the rest of the UI
 Header also hosts the **Agents banner** (`#chat-agents-banner`,
 moved here from the old Advanced disclosure): shown when the
 server advertises tools, naming the agents the model can call.
+
+- **Integrations** (`#settings-integrations`): the per-user
+  service cards (`#settings-integrations-list`), populated by
+  `integrations.js`.
+- **MCP** (`#settings-mcp`, plan 1796030114001): per-user remote MCP
+  servers. URL-first add form (`#mcp-server-add-form` — paste e.g.
+  `https://mcp.shortcut.com/mcp`, press "Add server"; the name is
+  derived from the host when left empty, auth/token/allowlist under
+  "Advanced"). `auth = "oauth"` stores the row and immediately
+  redirects the browser through `/api/auth/mcp/:name/start` (RFC 9728
+  discovery + RFC 7591 DCR + PKCE); the callback lands on
+  `/?mcp_connected=<name>` and shows a banner. When a probe answers
+  401 the form auto-suggests OAuth or a pasted bearer token. New
+  servers are saved **enabled** by default (the "Enabled" checkbox is
+  on — MCP is active out of the box). Rows (`#settings-mcp-servers-list`)
+  with Enable/Disable (PUT `enabled`, re-registers or unregisters the
+  `mcp_<name>_*` agents), List-tools (probe — works while disabled),
+  Connect / Reconnect OAuth, and Remove actions. All handlers live
+  in `mcp-settings.js` as document-level delegation because the
+  section is cloned from `#app-shell-template` after the `/api/me`
+  probe.
 
 Persistence: every input persists to `user_preferences` via
 `PUT /api/me/preferences` (CSRF-protected, atomic full-row

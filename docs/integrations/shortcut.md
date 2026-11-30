@@ -1,9 +1,24 @@
 # Shortcut integration (read + story creation)
 
-The `shortcut-agent` cargo feature adds a per-user **Shortcut**
-(<https://app.shortcut.com>, ex-Clubhouse) integration and
-thirteen chat tools over the Shortcut REST API v3 — twelve
-read-only plus one write (`shortcut_create_story`):
+The Shortcut integration has two halves:
+
+- **`shortcut-api`** (part of `all-agents`, always on with the
+  meta-feature) — the pure-API surface, no LLM involved: the
+  `shortcut` credentials-vault service, the setup probes
+  (`POST /api/integrations/shortcut/probe{,-teams,-workflows}`), the
+  OAuth connect flow (`/api/auth/login/shortcut/*` when
+  `[shortcut_oauth]` is enabled), and the **Stories dashboard**
+  (`GET /api/integrations/shortcut/stories*`), which reads the
+  caller's vault token server-side. This is the public-API surface
+  for high-level Shortcut work, and it works regardless of whether
+  any chat agent is compiled in.
+- **`shortcut-agent`** (opt-in, **not** part of `all-agents` since the
+  MCP work — plan 1796030114001) — the thirteen `shortcut_*` chat
+  tools over the REST API v3. In chat, Shortcut is served by the
+  **MCP server** (`mcp_shortcut_*` agents, see
+  `docs/integrations/mcp.md`) by default; build with
+  `--features shortcut-agent` to get the native tools back
+  (twelve read-only plus one write, `shortcut_create_story`):
 
 | Tool | Shortcut endpoint | Args |
 | --- | --- | --- |

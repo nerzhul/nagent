@@ -335,7 +335,7 @@ pub async fn probe_shortcut(
 
 /// Build the Shortcut probe router subtree. Mirrors
 /// `build_github_probe_router` — feature-gated on
-/// `shortcut-agent`, mounted inside the auth-protected subtree.
+/// `shortcut-api`, mounted inside the auth-protected subtree.
 pub fn build_shortcut_probe_router(
     state: Arc<crate::AppState>,
 ) -> axum::Router<Arc<crate::AppState>> {

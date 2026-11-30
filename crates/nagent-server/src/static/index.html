@@ -707,6 +707,20 @@
           </svg>
           <span>Integrations</span>
         </button>
+        <button type="button" class="settings-nav-item" role="tab"
+                aria-selected="false" data-section="mcp"
+                id="settings-nav-mcp">
+          <svg class="settings-nav-icon" viewBox="0 0 24 24"
+               width="18" height="18" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.6"
+                  stroke-linecap="round" stroke-linejoin="round"
+                  d="M8 4v4M16 4v4M5 8h14v12H5z"/>
+            <path fill="none" stroke="currentColor" stroke-width="1.6"
+                  stroke-linecap="round" stroke-linejoin="round"
+                  d="M9 13h6M9 16.5h4"/>
+          </svg>
+          <span>MCP</span>
+        </button>
       </nav>
 
       <div class="settings-pane" id="settings-pane" role="tabpanel">
@@ -910,6 +924,75 @@
         </li>
       </ul>
     </section>
+
+    <!-- MCP servers (plan 1796030114001): remote MCP endpoints whose
+         tools surface in chat as mcp_<name>_<tool>. Own settings tab so
+         "paste a URL, press Add" stays the primary flow; populated by
+         `static/mcp-settings.js` (event delegation at document level,
+         because this section lives inside #app-shell-template and is
+         cloned into #app-root only after the /api/me probe). -->
+    <section class="settings-section" id="settings-mcp" data-section-page="mcp" hidden
+             aria-labelledby="settings-mcp-title">
+      <h3 id="settings-mcp-title" class="settings-section-title">
+        MCP servers
+      </h3>
+      <p class="settings-section-help">
+        Connect a remote MCP server by pasting its endpoint URL — e.g.
+        <code>https://mcp.shortcut.com/mcp</code> — and pressing
+        <em>Add server</em>. Its tools then appear in chat as
+        <code>mcp_&lt;name&gt;_&lt;tool&gt;</code> and go through the approval card
+        unless the server marks them read-only. The endpoint must pass the
+        operator's egress allowlist; a bearer token is stored encrypted in
+        your credentials vault and is only ever sent to that endpoint.
+        Servers are added <em>enabled</em> — their tools join the chat
+        right away; press <em>Disable</em> on the server's row to hide
+        them again (use <em>List tools</em> to preview what it exposes).
+      </p>
+      <form id="mcp-server-add-form" class="chat-integration-form mcp-server-add-form">
+        <label class="chat-integration-field mcp-url-field">
+          <span>MCP server URL</span>
+          <input name="url" type="url" required maxlength="2048"
+                 placeholder="https://mcp.shortcut.com/mcp" />
+        </label>
+        <label class="chat-integration-field">
+          <span>Name (optional — derived from the URL host, becomes the tool prefix)</span>
+          <input name="name" type="text" maxlength="41"
+                 pattern="[a-z0-9][a-z0-9\-_]{0,40}"
+                 placeholder="shortcut" />
+        </label>
+        <details class="mcp-server-add-advanced">
+          <summary>Advanced — auth &amp; tool allowlist</summary>
+          <label class="chat-integration-field">
+            <span>Auth</span>
+            <select name="auth">
+              <option value="none">none</option>
+              <option value="bearer">bearer token</option>
+              <option value="oauth">OAuth (connect in browser)</option>
+            </select>
+          </label>
+          <label class="chat-integration-field" data-mcp-token-field hidden>
+            <span>Bearer token (stored encrypted, never echoed)</span>
+            <input name="token" type="password" maxlength="4096" autocomplete="off" />
+          </label>
+          <label class="chat-integration-field">
+            <span>Tool allowlist (comma-separated, empty = all tools)</span>
+            <input name="tool_allowlist" type="text" maxlength="2048"
+                   placeholder="run, read_file" />
+          </label>
+          <label class="chat-integration-field chat-integration-field-checkbox">
+            <input name="enabled" type="checkbox" checked />
+            <span>Enabled (tools join the chat immediately; uncheck to save the server dormant)</span>
+          </label>
+        </details>
+        <div class="chat-integration-actions">
+          <button type="submit" id="mcp-server-add-btn">Add server</button>
+          <span class="mcp-server-form-status" role="status"></span>
+        </div>
+      </form>
+      <ul id="settings-mcp-servers-list" class="settings-integrations-list mcp-servers-list">
+        <li class="chat-integrations-empty">Loading MCP servers…</li>
+      </ul>
+    </section>
       </div>
     </div>
   </main>
@@ -1100,6 +1183,12 @@
     integrations available yet" pill.
   -->
   <script type="module" src="/static/integrations.js"></script>
+  <!--
+    Per-user MCP server registry UI (Settings > MCP tab, plan
+    1796030114001). Uses document-level event delegation so the
+    handlers survive the #app-shell-template clone / re-clone cycle.
+  -->
+  <script type="module" src="/static/mcp-settings.js"></script>
   <!--
     Per-user preferences sync (location / timezone opt-ins).
     Loaded before `chat.js` so `acquireCurrentPreferenceFlags` is

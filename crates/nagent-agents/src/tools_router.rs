@@ -62,10 +62,39 @@ pub struct ToolSearchHit {
     pub description: Arc<str>,
 }
 
-/// BM25 router. Cheap to clone (inner fields are owned, no
-/// `Arc`); the proxy stashes it on `LlmState`.
-#[derive(Debug, Clone)]
-pub struct ToolsRouter {
+/// Rebuild `by_name` + `doc_texts` from `docs` after a mutation.
+/// Kept as a free function so `add` / `remove_prefix` cannot drift
+/// apart (the borrow checker forces the rebuild through one path).
+fn rebuild_lookup(index: &mut RouterIndex) {
+    index.by_name.clear();
+    let names: Vec<String> = index
+        .docs
+        .iter()
+        .map(|d| d.name.as_ref().to_string())
+        .collect();
+    for (idx, name) in names.into_iter().enumerate() {
+        index.by_name.insert(name, idx);
+    }
+    index.doc_texts = index
+        .docs
+        .iter()
+        .map(|doc| {
+            let mut text = doc.description_lower.clone();
+            for kw in &doc.keywords_lower {
+                text.push(' ');
+                text.push_str(kw);
+            }
+            text
+        })
+        .collect();
+}
+
+/// Mutable index state behind the router's read lock. Plan
+/// 1796030114001: per-user MCP servers are registered into the
+/// global `AgentRegistry` at CRUD time (after boot), so the router
+/// must accept late additions via [`ToolsRouter::add`].
+#[derive(Debug, Default)]
+struct RouterIndex {
     /// Per-agent index entry, in registry order (the score
     /// tie-break). Owns the `String` tokens so the lifetime is
     /// `'static` after construction.
@@ -78,6 +107,13 @@ pub struct ToolsRouter {
     /// scoring — the router only keeps the index build and the
     /// name/description mapping.
     doc_texts: Vec<String>,
+}
+
+/// BM25 router. Cheap to clone (an `Arc` around a `RwLock`); the
+/// proxy stashes it on `LlmState`.
+#[derive(Debug, Clone)]
+pub struct ToolsRouter {
+    inner: Arc<std::sync::RwLock<RouterIndex>>,
 }
 
 impl ToolsRouter {
@@ -149,10 +185,62 @@ impl ToolsRouter {
             .collect();
 
         Self {
-            docs,
-            by_name,
-            doc_texts,
+            inner: Arc::new(std::sync::RwLock::new(RouterIndex {
+                docs,
+                by_name,
+                doc_texts,
+            })),
         }
+    }
+
+    /// Index one more agent after boot (plan 1796030114001: MCP
+    /// servers registered per user at CRUD time). No-op when the
+    /// name is already indexed or is the reserved `search_tools`
+    /// meta-tool. Re-sorts by name so the score tie-break stays
+    /// deterministic.
+    pub fn add(&self, name: &str, description: &str, keywords: &[&'static str]) {
+        if name == SEARCH_TOOLS_NAME {
+            return;
+        }
+        let mut index = self.inner.write().expect("router lock poisoned");
+        if index.by_name.contains_key(name) {
+            return;
+        }
+        let description = Arc::<str>::from(description.to_string());
+        let description_lower = description.to_lowercase();
+        let keywords_lower: Vec<&'static str> = keywords
+            .iter()
+            .map(|s| Box::leak(s.to_lowercase().into_boxed_str()) as &'static str)
+            .collect();
+        let mut text = description_lower.clone();
+        for kw in &keywords_lower {
+            text.push(' ');
+            text.push_str(kw);
+        }
+        index.docs.push(IndexedTool {
+            name: Arc::<str>::from(name.to_string()),
+            description,
+            description_lower,
+            keywords_lower,
+        });
+        index
+            .docs
+            .sort_by(|a, b| a.name.as_ref().cmp(b.name.as_ref()));
+        rebuild_lookup(&mut index);
+    }
+
+    /// Drop every indexed tool whose name starts with `prefix`
+    /// (paired with [`Self::add`] when a per-user MCP server is
+    /// deleted). Returns the number of entries removed.
+    pub fn remove_prefix(&self, prefix: &str) -> usize {
+        let mut index = self.inner.write().expect("router lock poisoned");
+        let before = index.docs.len();
+        index.docs.retain(|d| !d.name.starts_with(prefix));
+        let removed = before - index.docs.len();
+        if removed > 0 {
+            rebuild_lookup(&mut index);
+        }
+        removed
     }
 
     /// Return the agent names the router thinks fit the query,
@@ -191,9 +279,11 @@ impl ToolsRouter {
     /// path substitutes an empty string in that case so the
     /// caller does not have to handle it.
     fn find_description(&self, name: &str) -> Option<Arc<str>> {
-        self.by_name
+        let index = self.inner.read().expect("router lock poisoned");
+        index
+            .by_name
             .get(name)
-            .and_then(|idx| self.docs.get(*idx))
+            .and_then(|idx| index.docs.get(*idx))
             .map(|doc| doc.description.clone())
     }
 
@@ -203,24 +293,29 @@ impl ToolsRouter {
     /// Both lists are empty when the query is blank or the registry
     /// was empty.
     fn score(&self, query: &str, top_k: usize) -> Vec<(Arc<str>, f64)> {
-        if top_k == 0 || self.docs.is_empty() {
+        let index = self.inner.read().expect("router lock poisoned");
+        if top_k == 0 || index.docs.is_empty() {
             return Vec::new();
         }
-        bm25::bm25_scores(query, &self.doc_texts)
+        bm25::bm25_scores(query, &index.doc_texts)
             .into_iter()
             .take(top_k)
-            .map(|(idx, s)| (self.docs[idx].name.clone(), s))
+            .map(|(idx, s)| (index.docs[idx].name.clone(), s))
             .collect()
     }
 
     /// Number of indexed tools (excludes `search_tools`).
     pub fn len(&self) -> usize {
-        self.docs.len()
+        self.inner.read().expect("router lock poisoned").docs.len()
     }
 
     /// `true` when the index is empty.
     pub fn is_empty(&self) -> bool {
-        self.docs.is_empty()
+        self.inner
+            .read()
+            .expect("router lock poisoned")
+            .docs
+            .is_empty()
     }
 }
 

@@ -711,6 +711,7 @@ pub fn build_registry(
         shortcut: cfg.shortcut.clone().into(),
         local_fs: cfg.local_fs.clone().into(),
         local_exec: cfg.local_exec.clone().into(),
+        mcp: cfg.mcp.clone().into(),
         // Plan 1791317253718: the `search_tools` meta-agent has
         // its own per-feature knob (`default_top_k`); the v1
         // server-side config does not surface it — `default()` is
@@ -785,7 +786,11 @@ pub fn build_registry(
     // set); the count + names are still useful for spotting
     // regressions like the CalDAV / `read_document` omissions of
     // earlier sessions, so the log line stays.
-    let tool_names: Vec<String> = registry.iter().map(|a| a.name().to_string()).collect();
+    let tool_names: Vec<String> = registry
+        .iter()
+        .iter()
+        .map(|a| a.name().to_string())
+        .collect();
     if cfg.enabled {
         tracing::info!(
             count = tool_names.len(),
@@ -989,6 +994,25 @@ impl From<crate::config::agents::LocalExecConfig> for nagent_agents::LocalExecAg
             allowed_commands: c.allowed_commands,
             timeout_ms: c.timeout_ms,
             max_output_bytes: c.max_output_bytes,
+        }
+    }
+}
+
+impl From<crate::config::agents::McpConfig> for nagent_agents::McpAgentConfig {
+    fn from(c: crate::config::agents::McpConfig) -> Self {
+        // Field-for-field; the server-side struct owns the TOML/env
+        // parsing (including `token_env` resolution), the agents
+        // crate only carries plain data.
+        Self {
+            servers: c.servers,
+            allowlist: c.allowlist,
+            allow_public: c.allow_public,
+            connect_timeout_ms: c.connect_timeout_ms,
+            call_timeout_ms: c.call_timeout_ms,
+            schema_cache_secs: c.schema_cache_secs,
+            max_output_bytes: c.max_output_bytes,
+            max_schema_bytes: c.max_schema_bytes,
+            max_servers_per_user: c.max_servers_per_user,
         }
     }
 }
