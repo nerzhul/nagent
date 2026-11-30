@@ -1,37 +1,46 @@
 # Chat messages — residual work
 
-Residual work after the chat export / per-bubble copy / edit &
-regenerate features. P0 ships next; P1 follows once P0 lands; P2 stays
-a menu until P0+P1 are stable.
+Status (2026-11-30, re-audited against HEAD `0020a75`): the export /
+per-bubble copy / edit & regenerate features landed, and conversation
+**fork** landed too (`3162f89` — `chat-fork-core.js`,
+`POST /v1/chat/session/:sid/fork`), so C5 left the deferred list.
+`docs/architecture.md` §2.6/§2.7 now documents the `chat_messages`
+family. P0 below is narrowed to the two doc surfaces that are still
+stale; P1 follows once P0 lands; P2 stays a menu until P0+P1 are
+stable.
 
 ## 0. Open work, reprioritised
 
 ### P0 — Documentation sync (the §7 of the original plan that never landed)
 
 `AGENTS.md` §5 requires doc updates in the same commit as the feature.
-The features shipped without them, so several surfaces still advertise
-behaviour that no longer matches reality. Land this in **one commit**
-before adding more chat-messages features.
+The features shipped without them; `docs/architecture.md` was updated
+since, but the surfaces below still advertise behaviour that no longer
+matches reality. Land this in **one commit** before adding more
+chat-messages features.
 
 - `docs/ui_features.md`
   - Add **§4.12 Chat export menu** (Download ▾ → Markdown / JSON / HTML,
     filename shape, `disabled` gate lifted at first message).
   - Add **§4.13 Per-bubble copy button** (assistant = raw markdown via
     `navigator.clipboard.writeText`, user = `textContent`).
-  - Add **§4.14 Edit & regenerate affordance** (pencil on user bubbles,
-    🔁 on the last assistant bubble, 409 reload flow, streaming/widget
-    visibility gates).
-  - In §9 (out of scope), drop the bullets for "no export", "no message
-    edit/regenerate". Keep the other items (no light theme, no
+  - Add **§4.14 Edit, regenerate & fork affordances** (pencil on user
+    bubbles, 🔁 on the last assistant bubble, fork button on assistant
+    bubbles, 409 reload flow, streaming/widget visibility gates).
+  - In §9 (out of scope), drop the stale bullet "No export of chat
+    sessions as a downloadable file" — `chat-export.js` ships the
+    Download ▾ menu. Keep the other items (no light theme, no
     drag-and-drop, no partial streaming, etc.).
-- `docs/architecture.md` §2.6/§2.7 — add a short paragraph on
-  `chat_messages` (table shape, dual-backend, five new routes, the
-  localStorage → server migration shim, `version` optimistic
-  concurrency).
-- `README.md` "API" section — list the five new routes
+- ~~`docs/architecture.md` §2.6/§2.7~~ **LANDED** — §2.6/§2.7 now
+  documents the `chat_messages` family (table shape, dual-backend,
+  routes, localStorage → server migration shim, `version` optimistic
+  concurrency) and the fork route.
+- `README.md` "API" section — list the new routes
   (`/v1/chat/session/:sid/messages`,
   `/v1/chat/session/:sid/messages/:mid`,
-  `/v1/chat/session/:sid/regenerate`) with one-line descriptions.
+  `/v1/chat/session/:sid/regenerate`,
+  `POST /v1/chat/session/:sid/fork`) with one-line descriptions. Today
+  only `POST /v1/chat/session` is listed.
 - `docs/integrations/caldav.md` and any other agent doc that reads
   history — add a "server-side history" note clarifying that the
   streamed turn still drives the in-memory agent context; the table is
@@ -109,10 +118,6 @@ catalog yet. Listed for visibility, not for commitment.
 
 ### Deferred (still out of scope, with rationale)
 
-- **Branching (C5)**: chat-edit currently truncates the tail; no
-  sibling branch. Re-evaluate once edit-historical-turns (P1.4) is in
-  use — the data shape needed for branching may overlap with the
-  attachments column.
 - **Per-tool retry (C6)**: separate plan item, no schema change
   needed — it is a frontend-only re-issue of the same tool call.
 - **Conversation search across all sessions**: depends on
