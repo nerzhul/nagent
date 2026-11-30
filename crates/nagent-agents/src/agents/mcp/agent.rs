@@ -50,6 +50,90 @@ pub fn sanitize_slug(s: &str) -> String {
     out
 }
 
+/// Max recursion depth for [`sanitize_args`] — remote schemas are
+/// untrusted input, so the walk must be bounded.
+const MAX_SCHEMA_DEPTH: usize = 8;
+
+/// Filter LLM-supplied `args` against the remote `inputSchema` before
+/// forwarding them to `tools/call`. Strict MCP servers (pydantic
+/// `extra="forbid"`, i.e. `additionalProperties: false` in the
+/// emitted schema — Shortcut's `list_stories` is one) reject the
+/// **whole call** when the model hallucinates an extra property
+/// (`query`), so the proxy drops undeclared keys first. Keys are
+/// kept when the schema explicitly allows extras
+/// (`additionalProperties: true` or a subschema) or declares no
+/// `properties` at all (free-form object). Nested objects and arrays
+/// are sanitized recursively against their subschemas, depth-capped.
+fn sanitize_args(schema: &Value, args: &Value) -> Value {
+    sanitize_value(schema, args, 0)
+}
+
+fn sanitize_value(schema: &Value, value: &Value, depth: usize) -> Value {
+    if depth > MAX_SCHEMA_DEPTH || !schema.is_object() {
+        return value.clone();
+    }
+    match value {
+        Value::Object(map) => {
+            let props = schema.get("properties").and_then(|p| p.as_object());
+            let Some(props) = props else {
+                // Free-form object schema: nothing declared, keep as-is.
+                return value.clone();
+            };
+            let additional = schema.get("additionalProperties");
+            // Strict-by-default when `properties` is declared: unknown
+            // keys are dropped unless the schema explicitly allows
+            // them (`true` or a subschema). A spec-compliant server
+            // that silently accepts extras ignores them anyway, so
+            // dropping is harmless there and saves the call on strict
+            // servers.
+            let keep_unknown_verbatim = matches!(additional, Some(Value::Bool(true)));
+            let unknown_subschema = additional.and_then(|a| a.as_object());
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                match props.get(k) {
+                    Some(sub) if sub.is_object() => {
+                        out.insert(k.clone(), sanitize_value(sub, v, depth + 1));
+                    }
+                    Some(_) => {
+                        out.insert(k.clone(), v.clone());
+                    }
+                    None => {
+                        if keep_unknown_verbatim {
+                            out.insert(k.clone(), v.clone());
+                        } else if let Some(extra) = unknown_subschema {
+                            out.insert(
+                                k.clone(),
+                                sanitize_value(&Value::Object(extra.clone()), v, depth + 1),
+                            );
+                        }
+                        // else: additionalProperties false/absent → drop.
+                    }
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => match schema.get("items") {
+            Some(item_schema) if item_schema.is_object() => Value::Array(
+                items
+                    .iter()
+                    .map(|v| sanitize_value(item_schema, v, depth + 1))
+                    .collect(),
+            ),
+            _ => value.clone(),
+        },
+        _ => {
+            // Schema wants an object but the LLM sent a scalar/array:
+            // coerce to `{}` so a strict server does not reject on the
+            // top-level type.
+            if schema.get("type").and_then(|t| t.as_str()) == Some("object") {
+                Value::Object(Default::default())
+            } else {
+                value.clone()
+            }
+        }
+    }
+}
+
 /// Where the connection parameters for this agent's server come from.
 #[derive(Debug, Clone)]
 pub enum McpEndpoint {
@@ -457,6 +541,9 @@ impl Agent for McpToolAgent {
             }
         }
         let client = self.client_for(ctx).await?;
+        // Drop LLM-hallucinated arguments the remote inputSchema does
+        // not declare — strict servers reject the whole call otherwise.
+        let args = sanitize_args(&self.tool.schema, &args);
         let result = client.call_tool(&self.tool.name, args.clone()).await;
         // Reactive OAuth refresh: on an auth-looking failure from a
         // per-user server, rotate the token once, drop the cached
@@ -561,6 +648,112 @@ mod tests {
 
     fn ctx() -> UserContext {
         UserContext::for_tests(uuid::Uuid::nil(), ServiceRegistry::empty().into_arc())
+    }
+
+    #[test]
+    fn sanitize_args_drops_undeclared_properties_on_strict_schema() {
+        // Shortcut's `list_stories` case: `additionalProperties:
+        // false`, the LLM added a `query` field, the server rejected
+        // the whole call. The proxy must drop it before forwarding.
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "team_id": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "additionalProperties": false,
+        });
+        let args = serde_json::json!({"team_id": "eng", "query": "bug", "limit": 10});
+        assert_eq!(
+            sanitize_args(&schema, &args),
+            serde_json::json!({"team_id": "eng", "limit": 10})
+        );
+    }
+
+    #[test]
+    fn sanitize_args_drops_unknown_keys_when_properties_declared_without_additional() {
+        // `properties` present + `additionalProperties` absent:
+        // strict-by-default, unknown keys are dropped (a compliant
+        // server that ignores extras loses nothing).
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+        });
+        let args = serde_json::json!({"id": "42", "extra": true});
+        assert_eq!(
+            sanitize_args(&schema, &args),
+            serde_json::json!({"id": "42"})
+        );
+    }
+
+    #[test]
+    fn sanitize_args_keeps_unknown_keys_when_additional_properties_true() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "additionalProperties": true,
+        });
+        let args = serde_json::json!({"id": "42", "anything": [1, 2]});
+        assert_eq!(sanitize_args(&schema, &args), args);
+    }
+
+    #[test]
+    fn sanitize_args_recurses_into_nested_objects_and_arrays() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "filter": {
+                    "type": "object",
+                    "properties": {"status": {"type": "string"}},
+                    "additionalProperties": false,
+                },
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"id": {"type": "string"}},
+                        "additionalProperties": false,
+                    },
+                },
+            },
+            "additionalProperties": false,
+        });
+        let args = serde_json::json!({
+            "filter": {"status": "open", "query": "drop me"},
+            "ids": [{"id": "1", "junk": 0}, {"id": "2"}],
+            "top_level_junk": 1,
+        });
+        assert_eq!(
+            sanitize_args(&schema, &args),
+            serde_json::json!({
+                "filter": {"status": "open"},
+                "ids": [{"id": "1"}, {"id": "2"}],
+            })
+        );
+    }
+
+    #[test]
+    fn sanitize_args_passthrough_when_no_properties_and_coerces_non_object() {
+        // Free-form schema (no `properties`): untouched.
+        let schema = serde_json::json!({"type": "object"});
+        let args = serde_json::json!({"anything": {"goes": [1]}});
+        assert_eq!(sanitize_args(&schema, &args), args);
+        // Object-typed schema but the LLM sent a scalar → `{}`.
+        let strict = serde_json::json!({
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "additionalProperties": false,
+        });
+        assert_eq!(
+            sanitize_args(&strict, &serde_json::json!("nope")),
+            serde_json::json!({})
+        );
+        // Non-object schema, non-object value → untouched.
+        let arr_schema = serde_json::json!({"type": "array"});
+        assert_eq!(
+            sanitize_args(&arr_schema, &serde_json::json!([1, 2])),
+            serde_json::json!([1, 2])
+        );
     }
 
     #[test]

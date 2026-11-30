@@ -55,7 +55,39 @@ The native `shortcut_*` chat agent is now **out of `all-agents`**
 service + probes + OAuth connect + the pure-API Stories dashboard
 `/api/integrations/shortcut/stories*`; and opt-in `shortcut-agent`
 for the chat tools) so the MCP server is the default Shortcut surface
-in chat while the Stories view stays fully functional. Phase 3 open.
+in chat while the Stories view stays fully functional. Tool-routing
+hardening after live testing: the BM25 router now indexes agent NAMES
+(`_` split into spaces) in addition to description+keywords, so a
+query like "shortcut stories" matches every `mcp_shortcut_*` tool even
+when the remote description omits the server name; and the tool loop's
+`unknown agent` reply lists up to 3 similar registered names (stale
+`shortcut_list_stories` → suggests `mcp_shortcut_list_stories`) so the
+LLM self-corrects. The prompt's shortcut-language block now names both
+`mcp_shortcut_create_story` and the native tool. Name-collision
+hardening: per-user server names whose sanitised slug collides with an
+operator `[agents.mcp].servers[]` name or another of the caller's rows
+are rejected with 409 at the CRUD layer (`check_name_not_reserved`,
+covers `foo-bar` vs `foo_bar`), and `register_with_endpoint` skips+warns
+when an agent name is already owned by another server (sanitisation or
+96-char-truncation collisions within one server) instead of pushing a
+shadowed duplicate. e2e `mcp_server_name_collisions_are_rejected`.
+Restart hardening: per-user MCP servers are re-registered at boot
+(`mcp::register_user_servers_at_boot` from `app::build_app`, enabled
+rows across all users, vault token read via the same
+row → `EncryptedSecret` → `decrypt` path as `CredentialResolver`),
+so a restart no longer drops the `mcp_<name>_*` agents — previously
+the LLM got `unknown agent: mcp_shortcut_list_stories` after a
+restart because only operator `[agents.mcp].servers[]` were probed
+at boot. e2e `per_user_servers_are_reregistered_at_boot` (mock MCP
+over a raw TcpListener). Strict-schema hardening: `McpToolAgent::invoke`
+now sanitizes the LLM arguments against the remote `inputSchema`
+(`sanitize_args` in `agents/mcp/agent.rs`) — undeclared properties are
+dropped (recursively into nested objects/arrays, kept when
+`additionalProperties` is `true`/a subschema), so a strict server
+(`additionalProperties: false`, e.g. Shortcut rejecting a
+hallucinated `query` on `list_stories`) no longer fails the whole
+call. Unit tests cover the strict/lenient/nested/array cases.
+Phase 3 open.
 
 Known accepted risks: RUSTSEC-2026-0189 (rmcp *server* transport DNS
 rebinding — unused, client-only + our egress SSRF layer) and

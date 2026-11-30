@@ -376,6 +376,13 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         let state = crate::mcp::build_mcp_state(&registry_handle, &mcp_cfg);
         if cfg.agents.enabled {
             crate::mcp::register_operator_servers(&state).await;
+            // Re-register per-user servers from the DB too, so a
+            // restart does not drop their `mcp_*` agents (the BM25
+            // router is built later from the registry, so it indexes
+            // them as well). Needs the auth DB + the vault key.
+            if let (Some(store), Some(key)) = (auth_store.as_ref(), credentials_key.as_ref()) {
+                crate::mcp::register_user_servers_at_boot(&state, store, key).await;
+            }
         }
         // Process-wide per-user server source so `McpToolAgent` can
         // resolve `mcp_servers` rows at invoke time.

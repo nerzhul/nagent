@@ -647,7 +647,22 @@ pub(crate) async fn run_tool_loop(
                     store.add(sid, &name);
                 }
             } else {
-                let payload = format!("unknown agent: `{name}`");
+                // The LLM sometimes calls a stale name (e.g. an old
+                // `shortcut_list_stories` from a pre-MCP session when
+                // only `mcp_shortcut_list_stories` is registered).
+                // Suggest the closest registered names so the model
+                // can self-correct on the next round instead of
+                // dead-ending on "unknown agent".
+                let suggestions = suggest_similar_tool_names(&agents, &name);
+                let payload = if suggestions.is_empty() {
+                    format!("unknown agent: `{name}`")
+                } else {
+                    format!(
+                        "unknown agent: `{name}` — no tool registered under that name. \
+                         Similar registered tools: {}. Call one of those exact names.",
+                        suggestions.join(", ")
+                    )
+                };
                 let _ = tx
                     .send(Ok(Bytes::from(sse_tool_result_event(
                         &tc.id, &name, false, &payload,
@@ -806,6 +821,34 @@ fn latest_user_message_text(messages: Option<&Value>) -> String {
     out
 }
 
+/// Suggest registered tool names similar to an unknown one the LLM
+/// called — typically a stale name from an old conversation (e.g.
+/// `shortcut_list_stories` before the MCP switch, when only
+/// `mcp_shortcut_list_stories` is registered). Suffix match first
+/// (`mcp_<server>_<tool>` ends with `_<tool>`), then substring,
+/// capped at 3 suggestions.
+fn suggest_similar_tool_names(agents: &AgentRegistry, name: &str) -> Vec<String> {
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let all: Vec<String> = agents.iter().iter().map(|a| a.name().to_string()).collect();
+    let suffix = format!("_{name}");
+    let mut out: Vec<String> = all
+        .iter()
+        .filter(|n| n.ends_with(&suffix))
+        .cloned()
+        .collect();
+    if out.is_empty() {
+        out = all
+            .into_iter()
+            .filter(|n| n.contains(name))
+            .take(3)
+            .collect();
+    }
+    out.truncate(3);
+    out
+}
+
 /// Collect every `function.name` that appears in any
 /// `messages[*].tool_calls[*]` entry on the outgoing body. The
 /// set covers every tool the LLM has successfully dispatched
@@ -833,4 +876,67 @@ fn history_tool_call_names(messages: Option<&Value>) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use nagent_agents::agents::{Agent, AgentError};
+    use nagent_agents::AgentRegistry;
+
+    struct StubAgent {
+        name: &'static str,
+    }
+
+    #[async_trait]
+    impl Agent for StubAgent {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn description(&self) -> &str {
+            "stub"
+        }
+        fn parameters_schema(&self) -> Value {
+            json!({"type": "object", "properties": {}})
+        }
+        async fn invoke(&self, _ctx: &UserContext, _args: Value) -> Result<String, AgentError> {
+            Ok("{}".to_string())
+        }
+    }
+
+    fn registry_with(names: &[&'static str]) -> AgentRegistry {
+        let mut reg = AgentRegistry::empty();
+        for n in names {
+            reg.push_agent(StubAgent { name: n });
+        }
+        reg
+    }
+
+    #[test]
+    fn suggest_similar_matches_mcp_prefixed_stale_name() {
+        // The exact user scenario: the LLM calls the pre-MCP native
+        // name `shortcut_list_stories`; the registry only has the
+        // MCP-prefixed variant.
+        let reg = registry_with(&[
+            "get_weather",
+            "mcp_shortcut_list_stories",
+            "mcp_shortcut_get_story",
+            "mcp_github_list_repos",
+        ]);
+        let s = suggest_similar_tool_names(&reg, "shortcut_list_stories");
+        assert_eq!(s, vec!["mcp_shortcut_list_stories".to_string()]);
+    }
+
+    #[test]
+    fn suggest_similar_falls_back_to_substring_and_caps() {
+        let reg = registry_with(&["weather_forecast", "forecast_weather_city", "calculate"]);
+        let s = suggest_similar_tool_names(&reg, "weather");
+        assert!(s.contains(&"weather_forecast".to_string()));
+        assert!(s.len() <= 3);
+        // No match at all → empty.
+        assert!(suggest_similar_tool_names(&reg, "zzzz").is_empty());
+        // Empty input → empty (no panic).
+        assert!(suggest_similar_tool_names(&reg, "").is_empty());
+    }
 }

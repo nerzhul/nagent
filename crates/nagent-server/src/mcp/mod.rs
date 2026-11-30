@@ -140,6 +140,102 @@ pub struct Registration {
     pub agent_names: Vec<String>,
 }
 
+/// Read the vault `access_token` for `mcp_<name>` of one user — the
+/// boot-time equivalent of the CRUD routes' `saved_token` (which goes
+/// through `AppState`, not yet built at boot). `None` when absent or
+/// undecryptable; the token never leaves this function as a log/error.
+async fn read_vault_access_token(
+    store: &nagent_db::Db,
+    key: &crate::credentials::key::CredentialsKey,
+    user_id: Uuid,
+    server_name: &str,
+) -> Option<secrecy::SecretString> {
+    let row = store
+        .for_user(user_id)
+        .credentials()
+        .fetch(&format!("mcp_{server_name}"), "access_token")
+        .await
+        .ok()
+        .flatten()?;
+    // Same row → EncryptedSecret conversion as
+    // `CredentialResolver::get_raw`.
+    let sealed = crate::credentials::EncryptedSecret {
+        nonce: row.nonce,
+        ciphertext: row.ciphertext,
+    };
+    crate::credentials::crypto::decrypt(key, &sealed).ok()
+}
+
+/// Boot-time re-registration of every **enabled** per-user MCP server
+/// (all `mcp_servers` rows). Without this, a restart silently drops
+/// every per-user `mcp_*` agent: the rows and the UI list survive,
+/// but the registry and the BM25 router are rebuilt without them, so
+/// the LLM calling a remembered `mcp_*` name gets `unknown agent`.
+/// Called from `app::build_app` right after
+/// [`register_operator_servers`] and before the router is built, so
+/// `ToolsRouter::from_registry` indexes the re-registered agents.
+/// Concurrent per row, bounded by the connect timeout, best-effort:
+/// an unreachable endpoint or a missing/undecryptable token logs a
+/// `warn` and contributes zero agents (same posture as operator
+/// servers). The router is intentionally NOT passed here — the boot
+/// router is built from the registry afterwards.
+pub async fn register_user_servers_at_boot(
+    state: &McpState,
+    store: &nagent_db::Db,
+    key: &Arc<crate::credentials::key::CredentialsKey>,
+) {
+    let rows = match store.admin().mcp_servers.list_all().await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(error = %e, "mcp: mcp_servers.list_all failed at boot");
+            return;
+        }
+    };
+    let mut handles = Vec::new();
+    for (user_id, row) in rows.into_iter().filter(|(_, r)| r.enabled) {
+        let state = state.clone();
+        let store = store.clone();
+        let key = Arc::clone(key);
+        handles.push(tokio::spawn(async move {
+            let token = read_vault_access_token(&store, &key, user_id, &row.name).await;
+            let allow: Vec<String> = serde_json::from_str(&row.tool_allowlist).unwrap_or_default();
+            let server_name = row.name.clone();
+            match register_with_endpoint(
+                &state,
+                Some(user_id),
+                &server_name,
+                &row.url,
+                token,
+                &state.cfg.allowlist.clone(),
+                &allow,
+                McpEndpoint::User {
+                    server_name: server_name.clone(),
+                },
+                None,
+            )
+            .await
+            {
+                Ok(reg) => tracing::info!(
+                    user_id = %user_id,
+                    server = %reg.server_name,
+                    tools = ?reg.agent_names,
+                    "mcp: per-user server re-registered at boot"
+                ),
+                Err(e) => tracing::warn!(
+                    user_id = %user_id,
+                    server = %server_name,
+                    error = %e,
+                    "mcp: per-user server skipped at boot (unreachable or policy-refused); \
+                     it will be retried on the next CRUD call"
+                ),
+            }
+        }));
+    }
+    for h in handles {
+        let _ = h.await;
+    }
+}
+
 /// Connect to one operator-configured MCP server, list its tools
 /// (allowlist-filtered), and push one `McpToolAgent` per tool into
 /// the global registry + BM25 router. Idempotent: agents previously
@@ -238,6 +334,25 @@ pub async fn register_with_endpoint(
             Arc::clone(&state.cfg),
         );
         let name = agent.name().to_string();
+        // Collision guard: our own `mcp_<slug>_` prefix was removed
+        // just above, so a name still present in the registry belongs
+        // to another server — an operator-level one, or a different
+        // per-user slug whose prefix overlaps after sanitisation
+        // (including two remote tools whose names collapse to the
+        // same slug, e.g. `run!` / `run?`, or the 96-char name
+        // truncation). First registration wins; skip + warn instead
+        // of pushing a shadowed duplicate (`AgentRegistry::get`
+        // would keep returning the first one, making this tool
+        // unreachable).
+        if registry.get(&name).is_some() {
+            tracing::warn!(
+                server = %server_name,
+                tool = %tool.name,
+                agent = %name,
+                "mcp: agent name already registered by another server; skipping to avoid shadowing"
+            );
+            continue;
+        }
         if let Some(router) = router {
             router.add(&name, agent.description(), agent.keywords());
         }

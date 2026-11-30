@@ -173,8 +173,9 @@ pub fn build_shortcut_language_block(raw: Option<&str>) -> Option<String> {
         .iter()
         .find(|o| o.value == v)?;
     Some(format!(
-        "{USER_SHORTCUT_LANGUAGE_MARKER} {} (`{}`). When you call \
-         `shortcut_create_story`, write the story `name` and `description` in this \
+        "{USER_SHORTCUT_LANGUAGE_MARKER} {} (`{}`). When you create a Shortcut story \
+         (tool `mcp_shortcut_create_story` on the MCP server, or the native \
+         `shortcut_create_story`), write the story `name` and `description` in this \
          language — even if the conversation is in another language.",
         opt.label, opt.value
     ))
@@ -266,9 +267,10 @@ another zone. For authoritative answers (scheduling, countdown, \
 exact \"now\"), call `get_datetime` with `timezone=\"<IANA>\"`.
 - \"The user's preferred reply language is\" — reply in that \
 language unless the user asks for another in the same turn.
-- \"The user's Shortcut story-writing language is\" — write \
-`shortcut_create_story`'s `name` / `description` in that language, even if \
-the chat is in another language.
+- \"The user's Shortcut story-writing language is\" — write the story's \
+`name` / `description` in that language when you call the story-creation \
+tool (`mcp_shortcut_create_story` via the MCP server, or the native \
+`shortcut_create_story`), even if the chat is in another language.
 
 Long-term memory (opt-in, durable — block begins with marker \
 \"The user's long-term memories include:\"):

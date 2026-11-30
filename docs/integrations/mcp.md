@@ -87,7 +87,21 @@ the server requires authentication):
 Rows live in the `mcp_servers` table (migration `0016`,
 `UNIQUE(user_id, name)`); the bearer token is stored in the
 caller's credentials vault as service `mcp_<name>` field
-`access_token` (`echo_on_edit = false`). At request time the
+`access_token` (`echo_on_edit = false`).
+
+**Name collisions** — agent names are `mcp_<slug(server)>_<slug(tool)>`
+and every agent of a server lives under the prefix `mcp_<slug(server)>_`,
+so names are reserved per slug: `POST`/`PUT` with a name whose
+sanitised slug collides with an operator-level `[agents.mcp].servers[]`
+name or with another of the caller's rows answers **409** (otherwise
+the re-registration's `remove_prefix` would wipe the other side's
+agents; note `foo-bar` and `foo_bar` sanitise to the same slug). Inside
+one server, if two remote tools collapse to the same agent name
+(sanitisation or the 96-char truncation), the first one wins and the
+colliding tool is skipped with a `warn` log — it is never shadowed
+into unreachability. The `mcp_` prefix itself guarantees no collision
+with local agents: a remote tool named `web_fetch` registers as
+`mcp_<server>_web_fetch`, never as `web_fetch`. At request time the
 `McpToolAgent` resolves the row for the calling `user_id` and reads
 the token per call through `ctx.secret("mcp_<name>",
 "access_token")` — the token is injected into the `Authorization`
@@ -106,6 +120,17 @@ native **Stories dashboard** (`/api/integrations/shortcut/stories*`,
 served by the `shortcut-api` feature), which reads the caller's vault
 token server-side and never touches the LLM or the MCP agents —
 disabling `mcp_shortcut_*` never affects that view.
+
+**Restart behavior** — at boot the server re-registers every
+**enabled** per-user server from the `mcp_servers` table
+(`mcp::register_user_servers_at_boot`, run right after the operator
+servers and before the BM25 router is built), reading each bearer
+token from the credentials vault (`mcp_<name>` / `access_token`).
+A restart therefore does **not** drop the `mcp_<name>_*` tools from
+the chat surface; a server that is unreachable at boot logs a `warn`
+and contributes zero agents until it is reachable again (discovery
+retries lazily on first invoke, same as operator servers). Disabled
+rows (`enabled = false`) are skipped at boot exactly as at runtime.
 
 ### OAuth (the "connect in one click" flow)
 
@@ -178,6 +203,37 @@ strings, or audit rows (`mcp_oauth_start` / `mcp_oauth_connected`).
 If the AS offers no `registration_endpoint` and no client_id is
 cached, `/start` refuses with a clear error — use a bearer token
 instead.
+
+## Troubleshooting: tool discovery / stale names
+
+- `search_tools("Shortcut list stories")` returning no `mcp_*` hits
+  means the server binary predates the router fix: since then the
+  BM25 router indexes each agent's **name** (underscores split), so
+  server-name queries match every `mcp_<server>_<tool>` regardless
+  of the remote description wording.
+- `unknown agent: `shortcut_list_stories`` — the LLM called a name
+  that is not registered (typically a pre-MCP native `shortcut_*`
+  name remembered from an old conversation). The tool error now
+  lists similar registered tools (e.g. `mcp_shortcut_list_stories`)
+  so the model retries with the right name; nothing is dispatched
+  under the stale name.
+- `mcp tool list_stories on … returned an error: Input validation
+  error: … data must NOT have additional property 'query'` — the LLM
+  hallucinated an argument the remote `inputSchema` does not declare,
+  and a strict server (`additionalProperties: false`, e.g. pydantic
+  `extra="forbid"`) rejects the whole call. Fixed client-side:
+  `McpToolAgent::invoke` now filters the arguments against the
+  remote schema before forwarding (`sanitize_args` — drops undeclared
+  properties, recurses into nested objects/arrays, keeps keys when
+  the schema explicitly allows extras), so the call goes through
+  with the declared fields only.
+- `unknown agent: `mcp_shortcut_list_stories`` **after a restart** —
+  fixed: per-user servers are now re-registered at boot from the
+  `mcp_servers` table (enabled rows only), so their `mcp_<name>_*`
+  agents survive a restart. If it still happens, check the boot log
+  for a `warn` on that server (unreachable endpoint → zero agents
+  until the next lazy discovery) or a disabled row
+  (`enabled = false` → zero agents by design).
 
 ## Troubleshooting: "refused by the egress policy"
 

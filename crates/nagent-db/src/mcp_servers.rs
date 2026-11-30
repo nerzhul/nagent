@@ -60,6 +60,17 @@ impl McpServers {
         }
     }
 
+    /// Every row across all users, as `(user_id, row)` pairs — used
+    /// at boot to re-register per-user MCP agents after a restart
+    /// (plan 1796030114001: without it, a restart silently drops all
+    /// per-user `mcp_*` agents until the next CRUD call).
+    pub async fn list_all(&self) -> Result<Vec<(Uuid, McpServerRow)>, Error> {
+        match self {
+            McpServers::Sqlite(s) => s.list_all().await,
+            McpServers::Postgres(p) => p.list_all().await,
+        }
+    }
+
     pub async fn list(&self, user_id: Uuid) -> Result<Vec<McpServerRow>, Error> {
         match self {
             McpServers::Sqlite(s) => s.list(user_id).await,
@@ -224,6 +235,22 @@ pub(crate) mod sqlite {
             rows.iter().map(row_to_sqlite).collect()
         }
 
+        pub async fn list_all(&self) -> Result<Vec<(Uuid, McpServerRow)>, Error> {
+            use sqlx::Row;
+            let rows = sqlx::query(
+                "SELECT user_id, id, name, url, auth_kind, enabled, tool_allowlist, created_at, updated_at \
+                 FROM mcp_servers ORDER BY created_at ASC",
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter()
+                .map(|row| {
+                    let uid = Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?;
+                    Ok((uid, row_to_sqlite(row)?))
+                })
+                .collect()
+        }
+
         pub async fn get(&self, user_id: Uuid, name: &str) -> Result<Option<McpServerRow>, Error> {
             let row = sqlx::query(
                 "SELECT id, name, url, auth_kind, enabled, tool_allowlist, created_at, updated_at \
@@ -344,6 +371,22 @@ pub(crate) mod postgres {
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_pg).collect()
+        }
+
+        pub async fn list_all(&self) -> Result<Vec<(Uuid, McpServerRow)>, Error> {
+            use sqlx::Row;
+            let rows = sqlx::query(
+                "SELECT user_id, id, name, url, auth_kind, enabled, tool_allowlist, created_at, updated_at \
+                 FROM mcp_servers ORDER BY created_at ASC",
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter()
+                .map(|row| {
+                    let uid = Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?;
+                    Ok((uid, row_to_pg(row)?))
+                })
+                .collect()
         }
 
         pub async fn get(&self, user_id: Uuid, name: &str) -> Result<Option<McpServerRow>, Error> {

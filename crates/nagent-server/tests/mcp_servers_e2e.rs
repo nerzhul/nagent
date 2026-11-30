@@ -433,3 +433,233 @@ async fn mcp_servers_ssrf_refused_under_strict_egress() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 0);
 }
+
+#[tokio::test]
+async fn mcp_server_name_collisions_are_rejected() {
+    // One operator-level server named `opsbox`: its `mcp_opsbox_*`
+    // agents are registered at boot, so per-user rows whose slug
+    // collides with it must be refused with 409 — otherwise the
+    // per-user registration's `remove_prefix("mcp_opsbox_")` would
+    // wipe the operator's agents.
+    let mut cfg = nagent_agents::McpAgentConfig {
+        allow_public: true,
+        allowlist: vec!["*".to_string()],
+        connect_timeout_ms: 500,
+        call_timeout_ms: 500,
+        ..Default::default()
+    };
+    // Operator server name contains a dash: its slug is `ops_box`
+    // (`-` and `_` sanitise identically), so both `ops-box` and
+    // `ops_box` collide with it.
+    cfg.servers.push(nagent_agents::McpServerConfig {
+        name: "ops-box".into(),
+        url: "http://127.0.0.1:9/mcp".into(),
+        token: None,
+        tool_allowlist: vec![],
+        host_allowlist: vec![],
+        enabled: true,
+    });
+    let (h, _store, _user, _bearer_b) = boot_with(cfg).await;
+
+    // Exact operator name → 409.
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/v1/mcp/servers",
+        Some(server_body("ops-box", "http://127.0.0.1:9/mcp")),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body: {body}");
+    assert!(body.to_string().contains("operator-level"), "body: {body}");
+
+    // Slug-equivalent name (`_` where the operator has `-`) → 409.
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/v1/mcp/servers",
+        Some(server_body("ops_box", "http://127.0.0.1:9/mcp")),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body: {body}");
+
+    // Same user: two rows whose sanitised slugs collide → second 409.
+    let (status, _body) = call(
+        &h,
+        "POST",
+        "/v1/mcp/servers",
+        Some(server_body("my-srv", "http://127.0.0.1:9/mcp")),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/v1/mcp/servers",
+        Some(server_body("my_srv", "http://127.0.0.1:9/mcp")),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body: {body}");
+
+    // PUT renaming onto the operator name → 409 as well.
+    let (status, body) = call(
+        &h,
+        "PUT",
+        "/v1/mcp/servers/my-srv",
+        Some(serde_json::json!({
+            "name": "ops-box",
+            "url": "http://127.0.0.1:9/mcp",
+            "auth": "bearer",
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "body: {body}");
+
+    // Nothing colliding was persisted.
+    let (status, body) = call(&h, "GET", "/v1/mcp/servers", None, Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 1, "only my-srv should exist: {body}");
+}
+
+/// Minimal in-process streamable-HTTP MCP server: answers
+/// `initialize`, swallows notifications, and serves one `run` tool
+/// on `tools/list`. Returns the bound address.
+async fn spawn_mock_mcp() -> std::net::SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let mut header_end = None;
+                loop {
+                    let n = sock.read(&mut tmp).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if header_end.is_none() {
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = Some(pos + 4);
+                        }
+                    }
+                    if let Some(h) = header_end {
+                        let headers = String::from_utf8_lossy(&buf[..h]).to_string();
+                        let len: usize = headers
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|v| v.trim().parse().ok())
+                            })
+                            .unwrap_or(0);
+                        if buf.len() >= h + len {
+                            break;
+                        }
+                    }
+                }
+                let h = header_end.unwrap();
+                let body = String::from_utf8_lossy(&buf[h..]).to_string();
+                let req: serde_json::Value =
+                    serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+                let method = req
+                    .get("method")
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let id = req.get("id").cloned().unwrap_or(serde_json::Value::Null);
+                let resp = if method.starts_with("notifications/") {
+                    "HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\n\r\n".to_string()
+                } else {
+                    let result = match method.as_str() {
+                        "initialize" => serde_json::json!({
+                            "protocolVersion": "2025-06-18",
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "mock", "version": "0.1"}
+                        }),
+                        "tools/list" => serde_json::json!({
+                            "tools": [{
+                                "name": "run",
+                                "description": "Run code in the remote sandbox",
+                                "inputSchema": {"type": "object",
+                                    "properties": {"code": {"type": "string"}},
+                                    "required": ["code"]},
+                            }]
+                        }),
+                        _ => serde_json::json!({}),
+                    };
+                    let payload = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
+                    let body = payload.to_string();
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                };
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    addr
+}
+
+/// Boot-time re-registration: a per-user row seeded in `mcp_servers`
+/// before startup must produce its `mcp_<name>_<tool>` agent in the
+/// registry after `register_user_servers_at_boot` — without it, a
+/// server restart silently drops every per-user MCP agent and the
+/// LLM gets `unknown agent` on remembered `mcp_*` names.
+#[tokio::test]
+async fn per_user_servers_are_reregistered_at_boot() {
+    let store = temp_store("mcp_boot").await;
+    let user = store
+        .admin()
+        .users
+        .create("boot@example.com", "Boot", "local", Some(b"hash"))
+        .await
+        .unwrap();
+
+    let mock_addr = spawn_mock_mcp().await;
+    let url = format!("http://{mock_addr}/mcp");
+    store
+        .for_user(user)
+        .mcp_servers()
+        .create(nagent_db::NewMcpServer {
+            name: "mocksrv".to_string(),
+            url,
+            auth_kind: "none".to_string(),
+            enabled: true,
+            tool_allowlist: "[]".to_string(),
+        })
+        .await
+        .expect("seed row");
+
+    let registry = nagent_agents::AgentRegistry::empty();
+    let cfg = nagent_agents::McpAgentConfig {
+        allow_public: true,
+        allowlist: vec!["*".to_string()],
+        connect_timeout_ms: 2_000,
+        call_timeout_ms: 2_000,
+        ..Default::default()
+    };
+    let state = nagent_server::mcp::build_mcp_state(&registry, &cfg);
+    let key = Arc::new(nagent_server::credentials::key::CredentialsKey::from_bytes(
+        [3u8; 32],
+    ));
+    nagent_server::mcp::register_user_servers_at_boot(&state, &store, &key).await;
+
+    let agent = registry.get("mcp_mocksrv_run");
+    assert!(
+        agent.is_some(),
+        "boot re-registration must register mcp_mocksrv_run in the shared registry"
+    );
+    assert_eq!(agent.unwrap().name(), "mcp_mocksrv_run");
+}

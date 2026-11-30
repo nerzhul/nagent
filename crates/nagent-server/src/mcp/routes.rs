@@ -98,6 +98,40 @@ pub struct McpServerBody {
     pub enabled: Option<bool>,
 }
 
+/// A per-user server name must not collide — after slug sanitisation
+/// — with an operator-level `[agents.mcp].servers[]` name or with
+/// another of the caller's rows: both would produce the same
+/// `mcp_<slug>_*` agent prefix, and `remove_prefix` on re-register
+/// would wipe the other side's agents. `sanitize_slug("foo-bar") ==
+/// sanitize_slug("foo_bar")`, so raw names differing only by `-`/`_`
+/// collide too.
+fn check_name_not_reserved(
+    cfg: &nagent_agents::McpAgentConfig,
+    rows: &[nagent_db::McpServerRow],
+    exclude_name: &str,
+    name: &str,
+) -> Result<(), AuthError> {
+    use nagent_agents::agents::mcp::sanitize_slug;
+    let slug = sanitize_slug(name);
+    if cfg.servers.iter().any(|s| sanitize_slug(&s.name) == slug) {
+        return Err(AuthError::Conflict(format!(
+            "`{name}` collides with an operator-level MCP server name — both register \
+             `mcp_{slug}_*` agents; pick another name"
+        )));
+    }
+    if let Some(other) = rows
+        .iter()
+        .find(|r| r.name != exclude_name && sanitize_slug(&r.name) == slug)
+    {
+        return Err(AuthError::Conflict(format!(
+            "`{name}` collides with your existing server `{}` after slug sanitisation — \
+             both register `mcp_{slug}_*` agents",
+            other.name
+        )));
+    }
+    Ok(())
+}
+
 /// Validate the wire body. Returns the repository request + the raw
 /// token to store (if any). The URL is checked against the global
 /// egress allowlist here so a save-time typo fails fast; the live
@@ -364,6 +398,8 @@ pub async fn create_server(
         .as_ref()
         .ok_or(AuthError::Internal("no auth backend".into()))?;
     let scoped = auth.store.for_user(user.id).mcp_servers();
+    let rows = scoped.list().await.map_err(AuthError::from)?;
+    check_name_not_reserved(&mcp.cfg, &rows, "", &req.name)?;
     if scoped.count().await.map_err(AuthError::from)? >= mcp.cfg.max_servers_per_user as i64 {
         return Err(AuthError::BadRequest(format!(
             "at most {} MCP servers per user (MCP_MAX_SERVERS_PER_USER)",
@@ -451,6 +487,8 @@ pub async fn update_server(
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
     let (req, token) = validate_body(&body, body.enabled.unwrap_or(existing.enabled))?;
+    let rows = scoped.list().await.map_err(AuthError::from)?;
+    check_name_not_reserved(&mcp.cfg, &rows, &old_name, &req.name)?;
     validate_url(&req.url, &mcp.cfg).await?;
     let updated = scoped
         .update(&old_name, req.clone())

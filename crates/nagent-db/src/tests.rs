@@ -1864,4 +1864,45 @@ mod mcp_servers {
             .unwrap()
             .is_empty());
     }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn list_all_returns_rows_with_their_user_id() {
+        // Boot-time per-user MCP re-registration (plan 1796030114001)
+        // relies on `list_all` carrying the owning user_id — the
+        // vault token is read per user at registration time.
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice-la@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bob = db
+            .admin()
+            .users
+            .create("bob-la@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+
+        db.for_user(alice)
+            .mcp_servers()
+            .create(req("a-srv"))
+            .await
+            .unwrap();
+        db.for_user(bob)
+            .mcp_servers()
+            .create(req("b-srv"))
+            .await
+            .unwrap();
+
+        let all = db.admin().mcp_servers.list_all().await.unwrap();
+        assert_eq!(all.len(), 2);
+        let mut by_user: std::collections::HashMap<uuid::Uuid, String> = Default::default();
+        for (uid, row) in all {
+            by_user.insert(uid, row.name);
+        }
+        assert_eq!(by_user.get(&alice).map(String::as_str), Some("a-srv"));
+        assert_eq!(by_user.get(&bob).map(String::as_str), Some("b-srv"));
+    }
 }

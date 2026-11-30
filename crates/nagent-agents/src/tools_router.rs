@@ -63,6 +63,23 @@ pub struct ToolSearchHit {
 }
 
 /// Rebuild `by_name` + `doc_texts` from `docs` after a mutation.
+/// One searchable document per tool: the agent **name** (with `_`
+/// split into spaces so `mcp_shortcut_list_stories` tokenises to
+/// `mcp shortcut list stories` and a query for `shortcut` matches
+/// every tool of that server — the BM25 tokeniser keeps `_` inside
+/// tokens, so the raw name would never match) + the lowercased
+/// description + keywords.
+fn searchable_text(name: &str, description_lower: &str, keywords_lower: &[&str]) -> String {
+    let mut text = name.to_lowercase().replace('_', " ");
+    text.push(' ');
+    text.push_str(description_lower);
+    for kw in keywords_lower {
+        text.push(' ');
+        text.push_str(kw);
+    }
+    text
+}
+
 /// Kept as a free function so `add` / `remove_prefix` cannot drift
 /// apart (the borrow checker forces the rebuild through one path).
 fn rebuild_lookup(index: &mut RouterIndex) {
@@ -78,14 +95,7 @@ fn rebuild_lookup(index: &mut RouterIndex) {
     index.doc_texts = index
         .docs
         .iter()
-        .map(|doc| {
-            let mut text = doc.description_lower.clone();
-            for kw in &doc.keywords_lower {
-                text.push(' ');
-                text.push_str(kw);
-            }
-            text
-        })
+        .map(|doc| searchable_text(&doc.name, &doc.description_lower, &doc.keywords_lower))
         .collect();
 }
 
@@ -168,20 +178,11 @@ impl ToolsRouter {
             by_name.insert(doc.name.as_ref().to_string(), idx);
         }
 
-        // One searchable document per tool: lowercased description +
-        // keywords. `bm25::tokenise` drops stop words and 1-char
-        // tokens, so joining with a space is equivalent to the old
-        // per-part tokenisation.
+        // One searchable document per tool: name (underscores split)
+        // + lowercased description + keywords — see `searchable_text`.
         let doc_texts: Vec<String> = docs
             .iter()
-            .map(|doc| {
-                let mut text = doc.description_lower.clone();
-                for kw in &doc.keywords_lower {
-                    text.push(' ');
-                    text.push_str(kw);
-                }
-                text
-            })
+            .map(|doc| searchable_text(&doc.name, &doc.description_lower, &doc.keywords_lower))
             .collect();
 
         Self {
@@ -661,6 +662,45 @@ mod tests {
                 "query {query:?} should land on read_document, got {hits:?}",
             );
         }
+    }
+
+    /// Regression for the MCP routing bug: the BM25 document must
+    /// include the agent NAME with `_` split into spaces, otherwise
+    /// `mcp_shortcut_list_stories` stays a single token
+    /// `mcp_shortcut_list_stories` and a query like "shortcut
+    /// stories" never matches it (the remote description may not
+    /// contain the server name at all).
+    #[test]
+    fn pre_select_matches_mcp_tools_by_server_name() {
+        let mcp_stub = StubAgent {
+            name: "mcp_shortcut_list_stories",
+            // Deliberately NO "shortcut" in the description — the
+            // name is the only carrier of the server identity.
+            description: "List the stories of a project.",
+            keywords: &["mcp", "remote", "server"],
+        };
+        let reg = registry(vec![weather(), calculate(), mcp_stub]);
+        let r = ToolsRouter::from_registry(&reg);
+        let hits = r.pre_select("shortcut stories", 5);
+        assert!(
+            hits.iter().any(|h| &**h == "mcp_shortcut_list_stories"),
+            "query 'shortcut stories' must surface mcp_shortcut_list_stories, got {hits:?}"
+        );
+        // Late `add()` (per-user MCP registration at CRUD time)
+        // must index the name the same way.
+        let reg2 = registry(vec![weather(), calculate()]);
+        let r2 = ToolsRouter::from_registry(&reg2);
+        r2.add(
+            "mcp_shortcut_get_story",
+            "Fetch one story by id.",
+            &["mcp", "remote", "server"],
+        );
+        let hits2 = r2.pre_select("shortcut", 5);
+        assert_eq!(
+            hits2.first().map(|s| &**s),
+            Some("mcp_shortcut_get_story"),
+            "late-added MCP tool must match on its name, got {hits2:?}"
+        );
     }
 
     /// Regression for the user-reported routing bug: a

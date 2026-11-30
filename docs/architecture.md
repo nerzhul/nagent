@@ -590,6 +590,26 @@ registered at **two levels** (plan 1796030114001):
   under the name `mcp_<server>_<tool>`. The bearer token comes from
   an operator env var (`token_env`), is sent only in the
   `Authorization` header, and never appears in an error path.
+  The BM25 router indexes each agent's **name** with `_` split into
+  spaces (plus description + keywords), so a query naming a server
+  (`shortcut`, `sandbox`, …) matches every `mcp_<server>_*` tool
+  even when the remote description does not mention the server.
+  When the LLM calls an unregistered name (e.g. a stale
+  `shortcut_list_stories` from before the MCP switch), the tool
+  loop's `unknown agent` reply lists up to 3 similar registered
+  names (`mcp_shortcut_list_stories`, …) so the model can
+  self-correct on the next round. Before forwarding a call, the
+  agent filters the LLM-supplied arguments against the remote
+  `inputSchema` (`sanitize_args` in `agents/mcp/agent.rs`): undeclared
+  properties are dropped (recursively into nested objects/arrays)
+  unless the schema allows extras, so a strict server
+  (`additionalProperties: false`, e.g. Shortcut's) does not reject
+  the whole call on a hallucinated field. Name collisions are fail-safe:
+  per-user server names whose sanitised slug collides with an
+  operator server name or another of the caller's rows are refused
+  with 409 at the CRUD layer, and at registration time an agent
+  name already owned by another server is skipped with a `warn`
+  (first registration wins) instead of being shadowed.
 - **Per-user level** — the `mcp_servers` table (migration `0016`)
   holds one row per `(user_id, name)` with `url`, `auth_kind`,
   `enabled`, and a JSON `tool_allowlist`. New rows default to
@@ -602,7 +622,14 @@ registered at **two levels** (plan 1796030114001):
   `access_token` (`echo_on_edit = false`). CRUD + probe routes
   (`/v1/mcp/servers*`, §1.1) manage the rows and write
   `mcp_probe_<outcome>` / `mcp_server_<create|update|delete>_ok`
-  audit rows — never the token. At request time the
+  audit rows — never the token. At boot,
+  `mcp::register_user_servers_at_boot` re-registers every **enabled**
+  row across all users (concurrently, best-effort: an unreachable
+  endpoint or a missing/undecryptable vault token logs a `warn` and
+  contributes zero agents), so a restart does not drop the
+  `mcp_<name>_*` agents from the registry and the BM25 router —
+  without it the LLM would get `unknown agent` on a remembered
+  `mcp_*` name after a restart. At request time the
   `McpServerSource` hook (installed by the server from the auth
   DB) resolves the row for `UserContext::user_id`, and the
   `McpToolAgent` reads the token per call through
