@@ -363,6 +363,25 @@ pub struct LlmConfig {
     /// `LLM_MAX_TOKENS`, TOML key `[llm].max_tokens`. `None` (the
     /// default) leaves the upstream's own cap untouched.
     pub max_tokens: Option<u32>,
+    /// Optional path of the tool-call debug log (JSONL, one event per
+    /// line). When set, the LLM proxy appends every tool-loop event
+    /// (rounds, per-round `tools=[]`, `search_tools` queries and hits,
+    /// dispatches, results, guard trips) to this file — see
+    /// `docs/architecture/tool-loading.md` §10. Enabled **iff** this
+    /// is `Some`; there is no separate boolean flag. Parent
+    /// directories are created, the file is opened append-only with
+    /// mode `0600` (unix). The file may contain user message content
+    /// (credential-looking keys are redacted) — treat it as sensitive
+    /// and local-only. Env var `LLM_TOOL_DEBUG_LOG_PATH`, TOML key
+    /// `[llm].tool_debug_log_path`. Default `None` = off.
+    pub tool_debug_log_path: Option<String>,
+    /// Per-string-field truncation cap (bytes) applied to logged
+    /// arguments / payloads / message text before they hit the debug
+    /// log. Env var `LLM_TOOL_DEBUG_MAX_FIELD_BYTES`, TOML key
+    /// `[llm].tool_debug_max_field_bytes`. Default `4096`, clamped to
+    /// `256..=1048576`. Only meaningful when `tool_debug_log_path` is
+    /// set.
+    pub tool_debug_max_field_bytes: u32,
 }
 
 impl Default for LlmConfig {
@@ -388,6 +407,8 @@ impl Default for LlmConfig {
             ollama_num_predict: None,
             ollama_num_ctx: None,
             max_tokens: None,
+            tool_debug_log_path: None,
+            tool_debug_max_field_bytes: 4096,
         }
     }
 }
@@ -542,6 +563,21 @@ impl LlmConfig {
             toml.max_tokens,
             "LLM_MAX_TOKENS",
         )?;
+        // Tool-call debug log (plan 1796156438437): one flag — the
+        // path. `None` = off, so the hot path never touches the disk.
+        // An empty env var is treated as unset (same contract as
+        // `resolve_opt_string`).
+        let tool_debug_log_path = resolve_opt_string(
+            env_opt("LLM_TOOL_DEBUG_LOG_PATH").as_deref(),
+            toml.tool_debug_log_path.as_deref(),
+        );
+        let tool_debug_max_field_bytes = resolve_primitive(
+            env_opt("LLM_TOOL_DEBUG_MAX_FIELD_BYTES").as_deref(),
+            toml.tool_debug_max_field_bytes,
+            defaults.tool_debug_max_field_bytes,
+            "LLM_TOOL_DEBUG_MAX_FIELD_BYTES",
+        )?
+        .clamp(256, 1_048_576);
 
         Ok(Self {
             enabled,
@@ -564,6 +600,8 @@ impl LlmConfig {
             ollama_num_predict,
             ollama_num_ctx,
             max_tokens,
+            tool_debug_log_path,
+            tool_debug_max_field_bytes,
         })
     }
 
@@ -1028,5 +1066,57 @@ mod tests {
             resolve_primitive::<bool>(None, None, default, "LLM_ALLOW_USER_REPLY_LANGUAGE")
                 .expect("default must parse");
         assert!(from_default, "default must win when neither is set");
+    }
+
+    #[test]
+    fn llm_tool_debug_log_defaults_off_with_4096_cap() {
+        // Off by default: no path, and the truncation cap defaults to
+        // 4096 bytes. The log only exists when the operator sets a
+        // path, so the hot path never touches the disk.
+        let cfg = LlmConfig::from_env_with_toml(None).expect("config must load");
+        assert!(cfg.tool_debug_log_path.is_none());
+        assert_eq!(cfg.tool_debug_max_field_bytes, 4096);
+    }
+
+    #[test]
+    fn llm_tool_debug_log_toml_path_and_cap_resolve() {
+        // TOML path (env unset in CI): the path and the cap come from
+        // the `[llm]` section; the cap is clamped into range.
+        let toml: crate::config::file::TomlLlmConfig = toml::from_str(
+            r#"
+                tool_debug_log_path = "/tmp/nagent-tool-debug.jsonl"
+                tool_debug_max_field_bytes = 8192
+            "#,
+        )
+        .unwrap();
+        let cfg = LlmConfig::from_env_with_toml(Some(&toml)).expect("config must load");
+        assert_eq!(
+            cfg.tool_debug_log_path.as_deref(),
+            Some("/tmp/nagent-tool-debug.jsonl")
+        );
+        assert_eq!(cfg.tool_debug_max_field_bytes, 8192);
+    }
+
+    #[test]
+    fn llm_tool_debug_log_cap_is_clamped_into_range() {
+        // A nonsensical cap must not blow up the log lines: clamped
+        // to 256..=1MiB at resolution time.
+        let toml: crate::config::file::TomlLlmConfig = toml::from_str(
+            r#"
+                tool_debug_log_path = "/tmp/nagent-tool-debug.jsonl"
+                tool_debug_max_field_bytes = 10
+            "#,
+        )
+        .unwrap();
+        let cfg = LlmConfig::from_env_with_toml(Some(&toml)).expect("config must load");
+        assert_eq!(cfg.tool_debug_max_field_bytes, 256);
+        let toml: crate::config::file::TomlLlmConfig = toml::from_str(
+            r#"
+                tool_debug_max_field_bytes = 99999999
+            "#,
+        )
+        .unwrap();
+        let cfg = LlmConfig::from_env_with_toml(Some(&toml)).expect("config must load");
+        assert_eq!(cfg.tool_debug_max_field_bytes, 1_048_576);
     }
 }

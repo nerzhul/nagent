@@ -112,6 +112,8 @@
 # [llm]
 # llm_max_tool_rounds = 64                  # hard cap on tool-call rounds per user turn (defends against tool loops)
 # llm_max_auto_continues = 32              # max reasoning-truncation auto-continue rounds (set 0 to disable; see docs/llm-configuration.md)
+# tool_debug_log_path = "/var/log/nagent/tool-calls.jsonl"   # when set, appends a JSONL trace of every tool-loop event (rounds, tools=[], search_tools hits, dispatches, guard trips); sensitive, mode 0600 — see docs/architecture/tool-loading.md §10 (env LLM_TOOL_DEBUG_LOG_PATH)
+# tool_debug_max_field_bytes = 4096        # per-string truncation cap for that trace, clamped 256..=1048576 (env LLM_TOOL_DEBUG_MAX_FIELD_BYTES)
 # ollama_num_predict = 2048                # Ollama-specific per-response generation cap (in tokens) forwarded as options.num_predict; 2048 for 9B reasoners, 4096 for 32B+ (see docs/llm-configuration.md). On non-Ollama providers this knob is forwarded as top-level max_tokens when max_tokens is unset
 # ollama_num_ctx = 32768                   # Ollama-specific context-window size forwarded as options.num_ctx; 32768 for 9B-14B reasoners, 65536 for 32B+ (see docs/llm-configuration.md); the whole `options` object is stripped on non-Ollama providers
 

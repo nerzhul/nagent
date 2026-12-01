@@ -123,6 +123,8 @@ async fn start_test_server_with_llm_and_system_prompt(
         ollama_num_ctx: None,
         provider: LlmProvider::Ollama,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -580,6 +582,8 @@ async fn start_test_server_with_llm_ollama_predict(
         ollama_num_ctx: None,
         provider: LlmProvider::Ollama,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -636,6 +640,8 @@ async fn start_test_server_with_llm_ollama_ctx(
         ollama_num_ctx,
         provider: LlmProvider::Ollama,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -834,6 +840,8 @@ async fn start_test_server_with_llm_auth(
         ollama_num_ctx: None,
         provider: LlmProvider::Ollama,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1282,6 +1290,8 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
         ollama_num_ctx: None,
         provider: LlmProvider::Ollama,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1476,6 +1486,8 @@ async fn start_test_server_with_llm_and_agents(upstream_url: String) -> String {
         ollama_num_ctx: None,
         provider: LlmProvider::Ollama,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1670,6 +1682,8 @@ fn provider_test_cfg(upstream_url: String, provider: LlmProvider) -> LlmConfig {
         ollama_num_predict: None,
         ollama_num_ctx: None,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     }
 }
 

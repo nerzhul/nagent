@@ -65,6 +65,8 @@ async fn start_test_server_with(
         ollama_num_ctx: None,
         provider: LlmProvider::Ollama,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
     builder = builder
         .with_stt_rate_per_min(rate_limit.stt_per_min)

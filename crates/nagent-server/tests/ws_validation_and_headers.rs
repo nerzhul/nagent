@@ -105,6 +105,8 @@ async fn start_test_server_with_overrides(
         ollama_num_ctx: None,
         provider: LlmProvider::Ollama,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
     let stt_limiter = RateLimiter::new(RateLimitPolicy::stt(rate_limit.stt_per_min));
     let llm_limiter = RateLimiter::new(RateLimitPolicy::llm(rate_limit.llm_per_min));

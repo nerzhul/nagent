@@ -276,6 +276,15 @@ impl ToolsRouter {
             .collect()
     }
 
+    /// Same walk as [`Self::pre_select`] but keeps the BM25 score
+    /// next to each name. Exposed for the tool-call debug log
+    /// (`llm::debug_log`) so the per-round pre-selection can be
+    /// analysed with its scores; the hot path keeps using
+    /// [`Self::pre_select`].
+    pub fn pre_select_scored(&self, query: &str, top_k: usize) -> Vec<(Arc<str>, f64)> {
+        self.score(query, top_k)
+    }
+
     /// Same scoring as [`Self::pre_select`] but returns the
     /// description + JSON Schema alongside the name so the
     /// `search_tools` agent can return callable results without

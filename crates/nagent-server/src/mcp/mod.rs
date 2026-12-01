@@ -32,6 +32,7 @@ use nagent_agents::agents::mcp::{
 };
 use nagent_agents::tools_router::ToolsRouter;
 use nagent_agents::{Agent, AgentError, AgentRegistry, McpAgentConfig, McpAuthKind, McpUserServer};
+use secrecy::ExposeSecret;
 use uuid::Uuid;
 
 /// Shared MCP state on `AppState`.
@@ -161,10 +162,23 @@ async fn read_vault_access_token(
     user_id: Uuid,
     server_name: &str,
 ) -> Option<secrecy::SecretString> {
+    read_vault_field(store, key, user_id, server_name, "access_token").await
+}
+
+/// Read one decrypted field of the `mcp_<name>` vault service.
+/// `None` when absent or undecryptable; the value never leaves the
+/// callers as a log / error string (AGENTS.md §6).
+async fn read_vault_field(
+    store: &nagent_db::Db,
+    key: &crate::credentials::key::CredentialsKey,
+    user_id: Uuid,
+    server_name: &str,
+    field: &str,
+) -> Option<secrecy::SecretString> {
     let row = store
         .for_user(user_id)
         .credentials()
-        .fetch(&format!("mcp_{server_name}"), "access_token")
+        .fetch(&format!("mcp_{server_name}"), field)
         .await
         .ok()
         .flatten()?;
@@ -175,6 +189,187 @@ async fn read_vault_access_token(
         ciphertext: row.ciphertext,
     };
     crate::credentials::crypto::decrypt(key, &sealed).ok()
+}
+
+/// Server-side twin of the agents crate's `force_refresh_oauth`
+/// (`nagent-agents/src/agents/mcp/agent.rs`, which runs at invoke time
+/// through `UserContext`). Registration opens a FRESH connection, so an
+/// expired vault token makes `initialize` fail with `AuthRequired`
+/// even though the cached probe client still works — that mismatch is
+/// exactly the "list tools works, chat registration fails" symptom.
+///
+/// Performs one `grant_type=refresh_token` round-trip against the
+/// stored `oauth_token_endpoint` (egress-validated like the agent
+/// path), persists the rotated `access_token` / `refresh_token` /
+/// `token_expires_at` back into the vault, and returns the new access
+/// token. `Ok(None)` when no refresh token / token endpoint is stored
+/// (bearer servers, or an OAuth server that never issued one).
+async fn refresh_oauth_access_token(
+    store: &nagent_db::Db,
+    key: &crate::credentials::key::CredentialsKey,
+    user_id: Uuid,
+    server_name: &str,
+    server_url: &str,
+    cfg: &nagent_agents::McpAgentConfig,
+) -> Result<Option<secrecy::SecretString>, AgentError> {
+    let refresh_token =
+        match read_vault_field(store, key, user_id, server_name, "refresh_token").await {
+            Some(t) if !t.expose_secret().is_empty() => t,
+            _ => return Ok(None),
+        };
+    let token_endpoint =
+        match read_vault_field(store, key, user_id, server_name, "oauth_token_endpoint").await {
+            Some(t) if !t.expose_secret().is_empty() => t,
+            _ => return Ok(None),
+        };
+    let client_id = read_vault_field(store, key, user_id, server_name, "oauth_client_id").await;
+    let client_secret =
+        read_vault_field(store, key, user_id, server_name, "oauth_client_secret").await;
+
+    // The transport itself (egress validation of the token endpoint,
+    // form POST, Basic auth for confidential clients, response parsing,
+    // expiry computation) lives ONCE in the agents crate —
+    // `nagent_agents::agents::mcp::oauth::refresh_oauth_tokens` — shared
+    // with the invoke-time `force_refresh_oauth`. Only the persistence
+    // differs: here the rotated tokens go straight back into the vault
+    // (registration happens before any `UserContext` exists).
+    let rotated = nagent_agents::agents::mcp::refresh_oauth_tokens(
+        &refresh_token,
+        token_endpoint.expose_secret(),
+        client_id.as_ref(),
+        client_secret.as_ref(),
+        server_url,
+        cfg,
+    )
+    .await?;
+
+    // Persist the rotated tokens (vault write — the token itself never
+    // appears in any log / error / audit row).
+    let service = format!("mcp_{server_name}");
+    let mut rows: Vec<(String, Vec<u8>, Vec<u8>)> = Vec::new();
+    let seal = |plain: &str| -> Result<crate::credentials::EncryptedSecret, AgentError> {
+        crate::credentials::crypto::encrypt(key, plain)
+            .map_err(|e| AgentError::AgentFailed(format!("mcp oauth: encrypt rotated token: {e}")))
+    };
+    let sealed_access = seal(rotated.access_token.expose_secret())?;
+    rows.push((
+        "access_token".to_string(),
+        sealed_access.nonce,
+        sealed_access.ciphertext,
+    ));
+    if let Some(rt) = &rotated.refresh_token {
+        let sealed = seal(rt.expose_secret())?;
+        rows.push(("refresh_token".to_string(), sealed.nonce, sealed.ciphertext));
+    }
+    let sealed_exp = seal(
+        &rotated
+            .expires_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    )?;
+    rows.push((
+        "token_expires_at".to_string(),
+        sealed_exp.nonce,
+        sealed_exp.ciphertext,
+    ));
+    store
+        .for_user(user_id)
+        .credentials()
+        .upsert(&service, &rows)
+        .await
+        .map_err(|e| AgentError::AgentFailed(format!("mcp oauth: vault write failed: {e}")))?;
+    Ok(Some(rotated.access_token))
+}
+
+/// Does a registration error look like an auth rejection from the
+/// MCP server (expired / revoked access token)?
+fn is_auth_error(e: &AgentError) -> bool {
+    let s = e.to_string();
+    s.contains("Auth required")
+        || s.contains("AuthRequired")
+        || s.contains("invalid_token")
+        || s.contains("401")
+}
+
+/// Resolve the token to use for a registration attempt: for
+/// `auth_kind = "oauth"` rows, proactively refresh when the stored
+/// `token_expires_at` is within 60 s (or already passed) and a refresh
+/// token exists; otherwise return the stored token untouched.
+async fn resolve_registration_token(
+    store: &nagent_db::Db,
+    key: &crate::credentials::key::CredentialsKey,
+    user_id: Uuid,
+    row: &nagent_db::McpServerRow,
+    cfg: &nagent_agents::McpAgentConfig,
+) -> Result<Option<secrecy::SecretString>, AgentError> {
+    let token = read_vault_access_token(store, key, user_id, &row.name).await;
+    if row.auth_kind != "oauth" {
+        return Ok(token);
+    }
+    // Same expiry rule as the invoke-time path in `McpToolAgent`
+    // (`token_expires_within`, 60 s skew) — one shared definition.
+    let expired = match read_vault_field(store, key, user_id, &row.name, "token_expires_at").await {
+        Some(v) => nagent_agents::agents::mcp::token_expires_within(v.expose_secret(), 60),
+        None => false,
+    };
+    if expired {
+        if let Some(t) =
+            refresh_oauth_access_token(store, key, user_id, &row.name, &row.url, cfg).await?
+        {
+            return Ok(Some(t));
+        }
+    }
+    Ok(token)
+}
+
+/// Register one per-user server row with OAuth-aware token handling:
+/// proactive refresh on expiry, then — if `initialize` still fails
+/// with an auth error — one forced refresh and a single retry. Used at
+/// boot, by the lazy chat-time re-registration, and by the CRUD routes,
+/// so all three paths behave identically when the vault token has
+/// expired (the invoke-time refresh in `McpToolAgent` only helps once
+/// the agents exist; registration is what creates them).
+pub async fn register_user_server(
+    state: &McpState,
+    store: &nagent_db::Db,
+    key: &Arc<crate::credentials::key::CredentialsKey>,
+    user_id: Uuid,
+    row: &nagent_db::McpServerRow,
+    router: Option<&Arc<ToolsRouter>>,
+) -> Result<Registration, AgentError> {
+    let allow: Vec<String> = serde_json::from_str(&row.tool_allowlist).unwrap_or_default();
+    let mut token = resolve_registration_token(store, key, user_id, row, &state.cfg).await?;
+    let mut retried = false;
+    loop {
+        let result = register_with_endpoint(
+            state,
+            Some(user_id),
+            &row.name,
+            &row.url,
+            token.clone(),
+            &state.cfg.allowlist.clone(),
+            &allow,
+            McpEndpoint::User {
+                server_name: row.name.clone(),
+            },
+            router,
+        )
+        .await;
+        match result {
+            Ok(reg) => return Ok(reg),
+            Err(e) if !retried && row.auth_kind == "oauth" && is_auth_error(&e) => {
+                retried = true;
+                match refresh_oauth_access_token(
+                    store, key, user_id, &row.name, &row.url, &state.cfg,
+                )
+                .await?
+                {
+                    Some(t) => token = Some(t),
+                    None => return Err(e),
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Boot-time re-registration of every **enabled** per-user MCP server
@@ -208,24 +403,12 @@ pub async fn register_user_servers_at_boot(
         let store = store.clone();
         let key = Arc::clone(key);
         handles.push(tokio::spawn(async move {
-            let token = read_vault_access_token(&store, &key, user_id, &row.name).await;
-            let allow: Vec<String> = serde_json::from_str(&row.tool_allowlist).unwrap_or_default();
             let server_name = row.name.clone();
-            match register_with_endpoint(
-                &state,
-                Some(user_id),
-                &server_name,
-                &row.url,
-                token,
-                &state.cfg.allowlist.clone(),
-                &allow,
-                McpEndpoint::User {
-                    server_name: server_name.clone(),
-                },
-                None,
-            )
-            .await
-            {
+            // OAuth-aware registration: refresh an expired vault token
+            // before `initialize` (and once reactively on AuthRequired).
+            // No router here — the BM25 router is built after this
+            // boot pass and indexes the registered agents then.
+            match register_user_server(&state, &store, &key, user_id, &row, None).await {
                 Ok(reg) => tracing::info!(
                     user_id = %user_id,
                     server = %reg.server_name,
@@ -283,27 +466,11 @@ pub async fn ensure_user_servers_registered(
                 continue;
             }
         }
-        let token = read_vault_access_token(store, key, user_id, &row.name).await;
-        let allow: Vec<String> = serde_json::from_str(&row.tool_allowlist).unwrap_or_default();
         let server_name = row.name.clone();
         state
             .retry_cooldown
             .insert(cooldown_key, std::time::Instant::now());
-        match register_with_endpoint(
-            state,
-            Some(user_id),
-            &server_name,
-            &row.url,
-            token,
-            &state.cfg.allowlist.clone(),
-            &allow,
-            McpEndpoint::User {
-                server_name: server_name.clone(),
-            },
-            router,
-        )
-        .await
-        {
+        match register_user_server(state, store, key, user_id, &row, router).await {
             Ok(reg) => {
                 state.retry_cooldown.remove(&(user_id, server_name.clone()));
                 tracing::info!(
@@ -549,5 +716,37 @@ impl McpServerSource for DbMcpServerSource {
                 enabled: r.enabled,
             }
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_error_detection_matches_rmcp_authrequired() {
+        // The exact shape rmcp produces when the access token is
+        // expired/invalid at `initialize` time (seen in production
+        // logs): the lazy re-registration failed with this while the
+        // cached probe client kept working.
+        let e = AgentError::AgentFailed(
+            "agent failed: mcp initialize failed for https://mcp.shortcut.com/mcp: \
+             Send message error Transport error: Auth required, when send initialize request"
+                .to_string(),
+        );
+        assert!(is_auth_error(&e));
+        assert!(is_auth_error(&AgentError::AgentFailed(
+            "Bearer error=\"invalid_token\"".to_string()
+        )));
+        assert!(is_auth_error(&AgentError::AgentFailed(
+            "HTTP 401 from server".to_string()
+        )));
+        // Non-auth failures must NOT trigger the refresh retry.
+        assert!(!is_auth_error(&AgentError::AgentFailed(
+            "connection refused".to_string()
+        )));
+        assert!(!is_auth_error(&AgentError::AgentFailed(
+            "egress: host refused by allowlist".to_string()
+        )));
     }
 }

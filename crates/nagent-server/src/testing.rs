@@ -353,6 +353,7 @@ impl AppStateBuilder {
             cfg: self.config.llm.clone(),
             memory_source: None,
             tools_router: None,
+            tool_debug_log: None,
         });
 
         let auth = self.auth_store.clone().map(|store| {
@@ -501,6 +502,8 @@ fn default_test_config() -> Config {
             ollama_num_ctx: None,
             provider: LlmProvider::Ollama,
             max_tokens: None,
+            tool_debug_log_path: None,
+            tool_debug_max_field_bytes: 4096,
         },
         agents: AgentConfig::default(),
         stt: SttConfig {

@@ -50,7 +50,12 @@ All in `app::build_app` (`crates/nagent-server/src/app.rs`):
 5. `mcp::register_user_servers_at_boot` re-registers every **enabled**
    `mcp_servers` row across all users (concurrently, best-effort). An
    unreachable / policy-refused server logs a `warn` and contributes zero
-   agents — it is retried lazily at request time (§3).
+   agents — it is retried lazily at request time (§3). All registration
+   paths go through `mcp::register_user_server`, which is OAuth-aware:
+   it refreshes an expired vault access token proactively
+   (`token_expires_at` within 60 s) and reactively (one retry after an
+   `AuthRequired` initialize failure) — registration opens a fresh
+   connection, so a stale token otherwise silently yields zero agents.
 
 ```mermaid
 flowchart TD
@@ -217,6 +222,8 @@ normalised tool name — naming a tool beats description coincidences (the
 | `MAX_CONSECUTIVE_SEARCH_ROUNDS` | 3 (hardcoded) | `tool_loop.rs` |
 | `LAZY_RETRY_COOLDOWN` | 60 s | `mcp/mod.rs` |
 | Router name weight / substring boost | name ×3, substring ×3 | `tools_router.rs` (`NAME_REPEAT`) |
+| `[llm].tool_debug_log_path` (`LLM_TOOL_DEBUG_LOG_PATH`) | `None` = off | `config/llm.rs`; JSONL tool-loop trace (§10) |
+| `[llm].tool_debug_max_field_bytes` (`LLM_TOOL_DEBUG_MAX_FIELD_BYTES`) | 4096, clamped `256..=1048576` | `config/llm.rs`; per-string truncation cap for the trace |
 | `[agents].enabled` (`AGENTS_ENABLED`) | master switch | empty registry when off |
 
 Full LLM-side knobs: [`../llm-configuration.md`](../llm-configuration.md).
@@ -245,6 +252,46 @@ Full LLM-side knobs: [`../llm-configuration.md`](../llm-configuration.md).
 | Tool loop + guards | `crates/nagent-server/src/llm/tool_loop.rs` |
 | Per-session discovered store | `crates/nagent-server/src/llm/discovered_tools.rs` |
 | Permission store + approval flow | `crates/nagent-server/src/llm/permission.rs` |
+| Tool-call debug log (JSONL) | `crates/nagent-server/src/llm/debug_log.rs` |
 | System prompt (tool-discovery rules) | `crates/nagent-server/src/llm/prompt.rs` |
 | Boot wiring | `crates/nagent-server/src/app.rs` |
 | State | `crates/nagent-server/src/state.rs` (`AppState`, `LlmState`) |
+
+## 10. Tool-call debug log (troubleshooting routing problems)
+
+When `[llm].tool_debug_log_path` (env `LLM_TOOL_DEBUG_LOG_PATH`) is
+set, the proxy appends one JSON event per line (JSONL, append-only,
+mode `0600` on unix) to that file. Enabled **iff** the path is set;
+`[llm].tool_debug_max_field_bytes` (env
+`LLM_TOOL_DEBUG_MAX_FIELD_BYTES`, default `4096`, clamped
+`256..=1048576`) caps every string leaf. Every object key containing
+`token` / `password` / `secret` / `api_key` / `authorization` /
+`cookie` / `credential` (case-insensitive) is recursively replaced
+with `<redacted>` before anything hits the disk (AGENTS.md §6). The
+file may still contain user message content — treat it as sensitive,
+local-only, never shipped to log aggregators. Write failures degrade
+to a `tracing` warn and never break a chat turn.
+
+Envelope of every line: `ts` (RFC 3339, micros), `event`,
+`session_id` (UUID or `null`), `user_id` (UUID), `round` (tool rounds
+only, `null` for request scope), plus event-specific fields.
+
+| Event | Emitted from | Key fields |
+| --- | --- | --- |
+| `request_start` | `proxy.rs::chat_completions` | `model`, `upstream_url`, `tools` (names), `tools_full` (schemas), `messages` |
+| `round_begin` | `tool_loop.rs`, top of each round | `tools` (names sent this round), `preselect` (BM25 name+score), `search_only_streak`, `search_blocked` |
+| `upstream_round_end` | `tool_loop.rs`, after each drain | `finish_reason`, `reasoning_chars`, `assistant_text`, `tool_calls[]` (`id`/`name`/redacted `arguments`) |
+| `tool_dispatch` | `tool_loop.rs`, per emitted call | `id`, `name`, redacted `arguments` |
+| `tool_result` | `tool_loop.rs`, per dispatch | `id`, `name`, `ok`, `duration_ms`, redacted `result` |
+| `search_tools` | `tool_loop.rs` | `query`, `top_k`, `hits` (names), `blocked` (true when the `[stop]` guard answered instead) |
+| `unknown_agent` | `tool_loop.rs` | `name`, `suggestions`, `result` |
+| `guard` | `tool_loop.rs` | `kind` (`search_tools_hard_block`), `search_only_streak` |
+| `approval_pause` | `tool_loop.rs` | `id`, `name`, `reason` |
+| `request_end` | both | `outcome` (`complete` / `max_rounds_exceeded` / `upstream_connect_error` / `upstream_http_error` / `upstream_read_error` / `paused_for_approval`), plus `tool_rounds` / `status` / `error` when relevant |
+
+The discriminating signal for "the router isn't surfacing the
+Shortcut tools": check whether `mcp_shortcut_*` names appear in
+`round_begin.tools` / `preselect` per round, and whether
+`search_tools` hits or `unknown_agent` events repeat — that
+distinguishes a registry gap (§1/§3) from a model-behaviour loop
+(§5).

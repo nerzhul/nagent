@@ -136,6 +136,8 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
             ollama_num_ctx: None,
             provider: LlmProvider::Ollama,
             max_tokens: None,
+            tool_debug_log_path: None,
+            tool_debug_max_field_bytes: 4096,
         },
         agents: AgentConfig::default(),
         stt: nagent_server::config::SttConfig {

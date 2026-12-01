@@ -109,6 +109,12 @@ pub struct LlmState {
     /// from the same `AgentRegistry` the rest of the server
     /// sees; cloned cheaply into the per-round tool builder.
     pub tools_router: Option<Arc<ToolsRouter>>,
+    /// Plan 1796156438437: optional JSONL tool-call debug log.
+    /// `Some` when `[llm].tool_debug_log_path` /
+    /// `LLM_TOOL_DEBUG_LOG_PATH` is set (built once at boot in
+    /// `app::build_app`); the proxy hands a clone to every tool loop
+    /// so each chat request appends its own events.
+    pub tool_debug_log: Option<Arc<crate::llm::debug_log::ToolDebugLog>>,
 }
 
 impl std::fmt::Debug for LlmState {

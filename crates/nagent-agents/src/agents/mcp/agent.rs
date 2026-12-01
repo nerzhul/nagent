@@ -363,11 +363,7 @@ async fn maybe_refresh_oauth(
         Ok(Some(v)) => v,
         _ => return Ok(None),
     };
-    let Ok(expires) = chrono::DateTime::parse_from_rfc3339(expires_raw.expose_secret()) else {
-        return Ok(None);
-    };
-    let now = chrono::Utc::now();
-    if expires > now + chrono::Duration::seconds(60) {
+    if !super::oauth::token_expires_within(expires_raw.expose_secret(), 60) {
         return Ok(None); // still valid
     }
     force_refresh_oauth(ctx, service, server_url, cfg).await
@@ -399,105 +395,38 @@ async fn force_refresh_oauth(
         .ok()
         .flatten();
 
-    // The token endpoint was vetted at `/start` time; re-validate it
-    // here anyway (vault rows are user-editable in theory) with the
-    // global allowlist plus the MCP server's own host.
-    let mut allowlist = cfg.allowlist.clone();
-    if let Ok(u) = reqwest::Url::parse(server_url) {
-        if let Some(host) = u.host_str() {
-            allowlist.push(host.to_string());
-        }
-    }
-    let egress = nagent_support::egress::EgressClient::from_shared_client(
-        reqwest::Client::new(),
-        nagent_support::egress::EgressConfig {
-            timeout_ms: cfg.connect_timeout_ms,
-            allow_public: cfg.allow_public,
-            allowlist: allowlist.clone(),
-            max_bytes: cfg.max_schema_bytes.max(1024),
-            user_agent: "nagent-mcp".to_string(),
-        },
-    );
-    egress
-        .validate(token_endpoint.expose_secret())
-        .await
-        .map_err(|e| {
-            AgentError::AgentFailed(format!("mcp oauth: token endpoint refused by egress: {e}"))
-        })?;
+    // The transport itself (egress validation of the token endpoint,
+    // form POST, Basic auth for confidential clients, response parsing,
+    // expiry computation) is shared with the server-side
+    // registration-time refresh — see `super::oauth`. Only the
+    // persistence differs: here it goes through
+    // `UserContext::update_secret` so the agents crate never touches
+    // the vault directly.
+    let rotated = super::oauth::refresh_oauth_tokens(
+        &refresh_token,
+        token_endpoint.expose_secret(),
+        client_id.as_ref(),
+        client_secret.as_ref(),
+        server_url,
+        cfg,
+    )
+    .await?;
 
-    let http = super::client::build_http_client(
-        std::time::Duration::from_millis(cfg.connect_timeout_ms),
-        &allowlist,
-        cfg.allow_public,
-        "nagent-mcp",
-    );
-    let mut form = vec![
-        ("grant_type", "refresh_token".to_string()),
-        ("refresh_token", refresh_token.expose_secret().to_string()),
-    ];
-    if let Some(cid) = &client_id {
-        form.push(("client_id", cid.expose_secret().to_string()));
-    }
-    let req = http.post(token_endpoint.expose_secret()).form(&form);
-    // RFC 7591 public clients use `token_endpoint_auth_method: "none"`
-    // (client_id in the body); confidential clients authenticate with
-    // HTTP Basic. Never put the secret in the URL or the form.
-    let req = match &client_secret {
-        Some(sec) => req.basic_auth(
-            client_id
-                .as_ref()
-                .map(|c| c.expose_secret().to_string())
-                .unwrap_or_default(),
-            Some(sec.expose_secret()),
-        ),
-        None => req,
-    };
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| AgentError::AgentFailed(format!("mcp oauth refresh transport: {e}")))?;
-    let status = resp.status();
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| AgentError::AgentFailed(format!("mcp oauth refresh read: {e}")))?;
-    if !status.is_success() {
-        return Err(AgentError::AgentFailed(format!(
-            "mcp oauth refresh rejected with HTTP {status}"
-        )));
-    }
-    let parsed: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| AgentError::AgentFailed(format!("mcp oauth refresh parse: {e}")))?;
-    let Some(access) = parsed.get("access_token").and_then(|v| v.as_str()) else {
-        return Err(AgentError::AgentFailed(
-            "mcp oauth refresh: response missing access_token".into(),
-        ));
-    };
-    let new_refresh = parsed
-        .get("refresh_token")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let expires_in = parsed
-        .get("expires_in")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(3600)
-        .max(60);
-    let expires_at = chrono::Utc::now() + chrono::Duration::seconds(expires_in);
-    let access_secret = secrecy::SecretString::from(access.to_string());
     let mut fields: Vec<(&str, secrecy::SecretString)> =
-        vec![("access_token", access_secret.clone())];
-    if !new_refresh.is_empty() {
-        fields.push((
-            "refresh_token",
-            secrecy::SecretString::from(new_refresh.to_string()),
-        ));
+        vec![("access_token", rotated.access_token.clone())];
+    if let Some(rt) = &rotated.refresh_token {
+        fields.push(("refresh_token", rt.clone()));
     }
     fields.push((
         "token_expires_at",
-        secrecy::SecretString::from(expires_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+        secrecy::SecretString::from(
+            rotated
+                .expires_at
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        ),
     ));
     ctx.update_secret(service, &fields).await?;
-    Ok(Some(access_secret))
+    Ok(Some(rotated.access_token))
 }
 
 #[async_trait::async_trait]

@@ -440,6 +440,8 @@ async fn features_llm_models_reflects_upstream_list() {
         ollama_num_ctx: None,
         provider: LlmProvider::Mistral,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
     let llm_client = nagent_server::llm::LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new must succeed");
@@ -547,6 +549,8 @@ async fn features_llm_models_falls_back_when_upstream_unreachable() {
         ollama_num_ctx: None,
         provider: LlmProvider::Ollama,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
     let llm_client = nagent_server::llm::LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new must succeed");

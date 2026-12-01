@@ -307,5 +307,7 @@ fn _suppress_unused_warnings() {
         ollama_num_ctx: None,
         provider: LlmProvider::Ollama,
         max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
     };
 }

@@ -27,6 +27,7 @@ use tracing::{info, warn};
 
 use crate::agents::{AgentRegistry, SecretSource, UserContext};
 use crate::config::LlmConfig;
+use crate::llm::debug_log::{obj as dbg_obj, tool_names, ToolDebugLog};
 use crate::llm::discovered_tools::DiscoveredTools;
 use crate::llm::permission::{approval_prompt, approval_prompt_json, PermissionStore};
 use crate::llm::provider::adapt_request_body;
@@ -187,6 +188,10 @@ pub(crate) async fn run_tool_loop(
     // without a session binding; the loop falls back to an
     // empty store so the round-level helper still works.
     discovered_tools: Option<DiscoveredTools>,
+    // Plan 1796156438437: optional JSONL tool-call debug log sink.
+    // `None` when `[llm].tool_debug_log_path` is unset — every emit
+    // below is a no-op then.
+    tool_debug_log: Option<Arc<ToolDebugLog>>,
 ) {
     let agents = agents.unwrap_or_else(AgentRegistry::empty);
     let mut body = initial_body;
@@ -251,6 +256,18 @@ pub(crate) async fn run_tool_loop(
             {
                 Ok(r) => r,
                 Err(e) => {
+                    if let Some(dbg) = &tool_debug_log {
+                        dbg.event(
+                            chat_session_id,
+                            user_id,
+                            Some(tool_round + 1),
+                            "request_end",
+                            dbg_obj(vec![
+                                ("outcome", json!("upstream_connect_error")),
+                                ("error", json!(format!("{e}"))),
+                            ]),
+                        );
+                    }
                     let _ = tx
                         .send(Err(std::io::Error::other(format!(
                             "upstream connect failed: {e}"
@@ -264,6 +281,19 @@ pub(crate) async fn run_tool_loop(
                     .unwrap_or(StatusCode::BAD_GATEWAY);
                 let body = upstream.text().await.unwrap_or_default();
                 warn!(%status, "upstream chat completion failed");
+                if let Some(dbg) = &tool_debug_log {
+                    dbg.event(
+                        chat_session_id,
+                        user_id,
+                        Some(tool_round + 1),
+                        "request_end",
+                        dbg_obj(vec![
+                            ("outcome", json!("upstream_http_error")),
+                            ("status", json!(status.as_u16())),
+                            ("body", json!(&body)),
+                        ]),
+                    );
+                }
                 let _ = tx
                     .send(Ok(Bytes::from(sse_error_event(
                         "upstream error",
@@ -276,11 +306,54 @@ pub(crate) async fn run_tool_loop(
             Box::pin(upstream.bytes_stream())
         };
 
+        // Plan 1796156438437: per-round debug event — the exact
+        // `tools=[]` names sent upstream on this round plus the BM25
+        // pre-selection with scores. This is the primary signal for
+        // "was the tool even offered to the model" analysis.
+        if let Some(dbg) = &tool_debug_log {
+            let preselect: Vec<Value> = tools_router
+                .as_deref()
+                .map(|r| {
+                    r.pre_select_scored(&latest_user_message_text(body.get("messages")), 5)
+                        .into_iter()
+                        .map(|(n, s)| dbg_obj(vec![("name", json!(&n)), ("score", json!(s))]))
+                        .collect()
+                })
+                .unwrap_or_default();
+            dbg.event(
+                chat_session_id,
+                user_id,
+                Some(tool_round + 1),
+                "round_begin",
+                dbg_obj(vec![
+                    (
+                        "tools",
+                        json!(tool_names(body.get("tools").unwrap_or(&Value::Null))),
+                    ),
+                    ("preselect", json!(preselect)),
+                    ("search_only_streak", json!(search_only_streak)),
+                    ("search_blocked", json!(search_blocked)),
+                ]),
+            );
+        }
+
         let outcome = drain_upstream_round(stream, idle_timeout, &tx).await;
 
         let outcome = match outcome {
             Ok(o) => o,
             Err(e) => {
+                if let Some(dbg) = &tool_debug_log {
+                    dbg.event(
+                        chat_session_id,
+                        user_id,
+                        Some(tool_round + 1),
+                        "request_end",
+                        dbg_obj(vec![
+                            ("outcome", json!("upstream_read_error")),
+                            ("error", json!(format!("{e}"))),
+                        ]),
+                    );
+                }
                 let _ = tx
                     .send(Err(std::io::Error::other(format!(
                         "upstream read failed: {e}"
@@ -289,6 +362,35 @@ pub(crate) async fn run_tool_loop(
                 return;
             }
         };
+
+        // Plan 1796156438437: what the upstream produced this round —
+        // finish_reason, reasoning size, assistant text and every
+        // tool_call with its (redacted) arguments.
+        if let Some(dbg) = &tool_debug_log {
+            dbg.event(
+                chat_session_id,
+                user_id,
+                Some(tool_round + 1),
+                "upstream_round_end",
+                dbg_obj(vec![
+                    ("finish_reason", json!(&outcome.finish_reason)),
+                    ("reasoning_chars", json!(outcome.reasoning_chars)),
+                    ("assistant_text", json!(&outcome.assistant_text)),
+                    (
+                        "tool_calls",
+                        json!(outcome
+                            .tool_calls
+                            .iter()
+                            .map(|tc| dbg_obj(vec![
+                                ("id", json!(&tc.id)),
+                                ("name", json!(&tc.name)),
+                                ("arguments", json!(&tc.arguments)),
+                            ]))
+                            .collect::<Vec<_>>()),
+                    ),
+                ]),
+            );
+        }
 
         if outcome.tool_calls.is_empty() {
             // Diagnostic snapshot of the round's outcome. Helps
@@ -426,12 +528,38 @@ pub(crate) async fn run_tool_loop(
                 reasoning_chars = outcome.reasoning_chars,
                 "tool loop: conversation complete (no tool_calls)"
             );
+            if let Some(dbg) = &tool_debug_log {
+                dbg.event(
+                    chat_session_id,
+                    user_id,
+                    Some(tool_round),
+                    "request_end",
+                    dbg_obj(vec![
+                        ("outcome", json!("complete")),
+                        ("tool_rounds", json!(tool_round)),
+                        ("auto_continues", json!(auto_continue_count)),
+                        ("finish_reason", json!(&outcome.finish_reason)),
+                    ]),
+                );
+            }
             let _ = tx.send(Ok(Bytes::from_static(b"data: [DONE]\n\n"))).await;
             return;
         }
         // Tool calls: this round counts against `max_rounds`.
         tool_round += 1;
         if tool_round > max_rounds {
+            if let Some(dbg) = &tool_debug_log {
+                dbg.event(
+                    chat_session_id,
+                    user_id,
+                    Some(tool_round),
+                    "request_end",
+                    dbg_obj(vec![
+                        ("outcome", json!("max_rounds_exceeded")),
+                        ("max_rounds", json!(max_rounds)),
+                    ]),
+                );
+            }
             let _ = tx
                 .send(Ok(Bytes::from(sse_error_event(
                     "agent loop exceeded",
@@ -455,6 +583,20 @@ pub(crate) async fn run_tool_loop(
             search_only_streak = 0;
         }
         search_blocked = search_only_streak >= MAX_CONSECUTIVE_SEARCH_ROUNDS;
+        if let Some(dbg) = &tool_debug_log {
+            if search_blocked {
+                dbg.event(
+                    chat_session_id,
+                    user_id,
+                    Some(tool_round),
+                    "guard",
+                    dbg_obj(vec![
+                        ("kind", json!("search_tools_hard_block")),
+                        ("search_only_streak", json!(search_only_streak)),
+                    ]),
+                );
+            }
+        }
         info!(
             tool_round,
             search_only_streak,
@@ -537,6 +679,32 @@ pub(crate) async fn run_tool_loop(
 
             let args_value: Value = serde_json::from_str(&tc.arguments).unwrap_or(Value::Null);
 
+            // Plan 1796156438437: one `tool_dispatch` event per call the
+            // LLM emitted (arguments redacted + truncated by the sink).
+            if let Some(dbg) = &tool_debug_log {
+                dbg.event(
+                    chat_session_id,
+                    user_id,
+                    Some(tool_round),
+                    "tool_dispatch",
+                    dbg_obj(vec![
+                        ("id", json!(&tc.id)),
+                        ("name", json!(&name)),
+                        ("arguments", json!(&args_value)),
+                    ]),
+                );
+            }
+            // Captured before `args_value` is moved into `invoke` below so
+            // the `search_tools` result event can carry them.
+            let (search_query, search_top_k) = if name == SEARCH_TOOLS_NAME {
+                (
+                    args_value.get("query").cloned(),
+                    args_value.get("top_k").cloned(),
+                )
+            } else {
+                (None, None)
+            };
+
             // Anti search-loop guard: once the streak crosses the
             // cap, do NOT dispatch `search_tools` again — answer the
             // model with a synthetic `[stop]` tool result so it calls
@@ -545,6 +713,28 @@ pub(crate) async fn run_tool_loop(
             // answers the user directly.
             if name == SEARCH_TOOLS_NAME && search_only_streak >= MAX_CONSECUTIVE_SEARCH_ROUNDS {
                 let payload = search_loop_stop_message(search_only_streak);
+                if let Some(dbg) = &tool_debug_log {
+                    dbg.event(
+                        chat_session_id,
+                        user_id,
+                        Some(tool_round),
+                        "search_tools",
+                        dbg_obj(vec![
+                            ("id", json!(&tc.id)),
+                            ("blocked", json!(true)),
+                            ("search_only_streak", json!(search_only_streak)),
+                            (
+                                "query",
+                                args_value.get("query").cloned().unwrap_or(Value::Null),
+                            ),
+                            (
+                                "top_k",
+                                args_value.get("top_k").cloned().unwrap_or(Value::Null),
+                            ),
+                            ("result", json!(&payload)),
+                        ]),
+                    );
+                }
                 warn!(
                     streak = search_only_streak,
                     id = %tc.id,
@@ -668,6 +858,26 @@ pub(crate) async fn run_tool_loop(
                             );
                         }
                         let wait_message = refusal_message_for_llm(&name, &reason);
+                        if let Some(dbg) = &tool_debug_log {
+                            dbg.event(
+                                chat_session_id,
+                                user_id,
+                                Some(tool_round),
+                                "approval_pause",
+                                dbg_obj(vec![
+                                    ("id", json!(&tc.id)),
+                                    ("name", json!(&name)),
+                                    ("reason", json!(&reason)),
+                                ]),
+                            );
+                            dbg.event(
+                                chat_session_id,
+                                user_id,
+                                Some(tool_round),
+                                "request_end",
+                                dbg_obj(vec![("outcome", json!("paused_for_approval"))]),
+                            );
+                        }
                         let _ = tx
                             .send(Ok(Bytes::from(sse_tool_result_needs_approval(
                                 &tc.id,
@@ -693,10 +903,12 @@ pub(crate) async fn run_tool_loop(
                         return;
                     }
                 }
+                let dispatch_started = std::time::Instant::now();
                 let result = match agent.invoke(&ctx, args_value).await {
                     Ok(s) => Ok(s),
                     Err(e) => Err(e.to_string()),
                 };
+                let dispatch_ms = dispatch_started.elapsed().as_millis() as u64;
                 // Plan 4.C: record the invocation only when we
                 // actually dispatch — cross-tool gates (e.g.
                 // `web_fetch` after `read_document`) inspect
@@ -710,6 +922,52 @@ pub(crate) async fn run_tool_loop(
                         (false, format!("[error] {e}"))
                     }
                 };
+                // Plan 1796156438437: `tool_result` (ok, duration,
+                // redacted payload) plus a dedicated `search_tools`
+                // event carrying the query, top_k and returned hits.
+                if let Some(dbg) = &tool_debug_log {
+                    dbg.event(
+                        chat_session_id,
+                        user_id,
+                        Some(tool_round),
+                        "tool_result",
+                        dbg_obj(vec![
+                            ("id", json!(&tc.id)),
+                            ("name", json!(&name)),
+                            ("ok", json!(ok)),
+                            ("duration_ms", json!(dispatch_ms)),
+                            ("result", json!(&payload)),
+                        ]),
+                    );
+                    if ok && name == SEARCH_TOOLS_NAME {
+                        let mut hits: Vec<String> = Vec::new();
+                        if let Ok(v) = serde_json::from_str::<Value>(&payload) {
+                            if let Some(results) =
+                                v.pointer("/data/results").and_then(|r| r.as_array())
+                            {
+                                for hit in results {
+                                    if let Some(hit_name) = hit.get("name").and_then(|n| n.as_str())
+                                    {
+                                        hits.push(hit_name.to_string());
+                                    }
+                                }
+                            }
+                        }
+                        dbg.event(
+                            chat_session_id,
+                            user_id,
+                            Some(tool_round),
+                            "search_tools",
+                            dbg_obj(vec![
+                                ("id", json!(&tc.id)),
+                                ("blocked", json!(false)),
+                                ("query", search_query.clone().unwrap_or(Value::Null)),
+                                ("top_k", search_top_k.clone().unwrap_or(Value::Null)),
+                                ("hits", json!(hits)),
+                            ]),
+                        );
+                    }
+                }
                 let _ = tx
                     .send(Ok(Bytes::from(sse_tool_result_event(
                         &tc.id, &name, ok, &payload,
@@ -777,6 +1035,23 @@ pub(crate) async fn run_tool_loop(
                         suggestions.join(", ")
                     )
                 };
+                // Plan 1796156438437: the stale-name case is one of
+                // the key routing symptoms — log the called name and
+                // the suggestions sent back.
+                if let Some(dbg) = &tool_debug_log {
+                    dbg.event(
+                        chat_session_id,
+                        user_id,
+                        Some(tool_round),
+                        "unknown_agent",
+                        dbg_obj(vec![
+                            ("id", json!(&tc.id)),
+                            ("name", json!(&name)),
+                            ("suggestions", json!(&suggestions)),
+                            ("result", json!(&payload)),
+                        ]),
+                    );
+                }
                 let _ = tx
                     .send(Ok(Bytes::from(sse_tool_result_event(
                         &tc.id, &name, false, &payload,

@@ -418,8 +418,8 @@
     storiesBtn.type = "button";
     storiesBtn.className = "ghost prs-action";
     storiesBtn.textContent = "Stories";
-    storiesBtn.title = "Draft Shortcut follow-up stories from this PR (preview only, nothing is published)";
-    storiesBtn.addEventListener("click", () => openInChat(storiesPromptFor(pr)));
+    storiesBtn.title = "Draft one Shortcut follow-up story with a checklist from this PR (preview only, nothing is published)";
+    storiesBtn.addEventListener("click", async () => openInChat(await storiesPromptFor(pr)));
     actionsTd.append(analyzeBtn, storiesBtn);
     tr.appendChild(actionsTd);
 
@@ -453,12 +453,42 @@
       + `Answer in the user's chat language.`;
   }
 
+  // Registered agent names, fetched once from /v1/agents. The native
+  // `shortcut_*` agents are an opt-in cargo feature (off by default),
+  // so in a default build the Shortcut tools only exist as
+  // `mcp_shortcut_*` from the user's MCP server; hardcoding the
+  // native names made the LLM call an unregistered name ("unknown
+  // agent"). shortcutToolName resolves whichever variant is live.
+  let agentNamesPromise = null;
+  function fetchAgentNames() {
+    if (!agentNamesPromise) {
+      agentNamesPromise = fetch("/v1/agents", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : { data: [] }))
+        .then((body) => {
+          const list = Array.isArray(body && body.data) ? body.data : [];
+          return new Set(list.map((a) => a && a.name).filter(Boolean));
+        })
+        .catch(() => new Set());
+    }
+    return agentNamesPromise;
+  }
+
+  async function shortcutToolName(base) {
+    const names = await fetchAgentNames();
+    if (names.has(`mcp_shortcut_${base}`)) return `mcp_shortcut_${base}`;
+    if (names.has(base)) return base;
+    return null;
+  }
+
   // The prompt embeds everything the row already knows (title,
   // branch, labels, CI, linked stories) so the LLM never has to call
   // a github_* read tool, and it is restricted to at most one
-  // `shortcut_list_templates` call plus one `shortcut_create_story`
-  // preview per draft — no exploratory tool search.
-  function storiesPromptFor(pr) {
+  // template-list call plus one story-create preview per draft —
+  // no exploratory tool search. Tool names are resolved against the
+  // live registry (see shortcutToolName above).
+  async function storiesPromptFor(pr) {
+    const templatesTool = await shortcutToolName("list_templates");
+    const createTool = await shortcutToolName("create_story");
     const title = (pr.title || "").replace(/"/g, "\\\"");
     const labels = (pr.labels || [])
       .map((l) => (l && l.name) || String(l))
@@ -467,7 +497,7 @@
       ? pr.shortcut.stories.map((s) => `sc-${s.id}`).join(", ")
       : "";
     const lines = [
-      `Draft Shortcut follow-up stories for the GitHub PR \`${prRef(pr)}\` "${title}".`,
+      `Draft ONE Shortcut follow-up story for the GitHub PR \`${prRef(pr)}\` "${title}" — a single story carrying the follow-up items as a checklist, never several stories.`,
       ``,
       `PR context — already fetched, do NOT call any github_* tool:`,
       `- url: ${pr.html_url || ""}`,
@@ -478,14 +508,26 @@
       linked ? `- already linked stories: ${linked} — do not duplicate them` : null,
       ``,
       `Rules:`,
-      `- The ONLY tools you may call: shortcut_list_templates (at most once, optional) and shortcut_create_story. Nothing else.`,
-      `- For each draft, call shortcut_create_story exactly once with preview: true and args: name, story_type, description, labels (optional), preview: true. NEVER preview: false in this turn — nothing is published.`,
-      `- story_type: infer it, never ask — title/labels say fix|bug → "bug", docs|chore|refactor → "chore", otherwise "feature".`,
-      `- description: markdown, 3-6 lines, skeleton "Context: PR #N <url>\\nWhy: …\\nAcceptance: …" — always include the PR url.`,
-      `- Do NOT set team / workflow_state_id / project_id / epic_id (saved defaults apply silently); ignore epic_candidates in responses.`,
-      `- Pass template: "<name>" only if a saved template clearly fits; otherwise omit it.`,
-      `- Max 5 stories; a small PR needs only 1-3. Do not pad.`,
-      `- Write name and description in the language of this message.`,
+      ...(createTool
+        ? [
+            `- The ONLY tools you may call: ${templatesTool ? `\`${templatesTool}\` (at most once, optional) and ` : ""} \`${createTool}\`. Nothing else.`,
+            `- Call \`${createTool}\` exactly ONCE — one story per PR, never multiple. Args: name, story_type, description, labels (optional), preview: true. NEVER preview: false in this turn — nothing is published.`,
+          ]
+        : [
+            `- No Shortcut tool is registered right now (neither \`mcp_shortcut_create_story\` nor \`shortcut_create_story\`). Say so, then list the follow-up checklist as plain markdown instead — do NOT call any other tool.`,
+          ]),
+      ...(createTool
+        ? [
+            `- story_type: infer it, never ask — title/labels say fix|bug → "bug", docs|chore|refactor → "chore", otherwise "feature".`,
+            `- description: markdown, 3-6 lines, skeleton "Context: PR #N <url>\\nWhy: …\\nAcceptance: …" — always include the PR url.`,
+            `- Do NOT set team / workflow_state_id / project_id / epic_id (saved defaults apply silently); ignore epic_candidates in responses.`,
+            templatesTool
+              ? `- Pass template: "<name>" only if a saved template from \`${templatesTool}\` clearly fits; otherwise omit it.`
+              : `- No template-list tool is registered; omit the template arg.`,
+            `- The description carries the follow-up items as a markdown checklist (\`- [ ] …\` lines under a "Follow-ups" heading) — not as separate stories.`,
+            `- Write name and description in the language of this message.`,
+          ]
+        : []),
     ];
     return lines.filter(Boolean).join("\n");
   }

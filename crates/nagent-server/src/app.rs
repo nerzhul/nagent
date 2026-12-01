@@ -280,6 +280,25 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         let llm_cfg = Arc::new(cfg.llm.clone());
         let client = LlmClient::new(llm_cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
         let (_stt_limiter, llm_limiter) = build_rate_limiters(&cfg);
+        // Plan 1796156438437: optional JSONL tool-call debug log.
+        // Enabled iff a path is configured; a failure to open the
+        // file must never block boot, so it degrades to a `warn!` +
+        // `None` (log off).
+        let tool_debug_log = cfg.llm.tool_debug_log_path.as_ref().and_then(|p| {
+            match crate::llm::debug_log::ToolDebugLog::new(
+                std::path::Path::new(p),
+                cfg.llm.tool_debug_max_field_bytes,
+            ) {
+                Ok(log) => {
+                    info!(path = %p, "tool-call debug log enabled");
+                    Some(Arc::new(log))
+                }
+                Err(e) => {
+                    warn!(path = %p, error = %e, "tool-call debug log disabled: cannot open file");
+                    None
+                }
+            }
+        });
         Some(LlmState {
             client,
             rate_limiter: llm_limiter,
@@ -293,6 +312,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             // registry is built (the router needs the registry's
             // agents to index). `None` until that patch runs.
             tools_router: None,
+            tool_debug_log,
         })
     } else {
         info!("LLM proxy disabled (set LLM_ENABLED=true to enable)");

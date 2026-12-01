@@ -123,6 +123,34 @@ leaving continuation to an explicit "continue" prompt).
 - Env var: `LLM_MAX_AUTO_CONTINUES`
 - Clamp: `0..=64`
 
+### `tool_debug_log_path` / `tool_debug_max_field_bytes`
+
+Optional **tool-call debug log**: when a path is set, the proxy
+appends one JSON event per line (JSONL) to that file for every
+tool-loop event of every chat request — `request_start`, per-round
+`round_begin` (the exact `tools=[]` names sent upstream plus the BM25
+pre-selection with scores), `upstream_round_end` (finish reason,
+tool calls with redacted arguments), `tool_dispatch` / `tool_result`,
+`search_tools` queries and hits, `unknown_agent` suggestions, guard
+trips and `request_end`. See
+[`architecture/tool-loading.md`](architecture/tool-loading.md) §10
+for the event catalogue. This is the artefact to hand over when a
+tool-routing problem needs analysis.
+
+The log is enabled **iff** the path is set (no separate boolean).
+Parent directories are created; the file is opened append-only with
+mode `0600` (unix). Every object key containing `token`, `password`,
+`secret`, `api_key`, `authorization`, `cookie` or `credential`
+(case-insensitive) is recursively replaced with `<redacted>`, and
+every string leaf is truncated to `tool_debug_max_field_bytes` — but
+the file may still contain user message content, so treat it as
+sensitive and local-only; do not ship it to log aggregators. Write
+failures never break a chat turn (they degrade to a `tracing` warn).
+
+- TOML keys: `[llm].tool_debug_log_path`, `[llm].tool_debug_max_field_bytes`
+- Env vars: `LLM_TOOL_DEBUG_LOG_PATH`, `LLM_TOOL_DEBUG_MAX_FIELD_BYTES`
+- Defaults: `None` (off) / `4096`; the cap is clamped to `256..=1048576`
+
 ## Upstream-side knob: `ollama_num_ctx` (the actual lever for long thinking)
 
 `ollama_num_ctx` (forwarded to the upstream as `options.num_ctx`)

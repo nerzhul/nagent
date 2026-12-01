@@ -29,6 +29,9 @@
 //!   `models_list`, `agents_list`, `agent_invoke`).
 
 pub mod client;
+/// Plan 1796156438437: optional JSONL tool-call debug log
+/// (`[llm].tool_debug_log_path`), written by the tool loop.
+pub mod debug_log;
 /// Plan 1791317253718: per-session tool-discovery store. The
 /// chat-completions route writes here on every successful tool
 /// dispatch (and on `search_tools` itself) and reads it on every

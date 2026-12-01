@@ -636,7 +636,14 @@ registered at **two levels** (plan 1796030114001):
   60 s per-`(user, server)` cooldown so an unreachable endpoint is
   not hammered on every message — on success the `mcp_<name>_*`
   agents land in the registry + BM25 router immediately and
-  `search_tools` surfaces them on the same turn. At request time the
+  `search_tools` surfaces them on the same turn. Registration is
+  OAuth-aware on every path (boot, lazy, CRUD):
+  `mcp::register_user_server` refreshes the vault access token
+  proactively when `token_expires_at` is within 60 s and reactively
+  once on an `AuthRequired` initialize failure — registration opens a
+  fresh connection, so an expired token otherwise yields zero agents
+  while the cached probe client keeps answering (the "list tools
+  works, chat routing fails" split). At request time the
   `McpServerSource` hook (installed by the server from the auth
   DB) resolves the row for `UserContext::user_id`, and the
   `McpToolAgent` reads the token per call through

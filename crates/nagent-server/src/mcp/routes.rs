@@ -42,7 +42,7 @@ use crate::auth::error::AuthError;
 use crate::auth::middleware::check_csrf;
 use crate::auth::session::AuthUser;
 use crate::config::agents::is_valid_mcp_server_name;
-use crate::mcp::{register_with_endpoint, unregister_user_server, McpState};
+use crate::mcp::{register_user_server, unregister_user_server, McpState};
 use crate::AppState;
 
 /// Max length of a server URL accepted on the wire.
@@ -414,22 +414,40 @@ pub async fn create_server(
     let mut tools: Vec<Value> = Vec::new();
     let mut discovery_error: Option<String> = None;
     if row.enabled {
-        let saved = saved_token(&state, user.id, &row.name).await?;
-        match register_with_endpoint(
-            &mcp,
-            Some(user.id),
-            &row.name,
-            &row.url,
-            saved,
-            &mcp.cfg.allowlist.clone(),
-            &row_tool_allowlist(&row),
-            McpEndpoint::User {
-                server_name: row.name.clone(),
-            },
-            router_of(&state).as_ref(),
-        )
-        .await
-        {
+        // OAuth-aware registration: refresh an expired vault token
+        // before `initialize` (plus one reactive retry on AuthRequired)
+        // so CRUD behaves like the boot / lazy paths.
+        let reg = match auth.credentials_key.as_ref() {
+            Some(key) => {
+                register_user_server(
+                    &mcp,
+                    &auth.store,
+                    key,
+                    user.id,
+                    &row,
+                    router_of(&state).as_ref(),
+                )
+                .await
+            }
+            None => {
+                let saved = saved_token(&state, user.id, &row.name).await?;
+                crate::mcp::register_with_endpoint(
+                    &mcp,
+                    Some(user.id),
+                    &row.name,
+                    &row.url,
+                    saved,
+                    &mcp.cfg.allowlist.clone(),
+                    &row_tool_allowlist(&row),
+                    McpEndpoint::User {
+                        server_name: row.name.clone(),
+                    },
+                    router_of(&state).as_ref(),
+                )
+                .await
+            }
+        };
+        match reg {
             Ok(reg) => {
                 tools = reg.agent_names.iter().map(|n| json!(n)).collect();
                 probe_audit(&state, user.id, &row.name, "ok");
@@ -528,22 +546,39 @@ pub async fn update_server(
     let mut discovery_error: Option<String> = None;
     let mut tools = Vec::new();
     if updated.enabled {
-        let saved = saved_token(&state, user.id, &updated.name).await?;
-        match register_with_endpoint(
-            &mcp,
-            Some(user.id),
-            &updated.name,
-            &updated.url,
-            saved,
-            &mcp.cfg.allowlist.clone(),
-            &row_tool_allowlist(&updated),
-            McpEndpoint::User {
-                server_name: updated.name.clone(),
-            },
-            router_of(&state).as_ref(),
-        )
-        .await
-        {
+        // OAuth-aware registration (same refresh-before-initialize as
+        // the boot / lazy paths) — see create_server.
+        let reg = match auth.credentials_key.as_ref() {
+            Some(key) => {
+                register_user_server(
+                    &mcp,
+                    &auth.store,
+                    key,
+                    user.id,
+                    &updated,
+                    router_of(&state).as_ref(),
+                )
+                .await
+            }
+            None => {
+                let saved = saved_token(&state, user.id, &updated.name).await?;
+                crate::mcp::register_with_endpoint(
+                    &mcp,
+                    Some(user.id),
+                    &updated.name,
+                    &updated.url,
+                    saved,
+                    &mcp.cfg.allowlist.clone(),
+                    &row_tool_allowlist(&updated),
+                    McpEndpoint::User {
+                        server_name: updated.name.clone(),
+                    },
+                    router_of(&state).as_ref(),
+                )
+                .await
+            }
+        };
+        match reg {
             Ok(reg) => tools = reg.agent_names,
             Err(e) => discovery_error = Some(e.to_string()),
         }

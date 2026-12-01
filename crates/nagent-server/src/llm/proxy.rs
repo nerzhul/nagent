@@ -27,6 +27,7 @@ use crate::agents::{AgentRegistry, AgentRegistryNewtype, ResolverSecretSource};
 use crate::config::LlmConfig;
 use crate::credentials::{decrypt, EncryptedSecret};
 use crate::llm::client::{parse_chat_session_header, LlmError};
+use crate::llm::debug_log::{obj as dbg_obj, tool_names, ToolDebugLog};
 use crate::llm::discovered_tools::DiscoveredTools;
 use crate::llm::permission::run_permission_intercept;
 use crate::llm::privacy::{
@@ -553,6 +554,43 @@ pub async fn chat_completions(
     // The tool loop re-applies the provider adapter on the body before
     // every round it opens itself, so it needs the resolved config.
     let llm_cfg = llm_state.client.cfg.clone();
+    // Plan 1796156438437: `request_start` event for the tool-call
+    // debug log — the initial `tools=[]` with full schemas is the
+    // discriminating signal when analysing "was `mcp_shortcut_*` even
+    // offered to the model on round 0". No-op when the log is off.
+    if let Some(dbg) = llm_state.tool_debug_log.as_ref() {
+        dbg.event(
+            chat_session_id,
+            user_id,
+            None,
+            "request_start",
+            dbg_obj(vec![
+                (
+                    "model",
+                    body_for_loop.get("model").cloned().unwrap_or(Value::Null),
+                ),
+                ("upstream_url", json!(upstream_url)),
+                (
+                    "tools",
+                    json!(tool_names(
+                        body_for_loop.get("tools").unwrap_or(&Value::Null)
+                    )),
+                ),
+                (
+                    "tools_full",
+                    body_for_loop.get("tools").cloned().unwrap_or(Value::Null),
+                ),
+                (
+                    "messages",
+                    body_for_loop
+                        .get("messages")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                ),
+            ]),
+        );
+    }
+    let tool_debug_log: Option<std::sync::Arc<ToolDebugLog>> = llm_state.tool_debug_log.clone();
     tokio::spawn(async move {
         run_tool_loop(
             http,
@@ -578,6 +616,8 @@ pub async fn chat_completions(
             // The boot path always builds the store so this is
             // `Some` in production.
             Some(discovered_tools.0.clone()),
+            // Plan 1796156438437: tool-call debug log sink.
+            tool_debug_log,
         )
         .await;
     });

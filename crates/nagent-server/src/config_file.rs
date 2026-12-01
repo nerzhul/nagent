@@ -297,6 +297,18 @@ pub struct TomlLlmConfig {
     /// that loop on a tool call; lower the cap for upstreams that
     /// show runaway behaviour.
     pub llm_max_tool_rounds: Option<u32>,
+    /// Optional path of the tool-call debug log (JSONL). When set,
+    /// the LLM proxy appends one JSON event per line for every
+    /// tool-loop event (rounds, `tools=[]`, `search_tools` queries
+    /// and hits, dispatches, results, guard trips). Mirrors the
+    /// `LLM_TOOL_DEBUG_LOG_PATH` env var; env wins when both are
+    /// set. Defaults to `None` = off. The file may contain user
+    /// message content — treat it as sensitive, local-only.
+    pub tool_debug_log_path: Option<String>,
+    /// Per-string-field truncation cap (bytes) applied to logged
+    /// arguments / payloads / message text. Mirrors
+    /// `LLM_TOOL_DEBUG_MAX_FIELD_BYTES`. Defaults to `4096`.
+    pub tool_debug_max_field_bytes: Option<u32>,
     /// Maximum number of auto-continue rounds appended when the
     /// upstream reasoning model hits `finish_reason: "length"`
     /// mid-reasoning. Mirrors the `LLM_MAX_AUTO_CONTINUES` env
@@ -1236,6 +1248,13 @@ fn merge_toml_llm(
                 .allow_user_shortcut_language
                 .or(e.allow_user_shortcut_language),
             llm_max_tool_rounds: l.llm_max_tool_rounds.or(e.llm_max_tool_rounds),
+            tool_debug_log_path: l
+                .tool_debug_log_path
+                .clone()
+                .or_else(|| e.tool_debug_log_path.clone()),
+            tool_debug_max_field_bytes: l
+                .tool_debug_max_field_bytes
+                .or(e.tool_debug_max_field_bytes),
             llm_max_auto_continues: l.llm_max_auto_continues.or(e.llm_max_auto_continues),
             ollama_num_predict: l.ollama_num_predict.or(e.ollama_num_predict),
             ollama_num_ctx: l.ollama_num_ctx.or(e.ollama_num_ctx),
