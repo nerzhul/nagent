@@ -389,6 +389,7 @@
     tr.appendChild(stateTd);
 
     const ciTd = document.createElement("td");
+    ciTd.className = "prs-col-ci";
     ciTd.appendChild(ciCellContent(pr));
     tr.appendChild(ciTd);
 
@@ -452,14 +453,41 @@
       + `Answer in the user's chat language.`;
   }
 
+  // The prompt embeds everything the row already knows (title,
+  // branch, labels, CI, linked stories) so the LLM never has to call
+  // a github_* read tool, and it is restricted to at most one
+  // `shortcut_list_templates` call plus one `shortcut_create_story`
+  // preview per draft — no exploratory tool search.
   function storiesPromptFor(pr) {
     const title = (pr.title || "").replace(/"/g, "\\\"");
-    return `Analyse the GitHub PR \`${prRef(pr)}\` titled "${title}"`
-      + `${pr.html_url ? ` (${pr.html_url})` : ""} and draft up to 5 Shortcut follow-up stories from it. `
-      + `For each draft, call \`shortcut_create_story\` with \`preview: true\` — NEVER \`preview: false\` in this turn, nothing must be published yet. `
-      + `Pick the best matching saved template via \`shortcut_list_templates\`, set \`story_type\` per item (feature/bug/chore), `
-      + `and link the PR URL in each description. `
-      + `Answer in the user's chat language.`;
+    const labels = (pr.labels || [])
+      .map((l) => (l && l.name) || String(l))
+      .join(", ");
+    const linked = pr.shortcut && Array.isArray(pr.shortcut.stories)
+      ? pr.shortcut.stories.map((s) => `sc-${s.id}`).join(", ")
+      : "";
+    const lines = [
+      `Draft Shortcut follow-up stories for the GitHub PR \`${prRef(pr)}\` "${title}".`,
+      ``,
+      `PR context — already fetched, do NOT call any github_* tool:`,
+      `- url: ${pr.html_url || ""}`,
+      `- branch: ${pr.head_ref || ""} → ${pr.base_ref || ""}`,
+      `- author: ${pr.user || ""}`,
+      labels ? `- labels: ${labels}` : null,
+      pr.ci ? `- CI: ${pr.ci.state || "unknown"}` : null,
+      linked ? `- already linked stories: ${linked} — do not duplicate them` : null,
+      ``,
+      `Rules:`,
+      `- The ONLY tools you may call: shortcut_list_templates (at most once, optional) and shortcut_create_story. Nothing else.`,
+      `- For each draft, call shortcut_create_story exactly once with preview: true and args: name, story_type, description, labels (optional), preview: true. NEVER preview: false in this turn — nothing is published.`,
+      `- story_type: infer it, never ask — title/labels say fix|bug → "bug", docs|chore|refactor → "chore", otherwise "feature".`,
+      `- description: markdown, 3-6 lines, skeleton "Context: PR #N <url>\\nWhy: …\\nAcceptance: …" — always include the PR url.`,
+      `- Do NOT set team / workflow_state_id / project_id / epic_id (saved defaults apply silently); ignore epic_candidates in responses.`,
+      `- Pass template: "<name>" only if a saved template clearly fits; otherwise omit it.`,
+      `- Max 5 stories; a small PR needs only 1-3. Do not pad.`,
+      `- Write name and description in the language of this message.`,
+    ];
+    return lines.filter(Boolean).join("\n");
   }
 
   function sortRows(rows, spec) {
@@ -480,6 +508,19 @@
     });
   }
 
+  // The CI column is only shown while the "CI status" checkbox is
+  // ticked; the class on the table lets CSS hide both the header
+  // cell and every row cell.
+  function applyCiColumnVisibility() {
+    if (els.table) els.table.classList.toggle("prs-hide-ci", !enrichCi);
+  }
+
+  // Number of visible columns, for the loader / empty / error rows:
+  // 9 with the CI column, 8 without it.
+  function visibleColSpan() {
+    return enrichCi ? 9 : 8;
+  }
+
   function loaderEl(label) {
     const div = document.createElement("div");
     div.className = "nagent-loader";
@@ -495,7 +536,7 @@
     rowCells = new Map();
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 8;
+    td.colSpan = visibleColSpan();
     td.className = "prs-loader-cell";
     td.appendChild(loaderEl(label));
     tr.appendChild(td);
@@ -513,7 +554,7 @@
     rowCells = new Map();
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 8;
+    td.colSpan = visibleColSpan();
     td.className = "prs-empty prs-error";
     td.textContent = message;
     tr.appendChild(td);
@@ -529,7 +570,7 @@
     if (!rows.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 8;
+      td.colSpan = visibleColSpan();
       td.className = "prs-empty";
       td.textContent = "No pull requests to show.";
       tr.appendChild(td);
@@ -843,8 +884,10 @@
     if (els.enrich) {
       els.enrich.addEventListener("change", () => {
         enrichCi = els.enrich.checked;
-        // Enrich (or clear) the currently rendered rows in place —
-        // no full list reload, the table stays visible.
+        // Show/hide the CI column with the checkbox, then enrich (or
+        // clear) the currently rendered rows in place — no full list
+        // reload, the table stays visible.
+        applyCiColumnVisibility();
         if (!enrichCi) cancelEnrichments();
         renderTable();
         if (enrichCi) kickEnrichments(false);
@@ -871,6 +914,8 @@
       }
     }
 
+    // The CI column starts hidden (checkbox unticked by default).
+    applyCiColumnVisibility();
     refreshTabVisibility();
     renderAccountFilter();
   }

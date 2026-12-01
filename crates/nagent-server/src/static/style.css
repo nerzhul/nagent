@@ -5829,6 +5829,10 @@ header .subtitle {
   cursor: pointer;
 }
 
+.prs-table.prs-hide-ci .prs-col-ci {
+  display: none;
+}
+
 /* CI badge (only populated when the "CI status" box is ticked and
  * the PR carries a `ci` object). */
 .prs-ci {

@@ -551,8 +551,11 @@ pub async fn list_stories(
 
 /// `GET /stories/{id}` + `GET /stories/{id}/comments` projected
 /// for the dashboard story detail: the full description (no LLM
-/// body cap) and every comment. Cached under
-/// `(user_id, "api_story_detail", args)`.
+/// body cap) and every comment. The two reads are independent, so
+/// they are fetched in parallel (one RTT instead of two); a failed
+/// comments fetch degrades to an empty list — the story is the
+/// primary payload — while a failed story fetch stays a hard error.
+/// Cached under `(user_id, "api_story_detail", args)`.
 pub async fn get_story_detail(
     client: &ShortcutClient,
     auth: &ShortcutAuth,
@@ -576,12 +579,27 @@ pub async fn get_story_detail(
         return serde_json::from_str(&cached)
             .map_err(|e| ShortcutError::Transport(format!("shortcut cache decode: {e}")));
     }
-    let story = client
-        .get(auth, &format!("/stories/{story_id}"), &[])
-        .await?;
-    let comments = client
-        .get(auth, &format!("/stories/{story_id}/comments"), &[])
-        .await?;
+    // Bind the paths first: `tokio::join!` stores each future in a
+    // local, so a `&format!(…)` temporary would be dropped too early.
+    let story_path = format!("/stories/{story_id}");
+    let comments_path = format!("/stories/{story_id}/comments");
+    let (story_res, comments_res) = tokio::join!(
+        client.get(auth, &story_path, &[]),
+        client.get(auth, &comments_path, &[]),
+    );
+    let story = story_res?;
+    let comments = match comments_res {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(
+                user_id = %user_id,
+                story_id,
+                error = %e,
+                "shortcut story comments fetch failed — returning an empty comment list"
+            );
+            Value::Null
+        }
+    };
     tracing::info!(
         user_id = %user_id,
         call = "get_story_detail",

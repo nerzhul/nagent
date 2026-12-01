@@ -419,7 +419,11 @@ encrypted rows, and an empty `fields` map is a no-op.
   base. `limit` defaults to 30 and is clamped to `[1, max_items]`.
 - The detail returns the **full** description (no `max_body_bytes`
   cap — that cap only applies to what the LLM sees) and all
-  comments; the UI renders both as sanitized markdown.
+  comments; the UI renders both as sanitized markdown. Story and
+  comments are fetched **in parallel** (one upstream RTT instead of
+  two); if the comments call fails, the detail still succeeds with
+  `comments: []` (the story is the primary payload), and the failure
+  is logged as a `warn`.
 - Every call writes one `auth_events` row of kind
   `shortcut_api_list_<outcome>` / `shortcut_api_story_<outcome>`.
   The token never lands on the audit row.

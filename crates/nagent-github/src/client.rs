@@ -1762,6 +1762,70 @@ pub async fn ci_status(
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))
 }
 
+/// Bounded-concurrency fan-out: run `f` on every item with at most
+/// `permits` tasks in flight, and return the outputs in completion
+/// order. Used by the dashboard aggregation so N repos (or N CI
+/// lookups) do not serialize on the upstream RTT — the bound comes
+/// from [`GithubConfig::aggregate_concurrency`].
+async fn fan_out_bounded<T, O, F, Fut>(items: Vec<T>, permits: usize, f: F) -> Vec<O>
+where
+    T: Send + 'static,
+    O: Send + 'static,
+    F: Fn(T) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = O> + Send,
+{
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(permits.max(1)));
+    let f = std::sync::Arc::new(f);
+    let mut set = tokio::task::JoinSet::new();
+    for item in items {
+        let sem = sem.clone();
+        let f = f.clone();
+        set.spawn(async move {
+            // A closed semaphore means the fan-out is being torn
+            // down; run without a permit rather than losing the item.
+            let _permit = sem.acquire_owned().await.ok();
+            f(item).await
+        });
+    }
+    let mut out = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok(o) = joined {
+            out.push(o);
+        }
+    }
+    out
+}
+
+/// Pick the winner from parallel per-account probe results: the
+/// smallest account index whose probe succeeded (accounts are
+/// ordered default-first, so "first in order wins" is preserved even
+/// when the probes run concurrently). Returns
+/// `(winner, saw_404, first_other)` — the caller maps the fallback
+/// cases onto the same errors the sequential probe produced.
+fn pick_probe_winner(
+    results: &[(usize, Result<(), GithubError>)],
+) -> (Option<usize>, bool, Option<usize>) {
+    let mut winner: Option<usize> = None;
+    let mut saw_404 = false;
+    let mut first_other: Option<usize> = None;
+    for (idx, res) in results {
+        match res {
+            Ok(()) => {
+                if winner.is_none_or(|w| *idx < w) {
+                    winner = Some(*idx);
+                }
+            }
+            Err(GithubError::Upstream { status: 404, .. }) => saw_404 = true,
+            Err(_) => {
+                if first_other.is_none_or(|w| *idx < w) {
+                    first_other = Some(*idx);
+                }
+            }
+        }
+    }
+    (winner, saw_404, first_other)
+}
+
 /// Parameters for [`list_dashboard_prs`].
 pub struct DashboardPrsQuery<'a> {
     /// The configured `dashboard_repos` entries.
@@ -1818,24 +1882,54 @@ pub async fn list_dashboard_prs(
         None => q.repos.iter().collect(),
     };
     let repos_count = selected.len();
-    let mut prs: Vec<Value> = Vec::new();
     let mut repo_errors: Vec<Value> = Vec::new();
-    for repo in selected {
-        let Some((owner, name)) = valid_repo_full_name(repo) else {
-            repo_errors.push(serde_json::json!({
-                "repo": repo,
-                "error": "invalid owner/repo entry in the saved dashboard list",
-            }));
-            continue;
-        };
-        let repo_q = RepoPrsQuery {
-            owner,
-            repo: name,
-            state: q.state,
-            per_page: 100,
-            refresh: q.refresh,
-        };
-        match list_prs_for_repo(client, token, user_id, account, &repo_q).await {
+    // Fan out over the selected repos with at most
+    // `aggregate_concurrency` concurrent upstream calls — the former
+    // sequential loop made the first load / Refresh take
+    // N × upstream-RTT.
+    let items: Vec<(String, String, String)> = selected
+        .iter()
+        .filter_map(|repo| {
+            let Some((owner, name)) = valid_repo_full_name(repo) else {
+                repo_errors.push(serde_json::json!({
+                    "repo": repo,
+                    "error": "invalid owner/repo entry in the saved dashboard list",
+                }));
+                return None;
+            };
+            Some((repo.to_string(), owner.to_string(), name.to_string()))
+        })
+        .collect();
+    let client_c = client.clone();
+    let token_c = token.clone();
+    let account_s = account.to_string();
+    let state_s = q.state.to_string();
+    let refresh = q.refresh;
+    let results = fan_out_bounded(
+        items,
+        client.cfg.aggregate_concurrency,
+        move |(full, owner, name)| {
+            let client = client_c.clone();
+            let token = token_c.clone();
+            let account = account_s.clone();
+            let state = state_s.clone();
+            async move {
+                let repo_q = RepoPrsQuery {
+                    owner: &owner,
+                    repo: &name,
+                    state: &state,
+                    per_page: 100,
+                    refresh,
+                };
+                let res = list_prs_for_repo(&client, &token, user_id, &account, &repo_q).await;
+                (full, res)
+            }
+        },
+    )
+    .await;
+    let mut prs: Vec<Value> = Vec::new();
+    for (repo, res) in results {
+        match res {
             Ok(mut rows) => {
                 for row in &mut rows {
                     if let Some(obj) = row.as_object_mut() {
@@ -1885,23 +1979,64 @@ pub async fn list_dashboard_prs(
     let total = prs.len();
     prs.truncate(limit);
     if q.enrich {
-        for pr in &mut prs {
-            let repo = pr.get("repo").and_then(|r| r.as_str()).unwrap_or("");
-            let sha = pr.get("head_sha").and_then(|s| s.as_str()).unwrap_or("");
-            let mut ci =
-                match ci_status(client, token, user_id, account, repo, sha, q.refresh).await {
-                    Ok(v) => v,
-                    Err(_) => serde_json::json!({ "state": "unknown", "detail": "unavailable" }),
-                };
-            if let Some(obj) = ci.as_object_mut() {
-                if let Some(html) = pr.get("html_url").and_then(|u| u.as_str()) {
-                    obj.insert(
-                        "url".into(),
-                        serde_json::Value::String(format!("{html}/checks")),
-                    );
+        // Same bounded fan-out for the per-SHA CI lookups (up to
+        // `limit` extra calls otherwise serialized).
+        let items: Vec<(usize, String, String, String)> = prs
+            .iter()
+            .enumerate()
+            .map(|(i, pr)| {
+                (
+                    i,
+                    pr.get("repo")
+                        .and_then(|r| r.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    pr.get("head_sha")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    pr.get("html_url")
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                )
+            })
+            .collect();
+        let client_c = client.clone();
+        let token_c = token.clone();
+        let account_s = account.to_string();
+        let ci_results = fan_out_bounded(
+            items,
+            client.cfg.aggregate_concurrency,
+            move |(i, repo, sha, html)| {
+                let client = client_c.clone();
+                let token = token_c.clone();
+                let account = account_s.clone();
+                async move {
+                    let mut ci =
+                        match ci_status(&client, &token, user_id, &account, &repo, &sha, refresh)
+                            .await
+                        {
+                            Ok(v) => v,
+                            Err(_) => {
+                                serde_json::json!({ "state": "unknown", "detail": "unavailable" })
+                            }
+                        };
+                    if !html.is_empty() {
+                        if let Some(obj) = ci.as_object_mut() {
+                            obj.insert(
+                                "url".into(),
+                                serde_json::Value::String(format!("{html}/checks")),
+                            );
+                        }
+                    }
+                    (i, ci)
                 }
-            }
-            if let Some(obj) = pr.as_object_mut() {
+            },
+        )
+        .await;
+        for (i, ci) in ci_results {
+            if let Some(obj) = prs[i].as_object_mut() {
                 obj.insert("ci".into(), ci);
             }
         }
@@ -1947,10 +2082,11 @@ pub struct AccountToken<'a> {
 ///    the probe-repo endpoint and by previous successful calls);
 /// 2. `persisted` — the `github.repo_accounts` vault map
 ///    (`"owner/repo" → account`), seeded into the in-memory map;
-/// 3. otherwise try every account in order (default first), first
-///    non-404 wins; the result (positive AND negative) is cached in
-///    memory for `cache_ttl_secs` because 404s count against the
-///    rate limit.
+/// 3. otherwise probe every account **in parallel** (bounded by
+///    `aggregate_concurrency`), first account in list order (default
+///    first) that can read the repo wins; the result (positive AND
+///    negative) is cached in memory for `cache_ttl_secs` because 404s
+///    count against the rate limit.
 ///
 /// On total miss returns `GithubError::Upstream { status: 404 }`
 /// whose body lists the account **names** tried — never tokens.
@@ -1996,44 +2132,36 @@ pub async fn resolve_repo_account(
             "invalid owner/repo `{repo}`"
         )));
     };
-    // First non-404 account that can read the repo wins. 404 means
-    // "cannot read"; 401/403 (revoked / forbidden token) also count
-    // as "cannot read" for this account so one dead token does not
-    // hide a repo another account can see — the first non-404
-    // *error* is remembered and surfaced when NO account succeeds.
-    let mut saw_404 = false;
-    let mut first_non_404_err: Option<GithubError> = None;
-    for acc in accounts {
-        match client
-            .get_tracked(
-                acc.token,
-                user_id,
-                acc.name,
-                &format!("/repos/{owner}/{name}"),
-                &[],
-            )
-            .await
-        {
-            Ok(_) => {
-                client.repo_account_put(user_id, repo, Some(acc.name.to_string()));
-                return Ok((acc.name.to_string(), acc.token.clone()));
-            }
-            Err(GithubError::Upstream { status: 404, .. }) => {
-                saw_404 = true;
-                continue;
-            }
-            // 401 (revoked token → `Unauthorized`) and 403 count as
-            // "this account cannot read the repo" — one dead token
-            // must not hide a repo another account can see.
-            Err(e @ GithubError::Unauthorized(_))
-            | Err(e @ GithubError::Upstream { status: 403, .. }) => {
-                if first_non_404_err.is_none() {
-                    first_non_404_err = Some(e);
-                }
-                continue;
-            }
-            Err(e) => return Err(e),
+    // Probe every account **in parallel** (bounded by
+    // `aggregate_concurrency`) instead of in order: on a cold
+    // repo→account cache the sequential loop cost one upstream RTT
+    // per account. 404 means "cannot read"; 401/403 (revoked /
+    // forbidden token) also count as "cannot read" for that account
+    // so one dead token does not hide a repo another account can
+    // see. The first account **in list order** (default first) that
+    // can read the repo wins — see [`pick_probe_winner`].
+    let probe_items: Vec<usize> = (0..accounts.len()).collect();
+    let client_c = client.clone();
+    let path = format!("/repos/{owner}/{name}");
+    let accounts_owned: Vec<(String, SecretString)> = accounts
+        .iter()
+        .map(|a| (a.name.to_string(), a.token.clone()))
+        .collect();
+    let probe_results = fan_out_bounded(probe_items, client.cfg.aggregate_concurrency, move |i| {
+        let client = client_c.clone();
+        let path = path.clone();
+        let (name, token) = accounts_owned[i].clone();
+        async move {
+            let res = client.get_tracked(&token, user_id, &name, &path, &[]).await;
+            (i, res.map(|_| ()))
         }
+    })
+    .await;
+    let (winner, saw_404, first_other) = pick_probe_winner(&probe_results);
+    if let Some(i) = winner {
+        let acc = &accounts[i];
+        client.repo_account_put(user_id, repo, Some(acc.name.to_string()));
+        return Ok((acc.name.to_string(), acc.token.clone()));
     }
     // Negative result is cached too (404s burn quota).
     client.repo_account_put(user_id, repo, None);
@@ -2042,8 +2170,10 @@ pub async fn resolve_repo_account(
     // account 404'd (e.g. every token revoked) the credential error
     // is the useful signal.
     if !saw_404 {
-        if let Some(e) = first_non_404_err {
-            return Err(e);
+        if let Some(i) = first_other {
+            if let Some((_, Err(e))) = probe_results.into_iter().find(|(idx, _)| *idx == i) {
+                return Err(e);
+            }
         }
     }
     Err(GithubError::Upstream {
@@ -2129,39 +2259,91 @@ pub async fn list_dashboard_prs_multi(
         None => q.repos.iter().collect(),
     };
     let repos_count = selected.len();
-    let mut prs: Vec<Value> = Vec::new();
     let mut repo_errors: Vec<Value> = Vec::new();
-    for repo in selected {
-        let Some((owner, name)) = valid_repo_full_name(repo) else {
-            repo_errors.push(serde_json::json!({
-                "repo": repo,
-                "error": "invalid owner/repo entry in the saved dashboard list",
-            }));
-            continue;
-        };
-        // Resolve the account that can read this repo, then fetch
-        // the PRs with that account's token.
-        let (account, token) =
-            match resolve_repo_account(client, accounts, user_id, repo, q.repo_accounts).await {
-                Ok(pair) => pair,
+    // Fan out over the selected repos with at most
+    // `aggregate_concurrency` concurrent tasks — each task resolves
+    // the repo→account mapping (itself parallel-probed on a cold
+    // cache, see [`resolve_repo_account`]) and then fetches the PRs
+    // with that account's token. The former sequential loop made the
+    // first load / Refresh take N × upstream-RTT.
+    let accounts_owned: std::sync::Arc<Vec<(String, SecretString)>> = std::sync::Arc::new(
+        accounts
+            .iter()
+            .map(|a| (a.name.to_string(), a.token.clone()))
+            .collect(),
+    );
+    let persisted_owned = q.repo_accounts.cloned();
+    let items: Vec<String> = selected
+        .iter()
+        .filter_map(|repo| {
+            if valid_repo_full_name(repo).is_none() {
+                repo_errors.push(serde_json::json!({
+                    "repo": repo,
+                    "error": "invalid owner/repo entry in the saved dashboard list",
+                }));
+                return None;
+            }
+            Some(repo.to_string())
+        })
+        .collect();
+    let client_c = client.clone();
+    let state_s = q.state.to_string();
+    let refresh = q.refresh;
+    let accounts_for_ci = accounts_owned.clone();
+    let results =
+        fan_out_bounded(items, client.cfg.aggregate_concurrency, move |full| {
+            let client = client_c.clone();
+            let accounts = accounts_owned.clone();
+            let persisted = persisted_owned.clone();
+            let state = state_s.clone();
+            async move {
+                let refs: Vec<AccountToken<'_>> = accounts
+                    .iter()
+                    .map(|(n, t)| AccountToken { name: n, token: t })
+                    .collect();
+                // Resolve the account that can read this repo, then
+                // fetch the PRs with that account's token.
+                let (account, token) =
+                    match resolve_repo_account(&client, &refs, user_id, &full, persisted.as_ref())
+                        .await
+                    {
+                        Ok(pair) => pair,
+                        Err(e) => return (full, None, Err(e)),
+                    };
+                let Some((owner, name)) = valid_repo_full_name(&full) else {
+                    let err = GithubError::InvalidArguments(format!("invalid owner/repo `{full}`"));
+                    return (full, Some(account), Err(err));
+                };
+                let repo_q = RepoPrsQuery {
+                    owner,
+                    repo: name,
+                    state: &state,
+                    per_page: 100,
+                    refresh,
+                };
+                let res = list_prs_for_repo(&client, &token, user_id, &account, &repo_q).await;
+                (full, Some(account), res)
+            }
+        })
+        .await;
+    let mut prs: Vec<Value> = Vec::new();
+    for (repo, resolved, res) in results {
+        let Some(account) = resolved else {
+            // resolve_repo_account failed for this repo.
+            match res {
                 Err(GithubError::Upstream { status: 404, body }) => {
                     repo_errors.push(serde_json::json!({
                         "repo": repo,
                         "status": 404,
                         "error": body,
                     }));
-                    continue;
                 }
                 Err(e) => return Err(e),
-            };
-        let repo_q = RepoPrsQuery {
-            owner,
-            repo: name,
-            state: q.state,
-            per_page: 100,
-            refresh: q.refresh,
+                Ok(_) => {}
+            }
+            continue;
         };
-        match list_prs_for_repo(client, &token, user_id, &account, &repo_q).await {
+        match res {
             Ok(mut rows) => {
                 for row in &mut rows {
                     if let Some(obj) = row.as_object_mut() {
@@ -2220,36 +2402,77 @@ pub async fn list_dashboard_prs_multi(
     let total = prs.len();
     prs.truncate(limit);
     if q.enrich {
-        for pr in &mut prs {
-            let repo = pr.get("repo").and_then(|r| r.as_str()).unwrap_or("");
-            let sha = pr.get("head_sha").and_then(|s| s.as_str()).unwrap_or("");
-            let account = pr.get("account").and_then(|a| a.as_str()).unwrap_or("");
-            let token = match find_account(accounts, account) {
-                Ok((_, t)) => t,
-                Err(_) => {
-                    pr.as_object_mut().map(|obj| {
-                        obj.insert(
-                            "ci".into(),
-                            serde_json::json!({"state": "unknown", "detail": "account gone"}),
-                        )
-                    });
-                    continue;
+        // Same bounded fan-out for the per-SHA CI lookups.
+        let items: Vec<(usize, String, String, String, String)> = prs
+            .iter()
+            .enumerate()
+            .map(|(i, pr)| {
+                (
+                    i,
+                    pr.get("repo")
+                        .and_then(|r| r.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    pr.get("head_sha")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    pr.get("html_url")
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    pr.get("account")
+                        .and_then(|a| a.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                )
+            })
+            .collect();
+        let client_c = client.clone();
+        let ci_results = fan_out_bounded(
+            items,
+            client.cfg.aggregate_concurrency,
+            move |(i, repo, sha, html, account)| {
+                let client = client_c.clone();
+                let accounts = accounts_for_ci.clone();
+                async move {
+                    let refs: Vec<AccountToken<'_>> = accounts
+                        .iter()
+                        .map(|(n, t)| AccountToken { name: n, token: t })
+                        .collect();
+                    let token = match find_account(&refs, &account) {
+                        Ok((_, t)) => t,
+                        Err(_) => {
+                            return (
+                                i,
+                                serde_json::json!({"state": "unknown", "detail": "account gone"}),
+                            );
+                        }
+                    };
+                    let mut ci =
+                        match ci_status(&client, &token, user_id, &account, &repo, &sha, refresh)
+                            .await
+                        {
+                            Ok(v) => v,
+                            Err(_) => {
+                                serde_json::json!({ "state": "unknown", "detail": "unavailable" })
+                            }
+                        };
+                    if !html.is_empty() {
+                        if let Some(obj) = ci.as_object_mut() {
+                            obj.insert(
+                                "url".into(),
+                                serde_json::Value::String(format!("{html}/checks")),
+                            );
+                        }
+                    }
+                    (i, ci)
                 }
-            };
-            let mut ci =
-                match ci_status(client, &token, user_id, account, repo, sha, q.refresh).await {
-                    Ok(v) => v,
-                    Err(_) => serde_json::json!({ "state": "unknown", "detail": "unavailable" }),
-                };
-            if let Some(obj) = ci.as_object_mut() {
-                if let Some(html) = pr.get("html_url").and_then(|u| u.as_str()) {
-                    obj.insert(
-                        "url".into(),
-                        serde_json::Value::String(format!("{html}/checks")),
-                    );
-                }
-            }
-            if let Some(obj) = pr.as_object_mut() {
+            },
+        )
+        .await;
+        for (i, ci) in ci_results {
+            if let Some(obj) = prs[i].as_object_mut() {
                 obj.insert("ci".into(), ci);
             }
         }
@@ -2280,6 +2503,58 @@ pub async fn list_dashboard_prs_multi(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pick_probe_winner_prefers_the_earliest_successful_account() {
+        // Account 0 404s, accounts 1 and 2 succeed → the smallest
+        // successful index (1) wins; account 3's credential error is
+        // only a fallback.
+        let results = vec![
+            (
+                0,
+                Err(GithubError::Upstream {
+                    status: 404,
+                    body: "nf".into(),
+                }),
+            ),
+            (1, Ok(())),
+            (2, Ok(())),
+            (3, Err(GithubError::Unauthorized("revoked".into()))),
+        ];
+        let (winner, saw_404, first_other) = pick_probe_winner(&results);
+        assert_eq!(winner, Some(1));
+        assert!(saw_404);
+        assert_eq!(first_other, Some(3));
+    }
+
+    #[test]
+    fn pick_probe_winner_fallbacks_when_nothing_succeeds() {
+        let results = vec![
+            (
+                0,
+                Err(GithubError::Upstream {
+                    status: 404,
+                    body: "nf".into(),
+                }),
+            ),
+            (1, Err(GithubError::Unauthorized("revoked".into()))),
+        ];
+        let (winner, saw_404, first_other) = pick_probe_winner(&results);
+        assert_eq!(winner, None);
+        assert!(saw_404);
+        assert_eq!(first_other, Some(1));
+        // No 404 at all → the caller surfaces the credential error.
+        let results2 = vec![(
+            0,
+            Err(GithubError::RateLimited {
+                hint: "reset".into(),
+            }),
+        )];
+        let (winner, saw_404, first_other) = pick_probe_winner(&results2);
+        assert_eq!(winner, None);
+        assert!(!saw_404);
+        assert_eq!(first_other, Some(0));
+    }
 
     #[test]
     fn build_url_encodes_query_but_keeps_path_slashes() {

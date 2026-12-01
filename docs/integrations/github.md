@@ -389,12 +389,20 @@ deduped by upstream `id`; per-account failures land in
 every account fails). `github_list_accounts` lists the accounts
 (token-free) so the LLM can discover them. Repo-scoped tools
 resolve the repo → account via `github.repo_accounts`, else by
-probing accounts in order (default first; first non-404 wins;
-negative results cached in-memory for `cache_ttl_secs`); if every
-account 404s the error lists the accounts tried (names only).
+probing the accounts in parallel (default first; first non-404 in
+account order wins; negative results cached in-memory for
+`cache_ttl_secs`); if every account 404s the error lists the
+accounts tried (names only).
 
 **Dashboard.** `GET /api/integrations/github/prs` aggregates across
-accounts by default (`?account=all`). `/owners` without `?account=`
+accounts by default (`?account=all`). The aggregation is parallel:
+each repo is listed on its own task (bounded by
+`[agents.github].aggregate_concurrency`), the repo → account
+resolution probes the candidate accounts in parallel instead of
+sequentially (first non-404 wins, negative results still cached), and
+the per-PR CI status enrichment also fans out under the same bound.
+Per-repo failures land in `repo_errors` without failing the whole
+list. `/owners` without `?account=`
 returns the org-union view (the selected orgs of every account, each
 tagged with its `account`, no upstream call) and
 `/owners/{owner}/repos` without `?account=` resolves the owner to
@@ -417,7 +425,7 @@ cache_persist_ttl_secs = 3_600      # persistent L2 cache (github_cache table); 
 allowlist              = ["api.github.com"]
 base_url               = "https://api.github.com"   # overridable for tests / GHES
 max_accounts           = 8          # cap on the github.accounts blob
-aggregate_concurrency  = 4          # max parallel accounts for account:"all"
+aggregate_concurrency  = 4          # max parallel accounts / repos / PR CI enrichments (account:"all" + dashboard fan-out)
 max_patch_bytes        = 8_192      # per-file `patch` cap (PR files, commit detail)
 max_diff_bytes         = 262_144    # whole PR diff cap (github_get_pr_diff)
 max_tree_entries       = 2_000      # repo tree entry cap (github_get_repo_tree)

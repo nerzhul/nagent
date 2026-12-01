@@ -217,7 +217,7 @@ that disables STT can leave it unset.
 | `GITHUB_AGENT_CACHE_TTL_SECS`| `60`                                          | `github_*`     | In-process (L1) response cache TTL per `(user_id, account, tool, args)`. `0` disables.                           |
 | `GITHUB_AGENT_CACHE_PERSIST_TTL_SECS` | `3600`                              | `github_*`     | Persistent (L2, `github_cache` table) cache TTL; ETag revalidation on L1 miss. `0` disables L2.                 |
 | `GITHUB_AGENT_MAX_ACCOUNTS`  | `8`                                           | `github_*`     | Cap on the `github.accounts` extra-token blob (multi-account support).                                             |
-| `GITHUB_AGENT_AGGREGATE_CONCURRENCY` | `4`                                  | `github_*`     | Max parallel accounts when a tool is called with `account: "all"`.                                                |
+| `GITHUB_AGENT_AGGREGATE_CONCURRENCY` | `4`                                  | `github_*`     | Max parallel accounts for `account: "all"`, and max parallel repos / PR CI enrichments in the PRs dashboard fan-out. |
 | `GITHUB_AGENT_ALLOWLIST`     | `api.github.com`                              | `github_*`     | Comma-separated hostname allow-list for the GitHub API (probe + agents). Set with `GITHUB_AGENT_BASE_URL` for GHES. |
 | `GITHUB_AGENT_BASE_URL`      | `https://api.github.com`                      | `github_*`     | Override the upstream base URL — useful for tests against a loopback fixture and for GHES (`…/api/v3`).        |
 | `GITHUB_AGENT_MAX_PATCH_BYTES` | `8192` (8 KiB)                              | `github_get_pr_files`, `github_get_commit` | Per-file `patch` cap (truncated with a marker, `patch_truncated` flag).                          |

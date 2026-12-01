@@ -818,9 +818,18 @@ need to change.
 - The PRs dashboard rows each carry **Analyze** and **Stories**
   buttons (`github-prs.js`); both switch to Discussion and send a
   prepared prompt through `__nagentChat.sendNew()` (fresh session) —
-  Stories drafts follow-up stories with `preview: true` only.
+  Stories drafts follow-up stories with `preview: true` only. The
+  Stories prompt embeds the row's PR context (title, branch, labels,
+  CI, already-linked stories) and forbids every tool except at most
+  one `shortcut_list_templates` plus one `shortcut_create_story`
+  preview per draft, so the LLM never wanders through `github_*`
+  reads; `story_type` is inferred (fix/bug → bug, docs/chore →
+  chore, else feature), never asked.
 - The PRs table has **CI** and **Story** columns fed by the "CI
-  status" / "Stories" checkboxes. Ticking either does **not** reload
+  status" / "Stories" checkboxes. The **CI column itself is hidden
+  unless the "CI status" checkbox is ticked** (a `prs-hide-ci` class
+  on the table hides the header and row cells). Ticking either
+  checkbox does **not** reload
   the table: each row is enriched progressively through the per-PR
   endpoints (`…/prs/:owner/:repo/:number/ci` and
   `…/shortcut`, concurrency 4) and its badge swaps in place as the

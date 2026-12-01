@@ -240,6 +240,29 @@ fn route(path: &str) -> (u16, &'static str, String) {
             })),
         );
     }
+    if path.starts_with("/stories/102/comments") {
+        // The comments sub-resource is broken for this story: the
+        // detail endpoint must still return the story with an empty
+        // comment list.
+        return (
+            500,
+            "Internal Server Error",
+            json(serde_json::json!({"message": "boom"})),
+        );
+    }
+    if path.starts_with("/stories/102") {
+        return (
+            200,
+            "OK",
+            json(serde_json::json!({
+                "id": 102,
+                "name": "Comments endpoint down",
+                "story_type": "bug",
+                "workflow_state_id": 500000001,
+                "app_url": "https://app.shortcut.com/ws/story/102"
+            })),
+        );
+    }
     if path == "/groups" {
         return (
             200,
@@ -1237,6 +1260,26 @@ async fn stories_dashboard_endpoints_against_loopback() {
             .any(|(line, _)| line.starts_with("GET /stories/101/comments")),
         "detail must fetch the comments; got {:?}",
         fx.requests()
+    );
+
+    // 3b. Story + comments are fetched in parallel; when the
+    // comments call fails the detail still succeeds with an empty
+    // comment list (the story is the primary payload).
+    let resp = get!("/api/integrations/shortcut/stories/102");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "detail must succeed even when the comments call fails"
+    );
+    let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let detail: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert_eq!(detail["data"]["story"]["id"], 102);
+    assert_eq!(
+        detail["data"]["comments"],
+        serde_json::json!([]),
+        "a failed comments fetch degrades to an empty list"
     );
 
     // 4. Unknown story → 404 with a JSON error, no token.
