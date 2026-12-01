@@ -1838,3 +1838,103 @@ async fn if_none_match_with_wildcard_returns_304_for_existing_assets() {
         .unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_first_party_asset_referenced_by_index_html_is_served() {
+    // Regression guard for the `shortcut-project-picker.js` bug: a
+    // `<script src="/static/…">` tag in index.html whose file was
+    // renamed/removed served a 404 with `Content-Type: text/plain`;
+    // with `X-Content-Type-Options: nosniff` the browser then refused
+    // to execute it ("blocked because of incorrect MIME type"), and
+    // the console error was the only symptom. This test extracts every
+    // first-party (non-vendor) `/static/*.js` / `.css` reference from
+    // the served index.html and asserts each one returns 200 with a
+    // JavaScript / CSS MIME type, so a dangling reference fails CI
+    // instead of the user's browser.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    // Collect `src="/static/…"` and `href="/static/…"` values, skip
+    // the vendored bundles (they are asserted separately above and
+    // are third-party, not first-party).
+    let mut refs: Vec<String> = Vec::new();
+    for attr in ["src=\"/static/", "href=\"/static/"] {
+        let mut rest = &html[..];
+        while let Some(pos) = rest.find(attr) {
+            let after = &rest[pos + attr.len()..];
+            let end = after.find('"').expect("unterminated attribute");
+            let path = &after[..end];
+            if !path.starts_with("vendor/") {
+                refs.push(path.to_string());
+            }
+            rest = after;
+        }
+    }
+    assert!(
+        !refs.is_empty(),
+        "no first-party /static/ references found in index.html — the extraction broke"
+    );
+
+    for path in refs {
+        let url = format!("{base}/static/{path}");
+        let resp = reqwest::get(&url).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            reqwest::StatusCode::OK,
+            "index.html references /static/{path} but the server answered {} — a \
+             missing asset is served as text/plain and the browser blocks it \
+             under nosniff (the shortcut-project-picker.js bug)",
+            resp.status(),
+        );
+        let ctype = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        if path.ends_with(".js") || path.ends_with(".mjs") {
+            assert!(
+                ctype.starts_with("application/javascript") || ctype.starts_with("text/javascript"),
+                "/static/{path} served with Content-Type `{ctype}`; browsers refuse \
+                 to execute a script whose MIME is not a JavaScript type"
+            );
+        } else if path.ends_with(".css") {
+            assert!(
+                ctype.starts_with("text/css"),
+                "/static/{path} served with Content-Type `{ctype}`; expected text/css"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_js_export_menu_handler_matches_buttons_not_only_anchors() {
+    // Regression guard for "clicking Export ▾ → Markdown/JSON/HTML does
+    // nothing": the menu items are `<button data-format>` elements but
+    // the click handler used to match only `a[data-format]`, so
+    // `closest()` never found a target and the handler returned early.
+    // The handler must match any `[data-format]` element.
+    let base = serve_once().await;
+    let body = reqwest::get(format!("{base}/static/chat.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("closest(\"[data-format]\")"),
+        "chat.js export-menu click handler no longer matches `[data-format]` — the \
+         menu items are `<button data-format>`, so an `a[data-format]`-only \
+         selector silently drops every click and the export menu does nothing."
+    );
+    assert!(
+        body.contains("runSessionExport(target.dataset.format)"),
+        "chat.js export-menu click handler no longer forwards the format to \
+         runSessionExport — the export menu is wired but inert."
+    );
+}

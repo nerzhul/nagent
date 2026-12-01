@@ -49,10 +49,20 @@ pub struct McpState {
     /// whether a server name still has an owner before its agents
     /// are removed from the global registry.
     pub catalog: Arc<McpCatalog>,
+    /// Last lazy re-registration attempt per `(user_id, server_name)`.
+    /// An unreachable endpoint must not be probed on every chat
+    /// message, so failures are retried at most once per
+    /// [`LAZY_RETRY_COOLDOWN`].
+    pub retry_cooldown: Arc<DashMap<(Uuid, String), std::time::Instant>>,
     /// OAuth dance state for per-user servers (`/api/auth/mcp/...`),
     /// attached at boot when the auth backend + credentials key exist.
     pub oauth: Option<Arc<oauth::McpOAuthState>>,
 }
+
+/// Minimum delay between two lazy re-registration attempts for the
+/// same `(user, server)` pair — see
+/// [`ensure_user_servers_registered`].
+pub const LAZY_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// `(user_id, server_name)` → discovered tool specs.
 pub type McpCatalog = DashMap<(Uuid, String), Arc<Vec<McpToolSpec>>>;
@@ -74,6 +84,7 @@ pub fn build_mcp_state(registry: &AgentRegistry, cfg: &nagent_agents::McpAgentCo
         clients: Arc::new(McpClientCache::new()),
         cfg: Arc::new(cfg.clone()),
         catalog: Arc::new(DashMap::new()),
+        retry_cooldown: Arc::new(DashMap::new()),
         oauth: None,
     }
 }
@@ -226,13 +237,89 @@ pub async fn register_user_servers_at_boot(
                     server = %server_name,
                     error = %e,
                     "mcp: per-user server skipped at boot (unreachable or policy-refused); \
-                     it will be retried on the next CRUD call"
+                     it is retried lazily on chat requests (ensure_user_servers_registered)"
                 ),
             }
         }));
     }
     for h in handles {
         let _ = h.await;
+    }
+}
+
+/// Request-time lazy re-registration of the user's enabled per-user
+/// MCP servers. Boot registration skips unreachable servers with a
+/// `warn` and previously only retried on the next CRUD call — which
+/// meant their `mcp_<name>_*` agents stayed absent from the registry
+/// (and from `search_tools` / the BM25 router) for the whole session,
+/// the exact "router isn't surfacing the Shortcut tools" loop. Called
+/// once per chat-completions request before the tool loop starts:
+/// only enabled rows with no catalog entry (no registered agents)
+/// whose [`LAZY_RETRY_COOLDOWN`] has elapsed are probed. On success
+/// the agents land in the registry + router immediately, so the
+/// current round's `search_tools` and pre-selection see them.
+pub async fn ensure_user_servers_registered(
+    state: &McpState,
+    store: &nagent_db::Db,
+    key: &Arc<crate::credentials::key::CredentialsKey>,
+    user_id: Uuid,
+    router: Option<&Arc<ToolsRouter>>,
+) {
+    let rows = match store.admin().mcp_servers.list(user_id).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(error = %e, user_id = %user_id, "mcp: lazy re-registration list failed");
+            return;
+        }
+    };
+    for row in rows.into_iter().filter(|r| r.enabled) {
+        // Catalog entry present = agents registered; nothing to do.
+        if state.catalog.contains_key(&(user_id, row.name.clone())) {
+            continue;
+        }
+        let cooldown_key = (user_id, row.name.clone());
+        if let Some(last) = state.retry_cooldown.get(&cooldown_key) {
+            if last.elapsed() < LAZY_RETRY_COOLDOWN {
+                continue;
+            }
+        }
+        let token = read_vault_access_token(store, key, user_id, &row.name).await;
+        let allow: Vec<String> = serde_json::from_str(&row.tool_allowlist).unwrap_or_default();
+        let server_name = row.name.clone();
+        state
+            .retry_cooldown
+            .insert(cooldown_key, std::time::Instant::now());
+        match register_with_endpoint(
+            state,
+            Some(user_id),
+            &server_name,
+            &row.url,
+            token,
+            &state.cfg.allowlist.clone(),
+            &allow,
+            McpEndpoint::User {
+                server_name: server_name.clone(),
+            },
+            router,
+        )
+        .await
+        {
+            Ok(reg) => {
+                state.retry_cooldown.remove(&(user_id, server_name.clone()));
+                tracing::info!(
+                    user_id = %user_id,
+                    server = %reg.server_name,
+                    tools = ?reg.agent_names,
+                    "mcp: per-user server lazily registered on chat request"
+                );
+            }
+            Err(e) => tracing::warn!(
+                user_id = %user_id,
+                server = %server_name,
+                error = %e,
+                "mcp: lazy re-registration failed; will retry after cooldown"
+            ),
+        }
     }
 }
 
@@ -354,7 +441,12 @@ pub async fn register_with_endpoint(
             continue;
         }
         if let Some(router) = router {
-            router.add(&name, agent.description(), agent.keywords());
+            router.add(
+                &name,
+                agent.description(),
+                agent.keywords(),
+                agent.parameters_schema(),
+            );
         }
         registry.push_agent_boxed(Box::new(agent));
         agent_names.push(name);

@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use nagent_support::bm25;
+use serde_json::Value;
 
 use crate::agents::AgentRegistry;
 
@@ -51,27 +52,47 @@ pub struct IndexedTool {
     /// Extra synonyms declared via [`Agent::keywords`], already
     /// lower-cased.
     pub keywords_lower: Vec<&'static str>,
+    /// The agent's full JSON-Schema argument shape, captured at
+    /// index time so `search_tools` can return callable results
+    /// (name + description + schema) without re-walking the
+    /// registry — the LLM needs the schema to emit the call on
+    /// the next round.
+    pub schema: Value,
 }
 
 /// One hit returned by [`ToolsRouter::search`]. Same shape as
-/// the wire payload `search_tools` returns to the LLM, minus the
-/// JSON Schema (the calling agent does that lookup itself).
+/// the wire payload `search_tools` returns to the LLM: name +
+/// description + the full JSON Schema.
 #[derive(Debug, Clone)]
 pub struct ToolSearchHit {
     pub name: Arc<str>,
     pub description: Arc<str>,
+    pub schema: Value,
 }
+
+/// How many times the agent **name** is repeated inside the
+/// searchable document. The name is the strongest routing signal
+/// (a query quoting `shortcut create story` should rank
+/// `mcp_shortcut_create_story` above any tool whose description
+/// merely contains the token "create", e.g. `caldav_create_event`),
+/// so BM25's term-frequency saturation is leveraged by repeating
+/// the name tokens.
+const NAME_REPEAT: usize = 3;
 
 /// Rebuild `by_name` + `doc_texts` from `docs` after a mutation.
 /// One searchable document per tool: the agent **name** (with `_`
 /// split into spaces so `mcp_shortcut_list_stories` tokenises to
 /// `mcp shortcut list stories` and a query for `shortcut` matches
 /// every tool of that server — the BM25 tokeniser keeps `_` inside
-/// tokens, so the raw name would never match) + the lowercased
-/// description + keywords.
+/// tokens, so the raw name would never match), repeated
+/// [`NAME_REPEAT`] times, + the lowercased description + keywords.
 fn searchable_text(name: &str, description_lower: &str, keywords_lower: &[&str]) -> String {
-    let mut text = name.to_lowercase().replace('_', " ");
-    text.push(' ');
+    let name_spaced = name.to_lowercase().replace('_', " ");
+    let mut text = String::new();
+    for _ in 0..NAME_REPEAT {
+        text.push_str(&name_spaced);
+        text.push(' ');
+    }
     text.push_str(description_lower);
     for kw in keywords_lower {
         text.push(' ');
@@ -164,6 +185,7 @@ impl ToolsRouter {
                 description,
                 description_lower,
                 keywords_lower,
+                schema: agent.parameters_schema(),
             });
         }
         // Sort by name for deterministic ordering — the score
@@ -198,8 +220,10 @@ impl ToolsRouter {
     /// servers registered per user at CRUD time). No-op when the
     /// name is already indexed or is the reserved `search_tools`
     /// meta-tool. Re-sorts by name so the score tie-break stays
-    /// deterministic.
-    pub fn add(&self, name: &str, description: &str, keywords: &[&'static str]) {
+    /// deterministic. `schema` is the agent's argument JSON-Schema,
+    /// carried into [`ToolSearchHit`] so `search_tools` returns
+    /// callable results.
+    pub fn add(&self, name: &str, description: &str, keywords: &[&'static str], schema: Value) {
         if name == SEARCH_TOOLS_NAME {
             return;
         }
@@ -213,16 +237,12 @@ impl ToolsRouter {
             .iter()
             .map(|s| Box::leak(s.to_lowercase().into_boxed_str()) as &'static str)
             .collect();
-        let mut text = description_lower.clone();
-        for kw in &keywords_lower {
-            text.push(' ');
-            text.push_str(kw);
-        }
         index.docs.push(IndexedTool {
             name: Arc::<str>::from(name.to_string()),
             description,
             description_lower,
             keywords_lower,
+            schema,
         });
         index
             .docs
@@ -257,35 +277,28 @@ impl ToolsRouter {
     }
 
     /// Same scoring as [`Self::pre_select`] but returns the
-    /// description alongside the name so the `search_tools`
-    /// agent can shape its JSON payload without re-walking the
-    /// registry.
+    /// description + JSON Schema alongside the name so the
+    /// `search_tools` agent can return callable results without
+    /// re-walking the registry.
     pub fn search(&self, query: &str, top_k: usize) -> Vec<ToolSearchHit> {
-        self.score(query, top_k)
+        let scored = self.score(query, top_k);
+        let index = self.inner.read().expect("router lock poisoned");
+        scored
             .into_iter()
             .map(|(name, _score)| {
-                let lookup_key = name.as_ref().to_string();
+                let doc = index
+                    .by_name
+                    .get(name.as_ref())
+                    .and_then(|idx| index.docs.get(*idx));
                 ToolSearchHit {
-                    name,
-                    description: self
-                        .find_description(&lookup_key)
+                    description: doc
+                        .map(|d| d.description.clone())
                         .unwrap_or_else(|| Arc::from("")),
+                    schema: doc.map(|d| d.schema.clone()).unwrap_or(Value::Null),
+                    name,
                 }
             })
             .collect()
-    }
-
-    /// Look up the original (non-tokenised) description for a
-    /// tool by name. `None` for an unknown name; the `search`
-    /// path substitutes an empty string in that case so the
-    /// caller does not have to handle it.
-    fn find_description(&self, name: &str) -> Option<Arc<str>> {
-        let index = self.inner.read().expect("router lock poisoned");
-        index
-            .by_name
-            .get(name)
-            .and_then(|idx| index.docs.get(*idx))
-            .map(|doc| doc.description.clone())
     }
 
     /// Internal scoring. Returns `(name, score)` ordered by
@@ -293,12 +306,40 @@ impl ToolsRouter {
     /// by score, tie-broken on index, and `docs` is name-sorted).
     /// Both lists are empty when the query is blank or the registry
     /// was empty.
+    ///
+    /// On top of raw BM25, a query that is a substring of a tool's
+    /// name (both normalised with `_` → space, e.g. the query
+    /// "create story" inside `mcp_shortcut_create_story`) gets a
+    /// strong multiplicative boost: naming the tool (or most of it)
+    /// is the clearest possible routing signal and must beat
+    /// description-prose coincidences.
     fn score(&self, query: &str, top_k: usize) -> Vec<(Arc<str>, f64)> {
         let index = self.inner.read().expect("router lock poisoned");
         if top_k == 0 || index.docs.is_empty() {
             return Vec::new();
         }
-        bm25::bm25_scores(query, &index.doc_texts)
+        let mut scored = bm25::bm25_scores(query, &index.doc_texts);
+        let q_norm: String = query
+            .to_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.replace('_', " "))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if q_norm.len() >= 3 {
+            for (idx, s) in scored.iter_mut() {
+                let name_spaced = index.docs[*idx].name.to_lowercase().replace('_', " ");
+                if name_spaced.contains(&q_norm) {
+                    *s *= 3.0;
+                }
+            }
+            scored.sort_by(|a, b| {
+                b.1.partial_cmp(&a.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(a.0.cmp(&b.0))
+            });
+        }
+        scored
             .into_iter()
             .take(top_k)
             .map(|(idx, s)| (index.docs[idx].name.clone(), s))
@@ -694,6 +735,7 @@ mod tests {
             "mcp_shortcut_get_story",
             "Fetch one story by id.",
             &["mcp", "remote", "server"],
+            json!({"type": "object", "properties": {"id": {"type": "integer"}}}),
         );
         let hits2 = r2.pre_select("shortcut", 5);
         assert_eq!(
@@ -701,6 +743,57 @@ mod tests {
             Some("mcp_shortcut_get_story"),
             "late-added MCP tool must match on its name, got {hits2:?}"
         );
+    }
+
+    /// Regression for the search-loop report: a query that names
+    /// (part of) a tool must rank that tool first, even when another
+    /// tool's name/description shares a common token. Before the
+    /// name boost, "shortcut create story tool" matched
+    /// `caldav_create_event` (token "create") in the user's live
+    /// registry and the model looped on `search_tools`.
+    #[test]
+    fn pre_select_name_tokens_beat_description_coincidence() {
+        let shortcut_create = StubAgent {
+            name: "mcp_shortcut_create_story",
+            description: "Create a new story in a project.",
+            keywords: &["story", "ticket"],
+        };
+        let caldav_create = StubAgent {
+            name: "caldav_create_event",
+            description: "Append a new VEVENT to the calendar.",
+            keywords: &["calendar", "event"],
+        };
+        let reg = registry(vec![shortcut_create, caldav_create, weather()]);
+        let r = ToolsRouter::from_registry(&reg);
+        let hits = r.pre_select("shortcut create story tool", 5);
+        assert_eq!(
+            hits.first().map(|s| &**s),
+            Some("mcp_shortcut_create_story"),
+            "name match must win over the shared 'create' token, got {hits:?}"
+        );
+        // The query being a substring of the name gets the extra
+        // boost: "create story" is inside "mcp shortcut create story".
+        let hits = r.pre_select("create story", 5);
+        assert_eq!(
+            hits.first().map(|s| &**s),
+            Some("mcp_shortcut_create_story"),
+            "substring-of-name query must win, got {hits:?}"
+        );
+    }
+
+    /// `search` must return the full JSON Schema next to the name
+    /// and description — `search_tools` ships it to the LLM so the
+    /// next round can emit the call without a second discovery hop.
+    #[test]
+    fn search_returns_schema_with_each_hit() {
+        let reg = registry(vec![weather(), calculate()]);
+        let r = ToolsRouter::from_registry(&reg);
+        let hits = r.search("weather in Lyon", 5);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(&*hits[0].name, "get_weather");
+        assert_eq!(hits[0].schema["type"], "object");
+        assert!(hits[0].schema["properties"].get("q").is_some());
+        assert!(!hits[0].description.is_empty());
     }
 
     /// Regression for the user-reported routing bug: a

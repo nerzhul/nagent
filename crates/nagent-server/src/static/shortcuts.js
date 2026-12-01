@@ -46,8 +46,17 @@
   }
   const mod = isMacLike() ? "⌘" : "Ctrl";
 
+  let closeTimer = null;
+
   function openModal() {
     if (!modal) return;
+    // Reopening while a close animation is still pending: cancel the
+    // pending hide so it cannot swallow this fresh open.
+    if (closeTimer) {
+      clearTimeout(closeTimer);
+      closeTimer = null;
+    }
+    modal.classList.remove("is-closing");
     modal.removeAttribute("hidden");
     modal.setAttribute("aria-hidden", "false");
     // Move focus inside the dialog so screen readers announce it
@@ -56,9 +65,24 @@
   }
 
   function closeModal() {
-    if (!modal) return;
-    modal.setAttribute("hidden", "");
-    modal.setAttribute("aria-hidden", "true");
+    if (!modal || modal.hasAttribute("hidden")) return;
+    // Play the exit animation (the `is-closing` class fades the
+    // backdrop and scales the card out) before hiding the modal, so
+    // closing mirrors the CSS pop-in on open. With reduced motion,
+    // hide immediately.
+    if (modal.classList.contains("is-closing")) return;
+    const finish = () => {
+      closeTimer = null;
+      modal.setAttribute("hidden", "");
+      modal.classList.remove("is-closing");
+      modal.setAttribute("aria-hidden", "true");
+    };
+    if (globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      finish();
+      return;
+    }
+    modal.classList.add("is-closing");
+    closeTimer = setTimeout(finish, 260);
   }
 
   /// Replace the `<kbd>Ctrl</kbd>` markers in the static HTML with

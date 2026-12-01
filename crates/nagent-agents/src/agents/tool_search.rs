@@ -213,6 +213,7 @@ impl Agent for ToolSearchAgent {
                     json!({
                         "name": h.name.as_ref(),
                         "description": h.description.as_ref(),
+                        "parameters": h.schema,
                     })
                 }).collect::<Vec<_>>(),
                 "query": req.query,
@@ -395,6 +396,50 @@ mod tests {
         let router = Arc::new(ToolsRouter::from_registry(&reg));
         agent.wire_router(router.clone());
         assert!(agent.router.read().unwrap().is_some());
+    }
+
+    /// A wired router must surface the full JSON Schema next to
+    /// each hit's name + description — without it the LLM cannot
+    /// emit the call on the next round on constrained-decoding
+    /// backends and loops on `search_tools`.
+    #[tokio::test]
+    async fn invoke_returns_parameters_schema_per_hit() {
+        use crate::agents::Agent;
+        use async_trait::async_trait;
+
+        struct Stub;
+        #[async_trait]
+        impl Agent for Stub {
+            fn name(&self) -> &str {
+                "get_weather"
+            }
+            fn description(&self) -> &str {
+                "Current weather at a location."
+            }
+            fn parameters_schema(&self) -> Value {
+                json!({"type": "object", "properties": {"location": {"type": "string"}}})
+            }
+            async fn invoke(&self, _ctx: &UserContext, _args: Value) -> Result<String, AgentError> {
+                Ok("{}".into())
+            }
+        }
+
+        let mut reg = AgentRegistry::empty();
+        reg.push_agent(Stub);
+        let agent = ToolSearchAgent::new();
+        agent.wire_router(Arc::new(ToolsRouter::from_registry(&reg)));
+        let out = agent
+            .invoke(&ctx(), json!({"query": "weather in Lyon"}))
+            .await
+            .expect("invoke");
+        let v: Value = serde_json::from_str(&out).expect("json");
+        let results = v["data"]["results"].as_array().expect("results array");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["name"], "get_weather");
+        assert_eq!(
+            results[0]["parameters"]["properties"]["location"]["type"],
+            "string"
+        );
     }
 
     #[tokio::test]

@@ -30,13 +30,47 @@ use crate::config::LlmConfig;
 use crate::llm::discovered_tools::DiscoveredTools;
 use crate::llm::permission::{approval_prompt, approval_prompt_json, PermissionStore};
 use crate::llm::provider::adapt_request_body;
-use crate::llm::proxy::build_tools_for_round;
+use crate::llm::proxy::build_tools_for_round_opts;
 use crate::llm::sse::{
     drain_upstream_round, sse_error_event, sse_round_paused, sse_tool_call_event,
     sse_tool_result_event, sse_tool_result_needs_approval, UpstreamByteStream,
 };
 use nagent_agents::agents::MemorySource;
-use nagent_agents::ToolsRouter;
+use nagent_agents::{ToolsRouter, SEARCH_TOOLS_NAME};
+
+/// Maximum number of consecutive tool-loop rounds whose only tool
+/// calls are `search_tools` before the loop refuses to dispatch
+/// another search. Without this guard a model that cannot find /
+/// emit the right tool loops on `search_tools` (with degenerate
+/// queries like "a", "zzz") until `max_rounds` (default 64) — the
+/// "endless search" the chat UI showed. Two genuine searches in a
+/// row are allowed; the third consecutive search-only round gets a
+/// synthetic `[stop]` tool result telling the model to call one of
+/// the already-returned tools by name or answer directly.
+const MAX_CONSECUTIVE_SEARCH_ROUNDS: u32 = 3;
+
+/// `true` when every tool call of the round is a `search_tools`
+/// call (and there is at least one).
+fn round_is_search_only(names: &[Option<String>]) -> bool {
+    !names.is_empty()
+        && names
+            .iter()
+            .all(|n| n.as_deref() == Some(SEARCH_TOOLS_NAME))
+}
+
+/// Synthetic tool result sent instead of dispatching `search_tools`
+/// once [`MAX_CONSECUTIVE_SEARCH_ROUNDS`] consecutive search-only
+/// rounds have elapsed. The wording must be unambiguous: stop
+/// searching, call one of the tools the previous searches returned
+/// (they are now in `tools=[]`), or answer the user.
+fn search_loop_stop_message(streak: u32) -> String {
+    format!(
+        "[stop] You have called `search_tools` {streak} rounds in a row without calling \
+         any tool. The tools returned by the previous `search_tools` results ARE available \
+         to you now: call one of them by its exact `name` on the next round, or answer \
+         the user directly if none fits. Do NOT call `search_tools` again this turn."
+    )
+}
 
 /// Build the synthetic `role: "tool"` content the LLM sees on a
 /// gated refusal. The LLM's default behaviour on a refusal is
@@ -170,6 +204,14 @@ pub(crate) async fn run_tool_loop(
     // reasoning chains followed by a final answer are one round.
     let mut tool_round: u32 = 0;
     let mut auto_continue_count: u32 = 0;
+    // Consecutive rounds whose only tool calls were `search_tools`.
+    // Reset to 0 as soon as any other tool is called. See
+    // [`MAX_CONSECUTIVE_SEARCH_ROUNDS`].
+    let mut search_only_streak: u32 = 0;
+    // Once the streak crosses the cap, `search_tools` is also removed
+    // from the outgoing `tools=[]` (hard block) so constrained-
+    // decoding backends cannot emit the call at all.
+    let mut search_blocked = false;
     let mut current_stream: Option<UpstreamByteStream> = Some(first_stream);
     info!(
         "tool loop: starting (max_rounds={max_rounds}, \
@@ -197,6 +239,7 @@ pub(crate) async fn run_tool_loop(
                 tools_router.as_deref(),
                 discovered_tools.as_ref(),
                 chat_session_id,
+                search_blocked,
             );
 
             let upstream = match http
@@ -398,8 +441,23 @@ pub(crate) async fn run_tool_loop(
             let _ = tx.send(Ok(Bytes::from_static(b"data: [DONE]\n\n"))).await;
             return;
         }
+        // Anti search-loop guard: track how many consecutive rounds
+        // were search-only. The streak feeds the `[stop]` block
+        // below when it crosses [`MAX_CONSECUTIVE_SEARCH_ROUNDS`].
+        let round_tool_names: Vec<Option<String>> = outcome
+            .tool_calls
+            .iter()
+            .map(|tc| tc.name.clone())
+            .collect();
+        if round_is_search_only(&round_tool_names) {
+            search_only_streak += 1;
+        } else {
+            search_only_streak = 0;
+        }
+        search_blocked = search_only_streak >= MAX_CONSECUTIVE_SEARCH_ROUNDS;
         info!(
             tool_round,
+            search_only_streak,
             tools = %crate::llm::sse::tool_call_names_pub(&outcome.tool_calls),
             "tool loop: dispatching agents"
         );
@@ -478,6 +536,32 @@ pub(crate) async fn run_tool_loop(
                 .await;
 
             let args_value: Value = serde_json::from_str(&tc.arguments).unwrap_or(Value::Null);
+
+            // Anti search-loop guard: once the streak crosses the
+            // cap, do NOT dispatch `search_tools` again — answer the
+            // model with a synthetic `[stop]` tool result so it calls
+            // one of the tools the previous searches returned (they
+            // are now in `tools=[]` via the discovered store) or
+            // answers the user directly.
+            if name == SEARCH_TOOLS_NAME && search_only_streak >= MAX_CONSECUTIVE_SEARCH_ROUNDS {
+                let payload = search_loop_stop_message(search_only_streak);
+                warn!(
+                    streak = search_only_streak,
+                    id = %tc.id,
+                    "tool loop: blocking repeated search_tools dispatch"
+                );
+                let _ = tx
+                    .send(Ok(Bytes::from(sse_tool_result_event(
+                        &tc.id, &name, false, &payload,
+                    ))))
+                    .await;
+                messages.push(json!({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": payload,
+                }));
+                continue;
+            }
 
             // Per-tool-round `UserContext`. Carries the
             // authenticated `user_id` (SEV 2 fix) AND the per-user
@@ -634,7 +718,9 @@ pub(crate) async fn run_tool_loop(
                 messages.push(json!({
                     "role": "tool",
                     "tool_call_id": tc.id,
-                    "content": payload,
+                    // Cloned because the search-hit extraction below
+                    // still needs the payload text.
+                    "content": payload.clone(),
                 }));
                 // Plan 1791317253718: record every successfully
                 // dispatched agent into the per-session discovered
@@ -645,6 +731,27 @@ pub(crate) async fn run_tool_loop(
                 // following rounds.
                 if let (Some(sid), Some(store)) = (chat_session_id, discovered_tools.as_ref()) {
                     store.add(sid, &name);
+                    // A successful `search_tools` also records every
+                    // tool it RETURNED: those names are now known to
+                    // the model and must be present in the next
+                    // round's `tools=[]` so constrained-decoding
+                    // backends can actually emit the call. Without
+                    // this, the model sees the names but cannot
+                    // call them and loops on `search_tools`.
+                    if ok && name == SEARCH_TOOLS_NAME {
+                        if let Ok(v) = serde_json::from_str::<Value>(&payload) {
+                            if let Some(results) =
+                                v.pointer("/data/results").and_then(|r| r.as_array())
+                            {
+                                for hit in results {
+                                    if let Some(hit_name) = hit.get("name").and_then(|n| n.as_str())
+                                    {
+                                        store.add(sid, hit_name);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 // The LLM sometimes calls a stale name (e.g. an old
@@ -655,7 +762,14 @@ pub(crate) async fn run_tool_loop(
                 // dead-ending on "unknown agent".
                 let suggestions = suggest_similar_tool_names(&agents, &name);
                 let payload = if suggestions.is_empty() {
-                    format!("unknown agent: `{name}`")
+                    format!(
+                        "unknown agent: `{name}` — no tool is registered under that name and \
+                         no registered tool is similar. This usually means the tool belongs to \
+                         an MCP server that is not currently registered (disabled or \
+                         unreachable), or a stale name from an old conversation. Do NOT retry \
+                         `{name}` and do NOT search for it again: call one of your available \
+                         tools or answer the user directly."
+                    )
                 } else {
                     format!(
                         "unknown agent: `{name}` — no tool registered under that name. \
@@ -720,6 +834,7 @@ fn rebuild_tools_for_next_round(
     tools_router: Option<&ToolsRouter>,
     discovered_tools: Option<&DiscoveredTools>,
     chat_session_id: Option<uuid::Uuid>,
+    search_blocked: bool,
 ) {
     if tools_router.is_none() && discovered_tools.is_none() {
         // Agents disabled: nothing to do; the round-0 injection
@@ -731,22 +846,35 @@ fn rebuild_tools_for_next_round(
         return;
     };
     // Preserve client-supplied tools verbatim — same shape as
-    // the round-0 merge in `proxy.rs::chat_completions`.
-    let client_tools = obj
+    // the round-0 merge in `proxy.rs::chat_completions`. When the
+    // anti search-loop guard is active, `search_tools` is filtered
+    // out of the carried-over array too: the previous rounds' server
+    // tools ride along in `body["tools"]`, so without this the hard
+    // block would be undone by the merge.
+    let mut client_tools = obj
         .get("tools")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
+    if search_blocked {
+        client_tools.retain(|t| {
+            t.get("function")
+                .and_then(|f| f.get("name"))
+                .and_then(|n| n.as_str())
+                != Some(SEARCH_TOOLS_NAME)
+        });
+    }
     // Drop the server-side tools; the rebuild below replaces
     // them. The client tools ride along at the end.
     let latest_user_msg = latest_user_message_text(obj.get("messages"));
     let discovered_ref = discovered_tools.cloned().unwrap_or_default();
-    let mut rebuilt = build_tools_for_round(
+    let mut rebuilt = build_tools_for_round_opts(
         agents,
         tools_router,
         &discovered_ref,
         chat_session_id,
         &latest_user_msg,
+        !search_blocked,
     );
     // Fold in the names the LLM has already invoked earlier in
     // the conversation. `build_tools_for_round` only ships the
@@ -926,6 +1054,68 @@ mod tests {
         ]);
         let s = suggest_similar_tool_names(&reg, "shortcut_list_stories");
         assert_eq!(s, vec!["mcp_shortcut_list_stories".to_string()]);
+    }
+
+    #[test]
+    fn rebuild_drops_search_tools_when_blocked() {
+        let reg = registry_with(&[SEARCH_TOOLS_NAME, "get_weather"]);
+        let router = ToolsRouter::from_registry(&reg);
+        let discovered = DiscoveredTools::new();
+        let mut body = json!({
+            "messages": [{"role": "user", "content": "weather"}],
+            "tools": [{"type": "function", "function": {"name": SEARCH_TOOLS_NAME}}],
+        });
+        // Not blocked: search_tools is rebuilt first, router hits after.
+        rebuild_tools_for_next_round(
+            &mut body,
+            Some(&reg),
+            Some(&router),
+            Some(&discovered),
+            None,
+            false,
+        );
+        let tools = body["tools"].as_array().unwrap();
+        assert_eq!(tools[0]["function"]["name"], SEARCH_TOOLS_NAME);
+        // Blocked: search_tools is gone from the rebuilt server tools
+        // AND from the carried-over previous tools array.
+        rebuild_tools_for_next_round(
+            &mut body,
+            Some(&reg),
+            Some(&router),
+            Some(&discovered),
+            None,
+            true,
+        );
+        let tools = body["tools"].as_array().unwrap();
+        assert!(
+            tools
+                .iter()
+                .all(|t| t["function"]["name"] != SEARCH_TOOLS_NAME),
+            "blocked rebuild must not carry search_tools, got {tools:?}"
+        );
+        assert!(tools.iter().any(|t| t["function"]["name"] == "get_weather"));
+    }
+
+    #[test]
+    fn search_only_round_detection() {
+        let s = Some(SEARCH_TOOLS_NAME.to_string());
+        let other = Some("get_weather".to_string());
+        assert!(round_is_search_only(std::slice::from_ref(&s)));
+        assert!(round_is_search_only(&[s.clone(), s.clone()]));
+        assert!(!round_is_search_only(&[s.clone(), other.clone()]));
+        assert!(!round_is_search_only(&[other]));
+        assert!(!round_is_search_only(&[None]));
+        assert!(!round_is_search_only(&[]));
+    }
+
+    #[test]
+    fn search_loop_stop_message_is_unambiguous() {
+        let msg = search_loop_stop_message(3);
+        assert!(msg.contains("[stop]"));
+        assert!(msg.contains("3"));
+        assert!(msg.contains("Do NOT call `search_tools` again"));
+        // Must tell the model the discovered tools are callable now.
+        assert!(msg.contains("exact `name`"));
     }
 
     #[test]

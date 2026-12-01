@@ -680,6 +680,15 @@ function applyMarkdown(bubbleEl, text) {
       bubbleEl.insertBefore(card, replayBtn);
     }
   }
+  // The reasoning `<details>` pill is wiped by the `innerHTML` reset
+  // above too. Re-mount it in its original slot (above the markdown
+  // body) so the collapsed "Reasoning" pill survives content ticks —
+  // during a tool run it is the only visible trace of the thinking.
+  if (bubbleEl._reasoningEl) {
+    const md = bubbleEl.querySelector(".chat-message--markdown");
+    const anchor = md || bubbleEl._toolsFooterEl || bubbleEl._replayBtn || null;
+    bubbleEl.insertBefore(bubbleEl._reasoningEl, anchor);
+  }
 }
 
 /**
@@ -3528,6 +3537,11 @@ function setAssistantToolPending(assistantEl, loading) {
   if (!assistantEl) return;
   const placeholder = assistantEl.querySelector(".chat-message__tool-loading");
   if (loading) {
+    // While tools run, the thinking must not dominate the bubble:
+    // collapse the reasoning `<details>` (it stays visible as a pill
+    // via the CSS exemption and can be re-expanded with one click).
+    const reasoning = assistantEl.querySelector(".chat-message__reasoning");
+    if (reasoning) reasoning.open = false;
     if (placeholder) return;
     assistantEl.classList.add("chat-message--tool-pending");
     const el = document.createElement("div");
@@ -4639,6 +4653,9 @@ async function streamReply(sessionId, userText, opts = {}) {
               const pre = document.createElement("pre");
               pre.className = "chat-message__reasoning-body";
               details.appendChild(pre);
+              // Track on the element so `applyMarkdown`'s innerHTML
+              // reset can re-mount the pill after every wipe.
+              assistantEl._reasoningEl = details;
               // Insert before the existing markdown body so the
               // user reads the answer, not the trace, by default.
               const md = assistantEl.querySelector(".chat-message--markdown") || null;
@@ -5082,7 +5099,9 @@ function wireFormOnce() {
   const exportMenu = document.getElementById("chat-export-menu");
   if (exportMenu) {
     exportMenu.addEventListener("click", (e) => {
-      const target = e.target.closest("a[data-format]");
+      // The menu items are `<button data-format>` (role=menuitem), not
+      // anchors — match both so the click actually reaches the exporter.
+      const target = e.target.closest("[data-format]");
       if (!target) return;
       e.preventDefault();
       runSessionExport(target.dataset.format);

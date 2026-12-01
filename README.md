@@ -107,7 +107,11 @@ registry. The LLM-facing `tools=[]` is now a dynamic surface
 (plan 1791317253718) — the proxy always ships `search_tools`
 plus a per-round BM25 pre-selection plus the per-session
 discovered-tools set, so adding an agent no longer grows the
-`tools[]` payload on every round. All `make run*` targets enable
+`tools[]` payload on every round. `search_tools` results carry the
+full JSON Schemas and are added to the next round's `tools[]`
+automatically, and the tool loop blocks a third consecutive
+search-only round with a `[stop]` tool result, so the model calls
+the right tool directly instead of looping on discovery. All `make run*` targets enable
 `web-agent` plus the daily agents so a fresh build has the full
 set available; disable any of them by editing the target's
 `--features` list.

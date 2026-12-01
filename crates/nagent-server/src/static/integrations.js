@@ -312,6 +312,38 @@ async function renderList() {
   }
 }
 
+// Write a server-supplied `field.value` into a form control. Shared
+// by `buildFormField` (initial render) and the edit-modal refetch in
+// `openIntegrationEditor`, so a saved value lands in the control the
+// exact same way in both paths. Password fields are never echoed
+// (AGENTS.md §6) — they only get the "already saved" placeholder, and
+// an empty password input still means "keep the saved ciphertext".
+function applyFieldValue(input, field) {
+  if (field.kind === "checkbox") {
+    // Wire format is "true" / "false". The submit handler reads
+    // `checked` (not `value`, which is always "on" for a checkbox)
+    // and always submits the box explicitly, so an unchecked toggle
+    // persists "false" instead of being skipped like an empty input.
+    input.checked = field.value === "true";
+    return;
+  }
+  if (field.kind === "select") {
+    if (typeof field.value === "string" && field.value) {
+      input.value = field.value;
+      // Drop the blank placeholder once a saved value is
+      // pre-selected — keeps the form honest about which value the
+      // user is about to save.
+      const blank = input.querySelector('option[value=""]');
+      if (input.value === field.value && blank) blank.remove();
+    }
+    return;
+  }
+  if (field.kind === "password" && field.filled && !field.value) {
+    input.placeholder = "••• already saved — leave empty to keep";
+  }
+  if (typeof field.value === "string") input.value = field.value;
+}
+
 function buildFormField(field) {
   const wrap = document.createElement("label");
   wrap.className = "chat-integration-field";
@@ -328,16 +360,10 @@ function buildFormField(field) {
   // on `field.kind` here.
   let input;
   if (field.kind === "checkbox") {
-    // Wire format is "true" / "false". The submit handler reads
-    // `checked` (not `value`, which is always "on" for a
-    // checkbox) and always submits the box explicitly, so an
-    // unchecked toggle persists "false" instead of being
-    // skipped like an empty text input.
     input = document.createElement("input");
     input.type = "checkbox";
     input.name = field.key;
     input.dataset.key = field.key;
-    input.checked = field.value === "true";
     wrap.classList.add("chat-integration-field-checkbox");
   } else if (field.kind === "select") {
     input = document.createElement("select");
@@ -360,19 +386,9 @@ function buildFormField(field) {
       o.textContent = opt.label;
       input.appendChild(o);
     }
-    // Pre-select the saved value when the server echoed it
-    // back. The submit handler skips empty values, so a
-    // `<select>` left on the blank placeholder does not
-    // overwrite the saved row.
-    if (typeof field.value === "string" && field.value) {
-      input.value = field.value;
-      // Drop the blank placeholder once a saved value is
-      // pre-selected — keeps the form honest about which
-      // value the user is about to save.
-      if (input.value === field.value && blank.value === "") {
-        blank.remove();
-      }
-    }
+    // A saved value is pre-selected by `applyFieldValue` below; the
+    // submit handler skips empty values, so a `<select>` left on
+    // the blank placeholder does not overwrite the saved row.
   } else {
     input = document.createElement("input");
     input.name = field.key;
@@ -386,23 +402,14 @@ function buildFormField(field) {
         ? "number"
         : "text";
     if (field.placeholder) input.placeholder = field.placeholder;
-    // A filled Password field is never echoed (`value` is always
-    // absent for secrets, AGENTS.md §6) — show a "saved" placeholder
-    // instead so the user knows leaving it empty keeps the saved
-    // token (the PUT handler carries over fields absent from the
-    // body, it never wipes them).
-    if (field.kind === "password" && field.filled && !field.value) {
-      input.placeholder = "••• already saved — leave empty to keep";
-    }
-    // Pre-fill the field when the server echoed back a saved
-    // value. The server only populates `field.value` for
-    // non-`password` kinds (URL, username, host, …); secret
-    // fields always come back as `undefined` so we never
-    // auto-populate a password. Leaving the field empty on edit
-    // is also a valid "keep what is already saved" signal —
-    // the PUT handler skips empty inputs and the existing
-    // ciphertext row stays untouched.
-    if (typeof field.value === "string") input.value = field.value;
+    // Saved values (and the "••• already saved" password marker)
+    // are applied by `applyFieldValue` below. The server only
+    // populates `field.value` for non-`password` kinds (URL,
+    // username, host, …); secret fields always come back as
+    // `undefined` so we never auto-populate a password. Leaving
+    // the field empty on edit is also a valid "keep what is
+    // already saved" signal — the PUT handler skips empty inputs
+    // and the existing ciphertext row stays untouched.
     input.autocomplete = "off";
     input.spellcheck = false;
     // Numeric fields store as strings on the wire; pin the
@@ -414,6 +421,7 @@ function buildFormField(field) {
       input.step = "1";
     }
   }
+  applyFieldValue(input, field);
   // The input lives inside a flex group so a service that
   // exposes a probe affordance (CalDAV, email, GitHub)
   // can place a button next to it without changing the
@@ -2285,13 +2293,14 @@ function attachGithubTestButton(form, actions) {
   });
 }
 
-// Async wrapper around `openEditor`. Refetches the single
-// integration summary (which decrypts the `echo_on_edit` fields)
-// and only opens the modal once we have the populated data —
-// otherwise the form would render with every input empty. The
+// Async wrapper around `openEditor`. Opens the drawer immediately
+// in a loading state so the Edit click always gets visible feedback,
+// then refetches the single integration summary (which decrypts the
+// `echo_on_edit` fields) and pre-fills the open form in place. The
 // list endpoint never populates `field.value` so we cannot reuse
 // the row we already have on hand.
 async function openIntegrationEditor(svc) {
+  const handle = openEditor(svc, { loading: true });
   let fresh = svc;
   try {
     const fetched = await fetchIntegration(svc.id);
@@ -2303,10 +2312,16 @@ async function openIntegrationEditor(svc) {
     // console so an operator debugging the page gets a signal.
     console.error(`failed to refetch integration ${svc.id}:`, e);
   }
-  openEditor(fresh);
+  handle.prefill(fresh);
+  handle.setLoading(false);
+  // Focus the first control only once the real values are in —
+  // focusing a loading field would invite typing into a control
+  // the refetch is about to overwrite.
+  const first = handle.form.querySelector("input, select, textarea");
+  if (first && handle.isOpen()) first.focus();
 }
 
-function openEditor(svc) {
+function openEditor(svc, opts = {}) {
   const previouslyFocused = document.activeElement;
   const overlay = document.createElement("div");
   overlay.className = "chat-integration-overlay";
@@ -2317,12 +2332,29 @@ function openEditor(svc) {
   drawer.setAttribute("aria-modal", "true");
   drawer.setAttribute("aria-label", `Configure ${svc.display_name}`);
 
-  const close = () => {
-    document.removeEventListener("keydown", onKeydown, true);
+  let closed = false;
+  let loading = !!opts.loading;
+  const finishClose = () => {
+    if (!overlay.isConnected) return;
     overlay.remove();
     if (previouslyFocused && typeof previouslyFocused.focus === "function") {
       previouslyFocused.focus();
     }
+  };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("keydown", onKeydown, true);
+    // Play the exit animation (overlay fades, drawer slides back
+    // out) before removing the node, so closing mirrors opening.
+    // With reduced motion the CSS animations are ~0ms, so skip
+    // straight to removal.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      finishClose();
+      return;
+    }
+    overlay.classList.add("is-closing");
+    setTimeout(finishClose, 260);
   };
   const onKeydown = (e) => {
     if (e.key === "Escape") {
@@ -2351,6 +2383,18 @@ function openEditor(svc) {
     "Credentials are encrypted with AES-256-GCM at rest. The chat agents use them when you ask the assistant to read or act on this service.";
   title.appendChild(subtitle);
 
+  // Small spinner in the header while the per-id refetch is in
+  // flight (see openIntegrationEditor) — the Edit click gets an
+  // immediate visible response instead of a silent wait.
+  const spinner = document.createElement("span");
+  spinner.className = "chat-integration-drawer-spinner";
+  spinner.setAttribute("role", "status");
+  spinner.hidden = !loading;
+  const spinnerLabel = document.createElement("span");
+  spinnerLabel.className = "chat-integration-sr-only";
+  spinnerLabel.textContent = "Loading saved values…";
+  spinner.appendChild(spinnerLabel);
+
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "chat-integration-drawer-close";
@@ -2358,7 +2402,7 @@ function openEditor(svc) {
   closeBtn.textContent = "×";
   closeBtn.addEventListener("click", close);
 
-  titleRow.append(title, closeBtn);
+  titleRow.append(title, spinner, closeBtn);
   header.appendChild(titleRow);
 
   // Operator-facing setup guide. Lives inside the drawer (not
@@ -2386,6 +2430,7 @@ function openEditor(svc) {
 
   const form = document.createElement("form");
   form.className = "chat-integration-form";
+  if (loading) form.classList.add("is-loading");
   // Fields listed in `managed_fields` are written out of band
   // (e.g. by the OAuth callback redirect) — they are NOT rendered
   // as inputs, so the form never submits them and the saved rows
@@ -2506,6 +2551,8 @@ function openEditor(svc) {
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    // Never submit while the refetch prefill is still in flight.
+    if (loading) return;
     const fields = {};
     // Walk every form control (inputs AND selects) so a
     // `Select`-kind field ships its chosen value too. Empty
@@ -2547,8 +2594,34 @@ function openEditor(svc) {
   overlay.appendChild(drawer);
   document.body.appendChild(overlay);
 
-  const firstControl = form.querySelector("input, select, textarea");
-  if (firstControl) firstControl.focus();
+  // While loading, focus is deferred — `openIntegrationEditor`
+  // moves it to the first control once the refetched values land.
+  if (!loading) {
+    const firstControl = form.querySelector("input, select, textarea");
+    if (firstControl) firstControl.focus();
+  }
+
+  const setLoading = (v) => {
+    loading = v;
+    form.classList.toggle("is-loading", v);
+    spinner.hidden = !v;
+  };
+  // Apply a freshly refetched service summary to the already-open
+  // form: write each `echo_on_edit` value into its control through
+  // the same `applyFieldValue` path the initial render uses.
+  const prefill = (freshSvc) => {
+    if (closed) return;
+    for (const f of freshSvc.fields || []) {
+      const ctrl = form.querySelector(`[data-key="${f.key}"]`);
+      if (ctrl) applyFieldValue(ctrl, f);
+    }
+  };
+  return {
+    form,
+    prefill,
+    setLoading,
+    isOpen: () => !closed && overlay.isConnected,
+  };
 }
 
 async function putCredentials(serviceId, fields) {

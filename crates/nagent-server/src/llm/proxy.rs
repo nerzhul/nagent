@@ -41,6 +41,7 @@ use crate::llm::prompt::{
 };
 use crate::llm::provider::adapt_request_body;
 use crate::llm::tool_loop::run_tool_loop;
+use crate::state::AppState;
 use crate::state::ArcDiscoveredToolsStore;
 use crate::state::ArcPermissionStore;
 use crate::state::{
@@ -85,6 +86,7 @@ struct ChatRequest {
 // stack, not by a design smell.
 #[allow(clippy::too_many_arguments)]
 pub async fn chat_completions(
+    State(app): State<std::sync::Arc<AppState>>,
     State(llm_state): State<ArcLlmState>,
     State(agents): State<OptArcAgentRegistry>,
     State(_agents_cfg): State<ArcAgentsConfig>,
@@ -97,6 +99,10 @@ pub async fn chat_completions(
     body: Bytes,
 ) -> Result<Response, LlmError> {
     let llm = &llm_state.client;
+    // Full AppState handle — only read inside the `mcp-agent`
+    // cfg block below; this `let _` keeps the binding used on
+    // builds without the feature.
+    let _ = &app;
 
     let req: ChatRequest = serde_json::from_slice(&body)
         .map_err(|e| LlmError::BadRequest(format!("invalid json body: {e}")))?;
@@ -365,6 +371,36 @@ pub async fn chat_completions(
     // See `tool_loop::run_tool_loop` for the heuristic and
     // `docs/llm-configuration.md` for the full contract.
     let max_auto_continues = llm_state.cfg.llm_max_auto_continues;
+    // Lazy re-registration of the caller's per-user MCP servers. A
+    // server that was unreachable at boot contributes zero
+    // `mcp_<name>_*` agents until retried; without this hook the
+    // router / `search_tools` can never surface them and the LLM loops
+    // on stale names ("router isn't listing the Shortcut tools").
+    // Must run BEFORE the registry is cloned into the tool loop
+    // below so the new agents are visible to this very request.
+    // Best-effort: failures are logged and cooled down inside the
+    // helper; the chat request is never blocked on them.
+    #[cfg(feature = "mcp-agent")]
+    {
+        let uid = auth_user
+            .as_ref()
+            .map(|axum::Extension(u)| u.id)
+            .unwrap_or_else(uuid::Uuid::nil);
+        if uid != uuid::Uuid::nil() {
+            if let (Some(mcp), Some(auth)) = (app.mcp.as_ref(), auth_state.0.as_ref()) {
+                if let Some(key) = auth.credentials_key.as_ref() {
+                    crate::mcp::ensure_user_servers_registered(
+                        mcp,
+                        &auth.store,
+                        key,
+                        uid,
+                        llm_state.tools_router.as_ref(),
+                    )
+                    .await;
+                }
+            }
+        }
+    }
     let agents = agents.0.clone().map(|arc| (*arc).clone());
 
     // Channel that drives the response body. The tool-loop coroutine
@@ -640,6 +676,33 @@ pub(crate) fn build_tools_for_round(
     chat_session_id: Option<uuid::Uuid>,
     latest_user_msg: &str,
 ) -> Vec<Value> {
+    build_tools_for_round_opts(
+        agents,
+        router,
+        discovered,
+        chat_session_id,
+        latest_user_msg,
+        true,
+    )
+}
+
+/// Same as [`build_tools_for_round`] but `include_search_tools =
+/// false` drops the meta-tool from the round's `tools=[]`. The tool
+/// loop sets this once its anti search-loop guard trips
+/// (3 consecutive search-only rounds): removing `search_tools` from
+/// the outgoing array is the hard constraint — on constrained-
+/// decoding backends the model physically cannot emit the call
+/// anymore, which closes the loop for good instead of just
+/// answering `[stop]` and hoping.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_tools_for_round_opts(
+    agents: Option<&AgentRegistry>,
+    router: Option<&ToolsRouter>,
+    discovered: &DiscoveredTools,
+    chat_session_id: Option<uuid::Uuid>,
+    latest_user_msg: &str,
+    include_search_tools: bool,
+) -> Vec<Value> {
     let Some(registry) = agents else {
         return Vec::new();
     };
@@ -647,17 +710,19 @@ pub(crate) fn build_tools_for_round(
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut out: Vec<Value> = Vec::new();
 
-    // 1. search_tools first.
-    if let Some(st) = registry.get(nagent_agents::SEARCH_TOOLS_NAME) {
-        seen.insert(st.name().to_string());
-        out.push(json!({
-            "type": "function",
-            "function": {
-                "name": st.name(),
-                "description": st.description(),
-                "parameters": st.parameters_schema(),
-            },
-        }));
+    // 1. search_tools first (unless the anti-loop guard removed it).
+    if include_search_tools {
+        if let Some(st) = registry.get(nagent_agents::SEARCH_TOOLS_NAME) {
+            seen.insert(st.name().to_string());
+            out.push(json!({
+                "type": "function",
+                "function": {
+                    "name": st.name(),
+                    "description": st.description(),
+                    "parameters": st.parameters_schema(),
+                },
+            }));
+        }
     }
 
     // 2. Router pre-selection. `router == None` when agents

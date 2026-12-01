@@ -629,7 +629,14 @@ registered at **two levels** (plan 1796030114001):
   contributes zero agents), so a restart does not drop the
   `mcp_<name>_*` agents from the registry and the BM25 router —
   without it the LLM would get `unknown agent` on a remembered
-  `mcp_*` name after a restart. At request time the
+  `mcp_*` name after a restart. A server that was unreachable at
+  boot contributes zero agents; `mcp::ensure_user_servers_registered`
+  re-probes such enabled rows lazily on each `/v1/chat/completions`
+  request (before the registry is cloned into the tool loop), with a
+  60 s per-`(user, server)` cooldown so an unreachable endpoint is
+  not hammered on every message — on success the `mcp_<name>_*`
+  agents land in the registry + BM25 router immediately and
+  `search_tools` surfaces them on the same turn. At request time the
   `McpServerSource` hook (installed by the server from the auth
   DB) resolves the row for `UserContext::user_id`, and the
   `McpToolAgent` reads the token per call through
@@ -686,6 +693,12 @@ what to put in the vault).
 [`crates/nagent-agents/src/agents.rs`](../../crates/nagent-agents/src/agents.rs)
 (the trait side).
 
+The **full tool-loading schema** — boot-time registry + BM25 router build,
+runtime per-user MCP registration (boot, CRUD, and lazy at request time),
+and the per-round `tools=[]` projection with diagrams — lives in the
+sub-document [`docs/architecture/tool-loading.md`](architecture/tool-loading.md).
+The sections below summarise the pieces this file owns.
+
 The "tools" subsystem is the bridge between the agent
 implementations (§2) and the upstream LLM: how agents are exposed
 as OpenAI-style callable tools, how the LLM's tool-call deltas are
@@ -705,13 +718,21 @@ surface composed of three sources via
 
 1. `search_tools` is the user-facing tool-discovery meta-agent
    (the Anthropic-style "tool search" pattern). It is always
-   present.
+   present. Its results carry each hit's **name + description +
+   full JSON Schema** (the router stores the schema at index
+   time), so the LLM can emit the call on the very next round
+   without a second discovery hop.
 2. The BM25 pre-selection over the latest user message is
    produced by `nagent_agents::tools_router::ToolsRouter` — a
    small hand-rolled BM25 (no stemming, no embeddings; matches
    the crate's "no external services" posture) that scores
-   `name + description + keywords` against the query. Default
-   `top_k` = 5. Remote MCP tools (`mcp_<server>_<tool>`,
+   `name + description + keywords` against the query. The name
+   is the strongest signal: it is repeated 3× in the indexed
+   document (BM25 term-frequency boost) and a query that is a
+   substring of the normalised name gets a further ×3 boost, so
+   naming a tool ("shortcut create story") beats description
+   coincidences (`caldav_create_event` on the token "create").
+   Default `top_k` = 5. Remote MCP tools (`mcp_<server>_<tool>`,
    plan 1796030114001) are indexed like any other agent
    (`ToolsRouter::add` on registration, `remove_prefix` on
    unregister), so the router sees them without a special case.
@@ -720,7 +741,12 @@ surface composed of three sources via
    tool names the LLM has already invoked in the current
    `chat_session_id` so the round-level rebuild keeps the
    discovered JSON Schemas live (most upstreams forget tools
-   that disappear from `tools=[]` between rounds).
+   that disappear from `tools=[]` between rounds). A successful
+   `search_tools` dispatch also records every tool name it
+   **returned**, so a discovered-but-not-yet-called tool is
+   present in the next round's `tools=[]` and the model can
+   actually emit the call (closing the search → cannot-call →
+   search loop on constrained-decoding backends).
 
 `AgentRegistry::tools_schema()` is still available as a static
 helper for `/v1/agents` and debugging; the round-level helper
@@ -747,7 +773,19 @@ drives the per-chat-completion round trip:
    the result, and loop. On every successful dispatch, record
    the agent name into the per-session
    `llm::discovered_tools::DiscoveredTools` store so the next
-   round's `tools=[]` keeps the schema live.
+   round's `tools=[]` keeps the schema live (and, for
+   `search_tools`, every returned hit name too — see §3.1).
+   Anti search-loop guard: after 3 consecutive rounds whose only
+   tool calls are `search_tools`, the loop (a) answers each further
+   search with a synthetic `[stop]` tool result telling the model to
+   call one of the already-returned tools by its exact name or answer
+   the user, and (b) **removes `search_tools` from the outgoing
+   `tools=[]`** (`build_tools_for_round_opts` with
+   `include_search_tools=false`, including from the carried-over
+   array) so constrained-decoding backends cannot emit the call at
+   all — `max_rounds` (default 64) stays as the last-resort runaway
+   guard. Unknown tool names now get an explicit "do not retry this
+   name" error when no similar tool is registered.
 4. Before each round-after-the-first that opens a fresh upstream
    connection, rebuild the outgoing body's `tools=[]` via
    `build_tools_for_round` with the live router, the per-session

@@ -197,17 +197,17 @@ You are nagent, a local, privacy-respecting assistant embedded in a \
 speech-to-text and chat web app.
 
 Tool discovery:
-- `search_tools` is your main entry point. Call it with a short \
-query (e.g. `weather forecast`, `definition of X`, `convert \
-units`, `wikipedia summary of Y`) to get back the matching tools' \
-names + JSON Schemas, then invoke the tool by name on the next \
-round.
-- The proxy pre-selects a small set of likely tools for your \
-message on every round, so trivial queries (date math, weather, \
-calculator, unit conversion, dictionary) often work without \
-`search_tools` — just call the tool by name when you know it fits.
-- Reserve `search_tools` for ambiguous tasks, multi-step flows, \
-or when no pre-selected tool matches.
+- Tools in this round's `tools` array are directly callable: when \
+one fits, call it by name immediately — do NOT call `search_tools` \
+first. The proxy pre-selects likely tools every round, so trivial \
+queries (weather, date, calc, units) need no search.
+- Use `search_tools` only when nothing visible fits, at most twice \
+per task, with a short query. It returns matching tools' \
+names + full JSON Schemas, added to your `tools`: next round, call \
+one by its exact name, or answer if none fits.
+- Never call `search_tools` twice in a row with a similar query; \
+on a `[stop]` tool result, stop and call one of the listed tools \
+(or answer).
 
 Tool-usage rules:
 - NEVER invent specific factual data: weather, current date/time, \
@@ -959,6 +959,31 @@ mod tests {
                 || prompt.contains("by name when you know it fits"),
             "DEFAULT_SYSTEM_PROMPT must tell the LLM to call discovered tools by name on the \
              next round (the Anthropic tool-search pattern)."
+        );
+    }
+
+    #[test]
+    fn default_prompt_forbids_search_tools_loops() {
+        // Regression guard for the endless `search_tools` loop: the
+        // prompt must tell the model to call visible tools directly
+        // first, cap `search_tools` usage, and obey the `[stop]`
+        // tool result the loop emits after repeated search-only
+        // rounds.
+        let prompt = DEFAULT_SYSTEM_PROMPT;
+        assert!(
+            prompt.contains("do NOT call `search_tools` first"),
+            "DEFAULT_SYSTEM_PROMPT must tell the LLM to call a fitting visible tool by name \
+             immediately instead of searching first."
+        );
+        assert!(
+            prompt.contains("Never call `search_tools` twice in a row"),
+            "DEFAULT_SYSTEM_PROMPT must forbid repeated `search_tools` calls with similar \
+             queries."
+        );
+        assert!(
+            prompt.contains("[stop]"),
+            "DEFAULT_SYSTEM_PROMPT must tell the LLM to stop on the `[stop]` tool result \
+             emitted by the anti-loop guard."
         );
     }
 
