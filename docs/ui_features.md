@@ -209,8 +209,9 @@ Implemented by `crates/nagent-server/src/static/app.js`. The DOM lives under
 - **`#download-btn`**: disabled until at least one line exists; downloads
   the full transcript as `transcript.txt` with the format
   `<ts> [<lang>] (<latency>) <text>` per line.
-- **`#clear-btn`**: disabled until at least one line exists; pops a
-  `confirm()` before wiping the in-memory list.
+- **`#clear-btn`**: disabled until at least one line exists; pops an
+  in-app confirmation dialog (`confirm-dialog.js`) before wiping the
+  in-memory list.
 - **`#status`**: status pill (`idle`, `loading`, `connecting`,
   `listening`, `recording`, etc.) updated by `AudioCapture` callbacks.
 - **`#backend-info`**: shows backend hints surfaced by the server
@@ -408,10 +409,11 @@ Four sections, in vertical rhythm with the rest of the UI
       check, localStorage keys filtered against the same
       allow-list, prompt names re-validated against the
       `/name` slug contract, integration service/field keys
-      validated against a slug regex and length-capped), gates on a
-      `confirm()` dialog summarising what will be overwritten (with
-      an explicit credentials warning when integrations are
-      present), then writes the localStorage mirrors, PUTs the
+      validated against a slug regex and length-capped), gates on an
+      in-app confirmation dialog (`confirm-dialog.js`) summarising
+      what will be overwritten (with an explicit credentials warning
+      when integrations are present), then writes the localStorage
+      mirrors, PUTs the
       preferences through `saveToServer`, restores each integration
       via `PUT /api/integrations/:id/credentials` (re-encrypted
       into this instance's vault), upserts each prompt
@@ -817,6 +819,16 @@ need to change.
   buttons (`github-prs.js`); both switch to Discussion and send a
   prepared prompt through `__nagentChat.sendNew()` (fresh session) —
   Stories drafts follow-up stories with `preview: true` only.
+- The PRs table has **CI** and **Story** columns fed by the "CI
+  status" / "Stories" checkboxes. Ticking either does **not** reload
+  the table: each row is enriched progressively through the per-PR
+  endpoints (`…/prs/:owner/:repo/:number/ci` and
+  `…/shortcut`, concurrency 4) and its badge swaps in place as the
+  answer arrives, with a `CI 3/12`-style progress note in the status
+  line. The Story badge (`sc-<id>`, green when the PR was verified
+  inside the story via `branches[].pull_requests[]`, amber when only
+  detected from the title/branch/app comment) links to the story's
+  `app_url`.
 - `__nagentChat` exposes `prefill(text)`, `send(text)` (current
   session) and `sendNew(text)` (creates a fresh session via
   `newSession()` then sends — used by every "launch from outside the

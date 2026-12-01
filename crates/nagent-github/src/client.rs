@@ -1038,6 +1038,10 @@ const API_USER_REPOS_TOOL: &str = "api_user_repos";
 /// Tool name used for the per-commit CI status cache entries.
 const API_CI_TOOL: &str = "api_ci_status";
 
+/// Tool name used for the per-PR issue-comment list cache entries
+/// (the Shortcut-link scan reads the PR's issue comments).
+const API_PR_COMMENTS_TOOL: &str = "api_pr_comments";
+
 /// `GET /repos/{owner}/{repo}` projected to the small summary the
 /// probe-repo endpoint returns. Cached under
 /// `(user_id, "api_probe_repo", args)`. Used to verify that the
@@ -1124,7 +1128,12 @@ pub async fn list_prs_for_repo(
             .cache_get_tiered(user_id, account, API_LIST_PRS_TOOL, &args)
             .await
         {
-            tracing::debug!(user_id = %user_id, "github api cache hit");
+            tracing::info!(
+                user_id = %user_id,
+                repo = args["repo"].as_str().unwrap_or(""),
+                cache = "hit",
+                "api_list_prs served from cache"
+            );
             return serde_json::from_str(&cached)
                 .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
         }
@@ -1167,36 +1176,64 @@ pub async fn list_prs_for_repo(
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))
 }
 
+/// Parameters shared by the per-PR dashboard reads
+/// ([`get_pr_detail`], [`list_pr_issue_comments`], [`pr_ci_status`]) —
+/// a struct so the call sites stay under clippy's argument cap, like
+/// [`RepoPrsQuery`] does for the per-repo list.
+pub struct PrQuery<'a> {
+    pub client: &'a GithubClient,
+    pub token: &'a SecretString,
+    pub user_id: uuid::Uuid,
+    pub account: &'a str,
+    pub owner: &'a str,
+    pub repo: &'a str,
+    pub number: u64,
+    /// Skip the response-cache reads for this call (fresh values
+    /// still write through).
+    pub refresh: bool,
+}
+
+impl PrQuery<'_> {
+    fn full_name(&self) -> String {
+        format!("{}/{}", self.owner, self.repo)
+    }
+}
+
 /// `GET /repos/{owner}/{repo}/pulls/{number}` projected to the
 /// detail shape (additions / deletions / changed_files / comments
 /// included — the dashboard detail pane, unlike the LLM tools,
 /// is not body-capped by the caller). Cached under
-/// `(user_id, "api_pr_detail", args)`.
-pub async fn get_pr_detail(
-    client: &GithubClient,
-    token: &SecretString,
-    user_id: uuid::Uuid,
-    account: &str,
-    owner: &str,
-    repo: &str,
-    number: u64,
-) -> Result<Value, GithubError> {
+/// `(user_id, "api_pr_detail", args)`; `refresh` skips the cache
+/// read (the fresh value still writes through).
+pub async fn get_pr_detail(q: &PrQuery<'_>) -> Result<Value, GithubError> {
+    let PrQuery {
+        client,
+        token,
+        user_id,
+        account,
+        owner,
+        repo,
+        number,
+        refresh,
+    } = *q;
     if number == 0 {
         return Err(GithubError::InvalidArguments(
             "PR number must be a positive integer".into(),
         ));
     }
     let args = serde_json::json!({
-        "repo": format!("{owner}/{repo}"),
+        "repo": q.full_name(),
         "number": number,
     });
-    if let Some(cached) = client
-        .cache_get_tiered(user_id, account, API_PR_DETAIL_TOOL, &args)
-        .await
-    {
-        tracing::debug!(user_id = %user_id, "github api cache hit");
-        return serde_json::from_str(&cached)
-            .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
+    if !refresh {
+        if let Some(cached) = client
+            .cache_get_tiered(user_id, account, API_PR_DETAIL_TOOL, &args)
+            .await
+        {
+            tracing::debug!(user_id = %user_id, "github api cache hit");
+            return serde_json::from_str(&cached)
+                .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
+        }
     }
     let raw = client
         .get_tracked(
@@ -1207,7 +1244,7 @@ pub async fn get_pr_detail(
             &[],
         )
         .await?;
-    let out = crate::project::project_pr_detail(&format!("{owner}/{repo}"), &raw);
+    let out = crate::project::project_pr_detail(&q.full_name(), &raw);
     let encoded = serde_json::to_string(&out)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))?;
     client
@@ -1222,6 +1259,118 @@ pub async fn get_pr_detail(
         .await;
     serde_json::from_str(&encoded)
         .map_err(|e| GithubError::Transport(format!("github encode: {e}")))
+}
+
+/// `GET /repos/{owner}/{repo}/issues/{number}/comments?per_page=100`
+/// projected with [`crate::project::project_issue_comment`] — the
+/// issue-comment thread of one PR (where the Shortcut GitHub app
+/// posts its story link). Cached under
+/// `(user_id, "api_pr_comments", {repo, number})`; `refresh` skips
+/// the cache read (the fresh value still writes through).
+pub async fn list_pr_issue_comments(q: &PrQuery<'_>) -> Result<Vec<Value>, GithubError> {
+    let PrQuery {
+        client,
+        token,
+        user_id,
+        account,
+        owner,
+        repo,
+        number,
+        refresh,
+    } = *q;
+    if number == 0 {
+        return Err(GithubError::InvalidArguments(
+            "PR number must be a positive integer".into(),
+        ));
+    }
+    let args = serde_json::json!({
+        "repo": q.full_name(),
+        "number": number,
+    });
+    if !refresh {
+        if let Some(cached) = client
+            .cache_get_tiered(user_id, account, API_PR_COMMENTS_TOOL, &args)
+            .await
+        {
+            tracing::debug!(user_id = %user_id, "github api cache hit");
+            return serde_json::from_str(&cached)
+                .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
+        }
+    }
+    let raw = client
+        .get_tracked(
+            token,
+            user_id,
+            account,
+            &format!("/repos/{owner}/{repo}/issues/{number}/comments"),
+            &[("per_page".to_string(), "100".to_string())],
+        )
+        .await?;
+    let comments: Vec<Value> = raw
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|c| crate::project::project_issue_comment(c, client.cfg.max_body_bytes))
+                .collect()
+        })
+        .unwrap_or_default();
+    let encoded = serde_json::to_string(&comments)
+        .map_err(|e| GithubError::Transport(format!("github encode: {e}")))?;
+    client
+        .cache_put_tiered(
+            user_id,
+            account,
+            API_PR_COMMENTS_TOOL,
+            &args,
+            encoded.clone(),
+            None,
+        )
+        .await;
+    serde_json::from_str(&encoded)
+        .map_err(|e| GithubError::Transport(format!("github encode: {e}")))
+}
+
+/// CI status of one PR by number: reads the (cached) PR detail for
+/// the head SHA, then the per-SHA [`ci_status`], and attaches the
+/// PR's `/checks` URL. This is the per-row endpoint the dashboard's
+/// progressive CI enrichment calls; both halves are cached, so a
+/// warm call costs no upstream request.
+pub async fn pr_ci_status(q: &PrQuery<'_>) -> Result<Value, GithubError> {
+    let PrQuery {
+        client,
+        token,
+        user_id,
+        account,
+        refresh,
+        ..
+    } = *q;
+    let detail = get_pr_detail(q).await?;
+    let sha = detail
+        .get("head_sha")
+        .and_then(|s| s.as_str())
+        .unwrap_or("");
+    if sha.is_empty() {
+        return Ok(serde_json::json!({ "state": "unknown", "detail": "no head sha" }));
+    }
+    let mut ci = ci_status(
+        client,
+        token,
+        user_id,
+        account,
+        &q.full_name(),
+        sha,
+        refresh,
+    )
+    .await?;
+    if let Some(html) = detail.get("html_url").and_then(|u| u.as_str()) {
+        if let Some(obj) = ci.as_object_mut() {
+            obj.insert(
+                "url".into(),
+                serde_json::Value::String(format!("{html}/checks")),
+            );
+        }
+    }
+    Ok(ci)
 }
 
 /// Query for "every repo the token can read": `visibility=all` is
@@ -1662,11 +1811,13 @@ pub async fn list_dashboard_prs(
     account: &str,
     q: &DashboardPrsQuery<'_>,
 ) -> Result<Value, GithubError> {
+    let t0 = std::time::Instant::now();
     let limit = q.limit.clamp(1, client.cfg.max_items.max(1));
     let selected: Vec<&String> = match q.filter {
         Some(f) => q.repos.iter().filter(|r| r.as_str() == f).collect(),
         None => q.repos.iter().collect(),
     };
+    let repos_count = selected.len();
     let mut prs: Vec<Value> = Vec::new();
     let mut repo_errors: Vec<Value> = Vec::new();
     for repo in selected {
@@ -1755,6 +1906,18 @@ pub async fn list_dashboard_prs(
             }
         }
     }
+    tracing::info!(
+        user_id = %user_id,
+        call = "list_dashboard_prs",
+        account,
+        repos = repos_count,
+        rows = prs.len(),
+        repo_errors = repo_errors.len(),
+        enrich = q.enrich,
+        refresh = q.refresh,
+        elapsed_ms = t0.elapsed().as_millis() as u64,
+        "github dashboard prs aggregated"
+    );
     Ok(serde_json::json!({
         "repos": q.repos,
         "filter": q.filter,
@@ -1959,11 +2122,13 @@ pub async fn list_dashboard_prs_multi(
     user_id: uuid::Uuid,
     q: &MultiDashboardPrsQuery<'_>,
 ) -> Result<Value, GithubError> {
+    let t0 = std::time::Instant::now();
     let limit = q.limit.clamp(1, client.cfg.max_items.max(1));
     let selected: Vec<&String> = match q.filter {
         Some(f) => q.repos.iter().filter(|r| r.as_str() == f).collect(),
         None => q.repos.iter().collect(),
     };
+    let repos_count = selected.len();
     let mut prs: Vec<Value> = Vec::new();
     let mut repo_errors: Vec<Value> = Vec::new();
     for repo in selected {
@@ -2089,6 +2254,18 @@ pub async fn list_dashboard_prs_multi(
             }
         }
     }
+    tracing::info!(
+        user_id = %user_id,
+        call = "list_dashboard_prs_multi",
+        accounts = accounts.len(),
+        repos = repos_count,
+        rows = prs.len(),
+        repo_errors = repo_errors.len(),
+        enrich = q.enrich,
+        refresh = q.refresh,
+        elapsed_ms = t0.elapsed().as_millis() as u64,
+        "github dashboard prs aggregated (multi-account)"
+    );
     Ok(serde_json::json!({
         "repos": q.repos,
         "filter": q.filter,

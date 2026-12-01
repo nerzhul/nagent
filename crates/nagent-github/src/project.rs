@@ -211,6 +211,184 @@ pub fn login_of(v: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
+// ---------------------------------------------------------------------------
+// Shortcut story-link detection on GitHub payloads.
+//
+// A PR can reference a Shortcut story in its title (`sc-123 …`, legacy
+// `ch123…`), in its head branch name, or through the comment the
+// Shortcut GitHub app (`shortcut[bot]`) posts on the PR. These helpers
+// extract the candidate story ids and recognise the app's comments;
+// verifying that the PR is actually attached to the story is the
+// caller's job (Shortcut side).
+// ---------------------------------------------------------------------------
+
+/// Byte-level "word char" for token boundaries: alphanumerics and `_`
+/// count as word; `-`, `.`, `/`, `[` … are boundaries, so `sc-123`
+/// matches inside `[sc-123]`, `feature/sc-123-fix`, `…/story/123`, …
+fn is_word_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// Parse the digit run starting at `start`; returns `(id, end)` when
+/// at least one digit is present.
+fn parse_id_run(b: &[u8], start: usize) -> Option<(u64, usize)> {
+    let mut j = start;
+    while j < b.len() && b[j].is_ascii_digit() {
+        j += 1;
+    }
+    if j == start {
+        return None;
+    }
+    // The id must be followed by a non-word char (or end of text) so
+    // `sc-123abc` does not parse as story 123.
+    if j < b.len() && is_word_byte(b[j]) {
+        return None;
+    }
+    let Ok(id) = std::str::from_utf8(&b[start..j])
+        .unwrap_or("")
+        .parse::<u64>()
+    else {
+        return None;
+    };
+    Some((id, j))
+}
+
+/// Extract every Shortcut story id referenced in a free-text blob
+/// (PR title, branch name, comment body). Recognised forms, all
+/// case-insensitive on the letters:
+///
+/// - `sc-123` / `sc123` — the current short id;
+/// - `ch123` — the legacy Clubhouse short id;
+/// - `…shortcut.com/<workspace>/story/123…` — the app URL the
+///   Shortcut GitHub app posts in its comments.
+///
+/// Ids are deduped, in order of first appearance.
+pub fn extract_shortcut_story_ids(text: &str) -> Vec<u64> {
+    const HOST: &[u8] = b"shortcut.com";
+    let b = text.as_bytes();
+    let mut ids: Vec<u64> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let prev_word = i > 0 && is_word_byte(b[i - 1]);
+        let c = b[i];
+        // URL form: …shortcut.com/<ws>/story/<id>
+        if i + HOST.len() <= b.len() && b[i..i + HOST.len()].eq_ignore_ascii_case(HOST) {
+            let mut j = i + HOST.len();
+            if j < b.len() && b[j] == b'/' {
+                j += 1;
+                let ws_start = j;
+                while j < b.len() && b[j] != b'/' && b[j] != b'?' && b[j] != b'#' {
+                    j += 1;
+                }
+                if j > ws_start && j + 7 <= b.len() && b[j..j + 7].eq_ignore_ascii_case(b"/story/")
+                {
+                    if let Some((id, end)) = parse_id_run(b, j + 7) {
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+            i += HOST.len();
+            continue;
+        }
+        // `sc-123` / `sc123`
+        if !prev_word
+            && (c == b's' || c == b'S')
+            && i + 2 < b.len()
+            && (b[i + 1] == b'c' || b[i + 1] == b'C')
+        {
+            let mut j = i + 2;
+            if j < b.len() && b[j] == b'-' {
+                j += 1;
+            }
+            if let Some((id, end)) = parse_id_run(b, j) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+                i = end;
+                continue;
+            }
+        }
+        // legacy `ch123`
+        if !prev_word
+            && (c == b'c' || c == b'C')
+            && i + 2 < b.len()
+            && (b[i + 1] == b'h' || b[i + 1] == b'H')
+        {
+            if let Some((id, end)) = parse_id_run(b, i + 2) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    ids
+}
+
+/// `true` when a GitHub issue/PR comment was authored by the Shortcut
+/// GitHub app: `user.type == "Bot"` and the login starts with
+/// `shortcut` (the app's bot is `shortcut[bot]`). Those comments carry
+/// the `app.shortcut.com/<ws>/story/<id>` link back to the story.
+/// Accepts both the raw upstream shape (`user: {login, type}`) and
+/// the projected one from [`project_issue_comment`]
+/// (`user: "<login>"`, `user_type: "Bot"`).
+pub fn is_shortcut_app_comment(c: &Value) -> bool {
+    let (login, ty) = match c.get("user") {
+        Some(Value::String(login)) => (
+            Some(login.as_str()),
+            c.get("user_type").and_then(|t| t.as_str()),
+        ),
+        user => (
+            user.and_then(|u| u.get("login")).and_then(|l| l.as_str()),
+            user.and_then(|u| u.get("type")).and_then(|t| t.as_str()),
+        ),
+    };
+    ty.is_some_and(|t| t.eq_ignore_ascii_case("bot"))
+        && login.is_some_and(|l| l.to_ascii_lowercase().starts_with("shortcut"))
+}
+
+/// `true` when `url` points at `github.com/<owner>/<repo>/pull/<number>`
+/// (case-insensitive, trailing path/query/fragment ignored). Used to
+/// check that a Shortcut story's attached pull request is this PR.
+pub fn url_matches_pr(url: &str, owner: &str, repo: &str, number: u64) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let Some(idx) = lower.find("github.com/") else {
+        return false;
+    };
+    let path = &lower[idx + "github.com/".len()..];
+    let segs: Vec<&str> = path
+        .split(['/', '?', '#'])
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segs.len() < 4 {
+        return false;
+    }
+    segs[0] == owner.to_ascii_lowercase()
+        && segs[1] == repo.to_ascii_lowercase()
+        && segs[2] == "pull"
+        && segs[3].parse::<u64>() == Ok(number)
+}
+
+/// Project one issue/PR comment (`GET /repos/{o}/{r}/issues/{n}/comments`)
+/// for the Shortcut-link scan. `body` is capped at `max_body_bytes`;
+/// the raw upstream body stays server-side.
+pub fn project_issue_comment(c: &Value, max_body_bytes: usize) -> Value {
+    json!({
+        "id": c.get("id"),
+        "user": login_of(c),
+        "user_type": c.get("user").and_then(|u| u.get("type")),
+        "body": cap_value(&c.get("body").cloned().unwrap_or(Value::Null), max_body_bytes),
+        "created_at": c.get("created_at"),
+        "html_url": c.get("html_url"),
+    })
+}
+
 /// Extract the label objects (name + color) from a GitHub
 /// `labels` array, preserving order.
 pub fn label_objects(v: &Value) -> Vec<Value> {
@@ -523,6 +701,104 @@ mod tests {
         assert_eq!(r["language"], "Rust");
         assert_eq!(r["private"], true);
         assert_eq!(r["stargazers_count"], 7);
+    }
+
+    #[test]
+    fn extract_shortcut_story_ids_finds_sc_ch_and_urls() {
+        assert_eq!(extract_shortcut_story_ids("sc-123 Fix login"), vec![123]);
+        assert_eq!(extract_shortcut_story_ids("[SC-42] feat"), vec![42]);
+        assert_eq!(extract_shortcut_story_ids("ch987 legacy"), vec![987]);
+        assert_eq!(
+            extract_shortcut_story_ids("see https://app.shortcut.com/my-ws/story/555 and sc-7"),
+            vec![555, 7]
+        );
+        // Branch-style references.
+        assert_eq!(
+            extract_shortcut_story_ids("feature/sc-321-fix-thing"),
+            vec![321]
+        );
+        // Dedup, order of first appearance.
+        assert_eq!(
+            extract_shortcut_story_ids("sc-9 then ch9 then sc-9"),
+            vec![9]
+        );
+        // No false positives inside words.
+        assert!(extract_shortcut_story_ids("discuss123 scales 100").is_empty());
+        // `sc-123abc` is not a story ref (digit run glued to letters).
+        assert!(extract_shortcut_story_ids("sc-123abc").is_empty());
+        assert!(extract_shortcut_story_ids("").is_empty());
+    }
+
+    #[test]
+    fn is_shortcut_app_comment_matches_the_bot_only() {
+        // Raw upstream shape.
+        let bot = json!({"user": {"login": "shortcut[bot]", "type": "Bot"}, "body": "…"});
+        assert!(is_shortcut_app_comment(&bot));
+        let human = json!({"user": {"login": "shortcut-fan", "type": "User"}, "body": "…"});
+        assert!(!is_shortcut_app_comment(&human));
+        // A bot that is not Shortcut.
+        let other = json!({"user": {"login": "dependabot[bot]", "type": "Bot"}});
+        assert!(!is_shortcut_app_comment(&other));
+        assert!(!is_shortcut_app_comment(&json!({})));
+        // Projected shape (project_issue_comment): user is the login
+        // string, type moved to user_type.
+        let projected = project_issue_comment(&bot, 1024);
+        assert_eq!(projected["user"], "shortcut[bot]");
+        assert!(is_shortcut_app_comment(&projected));
+        let projected_human = project_issue_comment(&human, 1024);
+        assert!(!is_shortcut_app_comment(&projected_human));
+    }
+
+    #[test]
+    fn url_matches_pr_accepts_github_pr_urls() {
+        assert!(url_matches_pr(
+            "https://github.com/Octo/Hello/pull/7",
+            "octo",
+            "hello",
+            7
+        ));
+        assert!(url_matches_pr(
+            "https://github.com/octo/hello/pull/7#issuecomment-1",
+            "octo",
+            "hello",
+            7
+        ));
+        assert!(!url_matches_pr(
+            "https://github.com/octo/hello/pull/8",
+            "octo",
+            "hello",
+            7
+        ));
+        assert!(!url_matches_pr(
+            "https://github.com/octo/other/pull/7",
+            "octo",
+            "hello",
+            7
+        ));
+        assert!(!url_matches_pr(
+            "https://example.com/octo/hello/pull/7",
+            "octo",
+            "hello",
+            7
+        ));
+        assert!(!url_matches_pr("not a url", "octo", "hello", 7));
+    }
+
+    #[test]
+    fn project_issue_comment_caps_body_and_keeps_user() {
+        let raw = json!({
+            "id": 5,
+            "user": {"login": "shortcut[bot]", "type": "Bot"},
+            "body": "y".repeat(500),
+            "created_at": "2026-01-01T00:00:00Z",
+            "html_url": "https://github.com/o/r/pull/1#issuecomment-5",
+        });
+        let c = project_issue_comment(&raw, 32);
+        assert_eq!(c["user"], "shortcut[bot]");
+        assert_eq!(c["user_type"], "Bot");
+        assert!(c["body"].as_str().unwrap().ends_with("…[truncated]"));
+        let small = project_issue_comment(&json!({"user": {"login": "octo"}, "body": "hi"}), 100);
+        assert_eq!(small["body"], "hi");
     }
 
     #[test]

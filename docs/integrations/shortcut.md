@@ -423,10 +423,33 @@ encrypted rows, and an empty `fields` map is a no-op.
 - Every call writes one `auth_events` row of kind
   `shortcut_api_list_<outcome>` / `shortcut_api_story_<outcome>`.
   The token never lands on the audit row.
+- Latency observability: the handlers emit one `info` row
+  `integrations api call {call: "stories_list"|"story_detail",
+  elapsed_ms}`, the list logs `api_list_stories served from cache
+  {cache: "hit"}` on a cache hit and `shortcut stories search
+  {cache: "miss", total, count, elapsed_ms}` on a fresh upstream
+  search. The UI keeps the last list on screen while revalidating
+  (stale-while-revalidate, one in-flight request per query, 20 s
+  fetch timeout) instead of blanking it on every tab activation.
 - Error mapping: missing token → 400 "not configured"; upstream
   401 → 401 with the reconnect hint; 429 → 429 with the
   `Retry-After` hint; unknown story → 404; other non-2xx → 502.
   No error body ever contains the token (AGENTS.md §6).
+
+### Cross-checking GitHub PRs against stories
+
+The GitHub PRs dashboard's **Story** column (see
+`docs/integrations/github.md`, endpoint
+`GET /api/integrations/github/prs/{owner}/{repo}/{number}/shortcut`)
+uses this same vault credential to verify PR ↔ story links: after
+collecting candidate story ids from the PR title / branch / the
+Shortcut app's GitHub comments, it calls `GET /stories/{id}` **raw**
+(cached in-process as `api_story_raw`) and reads
+`branches[].pull_requests[].url` — a PR counts as attached to the
+story only when one of those URLs is
+`github.com/<owner>/<repo>/pull/<number>`. The story detail endpoint
+above projects the story for display and intentionally drops those
+branch PR references; the link check needs the raw payload.
 
 ## Configuration
 

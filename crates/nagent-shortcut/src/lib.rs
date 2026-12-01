@@ -45,13 +45,13 @@ pub mod rank;
 
 pub use client::{
     add_story_comment, build_url, create_story, fetch_groups, fetch_workflows, get_story_detail,
-    list_stories, list_teams, list_workflows, redact_auth_headers, truncate, ShortcutAuth,
-    ShortcutClient, MAX_RAW_RESPONSE_BYTES,
+    get_story_raw, list_stories, list_teams, list_workflows, redact_auth_headers, truncate,
+    ShortcutAuth, ShortcutClient, MAX_RAW_RESPONSE_BYTES,
 };
 pub use project::{
     find_member, find_team, label_names, label_objects, mention_name_of, name_of_member,
-    project_comment, project_project, project_story, project_story_detail, project_team,
-    project_workflow, project_workflow_state,
+    project_comment, project_project, project_story, project_story_detail, project_story_link,
+    project_team, project_workflow, project_workflow_state, story_pull_request_urls,
 };
 pub use rank::{rank_open_epics, EpicCandidate};
 

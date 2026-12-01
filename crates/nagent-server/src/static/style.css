@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #1a1d2e;
   --bg-elev: #1a2028;
   --fg: #e8ecf4;
@@ -10,6 +11,10 @@
   --border: #30363d;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --bg-surface: #222639;
+  --bg-elev-2: #2a2f45;
+  --border-refined: #2d3348;
+  --line-height-body: 1.6;
 }
 
 * { box-sizing: border-box; }
@@ -20,8 +25,8 @@ html, body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: var(--line-height-body);
   min-height: 100vh;
 }
 
@@ -915,8 +920,8 @@ select, input[type="checkbox"] {
   border-color: var(--accent);
 }
 .chat-location-pill-icon {
-  font-size: 0.85rem;
-  line-height: 1;
+  width: 0.9rem;
+  height: 0.9rem;
 }
 
 .chat-messages {
@@ -2446,10 +2451,8 @@ select, input[type="checkbox"] {
  * keeps a (less colourful) glyph visible on systems without
  * any colour-emoji font installed. */
 .chat-attach-btn .chat-attach-icon {
-  font-size: 1.2rem;
-  line-height: 1;
-  font-family: "Apple Color Emoji", "Segoe UI Emoji",
-    "Noto Color Emoji", "Twemoji", sans-serif;
+  width: 1.2rem;
+  height: 1.2rem;
 }
 
 .chat-attach-chips {
@@ -2594,23 +2597,9 @@ select, input[type="checkbox"] {
 }
 
 #chat-input {
-  flex: 1 1 auto;
   min-width: 0;
-  resize: none;
-  min-height: 2.4rem;
-  max-height: 10rem;
-  background: var(--bg-elev);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0.55rem 0.85rem;
-  font-family: inherit;
-  font-size: 0.95rem;
-  line-height: 1.4;
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
-
-#chat-input::placeholder { color: var(--fg-mute); }
 
 #chat-input:focus {
   outline: none;
@@ -3857,15 +3846,20 @@ body.tts-disabled .chat-message-replay { display: none !important; }
   margin: 0;
   padding: 0;
 }
-.download-menu > .download-menu-list a {
+.download-menu > .download-menu-list button {
   display: block;
+  width: 100%;
   padding: 0.45rem 0.8rem;
+  border: none;
+  background: none;
   color: var(--fg);
-  text-decoration: none;
+  font: inherit;
   font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
 }
-.download-menu > .download-menu-list a:hover,
-.download-menu > .download-menu-list a:focus {
+.download-menu > .download-menu-list button:hover,
+.download-menu > .download-menu-list button:focus-visible {
   background: var(--bg);
   color: var(--accent);
 }
@@ -4620,34 +4614,6 @@ kbd {
  * cascade without removing any original rule.
  */
 
-/* ---- Phase 2: Typography & Color Foundation ----
- * Load Inter from Google Fonts. The original --font-sans already lists
- * Inter as the first choice, but the system fallback chain (BlinkMac,
- * Segoe UI, etc.) was being used because the font was never loaded.
- * The @import makes the browser fetch the actual Inter files so the
- * web font is used end-to-end.
- *
- * Vendoring locally would be safer for offline/CSP-strict deploys but
- * requires a font-woff2 route in the static handler; deferring that
- * until a real offline build surfaces as a requirement (open question
- * in the plan). */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-
-/* Refined color tokens (Phase 2). Originals are preserved above so
- * components that don't get an override here still resolve. */
-:root {
-  --bg-surface: #222639;
-  --bg-elev-2: #2a2f45;
-  --border-refined: #2d3348;
-  --line-height-body: 1.6;
-}
-
-/* Body baseline: 16px / 1.6 (was 15px / 1.5). */
-html, body {
-  font-size: 16px;
-  line-height: var(--line-height-body);
-}
-
 /* ---- Phase 3: Header & Layout ----
  * Centered conversation column with a max-width that matches
  * llama.cpp's reading column (≈800px). The original `.view` rule
@@ -4856,21 +4822,6 @@ header .subtitle {
   padding: 0.3rem 0.6rem;
   font-size: 0.78rem;
   border-radius: 6px;
-}
-
-/* ---- Phase 6: Input Bar polish ----
- * The input bar already has good styles; we add a subtle focus
- * ring and slightly more vertical padding so it feels like a
- * modern text editor. */
-#chat-input {
-  font-size: 0.95rem;
-  line-height: 1.5;
-  padding: 0.75rem 1rem;
-  border-radius: 10px;
-}
-#chat-input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 #chat-form {
@@ -5899,7 +5850,8 @@ header .subtitle {
   color: var(--warn-fg, #d29922);
 }
 .prs-ci[data-state="none"],
-.prs-ci[data-state="unknown"] {
+.prs-ci[data-state="unknown"],
+.prs-ci[data-state="checking"] {
   color: var(--muted-fg, #9aa0a6);
 }
 .prs-ci-link {
@@ -5908,6 +5860,42 @@ header .subtitle {
 }
 .prs-ci-link:hover .prs-ci,
 .prs-ci-link:focus-visible .prs-ci {
+  background: var(--chat-input-bg, #2a2c30);
+}
+
+/* Shortcut story badge (populated when the "Stories" box is ticked:
+ * one pill per linked story, green when the PR was verified inside
+ * the story, amber when only detected on the GitHub side). */
+.prs-stories {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.prs-story {
+  font-size: 0.72rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-family: var(--font-mono, monospace);
+  white-space: nowrap;
+}
+.prs-story[data-verified="true"] {
+  color: var(--ok-fg, #3fb950);
+}
+.prs-story[data-verified="false"] {
+  color: var(--warn-fg, #d29922);
+}
+.prs-story[data-state="none"],
+.prs-story[data-state="unknown"],
+.prs-story[data-state="checking"] {
+  color: var(--muted-fg, #9aa0a6);
+}
+.prs-story-link {
+  text-decoration: none;
+  color: inherit;
+}
+.prs-story-link:hover .prs-story,
+.prs-story-link:focus-visible .prs-story {
   background: var(--chat-input-bg, #2a2c30);
 }
 .prs-empty {
@@ -6650,4 +6638,51 @@ header .subtitle {
 .story-preview-actions {
   display: flex;
   gap: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+dialog.confirm-dialog {
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1.1rem 1.25rem;
+  max-width: min(26rem, calc(100vw - 2rem));
+}
+dialog.confirm-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+.confirm-dialog-message {
+  margin: 0 0 1rem;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.mcp-list-status {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+  color: var(--error);
+}
+
+.chat-integration-drawer-status {
+  margin: 0.5rem 0 0;
+  min-height: 1.2em;
+  font-size: 0.85rem;
+  color: var(--error);
 }

@@ -126,16 +126,16 @@
 
     <nav id="mode-toggle" role="tablist" aria-label="Mode">
       <button role="tab" id="mode-transcript-btn" aria-selected="true"
-              data-mode="transcript">Transcript</button>
+              data-mode="transcript" aria-controls="view-transcript">Transcript</button>
       <button role="tab" id="mode-discussion-btn" aria-selected="false"
-              data-mode="discussion">Discussion</button>
+              data-mode="discussion" aria-controls="view-discussion">Discussion</button>
       <!-- Stories dashboard tab. Hidden by default; shortcut-stories.js
            unhides it when the Shortcut integration has
            `show_dashboard` checked (GET /api/integrations/shortcut).
            Backed by pure-API endpoints — never the LLM. Placed before
            Settings so the per-user dashboard sits with the main views. -->
       <button role="tab" id="mode-stories-btn" aria-selected="false"
-              data-mode="stories" hidden>
+              data-mode="stories" aria-controls="view-stories" hidden>
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path fill="currentColor" d="M4 5a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V5zm2 0v14h13V5H6zm2 4h9v2H8V9zm0 4h9v2H8v-2zm0 4h5v2H8v-2z"/>
         </svg>
@@ -146,21 +146,21 @@
            `show_dashboard` checked (GET /api/integrations/github).
            Backed by pure-API endpoints — never the LLM. -->
       <button role="tab" id="mode-prs-btn" aria-selected="false"
-              data-mode="prs" hidden>
+              data-mode="prs" aria-controls="view-prs" hidden>
         <svg class="mode-icon" viewBox="0 0 16 16" aria-hidden="true">
           <path fill="currentColor" d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354zM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0z"/>
         </svg>
         <span>PRs</span>
       </button>
       <button role="tab" id="mode-tasks-btn" aria-selected="false"
-              data-mode="tasks">
+              data-mode="tasks" aria-controls="view-tasks">
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path fill="currentColor" d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 5h-2v6l5.2 3.1 1-1.6-4.2-2.5z"/>
         </svg>
         <span>Tasks</span>
       </button>
       <button role="tab" id="mode-settings-btn" aria-selected="false"
-              data-mode="settings">
+              data-mode="settings" aria-controls="view-settings">
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path fill="currentColor" d="M19.14 12.94a7.5 7.5 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.5 7.5 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.65 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.5 7.5 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.14.24.44.34.7.22l2.39-.96c.5.4 1.04.7 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54a7.5 7.5 0 0 0 1.63-.94l2.39.96c.26.12.56.02.7-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
         </svg>
@@ -229,10 +229,10 @@
       <details id="download-menu" class="download-menu" disabled>
         <summary class="download-menu-summary">Download ▾</summary>
         <ul class="download-menu-list" role="menu">
-          <li role="menuitem"><a href="#" data-format="txt">Plain text (.txt)</a></li>
-          <li role="menuitem"><a href="#" data-format="srt">SubRip (.srt)</a></li>
-          <li role="menuitem"><a href="#" data-format="vtt">WebVTT (.vtt)</a></li>
-          <li role="menuitem"><a href="#" data-format="json">JSON (.json)</a></li>
+          <li><button type="button" role="menuitem" data-format="txt">Plain text (.txt)</button></li>
+          <li><button type="button" role="menuitem" data-format="srt">SubRip (.srt)</button></li>
+          <li><button type="button" role="menuitem" data-format="vtt">WebVTT (.vtt)</button></li>
+          <li><button type="button" role="menuitem" data-format="json">JSON (.json)</button></li>
         </ul>
       </details>
       <button id="clear-btn" type="button" class="ghost" disabled>Clear</button>
@@ -289,14 +289,16 @@
       <!--
         Geolocation opt-in. Hidden until the user has granted browser
         permission AND cached a position. Pre-grant, the entry point
-        is the `📍 Share location` button below in the form footer;
+        is the `Share location` button below in the form footer;
         once enabled, this becomes a status pill that opens the
         Advanced panel on click.
       -->
       <button id="chat-location-pill" type="button" class="chat-location-pill"
               hidden
               title="Open Advanced to manage your shared location">
-        <span class="chat-location-pill-icon" aria-hidden="true">📍</span>
+        <svg class="chat-location-pill-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 8.5c0 5.25 7 13.5 7 13.5s7-8.25 7-13.5C19 5.13 15.87 2 12 2zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
+        </svg>
         <span id="chat-location-pill-text">…</span>
       </button>
       <button id="chat-clear" type="button" class="ghost">Clear</button>
@@ -314,9 +316,9 @@
       <details id="chat-export-menu" class="download-menu" disabled>
         <summary class="download-menu-summary">Export ▾</summary>
         <ul class="download-menu-list" role="menu">
-          <li role="menuitem"><a href="#" data-format="md">Markdown (.md)</a></li>
-          <li role="menuitem"><a href="#" data-format="json">JSON (.json)</a></li>
-          <li role="menuitem"><a href="#" data-format="html">HTML (.html)</a></li>
+          <li><button type="button" role="menuitem" data-format="md">Markdown (.md)</button></li>
+          <li><button type="button" role="menuitem" data-format="json">JSON (.json)</button></li>
+          <li><button type="button" role="menuitem" data-format="html">HTML (.html)</button></li>
         </ul>
       </details>
       <span id="chat-status" class="status idle">idle</span>
@@ -496,7 +498,9 @@
       -->
       <button id="chat-location-share" type="button"
               class="chat-location-share" title="Share your approximate location with the LLM">
-        <span aria-hidden="true">📍</span>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 8.5c0 5.25 7 13.5 7 13.5s7-8.25 7-13.5C19 5.13 15.87 2 12 2zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
+        </svg>
         <span>Share location</span>
       </button>
       <!--
@@ -514,17 +518,9 @@
               aria-label="Attach a document"
               title="Attach a document (PDF, TXT, MD, or LOG)"
               hidden>
-        <!--
-          Emoji paperclip (same pattern as the location button's
-          📍 pin). The earlier inline-SVG attempts (Material
-          attach-file, Feather paperclip) rendered as a tiny
-          diagonal mark on a dark theme — the small viewBox /
-          thin strokes at 18-20px collapsed to a faint dot. An
-          emoji glyph is guaranteed to render with the system
-          colour-emoji font, scales cleanly, and reads instantly
-          as a paperclip.
-        -->
-        <span class="chat-attach-icon" aria-hidden="true">📎</span>
+        <svg class="chat-attach-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z"/>
+        </svg>
       </button>
       <input id="chat-attach-input" type="file"
              accept=".pdf,.txt,.md,.log" multiple hidden>
@@ -669,7 +665,7 @@
            aria-label="Settings sections">
         <button type="button" class="settings-nav-item" role="tab"
                 aria-selected="true" data-section="privacy"
-                id="settings-nav-privacy">
+                id="settings-nav-privacy" aria-controls="settings-privacy">
           <svg class="settings-nav-icon" viewBox="0 0 24 24"
                width="18" height="18" aria-hidden="true">
             <path fill="none" stroke="currentColor" stroke-width="1.6"
@@ -682,7 +678,7 @@
         </button>
         <button type="button" class="settings-nav-item" role="tab"
                 aria-selected="false" data-section="llm"
-                id="settings-nav-llm">
+                id="settings-nav-llm" aria-controls="settings-llm">
           <svg class="settings-nav-icon" viewBox="0 0 24 24"
                width="18" height="18" aria-hidden="true">
             <path fill="none" stroke="currentColor" stroke-width="1.6"
@@ -695,7 +691,7 @@
         </button>
         <button type="button" class="settings-nav-item" role="tab"
                 aria-selected="false" data-section="integrations"
-                id="settings-nav-integrations">
+                id="settings-nav-integrations" aria-controls="settings-integrations">
           <svg class="settings-nav-icon" viewBox="0 0 24 24"
                width="18" height="18" aria-hidden="true">
             <path fill="none" stroke="currentColor" stroke-width="1.6"
@@ -709,7 +705,7 @@
         </button>
         <button type="button" class="settings-nav-item" role="tab"
                 aria-selected="false" data-section="mcp"
-                id="settings-nav-mcp">
+                id="settings-nav-mcp" aria-controls="settings-mcp">
           <svg class="settings-nav-icon" viewBox="0 0 24 24"
                width="18" height="18" aria-hidden="true">
             <path fill="none" stroke="currentColor" stroke-width="1.6"
@@ -723,7 +719,7 @@
         </button>
       </nav>
 
-      <div class="settings-pane" id="settings-pane" role="tabpanel">
+      <div class="settings-pane" id="settings-pane">
         <!--
           Each `<section class="settings-section">` is one page in
           the right pane. `data-section-page` mirrors the
@@ -734,7 +730,7 @@
           the per-row hydration handlers keep working without edits.
         -->
 
-    <section class="settings-section" id="settings-privacy" data-section-page="privacy" aria-labelledby="settings-privacy-title">
+    <section class="settings-section" id="settings-privacy" data-section-page="privacy" role="tabpanel" aria-labelledby="settings-privacy-title">
       <h3 id="settings-privacy-title" class="settings-section-title">
         Privacy &amp; context
       </h3>
@@ -827,7 +823,7 @@
       </div>
     </section>
 
-    <section class="settings-section" id="settings-llm" data-section-page="llm" hidden aria-labelledby="settings-llm-title">
+    <section class="settings-section" id="settings-llm" data-section-page="llm" hidden role="tabpanel" aria-labelledby="settings-llm-title">
       <h3 id="settings-llm-title" class="settings-section-title">
         LLM
       </h3>
@@ -907,7 +903,7 @@
       confusing "0 configured" placeholder.
     -->
     <section class="settings-section" id="settings-integrations" data-section-page="integrations" hidden
-             aria-labelledby="settings-integrations-title">
+             role="tabpanel" aria-labelledby="settings-integrations-title">
       <h3 id="settings-integrations-title" class="settings-section-title">
         Integrations
       </h3>
@@ -932,7 +928,7 @@
          because this section lives inside #app-shell-template and is
          cloned into #app-root only after the /api/me probe). -->
     <section class="settings-section" id="settings-mcp" data-section-page="mcp" hidden
-             aria-labelledby="settings-mcp-title">
+             role="tabpanel" aria-labelledby="settings-mcp-title">
       <h3 id="settings-mcp-title" class="settings-section-title">
         MCP servers
       </h3>
@@ -992,6 +988,7 @@
       <ul id="settings-mcp-servers-list" class="settings-integrations-list mcp-servers-list">
         <li class="chat-integrations-empty">Loading MCP servers…</li>
       </ul>
+      <p id="mcp-list-status" class="mcp-list-status" role="alert" hidden></p>
     </section>
       </div>
     </div>
@@ -1064,9 +1061,13 @@
             <option value="closed">Closed</option>
             <option value="all">All</option>
           </select>
-          <label class="prs-enrich" title="Fetch each PR's CI status (one extra cached API call per PR)">
+          <label class="prs-enrich" title="Fetch each PR's CI status row by row (cached per head SHA), without reloading the list">
             <input id="prs-enrich" type="checkbox">
             CI status
+          </label>
+          <label class="prs-enrich" title="Detect the Shortcut stories linked to each PR (title, branch, Shortcut app comments; verified against the story when the Shortcut integration is configured), row by row without reloading the list">
+            <input id="prs-enrich-stories" type="checkbox">
+            Stories
           </label>
           <label class="prs-enrich" title="Include draft pull requests (hidden by default)">
             <input id="prs-include-drafts" type="checkbox">
@@ -1086,6 +1087,7 @@
               <th data-sort="title" scope="col">Title</th>
               <th data-sort="state" scope="col">State</th>
               <th scope="col">CI</th>
+              <th scope="col">Story</th>
               <th data-sort="created_at" scope="col">Created</th>
               <th data-sort="updated_at" scope="col">Updated</th>
               <th scope="col">Actions</th>
@@ -1102,6 +1104,7 @@
        top-level await + scoped imports cleanly. Both are independent
        of the UMD globals above. -->
   <script src="/static/mode.js" defer></script>
+  <script src="/static/confirm-dialog.js" defer></script>
   <script src="/static/tasks.js" defer></script>
   <script src="/static/shortcut-stories.js" defer></script>
   <script src="/static/github-prs.js" defer></script>

@@ -449,6 +449,42 @@ fn map_egress_error(e: EgressError) -> ShortcutError {
 const API_LIST_TOOL: &str = "api_list_stories";
 /// Tool name used for the dashboard detail cache entries.
 const API_STORY_TOOL: &str = "api_story_detail";
+/// Tool name used for the raw story fetch cache entries (the
+/// PR ↔ story link check reads `GET /stories/{id}` unprojected,
+/// because the link data lives in `branches[].pull_requests[]`).
+const API_STORY_RAW_TOOL: &str = "api_story_raw";
+
+/// `GET /stories/{id}` returned **raw** (no projection), cached under
+/// `(user_id, "api_story_raw", {story_id})`. Used by the GitHub PR
+/// dashboard's Shortcut-link check, which needs the story's
+/// `branches[].pull_requests[]` to verify that a PR is attached to
+/// the story — [`get_story_detail`]'s projection drops those.
+pub async fn get_story_raw(
+    client: &ShortcutClient,
+    auth: &ShortcutAuth,
+    user_id: uuid::Uuid,
+    story_id: u64,
+) -> Result<Value, ShortcutError> {
+    if story_id == 0 {
+        return Err(ShortcutError::InvalidArguments(
+            "story id must be a positive integer".into(),
+        ));
+    }
+    let args = serde_json::json!({ "story_id": story_id });
+    if let Some(cached) = client.cache_get(user_id, API_STORY_RAW_TOOL, &args) {
+        tracing::debug!(user_id = %user_id, "shortcut api cache hit");
+        return serde_json::from_str(&cached)
+            .map_err(|e| ShortcutError::Transport(format!("shortcut cache decode: {e}")));
+    }
+    let raw = client
+        .get(auth, &format!("/stories/{story_id}"), &[])
+        .await?;
+    let encoded = serde_json::to_string(&raw)
+        .map_err(|e| ShortcutError::Transport(format!("shortcut encode: {e}")))?;
+    client.cache_put(user_id, API_STORY_RAW_TOOL, &args, encoded.clone());
+    serde_json::from_str(&encoded)
+        .map_err(|e| ShortcutError::Transport(format!("shortcut encode: {e}")))
+}
 
 /// `GET /search/stories?query=…&page_size=…` projected for the
 /// dashboard story list. `limit` is clamped to
@@ -467,10 +503,16 @@ pub async fn list_stories(
     } else {
         query.trim().to_string()
     };
+    let t0 = std::time::Instant::now();
     let limit = limit.clamp(1, client.cfg.max_items);
     let args = serde_json::json!({ "query": query, "limit": limit });
     if let Some(cached) = client.cache_get(user_id, API_LIST_TOOL, &args) {
-        tracing::debug!(user_id = %user_id, "shortcut api cache hit");
+        tracing::info!(
+            user_id = %user_id,
+            query = query.as_str(),
+            cache = "hit",
+            "api_list_stories served from cache"
+        );
         return serde_json::from_str(&cached)
             .map_err(|e| ShortcutError::Transport(format!("shortcut cache decode: {e}")));
     }
@@ -490,6 +532,16 @@ pub async fn list_stories(
         "count": stories.len(),
         "stories": stories,
     });
+    tracing::info!(
+        user_id = %user_id,
+        call = "list_stories",
+        query = out["query"].as_str().unwrap_or(""),
+        cache = "miss",
+        total = out["total"].as_i64(),
+        count = out["count"].as_i64(),
+        elapsed_ms = t0.elapsed().as_millis() as u64,
+        "shortcut stories search"
+    );
     let encoded = serde_json::to_string(&out)
         .map_err(|e| ShortcutError::Transport(format!("shortcut encode: {e}")))?;
     client.cache_put(user_id, API_LIST_TOOL, &args, encoded.clone());
@@ -512,9 +564,15 @@ pub async fn get_story_detail(
             "story id must be a positive integer".into(),
         ));
     }
+    let t0 = std::time::Instant::now();
     let args = serde_json::json!({ "story_id": story_id });
     if let Some(cached) = client.cache_get(user_id, API_STORY_TOOL, &args) {
-        tracing::debug!(user_id = %user_id, "shortcut api cache hit");
+        tracing::info!(
+            user_id = %user_id,
+            story_id,
+            cache = "hit",
+            "api_story_detail served from cache"
+        );
         return serde_json::from_str(&cached)
             .map_err(|e| ShortcutError::Transport(format!("shortcut cache decode: {e}")));
     }
@@ -524,6 +582,14 @@ pub async fn get_story_detail(
     let comments = client
         .get(auth, &format!("/stories/{story_id}/comments"), &[])
         .await?;
+    tracing::info!(
+        user_id = %user_id,
+        call = "get_story_detail",
+        story_id,
+        cache = "miss",
+        elapsed_ms = t0.elapsed().as_millis() as u64,
+        "shortcut story detail fetched"
+    );
     let out = serde_json::json!({
         "story": crate::project::project_story_detail(&story),
         "comments": comments

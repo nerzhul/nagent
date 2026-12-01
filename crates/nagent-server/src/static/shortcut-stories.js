@@ -76,21 +76,38 @@
     els.status.dataset.state = state || "";
   }
 
-  async function apiFetch(path) {
-    const resp = await fetch(path, { credentials: "same-origin" });
-    if (!resp.ok) {
-      let msg = `HTTP ${resp.status}`;
-      try {
-        const body = await resp.json();
-        if (body && typeof body.error === "string") msg = body.error;
-      } catch {
-        /* keep the status */
-      }
-      const err = new Error(msg);
-      err.status = resp.status;
-      throw err;
+  // Network guard for every dashboard call: a 20 s timeout plus an
+  // optional caller AbortSignal (superseded loads are cancelled), so
+  // a hung upstream can never wedge the view.
+  const FETCH_TIMEOUT_MS = 20_000;
+
+  async function apiFetch(path, signal) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+    const onAbort = () => ctrl.abort();
+    if (signal) {
+      if (signal.aborted) ctrl.abort();
+      else signal.addEventListener("abort", onAbort, { once: true });
     }
-    return resp.json();
+    try {
+      const resp = await fetch(path, { credentials: "same-origin", signal: ctrl.signal });
+      if (!resp.ok) {
+        let msg = `HTTP ${resp.status}`;
+        try {
+          const body = await resp.json();
+          if (body && typeof body.error === "string") msg = body.error;
+        } catch {
+          /* keep the status */
+        }
+        const err = new Error(msg);
+        err.status = resp.status;
+        throw err;
+      }
+      return resp.json();
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    }
   }
 
   // --- Tab visibility -----------------------------------------------------
@@ -222,31 +239,75 @@
     }
   }
 
+  // SWR + single-flight: a reload (tab re-entry, search keystroke,
+  // Refresh) never blanks the list — the last good result stays on
+  // screen under a "Refreshing…" note while the new one loads. One
+  // in-flight request per query key; a newer load aborts the older
+  // one, and a generation counter stops a stale response from
+  // rendering over a newer one.
+  let lastData = null; // last successful list payload
+  let listInFlight = null; // { key, promise }
+  let listAbort = null;
+  let listGen = 0;
+
+  function listKeyFor(query) {
+    return `${query || ""}|${els.includeDone?.checked ? "done" : ""}`;
+  }
+
   async function loadList(query) {
     if (!tabVisible || !els.list) return;
+    const key = listKeyFor(query);
+    if (listInFlight && listInFlight.key === key) return listInFlight.promise;
+    if (listAbort) listAbort.abort();
+    listAbort = new AbortController();
+    const signal = listAbort.signal;
+    const gen = ++listGen;
     currentQuery = query || "";
-    setStatus("Loading…", "pending");
-    els.list.replaceChildren();
+    const hadList = !!lastData;
+    setStatus(hadList ? "Refreshing…" : "Loading…", "pending");
+    if (!hadList) {
+      // First load only: show a placeholder row instead of a blank
+      // list.
+      els.list.replaceChildren();
+      const li = document.createElement("li");
+      li.className = "stories-empty";
+      li.textContent = "Loading…";
+      els.list.appendChild(li);
+    }
+    const promise = (async () => {
+      try {
+        const q = new URLSearchParams();
+        if (currentQuery) q.set("query", currentQuery);
+        // The server always ANDs `owner:<me>` onto the query, so the
+        // free-text filter can only ever match the user's own stories.
+        if (els.includeDone?.checked) q.set("include_done", "true");
+        q.set("limit", "50");
+        const body = await apiFetch(`${LIST_PATH}?${q.toString()}`, signal);
+        if (gen !== listGen) return;
+        lastData = body.data;
+        renderList(body.data);
+        const total = body.data && body.data.total;
+        setStatus(
+          typeof total === "number"
+            ? `${body.data.count} of ${total} stories`
+            : `${(body.data && body.data.count) || 0} stories`,
+          "ok",
+        );
+      } catch (e) {
+        if (gen !== listGen || signal.aborted) return;
+        const msg = e.status === 401
+          ? "Shortcut rejected the API token — reconnect the integration in Settings → Integrations."
+          : `Failed to load stories: ${e.message}`;
+        // Keep the previous list on screen on failure; only the
+        // status line reports the error.
+        setStatus(msg, "error");
+      }
+    })();
+    listInFlight = { key, promise };
     try {
-      const q = new URLSearchParams();
-      if (currentQuery) q.set("query", currentQuery);
-      // The server always ANDs `owner:<me>` onto the query, so the
-      // free-text filter can only ever match the user's own stories.
-      if (els.includeDone?.checked) q.set("include_done", "true");
-      q.set("limit", "50");
-      const body = await apiFetch(`${LIST_PATH}?${q.toString()}`);
-      renderList(body.data);
-      const total = body.data && body.data.total;
-      setStatus(
-        typeof total === "number"
-          ? `${body.data.count} of ${total} stories`
-          : `${(body.data && body.data.count) || 0} stories`,
-        "ok",
-      );
-    } catch (e) {
-      setStatus(e.status === 401
-        ? "Shortcut rejected the API token — reconnect the integration in Settings → Integrations."
-        : `Failed to load stories: ${e.message}`, "error");
+      await promise;
+    } finally {
+      if (listInFlight && listInFlight.promise === promise) listInFlight = null;
     }
   }
 

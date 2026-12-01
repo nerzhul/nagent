@@ -9,6 +9,17 @@
 // `dashboard_repos` list server-side — the LLM is never involved in
 // this view.
 //
+// The "CI status" and "Stories" checkboxes do NOT reload the list:
+// each row is enriched progressively through the per-PR endpoints
+//   GET /api/integrations/github/prs/:owner/:repo/:number/ci
+//   GET /api/integrations/github/prs/:owner/:repo/:number/shortcut
+// (a small concurrency pool, each row's badge updates as its answer
+// arrives) so the table stays visible while the statuses stream in.
+// The Story column shows the Shortcut stories linked to the PR —
+// detected from the title (`sc-123`), the branch name, and the
+// Shortcut app's comments, then verified against the story itself
+// when the Shortcut integration is configured.
+//
 // Classic deferred script (like mode.js / shortcut-stories.js): the
 // mode toggle is exposed as `window.__nagentMode`.
 
@@ -28,6 +39,7 @@
     filter: document.getElementById("prs-repo-filter"),
     state: document.getElementById("prs-state"),
     enrich: document.getElementById("prs-enrich"),
+    enrichStories: document.getElementById("prs-enrich-stories"),
     drafts: document.getElementById("prs-include-drafts"),
     refresh: document.getElementById("prs-refresh"),
     manageRepos: document.getElementById("prs-manage-repos"),
@@ -43,9 +55,12 @@
   // `?account=` filter: "all" (cross-account aggregation, the
   // server default) or one named account.
   let currentAccount = "all";
-  // Whether to attach CI status (?enrich=true): one extra cached call
-  // per PR, so opt-in.
+  // Whether to enrich rows with CI status / Shortcut story links.
+  // Opt-in checkboxes; when on, each row is fetched progressively via
+  // the per-PR endpoints and its badge updates in place — the list is
+  // never hidden behind a loader for this.
   let enrichCi = false;
+  let enrichStories = false;
   let includeDrafts = false;
   // The rows of the last successful load, so header clicks can
   // re-sort client-side without refetching.
@@ -53,31 +68,66 @@
   // Current client-side sort: { key, dir } — null means "server
   // order" (updated_at desc).
   let sortSpec = null;
+  // DOM cells of the currently rendered rows, keyed by `repo#number`,
+  // so a progressive enrichment answer can update its row in place.
+  let rowCells = new Map();
+  // Generation counter: bumped on every re-render / toggle so stale
+  // in-flight enrichment answers are discarded.
+  let enrichGen = 0;
+  // Base status line + per-kind progress notes ("CI 3/12"), composed
+  // by renderStatusLine.
+  let baseStatus = { message: "", state: "" };
+  const progressNotes = {};
 
   function setStatus(message, state) {
-    if (!els.status) return;
-    els.status.textContent = message || "";
-    els.status.dataset.state = state || "";
+    baseStatus = { message: message || "", state: state || "" };
+    renderStatusLine();
   }
 
-  async function apiFetch(path) {
-    const resp = await fetch(path, { credentials: "same-origin" });
-    if (!resp.ok) {
-      let msg = `HTTP ${resp.status}`;
-      try {
-        const body = await resp.json();
-        if (body && typeof body.error === "string") msg = body.error;
-      } catch {
-        /* keep the status */
-      }
-      const err = new Error(msg);
-      err.status = resp.status;
-      throw err;
+  function renderStatusLine() {
+    if (!els.status) return;
+    const notes = Object.values(progressNotes).join(" · ");
+    els.status.textContent = notes
+      ? `${baseStatus.message} · ${notes}`
+      : baseStatus.message;
+    els.status.dataset.state = notes ? "pending" : baseStatus.state;
+  }
+
+  // Network guard for every dashboard call: a 20 s timeout plus an
+  // optional caller AbortSignal (superseded loads are cancelled), so
+  // a hung upstream can never wedge the view.
+  const FETCH_TIMEOUT_MS = 20_000;
+
+  async function apiFetch(path, signal) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+    const onAbort = () => ctrl.abort();
+    if (signal) {
+      if (signal.aborted) ctrl.abort();
+      else signal.addEventListener("abort", onAbort, { once: true });
     }
-    // Defensive: never JSON.parse an empty body (204 / empty 200).
-    if (resp.status === 204) return null;
-    const text = await resp.text();
-    return text ? JSON.parse(text) : null;
+    try {
+      const resp = await fetch(path, { credentials: "same-origin", signal: ctrl.signal });
+      if (!resp.ok) {
+        let msg = `HTTP ${resp.status}`;
+        try {
+          const body = await resp.json();
+          if (body && typeof body.error === "string") msg = body.error;
+        } catch {
+          /* keep the status */
+        }
+        const err = new Error(msg);
+        err.status = resp.status;
+        throw err;
+      }
+      // Defensive: never JSON.parse an empty body (204 / empty 200).
+      if (resp.status === 204) return null;
+      const text = await resp.text();
+      return text ? JSON.parse(text) : null;
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    }
   }
 
   // --- Tab visibility -----------------------------------------------------
@@ -169,6 +219,82 @@
     a.className = "prs-ci-link";
     a.appendChild(span);
     return a;
+  }
+
+  // Placeholder badge while a progressive per-PR enrichment answer is
+  // still in flight ("…", muted).
+  function checkingBadge(cls) {
+    const span = document.createElement("span");
+    span.className = cls;
+    span.dataset.state = "checking";
+    span.textContent = "…";
+    return span;
+  }
+
+  // Story badges for one row's `shortcut` object
+  // ({configured, stories: [{id, name, app_url, verified, sources}]}).
+  // `sc-<id>` links to the story's app_url (https-only, like prLink);
+  // the tooltip records where the link was found and whether the PR
+  // was verified inside the story.
+  function storyBadges(sc) {
+    const wrap = document.createElement("span");
+    wrap.className = "prs-stories";
+    const stories = (sc && sc.stories) || [];
+    if (!stories.length) {
+      const span = document.createElement("span");
+      span.className = "prs-story";
+      span.dataset.state = "none";
+      span.textContent = sc && sc.configured === false ? "n/a" : "none";
+      if (sc && sc.configured === false) {
+        span.title = "Shortcut integration not configured — no story verification possible";
+      }
+      wrap.appendChild(span);
+      return wrap;
+    }
+    for (const st of stories) {
+      const span = document.createElement("span");
+      span.className = "prs-story";
+      span.dataset.verified = st.verified ? "true" : "false";
+      span.textContent = `sc-${st.id}`;
+      span.title = [
+        `Story #${st.id}${st.name ? `: ${st.name}` : ""}`,
+        `found via: ${(st.sources || []).join(", ") || "—"}`,
+        st.verified
+          ? "verified: this PR is attached to the story"
+          : st.error || "not verified against the story",
+      ].join("\n");
+      const href = safeHttpsUrl(st.app_url);
+      if (href) {
+        const a = document.createElement("a");
+        a.href = href;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.className = "prs-story-link";
+        a.appendChild(span);
+        wrap.appendChild(a);
+      } else {
+        wrap.appendChild(span);
+      }
+    }
+    return wrap;
+  }
+
+  function rowKey(pr) {
+    return `${pr.repo || ""}#${pr.number ?? ""}`;
+  }
+
+  // CI cell content: the fetched badge when present, a "…" placeholder
+  // while the progressive fetch is in flight, else the plain badge.
+  function ciCellContent(pr) {
+    if (pr.ci) return ciBadge(pr.ci);
+    if (enrichCi) return checkingBadge("prs-ci");
+    return ciBadge(null);
+  }
+
+  function storyCellContent(pr) {
+    if (pr.shortcut) return storyBadges(pr.shortcut);
+    if (enrichStories) return checkingBadge("prs-story");
+    return document.createElement("span");
   }
 
   function labelBadge(label) {
@@ -263,8 +389,13 @@
     tr.appendChild(stateTd);
 
     const ciTd = document.createElement("td");
-    ciTd.appendChild(ciBadge(pr.ci));
+    ciTd.appendChild(ciCellContent(pr));
     tr.appendChild(ciTd);
+
+    const storyTd = document.createElement("td");
+    storyTd.appendChild(storyCellContent(pr));
+    tr.appendChild(storyTd);
+    rowCells.set(rowKey(pr), { ciTd, storyTd });
 
     const createdTd = cell(fmtDate(pr.created_at));
     createdTd.title = fmtDateTimeTitle(pr.created_at);
@@ -361,9 +492,10 @@
     if (!els.tbody) return;
     if (els.table) els.table.setAttribute("aria-busy", "true");
     els.tbody.replaceChildren();
+    rowCells = new Map();
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 7;
+    td.colSpan = 8;
     td.className = "prs-loader-cell";
     td.appendChild(loaderEl(label));
     tr.appendChild(td);
@@ -378,9 +510,10 @@
     hideTableLoader();
     if (!els.tbody) return;
     els.tbody.replaceChildren();
+    rowCells = new Map();
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 7;
+    td.colSpan = 8;
     td.className = "prs-empty prs-error";
     td.textContent = message;
     tr.appendChild(td);
@@ -392,10 +525,11 @@
     hideTableLoader();
     const rows = sortRows(lastRows, sortSpec);
     els.tbody.replaceChildren();
+    rowCells = new Map();
     if (!rows.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 7;
+      td.colSpan = 8;
       td.className = "prs-empty";
       td.textContent = "No pull requests to show.";
       tr.appendChild(td);
@@ -404,6 +538,92 @@
     }
     for (const pr of rows) {
       els.tbody.appendChild(renderRow(pr));
+    }
+  }
+
+  // --- Progressive per-row enrichment (CI / Shortcut stories) -------
+  //
+  // Ticking "CI status" / "Stories" must not reload the whole table:
+  // each row is fetched through its own per-PR endpoint with a small
+  // concurrency pool, and the row's badge is swapped in place as the
+  // answer arrives. `enrichGen` discards answers from a superseded
+  // run (re-render, toggle off, new load).
+
+  const ENRICH_CONCURRENCY = 4;
+
+  function prEnrichPath(pr, kind, forceRefresh) {
+    const [owner, repo] = String(pr.repo || "").split("/");
+    const base = `${LIST_PATH}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${pr.number}/${kind}`;
+    return forceRefresh ? `${base}?refresh=true` : base;
+  }
+
+  async function fetchPrEnrich(pr, kind, forceRefresh) {
+    const body = await apiFetch(prEnrichPath(pr, kind, forceRefresh));
+    const data = (body && body.data) || {};
+    return kind === "ci" ? data.ci : data.shortcut;
+  }
+
+  function cancelEnrichments() {
+    enrichGen += 1;
+    for (const key of Object.keys(progressNotes)) delete progressNotes[key];
+    renderStatusLine();
+  }
+
+  function kickEnrichments(forceRefresh) {
+    enrichGen += 1;
+    const gen = enrichGen;
+    if (enrichCi) runProgressive(gen, "ci", forceRefresh);
+    if (enrichStories) runProgressive(gen, "stories", forceRefresh);
+  }
+
+  async function runProgressive(gen, kind, forceRefresh) {
+    const rows = lastRows.filter((pr) => pr.repo && pr.number != null);
+    if (!rows.length) return;
+    let done = 0;
+    const label = kind === "ci" ? "CI" : "stories";
+    const queue = rows.slice();
+    const worker = async () => {
+      while (queue.length) {
+        const pr = queue.shift();
+        if (gen !== enrichGen) return;
+        try {
+          const data = await fetchPrEnrich(pr, kind, forceRefresh);
+          if (gen !== enrichGen) return;
+          if (kind === "ci") pr.ci = data;
+          else pr.shortcut = data;
+          const cells = rowCells.get(rowKey(pr));
+          if (cells) {
+            const td = kind === "ci" ? cells.ciTd : cells.storyTd;
+            td.replaceChildren(kind === "ci" ? ciCellContent(pr) : storyCellContent(pr));
+          }
+        } catch (e) {
+          if (gen !== enrichGen) return;
+          const cells = rowCells.get(rowKey(pr));
+          if (cells) {
+            const td = kind === "ci" ? cells.ciTd : cells.storyTd;
+            if (kind === "ci") {
+              td.replaceChildren(ciBadge({ state: "unknown", detail: e.message }));
+            } else {
+              const span = document.createElement("span");
+              span.className = "prs-story";
+              span.dataset.state = "unknown";
+              span.textContent = "n/a";
+              span.title = e.message;
+              td.replaceChildren(span);
+            }
+          }
+        }
+        done += 1;
+        progressNotes[kind] = `${label} ${done}/${rows.length}`;
+        renderStatusLine();
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(ENRICH_CONCURRENCY, rows.length) }, () => worker()),
+    );
+    if (gen === enrichGen) {
+      delete progressNotes[kind];
+      renderStatusLine();
     }
   }
 
@@ -464,45 +684,90 @@
   }
 
   // --- List ---------------------------------------------------------------
+  //
+  // SWR + single-flight: when rows are already on screen, a reload
+  // (tab re-entry, filter change, Refresh) keeps them visible and only
+  // shows a "Refreshing…" note — the table is never blanked. One
+  // in-flight request per query key; a newer load aborts the older
+  // one, and a generation counter stops a stale response from
+  // rendering over a newer one.
+
+  let listInFlight = null; // { key, promise }
+  let listAbort = null;
+  let listGen = 0;
+
+  function listKey() {
+    return [currentRepo, currentState, currentAccount, includeDrafts].join("|");
+  }
 
   async function loadList(refresh) {
     if (!tabVisible || !els.tbody) return;
-    setStatus("Loading…", "pending");
-    showTableLoader("Loading pull requests…");
+    const key = `${listKey()}|${refresh ? "refresh" : ""}`;
+    if (listInFlight && listInFlight.key === key) return listInFlight.promise;
+    if (listAbort) listAbort.abort();
+    listAbort = new AbortController();
+    const signal = listAbort.signal;
+    const gen = ++listGen;
+    const hadRows = lastRows.length > 0;
+    if (hadRows) {
+      setStatus("Refreshing…", "pending");
+    } else {
+      setStatus("Loading…", "pending");
+      showTableLoader("Loading pull requests…");
+    }
+    const promise = (async () => {
+      try {
+        const q = new URLSearchParams();
+        if (currentRepo) q.set("repo", currentRepo);
+        q.set("state", currentState || "open");
+        q.set("limit", "50");
+        // Cross-account aggregation is the server default; send the
+        // filter explicitly so a named account narrows the list.
+        q.set("account", currentAccount || "all");
+        if (includeDrafts) q.set("include_drafts", "true");
+        // Refresh bypasses the server-side response cache so a
+        // just-merged PR disappears immediately.
+        if (refresh) q.set("refresh", "true");
+        const body = await apiFetch(`${LIST_PATH}?${q.toString()}`, signal);
+        if (gen !== listGen) return;
+        const data = (body && body.data) || {};
+        lastRows = data.prs || [];
+        renderRepoFilter(data.repos);
+        renderTable(data);
+        const errs = data.repo_errors || [];
+        const errNote = errs.length
+          ? ` · ${errs.length} repo(s) unreachable (${errs
+              .map((e) => (e.account ? `${e.repo} via ${e.account}` : e.repo))
+              .join(", ")})`
+          : "";
+        setStatus(`${data.count || 0} of ${data.total ?? data.count ?? 0} pull requests${errNote}`, "ok");
+        // CI / story enrichment runs per row on top of the fresh list,
+        // without another full reload.
+        kickEnrichments(refresh === true);
+      } catch (e) {
+        if (gen !== listGen || signal.aborted) return;
+        cancelEnrichments();
+        const msg =
+          e.status === 401
+            ? "GitHub rejected the personal access token — reconnect the integration in Settings → Integrations."
+            : e.status === 400
+              ? e.message
+              : `Failed to load pull requests: ${e.message}`;
+        if (hadRows) {
+          // Keep the stale rows on screen; the failure only shows in
+          // the status line.
+          setStatus(msg, "error");
+        } else {
+          showTableError(msg);
+          setStatus(msg, "error");
+        }
+      }
+    })();
+    listInFlight = { key, promise };
     try {
-      const q = new URLSearchParams();
-      if (currentRepo) q.set("repo", currentRepo);
-      q.set("state", currentState || "open");
-      q.set("limit", "50");
-      // Cross-account aggregation is the server default; send the
-      // filter explicitly so a named account narrows the list.
-      q.set("account", currentAccount || "all");
-      if (enrichCi) q.set("enrich", "true");
-      if (includeDrafts) q.set("include_drafts", "true");
-      // Refresh bypasses the server-side response cache so a
-      // just-merged PR disappears immediately.
-      if (refresh) q.set("refresh", "true");
-      const body = await apiFetch(`${LIST_PATH}?${q.toString()}`);
-      const data = (body && body.data) || {};
-      lastRows = data.prs || [];
-      renderRepoFilter(data.repos);
-      renderTable(data);
-      const errs = data.repo_errors || [];
-      const errNote = errs.length
-        ? ` · ${errs.length} repo(s) unreachable (${errs
-            .map((e) => (e.account ? `${e.repo} via ${e.account}` : e.repo))
-            .join(", ")})`
-        : "";
-      setStatus(`${data.count || 0} of ${data.total ?? data.count ?? 0} pull requests${errNote}`, "ok");
-    } catch (e) {
-      const msg =
-        e.status === 401
-          ? "GitHub rejected the personal access token — reconnect the integration in Settings → Integrations."
-          : e.status === 400
-            ? e.message
-            : `Failed to load pull requests: ${e.message}`;
-      showTableError(msg);
-      setStatus(msg, "error");
+      await promise;
+    } finally {
+      if (listInFlight && listInFlight.promise === promise) listInFlight = null;
     }
   }
 
@@ -578,8 +843,19 @@
     if (els.enrich) {
       els.enrich.addEventListener("change", () => {
         enrichCi = els.enrich.checked;
-        sortSpec = null;
-        loadList();
+        // Enrich (or clear) the currently rendered rows in place —
+        // no full list reload, the table stays visible.
+        if (!enrichCi) cancelEnrichments();
+        renderTable();
+        if (enrichCi) kickEnrichments(false);
+      });
+    }
+    if (els.enrichStories) {
+      els.enrichStories.addEventListener("change", () => {
+        enrichStories = els.enrichStories.checked;
+        if (!enrichStories) cancelEnrichments();
+        renderTable();
+        if (enrichStories) kickEnrichments(false);
       });
     }
     if (els.drafts) {

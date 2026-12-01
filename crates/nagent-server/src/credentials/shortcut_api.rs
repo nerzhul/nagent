@@ -252,6 +252,7 @@ pub async fn list_stories(
     axum::Extension(user): axum::Extension<AuthUser>,
     Query(q): Query<ListStoriesQuery>,
 ) -> Result<Response, AuthError> {
+    let _timer = crate::credentials::api_timing::ApiCallTimer::start("stories_list", user.id);
     let auth = match vault_auth(&state, user.id).await {
         Ok(t) => t,
         Err(resp) => {
@@ -442,6 +443,7 @@ pub async fn get_story(
     axum::Extension(user): axum::Extension<AuthUser>,
     Path(story_id): Path<u64>,
 ) -> Result<Response, AuthError> {
+    let _timer = crate::credentials::api_timing::ApiCallTimer::start("story_detail", user.id);
     let auth = match vault_auth(&state, user.id).await {
         Ok(t) => t,
         Err(resp) => {

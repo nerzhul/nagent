@@ -108,6 +108,14 @@ GET /api/integrations/github/prs?repo=&state=open&limit=&enrich=&account=&includ
 GET /api/integrations/github/prs/{owner}/{repo}/{number}
 → 200 {"data": {"pr": {…row…, account, additions, deletions, changed_files,
                        comments, body (capped at max_body_bytes)}}}
+GET /api/integrations/github/prs/{owner}/{repo}/{number}/ci?refresh=
+→ 200 {"data": {"repo", "number", "account",
+                "ci": {state: success|failure|pending|none|unknown, detail, url}}}
+GET /api/integrations/github/prs/{owner}/{repo}/{number}/shortcut?refresh=
+→ 200 {"data": {"shortcut": {"configured": true|false, "repo", "number", "account",
+                             "candidates": 2,
+                             "stories": [{id, name, app_url, verified: bool,
+                                          sources: ["title"|"branch"|"comment"]}]}}}
 ```
 
 - `state` defaults to `open` and is clamped to `open|closed|all`;
@@ -138,17 +146,38 @@ GET /api/integrations/github/prs/{owner}/{repo}/{number}
   falling back to the combined `…/status` API when the repo has no
   check runs). It costs up to one extra call per returned row
   (after the `limit` truncation), cached per `(repo, sha)` for
-  `cache_ttl_secs` — hence opt-in (the UI's "CI status" checkbox).
-  A failing lookup degrades that row to `{"state": "unknown"}` and
-  never fails the list.
+  `cache_ttl_secs`. The UI no longer uses this flag for its "CI
+  status" checkbox: it enriches **row by row** through
+  `GET …/prs/{owner}/{repo}/{number}/ci` (same data, composed from
+  the cached PR detail + the per-SHA check-runs), so ticking the
+  checkbox never reloads or hides the list — each row's badge
+  updates in place as its answer arrives (concurrency 4, progress
+  shown in the status line as `CI 3/12`). `?enrich=true` stays
+  supported for API clients that want the whole page at once.
+- The per-PR `/shortcut` endpoint backs the **Story** column (the
+  "Stories" checkbox, same progressive row-by-row behavior). It
+  collects candidate Shortcut story ids from the PR title
+  (`sc-123`, legacy `ch123`), the head branch name, and the comments
+  posted by the Shortcut GitHub app (`shortcut[bot]`, matched on
+  `user.type == "Bot"` + login prefix) — the app's comment body
+  carries `app.shortcut.com/<workspace>/story/<id>`. When the
+  `shortcut` vault service is configured, each candidate is verified
+  with `GET /stories/{id}`: `verified: true` only when the story's
+  `branches[].pull_requests[]` contains this PR's
+  `github.com/{owner}/{repo}/pull/{number}` URL. With Shortcut not
+  configured, the GitHub-side candidates are returned unverified
+  (`configured: false`). The composed answer is cached per
+  `(account, repo, number)`; a failing comment or story lookup
+  degrades that row only, never the list.
 - A repo answering 404/403 (access revoked since it was added)
   lands in `repo_errors` instead of failing the whole list; a
   global 401 returns 401 with the reconnect hint; 403/429 with
   `X-RateLimit-Remaining: 0` returns 429 with the `Retry-After`
   hint.
 - Every call writes one `auth_events` row of kind
-  `github_api_prs_<outcome>` / `github_api_pr_<outcome>`. The token
-  never lands on the audit row.
+  `github_api_prs_<outcome>` / `github_api_pr_<outcome>` /
+  `github_api_pr_ci_<outcome>` / `github_api_pr_shortcut_<outcome>`.
+  The token never lands on the audit row.
 - Responses are cached in-process for `cache_ttl_secs` (default
   60 s), keyed by `(user_id, call, args)`.
 
@@ -459,6 +488,17 @@ allowlist = ["ghes.example.com"]
   with a `RateLimited` hint instead of burning requests (403/429
   with `X-RateLimit-Remaining: 0` map to the same error on the
   wire).
+- **Latency observability** — every dashboard handler emits one
+  `info` row `integrations api call {call, elapsed_ms}` (calls:
+  `prs`, `pr`, `pr_ci`, `pr_shortcut`), the aggregators emit
+  `github dashboard prs aggregated* {repos, rows, repo_errors,
+  elapsed_ms, …}`, and each per-repo list read logs
+  `api_list_prs served from cache {cache: "hit"}` when it came from
+  the cache — enough to see fan-out latency vs cache hits in
+  production logs. The UI side never blanks the table on a reload:
+  it keeps the last rows on screen (stale-while-revalidate) and
+  revalidates in the background with a single in-flight request per
+  query (older requests are aborted, 20 s fetch timeout).
 - **Body cap** — issue/PR bodies and file contents are truncated
   at `max_body_bytes` (default 64 KiB) with a `…[truncated]`
   marker before the LLM sees them. The project-analysis tools add

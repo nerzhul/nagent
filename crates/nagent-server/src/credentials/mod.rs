@@ -54,3 +54,39 @@ pub mod shortcut_probe;
 pub use crypto::{decrypt, encrypt, EncryptedSecret};
 pub use key::{CredentialsKey, CredentialsKeyError};
 pub use resolver::{CredentialError, CredentialResolver};
+
+/// One `info`-level timing row per pure-API dashboard call, emitted on
+/// drop so every return path of a handler is covered. Used by the
+/// `github_api` / `shortcut_api` dashboard endpoints to make the list
+/// latency measurable in production logs (`call` + `elapsed_ms`);
+/// the finer per-repo cache hit/miss and aggregation summaries are
+/// logged inside the `nagent-github` / `nagent-shortcut` clients.
+#[cfg(any(feature = "github-agent", feature = "shortcut-api"))]
+pub(crate) mod api_timing {
+    pub(crate) struct ApiCallTimer {
+        call: &'static str,
+        user_id: uuid::Uuid,
+        t0: std::time::Instant,
+    }
+
+    impl ApiCallTimer {
+        pub(crate) fn start(call: &'static str, user_id: uuid::Uuid) -> Self {
+            Self {
+                call,
+                user_id,
+                t0: std::time::Instant::now(),
+            }
+        }
+    }
+
+    impl Drop for ApiCallTimer {
+        fn drop(&mut self) {
+            tracing::info!(
+                user_id = %self.user_id,
+                call = self.call,
+                elapsed_ms = self.t0.elapsed().as_millis() as u64,
+                "integrations api call"
+            );
+        }
+    }
+}

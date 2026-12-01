@@ -30,6 +30,23 @@
 //! - `GET /api/integrations/github/prs/:owner/:repo/:number` —
 //!   single PR detail (diff stats + capped body) for the repo /
 //!   number pair; the repo must be configured.
+//! - `GET /api/integrations/github/prs/:owner/:repo/:number/ci?refresh=`
+//!   — per-PR CI status (`{state, detail, url}`) for the progressive
+//!   per-row enrichment of the dashboard's "CI status" checkbox:
+//!   reads the cached PR detail for the head SHA, then the per-SHA
+//!   check-runs (both cached), so the UI can enrich each row as the
+//!   answers arrive without reloading the list.
+//! - `GET /api/integrations/github/prs/:owner/:repo/:number/shortcut?refresh=`
+//!   — Shortcut story links of one PR: candidate story ids are
+//!   extracted from the PR title (`sc-123` / `ch123`), the head
+//!   branch name, and the comments of the Shortcut GitHub app
+//!   (`shortcut[bot]`); each candidate is then verified against the
+//!   Shortcut API (`GET /stories/{id}` → `branches[].pull_requests[]`
+//!   must contain this PR's URL) when the `shortcut` vault service is
+//!   configured. The composed answer is cached per `(repo, number)`.
+//!   Response: `{"data": {"shortcut": {"configured": bool,
+//!   "stories": [{"id", "name", "app_url", "verified", "sources":
+//!   ["title"|"branch"|"comment"]}]}}}`.
 //! - `GET /api/integrations/github/owners` — the picker's owner
 //!   list: the user's login, the orgs from `GET /user/orgs`, plus
 //!   every owner of an accessible repo (from
@@ -70,6 +87,7 @@ use uuid::Uuid;
 
 use nagent_db::NewAuthEvent;
 use nagent_github::{GithubClient, GithubError};
+use nagent_shortcut::{ShortcutAuth, ShortcutClient};
 
 use crate::auth::error::AuthError;
 use crate::auth::AuthUser;
@@ -82,12 +100,15 @@ const PR_STATES: &[&str] = &["open", "closed", "all"];
 
 /// Per-route state. The `GithubClient` is built once at router
 /// construction so the reqwest connection pool stays warm across
-/// dashboard polls.
+/// dashboard polls. The `ShortcutClient` backs the per-PR
+/// Shortcut-link endpoint (same pattern, built once here so the
+/// cross-service handler has both wire clients).
 #[derive(Clone)]
 pub struct GithubApiState {
     pub store: nagent_db::Db,
     pub key: Arc<CredentialsKey>,
     pub client: GithubClient,
+    pub shortcut: ShortcutClient,
 }
 
 impl std::fmt::Debug for GithubApiState {
@@ -96,6 +117,7 @@ impl std::fmt::Debug for GithubApiState {
             .field("store", &self.store)
             .field("key", &"<redacted>")
             .field("client", &self.client)
+            .field("shortcut", &self.shortcut)
             .finish()
     }
 }
@@ -179,18 +201,33 @@ fn write_api_audit(store: &nagent_db::Db, user_id: Uuid, call: &str, outcome: Pr
 
 /// Read + decrypt one raw `github` vault field. Shared by every
 /// helper below.
-// See `vault_field` for why the `Response` error variant is not boxed.
+// See `vault_field_in` for why the `Response` error variant is not boxed.
 #[allow(clippy::result_large_err)]
 async fn vault_field(
     state: &GithubApiState,
     user_id: Uuid,
     field: &str,
 ) -> Result<Option<SecretString>, Response> {
+    vault_field_in(state, user_id, "github", field).await
+}
+
+/// Read + decrypt one raw vault field of any `service` (`github`,
+/// `shortcut`, …). The `shortcut` reads back the per-PR story-link
+/// endpoint, which needs the Shortcut credential next to the GitHub
+/// one.
+// See `vault_field_in` for why the `Response` error variant is not boxed.
+#[allow(clippy::result_large_err)]
+async fn vault_field_in(
+    state: &GithubApiState,
+    user_id: Uuid,
+    service: &str,
+    field: &str,
+) -> Result<Option<SecretString>, Response> {
     let Ok(row) = state
         .store
         .for_user(user_id)
         .credentials()
-        .fetch("github", field)
+        .fetch(service, field)
         .await
     else {
         return Ok(None);
@@ -206,13 +243,78 @@ async fn vault_field(
         },
     )
     .map_err(|e| {
-        tracing::warn!(user = %user_id, field, error = %e, "github api: vault decrypt failed");
+        tracing::warn!(user = %user_id, service, field, error = %e, "api: vault decrypt failed");
         error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to decrypt the GitHub `{field}` field; re-save it in Settings → Integrations"),
+            format!("failed to decrypt the `{service}` `{field}` field; re-save it in Settings → Integrations"),
         )
     })?;
     Ok(Some(plaintext))
+}
+
+/// The caller's Shortcut credential from the `shortcut` vault service:
+/// the OAuth `access_token` (Bearer) when present, else the classic
+/// `api_token`. `Ok(None)` when the Shortcut integration is not
+/// configured at all — the per-PR link endpoint then reports
+/// `configured: false` with the unverified GitHub-side candidates.
+// See `vault_field_in` for why the `Response` error variant is not boxed.
+#[allow(clippy::result_large_err)]
+async fn shortcut_vault_auth(
+    state: &GithubApiState,
+    user_id: Uuid,
+) -> Result<Option<ShortcutAuth>, Response> {
+    if let Some(access) = vault_field_in(state, user_id, "shortcut", "access_token").await? {
+        if !access.expose_secret().trim().is_empty() {
+            return Ok(Some(ShortcutAuth::Bearer(access)));
+        }
+    }
+    match vault_field_in(state, user_id, "shortcut", "api_token").await? {
+        Some(token) if !token.expose_secret().trim().is_empty() => {
+            Ok(Some(ShortcutAuth::ApiToken(token)))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Shared prelude of the per-PR endpoints: validate
+/// `owner/repo`, require it to be one of the configured
+/// `dashboard_repos`, and resolve it to the `(account, token)` pair
+/// that can read it (persisted `repo_accounts` map, else live
+/// resolution — plan 1795793328177). Returns
+/// `(full_name, account, token)`.
+// See `vault_field_in` for why the `Response` error variant is not boxed.
+#[allow(clippy::result_large_err)]
+async fn resolve_pr_context(
+    state: &GithubApiState,
+    user: &AuthUser,
+    owner: &str,
+    repo: &str,
+) -> Result<(String, String, SecretString), Response> {
+    let full = format!("{owner}/{repo}");
+    if nagent_github::valid_repo_full_name(&full).is_none() {
+        return Err(error_response(
+            StatusCode::BAD_REQUEST,
+            format!("invalid `owner/repo` path segment: `{full}`"),
+        ));
+    }
+    let repos = vault_repos(state, user.id).await?;
+    if !repos.iter().any(|r| r == &full) {
+        return Err(error_response(
+            StatusCode::BAD_REQUEST,
+            format!("`{full}` is not in your configured dashboard repositories"),
+        ));
+    }
+    let accounts = vault_accounts(state, user.id).await?;
+    let persisted = vault_repo_accounts_map(state, user.id).await;
+    let refs: Vec<nagent_github::AccountToken<'_>> = accounts
+        .iter()
+        .map(|(name, token)| nagent_github::AccountToken { name, token })
+        .collect();
+    let (account_name, token) =
+        nagent_github::resolve_repo_account(&state.client, &refs, user.id, &full, Some(&persisted))
+            .await
+            .map_err(map_github_error)?;
+    Ok((full, account_name, token))
 }
 
 /// Every configured account as `(name, token)`, default first
@@ -482,6 +584,7 @@ pub async fn list_prs(
     axum::Extension(user): axum::Extension<AuthUser>,
     Query(q): Query<ListPrsQuery>,
 ) -> Result<Response, AuthError> {
+    let _timer = crate::credentials::api_timing::ApiCallTimer::start("prs", user.id);
     let repos = match vault_repos(&state, user.id).await {
         Ok(r) => r,
         Err(resp) => {
@@ -628,68 +731,37 @@ pub async fn get_pr(
     axum::Extension(user): axum::Extension<AuthUser>,
     Path((owner, repo, number)): Path<(String, String, u64)>,
 ) -> Result<Response, AuthError> {
-    let full = format!("{owner}/{repo}");
-    if nagent_github::valid_repo_full_name(&full).is_none() {
+    let _timer = crate::credentials::api_timing::ApiCallTimer::start("pr", user.id);
+    let (full, account_name, token) = match resolve_pr_context(&state, &user, &owner, &repo).await {
+        Ok(v) => v,
+        Err(resp) => {
+            let outcome = if resp.status() == StatusCode::BAD_REQUEST {
+                ProbeOutcome::BadRequest
+            } else {
+                ProbeOutcome::UpstreamError
+            };
+            write_api_audit(&state.store, user.id, "pr", outcome);
+            return Ok(resp);
+        }
+    };
+    let Some((owner, repo)) = nagent_github::valid_repo_full_name(&full) else {
         write_api_audit(&state.store, user.id, "pr", ProbeOutcome::BadRequest);
         return Ok(error_response(
             StatusCode::BAD_REQUEST,
             format!("invalid `owner/repo` path segment: `{full}`"),
         ));
-    }
-    let repos = match vault_repos(&state, user.id).await {
-        Ok(r) => r,
-        Err(resp) => {
-            write_api_audit(&state.store, user.id, "pr", ProbeOutcome::UpstreamError);
-            return Ok(resp);
-        }
     };
-    if !repos.iter().any(|r| r == &full) {
-        write_api_audit(&state.store, user.id, "pr", ProbeOutcome::BadRequest);
-        return Ok(error_response(
-            StatusCode::BAD_REQUEST,
-            format!("`{full}` is not in your configured dashboard repositories"),
-        ));
-    }
-    // Resolve repo → account across every configured account.
-    let accounts = match vault_accounts(&state, user.id).await {
-        Ok(a) => a,
-        Err(resp) => {
-            write_api_audit(&state.store, user.id, "pr", ProbeOutcome::BadRequest);
-            return Ok(resp);
-        }
-    };
-    let persisted = vault_repo_accounts_map(&state, user.id).await;
-    let refs: Vec<nagent_github::AccountToken<'_>> = accounts
-        .iter()
-        .map(|(name, token)| nagent_github::AccountToken { name, token })
-        .collect();
-    let (account_name, token) = match nagent_github::resolve_repo_account(
-        &state.client,
-        &refs,
-        user.id,
-        &full,
-        Some(&persisted),
-    )
-    .await
-    {
-        Ok(pair) => pair,
-        Err(e) => {
-            let outcome = audit_outcome(&e);
-            write_api_audit(&state.store, user.id, "pr", outcome);
-            return Ok(map_github_error(e));
-        }
-    };
-    match nagent_github::get_pr_detail(
-        &state.client,
-        &token,
-        user.id,
-        &account_name,
-        &owner,
-        &repo,
+    let pq = nagent_github::PrQuery {
+        client: &state.client,
+        token: &token,
+        user_id: user.id,
+        account: &account_name,
+        owner,
+        repo,
         number,
-    )
-    .await
-    {
+        refresh: false,
+    };
+    match nagent_github::get_pr_detail(&pq).await {
         Ok(mut data) => {
             // The dashboard detail is not LLM-facing, but cap the
             // body anyway so a huge PR body never lands in a
@@ -712,6 +784,293 @@ pub async fn get_pr(
             Ok(map_github_error(e))
         }
     }
+}
+
+/// Query string shared by the per-PR enrichment endpoints.
+#[derive(Debug, Deserialize)]
+pub struct PrEnrichQuery {
+    /// Skip the response-cache reads for this call (fresh values
+    /// still write through) — the UI's Refresh button sets it.
+    #[serde(default)]
+    pub refresh: Option<bool>,
+}
+
+/// Cache-tool name for the composed per-PR Shortcut-link answer.
+const API_PR_SHORTCUT_TOOL: &str = "api_pr_shortcut";
+
+/// Merge the story-id candidates found in the PR title, the head
+/// branch name, and the Shortcut app's comments into one deduped
+/// `(id, sources)` list (sorted by id; sources in a stable
+/// title → branch → comment order).
+fn merge_story_candidates(
+    title_ids: &[u64],
+    branch_ids: &[u64],
+    comment_ids: &[u64],
+) -> Vec<(u64, Vec<&'static str>)> {
+    let mut map: std::collections::BTreeMap<u64, Vec<&'static str>> =
+        std::collections::BTreeMap::new();
+    for id in title_ids {
+        map.entry(*id).or_default().push("title");
+    }
+    for id in branch_ids {
+        map.entry(*id).or_default().push("branch");
+    }
+    for id in comment_ids {
+        map.entry(*id).or_default().push("comment");
+    }
+    map.into_iter().collect()
+}
+
+/// `GET /api/integrations/github/prs/:owner/:repo/:number/ci?refresh=`
+///
+/// Per-PR CI status for the dashboard's progressive per-row
+/// enrichment: composes the cached PR detail (head SHA) with the
+/// per-SHA check-runs lookup, and attaches the PR's `/checks` URL.
+/// Audit kind: `github_api_pr_ci_<outcome>`.
+pub async fn get_pr_ci(
+    State(state): State<GithubApiState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    Path((owner, repo, number)): Path<(String, String, u64)>,
+    Query(q): Query<PrEnrichQuery>,
+) -> Result<Response, AuthError> {
+    let _timer = crate::credentials::api_timing::ApiCallTimer::start("pr_ci", user.id);
+    let refresh = q.refresh.unwrap_or(false);
+    let (full, account, token) = match resolve_pr_context(&state, &user, &owner, &repo).await {
+        Ok(v) => v,
+        Err(resp) => {
+            let outcome = if resp.status() == StatusCode::BAD_REQUEST {
+                ProbeOutcome::BadRequest
+            } else {
+                ProbeOutcome::UpstreamError
+            };
+            write_api_audit(&state.store, user.id, "pr_ci", outcome);
+            return Ok(resp);
+        }
+    };
+    let Some((owner, repo)) = nagent_github::valid_repo_full_name(&full) else {
+        write_api_audit(&state.store, user.id, "pr_ci", ProbeOutcome::BadRequest);
+        return Ok(error_response(
+            StatusCode::BAD_REQUEST,
+            format!("invalid `owner/repo` path segment: `{full}`"),
+        ));
+    };
+    let pq = nagent_github::PrQuery {
+        client: &state.client,
+        token: &token,
+        user_id: user.id,
+        account: &account,
+        owner,
+        repo,
+        number,
+        refresh,
+    };
+    match nagent_github::pr_ci_status(&pq).await {
+        Ok(ci) => {
+            write_api_audit(&state.store, user.id, "pr_ci", ProbeOutcome::Ok);
+            Ok(Json(serde_json::json!({
+                "data": { "repo": full, "number": number, "account": account, "ci": ci }
+            }))
+            .into_response())
+        }
+        Err(e) => {
+            let outcome = audit_outcome(&e);
+            write_api_audit(&state.store, user.id, "pr_ci", outcome);
+            Ok(map_github_error(e))
+        }
+    }
+}
+
+/// `GET /api/integrations/github/prs/:owner/:repo/:number/shortcut?refresh=`
+///
+/// Shortcut story links of one PR. Candidate story ids come from the
+/// PR title (`sc-123` / `ch123`), the head branch name, and the
+/// comments posted by the Shortcut GitHub app (`shortcut[bot]`,
+/// detected via `user.type == "Bot"` + login prefix). When the
+/// `shortcut` vault service is configured, each candidate is verified
+/// against `GET /stories/{id}`: the story's
+/// `branches[].pull_requests[]` must contain this PR's URL
+/// (`verified: true`). The composed answer is cached per
+/// `(account, repo, number)`; `?refresh=true` skips the cache read.
+/// Audit kind: `github_api_pr_shortcut_<outcome>`. The Shortcut token
+/// never lands in a response, an audit row, or a log line (AGENTS.md
+/// §6).
+pub async fn get_pr_shortcut(
+    State(state): State<GithubApiState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    Path((owner, repo, number)): Path<(String, String, u64)>,
+    Query(q): Query<PrEnrichQuery>,
+) -> Result<Response, AuthError> {
+    let _timer = crate::credentials::api_timing::ApiCallTimer::start("pr_shortcut", user.id);
+    let refresh = q.refresh.unwrap_or(false);
+    let (full, account, token) = match resolve_pr_context(&state, &user, &owner, &repo).await {
+        Ok(v) => v,
+        Err(resp) => {
+            let outcome = if resp.status() == StatusCode::BAD_REQUEST {
+                ProbeOutcome::BadRequest
+            } else {
+                ProbeOutcome::UpstreamError
+            };
+            write_api_audit(&state.store, user.id, "pr_shortcut", outcome);
+            return Ok(resp);
+        }
+    };
+    let Some((owner, name)) = nagent_github::valid_repo_full_name(&full) else {
+        write_api_audit(
+            &state.store,
+            user.id,
+            "pr_shortcut",
+            ProbeOutcome::BadRequest,
+        );
+        return Ok(error_response(
+            StatusCode::BAD_REQUEST,
+            format!("invalid `owner/repo` path segment: `{full}`"),
+        ));
+    };
+    let args = serde_json::json!({ "repo": full, "number": number });
+    if !refresh {
+        if let Some(cached) = state
+            .client
+            .cache_get_tiered(user.id, &account, API_PR_SHORTCUT_TOOL, &args)
+            .await
+        {
+            tracing::debug!(user_id = %user.id, "github api cache hit");
+            write_api_audit(&state.store, user.id, "pr_shortcut", ProbeOutcome::Ok);
+            return match serde_json::from_str::<serde_json::Value>(&cached) {
+                Ok(data) => Ok(Json(serde_json::json!({ "data": data })).into_response()),
+                Err(_) => Ok(error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "corrupt cached shortcut-link payload".into(),
+                )),
+            };
+        }
+    }
+    let pq = nagent_github::PrQuery {
+        client: &state.client,
+        token: &token,
+        user_id: user.id,
+        account: &account,
+        owner,
+        repo: name,
+        number,
+        refresh,
+    };
+    let detail = match nagent_github::get_pr_detail(&pq).await {
+        Ok(d) => d,
+        Err(e) => {
+            let outcome = audit_outcome(&e);
+            write_api_audit(&state.store, user.id, "pr_shortcut", outcome);
+            return Ok(map_github_error(e));
+        }
+    };
+    let title = detail.get("title").and_then(|t| t.as_str()).unwrap_or("");
+    let head_ref = detail
+        .get("head_ref")
+        .and_then(|t| t.as_str())
+        .unwrap_or("");
+    let html_url = detail
+        .get("html_url")
+        .and_then(|u| u.as_str())
+        .unwrap_or("");
+    let title_ids = nagent_github::extract_shortcut_story_ids(title);
+    let branch_ids = nagent_github::extract_shortcut_story_ids(head_ref);
+    // The Shortcut app's comments carry the story link; a comment
+    // fetch failure degrades to "no comment candidates" — it must
+    // never fail the whole endpoint.
+    let mut comment_ids: Vec<u64> = Vec::new();
+    if let Ok(comments) = nagent_github::list_pr_issue_comments(&pq).await {
+        for c in &comments {
+            if nagent_github::is_shortcut_app_comment(c) {
+                if let Some(body) = c.get("body").and_then(|b| b.as_str()) {
+                    comment_ids.extend(nagent_github::extract_shortcut_story_ids(body));
+                }
+            }
+        }
+    }
+    let candidates = merge_story_candidates(&title_ids, &branch_ids, &comment_ids);
+    let auth = match shortcut_vault_auth(&state, user.id).await {
+        Ok(a) => a,
+        Err(resp) => {
+            write_api_audit(
+                &state.store,
+                user.id,
+                "pr_shortcut",
+                ProbeOutcome::UpstreamError,
+            );
+            return Ok(resp);
+        }
+    };
+    let mut stories: Vec<serde_json::Value> = Vec::new();
+    match &auth {
+        Some(auth) => {
+            for (id, sources) in &candidates {
+                match nagent_shortcut::get_story_raw(&state.shortcut, auth, user.id, *id).await {
+                    Ok(story) => {
+                        let urls = nagent_shortcut::story_pull_request_urls(&story);
+                        let verified = urls
+                            .iter()
+                            .any(|u| nagent_github::url_matches_pr(u, owner, name, number))
+                            || (!html_url.is_empty() && urls.iter().any(|u| u == html_url));
+                        let link = nagent_shortcut::project_story_link(&story);
+                        stories.push(serde_json::json!({
+                            "id": link["id"],
+                            "name": link["name"],
+                            "app_url": link["app_url"],
+                            "verified": verified,
+                            "sources": sources,
+                        }));
+                    }
+                    // A deleted / inaccessible story is still a
+                    // candidate — just unverified.
+                    Err(_) => {
+                        stories.push(serde_json::json!({
+                            "id": id,
+                            "name": serde_json::Value::Null,
+                            "app_url": serde_json::Value::Null,
+                            "verified": false,
+                            "sources": sources,
+                            "error": "story not accessible",
+                        }));
+                    }
+                }
+            }
+        }
+        None => {
+            for (id, sources) in &candidates {
+                stories.push(serde_json::json!({
+                    "id": id,
+                    "name": serde_json::Value::Null,
+                    "app_url": serde_json::Value::Null,
+                    "verified": false,
+                    "sources": sources,
+                }));
+            }
+        }
+    }
+    let data = serde_json::json!({
+        "shortcut": {
+            "configured": auth.is_some(),
+            "repo": full,
+            "number": number,
+            "account": account,
+            "candidates": candidates.len(),
+            "stories": stories,
+        }
+    });
+    if let Ok(encoded) = serde_json::to_string(&data) {
+        state
+            .client
+            .cache_put_tiered(
+                user.id,
+                &account,
+                API_PR_SHORTCUT_TOOL,
+                &args,
+                encoded,
+                None,
+            )
+            .await;
+    }
+    write_api_audit(&state.store, user.id, "pr_shortcut", ProbeOutcome::Ok);
+    Ok(Json(serde_json::json!({ "data": data })).into_response())
 }
 
 /// `GET /api/integrations/github/owners?account=` — backing the
@@ -1060,16 +1419,36 @@ pub fn build_github_api_router(state: Arc<crate::AppState>) -> axum::Router<Arc<
         .pool_max_idle_per_host(8)
         .build()
         .expect("github api client must build");
+    // The Shortcut wire client backs the per-PR story-link endpoint;
+    // built once here so its connection pool stays warm too. Its
+    // config is always present in the config layer — when the
+    // `shortcut` vault service has no token, the handler just reports
+    // `configured: false`.
+    let shortcut_cfg: nagent_shortcut::ShortcutConfig = state.config.agents.shortcut.clone().into();
+    let shortcut_http = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .pool_max_idle_per_host(8)
+        .build()
+        .expect("shortcut api client must build");
     let api_state = GithubApiState {
         store,
         key: state.credential_encryption_key(),
         client: GithubClient::new(cfg, http),
+        shortcut: ShortcutClient::new(shortcut_cfg, shortcut_http),
     };
     axum::Router::new()
         .route("/api/integrations/github/prs", axum::routing::get(list_prs))
         .route(
             "/api/integrations/github/prs/:owner/:repo/:number",
             axum::routing::get(get_pr),
+        )
+        .route(
+            "/api/integrations/github/prs/:owner/:repo/:number/ci",
+            axum::routing::get(get_pr_ci),
+        )
+        .route(
+            "/api/integrations/github/prs/:owner/:repo/:number/shortcut",
+            axum::routing::get(get_pr_shortcut),
         )
         .route(
             "/api/integrations/github/owners",
@@ -1080,4 +1459,27 @@ pub fn build_github_api_router(state: Arc<crate::AppState>) -> axum::Router<Arc<
             axum::routing::get(list_owner_repos),
         )
         .with_state(api_state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_story_candidates;
+
+    #[test]
+    fn merge_story_candidates_dedupes_and_keeps_sources() {
+        let merged = merge_story_candidates(&[123, 42], &[42], &[123, 7]);
+        assert_eq!(
+            merged,
+            vec![
+                (7, vec!["comment"]),
+                (42, vec!["title", "branch"]),
+                (123, vec!["title", "comment"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_story_candidates_empty_when_no_hits() {
+        assert!(merge_story_candidates(&[], &[], &[]).is_empty());
+    }
 }

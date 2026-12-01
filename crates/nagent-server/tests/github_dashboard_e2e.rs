@@ -30,6 +30,9 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const TEST_TOKEN: &str = "ghp_dash_e2e_token_0123456789abcdef";
+/// Shortcut API token seeded into the `shortcut` vault service for
+/// the per-PR story-link endpoint tests.
+const SC_TEST_TOKEN: &str = "sc_dash_e2e_token_0123456789abcdef";
 
 async fn connect_db(cfg: &nagent_server::config::AuthConfig) -> nagent_db::Db {
     let opts: nagent_db::DbOptions = cfg.into();
@@ -91,6 +94,19 @@ impl Fixture {
     }
 
     async fn start_with(paged: bool) -> Self {
+        Self::start_with_router(paged, route).await
+    }
+
+    /// Loopback mock for the Shortcut API (used by the per-PR
+    /// story-link endpoint test — same wire pattern as `route`).
+    async fn start_shortcut() -> Self {
+        Self::start_with_router(false, shortcut_route).await
+    }
+
+    async fn start_with_router(
+        paged: bool,
+        router: fn(&str, bool, bool) -> (u16, &'static str, String),
+    ) -> Self {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -105,6 +121,7 @@ impl Fixture {
                 };
                 let req_clone = req_clone.clone();
                 let paged = paged;
+                let router = router;
                 let extra = extra_clone.load(std::sync::atomic::Ordering::SeqCst);
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
@@ -134,7 +151,7 @@ impl Fixture {
                         .nth(1)
                         .unwrap_or("/")
                         .to_string();
-                    let (status, reason, body) = route(&target, paged, extra);
+                    let (status, reason, body) = router(&target, paged, extra);
                     let resp = format!(
                         "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\n\
                          content-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -377,6 +394,55 @@ fn route(target: &str, paged: bool, extra: bool) -> (u16, &'static str, String) 
                 "body": "the body",
             })),
         ),
+        // PR #11 — the per-PR /ci and /shortcut endpoints' target:
+        // title + branch reference sc-42, head sha9 (whose check-runs
+        // answer failure below).
+        "/repos/octo/hello/pulls/11" => (
+            200,
+            "OK",
+            json(serde_json::json!({
+                "number": 11,
+                "title": "sc-42 Fix login",
+                "state": "open",
+                "draft": false,
+                "user": {"login": "octo"},
+                "labels": [],
+                "head": {"ref": "sc-42-fix-login", "sha": "sha9"},
+                "base": {"ref": "main"},
+                "created_at": "2026-11-20T10:00:00Z",
+                "updated_at": "2026-11-27T10:00:00Z",
+                "html_url": "https://github.com/octo/hello/pull/11",
+                "additions": 5,
+                "deletions": 1,
+                "changed_files": 1,
+                "comments": 2,
+                "body": "the body",
+            })),
+        ),
+        // The issue-comment thread of PR #11: the Shortcut app's bot
+        // comment carries the story links (sc-42 verified upstream,
+        // sc-99 not attached to this PR); the human comment's sc-77
+        // must be ignored (not the app).
+        "/repos/octo/hello/issues/11/comments" => (
+            200,
+            "OK",
+            json(serde_json::json!([
+                {
+                    "id": 1,
+                    "user": {"login": "shortcut[bot]", "type": "Bot"},
+                    "body": "Shortcut stories: [sc-42](https://app.shortcut.com/acme/story/42) and sc-99",
+                    "created_at": "2026-11-27T10:05:00Z",
+                    "html_url": "https://github.com/octo/hello/pull/11#issuecomment-1"
+                },
+                {
+                    "id": 2,
+                    "user": {"login": "octo", "type": "User"},
+                    "body": "relates to sc-77 maybe",
+                    "created_at": "2026-11-27T10:06:00Z",
+                    "html_url": "https://github.com/octo/hello/pull/11#issuecomment-2"
+                }
+            ])),
+        ),
         // CI check-runs per head SHA (used by ?enrich=true).
         "/repos/octo/hello/commits/sha9/check-runs" => (
             200,
@@ -422,6 +488,50 @@ fn route(target: &str, paged: bool, extra: bool) -> (u16, &'static str, String) 
     }
 }
 
+/// Route table for the loopback **Shortcut** API mock: story 42 has
+/// PR octo/hello#11 attached (→ `verified: true`), story 99 does not.
+fn shortcut_route(target: &str, _paged: bool, _extra: bool) -> (u16, &'static str, String) {
+    let path = target.split('?').next().unwrap_or(target);
+    let json = |v: serde_json::Value| v.to_string();
+    match path {
+        "/stories/42" => (
+            200,
+            "OK",
+            json(serde_json::json!({
+                "id": 42,
+                "name": "Fix login",
+                "app_url": "https://app.shortcut.com/acme/story/42",
+                "branches": [{
+                    "name": "sc-42-fix-login",
+                    "pull_requests": [
+                        {"id": 9001, "url": "https://github.com/octo/hello/pull/11", "title": "sc-42 Fix login"}
+                    ]
+                }]
+            })),
+        ),
+        "/stories/99" => (
+            200,
+            "OK",
+            json(serde_json::json!({
+                "id": 99,
+                "name": "Other work",
+                "app_url": "https://app.shortcut.com/acme/story/99",
+                "branches": [{
+                    "name": "other",
+                    "pull_requests": [
+                        {"id": 9002, "url": "https://github.com/octo/other/pull/5"}
+                    ]
+                }]
+            })),
+        ),
+        _ => (
+            404,
+            "Not Found",
+            json(serde_json::json!({"message": "Not Found"})),
+        ),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // App boot
 // ---------------------------------------------------------------------------
@@ -433,7 +543,23 @@ async fn boot_dashboard_app(
     fx: &Fixture,
     seed_vault: bool,
 ) -> (axum::Router, String, Arc<nagent_server::AppState>) {
+    boot_app(fx, None, seed_vault).await
+}
+
+/// Boot the test app like [`boot_dashboard_app`], optionally also
+/// wiring the loopback Shortcut mock (`shortcut_fx`): the
+/// `[agents.shortcut]` base URL / allowlist point at it, the
+/// `SHORTCUT_SERVICE` is registered, and (when `seed_vault`) an
+/// `api_token` is seeded into the `shortcut` vault service — that is
+/// what makes the per-PR `/shortcut` endpoint report
+/// `configured: true` and verify stories against the mock.
+async fn boot_app(
+    fx: &Fixture,
+    shortcut_fx: Option<&Fixture>,
+    seed_vault: bool,
+) -> (axum::Router, String, Arc<nagent_server::AppState>) {
     use nagent_agents::github_service::GITHUB_SERVICE;
+    use nagent_agents::shortcut_service::SHORTCUT_SERVICE;
     use nagent_agents::ServiceRegistry;
     use nagent_server::credentials::{CredentialResolver, CredentialsKey};
 
@@ -474,7 +600,15 @@ async fn boot_dashboard_app(
     };
     Arc::make_mut(&mut builder.config).agents.github.base_url = fx.base_url();
     Arc::make_mut(&mut builder.config).agents.github.allowlist = vec!["127.0.0.1".to_string()];
-    let services = Arc::new(ServiceRegistry::new(&[GITHUB_SERVICE]));
+    if let Some(sc) = shortcut_fx {
+        Arc::make_mut(&mut builder.config).agents.shortcut.base_url = sc.base_url();
+        Arc::make_mut(&mut builder.config).agents.shortcut.allowlist =
+            vec!["127.0.0.1".to_string()];
+    }
+    let services = match shortcut_fx {
+        Some(_) => Arc::new(ServiceRegistry::new(&[GITHUB_SERVICE, SHORTCUT_SERVICE])),
+        None => Arc::new(ServiceRegistry::new(&[GITHUB_SERVICE])),
+    };
     let state = builder
         .with_auth(auth_store.clone())
         .with_credential_resolver(Arc::new(resolver), key.clone())
@@ -524,6 +658,33 @@ async fn boot_dashboard_app(
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::NO_CONTENT, "PUT credentials");
+        if shortcut_fx.is_some() {
+            let resp = app
+                .clone()
+                .oneshot(
+                    HttpRequest::builder()
+                        .method("PUT")
+                        .uri("/api/integrations/shortcut/credentials")
+                        .header(axum::http::header::AUTHORIZATION, &bearer)
+                        .header(axum::http::header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            serde_json::json!({
+                                "fields": {
+                                    "api_token": SC_TEST_TOKEN,
+                                }
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::NO_CONTENT,
+                "PUT shortcut credentials"
+            );
+        }
     }
 
     (app, bearer, state)
@@ -893,6 +1054,127 @@ async fn pr_detail_endpoint_is_gated_on_configured_repos() {
     )
     .await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn pr_ci_endpoint_composes_detail_and_check_runs() {
+    let fx = Fixture::start().await;
+    let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
+
+    // PR #11's head sha9 has one success + one failure check run →
+    // the per-PR endpoint answers `failure` with the /checks URL.
+    let resp = get(
+        app.clone(),
+        &bearer,
+        "/api/integrations/github/prs/octo/hello/11/ci",
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    let ci = &body["data"]["ci"];
+    assert_eq!(ci["state"], "failure");
+    assert_eq!(ci["url"], "https://github.com/octo/hello/pull/11/checks");
+    assert_eq!(body["data"]["repo"], "octo/hello");
+    assert_eq!(body["data"]["number"], 11);
+
+    // Repo not in dashboard_repos → 400 (never reaches upstream).
+    let before = fx.requests().len();
+    let resp = get(
+        app.clone(),
+        &bearer,
+        "/api/integrations/github/prs/octo/nope/1/ci",
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(fx.requests().len(), before);
+}
+
+#[tokio::test]
+async fn pr_shortcut_endpoint_detects_and_verifies_stories() {
+    let fx = Fixture::start().await;
+    let sc = Fixture::start_shortcut().await;
+    let (app, bearer, _state) = boot_app(&fx, Some(&sc), true).await;
+
+    // PR #11: title + branch say sc-42, the Shortcut bot comment adds
+    // sc-42 and sc-99; the human comment's sc-77 must be ignored.
+    let resp = get(
+        app.clone(),
+        &bearer,
+        "/api/integrations/github/prs/octo/hello/11/shortcut",
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    let shortcut = &body["data"]["shortcut"];
+    assert_eq!(shortcut["configured"], true);
+    let stories = shortcut["stories"].as_array().expect("stories array");
+
+    let s42 = stories.iter().find(|s| s["id"] == 42).expect("story 42");
+    assert_eq!(s42["verified"], true, "PR 11 is attached to story 42");
+    assert_eq!(s42["name"], "Fix login");
+    assert_eq!(s42["app_url"], "https://app.shortcut.com/acme/story/42");
+    let sources = s42["sources"].as_array().expect("sources");
+    for expected in ["title", "branch", "comment"] {
+        assert!(
+            sources.iter().any(|s| s == expected),
+            "source `{expected}` missing from {sources:?}"
+        );
+    }
+
+    let s99 = stories.iter().find(|s| s["id"] == 99).expect("story 99");
+    assert_eq!(s99["verified"], false, "PR 11 is not attached to story 99");
+
+    assert!(
+        stories.iter().all(|s| s["id"] != 77),
+        "human (non-app) comments must not contribute candidates"
+    );
+
+    // Second call is served from the composed cache: no new upstream
+    // hits on either mock.
+    let gh_before = fx.requests().len();
+    let sc_before = sc.requests().len();
+    let resp = get(
+        app.clone(),
+        &bearer,
+        "/api/integrations/github/prs/octo/hello/11/shortcut",
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(fx.requests().len(), gh_before, "github mock re-hit");
+    assert_eq!(sc.requests().len(), sc_before, "shortcut mock re-hit");
+
+    // Repo not in dashboard_repos → 400.
+    let resp = get(
+        app.clone(),
+        &bearer,
+        "/api/integrations/github/prs/octo/nope/1/shortcut",
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn pr_shortcut_endpoint_degrades_when_shortcut_not_configured() {
+    let fx = Fixture::start().await;
+    let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
+
+    // No `shortcut` vault rows: the endpoint still reports the
+    // GitHub-side candidates (title / branch / app comment), all
+    // unverified, with configured=false.
+    let resp = get(
+        app,
+        &bearer,
+        "/api/integrations/github/prs/octo/hello/11/shortcut",
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    let shortcut = &body["data"]["shortcut"];
+    assert_eq!(shortcut["configured"], false);
+    let stories = shortcut["stories"].as_array().expect("stories array");
+    let s42 = stories.iter().find(|s| s["id"] == 42).expect("story 42");
+    assert_eq!(s42["verified"], false);
+    assert!(s42.get("name").is_none() || s42["name"].is_null());
 }
 
 #[tokio::test]

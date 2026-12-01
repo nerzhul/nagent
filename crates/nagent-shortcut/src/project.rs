@@ -46,6 +46,55 @@ pub fn project_story_detail(s: &Value) -> Value {
     p
 }
 
+/// Every pull-request URL attached to a story: collected from the
+/// top-level `pull_requests[]` (defensive — some API revisions expose
+/// it directly) and from `branches[].pull_requests[]` (the canonical
+/// location: each branch carries the PRs linked to it, usually one).
+/// Each entry's `url` is the VCS pull-request URL
+/// (`https://github.com/<owner>/<repo>/pull/<n>` for GitHub).
+pub fn story_pull_request_urls(s: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let push = |u: &str, out: &mut Vec<String>| {
+        if !out.iter().any(|e| e == u) {
+            out.push(u.to_string());
+        }
+    };
+    // Canonical location first: branches[].pull_requests[].
+    if let Some(branches) = s.get("branches").and_then(|v| v.as_array()) {
+        for br in branches {
+            if let Some(prs) = br.get("pull_requests").and_then(|v| v.as_array()) {
+                for pr in prs {
+                    if let Some(u) = pr.get("url").and_then(|u| u.as_str()) {
+                        push(u, &mut out);
+                    }
+                }
+            }
+        }
+    }
+    // Defensive: a top-level pull_requests[] (some API revisions).
+    if let Some(arr) = s.get("pull_requests").and_then(|v| v.as_array()) {
+        for pr in arr {
+            if let Some(u) = pr.get("url").and_then(|u| u.as_str()) {
+                push(u, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// Project one Shortcut story object into the link-check shape: the
+/// identity fields the dashboard badge needs plus the attached PR
+/// URLs, so the caller can verify whether a given GitHub PR is in the
+/// story (see `nagent_github::url_matches_pr` on the server side).
+pub fn project_story_link(s: &Value) -> Value {
+    json!({
+        "id": s.get("id"),
+        "name": s.get("name"),
+        "app_url": s.get("app_url"),
+        "pull_request_urls": story_pull_request_urls(s),
+    })
+}
+
 /// Project one Shortcut story comment into the dashboard row.
 /// The text is returned in full (the dashboard renders it as
 /// markdown); the LLM tools cap it separately via
@@ -288,6 +337,54 @@ mod tests {
             json!({"id": 5, "author_id": "uuid", "text": "looks good", "created_at": "2026-01-01"});
         let p = project_comment(&c);
         assert_eq!(p["text"], json!("looks good"));
+    }
+
+    #[test]
+    fn story_pull_request_urls_collects_branch_and_top_level_prs() {
+        let raw = json!({
+            "id": 123,
+            "branches": [
+                {"name": "sc-123-fix", "pull_requests": [
+                    {"id": 9001, "url": "https://github.com/octo/hello/pull/7", "title": "Fix"}
+                ]},
+                {"name": "other", "pull_requests": [
+                    {"id": 9002, "url": "https://github.com/octo/hello/pull/8"}
+                ]},
+            ],
+            "pull_requests": [
+                {"url": "https://github.com/octo/hello/pull/7"},
+                {"url": "https://gitlab.com/x/y/-/merge_requests/3"}
+            ],
+        });
+        let urls = story_pull_request_urls(&raw);
+        assert_eq!(
+            urls,
+            vec![
+                "https://github.com/octo/hello/pull/7".to_string(),
+                "https://github.com/octo/hello/pull/8".to_string(),
+                "https://gitlab.com/x/y/-/merge_requests/3".to_string(),
+            ]
+        );
+        // Missing sections degrade to an empty list.
+        assert!(story_pull_request_urls(&json!({"id": 1})).is_empty());
+    }
+
+    #[test]
+    fn project_story_link_keeps_identity_and_pr_urls() {
+        let raw = json!({
+            "id": 123,
+            "name": "Fix login",
+            "app_url": "https://app.shortcut.com/ws/story/123",
+            "branches": [{"pull_requests": [{"url": "https://github.com/o/r/pull/7"}]}],
+        });
+        let p = project_story_link(&raw);
+        assert_eq!(p["id"], 123);
+        assert_eq!(p["name"], "Fix login");
+        assert_eq!(p["app_url"], "https://app.shortcut.com/ws/story/123");
+        assert_eq!(
+            p["pull_request_urls"],
+            json!(["https://github.com/o/r/pull/7"])
+        );
     }
 
     #[test]
