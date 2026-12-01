@@ -151,7 +151,7 @@ rand = { version = "0.8", default-features = false, features = ["std", "getrando
 # Session expiry lives in the DB row, not the cookie; the cookie itself is
 # written through axum's `Set-Cookie` header, so the `cookie` crate is gone.
 hex = "0.4"
-base64 = "0.22"
+base64 = "0.23"
 sha2 = "0.10"
 # WAV encoder for /v1/audio/speech. Always on so MockSynthesizer
 # works without the `tts` feature.
