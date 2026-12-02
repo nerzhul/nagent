@@ -680,6 +680,30 @@ function applyMarkdown(bubbleEl, text) {
       bubbleEl.insertBefore(card, replayBtn);
     }
   }
+  // Pending approval cards are direct children of the bubble too —
+  // and a `requestAnimationFrame` render scheduled by the LAST
+  // content delta can fire AFTER `appendApprovalCard` created the
+  // card (the tool_call / tool_result frames are processed before
+  // the pending frame runs). Without this re-mount the card was
+  // destroyed by the `innerHTML` reset above and the user had no
+  // way to authorize until a full page reload (renderHistory has
+  // no rAF race and re-created the card).
+  if (bubbleEl._approvalCards && bubbleEl._approvalCards.length > 0) {
+    const replayBtn = bubbleEl._replayBtn;
+    for (const card of bubbleEl._approvalCards) {
+      bubbleEl.insertBefore(card, replayBtn);
+    }
+  }
+  // Same for the "Préparation de la réponse…" placeholder: while
+  // `--tool-pending` hides the prose, the placeholder is the only
+  // visible indicator — re-mount it so a mid-pending content tick
+  // does not leave the bubble looking frozen.
+  if (
+    bubbleEl.classList.contains("chat-message--tool-pending")
+    && bubbleEl._toolLoadingEl
+  ) {
+    bubbleEl.appendChild(bubbleEl._toolLoadingEl);
+  }
   // The reasoning `<details>` pill is wiped by the `innerHTML` reset
   // above too. Re-mount it in its original slot (above the markdown
   // body) so the collapsed "Reasoning" pill survives content ticks —
@@ -2076,6 +2100,13 @@ function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, args })
   const result = document.createElement("span");
   result.className = "chat-approval-card__result";
   card.appendChild(result);
+  // Track on the bubble so `applyMarkdown`'s innerHTML reset can
+  // re-mount the card (same pattern as `_weatherCards`). Drop any
+  // replaced card from the tracker first so it is not re-mounted.
+  assistantEl._approvalCards = (assistantEl._approvalCards || []).filter(
+    (c) => c !== existing && c.dataset.toolId !== toolCallId,
+  );
+  assistantEl._approvalCards.push(card);
   // Insert just before the replay button so the visual flow reads
   // [tool trace] → [approval card] → [weather card] → [🔊]. When the
   // assistant bubble has no replay button yet (e.g. a paused round
@@ -3569,10 +3600,14 @@ function setAssistantToolPending(assistantEl, loading) {
     el.className = "chat-message__tool-loading";
     el.textContent = "Préparation de la réponse\u2026";
     assistantEl.appendChild(el);
+    // Tracked so `applyMarkdown`'s innerHTML reset can re-mount it
+    // while the pending state is active (cleared on the way out).
+    assistantEl._toolLoadingEl = el;
     return;
   }
   assistantEl.classList.remove("chat-message--tool-pending");
   if (placeholder) placeholder.remove();
+  assistantEl._toolLoadingEl = null;
 }
 
 // Walk up the DOM tree to find the assistant bubble that owns a
