@@ -377,6 +377,38 @@ pub struct NewMcpServer {
     pub tool_allowlist: String,
 }
 
+// ---- Per-user LLM providers (plan 1796220971384 phase 1) ----------------
+
+/// One row of the `llm_providers` table. The API key is NOT stored
+/// here — it lives in the credentials vault under service
+/// `llm_provider_<name>`, field `api_key` (AGENTS.md §6).
+#[derive(Debug, Clone)]
+pub struct LlmProviderRow {
+    pub id: Uuid,
+    pub name: String,
+    /// `"openai"` | `"anthropic"` | `"mistral"` | `"ollama"`.
+    pub kind: String,
+    pub base_url: String,
+    pub default_model: String,
+    /// Raw JSON text: `"all"` or `["model-id", …]` — display filter only.
+    pub visible_models: String,
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Parameters for [`crate::llm_providers::LlmProviders::create`] /
+/// `update`. `visible_models` is the raw JSON text (`"all"` or an array).
+#[derive(Debug, Clone)]
+pub struct NewLlmProvider {
+    pub name: String,
+    pub kind: String,
+    pub base_url: String,
+    pub default_model: String,
+    pub visible_models: String,
+    pub enabled: bool,
+}
+
 // ---- GitHub L2 cache (plan 1795894436141 residual §1) ------------------
 
 /// One row of the `github_cache` table — the persistent second

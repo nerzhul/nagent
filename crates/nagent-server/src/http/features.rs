@@ -58,6 +58,24 @@
 use std::sync::Arc;
 
 use axum::extract::State;
+
+/// One model entry in a [`ModelGroup`]: the bare upstream id plus the
+/// `provider/model` full id the chat request should send.
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelEntry {
+    pub id: String,
+    pub full_id: String,
+}
+
+/// One provider's slice of the model list (plan 1796220971384).
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelGroup {
+    pub provider: String,
+    pub scope: &'static str,
+    pub label: String,
+    pub kind: String,
+    pub models: Vec<ModelEntry>,
+}
 use axum::Json;
 use serde::Serialize;
 
@@ -94,6 +112,14 @@ pub struct Features {
     /// the dropdown is never empty.
     #[serde(rename = "llm_models")]
     pub llm_models: Vec<String>,
+    /// Models grouped by provider (plan 1796220971384 phase 2): the
+    /// `internal` instance provider first, then the caller's enabled
+    /// user providers. Each model carries its `provider/model` full id.
+    /// `visible_models` (per provider) is applied here — a display
+    /// filter only, hidden models stay callable via `/v1/chat/completions`.
+    /// Populated only when [`Self::llm_enabled`] is `true`.
+    #[serde(rename = "llm_model_groups")]
+    pub llm_model_groups: Vec<ModelGroup>,
     /// Upstream provider family (`ollama`, `openai-compatible`,
     /// `mistral`) from `[llm].provider`. `None` when the LLM proxy is
     /// not wired. The frontend uses it to pick the right remediation
@@ -168,6 +194,15 @@ impl Features {
     /// [`crate::llm::proxy::UPSTREAM_MODELS_TIMEOUT`]). The fetch
     /// is skipped entirely when LLM is disabled.
     pub async fn from_state(state: &Arc<AppState>) -> Self {
+        Self::from_state_as_user(state, None).await
+    }
+
+    /// `from_state` with the calling user, so the caller's own LLM
+    /// providers join the `llm_model_groups` (plan 1796220971384).
+    pub async fn from_state_as_user(
+        state: &Arc<AppState>,
+        user: Option<&crate::auth::session::AuthUser>,
+    ) -> Self {
         let documents_enabled = state.documents.is_some();
         let llm_enabled = state.llm.is_some();
         let stt_enabled = state.stt.is_some();
@@ -189,6 +224,17 @@ impl Features {
             .llm
             .as_ref()
             .map(|llm_state| llm_state.cfg.provider.as_str().to_string());
+
+        // Plan 1796220971384 phase 2: per-provider model groups —
+        // `internal` first, then the caller's enabled user providers.
+        // Each upstream fetch is bounded by `UPSTREAM_MODELS_TIMEOUT`
+        // and best-effort: a down user provider degrades to its
+        // `default_model` entry instead of failing the whole endpoint.
+        let llm_model_groups = if let Some(llm_state) = state.llm.as_ref() {
+            build_model_groups(state, llm_state, user).await
+        } else {
+            Vec::new()
+        };
 
         // Agent registry: empty when the master `agents.enabled`
         // toggle is off OR when no individual agent cargo
@@ -220,6 +266,7 @@ impl Features {
             documents_enabled,
             llm_enabled,
             llm_models,
+            llm_model_groups,
             llm_provider,
             stt_enabled,
             tts_enabled,
@@ -243,8 +290,105 @@ impl Features {
 /// reads every optional sub-state to build the snapshot. This is
 /// the only handler outside `http/` and `app.rs` that names
 /// `AppState`.
-pub async fn features_handler(State(state): State<Arc<AppState>>) -> Json<Features> {
-    Json(Features::from_state(&state).await)
+pub async fn features_handler(
+    State(state): State<Arc<AppState>>,
+    auth_user: Option<axum::Extension<crate::auth::session::AuthUser>>,
+) -> Json<Features> {
+    Json(Features::from_state_as_user(&state, auth_user.as_ref().map(|axum::Extension(u)| u)).await)
+}
+
+/// Build the per-provider model groups (plan 1796220971384 phase 2).
+/// `internal` first, then each of the caller's enabled user providers;
+/// each group's models are filtered by the provider's `visible_models`
+/// (display filter only) and carry `provider/model` full ids.
+async fn build_model_groups(
+    state: &Arc<AppState>,
+    llm_state: &crate::state::LlmState,
+    user: Option<&crate::auth::session::AuthUser>,
+) -> Vec<ModelGroup> {
+    use crate::llm::providers::INTERNAL_PROVIDER_ID;
+    use crate::llm::resolve::filter_visible;
+
+    let mut groups = Vec::new();
+    let cfg = llm_state.client.cfg();
+    let internal_models = crate::llm::proxy::fetch_upstream_model_list(&llm_state.client).await;
+    let internal_models = filter_visible(internal_models, &cfg.visible_models);
+    groups.push(ModelGroup {
+        provider: INTERNAL_PROVIDER_ID.to_string(),
+        scope: "internal",
+        label: format!("Internal ({})", cfg.provider.as_str()),
+        kind: cfg.provider.as_str().to_string(),
+        models: internal_models
+            .into_iter()
+            .map(|id| ModelEntry {
+                full_id: format!("{INTERNAL_PROVIDER_ID}/{id}"),
+                id,
+            })
+            .collect(),
+    });
+
+    let (Some(auth), Some(user)) = (state.auth.as_ref(), user) else {
+        return groups;
+    };
+    let rows = match auth.store.for_user(user.id).llm_providers().list().await {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(error = %e, "failed to list llm providers for features; internal only");
+            return groups;
+        }
+    };
+    for row in rows.into_iter().filter(|r| r.enabled) {
+        let api_key = match auth.credentials_key.as_ref() {
+            Some(key) => auth
+                .store
+                .for_user(user.id)
+                .credentials()
+                .fetch(&crate::llm::providers::vault_service(&row.name), "api_key")
+                .await
+                .ok()
+                .flatten()
+                .and_then(|cred| {
+                    let sealed = crate::credentials::crypto::EncryptedSecret::from(&cred);
+                    crate::credentials::crypto::decrypt(key.as_ref(), &sealed)
+                        .ok()
+                        .map(|s| secrecy::ExposeSecret::expose_secret(&s).to_string())
+                }),
+            None => None,
+        };
+        let auth = match row.kind.as_str() {
+            "anthropic" => {
+                let mut tmp = llm_state.client.cfg().clone();
+                tmp.api_key = api_key.clone();
+                crate::llm::anthropic::auth_headers(&tmp)
+            }
+            _ => crate::llm::client::bearer_header(api_key.as_deref())
+                .into_iter()
+                .collect::<Vec<_>>(),
+        };
+        let models = crate::llm::proxy::fetch_models_for(
+            &llm_state.client.http,
+            &row.base_url,
+            &auth,
+            &row.default_model,
+        )
+        .await;
+        let models = filter_visible(models, &row.visible_models);
+        let provider_name = row.name.clone();
+        groups.push(ModelGroup {
+            provider: provider_name.clone(),
+            scope: "user",
+            label: row.name,
+            kind: row.kind,
+            models: models
+                .into_iter()
+                .map(|id| ModelEntry {
+                    full_id: format!("{provider_name}/{id}"),
+                    id,
+                })
+                .collect(),
+        });
+    }
+    groups
 }
 
 /// Build the `/api/features` router. Mounted under the protected

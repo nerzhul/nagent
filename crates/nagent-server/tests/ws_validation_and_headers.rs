@@ -88,6 +88,7 @@ async fn start_test_server_with_overrides(
         enabled: llm_enabled,
         base_url: "http://localhost:11434".into(),
         default_model: "llama3.1".into(),
+        visible_models: "\"all\"".into(),
         api_key: None,
         inbound_auth_key: None,
         auth_mode: nagent_server::config::LlmAuthMode::default(),

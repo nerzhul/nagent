@@ -48,6 +48,7 @@ async fn start_test_server_with(
         // but the rate limiter runs before the handler.
         base_url: "http://127.0.0.1:1".into(),
         default_model: "llama3.1".into(),
+        visible_models: "\"all\"".into(),
         api_key: None,
         inbound_auth_key: None,
         auth_mode: LlmAuthMode::default(),

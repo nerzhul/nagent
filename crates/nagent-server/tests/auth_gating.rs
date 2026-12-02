@@ -290,6 +290,7 @@ fn _suppress_unused_warnings() {
         enabled: false,
         base_url: String::new(),
         default_model: String::new(),
+        visible_models: "\"all\"".into(),
         api_key: None,
         inbound_auth_key: None,
         auth_mode: LlmAuthMode::default(),

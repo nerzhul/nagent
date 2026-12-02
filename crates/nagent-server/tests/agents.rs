@@ -244,6 +244,7 @@ fn make_server_cfg(upstream_url: String) -> ServerConfig {
             enabled: true,
             base_url: upstream_url,
             default_model: "llama3.1".into(),
+            visible_models: "\"all\"".into(),
             api_key: None,
             inbound_auth_key: None,
             auth_mode: nagent_server::config::LlmAuthMode::Forward,

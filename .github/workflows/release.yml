@@ -5,9 +5,9 @@ name: release
 # multi-arch build + push happens ONLY here, on version tags (`git tag
 # vX.Y.Z && git push origin vX.Y.Z`).
 #
-# The released image is the headless Mistral one (BACKEND=mock compiles
-# no whisper.cpp, AGENTS=all compiles every chat agent) — the image the
-# deploy/k8s/overlays/mistral overlay runs. arm64 is built under QEMU
+# The released image is the generic headless one (BACKEND=mock compiles
+# no whisper.cpp, AGENTS=all compiles every chat agent; the LLM provider
+# is runtime config, not a build variant). arm64 is built under QEMU
 # emulation; BACKEND=mock keeps that affordable (no whisper.cpp cmake
 # build). No registry/GHA cache on purpose: a shared cache across two
 # platforms in one job would poison itself.
@@ -19,7 +19,7 @@ on:
 
 env:
   REGISTRY_IMAGE: nagent/nagent-server
-  # Headless image knobs (must match `make docker-build-mistral`).
+  # Headless image knobs.
   BACKEND: mock
   AGENTS: all
   PLATFORMS: linux/amd64,linux/arm64
@@ -53,10 +53,10 @@ jobs:
             --build-arg BACKEND="${{ env.BACKEND }}" \
             --build-arg AGENTS="${{ env.AGENTS }}" \
             --push \
-            --tag "${{ env.REGISTRY_IMAGE }}:mistral" \
-            --tag "${{ env.REGISTRY_IMAGE }}:mistral-${GITHUB_REF_NAME}" \
+            --tag "${{ env.REGISTRY_IMAGE }}:latest" \
+            --tag "${{ env.REGISTRY_IMAGE }}:latest-${GITHUB_REF_NAME}" \
             .
 
       - name: Inspect the pushed manifest
         run: |
-          docker buildx imagetools inspect "${{ env.REGISTRY_IMAGE }}:mistral-${GITHUB_REF_NAME}"
+          docker buildx imagetools inspect "${{ env.REGISTRY_IMAGE }}:latest-${GITHUB_REF_NAME}"

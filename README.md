@@ -159,11 +159,13 @@ that disables STT can leave it unset.
 | `STT_ENABLED`                | `true`                                        | STT pipeline   | Master switch for the WebSocket STT pipeline. When `false` the `/ws` upgrade route is not registered, the whisper backend is not built, and the frontend hides every STT control (mic button, language picker, voice oscilloscope, in both Transcript and Discussion modes). Mirrors `[stt].enabled` in TOML. |
 | `LLM_RATE_PER_MIN`           | `30`                                          | Rate limits    | Inbound LLM HTTP requests allowed per source IP per minute (`/v1/chat/completions`, `/v1/models`).           |
 | `LLM_ENABLED`                | `false`                                       | LLM proxy      | Master switch. When `false` the `/v1/*` routes are not registered at all.                                     |
-| `LLM_PROVIDER`               | `ollama`                                      | LLM proxy      | Upstream provider family: `ollama` (default), `mistral`, or `openai-compatible`. Strict parse — a typo is a boot error. Selects the `base_url` / `default_model` / `api_key` defaults and the request-body adaptation. See `docs/llm-configuration.md` §Providers. |
+| `LLM_PROVIDER`               | `ollama`                                      | LLM proxy      | Upstream provider family of the `internal` provider: `ollama` (default), `mistral`, `anthropic`, or `openai-compatible`. Strict parse — a typo is a boot error. Selects the `base_url` / `default_model` / `api_key` defaults and the request-body adaptation. Users can add their own providers at runtime via `POST /api/llm/providers` (see below). See `docs/llm-configuration.md` §Providers. |
+| `LLM_VISIBLE_MODELS`         | `"all"`                                       | LLM proxy      | Display filter for the models the chat UI offers on the `internal` provider: `"all"` or a JSON array of model ids (`["mistral-large-latest"]`). Display only — hidden models stay callable via an explicit `internal/<model>` id. Mirrors `[llm].visible_models`. |
 | `LLM_BASE_URL`               | per provider                                  | LLM proxy      | Base URL of the upstream, any provider (`http://localhost:11434` for ollama, `https://api.mistral.ai/v1` for mistral).                                                            |
 | `LLM_MODEL`                  | per provider                                  | LLM proxy      | Default model for `/v1/chat/completions` when the client omits it (`llama3.1` for ollama, `mistral-small-latest` for mistral).                                                   |
 | `LLM_UPSTREAM_API_KEY`       | _(unset)_                                     | LLM proxy      | Generic outbound bearer token forwarded as `Authorization: Bearer …`, any provider.                                                                                          |
 | `MISTRAL_API_KEY`            | _(unset)_                                     | LLM proxy      | Mistral API key; required when `LLM_PROVIDER=mistral` (startup fails closed without it). Falls back to `LLM_UPSTREAM_API_KEY`.                                                |
+| `ANTHROPIC_API_KEY`          | _(unset)_                                     | LLM proxy      | Anthropic API key; required when `LLM_PROVIDER=anthropic` (startup fails closed without it). Falls back to `LLM_UPSTREAM_API_KEY`. The proxy translates the OpenAI wire protocol to `/v1/messages`. |
 | `LLM_MAX_TOKENS`             | _(unset)_                                     | LLM proxy      | Generic per-response generation cap (tokens) forwarded as top-level `max_tokens` on non-Ollama providers. `ollama_num_predict` is honoured as `max_tokens` when this is unset. |
 | `OLLAMA_BASE_URL`            | `http://localhost:11434`                      | LLM proxy      | Legacy alias for `LLM_BASE_URL`, honoured only when `provider = "ollama"` (the default).                       |
 | `OLLAMA_MODEL`               | `llama3.1`                                    | LLM proxy      | Legacy alias for `LLM_MODEL`, honoured only when `provider = "ollama"`.                                        |
@@ -790,7 +792,7 @@ overlay per cluster.
 | `deploy/k8s/overlays/dev`              | Namespaced service patch for local development (no ingress).                                                  |
 | `deploy/k8s/overlays/prod`             | `stt` namespace, 2 replicas, image pinned to `v0.1.0`, ingress, prod-sized resources, `RUST_LOG` toned down.   |
 | `deploy/k8s/overlays/prod-gpu-nvidia`  | Inherits everything from `prod`, adds only the NVIDIA GPU request + toleration (no duplication).              |
-| `deploy/k8s/overlays/mistral`          | Headless on top of the base: STT off, Whisper resources dropped, Traefik HTTPRoute, 1 replica. See below.     |
+| `deploy/k8s/overlays/dev`, `prod`, `prod-gpu-nvidia` | Environment overlays on top of the base. |
 
 Every overlay expects the two Secrets (`nagent-secrets`, `nagent-config`)
 to exist in its namespace — the base Deployment wires them via `envFrom`
@@ -798,62 +800,7 @@ to exist in its namespace — the base Deployment wires them via `envFrom`
 
 Render any overlay locally with `make kustomize-build-<name>` (see `make help`).
 
-#### Headless Mistral overlay (`overlays/mistral`)
 
-The base already provides the Mistral LLM (`LLM_PROVIDER=mistral`,
-`LLM_MODEL=mistral-large-latest`), mandatory postgres auth
-(`NAGENT_AUTH_ENABLED=true`, `NAGENT_AUTH_DB_BACKEND=postgres`), all chat
-agents (image built with `--build-arg BACKEND=mock --build-arg AGENTS=all`,
-see `make docker-build-mistral`) and TTS off. The `overlays/mistral`
-overlay only adds the headless specifics: `STT_ENABLED=false` (no local
-Whisper at all), deletion of the Whisper model PVC + downloader Job and of
-the `/models` mount, exposure through a Gateway API `HTTPRoute` (Traefik)
-instead of an Ingress, and a single replica.
-
-Cluster prerequisites:
-
-- Traefik with the `kubernetesGateway` provider enabled, a
-  `GatewayClass traefik`, and a `Gateway` with an `https` listener (TLS via
-  cert-manager or an existing certificate). Set the Gateway name (and
-  namespace if it lives elsewhere) plus the real hostname in
-  `overlays/mistral/httproute.yaml`.
-- A postgres database reachable from the cluster (the base NetworkPolicy
-  already allows egress TCP/5432 to private ranges).
-
-Create the two Secrets (templates in `overlays/mistral/secret.example.yaml`;
-never commit real values):
-
-```
-kubectl create secret generic nagent-secrets -n nagent \
-  --from-literal=MISTRAL_API_KEY=... \
-  --from-literal=LLM_API_KEY=... \
-  --from-literal=PG_USERNAME=nagent \
-  --from-literal=PG_PASSWORD=... \
-  --from-literal=WEATHER_API_KEY=...   # optional, enables get_weather
-kubectl create secret generic nagent-config -n nagent \
-  --from-literal=config.toml="$(printf '[auth.credentials]\nkey = "%s"\n' "$(openssl rand -hex 32)")"
-```
-
-The Secret carries **only credentials** (API keys, `PG_USERNAME`,
-`PG_PASSWORD`). The non-secret PG coordinates — `PG_HOST`, `PG_PORT`,
-`PG_DATABASE` — live in the base ConfigMap (`deploy/k8s/base/configmap.yaml`,
-default `postgres:5432/nagent`) and can be overridden per overlay via
-`configMapGenerator`; set the real database host there.
-
-`nagent-secrets` feeds the pod environment (`envFrom`);
-`nagent-config` is mounted at `/etc/nagent/config.toml` (the server's
-system config path) and carries the AES-256-GCM key of the per-user
-credentials vault — without it the credential-backed agents (email,
-caldav, x, github, shortcut) cannot decrypt stored credentials. Postgres
-never auto-bootstraps the first admin (unlike sqlite): create it with the
-CLI after applying the overlay.
-
-The overlay runs a single replica on purpose: the chat permission store
-(pending tool approvals, `crates/nagent-server/src/llm/permission.rs`) is
-in-memory per pod, so scaling out would need session affinity at the
-gateway or a shared store.
-
-Render / apply with `make kustomize-build-mistral` / `make apply-mistral`.
 
 ### Build / run targets
 
@@ -864,24 +811,20 @@ Render / apply with `make kustomize-build-mistral` / `make apply-mistral`.
 - `make run-mock` — in-process mock backend, no model needed (CI / tests).
 - `make run-vulkan` / `make run-cuda` / `make run-hipblas` — GPU backends.
 - `make run-llm` — CPU backend + LLM proxy enabled (`LLM_ENABLED=true`).
-- `make run-mistral` — CPU Whisper backend + LLM proxy pointed at the Mistral API (`LLM_ENABLED=true LLM_PROVIDER=mistral`, requires `WHISPER_MODEL_PATH` + `MISTRAL_API_KEY`).
 - `make docker-build[-<backend>]` and `make docker-run[-gpu-*]` — image and container entry points per backend.
-- `make docker-build-mistral` — headless image for the Mistral k8s overlay (`BACKEND=mock AGENTS=all`: no Whisper compiled in, all agents).
-- `make docker-buildx-mistral` / `make docker-push-mistral` — multi-arch buildx build/push of the same image (`PLATFORMS ?= linux/amd64,linux/arm64`).
-- `make kustomize-build-{base,dev,prod,mistral}` / `make apply-prod` / `make apply-mistral` — Kubernetes workflow.
+- `make kustomize-build-{base,dev,prod}` / `make apply-prod` — Kubernetes workflow.
 
 ### Releasing images (multi-arch)
 
 Normal CI (`ci.yml`) is single-arch (linux/amd64 on ubuntu-latest runners)
 and never pushes an image. Pushing happens only in
 `.github/workflows/release.yml`, triggered by a version tag
-(`git tag vX.Y.Z && git push origin vX.Y.Z`): it builds the headless Mistral
-image (`BACKEND=mock AGENTS=all`) for `linux/amd64,linux/arm64` — arm64 under
-QEMU emulation — and pushes `nagent/nagent-server:mistral` plus
-`:mistral-<tag>`. It requires the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`
-repository secrets. Locally, the same multi-arch build/push is available via
-`make docker-buildx-mistral` (build only, `--load` is incompatible with
-multiple platforms) and `make docker-push-mistral` (build + `--push`).
+(`git tag vX.Y.Z && git push origin vX.Y.Z`): it builds the generic headless
+image (`BACKEND=mock AGENTS=all` — the LLM provider is runtime config, not a
+build variant) for `linux/amd64,linux/arm64` — arm64 under
+QEMU emulation — and pushes `nagent/nagent-server:latest` plus
+`:latest-<tag>`. It requires the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`
+repository secrets.
 
 Every local `cargo build` / `test` / `clippy` run from this repository treats
 warnings as errors: `.cargo/config.toml` sets `[build] rustflags = ["-D",
@@ -966,16 +909,18 @@ server" notice.
 
 3. Open <http://localhost:8080>, click **Discussion**, type a message.
 
-To use the hosted Mistral API instead of a local Ollama, set the
-provider and its key (the server fails closed at boot if the key is
-missing):
+To use a hosted API instead of a local Ollama, set the `internal`
+provider and its key (the server fails closed at boot if a hosted
+provider's key is missing):
 
 ```
-MISTRAL_API_KEY=sk-… make run-mistral
-# equivalent to: LLM_ENABLED=true LLM_PROVIDER=mistral MISTRAL_API_KEY=sk-… \
-#     cargo run -p nagent-server --release \
-#     --features real-backend,tts,all-agents,stt-core/whisper-rs-backend
+LLM_ENABLED=true LLM_PROVIDER=mistral MISTRAL_API_KEY=sk-… make run-llm
 ```
+
+Users can also register their own providers at runtime (Settings → LLM →
+LLM providers, or `POST /api/llm/providers`); the chat model picker then
+shows every provider and routes each request with the `x-llm-provider`
+header or a `provider/model` full id.
 
 See `docs/llm-configuration.md` §Providers for the full contract
 (`provider`, `max_tokens`, per-provider defaults, request-body
@@ -990,7 +935,8 @@ LLM-specific knobs are:
 | Variable                     | Default                  | Meaning                                                           |
 | ---------------------------- | ------------------------ | ----------------------------------------------------------------- |
 | `LLM_ENABLED`                | `false`                  | Master switch; when `false` the `/v1/*` routes are not registered |
-| `LLM_PROVIDER`               | `ollama`                 | Upstream provider: `ollama` (default), `mistral`, `openai-compatible`. Picks the `base_url`/`default_model` defaults and the request-body shape (`options.*` vs `max_tokens`). Strict parse. |
+| `LLM_PROVIDER`               | `ollama`                 | Upstream provider of the `internal` instance provider: `ollama` (default), `mistral`, `anthropic`, `openai-compatible`. Picks the `base_url`/`default_model` defaults and the request-body shape (`options.*` vs `max_tokens`). Strict parse. |
+| `LLM_VISIBLE_MODELS`         | `"all"`                  | Display filter for the chat model picker on the `internal` provider: `"all"` or a JSON array of model ids. Display only. |
 | `LLM_BASE_URL`               | per provider             | Base URL of the upstream, any provider (`https://api.mistral.ai/v1` for mistral) |
 | `LLM_MODEL`                  | per provider             | Default model when the client omits it (`mistral-small-latest` for mistral) |
 | `LLM_UPSTREAM_API_KEY`       | _(unset)_                | Generic outbound bearer token on upstream requests, any provider    |

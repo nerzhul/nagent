@@ -329,6 +329,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(shortcut_api_routes)
             .merge(mount_memories(state.clone()))
             .merge(mount_prompts(state.clone()))
+            .merge(mount_llm_providers())
             .layer(auth_layer);
         // Layer order is applied bottom-up; the LAST `.layer()`
         // becomes the OUTERMOST. The access log is the outermost
@@ -522,4 +523,13 @@ fn mount_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
 /// CSRF middleware applies automatically.
 fn mount_prompts(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::prompts::routes::build_prompts_router(state)
+}
+
+/// Per-user LLM provider registry — `GET/POST /api/llm/providers`,
+/// `PATCH/DELETE /api/llm/providers/:name` (plan 1796220971384 phase
+/// 1). Same mounting contract as `mount_prompts`: only fires inside
+/// the `auth.enabled` block, so the protected subtree's `RequireAuth`
+/// + CSRF middleware applies automatically.
+fn mount_llm_providers() -> Router<Arc<AppState>> {
+    crate::llm::providers::build_llm_providers_router()
 }

@@ -533,10 +533,17 @@
         as a compact pill with a cube icon (added via CSS
         `::before`) so it reads like llama.cpp's model trigger.
       -->
-      <label class="chat-model" title="Select a model">
+      <div class="chat-model" id="chat-model-wrap">
         <span class="chat-model-label">Model</span>
-        <select id="chat-model"></select>
-      </label>
+        <select id="chat-model" hidden></select>
+        <button type="button" id="chat-model-btn" class="chat-model-btn"
+                aria-haspopup="listbox" aria-expanded="false">(no models)</button>
+        <div id="chat-model-dropdown" class="chat-model-dropdown" hidden>
+          <input id="chat-model-filter" type="text" placeholder="Filter models…"
+                 autocomplete="off" spellcheck="false">
+          <ul id="chat-model-options" class="chat-model-options" role="listbox"></ul>
+        </div>
+      </div>
       <button id="chat-record-btn" type="button" data-state="idle"
               aria-label="Start voice recording (Ctrl+Shift+D)"
               title="Start voice recording (Ctrl+Shift+D)">
@@ -872,6 +879,47 @@
       <button id="settings-llm-reset" type="button" class="ghost">
         Reset to defaults
       </button>
+      <div class="settings-row llm-providers-block">
+        <h4 class="settings-subtitle">LLM providers</h4>
+        <p class="settings-section-help">
+          The <em>internal</em> provider is configured by the server
+          operator. Add your own providers here — their API key is
+          stored encrypted and never displayed.
+        </p>
+        <ul id="llm-providers-list" class="llm-providers-list">
+          <li class="chat-integrations-empty">Loading providers…</li>
+        </ul>
+        <form id="llm-provider-add-form" class="llm-provider-form">
+          <div class="llm-provider-form-grid">
+            <input id="llm-provider-name" name="name" type="text" required
+                   placeholder="name (e.g. perso-openai)" pattern="[a-z0-9][a-z0-9\-_]{0,40}">
+            <select id="llm-provider-kind" name="kind">
+              <option value="openai">OpenAI / ChatGPT</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="mistral">Mistral</option>
+              <option value="ollama">Local (OpenAI-compatible / Ollama)</option>
+            </select>
+            <input id="llm-provider-base-url" name="base_url" type="url" required
+                   placeholder="https://…" readonly>
+            <input id="llm-provider-api-key" name="api_key" type="password"
+                   placeholder="API key (stored encrypted)" autocomplete="off">
+          </div>
+          <div class="llm-provider-form-actions">
+            <button type="button" id="llm-provider-list-models" class="ghost">
+              List models
+            </button>
+            <select id="llm-provider-model" name="default_model" disabled>
+              <option value="">(list models first)</option>
+            </select>
+            <button type="submit" class="ghost" id="llm-provider-submit">Add provider</button>
+          </div>
+          <fieldset id="llm-provider-visible-field" class="llm-provider-visible" disabled>
+            <legend>Models shown in the chat picker</legend>
+            <div id="llm-provider-visible-list" class="llm-provider-visible-list"></div>
+          </fieldset>
+        </form>
+        <p id="llm-providers-status" class="mcp-list-status" role="alert" hidden></p>
+      </div>
       <div class="settings-io settings-row">
         <div class="settings-io-actions">
           <button id="settings-export-btn" type="button" class="ghost">
@@ -1191,6 +1239,7 @@
     handlers survive the #app-shell-template clone / re-clone cycle.
   -->
   <script type="module" src="/static/mcp-settings.js"></script>
+  <script type="module" src="/static/llm-providers-settings.js"></script>
   <!--
     Per-user preferences sync (location / timezone opt-ins).
     Loaded before `chat.js` so `acquireCurrentPreferenceFlags` is

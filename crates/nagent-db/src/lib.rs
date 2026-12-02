@@ -55,6 +55,7 @@ pub mod documents;
 pub mod error;
 pub mod events;
 pub mod github_cache;
+pub mod llm_providers;
 pub mod mcp_servers;
 pub mod memories;
 pub mod migrate;
@@ -78,11 +79,11 @@ pub use pool::{DbEngine, DbOptions};
 // domain module they came from.
 pub use error::Error;
 pub use types::{
-    AuthUser, AuthUserRecord, DocumentRow, GithubCacheRow, McpServerRow, MemoryMeta, MemoryRow,
-    MigrationRow, MigrationStatus, NewAuthEvent, NewGithubCacheEntry, NewMcpServer,
-    NewMemoryRequest, NewPasskeyRecord, NewSavedPrompt, PasskeyRecord, SavedPrompt, SessionRecord,
-    SessionSource, SessionTokenHash, UserCredentialRow, UserPreferences, SESSION_HASH_BYTES,
-    SESSION_TOKEN_BYTES,
+    AuthUser, AuthUserRecord, DocumentRow, GithubCacheRow, LlmProviderRow, McpServerRow,
+    MemoryMeta, MemoryRow, MigrationRow, MigrationStatus, NewAuthEvent, NewGithubCacheEntry,
+    NewLlmProvider, NewMcpServer, NewMemoryRequest, NewPasskeyRecord, NewSavedPrompt,
+    PasskeyRecord, SavedPrompt, SessionRecord, SessionSource, SessionTokenHash, UserCredentialRow,
+    UserPreferences, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -175,6 +176,7 @@ impl Db {
             saved_prompts: saved_prompts::SavedPrompts::new(&self.pool),
             github_cache: github_cache::GithubCache::new(&self.pool),
             mcp_servers: mcp_servers::McpServers::new(&self.pool),
+            llm_providers: llm_providers::LlmProviders::new(&self.pool),
         }
     }
 
@@ -470,6 +472,14 @@ impl UserDb {
     pub fn mcp_servers(&self) -> mcp_servers::ScopedMcpServers {
         mcp_servers::McpServers::new(&self.inner.pool).for_user(self.user_id)
     }
+
+    /// Scoped LLM providers (plan 1796220971384 phase 1): `list` /
+    /// `get` / `create` / `update` / `delete` filter by `user_id`
+    /// automatically, so a route handler cannot read or mutate
+    /// another user's registered providers.
+    pub fn llm_providers(&self) -> llm_providers::ScopedLlmProviders {
+        llm_providers::LlmProviders::new(&self.inner.pool).for_user(self.user_id)
+    }
 }
 
 /// Capability-narrowed handle for unscoped, cross-user
@@ -496,6 +506,7 @@ pub struct AdminDb {
     pub saved_prompts: saved_prompts::SavedPrompts,
     pub github_cache: github_cache::GithubCache,
     pub mcp_servers: mcp_servers::McpServers,
+    pub llm_providers: llm_providers::LlmProviders,
 }
 
 impl AdminDb {
@@ -517,6 +528,7 @@ impl AdminDb {
             saved_prompts: saved_prompts::SavedPrompts::new(pool),
             github_cache: github_cache::GithubCache::new(pool),
             mcp_servers: mcp_servers::McpServers::new(pool),
+            llm_providers: llm_providers::LlmProviders::new(pool),
         }
     }
 }

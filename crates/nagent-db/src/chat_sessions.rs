@@ -20,6 +20,8 @@ pub enum ChatSessionError {
     Sqlx(#[from] sqlx::Error),
     #[error("chat session {0} is not bound to user {1}")]
     NotBound(Uuid, Uuid),
+    #[error("chat session not found")]
+    NotFound,
 }
 
 impl From<Error> for ChatSessionError {
@@ -70,6 +72,32 @@ impl ChatSessions {
             ChatSessions::Postgres(s) => s.touch_and_verify(session_id, user_id).await,
         }
     }
+
+    /// Provider id stored on the session (`None` = the `internal`
+    /// default). Plan 1796220971384 phase 2.
+    pub async fn get_llm_provider(
+        &self,
+        session_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Option<String>, ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.get_llm_provider(session_id, user_id).await,
+            ChatSessions::Postgres(s) => s.get_llm_provider(session_id, user_id).await,
+        }
+    }
+
+    /// Persist the provider a chat session was started with.
+    pub async fn set_llm_provider(
+        &self,
+        session_id: Uuid,
+        user_id: Uuid,
+        provider: Option<&str>,
+    ) -> Result<(), ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.set_llm_provider(session_id, user_id, provider).await,
+            ChatSessions::Postgres(s) => s.set_llm_provider(session_id, user_id, provider).await,
+        }
+    }
 }
 
 /// Per-user scoped view over [`ChatSessions`].
@@ -93,6 +121,27 @@ impl ScopedChatSessions {
     /// refresh its `last_seen_at`.
     pub async fn touch_and_verify(&self, session_id: Uuid) -> Result<(), ChatSessionError> {
         self.inner.touch_and_verify(session_id, self.user_id).await
+    }
+
+    /// Provider id stored on the session (`None` = `internal`).
+    pub async fn get_llm_provider(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<String>, ChatSessionError> {
+        let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
+        self.inner.get_llm_provider(id, self.user_id).await
+    }
+
+    /// Persist the provider the session runs on.
+    pub async fn set_llm_provider(
+        &self,
+        session_id: &str,
+        provider: Option<&str>,
+    ) -> Result<(), ChatSessionError> {
+        let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
+        self.inner
+            .set_llm_provider(id, self.user_id, provider)
+            .await
     }
 }
 
@@ -141,6 +190,43 @@ pub(crate) mod sqlite {
             if updated == 0 {
                 return Err(ChatSessionError::NotBound(session_id, user_id));
             }
+            Ok(())
+        }
+
+        pub async fn get_llm_provider(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+        ) -> Result<Option<String>, ChatSessionError> {
+            let row = sqlx::query(
+                "SELECT llm_provider FROM chat_sessions WHERE id = ?1 AND user_id = ?2",
+            )
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+            use sqlx::Row;
+            Ok(row.and_then(|r| {
+                r.try_get::<Option<String>, _>("llm_provider")
+                    .ok()
+                    .flatten()
+            }))
+        }
+
+        pub async fn set_llm_provider(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+            provider: Option<&str>,
+        ) -> Result<(), ChatSessionError> {
+            sqlx::query(
+                "UPDATE chat_sessions SET llm_provider = ?3 WHERE id = ?1 AND user_id = ?2",
+            )
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
+            .bind(provider)
+            .execute(&self.pool)
+            .await?;
             Ok(())
         }
     }
@@ -192,6 +278,43 @@ pub(crate) mod postgres {
             if updated == 0 {
                 return Err(ChatSessionError::NotBound(session_id, user_id));
             }
+            Ok(())
+        }
+
+        pub async fn get_llm_provider(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+        ) -> Result<Option<String>, ChatSessionError> {
+            let row = sqlx::query(
+                "SELECT llm_provider FROM chat_sessions WHERE id = $1 AND user_id = $2",
+            )
+            .bind(session_id)
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            use sqlx::Row;
+            Ok(row.and_then(|r| {
+                r.try_get::<Option<String>, _>("llm_provider")
+                    .ok()
+                    .flatten()
+            }))
+        }
+
+        pub async fn set_llm_provider(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+            provider: Option<&str>,
+        ) -> Result<(), ChatSessionError> {
+            sqlx::query(
+                "UPDATE chat_sessions SET llm_provider = $3 WHERE id = $1 AND user_id = $2",
+            )
+            .bind(session_id)
+            .bind(user_id)
+            .bind(provider)
+            .execute(&self.pool)
+            .await?;
             Ok(())
         }
     }

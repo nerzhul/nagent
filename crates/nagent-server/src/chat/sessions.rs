@@ -56,6 +56,9 @@ impl axum::response::IntoResponse for RouteError {
     fn into_response(self) -> axum::response::Response {
         use axum::http::StatusCode;
         let (status, msg) = match &self {
+            RouteError::Chat(ChatSessionError::NotFound) => {
+                (StatusCode::NOT_FOUND, "chat session not found".to_string())
+            }
             RouteError::Chat(ChatSessionError::NotBound(_, _)) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "chat sessions unavailable".to_string(),

@@ -1760,7 +1760,7 @@ mod github_cache {
 
 mod mcp_servers {
     use super::*;
-    use crate::types::NewMcpServer;
+    use crate::types::{NewLlmProvider, NewMcpServer};
 
     fn req(name: &str) -> NewMcpServer {
         NewMcpServer {
@@ -1859,6 +1859,107 @@ mod mcp_servers {
         assert!(db
             .for_user(alice)
             .mcp_servers()
+            .list()
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn llm_providers_crud_scoped_per_user() {
+        // Plan 1796220971384 phase 1: per-user LLM provider rows.
+        fn req(name: &str) -> NewLlmProvider {
+            NewLlmProvider {
+                name: name.to_string(),
+                kind: "openai".to_string(),
+                base_url: "https://api.openai.com/v1".to_string(),
+                default_model: "gpt-4o".to_string(),
+                visible_models: "\"all\"".to_string(),
+                enabled: true,
+            }
+        }
+
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice-llm@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bob = db
+            .admin()
+            .users
+            .create("bob-llm@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+
+        let created = db
+            .for_user(alice)
+            .llm_providers()
+            .create(req("perso-openai"))
+            .await
+            .expect("create");
+        assert_eq!(created.name, "perso-openai");
+        assert_eq!(created.kind, "openai");
+        assert!(created.enabled);
+        assert_eq!(created.visible_models, "\"all\"");
+
+        // Duplicate name → Conflict (409 at the HTTP layer).
+        let dup = db
+            .for_user(alice)
+            .llm_providers()
+            .create(req("perso-openai"))
+            .await;
+        assert!(
+            matches!(dup, Err(crate::Error::Conflict(_))),
+            "duplicate name must conflict, got {dup:?}"
+        );
+
+        // Cross-user invisibility: bob cannot see or delete alice's row.
+        assert!(db
+            .for_user(bob)
+            .llm_providers()
+            .get("perso-openai")
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            db.for_user(bob)
+                .llm_providers()
+                .delete("perso-openai")
+                .await
+                .unwrap(),
+            0
+        );
+
+        // Update (incl. rename + visible_models list).
+        let mut renamed = req("perso");
+        renamed.visible_models = "[\"gpt-4o\"]".to_string();
+        renamed.enabled = false;
+        let updated = db
+            .for_user(alice)
+            .llm_providers()
+            .update("perso-openai", renamed)
+            .await
+            .unwrap()
+            .expect("update hits");
+        assert_eq!(updated.name, "perso");
+        assert!(!updated.enabled);
+        assert_eq!(updated.visible_models, "[\"gpt-4o\"]");
+
+        assert_eq!(db.for_user(alice).llm_providers().count().await.unwrap(), 1);
+        assert_eq!(
+            db.for_user(alice)
+                .llm_providers()
+                .delete("perso")
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(db
+            .for_user(alice)
+            .llm_providers()
             .list()
             .await
             .unwrap()

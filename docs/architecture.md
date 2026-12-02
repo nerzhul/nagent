@@ -116,7 +116,7 @@ The subsystems it stitches together:
 | Subsystem | Module | Role |
 | --- | --- | --- |
 | STT | `stt/` | WebSocket upgrade, session map, whisper backend, watchdog. Runtime-gated by `[stt].enabled` / `STT_ENABLED` — when off, the `/ws` route is not registered and `AppState.stt` is `None`. |
-| LLM proxy | `llm/` | Optional OpenAI-compatible proxy to a local LLM or a hosted provider (`[llm].provider`: `ollama` / `mistral` / `openai-compatible`; `llm/provider.rs` adapts the request body per provider). Hosts the tool loop (§3). |
+| LLM proxy | `llm/` | Optional OpenAI-compatible proxy to a local LLM or a hosted provider. The `internal` instance provider comes from `[llm].provider` (`ollama` / `mistral` / `anthropic` / `openai-compatible`); per-user providers are managed via `/api/llm/providers` (`llm/providers.rs`, resolved per request by `llm/resolve.rs`). `llm/provider.rs` + `llm/anthropic.rs` adapt the wire format per provider. Hosts the tool loop (§3). |
 | Agents | `agents/` + `nagent-agents` | Chat-agent subsystem (§2). |
 | MCP client | `mcp/` + `nagent-agents/src/agents/mcp/` | Remote MCP servers (streamable HTTP, official `rmcp` SDK) projected into the agent registry as `mcp_<server>_<tool>` agents. Operator-level servers from `[agents.mcp].servers[]` at boot + per-user servers from the `mcp_servers` table (migration `0016`) at request time. Feature `mcp-agent`; when off, `AppState.mcp` is `None` and the `/v1/mcp/servers*` routes are not mounted. |
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |

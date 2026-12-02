@@ -77,6 +77,10 @@ impl IntoResponse for RouteError {
             // wrong-user row are indistinguishable from the
             // outside. We surface 403 to keep the chat_sessions
             // property intact.
+            RouteError::Chat(crate::chat::sessions::ChatSessionError::NotFound) => (
+                axum::http::StatusCode::NOT_FOUND,
+                "chat session not found".to_string(),
+            ),
             RouteError::Chat(crate::chat::sessions::ChatSessionError::NotBound(_, _)) => {
                 (StatusCode::FORBIDDEN, "forbidden".to_string())
             }
@@ -87,6 +91,9 @@ impl IntoResponse for RouteError {
                     "chat_sessions DB error".to_string(),
                 )
             }
+            RouteError::Message(MessageError::Chat(
+                crate::chat::sessions::ChatSessionError::NotFound,
+            )) => (StatusCode::NOT_FOUND, "chat session not found".to_string()),
             RouteError::Message(MessageError::NotFound(_, _)) => {
                 (StatusCode::NOT_FOUND, "message not found".to_string())
             }

@@ -17,10 +17,19 @@ the biggest impact on long reasoning chains.
 | --- | --- | --- | --- | --- |
 | `ollama` (default) | `http://localhost:11434` | `llama3.1` | optional | `OLLAMA_API_KEY`, then `LLM_UPSTREAM_API_KEY` |
 | `mistral` | `https://api.mistral.ai/v1` | `mistral-small-latest` | **required** (startup fails closed without it) | `MISTRAL_API_KEY`, then `LLM_UPSTREAM_API_KEY` |
+| `anthropic` | `https://api.anthropic.com` | `claude-sonnet-4-5` | **required** (startup fails closed without it) | `ANTHROPIC_API_KEY`, then `LLM_UPSTREAM_API_KEY` |
 | `openai-compatible` | none — **startup error** if unset and `enabled = true` | none — **startup error** if unset | optional | `LLM_UPSTREAM_API_KEY` |
 
-- TOML key: `[llm].provider` (`"ollama"` | `"openai-compatible"` | `"mistral"`)
+- TOML key: `[llm].provider` (`"ollama"` | `"openai-compatible"` | `"mistral"` | `"anthropic"`)
 - Env var: `LLM_PROVIDER` (strict — a typo is a boot error)
+
+`anthropic` is not OpenAI-compatible on the wire: the proxy
+translates the request to `/v1/messages` (system split out,
+`max_tokens` defaulted, `tools`/`tool_calls`/`tool` results remapped
+to content blocks, `x-api-key` + `anthropic-version` auth) and
+rewrites the Anthropic SSE events back into OpenAI
+`chat.completion.chunk` frames, so the browser and the tool loop see
+the same shape as every other provider.
 
 Resolution order for every field stays **env > TOML > provider
 default > built-in default**. The generic env names `LLM_BASE_URL`,
@@ -39,6 +48,32 @@ without doubling the version segment, so
 404 "no Route matched with those values"). A base without the
 suffix (Ollama's `http://localhost:11434`) gets `/v1` added as
 before.
+
+### User-added providers (runtime, per user)
+
+Besides the instance-wide `internal` provider above, each
+authenticated user can register their own providers at runtime —
+`GET/POST /api/llm/providers`, `PATCH/DELETE /api/llm/providers/:name`
+(plan 1796220971384). The API key is accepted write-only and stored
+AES-256-GCM-encrypted in the credentials vault (service
+`llm_provider_<name>`, field `api_key`); it is never returned, logged
+or put in an audit row.
+
+- `kind`: `openai` | `anthropic` | `mistral` | `ollama` (the last
+  covers any local OpenAI-compatible server).
+- `visible_models`: `"all"` or a JSON array of model ids — a **display
+  filter only** for the chat model picker; hidden models stay callable
+  via `/v1/chat/completions` with an explicit `provider/model` id.
+- Request routing: header `x-llm-provider: <name>` or a
+  `provider/model` full id in the request body's `model` field;
+  absent both, the `internal` provider is used. The chat session
+  remembers its provider (`chat_sessions.llm_provider`).
+- `/api/features` returns `llm_model_groups`: models grouped by
+  provider (`internal` first, then the caller's), each entry carrying
+  its `provider/model` full id.
+
+For the `internal` provider the same display filter exists as
+`[llm].visible_models` / `LLM_VISIBLE_MODELS` (`"all"` by default).
 
 ### Request-body adaptation per provider
 

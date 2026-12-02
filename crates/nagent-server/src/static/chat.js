@@ -1559,6 +1559,68 @@ const sendBtn      = lazyEl("chat-send");
 const stopBtn      = lazyEl("chat-stop");
 const clearBtn     = lazyEl("chat-clear");
 const modelEl      = lazyEl("chat-model");
+const modelBtnEl   = lazyEl("chat-model-btn");
+const modelDropdownEl = lazyEl("chat-model-dropdown");
+const modelFilterEl = lazyEl("chat-model-filter");
+const modelOptionsEl = lazyEl("chat-model-options");
+let _modelComboWired = false;
+function modelLabelFor(fullId) {
+  const opt = Array.from(modelEl.options).find((o) => o.value === fullId);
+  return opt ? opt.textContent : fullId;
+}
+function syncModelButton() {
+  if (modelBtnEl) modelBtnEl.textContent = modelEl.value ? modelLabelFor(modelEl.value) : "(no models)";
+}
+function closeModelDropdown() {
+  if (modelDropdownEl) modelDropdownEl.hidden = true;
+  if (modelBtnEl) modelBtnEl.setAttribute("aria-expanded", "false");
+}
+function filterModelOptions() {
+  const q = (modelFilterEl?.value || "").trim().toLowerCase();
+  if (!modelOptionsEl) return;
+  for (const item of Array.from(modelOptionsEl.querySelectorAll("li.chat-model-option"))) {
+    const hay = `${item.textContent} ${item.dataset.provider || ""} ${item.dataset.providerLabel || ""}`.toLowerCase();
+    item.hidden = q !== "" && !hay.includes(q);
+  }
+  for (const gh of Array.from(modelOptionsEl.querySelectorAll("li.chat-model-group"))) {
+    const groupItems = Array.from(modelOptionsEl.querySelectorAll(`li.chat-model-option[data-group="${gh.dataset.group}"]`));
+    gh.hidden = groupItems.every((i) => i.hidden);
+  }
+}
+function selectModel(fullId) {
+  modelEl.value = fullId;
+  saveSelectedModel(fullId);
+  syncModelButton();
+  closeModelDropdown();
+  modelEl.dispatchEvent(new Event("change"));
+}
+function wireModelCombo() {
+  if (_modelComboWired || !modelBtnEl || !modelDropdownEl) return;
+  _modelComboWired = true;
+  modelBtnEl.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const open = modelDropdownEl.hidden;
+    modelDropdownEl.hidden = !open;
+    modelBtnEl.setAttribute("aria-expanded", String(open));
+    if (open && modelFilterEl) {
+      modelFilterEl.value = "";
+      filterModelOptions();
+      modelFilterEl.focus();
+    }
+  });
+  document.addEventListener("click", (ev) => {
+    if (!modelDropdownEl.hidden && !modelDropdownEl.contains(ev.target) && ev.target !== modelBtnEl) {
+      closeModelDropdown();
+    }
+  });
+  if (modelFilterEl) modelFilterEl.addEventListener("input", filterModelOptions);
+  if (modelOptionsEl) {
+    modelOptionsEl.addEventListener("click", (ev) => {
+      const item = ev.target?.closest?.("li.chat-model-option");
+      if (item && item.dataset.fullId) selectModel(item.dataset.fullId);
+    });
+  }
+}
 // `systemEl.value` is an *extension* appended after the server's
 // default system prompt (env `LLM_SYSTEM_PROMPT` / TOML
 // `[llm].system_prompt`); the proxy prepends the admin's prompt as
@@ -2503,6 +2565,7 @@ async function pickModelAndRetry(buttonEl, sessionId, requestedModelId) {
     modelEl.value = newId;
   }
   saveSelectedModel(modelEl.value);
+  syncModelButton();
   // Disable the picker while the retry runs so a second click does
   // not fire two parallel requests.
   const picker = buttonEl.closest(".chat-model-not-found");
@@ -3841,35 +3904,58 @@ function loadModels() {
   // Refresh the pill so a previous "disabled" state disappears.
   renderStatus();
 
-  // Read the model list from the feature registry. The server
-  // populates `feature("llm_models")` from the upstream `/v1/models`
-  // at `/api/features` time and collapses to `[default_model]` on
-  // any failure (see `UPSTREAM_MODELS_TIMEOUT` in `llm/proxy.rs`).
-  // We never have to defend against a missing field here — the
-  // `Object.freeze` `DEFAULT_FEATURES` keeps the default at `[]`,
-  // and the merge in `refreshFeatures` overwrites it with whatever
-  // the server sent.
-  const items = Array.isArray(nagentFeatures.llm_models)
-    ? nagentFeatures.llm_models
-    : [];
+  const groups = Array.isArray(nagentFeatures.llm_model_groups)
+    && nagentFeatures.llm_model_groups.length > 0
+    ? nagentFeatures.llm_model_groups
+    : [{
+        provider: "internal",
+        scope: "internal",
+        label: "Internal",
+        models: (Array.isArray(nagentFeatures.llm_models) ? nagentFeatures.llm_models : [])
+          .map((id) => ({ id, full_id: `internal/${id}` })),
+      }];
   modelEl.innerHTML = "";
-  if (items.length === 0) {
-    // The server contract guarantees `llm_models` is non-empty when
-    // `llm: true`; if it slipped through empty we still render a
-    // placeholder rather than an invisible dropdown.
+  if (modelOptionsEl) modelOptionsEl.innerHTML = "";
+  const flat = [];
+  if (groups.every((g) => !Array.isArray(g.models) || g.models.length === 0)) {
     const opt = document.createElement("option");
     opt.value = "";
     opt.textContent = "(no models)";
     modelEl.appendChild(opt);
     modelsLoaded = true;
+    syncModelButton();
     return;
   }
-  for (const id of items) {
-    const opt = document.createElement("option");
-    opt.value = id || "";
-    opt.textContent = id || "(unnamed)";
-    modelEl.appendChild(opt);
+  for (const g of groups) {
+    const groupKey = g.provider || "internal";
+    if (modelOptionsEl) {
+      const gh = document.createElement("li");
+      gh.className = `chat-model-group chat-model-group--${g.scope}`;
+      gh.dataset.group = groupKey;
+      gh.textContent = g.label || groupKey;
+      modelOptionsEl.appendChild(gh);
+    }
+    for (const m of g.models || []) {
+      const fullId = m.full_id || m.id || "";
+      const opt = document.createElement("option");
+      opt.value = fullId;
+      opt.textContent = m.id || "(unnamed)";
+      modelEl.appendChild(opt);
+      flat.push(fullId);
+      if (modelOptionsEl) {
+        const item = document.createElement("li");
+        item.className = "chat-model-option";
+        item.dataset.fullId = fullId;
+        item.dataset.group = groupKey;
+        item.dataset.provider = groupKey;
+        item.dataset.providerLabel = g.label || "";
+        item.setAttribute("role", "option");
+        item.textContent = m.id || "(unnamed)";
+        modelOptionsEl.appendChild(item);
+      }
+    }
   }
+  wireModelCombo();
   // Restore the user's last selection so a fresh page load lands
   // on the model they were already using, instead of jumping back
   // to the first entry of the list. A stale id (saved model no
@@ -3878,8 +3964,14 @@ function loadModels() {
   // next `change` event will overwrite the stale entry with
   // whatever the user picks.
   const saved = loadSelectedModel();
-  if (saved && Array.from(modelEl.options).some((o) => o.value === saved)) {
+  if (saved && flat.includes(saved)) {
     modelEl.value = saved;
+  }
+  syncModelButton();
+  if (modelOptionsEl) {
+    for (const item of Array.from(modelOptionsEl.querySelectorAll("li.chat-model-option"))) {
+      item.classList.toggle("chat-model-option--selected", item.dataset.fullId === modelEl.value);
+    }
   }
   // First successful load wires the change listener so every
   // future pick is persisted. The `_wired` guard makes the wire

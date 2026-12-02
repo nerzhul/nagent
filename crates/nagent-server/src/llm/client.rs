@@ -61,12 +61,21 @@ impl LlmClient {
     }
 
     pub(crate) fn auth_header(&self) -> Option<(HeaderName, HeaderValue)> {
-        let key = self.cfg.api_key.as_deref()?;
-        let value = format!("Bearer {key}");
-        // `Bearer ` is ASCII so this never fails in practice.
-        let hv = HeaderValue::from_str(&value).ok()?;
-        Some((header::AUTHORIZATION, hv))
+        bearer_header(self.cfg.api_key.as_deref())
     }
+}
+
+/// Build the outbound `Authorization: Bearer …` header pair from an
+/// upstream API key. Shared by the proxy's per-request forward (which
+/// uses the *resolved* provider's key, plan 1796220971384) and the
+/// `/v1/models` fetch. The key never enters a log or error string
+/// (AGENTS.md §6).
+pub(crate) fn bearer_header(api_key: Option<&str>) -> Option<(HeaderName, HeaderValue)> {
+    let key = api_key?;
+    let value = format!("Bearer {key}");
+    // `Bearer ` is ASCII so this never fails in practice.
+    let hv = HeaderValue::from_str(&value).ok()?;
+    Some((header::AUTHORIZATION, hv))
 }
 
 /// Errors surfaced by the LLM proxy.

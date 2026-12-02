@@ -91,6 +91,10 @@ pub enum LlmProvider {
     /// Hosted Mistral API (`https://api.mistral.ai/v1`). An outbound
     /// API key is required (startup fails closed without one).
     Mistral,
+    /// Hosted Anthropic API (`https://api.anthropic.com`). An outbound
+    /// API key is required; the proxy translates the OpenAI-shaped
+    /// wire protocol to `/v1/messages` (plan 1796220971384 phase 3).
+    Anthropic,
 }
 
 impl LlmProvider {
@@ -103,8 +107,9 @@ impl LlmProvider {
             "ollama" => Ok(Self::Ollama),
             "openai-compatible" | "openai_compatible" | "openai" => Ok(Self::OpenAiCompatible),
             "mistral" => Ok(Self::Mistral),
+            "anthropic" => Ok(Self::Anthropic),
             other => Err(format!(
-                "expected one of `ollama`, `openai-compatible`, `mistral`, got `{other}`"
+                "expected one of `ollama`, `openai-compatible`, `mistral`, `anthropic`, got `{other}`"
             )),
         }
     }
@@ -115,6 +120,7 @@ impl LlmProvider {
             Self::Ollama => "ollama",
             Self::OpenAiCompatible => "openai-compatible",
             Self::Mistral => "mistral",
+            Self::Anthropic => "anthropic",
         }
     }
 
@@ -127,6 +133,7 @@ impl LlmProvider {
             Self::Ollama => Some("http://localhost:11434"),
             Self::OpenAiCompatible => None,
             Self::Mistral => Some("https://api.mistral.ai/v1"),
+            Self::Anthropic => Some("https://api.anthropic.com"),
         }
     }
 
@@ -137,6 +144,7 @@ impl LlmProvider {
             Self::Ollama => Some("llama3.1"),
             Self::OpenAiCompatible => None,
             Self::Mistral => Some("mistral-small-latest"),
+            Self::Anthropic => Some("claude-sonnet-4-5"),
         }
     }
 }
@@ -175,6 +183,13 @@ pub struct LlmConfig {
     /// Default model id for `/v1/chat/completions` when the browser
     /// does not specify one.
     pub default_model: String,
+    /// Display filter for the models the chat UI offers on the
+    /// `internal` provider (plan 1796220971384): raw JSON text, either
+    /// `"all"` or a JSON array of model ids. Display filter only —
+    /// hidden models stay callable via an explicit `internal/<model>`
+    /// full id. Env var `LLM_VISIBLE_MODELS`, TOML key
+    /// `[llm].visible_models`. Default `"all"`.
+    pub visible_models: String,
     /// Optional bearer token to forward as `Authorization: Bearer …`
     /// on outbound upstream requests. Unrelated to `inbound_auth_key`
     /// below: setting this lets the proxy talk to an authenticated
@@ -391,6 +406,7 @@ impl Default for LlmConfig {
             provider: LlmProvider::default(),
             base_url: "http://localhost:11434".to_string(),
             default_model: "llama3.1".to_string(),
+            visible_models: "\"all\"".to_string(),
             api_key: None,
             inbound_auth_key: None,
             auth_mode: LlmAuthMode::default(),
@@ -467,11 +483,22 @@ impl LlmConfig {
                 env_opt("MISTRAL_API_KEY").or_else(|| env_opt("LLM_UPSTREAM_API_KEY"))
             }
             LlmProvider::OpenAiCompatible => env_opt("LLM_UPSTREAM_API_KEY"),
+            LlmProvider::Anthropic => {
+                env_opt("ANTHROPIC_API_KEY").or_else(|| env_opt("LLM_UPSTREAM_API_KEY"))
+            }
             LlmProvider::Ollama => {
                 env_opt("OLLAMA_API_KEY").or_else(|| env_opt("LLM_UPSTREAM_API_KEY"))
             }
         };
         let api_key = resolve_opt_string(api_key_env.as_deref(), toml.api_key.as_deref());
+        // Display filter for the chat model list on the internal
+        // provider. Validated in `validate()`: `"all"` or a JSON array
+        // of strings. Defaults to `"all"`.
+        let visible_models = resolve_opt_string(
+            env_opt("LLM_VISIBLE_MODELS").as_deref(),
+            toml.visible_models.as_deref(),
+        )
+        .unwrap_or_else(|| defaults.visible_models.clone());
         let inbound_auth_key = resolve_opt_string(
             env_opt("LLM_API_KEY").as_deref(),
             toml.inbound_auth_key.as_deref(),
@@ -584,6 +611,7 @@ impl LlmConfig {
             provider,
             base_url,
             default_model,
+            visible_models,
             api_key,
             inbound_auth_key,
             auth_mode,
@@ -660,7 +688,39 @@ impl LlmConfig {
                     ));
                 }
             }
+            LlmProvider::Anthropic => {
+                if self
+                    .api_key
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+                {
+                    return Err(ConfigError::InvalidLlm(
+                        "[llm] provider = \"anthropic\" requires an outbound API key: \
+                         set ANTHROPIC_API_KEY (or LLM_UPSTREAM_API_KEY) or [llm].api_key"
+                            .into(),
+                    ));
+                }
+            }
             LlmProvider::Ollama => {}
+        }
+        // `visible_models` must be the JSON string `"all"` or a JSON
+        // array of non-empty strings; anything else is a boot error so
+        // a typo never silently hides every model from the chat UI.
+        match serde_json::from_str::<serde_json::Value>(&self.visible_models) {
+            Ok(serde_json::Value::String(s)) if s == "all" => {}
+            Ok(serde_json::Value::Array(items))
+                if items
+                    .iter()
+                    .all(|v| v.as_str().is_some_and(|m| !m.trim().is_empty())) => {}
+            _ => {
+                return Err(ConfigError::InvalidLlm(
+                    "[llm].visible_models must be the JSON string \"all\" or a JSON array \
+                     of model ids (LLM_VISIBLE_MODELS)"
+                        .into(),
+                ));
+            }
         }
         if let Ok(parsed) = url::Url::parse(&self.base_url) {
             let host = parsed.host_str().unwrap_or("");

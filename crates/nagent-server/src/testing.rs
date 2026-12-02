@@ -485,6 +485,7 @@ fn default_test_config() -> Config {
             enabled: false,
             base_url: "http://localhost:11434".into(),
             default_model: "llama3.1".into(),
+            visible_models: "\"all\"".into(),
             api_key: None,
             inbound_auth_key: None,
             auth_mode: LlmAuthMode::default(),

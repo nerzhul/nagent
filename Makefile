@@ -53,12 +53,6 @@ run-llm: ## Run with the real Whisper backend on CPU, the LLM proxy, TTS, and ch
 	cargo run -p nagent-server --release \
 	    --features real-backend,tts,all-agents,stt-core/whisper-rs-backend
 
-.PHONY: run-mistral
-run-mistral: ## Run with the real Whisper backend on CPU, TTS, chat agents, and the LLM proxy pointed at the Mistral API (requires WHISPER_MODEL_PATH + MISTRAL_API_KEY; LLM_PROVIDER=mistral LLM_ENABLED=true).
-	LLM_ENABLED=true LLM_PROVIDER=mistral \
-	    cargo run -p nagent-server --release \
-	    --features real-backend,tts,all-agents,stt-core/whisper-rs-backend
-
 .PHONY: run-tts
 run-tts: ## Run with the real Whisper backend on CPU, TTS, and chat agents but no LLM proxy (TTS_ENABLED=true, LLM_ENABLED=false).
 	cargo run -p nagent-server --release \
@@ -109,27 +103,11 @@ docker-build-cuda: ## Build the Docker image with the CUDA backend.
 docker-build-hipblas: ## Build the Docker image with the HIP/ROCm backend.
 	docker build -f Dockerfile --build-arg BACKEND=hipblas -t $(IMAGE) .
 
-.PHONY: docker-build-mistral
-docker-build-mistral: ## Build the headless image for the Mistral k8s overlay (mock STT, no Whisper compiled in, all agents).
-	docker build -f Dockerfile --build-arg BACKEND=mock --build-arg AGENTS=all -t $(IMAGE_NAME):mistral .
-
 # Multi-arch (amd64 + arm64) buildx targets. `--load` cannot be combined
-# with multiple platforms, so `docker-buildx-mistral` only builds (CI/release
-# pushes); use `docker-push-mistral` to publish. arm64 is emulated via QEMU
+# with multiple platforms, so `docker-buildx` only builds (CI/release
+# pushes); use `docker-push` to publish. arm64 is emulated via QEMU
 # (`docker run --privileged --rm tonistiigi/binfmt --install all` first).
 PLATFORMS ?= linux/amd64,linux/arm64
-
-.PHONY: docker-buildx-mistral
-docker-buildx-mistral: ## Build the headless Mistral image for all PLATFORMS with buildx (no push).
-	docker buildx build --platform $(PLATFORMS) -f Dockerfile \
-	    --build-arg BACKEND=mock --build-arg AGENTS=all \
-	    -t $(IMAGE_NAME):mistral .
-
-.PHONY: docker-push-mistral
-docker-push-mistral: ## Build and push the multi-arch headless Mistral image (amd64+arm64).
-	docker buildx build --platform $(PLATFORMS) -f Dockerfile \
-	    --build-arg BACKEND=mock --build-arg AGENTS=all \
-	    --push -t $(IMAGE_NAME):mistral -t $(IMAGE_NAME):mistral-$(shell git describe --tags --always 2>/dev/null || echo dev) .
 
 .PHONY: docker-run-cpu
 docker-run-cpu: ## Run on CPU with a model bind-mounted.
@@ -162,8 +140,6 @@ KUSTOMIZE   ?= kustomize
 K8S_BASE    := deploy/k8s/base
 K8S_DEV     := deploy/k8s/overlays/dev
 K8S_PROD    := deploy/k8s/overlays/prod
-K8S_MISTRAL := deploy/k8s/overlays/mistral
-
 .PHONY: kustomize-build-base
 kustomize-build-base: ## Render the base manifests.
 	$(KUSTOMIZE) build $(K8S_BASE)
@@ -184,14 +160,3 @@ kustomize-dry-prod: ## Server-side dry-run apply of the prod overlay.
 apply-prod: ## Apply the prod overlay to the current kube-context.
 	$(KUSTOMIZE) build $(K8S_PROD) | kubectl apply -f -
 
-.PHONY: kustomize-build-mistral
-kustomize-build-mistral: ## Render the headless Mistral overlay (no Whisper, Traefik HTTPRoute).
-	$(KUSTOMIZE) build $(K8S_MISTRAL)
-
-.PHONY: kustomize-dry-mistral
-kustomize-dry-mistral: ## Server-side dry-run apply of the Mistral overlay.
-	$(KUSTOMIZE) build $(K8S_MISTRAL) | kubectl apply --dry-run=server -f -
-
-.PHONY: apply-mistral
-apply-mistral: ## Apply the headless Mistral overlay to the current kube-context.
-	$(KUSTOMIZE) build $(K8S_MISTRAL) | kubectl apply -f -

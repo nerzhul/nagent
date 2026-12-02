@@ -240,6 +240,13 @@ pub struct TomlLlmConfig {
     pub provider: Option<String>,
     pub base_url: Option<String>,
     pub default_model: Option<String>,
+    /// Display filter for the models the chat UI offers on the
+    /// `internal` provider: the JSON string `"all"` or a JSON array of
+    /// model ids. Mirrors the `LLM_VISIBLE_MODELS` env var; env wins
+    /// when both are set. Display filter only — hidden models stay
+    /// callable through `/v1/chat/completions` with an explicit
+    /// `internal/<model>` full id (plan 1796220971384).
+    pub visible_models: Option<String>,
     pub api_key: Option<String>,
     /// Bearer key required on inbound `/v1/*` requests when
     /// `auth_mode = "bearer"`. Mirrors the `LLM_API_KEY` env var; env
@@ -1228,6 +1235,10 @@ fn merge_toml_llm(
             provider: l.provider.clone().or_else(|| e.provider.clone()),
             base_url: l.base_url.clone().or_else(|| e.base_url.clone()),
             default_model: l.default_model.clone().or_else(|| e.default_model.clone()),
+            visible_models: l
+                .visible_models
+                .clone()
+                .or_else(|| e.visible_models.clone()),
             api_key: l.api_key.clone().or_else(|| e.api_key.clone()),
             inbound_auth_key: l
                 .inbound_auth_key

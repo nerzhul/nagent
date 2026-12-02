@@ -40,7 +40,7 @@ pub(crate) fn adapt_request_body(body: &mut Value, cfg: &LlmConfig) {
             inject_ollama_num_predict(body, cfg.ollama_num_predict);
             inject_ollama_num_ctx(body, cfg.ollama_num_ctx);
         }
-        LlmProvider::OpenAiCompatible | LlmProvider::Mistral => {
+        LlmProvider::OpenAiCompatible | LlmProvider::Mistral | LlmProvider::Anthropic => {
             if let Some(obj) = body.as_object_mut() {
                 obj.remove("options");
             }

@@ -247,10 +247,19 @@ pub(crate) async fn run_tool_loop(
                 search_blocked,
             );
 
+            // Plan 1796220971384 phase 3: anthropic providers need the
+            // OpenAI-shaped body translated to `/v1/messages` on every
+            // round the loop opens itself.
+            let wire_body = match crate::llm::anthropic::wire_format(&llm_cfg) {
+                crate::llm::anthropic::WireFormat::Anthropic => {
+                    crate::llm::anthropic::to_anthropic_body(&body)
+                }
+                crate::llm::anthropic::WireFormat::OpenAi => body.clone(),
+            };
             let upstream = match http
                 .post(&url)
                 .headers(headers.clone())
-                .body(body.to_string())
+                .body(wire_body.to_string())
                 .send()
                 .await
             {
@@ -303,7 +312,11 @@ pub(crate) async fn run_tool_loop(
                 let _ = tx.send(Ok(Bytes::from_static(b"data: [DONE]\n\n"))).await;
                 return;
             }
-            Box::pin(upstream.bytes_stream())
+            crate::llm::anthropic::wrap_stream(
+                Box::pin(upstream.bytes_stream()),
+                &llm_cfg,
+                body.get("model").and_then(|m| m.as_str()).unwrap_or(""),
+            )
         };
 
         // Plan 1796156438437: per-round debug event — the exact

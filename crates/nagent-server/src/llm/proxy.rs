@@ -125,8 +125,6 @@ pub async fn chat_completions(
         }
     }
 
-    let model = req.model.unwrap_or_else(|| llm.cfg.default_model.clone());
-
     // Read the chat-session id from the dedicated header (set by
     // `chat.js` on every `/v1/*` request). When present, thread
     // it into the per-tool-round `UserContext` so agents like
@@ -135,6 +133,41 @@ pub async fn chat_completions(
     // session-scoped agents will then return a tool error and
     // the LLM can recover.
     let chat_session_id = parse_chat_session_header(&headers);
+
+    // Plan 1796220971384 phase 2: resolve the upstream provider for
+    // this request — the `x-llm-provider` header wins, then a
+    // `provider/model` full id in the body's `model` field, else the
+    // `internal` instance provider. The resolved config drives the
+    // upstream URL, the outbound Authorization header and the
+    // request-body adaptation below.
+    let resolved = crate::llm::resolve::resolve_upstream(
+        &app,
+        auth_state.0.as_deref(),
+        auth_user.as_ref().map(|axum::Extension(u)| u),
+        &headers,
+        req.model.clone(),
+    )
+    .await?;
+    let cfg = resolved.cfg.clone();
+    let model = resolved.model.clone();
+    // Persist the selection on the chat session (best-effort, so a
+    // reopened session resumes on the same provider). `None` clears
+    // back to `internal`.
+    if let (Some(axum::Extension(user)), Some(auth), Some(sid)) =
+        (auth_user.as_ref(), auth_state.0.as_ref(), chat_session_id)
+    {
+        let provider = (resolved.provider_id != crate::llm::providers::INTERNAL_PROVIDER_ID)
+            .then(|| resolved.provider_id.clone());
+        if let Err(e) = auth
+            .store
+            .for_user(user.id)
+            .chat_sessions()
+            .set_llm_provider(&sid.to_string(), provider.as_deref())
+            .await
+        {
+            warn!(error = %e, "failed to persist chat session llm_provider; continuing");
+        }
+    }
 
     // Override `model` with the configured fallback without disturbing
     // the rest of the user's payload (messages, temperature, etc.).
@@ -180,7 +213,7 @@ pub async fn chat_completions(
     // `chat.js`, so the admin's prompt stays authoritative. Done once
     // here; the tool loop below reuses the same `forward_body` for
     // every round, so the prepend propagates automatically.
-    inject_default_system_prompt(&mut forward_body, llm.cfg.system_prompt.as_deref());
+    inject_default_system_prompt(&mut forward_body, cfg.system_prompt.as_deref());
     // Provider-aware body adaptation: on `provider = "ollama"` the
     // admin-configured `ollama_num_predict` / `ollama_num_ctx` (env
     // `LLM_OLLAMA_NUM_PREDICT` / `LLM_OLLAMA_NUM_CTX`, TOML
@@ -193,7 +226,7 @@ pub async fn chat_completions(
     // every round (auto-continues included) carries the same shape;
     // the tool loop re-applies the same adapter per round. A no-op
     // when the operator has not opted in.
-    adapt_request_body(&mut forward_body, &llm.cfg);
+    adapt_request_body(&mut forward_body, &cfg);
     // Inject the per-user reply-language block (after the admin
     // prompt so the admin's instructions stay authoritative at
     // `messages[0]`). The block is server-prepended because the
@@ -313,36 +346,33 @@ pub async fn chat_completions(
     // Runs after the admin prompt injection so the admin block
     // always survives; the tool loop reuses `forward_body` so the
     // strip persists across rounds.
-    strip_user_location_if_disabled(&mut forward_body, llm.cfg.allow_user_location);
+    strip_user_location_if_disabled(&mut forward_body, cfg.allow_user_location);
     // Same kill-switch treatment for the timezone block: when
     // `LLM_ALLOW_USER_TIMEZONE=false`, strip the browser-injected
     // block matched on the exact `The user's local timezone is`
     // prefix. The two kill-switches are independent so operators can
     // forbid one without touching the other.
-    strip_user_timezone_if_disabled(&mut forward_body, llm.cfg.allow_user_timezone);
+    strip_user_timezone_if_disabled(&mut forward_body, cfg.allow_user_timezone);
     // Same kill-switch treatment for the per-user reply-language
     // block: when `LLM_ALLOW_USER_REPLY_LANGUAGE=false`, strip the
     // server-injected block matched on the exact `The user's
     // preferred reply language is` prefix. The three kill-switches
     // are independent so operators can forbid one without touching
     // the others.
-    strip_user_reply_language_if_disabled(&mut forward_body, llm.cfg.allow_user_reply_language);
+    strip_user_reply_language_if_disabled(&mut forward_body, cfg.allow_user_reply_language);
     // Plan 1791267136806 §1.5: the fourth kill-switch. When
     // `LLM_ALLOW_USER_MEMORY=false`, strip the
     // `USER_MEMORIES_MARKER`-prefixed system message before it
     // reaches the upstream model. The four kill-switches are
     // independent; an operator may forbid one without touching
     // the others.
-    strip_user_memories_if_disabled(&mut forward_body, llm.cfg.allow_user_memory);
+    strip_user_memories_if_disabled(&mut forward_body, cfg.allow_user_memory);
     // Same kill-switch treatment for the per-user Shortcut
     // story-language block: when `LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false`,
     // strip the server-injected block matched on the exact `The user's
     // Shortcut story-writing language is` prefix. Independent from the
     // four other kill-switches.
-    strip_user_shortcut_language_if_disabled(
-        &mut forward_body,
-        llm.cfg.allow_user_shortcut_language,
-    );
+    strip_user_shortcut_language_if_disabled(&mut forward_body, cfg.allow_user_shortcut_language);
 
     // Forward a few well-known request headers. `Authorization` is
     // handled separately so we never leak the server-side key when it
@@ -356,13 +386,19 @@ pub async fn chat_completions(
             HeaderValue::from_static("application/json"),
         );
     }
-    if let Some((name, value)) = llm.auth_header() {
+    // Outbound auth header from the *resolved* provider's key
+    // (internal or user). Anthropic uses `x-api-key`; every other
+    // provider uses `Authorization: Bearer`. The key itself never
+    // enters a log or error string (AGENTS.md §6).
+    for (name, value) in crate::llm::anthropic::auth_headers(&cfg) {
         fwd.insert(name, value);
     }
 
-    let upstream_url = crate::llm::provider::upstream_url(&llm.cfg.base_url, "chat/completions");
+    // Plan 1796220971384 phase 3: anthropic providers speak
+    // `/v1/messages`, not `/v1/chat/completions`.
+    let upstream_url = crate::llm::anthropic::request_url(&cfg);
 
-    let timeout = llm.cfg.request_timeout;
+    let timeout = cfg.request_timeout;
     let max_rounds = llm_state.cfg.llm_max_tool_rounds;
     // Plan R8 follow-up: max number of auto-continue rounds when the
     // reasoning stream hits `finish_reason: "length"` mid-reasoning.
@@ -494,11 +530,20 @@ pub async fn chat_completions(
     // above already stripped any decision sentinel and spliced in the
     // synthetic tool round, so the upstream never sees the raw
     // sentinel.
+    // Anthropic speaks a different request schema — translate the
+    // OpenAI-shaped body once here; the tool loop re-translates on
+    // every round it opens itself (it carries the resolved config).
+    let wire_body = match crate::llm::anthropic::wire_format(&cfg) {
+        crate::llm::anthropic::WireFormat::Anthropic => {
+            crate::llm::anthropic::to_anthropic_body(&body_for_loop)
+        }
+        crate::llm::anthropic::WireFormat::OpenAi => body_for_loop.clone(),
+    };
     let first_upstream = llm
         .http
         .post(&upstream_url)
         .headers(fwd.clone())
-        .body(body_for_loop.to_string())
+        .body(wire_body.to_string())
         .send()
         .await
         .map_err(|e| LlmError::BadRequest(format!("upstream connect failed: {e}")))?;
@@ -521,7 +566,7 @@ pub async fn chat_completions(
         if let Some((name, upstream_message)) =
             crate::llm::client::detect_model_not_found(status, &body)
         {
-            let models_url = crate::llm::provider::upstream_url(&llm.cfg.base_url, "models");
+            let models_url = crate::llm::provider::upstream_url(&cfg.base_url, "models");
             let available = match llm.http.get(&models_url).send().await {
                 Ok(resp) if resp.status().is_success() => {
                     match resp.json::<serde_json::Value>().await {
@@ -546,11 +591,13 @@ pub async fn chat_completions(
 
         return Err(LlmError::Upstream { status, body });
     }
-    let first_stream: crate::llm::sse::UpstreamByteStream = Box::pin(first_upstream.bytes_stream());
+    let first_stream: crate::llm::sse::UpstreamByteStream =
+        crate::llm::anthropic::wrap_stream(Box::pin(first_upstream.bytes_stream()), &cfg, &model);
 
     // The tool loop re-applies the provider adapter on the body before
-    // every round it opens itself, so it needs the resolved config.
-    let llm_cfg = llm_state.client.cfg.clone();
+    // every round it opens itself, so it needs the *resolved* config
+    // (user providers included), not the internal one.
+    let llm_cfg = std::sync::Arc::new(cfg.clone());
     // Plan 1796156438437: `request_start` event for the tool-call
     // debug log — the initial `tools=[]` with full schemas is the
     // discriminating signal when analysing "was `mcp_shortcut_*` even
@@ -840,11 +887,33 @@ fn merge_pre_then_loop(
 pub(crate) async fn fetch_upstream_model_list(
     client: &crate::llm::client::LlmClient,
 ) -> Vec<String> {
-    let url = crate::llm::provider::upstream_url(&client.cfg().base_url, "models");
-    debug!(%url, "fetching upstream models for /api/features");
+    let auth = client.auth_header().into_iter().collect::<Vec<_>>();
+    fetch_models_for(
+        &client.http,
+        &client.cfg().base_url,
+        &auth,
+        &client.cfg().default_model,
+    )
+    .await
+}
 
-    let mut req = client.http.get(&url);
-    if let Some((name, value)) = client.auth_header() {
+/// Fetch the `/v1/models` list of an arbitrary upstream (plan
+/// 1796220971384 phase 2: per-provider groups). Bounded by
+/// [`UPSTREAM_MODELS_TIMEOUT`]; on any failure the list collapses to
+/// `[default_model]` so a picker is never empty. `auth_headers` carries
+/// the provider-appropriate auth (bearer, or `x-api-key` +
+/// `anthropic-version` for anthropic).
+pub(crate) async fn fetch_models_for(
+    http: &reqwest::Client,
+    base_url: &str,
+    auth_headers: &[(axum::http::HeaderName, HeaderValue)],
+    default_model: &str,
+) -> Vec<String> {
+    let url = crate::llm::provider::upstream_url(base_url, "models");
+    debug!(%url, "fetching upstream models");
+
+    let mut req = http.get(&url);
+    for (name, value) in auth_headers {
         req = req.header(name, value);
     }
 
@@ -877,11 +946,11 @@ pub(crate) async fn fetch_upstream_model_list(
             // fall back to the default so the dropdown has at least
             // one entry rather than rendering empty.
             warn!("upstream models list empty; falling back to default_model");
-            vec![client.cfg().default_model.clone()]
+            vec![default_model.to_string()]
         }
         Ok(Ok(None)) | Ok(Err(_)) | Err(_) => {
             warn!("upstream models fetch failed; falling back to default_model");
-            vec![client.cfg().default_model.clone()]
+            vec![default_model.to_string()]
         }
     }
 }

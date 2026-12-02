@@ -28,6 +28,7 @@
 //! - [`proxy`] — the top-level HTTP handlers (`chat_completions`,
 //!   `models_list`, `agents_list`, `agent_invoke`).
 
+pub mod anthropic;
 pub mod client;
 /// Plan 1796156438437: optional JSONL tool-call debug log
 /// (`[llm].tool_debug_log_path`), written by the tool loop.
@@ -42,7 +43,9 @@ pub mod permission;
 pub mod privacy;
 pub mod prompt;
 pub mod provider;
+pub mod providers;
 pub mod proxy;
+pub mod resolve;
 pub mod sse;
 pub mod tool_loop;
 
