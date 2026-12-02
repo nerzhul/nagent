@@ -16,7 +16,7 @@ use nagent_db::{Db, Error as DbError, NewAuthEvent, NewMemoryRequest};
 use secrecy::ExposeSecret;
 use uuid::Uuid;
 
-use crate::credentials::crypto::{decrypt, encrypt, CryptoError};
+use crate::credentials::crypto::{decrypt, encrypt, CryptoError, EncryptedSecret};
 use crate::credentials::key::CredentialsKey;
 
 /// Adapter over [`nagent_db::memories::Memories`] that owns the
@@ -159,18 +159,13 @@ impl MemorySource for UserDbMemorySource {
 
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
-            let sealed_value = crate::credentials::crypto::EncryptedSecret {
-                nonce: row.value_nonce.clone(),
-                ciphertext: row.value_ciphertext.clone(),
-            };
+            let sealed_value =
+                EncryptedSecret::from_parts(row.value_nonce.clone(), row.value_ciphertext.clone());
             match decrypt(&self.key, &sealed_value) {
                 Ok(plain) => {
                     let notes = match (&row.notes_nonce, &row.notes_ciphertext) {
                         (Some(nonce), Some(ct)) => {
-                            let sealed = crate::credentials::crypto::EncryptedSecret {
-                                nonce: nonce.clone(),
-                                ciphertext: ct.clone(),
-                            };
+                            let sealed = EncryptedSecret::from_parts(nonce.clone(), ct.clone());
                             match decrypt(&self.key, &sealed) {
                                 Ok(p) => Some(p),
                                 Err(_) => {

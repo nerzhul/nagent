@@ -91,7 +91,7 @@ use nagent_shortcut::{ShortcutAuth, ShortcutClient};
 
 use crate::auth::error::AuthError;
 use crate::auth::AuthUser;
-use crate::credentials::crypto::{decrypt, EncryptedSecret};
+use crate::credentials::crypto::decrypt_row;
 use crate::credentials::key::CredentialsKey;
 use crate::probe::ProbeOutcome;
 
@@ -235,13 +235,7 @@ async fn vault_field_in(
     let Some(row) = row else {
         return Ok(None);
     };
-    let plaintext = decrypt(
-        &state.key,
-        &EncryptedSecret {
-            nonce: row.nonce,
-            ciphertext: row.ciphertext,
-        },
-    )
+    let plaintext = decrypt_row(&state.key, &row)
     .map_err(|e| {
         tracing::warn!(user = %user_id, service, field, error = %e, "api: vault decrypt failed");
         error_response(
@@ -499,14 +493,7 @@ async fn vault_repos(state: &GithubApiState, user_id: Uuid) -> Result<Vec<String
     else {
         return Ok(Vec::new());
     };
-    let plaintext = decrypt(
-        &state.key,
-        &EncryptedSecret {
-            nonce: row.nonce,
-            ciphertext: row.ciphertext,
-        },
-    )
-    .map_err(|e| {
+    let plaintext = decrypt_row(&state.key, &row).map_err(|e| {
         tracing::warn!(user = %user_id, error = %e, "github api: dashboard_repos decrypt failed");
         error_response(
             StatusCode::INTERNAL_SERVER_ERROR,

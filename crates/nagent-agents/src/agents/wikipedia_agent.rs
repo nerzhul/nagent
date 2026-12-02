@@ -105,25 +105,13 @@ impl WikipediaAgent {
 }
 
 fn egress_config_for(cfg: &WikipediaAgentConfig) -> EgressConfig {
-    EgressConfig {
-        timeout_ms: cfg.timeout_ms.max(1_000),
-        allow_public: true,
-        allowlist: vec![host_of(&cfg.base_url)],
-        max_bytes: 64 * 1024,
-        user_agent: cfg.user_agent.clone(),
-    }
-}
-
-fn host_of(base_url: &str) -> String {
-    let after_scheme = base_url.split_once("://").map(|x| x.1).unwrap_or(base_url);
-    after_scheme
-        .split('/')
-        .next()
-        .unwrap_or(after_scheme)
-        .split(':')
-        .next()
-        .unwrap_or(after_scheme)
-        .to_string()
+    EgressConfig::new(
+        cfg.timeout_ms.max(1_000),
+        true,
+        vec![crate::egress::host_of_url(&cfg.base_url)],
+        64 * 1024,
+        cfg.user_agent.clone(),
+    )
 }
 
 #[async_trait]

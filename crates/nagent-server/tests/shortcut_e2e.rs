@@ -289,6 +289,30 @@ fn route(path: &str) -> (u16, &'static str, String) {
             ])),
         );
     }
+    if path == "/workflows" {
+        return (
+            200,
+            "OK",
+            json(serde_json::json!([
+                {
+                    "id": 500000001,
+                    "name": "Engineering",
+                    "states": [
+                        {"id": 500000011, "name": "Backlog", "category": "unstarted", "position": 2, "type": "unstarted"},
+                        {"id": 500000012, "name": "Triage", "category": "unstarted", "position": 1, "type": "unstarted"},
+                        {"id": 500000013, "name": "Done", "category": "done", "position": 3, "type": "done"}
+                    ]
+                },
+                {
+                    "id": 500000002,
+                    "name": "Design",
+                    "states": [
+                        {"id": 500000021, "name": "Icebox", "category": "unstarted", "position": 1, "type": "unstarted"}
+                    ]
+                }
+            ])),
+        );
+    }
     if path == "/bad-token" {
         return (
             401,
@@ -998,6 +1022,97 @@ async fn get(app: axum::Router, bearer: &str, uri: &str) -> axum::response::Resp
     )
     .await
     .unwrap()
+}
+
+/// `GET /api/integrations/shortcut/defaults` resolves the caller's
+/// saved Shortcut defaults into one JSON document (group id+name,
+/// owner id+mention, workflow state derived from the default
+/// workflow, language, templates) for the PR dashboard's "Stories"
+/// button — and never leaks the token (AGENTS.md §6). Plan
+/// 1796166350675.
+#[tokio::test]
+async fn defaults_endpoint_resolves_saved_shortcut_defaults() {
+    let fx = Fixture::start().await;
+    let (app, bearer, _state) = boot_dashboard_app_with_seed(
+        &fx,
+        serde_json::json!({
+            "api_token": TEST_TOKEN,
+            "username": "jane",
+            "default_team": r#"{"id":"team-uuid-1","name":"Engineering"}"#,
+            "default_workflow": r#"{"id":500000001,"name":"Engineering"}"#,
+            "language": "fr",
+            "story_templates": r#"[{"name":"Bug report","story_type":"bug"}]"#,
+            "show_dashboard": "true"
+        }),
+    )
+    .await;
+
+    let resp = get(app.clone(), &bearer, "/api/integrations/shortcut/defaults").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+    let data = &body["data"];
+    assert_eq!(data["configured"], true);
+    // group carries both the UUID (API arg) and the display name.
+    assert_eq!(data["group"]["id"], "team-uuid-1");
+    assert_eq!(data["group"]["name"], "Engineering");
+    // owner resolved from the saved `username` against /members.
+    assert_eq!(data["owner"]["id"], "12345678-9012-3456-7890-123456789012");
+    assert_eq!(data["owner"]["mention_name"], "jane");
+    assert_eq!(data["owner"]["name"], "Jane Doe");
+    // no default_workflow_state saved → derived as the first
+    // `unstarted` state by position of the saved default_workflow.
+    assert_eq!(data["workflow"]["id"], 500000001);
+    assert_eq!(
+        data["workflow_state"]["id"], 500000012,
+        "Triage (position 1)"
+    );
+    assert_eq!(data["workflow_state"]["name"], "Triage");
+    assert_eq!(data["language"], "fr");
+    assert_eq!(data["templates"][0]["name"], "Bug report");
+    let text = String::from_utf8_lossy(&body_bytes);
+    assert!(
+        !text.contains(TEST_TOKEN),
+        "AGENTS.md §6: /defaults response must not contain the token; got {text}"
+    );
+}
+
+/// Same endpoint with an explicit `default_workflow_state` saved:
+/// the saved state wins over the workflow-derived one, and a
+/// missing `default_team` degrades to `null` without failing.
+#[tokio::test]
+async fn defaults_endpoint_prefers_saved_state_and_degrades_missing_fields() {
+    let fx = Fixture::start().await;
+    let (app, bearer, _state) = boot_dashboard_app_with_seed(
+        &fx,
+        serde_json::json!({
+            "api_token": TEST_TOKEN,
+            "username": "jane",
+            "default_workflow": r#"{"id":500000001,"name":"Engineering"}"#,
+            "default_workflow_state": r#"{"id":500000013,"name":"Done","category":"done"}"#,
+            "language": "auto"
+        }),
+    )
+    .await;
+
+    let resp = get(app.clone(), &bearer, "/api/integrations/shortcut/defaults").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+    let data = &body["data"];
+    assert_eq!(data["configured"], true);
+    assert!(data["group"].is_null(), "no default_team saved → null");
+    assert_eq!(
+        data["workflow_state"]["id"], 500000013,
+        "saved default_workflow_state wins over the derived one"
+    );
+    assert!(data["language"].is_null(), "`auto` language → null");
+    assert_eq!(data["templates"].as_array().unwrap().len(), 0);
+    assert_eq!(data["owner"]["mention_name"], "jane");
 }
 
 #[tokio::test]

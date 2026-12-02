@@ -1,143 +1,144 @@
-# Plan — apply per-user Shortcut defaults on the MCP create-story path
+# Plan — server-side Shortcut defaults for the PR "Stories" button
 
-Status: proposed, not started.
+Status: **landed in the working tree, uncommitted** — endpoint
+`credentials/shortcut_api.rs::defaults`, resolver
+`nagent-shortcut/src/defaults.rs`, e2e tests
+`nagent-server/tests/shortcut_e2e.rs`, UI block in `github-prs.js`.
+**Rev 2 — scope reduced to the PRs
+dashboard "Stories" button only** (user decision): no `McpToolAgent`
+change, no proxy injection, no chat-facing settings tool.
 
 ## 1. Goal
 
-When the LLM creates a Shortcut story through the MCP server
-(`mcp_shortcut_create_story` → `https://mcp.shortcut.com/mcp`), the
-call is forwarded verbatim by `McpToolAgent::invoke`
-(`crates/nagent-agents/src/agents/mcp/agent.rs`) and the remote
-server knows nothing about the caller's nagent-side vault settings.
-Result: the story is created **unassigned** (no `owner_ids`) and
-ignores the saved **default team / workflow state** — only the
-writing `language` is honoured today, via the per-user system block
-(`USER_SHORTCUT_LANGUAGE_MARKER`, `crates/nagent-server/src/llm/prompt.rs`).
+The PRs dashboard "Stories" button builds a chat prompt
+(`storiesPromptFor` in
+`crates/nagent-server/src/static/github-prs.js`) that asks the LLM to
+call `mcp_shortcut_create_story` (or the native `shortcut_create_story`
+when the opt-in feature is on). On the MCP path the caller's saved
+Shortcut defaults are never applied — the story lands **unassigned**
+and ignores the saved default team / workflow state.
 
-The native `shortcut_create_story` agent
-(`crates/nagent-agents/src/agents/shortcut/create_story.rs`) applies
-all of these server-side, but it lives behind the opt-in
-`shortcut-agent` feature (off by default; MCP is the default
-Shortcut surface in chat).
+Fix: resolve the user's Shortcut defaults **server-side** and hand
+them to the UI, which embeds them verbatim in the prompt. The LLM
+becomes a copyist; the defaults are applied because the server
+resolved them, not because the MCP proxy is smart.
 
-Goal: make the MCP path respect the same per-user defaults, and make
-the LLM **ask for them** when they are not saved.
+## 2. Design decision — endpoint returns configs, UI composes the prompt
 
-## 2. Matching the Shortcut MCP server — URL host, not `server_name`
+The new endpoint returns **only the resolved settings** (id + human
+name), never the full prompt text:
 
-`server_name` is the user-chosen registration name: the UI derives
-`shortcut` from `https://mcp.shortcut.com/mcp`
-(`nameFromUrl` in `crates/nagent-server/src/static/mcp-settings.js`)
-but the name field is free-form (`mcp_servers.name` in
-`crates/nagent-db/src/mcp_servers.rs`; `[agents.mcp].servers[].name`
-for operator servers). A user naming the server `club` would break a
-`server_name == "shortcut"` check, and a false positive would inject
-Shortcut defaults into a non-Shortcut server.
+- The PR context (title, branch, labels, CI, linked stories) is
+  already in the row client-side; a server-generated prompt would
+  needlessly re-fetch the PR through the GitHub API.
+- Which create-story tool is live (`mcp_shortcut_create_story` vs
+  native) is resolved client-side (`shortcutToolName`,
+  `github-prs.js`), so shaping the args to the target tool's schema
+  belongs in the UI anyway.
+- A neutral "defaults" payload is unit-testable in Rust and reusable
+  by future UI flows.
 
-**Decision:** match on the URL host — `mcp.shortcut.com` exactly, or
-any `*.shortcut.com` suffix — checked on both `McpEndpoint::User`
-(`row.url`) and `McpEndpoint::Static` (`McpServerConfig.url`).
-`server_name == "shortcut"` stays only as a fallback convenience.
+Response shape (success):
 
-Extension point (not in v1): an explicit per-server
-`vault_defaults_service = "shortcut"` field on the MCP server config /
-`mcp_servers` row, so a self-hosted Shortcut MCP-compatible endpoint on
-another host can opt in without code changes.
+```json
+{
+  "data": {
+    "configured": true,
+    "group": { "id": "<team-uuid>", "name": "Engineering" },
+    "workflow_state": { "id": 500000002, "name": "Ready for Dev", "category": "unstarted" },
+    "owner": { "id": "<member-uuid>", "mention_name": "jane" },
+    "language": "fr",
+    "templates": [ … ]
+  }
+}
+```
 
-## 3. Server-side default injection in `McpToolAgent::invoke`
+`group_id` **and** `group_name` are both sent (user request): the API
+needs the UUID, the LLM/user reads the name. Same for workflow state
+and owner. `configured: false` (with empty fields) when the `shortcut`
+vault service has no usable token. **Tokens never leave the server**
+(AGENTS.md §6) — only the fields above are returned.
 
-When the host matches AND the remote tool is a story-create write
-(`tool.name == "create_story"`; confirm the exact name against the
-live `tools/list` of `mcp.shortcut.com`), merge the caller's saved
-defaults into the args **after `sanitize_args`** (so injected keys are
-not dropped as undeclared) and **without overriding explicit LLM
-args**:
+## 3. Endpoint
 
-| Injected arg | Source | Resolution |
-| --- | --- | --- |
-| `owner_ids: [<member-uuid>]` | vault `shortcut.username` | matched against `GET /members` (cached per user) — reuse the `resolve_owner_id` logic from `create_story.rs` |
-| `group_id` | vault `shortcut.default_team` (`{"id","name"}` JSON) | sent as-is (team UUID) |
-| `workflow_state_id` | vault `shortcut.default_workflow_state`, else first `unstarted` state (by position) of vault `shortcut.default_workflow` | reuse `load_default_workflow_state` / `load_default_workflow` / `derive_state_from_workflow` |
+`GET /api/integrations/shortcut/defaults` under the `shortcut-api`
+feature (pure-API surface, no LLM involved — same family as the
+Stories dashboard `/api/integrations/shortcut/stories*`).
 
-Arg names must match the remote `inputSchema` of `create_story`
-(verify the real keys — `group_id` vs `team_id`, `owner_ids`,
-`workflow_state_id` — against a live `tools/list`; map if different).
+Implementation, in `crates/nagent-server/src/credentials/shortcut_api.rs`
+(next to the existing Stories endpoints):
 
-**Failure policy:**
-- A saved field is malformed → `InvalidArguments` telling the LLM to
-  fix it in Settings → Integrations → Shortcut (same contract as the
-  native agent).
-- `username` not saved → `owner_ids` is omitted (Shortcut then
-  defaults the owner to the token's member) and the LLM-facing layer
-  (§4) tells the model to ask the user for their mention name.
-- Team / workflow-state not saved → omitted; the remote server uses
-  its own defaults. The settings tool + prompt let the LLM ask the
-  user instead of guessing.
+1. Read the caller's Shortcut auth from the vault
+   (`access_token` OAuth preferred, else `api_token`) — same pattern
+   as `shortcut_vault_auth` in `credentials/github_api.rs:262`.
+2. Resolve each default:
+   - `group` ← vault `default_team` (`{"id","name"}` JSON);
+   - `workflow_state` ← vault `default_workflow_state`, else first
+     `unstarted` state (by position) of vault `default_workflow`
+     (`GET /workflows` via the shared `ShortcutClient`, cached);
+   - `owner` ← vault `username` matched against `GET /members`
+     (cached) → member UUID + mention name;
+   - `language` ← vault `language`; `templates` ← vault
+     `story_templates`.
+3. The vault loaders currently private to
+   `crates/nagent-agents/src/agents/shortcut/create_story.rs`
+   (`load_default_team`, `load_default_workflow_state`,
+   `load_default_workflow`, `derive_state_from_workflow`,
+   `resolve_owner_id`/`find_member`) are factored into
+   `crates/nagent-agents/src/agents/shortcut/mod.rs` so the server
+   endpoint and the native agent share one implementation.
+4. Audit row `shortcut_api_defaults_<outcome>` following the existing
+   `write_api_audit` pattern; no credential in any log/error string.
 
-Shared loaders (`load_default_team`, `load_default_workflow_state`,
-`load_default_workflow`, `derive_state_from_workflow`,
-`resolve_owner_id`, `find_member`) are factored out of
-`create_story.rs` into `crates/nagent-agents/src/agents/shortcut/mod.rs`
-so both the native agent and the MCP path use one implementation.
+## 4. UI changes — `crates/nagent-server/src/static/github-prs.js`
 
-The Shortcut REST calls (`GET /members`, `GET /workflows`) go through
-the existing `ShortcutClient` + per-user cache (`cached_get`), with
-the user's own Shortcut token from the vault — the MCP path then never
-needs the remote server to know the defaults.
+`storiesPromptFor(pr)`:
 
-## 4. LLM-callable settings tool + prompt instruction
+1. Fetches `GET /api/integrations/shortcut/defaults` (once, cached in
+   a module promise like `agentNamesPromise`).
+2. Embeds the resolved payload in the prompt instead of the current
+   "do NOT set team / workflow_state_id (saved defaults apply
+   silently)" rule — which is false on the MCP path today:
+   - `args` for `<createTool>` = `{ name, story_type, description,
+     labels?, preview: true }` **plus** the resolved defaults mapped
+     to the live tool's arg names (`group_id`/`owner_ids`/
+     `workflow_state_id` for the MCP tool — exact names verified
+     against a live `tools/list` of `mcp.shortcut.com`; `team`/
+     `workflow_state_id` for the native tool).
+   - The prompt shows the human-readable names (`group.name`,
+     `workflow_state.name`, `owner.mention_name`) alongside the ids
+     so the approval card / chat reads nicely.
+   - When `configured: false` or a field is missing, fall back to the
+     current behavior (omit the arg) and add one line telling the LLM
+     to ask the user for that field.
 
-So the MCP flow actively *asks for* the user's Shortcut settings when
-they are missing:
+## 5. Out of scope (explicit)
 
-1. New read-only agent **`shortcut_get_settings`**, registered in the
-   default build alongside `shortcut-api` (NOT behind the opt-in
-   `shortcut-agent`). Returns only the non-secret vault fields:
-   `default_team`, `default_workflow`, `default_workflow_state`,
-   `username`, `language`, `story_templates`. Never returns
-   `api_token` / `access_token` / `refresh_token` (AGENTS.md §6).
-   `ConfirmationDecision::Allow`, `untrusted_output() == false`.
-2. `DEFAULT_SYSTEM_PROMPT` (`prompt.rs`, next to the
-   `USER_SHORTCUT_LANGUAGE_MARKER` bullet): before calling
-   `mcp_shortcut_create_story` or `shortcut_create_story`, call
-   `shortcut_get_settings` once; pass `team` / `workflow_state_id` /
-   owner from the saved defaults; only ask the user in chat when a
-   required field is missing — never guess.
+- No change to `McpToolAgent` / the MCP proxy (`agent.rs`) — ad-hoc
+  chat story creation via MCP keeps its current behavior.
+- No new chat agent (`shortcut_get_settings` dropped).
+- No `DEFAULT_SYSTEM_PROMPT` change.
+- The "Analyze" button prompt is untouched.
 
-## 5. Files touched
+## 6. Tests and docs
 
-- `crates/nagent-agents/src/agents/mcp/agent.rs` — host matching
-  helper (`is_shortcut_mcp_url`) + injection hook in `invoke` (after
-  `sanitize_args`, before `call_tool`).
-- `crates/nagent-agents/src/agents/shortcut/mod.rs` — factor the
-  shared vault loaders / owner resolution out of `create_story.rs`.
-- `crates/nagent-agents/src/agents/shortcut/create_story.rs` — switch
-  to the shared loaders (no behavior change).
-- New `crates/nagent-agents/src/agents/shortcut/get_settings.rs` +
-  registration in `agents.rs` / `shortcut_service.rs`.
-- `crates/nagent-server/src/llm/prompt.rs` — system-prompt bullet +
-  its marker test (the file already asserts markers at
-  `prompt.rs:926-930`).
-- Docs (same commit, AGENTS.md §5): `docs/integrations/mcp.md` and
-  `docs/integrations/shortcut.md` sections on the MCP create-story
-  defaults; `README.md` only if a config/env surface changes.
-
-## 6. Tests
-
-- Unit: `is_shortcut_mcp_url` (exact host, subdomain, non-Shortcut
-  host, malformed URL); arg-merge precedence (explicit LLM arg wins
-  over vault default; injected keys survive `sanitize_args`);
-  `get_settings` redaction (token fields absent from output).
+- Rust unit tests for the defaults endpoint: vault fields → resolved
+  payload (group id+name, workflow state fallback chain, owner
+  resolution), `configured: false` path, and a redaction test
+  asserting no token field appears in the response (AGENTS.md §6).
 - `cargo fmt`, `cargo build --all-targets` zero warnings,
-  `cargo clippy`, `cargo test -p nagent-agents` (AGENTS.md §2-3).
+  `cargo clippy`, `cargo test` (AGENTS.md §2-3).
+- Doc sync in the same commit (AGENTS.md §5):
+  `docs/integrations/shortcut.md` (new endpoint) and the PRs dashboard
+  section of `docs/integrations/github.md` if it documents the Stories
+  button; README env/config tables only if a new knob appears (none
+  planned).
 
-## 7. Open questions (to settle before implementation)
+## 7. Open questions
 
-1. Exact arg names in the remote `create_story` `inputSchema` — must
-   be verified against a live `tools/list` call to
-   `https://mcp.shortcut.com/mcp`.
-2. Whether a missing `username` should hard-fail with an
-   "ask the user" `InvalidArguments` (stricter, guarantees assignment)
-   or stay a silent omission (current remote behavior). The plan
-   above keeps it non-blocking; the stricter variant is a one-line
-   change if preferred.
+1. Exact arg names in the remote `create_story` `inputSchema`
+   (`mcp.shortcut.com`) — verify with a live `tools/list` before
+   finalizing the JS arg mapping.
+2. Endpoint name: `/api/integrations/shortcut/defaults` vs extending
+   the existing per-PR `/shortcut` enrichment — the standalone route
+   is preferred (no PR fetch needed server-side).

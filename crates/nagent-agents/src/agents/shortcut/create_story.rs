@@ -159,40 +159,25 @@ fn render_description_template(tpl: &str, name: &str, details: &str) -> String {
     tpl.replace("{name}", name).replace("{details}", details)
 }
 
+/// Map a vault-field parse error onto an `InvalidArguments` that
+/// points the LLM at the settings screen. The parsing itself lives
+/// in `nagent_shortcut::defaults` so the pure-API `defaults`
+/// endpoint shares one implementation.
+fn defaults_parse_err(field: &str, e: String) -> AgentError {
+    AgentError::InvalidArguments(format!(
+        "{e}; fix the `{field}` field in Settings → Integrations → Shortcut"
+    ))
+}
+
 /// Parse the saved `default_team` vault field:
 /// `{"id": "<team-uuid>", "name": "…"}` → `(id, name)`.
 async fn load_default_team(ctx: &UserContext) -> Result<Option<(String, String)>, AgentError> {
     let Some(secret) = optional_secret(ctx.secret("shortcut", "default_team").await)? else {
         return Ok(None);
     };
-    let text = secret.expose_secret();
-    if text.trim().is_empty() {
-        return Ok(None);
-    }
-    let parsed: Value = serde_json::from_str(text).map_err(|e| {
-        AgentError::InvalidArguments(format!(
-            "the saved `default_team` field is not valid JSON ({e}); fix it in \
-             Settings → Integrations → Shortcut"
-        ))
-    })?;
-    let id = parsed
-        .get("id")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let name = parsed
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    match id {
-        Some(id) => Ok(Some((id.to_string(), name))),
-        None => Err(AgentError::InvalidArguments(
-            "the saved `default_team` field must be a JSON object with a non-empty `id` \
-             (the team UUID); pick a team in Settings → Integrations → Shortcut"
-                .into(),
-        )),
-    }
+    nagent_shortcut::parse_default_team(secret.expose_secret())
+        .map(|opt| opt.map(|t| (t.id, t.name)))
+        .map_err(|e| defaults_parse_err("default_team", e))
 }
 
 /// Parse the saved `default_workflow_state` vault field:
@@ -206,39 +191,9 @@ async fn load_default_workflow_state(
     else {
         return Ok(None);
     };
-    let text = secret.expose_secret();
-    if text.trim().is_empty() {
-        return Ok(None);
-    }
-    let parsed: Value = serde_json::from_str(text).map_err(|e| {
-        AgentError::InvalidArguments(format!(
-            "the saved `default_workflow_state` field is not valid JSON ({e}); fix it in \
-             Settings → Integrations → Shortcut"
-        ))
-    })?;
-    let id = parsed
-        .get("id")
-        .and_then(|v| v.as_u64())
-        .filter(|n| *n > 0)
-        .ok_or_else(|| {
-            AgentError::InvalidArguments(
-                "the saved `default_workflow_state` field must be a JSON object with a \
-                 positive-integer `id` (the numeric workflow state id); pick a state in \
-                 Settings → Integrations → Shortcut"
-                    .into(),
-            )
-        })?;
-    let name = parsed
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let category = parsed
-        .get("category")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    Ok(Some((id, name, category)))
+    nagent_shortcut::parse_default_workflow_state(secret.expose_secret())
+        .map(|opt| opt.map(|s| (s.id, s.name, s.category)))
+        .map_err(|e| defaults_parse_err("default_workflow_state", e))
 }
 
 /// Parse the saved `default_workflow` vault field:
@@ -249,34 +204,9 @@ async fn load_default_workflow(ctx: &UserContext) -> Result<Option<(u64, String)
     let Some(secret) = optional_secret(ctx.secret("shortcut", "default_workflow").await)? else {
         return Ok(None);
     };
-    let text = secret.expose_secret();
-    if text.trim().is_empty() {
-        return Ok(None);
-    }
-    let parsed: Value = serde_json::from_str(text).map_err(|e| {
-        AgentError::InvalidArguments(format!(
-            "the saved `default_workflow` field is not valid JSON ({e}); fix it in \
-             Settings → Integrations → Shortcut"
-        ))
-    })?;
-    let id = parsed
-        .get("id")
-        .and_then(|v| v.as_u64())
-        .filter(|n| *n > 0)
-        .ok_or_else(|| {
-            AgentError::InvalidArguments(
-                "the saved `default_workflow` field must be a JSON object with a \
-                 positive-integer `id` (the numeric workflow id); pick a workflow in \
-                 Settings → Integrations → Shortcut"
-                    .into(),
-            )
-        })?;
-    let name = parsed
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    Ok(Some((id, name)))
+    nagent_shortcut::parse_default_workflow(secret.expose_secret())
+        .map(|opt| opt.map(|w| (w.id, w.name)))
+        .map_err(|e| defaults_parse_err("default_workflow", e))
 }
 
 /// Derive the default workflow state of a workflow: the first
@@ -292,37 +222,7 @@ async fn derive_state_from_workflow(
     let raw = cached_get(client, ctx, WORKFLOWS_CACHE_TOOL, "/workflows")
         .await
         .ok()?;
-    let workflow = raw
-        .as_array()?
-        .iter()
-        .find(|w| w.get("id").and_then(|v| v.as_u64()) == Some(workflow_id))?;
-    let mut states: Vec<&Value> = workflow
-        .get("states")
-        .and_then(|s| s.as_array())?
-        .iter()
-        .filter(|s| {
-            s.get("category").and_then(|v| v.as_str()) == Some("unstarted")
-                || s.get("type").and_then(|v| v.as_str()) == Some("unstarted")
-        })
-        .collect();
-    states.sort_by_key(|s| {
-        s.get("position")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(u64::MAX)
-    });
-    let first = states.first()?;
-    let id = first.get("id").and_then(|v| v.as_u64())?;
-    let name = first
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let category = first
-        .get("category")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    Some((id, name, category))
+    nagent_shortcut::first_unstarted_state(&raw, workflow_id).map(|s| (s.id, s.name, s.category))
 }
 
 /// Resolve the `group_id` for the story: explicit `team` arg
@@ -387,11 +287,7 @@ async fn resolve_owner_id(client: &ShortcutClient, ctx: &UserContext) -> Option<
     let members = cached_get(client, ctx, MEMBERS_CACHE_TOOL, "/members")
         .await
         .ok()?;
-    let member = super::find_member(&members, Some(username.expose_secret()))?;
-    member
-        .get("id")
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
+    nagent_shortcut::resolve_owner(&members, username.expose_secret()).map(|o| o.id)
 }
 
 /// Auto-classify the epic: BM25-rank the open epics against the

@@ -40,6 +40,7 @@
 //! is not.
 
 pub mod client;
+pub mod defaults;
 pub mod project;
 pub mod rank;
 
@@ -47,6 +48,11 @@ pub use client::{
     add_story_comment, build_url, create_story, fetch_groups, fetch_workflows, get_story_detail,
     get_story_raw, list_stories, list_teams, list_workflows, redact_auth_headers, truncate,
     ShortcutAuth, ShortcutClient, MAX_RAW_RESPONSE_BYTES,
+};
+pub use defaults::{
+    first_unstarted_state, parse_default_team, parse_default_workflow,
+    parse_default_workflow_state, parse_templates, resolve_owner, DefaultTeam, DefaultWorkflow,
+    DefaultWorkflowState, OwnerMember,
 };
 pub use project::{
     find_member, find_team, label_names, label_objects, mention_name_of, name_of_member,

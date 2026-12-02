@@ -202,13 +202,13 @@ fn validate_body(
 async fn validate_url(url: &str, cfg: &nagent_agents::McpAgentConfig) -> Result<(), AuthError> {
     let egress = EgressClient::from_shared_client(
         reqwest::Client::new(),
-        EgressConfig {
-            timeout_ms: cfg.connect_timeout_ms,
-            allow_public: cfg.allow_public,
-            allowlist: cfg.allowlist.clone(),
-            max_bytes: cfg.max_schema_bytes.max(1024),
-            user_agent: "nagent-mcp".to_string(),
-        },
+        EgressConfig::new(
+            cfg.connect_timeout_ms,
+            cfg.allow_public,
+            cfg.allowlist.clone(),
+            cfg.max_schema_bytes.max(1024),
+            "nagent-mcp".to_string(),
+        ),
     );
     egress.validate(url).await.map_err(|e| {
         // Host-based, not IP-based: the fix for a public-IP refusal is

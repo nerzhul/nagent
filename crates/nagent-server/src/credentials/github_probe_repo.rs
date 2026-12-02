@@ -63,7 +63,7 @@ use nagent_github::{GithubClient, GithubError};
 use crate::auth::error::AuthError;
 use crate::auth::AuthUser;
 use crate::config::agents::GithubConfig;
-use crate::credentials::crypto::{decrypt, EncryptedSecret};
+use crate::credentials::crypto::decrypt_row;
 use crate::credentials::key::CredentialsKey;
 use crate::probe::{write_probe_audit, ProbeConfig, ProbeOutcome, ProbeState};
 
@@ -176,13 +176,7 @@ async fn vault_field(
     let Some(row) = row else {
         return Ok(None);
     };
-    let plaintext = decrypt(
-        &state.key,
-        &EncryptedSecret {
-            nonce: row.nonce,
-            ciphertext: row.ciphertext,
-        },
-    )
+    let plaintext = decrypt_row(&state.key, &row)
     .map_err(|e| {
         tracing::warn!(user = %user_id, field, error = %e, "github probe-repo: vault decrypt failed");
         error_response(

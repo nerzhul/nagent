@@ -61,16 +61,16 @@ impl XTimelineAgent {
     }
 
     fn build_egress(&self) -> EgressClient {
-        EgressClient::new(crate::egress::EgressConfig {
-            timeout_ms: self.cfg.timeout_ms,
-            allow_public: true,
-            allowlist: self.cfg.allowlist.clone(),
-            max_bytes: 2 * 1024 * 1024,
-            user_agent: format!(
+        EgressClient::new(crate::egress::EgressConfig::new(
+            self.cfg.timeout_ms,
+            true,
+            self.cfg.allowlist.clone(),
+            2 * 1024 * 1024,
+            format!(
                 "nagent-x-timeline-agent/{} (+https://github.com/nagent/nagent)",
                 env!("CARGO_PKG_VERSION")
             ),
-        })
+        ))
     }
 
     /// Read the cached response for `(user_id, mode)` if it is

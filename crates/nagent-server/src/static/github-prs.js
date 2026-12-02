@@ -480,6 +480,16 @@
     return null;
   }
 
+  let shortcutDefaultsPromise = null;
+  function fetchShortcutDefaults() {
+    if (!shortcutDefaultsPromise) {
+      shortcutDefaultsPromise = apiFetch("/api/integrations/shortcut/defaults")
+        .then((body) => (body && body.data) || null)
+        .catch(() => null);
+    }
+    return shortcutDefaultsPromise;
+  }
+
   // The prompt embeds everything the row already knows (title,
   // branch, labels, CI, linked stories) so the LLM never has to call
   // a github_* read tool, and it is restricted to at most one
@@ -489,6 +499,7 @@
   async function storiesPromptFor(pr) {
     const templatesTool = await shortcutToolName("list_templates");
     const createTool = await shortcutToolName("create_story");
+    const defaults = await fetchShortcutDefaults();
     const title = (pr.title || "").replace(/"/g, "\\\"");
     const labels = (pr.labels || [])
       .map((l) => (l && l.name) || String(l))
@@ -496,6 +507,27 @@
     const linked = pr.shortcut && Array.isArray(pr.shortcut.stories)
       ? pr.shortcut.stories.map((s) => `sc-${s.id}`).join(", ")
       : "";
+    const defaultsBlock = [];
+    if (createTool && defaults && defaults.configured) {
+      defaultsBlock.push(
+        ``,
+        `Resolved Shortcut defaults (the user's saved settings — apply them verbatim, do NOT ask the user for these):`,
+        defaults.group
+          ? `- team/group: id \`${defaults.group.id}\` (name: ${defaults.group.name})`
+          : `- team/group: not saved — omit the group arg`,
+        defaults.workflow_state
+          ? `- workflow state: id \`${defaults.workflow_state.id}\` (${defaults.workflow_state.name})`
+          : `- workflow state: not saved — omit the workflow-state arg`,
+        defaults.owner
+          ? `- owner: id \`${defaults.owner.id}\` (@${defaults.owner.mention_name})`
+          : `- owner: not saved — omit the owner arg`,
+        `- When calling \`${createTool}\`, pass these resolved values using the arg names the tool's schema declares: group → \`group_id\` or \`team\`, workflow state → \`workflow_state_id\`, owner → \`owner_ids: ["<owner id>"]\`. Args the schema does not declare are dropped before the call. For the native tool, \`team\` + \`workflow_state_id\` suffice (the owner is applied server-side).`,
+      );
+    } else if (createTool) {
+      defaultsBlock.push(
+        `- The user's Shortcut defaults could not be resolved (integration not configured); if the request needs a team, workflow state or owner, ask the user.`,
+      );
+    }
     const lines = [
       `Draft ONE Shortcut follow-up story for the GitHub PR \`${prRef(pr)}\` "${title}" — a single story carrying the follow-up items as a checklist, never several stories.`,
       ``,
@@ -520,7 +552,8 @@
         ? [
             `- story_type: infer it, never ask — title/labels say fix|bug → "bug", docs|chore|refactor → "chore", otherwise "feature".`,
             `- description: markdown, 3-6 lines, skeleton "Context: PR #N <url>\\nWhy: …\\nAcceptance: …" — always include the PR url.`,
-            `- Do NOT set team / workflow_state_id / project_id / epic_id (saved defaults apply silently); ignore epic_candidates in responses.`,
+            ...defaultsBlock,
+            `- Do NOT set project_id / epic_id unless the user asks; ignore epic_candidates in responses.`,
             templatesTool
               ? `- Pass template: "<name>" only if a saved template from \`${templatesTool}\` clearly fits; otherwise omit it.`
               : `- No template-list tool is registered; omit the template arg.`,

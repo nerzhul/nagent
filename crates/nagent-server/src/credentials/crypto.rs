@@ -32,6 +32,21 @@ pub struct EncryptedSecret {
     pub ciphertext: Vec<u8>,
 }
 
+impl EncryptedSecret {
+    /// Build from raw `(nonce, ciphertext)` parts — e.g. the
+    /// `value_nonce` / `value_ciphertext` columns of a `memories` row,
+    /// which do not share the `user_credentials` field names.
+    pub fn from_parts(nonce: Vec<u8>, ciphertext: Vec<u8>) -> Self {
+        Self { nonce, ciphertext }
+    }
+}
+
+impl From<&nagent_db::UserCredentialRow> for EncryptedSecret {
+    fn from(row: &nagent_db::UserCredentialRow) -> Self {
+        Self::from_parts(row.nonce.clone(), row.ciphertext.clone())
+    }
+}
+
 /// Errors surfaced by [`decrypt`]. Only one variant — the underlying
 /// `aes-gcm` crate collapses wrong-key, wrong-nonce, and
 /// tampered-ciphertext into the same `aead::Error`.
@@ -96,6 +111,17 @@ pub fn decrypt(
     // moved into `SecretString::new` and not retained elsewhere.
     let s = String::from_utf8(plaintext).map_err(|_| CryptoError::DecryptFailed)?;
     Ok(SecretString::new(s.into_boxed_str()))
+}
+
+/// Decrypt one `user_credentials` row directly — the single-site
+/// replacement for the former `EncryptedSecret { nonce: row.nonce,
+/// ciphertext: row.ciphertext }` + `decrypt` pairs scattered across the
+/// server crate.
+pub fn decrypt_row(
+    key: &CredentialsKey,
+    row: &nagent_db::UserCredentialRow,
+) -> Result<SecretString, CryptoError> {
+    decrypt(key, &EncryptedSecret::from(row))
 }
 
 /// 12 random bytes for a fresh nonce.

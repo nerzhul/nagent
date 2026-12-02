@@ -165,6 +165,25 @@ impl Default for EgressConfig {
 }
 
 impl EgressConfig {
+    /// Canonical constructor — every knob explicit, in struct-declaration
+    /// order. The `EgressClient` constructors apply [`Self::finalize`]
+    /// afterwards, so the timeout / byte floors stay idempotent.
+    pub fn new(
+        timeout_ms: u64,
+        allow_public: bool,
+        allowlist: Vec<String>,
+        max_bytes: usize,
+        user_agent: String,
+    ) -> Self {
+        Self {
+            timeout_ms,
+            allow_public,
+            allowlist,
+            max_bytes,
+            user_agent,
+        }
+    }
+
     /// Apply the timeout floor so a configuration of zero never reaches
     /// the reqwest builder. Returns `self` so the caller can chain
     /// overrides.
@@ -543,6 +562,22 @@ pub fn is_addr_allowed(ip: IpAddr, allow_public: bool) -> bool {
             allow_public && !BLOCKED_V6.iter().any(|net| net.contains(&v6))
         }
     }
+}
+
+/// Extract the host (no scheme, no port, no path) from a URL or a
+/// bare host string. Shared by the public-API agents that pin their
+/// allowlist to the configured `base_url` host (dictionary / weather /
+/// wikipedia used to each carry a private copy).
+pub fn host_of_url(s: &str) -> String {
+    let after_scheme = s.split_once("://").map(|x| x.1).unwrap_or(s);
+    after_scheme
+        .split('/')
+        .next()
+        .unwrap_or(after_scheme)
+        .split(':')
+        .next()
+        .unwrap_or(after_scheme)
+        .to_string()
 }
 
 /// True when `host` matches an entry of `allowlist`. Matches exact

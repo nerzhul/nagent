@@ -11,30 +11,11 @@ use serde_json::{json, Value};
 use url::Url;
 
 use crate::agents::caldav::{
-    build_calendar_query_body, extract_events_from_multistatus, BasicAuth, CalDavClient,
+    build_calendar_query_body, build_egress, extract_events_from_multistatus, BasicAuth,
+    CalDavClient,
 };
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
-use crate::egress::EgressClient;
 use crate::CalDavAgentConfig;
-
-/// Build the per-call `EgressClient` for a CalDAV request from
-/// the agent config. The `allowlist` enforces the operator's
-/// host boundary; the timeout is the per-request cap.
-fn build_egress(cfg: &CalDavAgentConfig) -> EgressClient {
-    EgressClient::new(crate::egress::EgressConfig {
-        timeout_ms: cfg.timeout_ms,
-        // Public hosts (Nextcloud, Fastmail, iCloud, …) need
-        // `allow_public = true`; the allowlist (when set)
-        // narrows the set.
-        allow_public: true,
-        allowlist: cfg.allowlist.clone(),
-        max_bytes: cfg.max_body_bytes,
-        user_agent: format!(
-            "nagent-caldav-agent/{} (+https://github.com/nagent/nagent)",
-            env!("CARGO_PKG_VERSION")
-        ),
-    })
-}
 
 #[derive(Clone)]
 pub struct ListEventsAgent {

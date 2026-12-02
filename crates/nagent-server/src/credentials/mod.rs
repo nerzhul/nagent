@@ -51,9 +51,9 @@ pub mod shortcut_api;
 #[cfg(feature = "shortcut-api")]
 pub mod shortcut_probe;
 
-pub use crypto::{decrypt, encrypt, EncryptedSecret};
+pub use crypto::{decrypt, decrypt_row, encrypt, EncryptedSecret};
 pub use key::{CredentialsKey, CredentialsKeyError};
-pub use resolver::{CredentialError, CredentialResolver};
+pub use resolver::{read_decrypted_field, CredentialError, CredentialResolver};
 
 /// One `info`-level timing row per pure-API dashboard call, emitted on
 /// drop so every return path of a handler is covered. Used by the

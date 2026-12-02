@@ -146,33 +146,20 @@ impl WeatherAgent {
 /// the SSRF pre-flight active so a misconfigured `base_url`
 /// cannot be redirected to a private IP.
 fn egress_config_for(cfg: &WeatherAgentConfig) -> EgressConfig {
-    EgressConfig {
-        timeout_ms: cfg.timeout_ms.max(1_000),
-        allow_public: true,
+    EgressConfig::new(
+        cfg.timeout_ms.max(1_000),
+        true,
         // The hostname allow-list pins the egress layer to the
         // upstream set in `cfg.base_url` so a misconfigured /
         // malicious `base_url` (e.g. https://localhost/) cannot
         // bypass the SSRF check.
-        allowlist: vec![host_of(&cfg.base_url)],
-        max_bytes: 128 * 1024,
-        user_agent: format!(
+        vec![crate::egress::host_of_url(&cfg.base_url)],
+        128 * 1024,
+        format!(
             "nagent-weather-agent/{} (+https://github.com/nagent/nagent)",
             env!("CARGO_PKG_VERSION")
         ),
-    }
-}
-
-/// Extract the host portion of a base URL (`https://host[:port]/…`).
-fn host_of(base_url: &str) -> String {
-    let after_scheme = base_url.split_once("://").map(|x| x.1).unwrap_or(base_url);
-    after_scheme
-        .split('/')
-        .next()
-        .unwrap_or(after_scheme)
-        .split(':')
-        .next()
-        .unwrap_or(after_scheme)
-        .to_string()
+    )
 }
 
 #[async_trait]

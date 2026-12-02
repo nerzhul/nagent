@@ -277,10 +277,7 @@ pub async fn chat_completions(
                 .await
             {
                 Ok(Some(row)) => {
-                    let sealed = EncryptedSecret {
-                        nonce: row.nonce,
-                        ciphertext: row.ciphertext,
-                    };
+                    let sealed = EncryptedSecret::from(&row);
                     match decrypt(key.as_ref(), &sealed) {
                         Ok(secret) => {
                             if let Some(block) =

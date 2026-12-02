@@ -30,9 +30,10 @@ use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use super::web_fetch::web_egress_config;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::egress::host_matches_allowlist;
-use crate::{EgressClient, EgressConfig, EgressError, WebFetchAgentConfig};
+use crate::{EgressClient, EgressError, WebFetchAgentConfig};
 
 /// Byte budget for one preview fetch. Open Graph / Twitter meta
 /// tags live in `<head>`, so the first 256 KiB of the document
@@ -83,28 +84,24 @@ impl std::fmt::Debug for LinkPreviewAgent {
 
 impl LinkPreviewAgent {
     pub fn new(cfg: WebFetchAgentConfig) -> Self {
-        let egress = EgressClient::new(egress_config_for(&cfg));
+        let egress = EgressClient::new(web_egress_config(
+            &cfg,
+            "nagent-link-preview/0.1 (+https://github.com/nagent/nagent)",
+        ));
         Self { cfg, egress }
     }
 
     /// Construct on top of the shared `reqwest::Client` pool
     /// (same policy class as `web_fetch` — the strict pool).
     pub fn with_pool(http: reqwest::Client, cfg: WebFetchAgentConfig) -> Self {
-        let egress = EgressClient::from_shared_client(http, egress_config_for(&cfg));
+        let egress = EgressClient::from_shared_client(
+            http,
+            web_egress_config(
+                &cfg,
+                "nagent-link-preview/0.1 (+https://github.com/nagent/nagent)",
+            ),
+        );
         Self { cfg, egress }
-    }
-}
-
-/// Build the [`EgressConfig`] from the shared web-fetch config.
-/// `link_preview` deliberately rides on `WebFetchAgentConfig` so
-/// operators tune one knob set (`WEB_FETCH_*`) for both agents.
-fn egress_config_for(cfg: &WebFetchAgentConfig) -> EgressConfig {
-    EgressConfig {
-        timeout_ms: cfg.timeout_ms,
-        allow_public: cfg.allow_public,
-        allowlist: cfg.allowlist.clone(),
-        max_bytes: cfg.max_bytes,
-        user_agent: "nagent-link-preview/0.1 (+https://github.com/nagent/nagent)".into(),
     }
 }
 

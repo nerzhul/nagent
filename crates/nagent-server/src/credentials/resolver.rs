@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use crate::credentials::crypto::{decrypt, encrypt, CryptoError, EncryptedSecret};
+use crate::credentials::crypto::{decrypt, decrypt_row, encrypt, CryptoError, EncryptedSecret};
 use crate::credentials::key::CredentialsKey;
 use nagent_agents::{AgentError, SecretSink};
 use nagent_db::NewAuthEvent;
@@ -123,10 +123,7 @@ impl CredentialResolver {
                 field: field.to_string(),
             });
         };
-        let sealed = EncryptedSecret {
-            nonce: sealed.nonce,
-            ciphertext: sealed.ciphertext,
-        };
+        let sealed = EncryptedSecret::from(&sealed);
         match decrypt(&self.key, &sealed) {
             Ok(plaintext) => {
                 self.audit(user_id, "credential_access", service);
@@ -152,6 +149,27 @@ impl CredentialResolver {
             target_service: Some(target_service.to_string()),
         });
     }
+}
+
+/// Silent vault read for boot / registration paths that run before any
+/// request context exists and therefore must not write audit rows (MCP
+/// server registration). `None` when the row is absent or undecryptable;
+/// the value never leaves as a log / error string (AGENTS.md §6).
+pub async fn read_decrypted_field(
+    db: &nagent_db::Db,
+    key: &CredentialsKey,
+    user_id: Uuid,
+    service: &str,
+    field: &str,
+) -> Option<secrecy::SecretString> {
+    let row = db
+        .admin()
+        .credentials
+        .fetch(user_id, service, field)
+        .await
+        .ok()
+        .flatten()?;
+    decrypt_row(key, &row).ok()
 }
 
 /// Write-side adapter that backs [`SecretSink`] (plan 1790695073418).

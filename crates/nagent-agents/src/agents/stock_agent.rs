@@ -216,18 +216,18 @@ impl StockAgent {
 }
 
 fn egress_config_for(cfg: &StockAgentConfig) -> EgressConfig {
-    EgressConfig {
-        timeout_ms: cfg.timeout_ms.max(HTTP_TIMEOUT_MS),
-        allow_public: true,
+    EgressConfig::new(
+        cfg.timeout_ms.max(HTTP_TIMEOUT_MS),
+        true,
         // Pin to Stooq's host; the agent has no base-url knob today,
         // so the value is hard-coded here.
-        allowlist: vec!["stooq.com".to_string()],
-        max_bytes: 16 * 1024,
-        user_agent: format!(
+        vec!["stooq.com".to_string()],
+        16 * 1024,
+        format!(
             "nagent-stock-agent/{} (+https://github.com/nagent/nagent)",
             env!("CARGO_PKG_VERSION")
         ),
-    }
+    )
 }
 
 #[async_trait]

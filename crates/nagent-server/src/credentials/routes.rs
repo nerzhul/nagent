@@ -37,7 +37,7 @@ use nagent_agents::{FieldKind, ServiceDef, ServiceRegistry};
 // (its `store: nagent_db::Db` field) and route handlers reach
 // per-user scoped views through it.
 use crate::auth::AuthUser;
-use crate::credentials::crypto::{decrypt, encrypt};
+use crate::credentials::crypto::{decrypt, encrypt, EncryptedSecret};
 use crate::credentials::key::CredentialsKey;
 
 /// Per-route state. `store` is the shared `nagent_db::Db`; the
@@ -172,10 +172,7 @@ async fn build_plaintext_values(
         else {
             continue;
         };
-        let sealed = crate::credentials::crypto::EncryptedSecret {
-            nonce: row.nonce,
-            ciphertext: row.ciphertext,
-        };
+        let sealed = EncryptedSecret::from(&row);
         match decrypt(&state.key, &sealed) {
             Ok(secret) => {
                 use secrecy::ExposeSecret;

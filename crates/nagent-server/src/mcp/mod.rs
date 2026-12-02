@@ -167,7 +167,8 @@ async fn read_vault_access_token(
 
 /// Read one decrypted field of the `mcp_<name>` vault service.
 /// `None` when absent or undecryptable; the value never leaves the
-/// callers as a log / error string (AGENTS.md §6).
+/// callers as a log / error string (AGENTS.md §6). Thin wrapper over the
+/// shared silent vault read [`crate::credentials::read_decrypted_field`].
 async fn read_vault_field(
     store: &nagent_db::Db,
     key: &crate::credentials::key::CredentialsKey,
@@ -175,20 +176,14 @@ async fn read_vault_field(
     server_name: &str,
     field: &str,
 ) -> Option<secrecy::SecretString> {
-    let row = store
-        .for_user(user_id)
-        .credentials()
-        .fetch(&format!("mcp_{server_name}"), field)
-        .await
-        .ok()
-        .flatten()?;
-    // Same row → EncryptedSecret conversion as
-    // `CredentialResolver::get_raw`.
-    let sealed = crate::credentials::EncryptedSecret {
-        nonce: row.nonce,
-        ciphertext: row.ciphertext,
-    };
-    crate::credentials::crypto::decrypt(key, &sealed).ok()
+    crate::credentials::read_decrypted_field(
+        store,
+        key,
+        user_id,
+        &format!("mcp_{server_name}"),
+        field,
+    )
+    .await
 }
 
 /// Server-side twin of the agents crate's `force_refresh_oauth`

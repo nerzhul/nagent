@@ -191,13 +191,13 @@ impl McpClient {
         // SSRF pre-flight: scheme + DNS + IP blocklist + allowlist.
         let egress = EgressClient::from_shared_client(
             reqwest::Client::new(),
-            EgressConfig {
-                timeout_ms: connect_timeout.as_millis() as u64,
+            EgressConfig::new(
+                connect_timeout.as_millis() as u64,
                 allow_public,
-                allowlist: allowlist.clone(),
-                max_bytes: max_schema_bytes.max(1024),
-                user_agent: user_agent.clone(),
-            },
+                allowlist.clone(),
+                max_schema_bytes.max(1024),
+                user_agent.clone(),
+            ),
         );
         egress
             .validate(&url)

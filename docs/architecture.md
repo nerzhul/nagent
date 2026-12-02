@@ -317,7 +317,15 @@ saved, API token otherwise — via `nagent-shortcut`):
 `GET /api/integrations/shortcut/teams` (proxies `GET /groups`; it
 backs the integrations UI's "Default group" dropdown — the chosen
 group UUID is saved into the `default_team` vault field and sent as
-`group_id` by `shortcut_create_story`).
+`group_id` by `shortcut_create_story`), and
+`GET /api/integrations/shortcut/defaults` (resolves the saved
+`default_team`, `default_workflow` / `default_workflow_state`,
+`username`, `language` and `story_templates` into one document with
+the machine id and the display name per field; the PR dashboard
+"Stories" button embeds it in its chat prompt so story creation keeps
+the user's team / workflow state / owner on the MCP path as well.
+Answers `configured: false` when no token is saved and never returns
+a credential — plan 1796166350675).
 The stories endpoints back the "Stories" top-menu tab, which
 appears when the integration's `show_dashboard` checkbox is ticked.
 See `docs/integrations/shortcut.md`.

@@ -1,6 +1,42 @@
 # Plan — global deduplication & reorganization (software-architect review)
 
-Status: proposed, not started.
+Status: phase 1 (D2 + D3) **landed in the working tree, uncommitted** —
+analysis refreshed and dedup implemented 2026-12-01 (HEAD `558bbad`).
+
+Result of the landed pass — **pure code diff: 33 files, +259/−301, net −42
+lines** (the earlier +717/−389 figure was polluted by this plan doc and by
+the user's parallel in-flight files, e.g. `credentials/shortcut_api.rs`
++293 = plan 1796166350675's `/defaults` endpoint, not this pass).
+`cargo fmt` + clippy + `cargo check --all-targets` (workspace + server with
+`all-agents,shortcut-agent,mcp-agent,tool-search-agent,local-exec-agent,test-util`)
+zero-warning (HEAD verified fmt-clean on all touched files, so fmt added no
+noise); tests: nagent-server 480 lib + all integration binaries green,
+nagent-agents 496 green, all other crates green; `cargo audit` clean.
+Duplication sites eliminated (HEAD → worktree): `EgressConfig {…}` literals
+~21 → 0 (only the struct def / `Default` / egress's own test remain);
+caldav `build_egress` 5 copies → 1; private `host_of` 3 → 0 (one
+`host_of_url`); `EncryptedSecret { nonce: row.… }` literals 13 → 0;
+`read_vault_field` full copy → 8-line delegation. The gross additions are
+the new canonical helper bodies + doc comments in their new homes
+(`egress.rs` +35, `crypto.rs` +26, `caldav/mod.rs` +19, `resolver.rs` +23,
+`web_fetch.rs` +20) — moved code, not new duplication:
+
+- D2 done: `EncryptedSecret::from_parts` / `From<&UserCredentialRow>` /
+  `decrypt_row` in `credentials/crypto.rs`, silent `read_decrypted_field` in
+  `credentials/resolver.rs`; all 13 former literal sites now one-liners
+  (`grep 'EncryptedSecret {'` outside `crypto.rs` = 0).
+- D3 done: `EgressConfig::new(…)` + `host_of_url(…)` in
+  `nagent-support/src/egress.rs`; one shared `caldav::build_egress` (was ×5),
+  one shared `web_fetch::web_egress_config(cfg, ua)` (web_fetch + link_preview),
+  3 private `host_of` deleted; all 21 struct-literal sites migrated
+  (`grep 'EgressConfig {'` outside `egress.rs` = its own test only).
+- D1: MCP anchor was already unified by `551315c`; x/shortcut left deliberately.
+
+Known pre-existing issues found while testing (fail on pristine HEAD too,
+NOT caused by this pass, left for the user to arbitrate per AGENTS.md §3):
+`agents::github::loopback::repo_account_resolution_tries_accounts_and_caches`
+(asserts 3 loopback requests, gets 4) and the flaky
+`ttl_map::tests::concurrent_inserts_do_not_panic`.
 
 ## 1. Goal
 
@@ -11,23 +47,17 @@ The global architecture (crate layering, capability traits, descriptor table,
 BM25 router) is sound and stays; the problem is horizontal copy-paste inside
 the layers, one copy per feature.
 
-Anchor example: `resolve_registration_token`
-(`crates/nagent-server/src/mcp/mod.rs:361`) is the self-declared "server-side
-twin" of the agents crate's OAuth refresh logic — the duplication this plan
-removes.
+## 2. Baseline metrics (refreshed 2026-12-01, HEAD `558bbad`)
 
-## 2. Baseline metrics (2026-12-01, HEAD `5a45a67` + working tree)
-
-- 355 `.rs` files, ~125k lines total.
-- `nagent-server`: 45 102 src + 19 479 tests · `nagent-agents`: 38 930 ·
-  `nagent-db`: 9 690 · `nagent-github`: 4 485 · `nagent-shortcut`: 1 591 ·
-  `nagent-support`: 2 803 · `nagent-tts`: 1 095 · `stt-*`: 1 632.
+- ~106k `src` lines across the 9 workspace crates (+ ~20k test lines in
+  `nagent-server/tests`). `nagent-server` src ≈ 45k, `nagent-agents` ≈ 39k.
 - 67 `impl Agent for` blocks in `nagent-agents`.
-- 27 hand-built `EgressConfig { … }` construction sites.
-- 14 hand-built `EncryptedSecret { nonce, ciphertext }` row conversions in
-  `nagent-server/src`.
-- 72 `NeedsConfirmation` mentions across ~25 agent files (confirmation policy
-  is procedural per agent instead of declarative).
+- 19 `EgressConfig { … }` struct-literal construction sites (25 lines
+  matched, some files build it twice).
+- 14 `EncryptedSecret { … }` literals in `nagent-server/src` (13 outside
+  `crypto.rs` itself).
+- 85 `NeedsConfirmation` mentions across the agent files.
+- 3 identical private `host_of()` helpers (dictionary / weather / wikipedia).
 
 ## 3. What is already sound — do not touch
 
@@ -36,66 +66,55 @@ removes.
   `SecretSink` / `DocumentSource`.
 - `AGENT_DESCRIPTORS` + per-feature registration, the BM25 `ToolsRouter`, the
   per-round `tools=[]` projection (`docs/architecture/tool-loading.md`).
-- The pure REST client crates (`nagent-github`, `nagent-shortcut`) — already
-  well factored, shared by chat tools and dashboards.
+- The pure REST client crates (`nagent-github`, `nagent-shortcut`).
 - The hardened egress client itself (`nagent-support/src/egress.rs`); only its
-  27 construction sites are duplicated, not the client.
+  construction sites are duplicated, not the client.
 
-## 4. Findings — six duplication hotspots
+## 4. Findings — duplication hotspots (status after refresh)
 
-| # | Hotspot | Evidence |
+| # | Hotspot | Status |
 | ---| --- | --- |
-| D1 | OAuth `grant_type=refresh_token` round-trip implemented 5×: `nagent-agents/src/agents/mcp/agent.rs:381` (`force_refresh_oauth`), `agents/mcp/oauth.rs:60` (`refresh_oauth_tokens`), `agents/x_timeline/mod.rs:111`, `agents/shortcut/client.rs:212`, plus the server-side twin `refresh_oauth_access_token` + expiry check `resolve_registration_token` (`nagent-server/src/mcp/mod.rs:~197` and `:361`). Root cause: the server side reads the vault directly via `Db` + `CredentialsKey` instead of going through `UserContext` | grep `grant_type` / `token_expires_at` |
-| D2 | Vault row → `EncryptedSecret` conversion copied 14× (`mcp/mod.rs:187`, `credentials/resolver.rs:126`, `credentials/github_api.rs`, `github_accounts.rs`, `shortcut_api.rs`, `github_probe_repo.rs`, `memories/adapter.rs`, …). Missing: `From<CredentialRow> for EncryptedSecret` + a `Vault` helper (`read_field` / `write_fields`) | grep `EncryptedSecret {` |
-| D3 | `EgressConfig { … }` built by hand on 27 sites — every web agent, each of the 5 CalDAV tools with an identical `build_egress`, the probes, `mcp/*`. Missing: a builder / `EgressClient::for_agent(…)` in `nagent-support` | grep `EgressConfig {` |
-| D4 | Per-tool agent boilerplate ×67, concentrated in families: GitHub 20 tools (~6.9k lines, already partly factored via `run` / `run_all` / `confirm_reason_for`), Shortcut 12, CalDAV 5, email 5. Each file re-implements `name` / `description` / `parameters_schema` / `keywords` / `requires_confirmation` / `untrusted_output` | `impl Agent for` inventory |
-| D5 | Confirmation policy re-implemented per agent (72 `NeedsConfirmation` sites) instead of a declarative descriptor field | grep `NeedsConfirmation` |
-| D6 | Probe endpoints share one skeleton (body → allowlist validation → audit row → network call → verdict): `credentials/caldav_probe.rs`, `github_probe.rs`, `github_probe_repo.rs`, `shortcut_probe.rs`, `email_probe.rs` ×2. Config is hand-parsed field by field: `config_file.rs` (2 474 lines) + `config/*.rs` (8.4k total) | `credentials/*probe*` |
+| D1 | OAuth `grant_type=refresh_token` round-trip. **MCP family already unified** in `551315c`: one transport core `nagent-agents/src/agents/mcp/oauth.rs` (`refresh_oauth_tokens`, `token_expires_within`) shared by invoke-time `McpToolAgent` (`agents/mcp/agent.rs`) and registration-time `resolve_registration_token` / `refresh_oauth_access_token` (`nagent-server/src/mcp/mod.rs:361`, which now delegates). Remaining copies: `x_timeline` (uses the `oauth2` crate's `exchange_refresh_token` — different transport) and `shortcut/client.rs` (env-based client creds, `client_secret` in the form body, extra `scope` field, distinct error strings pinned by `refresh_form_never_leaks_into_debug`). **Deliberately left as-is**: merging them would change error strings / auth method = observable behavior change | done (MCP) / deferred with rationale (x, shortcut) |
+| D2 | Vault row → `EncryptedSecret` conversion copied 13× outside `crypto.rs` (`resolver.rs`, `github_api.rs` ×2, `github_accounts.rs`, `github_probe_repo.rs`, `shortcut_api.rs`, `routes.rs`, `memories/adapter.rs` ×2, `auth/routes.rs`, `llm/proxy.rs`, `mcp/mod.rs`). Fix: `From<&UserCredentialRow>`, `EncryptedSecret::from_parts`, `decrypt_row`, one silent `read_decrypted_field` helper | **done in this pass** |
+| D3 | `EgressConfig { … }` literal on ~19 sites; 5 byte-identical `build_egress` in the caldav tools; `egress_config_for` duplicated in web_fetch/link_preview; 3 identical `host_of` helpers. Fix: `EgressConfig::new(…)` canonical constructor + `host_of_url` in `nagent-support`, one shared `caldav::build_egress`, one shared `web_fetch::web_egress_config(cfg, ua)`, migrate all literal sites | **done in this pass** |
+| D4 | Per-tool agent boilerplate ×67 (github 20 / shortcut 12 / caldav 5 / email 5 …). GitHub already has `run` / `run_all` helpers | remaining — phase 3 |
+| D5 | Confirmation policy procedural per agent (85 `NeedsConfirmation` sites) instead of declarative | remaining — phase 3 |
+| D6 | Probe endpoints. Note: `nagent-server/src/probe.rs` already hosts the shared audit/validation helpers (`write_probe_audit_with_kind`, allowlist checks); the per-probe handlers still repeat the fetch→decrypt→validate skeleton (partly D2). Config still hand-parsed field-by-field (`config_file.rs` 2 474 lines + `config/*.rs`) | remaining — phase 4 |
 
 ## 5. Phases
 
-| Phase | Work | Target files | Risk |
-| --- | --- | --- | --- |
-| 0 — Baseline | Green `cargo test --workspace` + zero-warning `cargo build --all-targets` as the reference; the existing tests pin the external contracts (tool schemas, routes, error strings, redaction markers) | none | none |
-| 1 — Mechanical server-side dedup | `impl From<CredentialRow> for EncryptedSecret`; `Vault` helper replacing `read_vault_field` and the 13 other sites; `EgressConfig` builder / `EgressClient::for_agent(…)` absorbing the 27 sites | `credentials/*`, `memories/adapter.rs`, `mcp/mod.rs`, `mcp/oauth.rs`, web agents | low |
-| 2 — Single OAuth refresh (the anchor) | One `OAuthTokenStore` trait (get/put of the token fields) + one `refresh_oauth_tokens` in `nagent-agents`; `x_timeline`, `shortcut`, `McpToolAgent` plug in closures over `ctx.secret` / `ctx.update_secret`; server-side `resolve_registration_token` + `refresh_oauth_access_token` become a thin `Db` adapter (~30 lines) over the same algorithm | `agents/mcp/{oauth,agent}.rs`, `x_timeline/mod.rs`, `shortcut/client.rs`, `nagent-server/src/mcp/mod.rs` | medium — covered by existing tests (`auth_error_detection_matches_rmcp_authrequired`, `refresh_skew_window_is_applied`, `refresh_form_never_leaks_into_debug`) |
-| 3 — Agent-family factoring | Generalize GitHub's `run` / `run_all` into a `SimpleToolAgent` (or `define_tool!` macro): declarative name/description/keywords/schema/policy + invoke closure; a tool file shrinks from ~150 to ~40 lines. Families in order: caldav (5, `build_egress` ×5 → 1), email (5), shortcut (12), github (20). Confirmation policy becomes declarative (D5) | `agents/{caldav,email,shortcut,github}/*` | medium — one existing test per agent |
-| 4 — Generic probes + config | One `run_probe` skeleton in `credentials/` (allowlist + audit + verdict); each probe keeps only its network call. Config: `serde(default)` + env-override macro instead of manual per-field parsing | `credentials/*probe*`, `config_file.rs`, `config/*.rs` | higher — **last**, touches documented surfaces |
-| 5 — Closure | `docs/architecture.md` / README sync if any surface moved (AGENTS.md §5), clippy/audit clean, full diff review | docs | none |
+| Phase | Work | Status |
+| --- | --- | --- |
+| 0 — Baseline | `cargo check --workspace --all-targets --all-features` green before any edit; existing tests pin the external contracts | done |
+| 1 — Mechanical dedup (D2 + D3) | `EncryptedSecret` From/from_parts/decrypt_row + `read_decrypted_field` replacing 13 sites; `EgressConfig::new` + `host_of_url` in `nagent-support`; shared caldav `build_egress`; shared `web_egress_config`; migrate all struct-literal sites | **done in working tree** |
+| 2 — Single OAuth refresh | MCP anchor already landed (`551315c`); x/shortcut left deliberately (different transport, see D1) | done / deferred |
+| 3 — Agent-family factoring (D4 + D5) | Generalize GitHub's `run`/`run_all` into a declarative `SimpleToolAgent` / macro; families in order caldav → email → shortcut → github; confirmation policy declarative | not started |
+| 4 — Probes + config (D6) | One `run_probe` skeleton in `credentials/`; serde(default) + env-override macro for config. Touches documented env/TOML surfaces → last | not started |
+| 5 — Closure | `docs/architecture.md` sync if any surface moved (AGENTS.md §5), clippy/audit clean, diff review, commit only on explicit user instruction (AGENTS.md §7) | pending |
 
-Value-over-risk order: phases 1→2 first (high impact, D1–D3, almost no
-behavioral surface), then 3 family by family, config (phase 4) last because it
-touches documented env/TOML surfaces.
-
-Estimated gain: −15k to −25k lines across `nagent-server` + `nagent-agents`,
-tests and feature flags untouched, with the OAuth refresh and vault-access
-logic present exactly once — which removes by construction the "refresh works
-at invoke time but not at registration" divergence documented on
-`resolve_registration_token`.
-
-## 6. Safety rules (apply to every phase)
+## 6. Safety rules (applied to every phase)
 
 1. Pure refactor only: no observable behavior change (routes, tool schemas,
-   error strings, audit rows, SSE frames, feature flags, config keys).
-2. Per phase: `cargo fmt`, `cargo build --all-targets` with **zero warnings**,
-   `cargo clippy` clean, `cargo test --workspace` green, `cargo audit`
-   (AGENTS.md §2/§3). Any failing test is analyzed before moving on; code vs
-   test arbitration goes to the user, never silently one-sided.
+   error strings, audit rows, SSE frames, feature flags, config keys, UA
+   strings, allowlist semantics).
+2. Per phase: `cargo fmt`, `cargo build --all-targets --all-features` with
+   **zero warnings**, `cargo clippy`, `cargo test --workspace`, `cargo audit`
+   (AGENTS.md §2/§3). Unused imports left behind by a dedup are removed in
+   the same edit — warnings are errors here.
 3. AGENTS.md §6: no credential ever enters a log, error string, UI line or
    test fixture during the refactor — assert against `<redacted>`.
 4. No new `#[allow(...)]`; fix warnings at the source.
-5. No commit without an explicit user instruction (AGENTS.md §7); each phase
-   ends with the diff shown and the working tree left uncommitted.
+5. No commit without an explicit user instruction (AGENTS.md §7); the diff is
+   shown and the working tree left uncommitted.
 
 ## 7. Definition of done
 
-- All six hotspots have a single implementation; `grep` for the old patterns
-  (`EncryptedSecret {` outside `crypto.rs`, hand-built `EgressConfig {`,
-  `grant_type` outside the one refresh module) returns only the canonical
-  site.
-- `cargo test --workspace`, clippy, build `--all-targets` zero-warning, audit:
-  all green on the final tree.
-- `docs/architecture.md` still matches the code (no drift introduced).
+- `grep 'EncryptedSecret {'` outside `crypto.rs` returns nothing;
+  `grep 'EgressConfig {'` returns only the definition + `Default` impl;
+  `grep 'fn host_of'` returns nothing in `nagent-agents`.
+- `cargo test --workspace`, clippy, `build --all-targets --all-features`
+  zero-warning, audit: all green on the final tree.
+- `docs/architecture.md` still matches the code.
 
 ## 8. Out of scope
 

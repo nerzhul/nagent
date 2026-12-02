@@ -138,16 +138,16 @@ pub async fn probe_github(
         ));
     }
 
-    let egress = EgressClient::new(EgressConfig {
-        timeout_ms: state.cfg.timeout_ms(),
-        allow_public: true,
-        allowlist: state.cfg.allowlist().to_vec(),
-        max_bytes: state.cfg.max_body_bytes(),
-        user_agent: format!(
+    let egress = EgressClient::new(EgressConfig::new(
+        state.cfg.timeout_ms(),
+        true,
+        state.cfg.allowlist().to_vec(),
+        state.cfg.max_body_bytes(),
+        format!(
             "nagent-github-probe/{} (+https://github.com/nagent/nagent)",
             env!("CARGO_PKG_VERSION")
         ),
-    });
+    ));
     let validated = match egress.validate(url.as_str()).await {
         Ok(v) => v,
         Err(e) => {

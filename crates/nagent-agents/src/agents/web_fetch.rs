@@ -95,19 +95,27 @@ impl WebFetchAgent {
     }
 }
 
-/// Build the [`EgressConfig`] from the agent's runtime config.
-/// Extracted so [`WebFetchAgent::new`] and
-/// [`WebFetchAgent::with_pool`] share the same knob projection.
+/// Build the [`EgressConfig`] shared by `web_fetch` and `link_preview`
+/// (which deliberately rides on `WebFetchAgentConfig` so operators tune
+/// one knob set, `WEB_FETCH_*`, for both agents). Only the User-Agent
+/// differs; the UA strings match the historical per-agent ones so HTTP
+/// server logs / access policies keep recognising the agents.
+pub(crate) fn web_egress_config(cfg: &WebFetchAgentConfig, user_agent: &str) -> EgressConfig {
+    EgressConfig::new(
+        cfg.timeout_ms,
+        cfg.allow_public,
+        cfg.allowlist.clone(),
+        cfg.max_bytes,
+        user_agent.to_string(),
+    )
+}
+
+/// Knob projection for `web_fetch` itself — see [`web_egress_config`].
 fn egress_config_for(cfg: &WebFetchAgentConfig) -> EgressConfig {
-    EgressConfig {
-        timeout_ms: cfg.timeout_ms,
-        allow_public: cfg.allow_public,
-        allowlist: cfg.allowlist.clone(),
-        max_bytes: cfg.max_bytes,
-        // Match the historical User-Agent string so HTTP server
-        // logs / access policies keep recognising the agent.
-        user_agent: "nagent-web-fetch/0.1 (+https://github.com/nagent/nagent)".into(),
-    }
+    web_egress_config(
+        cfg,
+        "nagent-web-fetch/0.1 (+https://github.com/nagent/nagent)",
+    )
 }
 
 #[async_trait]

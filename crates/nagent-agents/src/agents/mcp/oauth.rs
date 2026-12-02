@@ -71,13 +71,13 @@ pub async fn refresh_oauth_tokens(
     }
     let egress = nagent_support::egress::EgressClient::from_shared_client(
         reqwest::Client::new(),
-        nagent_support::egress::EgressConfig {
-            timeout_ms: cfg.connect_timeout_ms,
-            allow_public: cfg.allow_public,
-            allowlist: allowlist.clone(),
-            max_bytes: cfg.max_schema_bytes.max(1024),
-            user_agent: "nagent-mcp".to_string(),
-        },
+        nagent_support::egress::EgressConfig::new(
+            cfg.connect_timeout_ms,
+            cfg.allow_public,
+            allowlist.clone(),
+            cfg.max_schema_bytes.max(1024),
+            "nagent-mcp".to_string(),
+        ),
     );
     egress.validate(token_endpoint).await.map_err(|e| {
         AgentError::AgentFailed(format!("mcp oauth: token endpoint refused by egress: {e}"))

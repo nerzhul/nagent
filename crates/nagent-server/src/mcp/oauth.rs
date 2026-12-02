@@ -274,13 +274,13 @@ fn egress_with_hosts(
     allowlist.extend(extra_hosts.iter().cloned());
     nagent_agents::egress::EgressClient::from_shared_client(
         reqwest::Client::new(),
-        nagent_agents::egress::EgressConfig {
-            timeout_ms: cfg.connect_timeout_ms,
-            allow_public: cfg.allow_public,
+        nagent_agents::egress::EgressConfig::new(
+            cfg.connect_timeout_ms,
+            cfg.allow_public,
             allowlist,
-            max_bytes: cfg.max_schema_bytes.max(1024),
-            user_agent: "nagent-mcp-oauth".to_string(),
-        },
+            cfg.max_schema_bytes.max(1024),
+            "nagent-mcp-oauth".to_string(),
+        ),
     )
 }
 

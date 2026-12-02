@@ -50,7 +50,7 @@ use nagent_github::{GithubClient, GithubError};
 use crate::auth::error::AuthError;
 use crate::auth::middleware::check_csrf;
 use crate::auth::AuthUser;
-use crate::credentials::crypto::{decrypt, encrypt, EncryptedSecret};
+use crate::credentials::crypto::{decrypt_row, encrypt};
 use crate::credentials::key::CredentialsKey;
 use crate::probe::ProbeOutcome;
 
@@ -164,14 +164,7 @@ async fn vault_field(
     let Some(row) = row else {
         return Ok(None);
     };
-    let plaintext = decrypt(
-        &state.key,
-        &EncryptedSecret {
-            nonce: row.nonce,
-            ciphertext: row.ciphertext,
-        },
-    )
-    .map_err(|e| {
+    let plaintext = decrypt_row(&state.key, &row).map_err(|e| {
         tracing::warn!(user = %user_id, field, error = %e, "github accounts: vault decrypt failed");
         error_response(
             StatusCode::INTERNAL_SERVER_ERROR,

@@ -76,6 +76,25 @@ impl BasicAuth {
     }
 }
 
+/// Build the per-call [`EgressClient`] for a CalDAV request from the
+/// agent config. One copy shared by all five caldav tools (it used to
+/// be duplicated in each tool file). The `allowlist` enforces the
+/// operator's host boundary; the timeout is the per-request cap.
+pub(crate) fn build_egress(cfg: &crate::CalDavAgentConfig) -> EgressClient {
+    EgressClient::new(crate::egress::EgressConfig::new(
+        cfg.timeout_ms,
+        // Public hosts (Nextcloud, Fastmail, iCloud, …) need
+        // `allow_public = true`; the allowlist (when set) narrows the set.
+        true,
+        cfg.allowlist.clone(),
+        cfg.max_body_bytes,
+        format!(
+            "nagent-caldav-agent/{} (+https://github.com/nagent/nagent)",
+            env!("CARGO_PKG_VERSION")
+        ),
+    ))
+}
+
 /// One calendar resource returned by the probe endpoint.
 ///
 /// The probe endpoint issues a single `PROPFIND` with

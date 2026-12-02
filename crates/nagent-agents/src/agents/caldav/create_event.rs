@@ -14,23 +14,9 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use url::Url;
 
-use crate::agents::caldav::{BasicAuth, CalDavClient, EventPatch};
+use crate::agents::caldav::{build_egress, BasicAuth, CalDavClient, EventPatch};
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
-use crate::egress::EgressClient;
 use crate::CalDavAgentConfig;
-
-fn build_egress(cfg: &CalDavAgentConfig) -> EgressClient {
-    EgressClient::new(crate::egress::EgressConfig {
-        timeout_ms: cfg.timeout_ms,
-        allow_public: true,
-        allowlist: cfg.allowlist.clone(),
-        max_bytes: cfg.max_body_bytes,
-        user_agent: format!(
-            "nagent-caldav-agent/{} (+https://github.com/nagent/nagent)",
-            env!("CARGO_PKG_VERSION")
-        ),
-    })
-}
 
 #[derive(Clone)]
 pub struct CreateEventAgent {

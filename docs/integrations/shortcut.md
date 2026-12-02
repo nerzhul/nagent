@@ -7,11 +7,17 @@ The Shortcut integration has two halves:
   `shortcut` credentials-vault service, the setup probes
   (`POST /api/integrations/shortcut/probe{,-teams,-workflows}`), the
   OAuth connect flow (`/api/auth/login/shortcut/*` when
-  `[shortcut_oauth]` is enabled), and the **Stories dashboard**
-  (`GET /api/integrations/shortcut/stories*`), which reads the
-  caller's vault token server-side. This is the public-API surface
-  for high-level Shortcut work, and it works regardless of whether
-  any chat agent is compiled in.
+  `[shortcut_oauth]` is enabled), the **Stories dashboard**
+  (`GET /api/integrations/shortcut/stories*`), and
+  **`GET /api/integrations/shortcut/defaults`** — the caller's saved
+  defaults (`default_team`, `default_workflow(_state)`, `username`
+  resolved to the owner member, `language`, `story_templates`)
+  projected as one JSON document with id + display name per field,
+  used by the PR dashboard's "Stories" button to embed the resolved
+  values in its chat prompt (plan 1796166350675). All of these
+  read the caller's vault token server-side. This is the
+  public-API surface for high-level Shortcut work, and it works
+  regardless of whether any chat agent is compiled in.
 - **`shortcut-agent`** (opt-in, **not** part of `all-agents` since the
   MCP work — plan 1796030114001) — the thirteen `shortcut_*` chat
   tools over the REST API v3. In chat, Shortcut is served by the
@@ -274,6 +280,36 @@ saved.
 Every probe call writes one `auth_events` row of kind
 `shortcut_probe_<outcome>` (plus a `_host:<host>` companion). The
 token never lands on the audit row.
+
+### Resolved defaults endpoint (read-only, per-user)
+
+```
+GET /api/integrations/shortcut/defaults
+→ 200 {"data": {"configured": true,
+        "group":          {"id": "<team-uuid>", "name": "Engineering"} | null,
+        "workflow":       {"id": 500000001, "name": "Engineering"} | null,
+        "workflow_state": {"id": 500000012, "name": "Triage", "category": "unstarted"} | null,
+        "owner":          {"id": "<member-uuid>", "mention_name": "jane", "name": "Jane Doe"} | null,
+        "language": "fr" | null,
+        "templates": […],
+        "warnings": […]}}
+```
+
+`workflow_state` is the saved `default_workflow_state`, else the
+first `unstarted` state (by position) of the saved
+`default_workflow`. `owner` is the saved `username` matched against
+`GET /members`. Each field carries both the machine id (what
+`POST /stories` expects) and the human-readable name (for prompts
+and approval cards). When no token is saved the endpoint answers
+`configured: false` with null fields instead of an error; a
+malformed field degrades to `null` plus a `warnings` entry. Only
+non-secret fields are returned — never a token (AGENTS.md §6) — and
+each call writes one `shortcut_api_defaults_<outcome>` audit row.
+The PR dashboard's "Stories" button fetches this and embeds the
+resolved values verbatim in the prompt it sends to chat, so the
+story-creation tool receives the caller's team / workflow state /
+owner even when it runs through the remote MCP server, which does
+not know nagent's per-user defaults.
 
 ### Default group + story shortcuts (per-user fields)
 

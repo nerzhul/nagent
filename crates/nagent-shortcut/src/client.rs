@@ -158,16 +158,16 @@ impl ShortcutClient {
     }
 
     fn build_egress(&self) -> EgressClient {
-        EgressClient::new(EgressConfig {
-            timeout_ms: self.cfg.timeout_ms,
-            allow_public: true,
-            allowlist: self.cfg.allowlist.clone(),
-            max_bytes: MAX_RAW_RESPONSE_BYTES,
-            user_agent: format!(
+        EgressClient::new(EgressConfig::new(
+            self.cfg.timeout_ms,
+            true,
+            self.cfg.allowlist.clone(),
+            MAX_RAW_RESPONSE_BYTES,
+            format!(
                 "nagent-shortcut/{} (+https://github.com/nagent/nagent)",
                 env!("CARGO_PKG_VERSION")
             ),
-        })
+        ))
     }
 
     /// Read the cached payload for `(user_id, tool, args)` when it

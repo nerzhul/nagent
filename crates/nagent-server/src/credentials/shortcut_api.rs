@@ -33,6 +33,15 @@
 //!   dropdowns (feed the `default_workflow` / `default_workflow_state`
 //!   vault fields used as `workflow_state_id` by
 //!   `shortcut_create_story`).
+//! - `GET /api/integrations/shortcut/defaults` — the caller's saved
+//!   Shortcut defaults (`default_team`, `default_workflow(_state)`,
+//!   `username` → owner member, `language`, `story_templates`)
+//!   resolved into one JSON document with id + human-readable name
+//!   per field. Feeds the PR dashboard "Stories" button, which embeds
+//!   the resolved values in the chat prompt so the story-creation
+//!   tool receives them even on the MCP path (plan
+//!   1796166350675). Answers `configured: false` when no token is
+//!   saved. Never returns a credential (AGENTS.md §6).
 //!
 //! ## Hardening
 //!
@@ -55,6 +64,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
+use serde_json::Value;
 use uuid::Uuid;
 
 use nagent_db::NewAuthEvent;
@@ -63,7 +73,7 @@ use secrecy::{ExposeSecret, SecretString};
 
 use crate::auth::error::AuthError;
 use crate::auth::AuthUser;
-use crate::credentials::crypto::{decrypt, EncryptedSecret};
+use crate::credentials::crypto::decrypt_row;
 use crate::credentials::key::CredentialsKey;
 use crate::probe::ProbeOutcome;
 
@@ -159,14 +169,7 @@ async fn vault_field(
     let Some(row) = row else {
         return Ok(None);
     };
-    let plaintext = decrypt(
-        &state.key,
-        &EncryptedSecret {
-            nonce: row.nonce,
-            ciphertext: row.ciphertext,
-        },
-    )
-    .map_err(|e| {
+    let plaintext = decrypt_row(&state.key, &row).map_err(|e| {
         tracing::warn!(user = %user_id, field, error = %e, "shortcut api: vault decrypt failed");
         error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -217,6 +220,287 @@ async fn vault_username(state: &ShortcutApiState, user_id: Uuid) -> String {
         .flatten()
         .map(|s| s.expose_secret().to_string())
         .unwrap_or_default()
+}
+
+/// Best-effort read of one decrypted `shortcut` vault field as a
+/// plain string. Any failure (missing row, vault error, decrypt
+/// error) degrades to `None` with a log line — the `defaults`
+/// endpoint is a convenience for prompt composition, so one bad
+/// field must never fail the whole call. Never logs the value.
+async fn vault_field_opt(state: &ShortcutApiState, user_id: Uuid, field: &str) -> Option<String> {
+    vault_field(state, user_id, field)
+        .await
+        .ok()
+        .flatten()
+        .map(|s| s.expose_secret().to_string())
+}
+
+/// Like [`vault_auth`] but `Ok(None)` when no credential is saved —
+/// the `defaults` endpoint answers `configured: false` instead of a
+/// 400 so the PR dashboard's "Stories" button can degrade gracefully.
+/// The error is boxed because this helper has a single caller with one
+/// `Err` arm, so the indirection buys the `result_large_err` lint
+/// exemption its two neighbours still need.
+async fn vault_auth_optional(
+    state: &ShortcutApiState,
+    user_id: Uuid,
+) -> Result<Option<ShortcutAuth>, Box<Response>> {
+    if let Some(access) = vault_field(state, user_id, "access_token")
+        .await
+        .map_err(Box::new)?
+    {
+        if !access.expose_secret().trim().is_empty() {
+            return Ok(Some(ShortcutAuth::Bearer(access)));
+        }
+    }
+    match vault_field(state, user_id, "api_token")
+        .await
+        .map_err(Box::new)?
+    {
+        Some(t) if !t.expose_secret().trim().is_empty() => Ok(Some(ShortcutAuth::ApiToken(t))),
+        _ => Ok(None),
+    }
+}
+
+/// Cache tool names for the raw `GET /members` / `GET /workflows`
+/// payloads the `defaults` endpoint resolves against.
+const DEFAULTS_MEMBERS_CACHE_TOOL: &str = "api_defaults_members";
+const DEFAULTS_WORKFLOWS_CACHE_TOOL: &str = "api_defaults_workflows";
+
+/// Fetch a raw API list through the client's per-user cache.
+async fn cached_raw_get(
+    client: &ShortcutClient,
+    auth: &ShortcutAuth,
+    user_id: Uuid,
+    tool: &str,
+    path: &str,
+) -> Result<Value, ShortcutError> {
+    let args = serde_json::json!({});
+    if let Some(cached) = client.cache_get(user_id, tool, &args) {
+        return serde_json::from_str(&cached)
+            .map_err(|e| ShortcutError::Transport(format!("shortcut cache decode: {e}")));
+    }
+    let raw = client.get(auth, path, &[]).await?;
+    if let Ok(encoded) = serde_json::to_string(&raw) {
+        client.cache_put(user_id, tool, &args, encoded);
+    }
+    Ok(raw)
+}
+
+/// `GET /api/integrations/shortcut/defaults` — resolve the caller's
+/// saved Shortcut defaults (the same vault fields
+/// `shortcut_create_story` applies server-side) into one JSON
+/// document the UI embeds in the "Stories" button's chat prompt:
+///
+/// ```json
+/// {"data": {"configured": true,
+///   "group":          {"id": "<team-uuid>", "name": "…"} | null,
+///   "workflow":       {"id": 1, "name": "…"} | null,
+///   "workflow_state": {"id": 500000002, "name": "…", "category": "…"} | null,
+///   "owner":          {"id": "<member-uuid>", "mention_name": "…", "name": "…"} | null,
+///   "language": "fr" | null,
+///   "templates": […] ,
+///   "warnings": ["…"]}}
+/// ```
+///
+/// Both the machine id and the human-readable name are returned for
+/// group / state / owner so the prompt and the approval card read
+/// nicely. When the integration has no token, the endpoint answers
+/// `200 {"data": {"configured": false, …}}` instead of an error.
+/// Only non-secret fields are returned — never a token (AGENTS.md
+/// §6). Resolution is best-effort: a malformed vault field or a
+/// failed `/members` / `/workflows` call degrades that one field to
+/// `null` (plus a `warnings` entry) instead of failing the call,
+/// except a 401 which surfaces as usual. Pure API, never the LLM.
+/// Audit kind: `shortcut_api_defaults_<outcome>`.
+pub async fn defaults(
+    State(state): State<ShortcutApiState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+) -> Result<Response, AuthError> {
+    let _timer = crate::credentials::api_timing::ApiCallTimer::start("defaults", user.id);
+    let auth = match vault_auth_optional(&state, user.id).await {
+        Ok(a) => a,
+        Err(resp) => {
+            write_api_audit(&state.store, user.id, "defaults", ProbeOutcome::BadRequest);
+            return Ok(*resp);
+        }
+    };
+    let Some(auth) = auth else {
+        // No credential saved: not an error for the button flow.
+        write_api_audit(&state.store, user.id, "defaults", ProbeOutcome::Ok);
+        return Ok(Json(serde_json::json!({
+            "data": {
+                "configured": false,
+                "group": Value::Null,
+                "workflow": Value::Null,
+                "workflow_state": Value::Null,
+                "owner": Value::Null,
+                "language": Value::Null,
+                "templates": [],
+                "warnings": ["the Shortcut integration is not configured"],
+            }
+        }))
+        .into_response());
+    };
+
+    let mut warnings: Vec<String> = Vec::new();
+
+    // group ← saved default_team ({"id","name"}).
+    let group = match vault_field_opt(&state, user.id, "default_team").await {
+        Some(text) => match nagent_shortcut::parse_default_team(&text) {
+            Ok(Some(t)) => serde_json::json!({ "id": t.id, "name": t.name }),
+            Ok(None) => Value::Null,
+            Err(e) => {
+                warnings.push(e);
+                Value::Null
+            }
+        },
+        None => Value::Null,
+    };
+
+    // workflow ← saved default_workflow ({"id","name"}).
+    let workflow = match vault_field_opt(&state, user.id, "default_workflow").await {
+        Some(text) => match nagent_shortcut::parse_default_workflow(&text) {
+            Ok(Some(w)) => serde_json::json!({ "id": w.id, "name": w.name }),
+            Ok(None) => Value::Null,
+            Err(e) => {
+                warnings.push(e);
+                Value::Null
+            }
+        },
+        None => Value::Null,
+    };
+
+    // workflow_state ← saved default_workflow_state, else the first
+    // `unstarted` state (by position) of the saved default_workflow.
+    let mut workflow_state = match vault_field_opt(&state, user.id, "default_workflow_state").await
+    {
+        Some(text) => match nagent_shortcut::parse_default_workflow_state(&text) {
+            Ok(Some(s)) => {
+                serde_json::json!({ "id": s.id, "name": s.name, "category": s.category })
+            }
+            Ok(None) => Value::Null,
+            Err(e) => {
+                warnings.push(e);
+                Value::Null
+            }
+        },
+        None => Value::Null,
+    };
+    if workflow_state.is_null() {
+        if let Some(wf) = workflow
+            .as_object()
+            .and_then(|w| w.get("id"))
+            .and_then(|v| v.as_u64())
+        {
+            match cached_raw_get(
+                &state.client,
+                &auth,
+                user.id,
+                DEFAULTS_WORKFLOWS_CACHE_TOOL,
+                "/workflows",
+            )
+            .await
+            {
+                Ok(raw) => {
+                    if let Some(s) = nagent_shortcut::first_unstarted_state(&raw, wf) {
+                        workflow_state = serde_json::json!({
+                            "id": s.id, "name": s.name, "category": s.category,
+                        });
+                    }
+                }
+                Err(ShortcutError::Unauthorized(msg)) => {
+                    write_api_audit(
+                        &state.store,
+                        user.id,
+                        "defaults",
+                        ProbeOutcome::AuthRejected,
+                    );
+                    return Ok(map_shortcut_error(ShortcutError::Unauthorized(msg)));
+                }
+                Err(e) => {
+                    tracing::warn!(user = %user.id, error = %e, "shortcut defaults: /workflows fetch failed; workflow_state left null");
+                    warnings.push("could not fetch /workflows to derive the default state".into());
+                }
+            }
+        }
+    }
+
+    // owner ← saved username matched against GET /members.
+    let mut owner = Value::Null;
+    if let Some(username) = vault_field_opt(&state, user.id, "username").await {
+        if !username.trim().is_empty() {
+            match cached_raw_get(
+                &state.client,
+                &auth,
+                user.id,
+                DEFAULTS_MEMBERS_CACHE_TOOL,
+                "/members",
+            )
+            .await
+            {
+                Ok(raw) => {
+                    if let Some(o) = nagent_shortcut::resolve_owner(&raw, &username) {
+                        owner = serde_json::json!({
+                            "id": o.id, "mention_name": o.mention_name, "name": o.name,
+                        });
+                    } else {
+                        warnings.push(format!(
+                            "no Shortcut member matches the saved `username` `{username}`"
+                        ));
+                    }
+                }
+                Err(ShortcutError::Unauthorized(msg)) => {
+                    write_api_audit(
+                        &state.store,
+                        user.id,
+                        "defaults",
+                        ProbeOutcome::AuthRejected,
+                    );
+                    return Ok(map_shortcut_error(ShortcutError::Unauthorized(msg)));
+                }
+                Err(e) => {
+                    tracing::warn!(user = %user.id, error = %e, "shortcut defaults: /members fetch failed; owner left null");
+                    warnings.push("could not fetch /members to resolve the owner".into());
+                }
+            }
+        }
+    }
+
+    // language ← saved language field (null when unset or "auto").
+    let language = match vault_field_opt(&state, user.id, "language").await {
+        Some(text) if !text.trim().is_empty() && text.trim() != "auto" => {
+            Value::String(text.trim().to_string())
+        }
+        _ => Value::Null,
+    };
+
+    // templates ← saved story_templates (JSON array).
+    let templates = match vault_field_opt(&state, user.id, "story_templates").await {
+        Some(text) => match nagent_shortcut::parse_templates(&text) {
+            Ok(arr) => Value::Array(arr),
+            Err(e) => {
+                warnings.push(e);
+                Value::Array(Vec::new())
+            }
+        },
+        None => Value::Array(Vec::new()),
+    };
+
+    write_api_audit(&state.store, user.id, "defaults", ProbeOutcome::Ok);
+    Ok(Json(serde_json::json!({
+        "data": {
+            "configured": true,
+            "group": group,
+            "workflow": workflow,
+            "workflow_state": workflow_state,
+            "owner": owner,
+            "language": language,
+            "templates": templates,
+            "warnings": warnings,
+        }
+    }))
+    .into_response())
 }
 
 /// Map a wire-client error onto an HTTP response. The messages
@@ -499,6 +783,10 @@ pub fn build_shortcut_api_router(
     };
     axum::Router::new()
         .route("/api/integrations/shortcut/me", axum::routing::get(whoami))
+        .route(
+            "/api/integrations/shortcut/defaults",
+            axum::routing::get(defaults),
+        )
         .route(
             "/api/integrations/shortcut/teams",
             axum::routing::get(list_teams),

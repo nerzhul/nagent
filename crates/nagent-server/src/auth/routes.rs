@@ -294,10 +294,7 @@ pub async fn export_settings_handler(
             let mut fields = serde_json::Map::new();
             for field_key in keys {
                 if let Some(row) = creds.fetch(svc.id, &field_key).await? {
-                    let sealed = crate::credentials::EncryptedSecret {
-                        nonce: row.nonce,
-                        ciphertext: row.ciphertext,
-                    };
+                    let sealed = crate::credentials::EncryptedSecret::from(&row);
                     match crate::credentials::decrypt(key, &sealed) {
                         Ok(secret) => {
                             fields.insert(field_key, json!(secret.expose_secret()));
