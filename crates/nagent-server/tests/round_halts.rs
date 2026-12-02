@@ -115,6 +115,7 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
         limits: nagent_server::config::LimitsConfig::default(),
         rate_limit: RateLimitConfig::default(),
         trusted_proxies: TrustedProxiesConfig::default(),
+        chat: nagent_server::config::ChatConfig::default(),
         llm: LlmConfig {
             enabled: true,
             base_url: upstream_url,

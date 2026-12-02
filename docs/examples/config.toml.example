@@ -90,7 +90,7 @@
 # ---------------------------------------------------------------------------
 
 # [llm]
-# enabled = false
+# enabled = false                           # toggles ONLY the instance-wide "internal" provider (env LLM_ENABLED); when false requests resolving to "internal" are rejected but the /v1/* proxy and per-user providers stay up — use [chat].enabled to disable the chat UI entirely
 # provider = "ollama"                       # "ollama" (default) | "openai-compatible" | "mistral" | "anthropic"; mirrors LLM_PROVIDER
 # visible_models = "all"                    # display filter for the chat model picker on this internal provider: "all" or a JSON array of model ids (env LLM_VISIBLE_MODELS); hidden models stay callable via an explicit "internal/<model>" id
 # base_url = "http://localhost:11434"      # default per provider: ollama → http://localhost:11434, mistral → https://api.mistral.ai/v1, anthropic → https://api.anthropic.com, openai-compatible → must be set
@@ -102,6 +102,13 @@
 # system_prompt = "You are a strict, concise assistant."   # mirrors LLM_SYSTEM_PROMPT
 # allow_user_location = true                      # mirrors LLM_ALLOW_USER_LOCATION; strip the browser-injected location block when false
 # allow_user_timezone = true                      # mirrors LLM_ALLOW_USER_TIMEZONE; strip the browser-injected timezone block when false (independent of allow_user_location)
+
+# ---------------------------------------------------------------------------
+# Chat UI
+# ---------------------------------------------------------------------------
+
+# [chat]
+# enabled = true                            # master switch for the Discussion-mode chat (env CHAT_ENABLED); when false the frontend hides the chat tab. The chat is also greyed out whenever no LLM provider is available.
 
 # ---------------------------------------------------------------------------
 # Chat agents — master switches + one sub-table per tool

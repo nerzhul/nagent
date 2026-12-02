@@ -506,6 +506,7 @@ fn default_test_config() -> Config {
             tool_debug_log_path: None,
             tool_debug_max_field_bytes: 4096,
         },
+        chat: crate::config::ChatConfig::default(),
         agents: AgentConfig::default(),
         stt: SttConfig {
             // The integration tests don't actually load a

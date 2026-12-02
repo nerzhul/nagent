@@ -120,6 +120,13 @@ pub async fn resolve_upstream(
         .unwrap_or(INTERNAL_PROVIDER_ID);
 
     if provider_id == INTERNAL_PROVIDER_ID {
+        // `llm.enabled = false` disables only the `internal` provider;
+        // user providers below stay reachable.
+        if !internal.enabled {
+            return Err(LlmError::BadRequest(
+                "the `internal` LLM provider is disabled (LLM_ENABLED=false)".into(),
+            ));
+        }
         // Per-user runtime override (`llm_internal_override`):
         // `enabled = false` soft-disables the instance provider for
         // this user; `visible_models` replaces the boot-config display

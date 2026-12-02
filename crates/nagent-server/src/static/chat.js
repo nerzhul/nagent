@@ -3878,7 +3878,7 @@ function loadModels() {
   const voiceGraphEl = document.querySelector(".voice-graph");
   const chatAdvancedEl = document.querySelector(".chat-advanced");
   const inDiscussionView = chatHeaderEl !== null;
-  const llmOn = feature("llm");
+  const llmOn = chatAvailable();
   if (!llmOn) {
     disabledNoticeEl.hidden = false;
     formEl.hidden = true;
@@ -5376,6 +5376,11 @@ wireFormOnce();
 const DEFAULT_FEATURES = Object.freeze({
   documents: false,
   llm: false,
+  // `chat` is the `[chat].enabled` / `CHAT_ENABLED` master switch
+  // (default true server-side). The chat UI is available only when
+  // this is true AND at least one LLM provider serves models — see
+  // `chatAvailable()`.
+  chat: false,
   // `llm_models` is the list the server returned in its
   // `/api/features` response — populated only when `llm: true`.
   // Default is `[]` so a missing / failed feature fetch leaves the
@@ -5404,6 +5409,21 @@ let nagentFeatures = { ...DEFAULT_FEATURES };
 const featureListeners = new Set();
 function feature(name) {
   return Boolean(nagentFeatures[name]);
+}
+// True when at least one provider group carries models (the flat
+// `llm_models` fallback covers servers that only send that field).
+function hasLlmProviders() {
+  const groups = nagentFeatures.llm_model_groups;
+  if (Array.isArray(groups) && groups.some((g) => Array.isArray(g.models) && g.models.length > 0)) {
+    return true;
+  }
+  return Array.isArray(nagentFeatures.llm_models) && nagentFeatures.llm_models.length > 0;
+}
+// The chat UI is usable only when the server allows chat AND at
+// least one LLM provider is available — otherwise it stays greyed
+// out (disabled notice / hidden Discussion tab).
+function chatAvailable() {
+  return feature("chat") && hasLlmProviders();
 }
 function subscribeFeatures(listener) {
   featureListeners.add(listener);
@@ -5521,7 +5541,7 @@ function applyFeatureGates() {
   // the chat code doesn't need a parallel check.
   const discussionBtn = document.getElementById("mode-discussion-btn");
   if (discussionBtn) {
-    discussionBtn.hidden = !feature("llm");
+    discussionBtn.hidden = !chatAvailable();
   }
   // Document-attach surface (paperclip + chip tray). The
   // composer module owns its own empty-tray visibility — it

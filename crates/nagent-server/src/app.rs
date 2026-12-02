@@ -271,12 +271,20 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     }
 
     // ---- LLM client + per-LLM rate limiter -------------------------------
-    let mut llm = if cfg.llm.enabled {
-        info!(
-            base_url = %cfg.llm.base_url,
-            default_model = %cfg.llm.default_model,
-            "LLM proxy enabled"
-        );
+    // The proxy is always wired: `llm.enabled = false` only disables
+    // the instance-wide `internal` provider (resolve_upstream rejects
+    // it); per-user providers registered through /api/llm/providers
+    // keep working, so the chat stays usable with them.
+    let mut llm = {
+        if cfg.llm.enabled {
+            info!(
+                base_url = %cfg.llm.base_url,
+                default_model = %cfg.llm.default_model,
+                "internal LLM provider enabled"
+            );
+        } else {
+            info!("internal LLM provider disabled (LLM_ENABLED=false); user providers still work");
+        }
         let llm_cfg = Arc::new(cfg.llm.clone());
         let client = LlmClient::new(llm_cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
         let (_stt_limiter, llm_limiter) = build_rate_limiters(&cfg);
@@ -314,13 +322,10 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             tools_router: None,
             tool_debug_log,
         })
-    } else {
-        info!("LLM proxy disabled (set LLM_ENABLED=true to enable)");
-        None
     };
     // The STT rate limiter is built inside the `cfg.stt.enabled`
     // block above. The LLM one is built (and consumed) inside the
-    // `cfg.llm.enabled` block. No top-level wiring needed here.
+    // LLM block. No top-level wiring needed here.
 
     // ---- Per-user credentials resolver ----------------------------------
     //

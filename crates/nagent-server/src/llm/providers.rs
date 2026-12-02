@@ -330,7 +330,13 @@ pub async fn list_providers(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
 ) -> Result<Json<serde_json::Value>, AuthError> {
-    let mut providers = vec![internal_to_json(&state, user.id).await];
+    // `llm.enabled = false` takes the internal provider out of the
+    // list entirely; user providers are unaffected.
+    let internal_listed = state.llm.as_ref().is_some_and(|l| l.client.cfg().enabled);
+    let mut providers = Vec::new();
+    if internal_listed {
+        providers.push(internal_to_json(&state, user.id).await);
+    }
     let auth = auth_parts(&state)?;
     let rows = auth
         .store

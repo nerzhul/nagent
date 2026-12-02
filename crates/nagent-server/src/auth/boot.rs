@@ -343,6 +343,7 @@ mod tests {
             rate_limit: Default::default(),
             trusted_proxies: Default::default(),
             llm: Default::default(),
+            chat: Default::default(),
             agents: Default::default(),
             stt: crate::config::SttConfig {
                 whisper_model_path: PathBuf::from("/tmp/m.bin"),

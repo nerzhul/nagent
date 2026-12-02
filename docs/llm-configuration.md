@@ -11,6 +11,14 @@ the biggest impact on long reasoning chains.
 
 ## Providers
 
+`[llm].enabled` / `LLM_ENABLED` toggles only the instance-wide
+`internal` provider: when `false`, requests resolving to `internal`
+are rejected, but the `/v1/*` proxy routes stay registered and
+per-user providers keep working. The separate `[chat].enabled` /
+`CHAT_ENABLED` (default `true`) is the master switch for the chat
+UI itself; the frontend also greys the chat out whenever no LLM
+provider is available.
+
 `[llm].provider` selects the upstream family and its defaults:
 
 | `provider` | `base_url` default | `default_model` default | outbound `api_key` | env vars for the key |

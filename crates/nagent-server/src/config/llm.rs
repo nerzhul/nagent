@@ -161,12 +161,15 @@ impl From<String> for LlmProvider {
 
 /// Configuration for the optional server-side Ollama proxy.
 ///
-/// When `enabled` is `false` the `/v1/chat/completions` and `/v1/models`
-/// routes are simply not registered, so the chat view in the UI 404s
-/// gracefully and the rest of the STT server is unaffected.
+/// When `enabled` is `false` only the instance-wide `internal`
+/// provider is disabled: the `/v1/*` routes stay registered and
+/// per-user providers keep working, but requests resolving to
+/// `internal` are rejected. Use `[chat].enabled` to turn the chat
+/// UI off entirely.
 #[derive(Debug, Clone)]
 pub struct LlmConfig {
-    /// Master switch for the `/v1/*` routes.
+    /// Master switch for the `internal` provider only — the `/v1/*`
+    /// proxy routes themselves stay registered either way.
     pub enabled: bool,
     /// Upstream provider family. Selects the resolution defaults for
     /// `base_url` / `default_model` / `api_key` (see

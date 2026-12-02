@@ -103,6 +103,11 @@ pub struct Features {
     /// completion would fail with a 503.
     #[serde(rename = "llm")]
     pub llm_enabled: bool,
+    /// Chat UI master switch (`[chat].enabled` / `CHAT_ENABLED`,
+    /// default true). When false the frontend hides the Discussion
+    /// tab and shows the disabled notice, whatever providers exist.
+    #[serde(rename = "chat")]
+    pub chat_enabled: bool,
     /// Models served by the upstream LLM (Ollama / OpenAI-compatible).
     /// Populated only when [`Self::llm_enabled`] is `true`; `[]`
     /// otherwise. The frontend uses this to populate the
@@ -205,6 +210,7 @@ impl Features {
     ) -> Self {
         let documents_enabled = state.documents.is_some();
         let llm_enabled = state.llm.is_some();
+        let chat_enabled = state.config.chat.enabled;
         let stt_enabled = state.stt.is_some();
         let tts_enabled = state.tts.is_some();
         let chat_sessions_enabled = state.chat_sessions.is_some();
@@ -215,10 +221,14 @@ impl Features {
         // down / unreachable upstream does not delay page-load; on
         // any failure the list collapses to `[default_model]` and
         // the dropdown still has one usable entry.
-        let llm_models = if let Some(llm_state) = state.llm.as_ref() {
-            crate::llm::proxy::fetch_upstream_model_list(&llm_state.client).await
-        } else {
-            Vec::new()
+        // The flat `llm_models` list is internal-only; when
+        // `llm.enabled = false` the internal provider is off, so the
+        // list stays empty (user providers appear in the groups).
+        let llm_models = match state.llm.as_ref() {
+            Some(llm_state) if llm_state.cfg.enabled => {
+                crate::llm::proxy::fetch_upstream_model_list(&llm_state.client).await
+            }
+            _ => Vec::new(),
         };
         let llm_provider = state
             .llm
@@ -265,6 +275,7 @@ impl Features {
         Self {
             documents_enabled,
             llm_enabled,
+            chat_enabled,
             llm_models,
             llm_model_groups,
             llm_provider,
@@ -315,7 +326,9 @@ async fn build_model_groups(
     // provider is omitted from the list; its `visible_models` replaces
     // the boot-config display filter.
     let mut internal_visible = cfg.visible_models.clone();
-    let mut internal_enabled = true;
+    // `llm.enabled = false` removes the internal group entirely;
+    // the per-user override can soft-disable it on top.
+    let mut internal_enabled = cfg.enabled;
     if let Some(auth) = state.auth.as_ref() {
         let uid = user.map(|u| u.id).unwrap_or_else(uuid::Uuid::nil);
         if let Ok(Some(ov)) = auth.store.for_user(uid).llm_internal_override().get().await {

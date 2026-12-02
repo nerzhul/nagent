@@ -96,6 +96,7 @@ async fn build_state_with_features(
         // host. Tests that want a deterministic upstream install
         // their own mock — see `features_llm_models_reflects_upstream_list`.
         let llm_cfg = LlmConfig {
+            enabled: true,
             base_url: "http://127.0.0.1:1".into(),
             ..LlmConfig::default()
         };

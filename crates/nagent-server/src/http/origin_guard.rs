@@ -482,6 +482,7 @@ mod tests {
             rate_limit: crate::config::RateLimitConfig::default(),
             trusted_proxies: crate::config::TrustedProxiesConfig::default(),
             llm: crate::config::LlmConfig::default(),
+            chat: crate::config::ChatConfig::default(),
             agents: crate::config::AgentConfig::default(),
             stt: crate::config::SttConfig {
                 // The Origin/Host tests don't dial the

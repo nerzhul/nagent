@@ -164,6 +164,9 @@ pub struct TomlConfig {
     /// flag mirrored by `STT_ENABLED`. See [`crate::config::SttConfig`].
     #[serde(default)]
     pub stt: Option<TomlSttConfig>,
+    /// Discussion-mode chat master switch. See [`crate::config::ChatConfig`].
+    #[serde(default)]
+    pub chat: Option<TomlChatConfig>,
     /// Local Piper TTS engine knobs. See [`crate::config::TtsConfig`].
     #[serde(default)]
     pub tts: Option<TomlTtsConfig>,
@@ -872,6 +875,13 @@ pub struct TomlSttConfig {
     pub whisper_model_path: Option<String>,
 }
 
+/// Discussion-mode chat knobs. Mirrors [`crate::config::ChatConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlChatConfig {
+    pub enabled: Option<bool>,
+}
+
 /// Piper TTS engine knobs. Mirrors [`crate::config::TtsConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1092,6 +1102,7 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         llm: merge_toml_llm(earlier.llm.as_ref(), later.llm.as_ref()),
         agents: merge_toml_agents(earlier.agents.as_ref(), later.agents.as_ref()),
         stt: merge_toml_stt(earlier.stt.as_ref(), later.stt.as_ref()),
+        chat: merge_toml_chat(earlier.chat.as_ref(), later.chat.as_ref()),
         tts: merge_toml_tts(earlier.tts.as_ref(), later.tts.as_ref()),
         auth: merge_toml_auth(earlier.auth.as_ref(), later.auth.as_ref()),
         documents: merge_toml_documents(earlier.documents.as_ref(), later.documents.as_ref()),
@@ -1668,6 +1679,20 @@ fn merge_toml_stt(
                 .whisper_model_path
                 .clone()
                 .or_else(|| e.whisper_model_path.clone()),
+        }),
+    }
+}
+
+fn merge_toml_chat(
+    earlier: Option<&TomlChatConfig>,
+    later: Option<&TomlChatConfig>,
+) -> Option<TomlChatConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlChatConfig {
+            enabled: l.enabled.or(e.enabled),
         }),
     }
 }

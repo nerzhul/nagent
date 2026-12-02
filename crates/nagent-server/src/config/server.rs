@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::config::agents::AgentConfig;
 use crate::config::allowed_origins::AllowedOriginsConfig;
 use crate::config::auth::AuthConfig;
+use crate::config::chat::ChatConfig;
 use crate::config::documents::DocumentsConfig;
 use crate::config::file::{merge_toml_configs, TomlConfig};
 use crate::config::limits::LimitsConfig;
@@ -37,8 +38,14 @@ pub struct Config {
     /// Per-inference timeout.
     pub infer_timeout: Duration,
     /// Optional LLM/Ollama proxy config. When `llm.enabled` is `false`
-    /// the `/v1/*` routes are not registered at all.
+    /// only the instance-wide `internal` provider is disabled — the
+    /// `/v1/*` routes stay registered and per-user providers keep
+    /// working. Use [`Config::chat`] to turn the chat UI off entirely.
     pub llm: LlmConfig,
+    /// Discussion-mode chat master switch. When `chat.enabled` is
+    /// `false` the `/api/features` JSON exposes `chat: false` and the
+    /// frontend hides the chat UI. Defaults to `true`.
+    pub chat: ChatConfig,
     /// Configuration for server-side chat agents (`web_fetch` and
     /// future tools). The `enabled` flag controls whether the
     /// `/v1/agents*` routes are wired and whether the LLM proxy
@@ -179,6 +186,7 @@ impl Config {
         let llm = LlmConfig::from_env_with_toml(toml.and_then(|t| t.llm.as_ref()))?;
         let agents = AgentConfig::from_env_with_toml(toml.and_then(|t| t.agents.as_ref()))?;
         let stt = SttConfig::from_env_with_toml(toml.and_then(|t| t.stt.as_ref()))?;
+        let chat = ChatConfig::from_env_with_toml(toml.and_then(|t| t.chat.as_ref()))?;
         let rate_limit =
             RateLimitConfig::from_env_with_toml(server.and_then(|s| s.rate_limits.as_ref()))?;
         let trusted_proxies = TrustedProxiesConfig::from_env_with_toml(
@@ -205,6 +213,7 @@ impl Config {
             rate_limit,
             trusted_proxies,
             llm,
+            chat,
             agents,
             stt,
             tts,

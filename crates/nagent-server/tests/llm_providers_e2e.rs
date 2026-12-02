@@ -105,9 +105,16 @@ async fn boot() -> Harness {
         auto_migrate: true,
     };
 
+    let llm_client =
+        nagent_server::llm::client::LlmClient::new(Arc::new(nagent_server::config::LlmConfig {
+            enabled: true,
+            ..Default::default()
+        }))
+        .expect("llm client");
     let state = builder
         .with_auth(store.clone())
         .with_credential_resolver(Arc::new(resolver), key)
+        .with_llm(llm_client)
         .build();
 
     let auth_state = state.auth.as_ref().expect("auth wired").clone();
@@ -735,4 +742,112 @@ async fn internal_override_edit_disable_and_enforce() {
         .await
         .expect("re-enabled internal resolves");
     assert_eq!(r.provider_id, "internal");
+}
+
+/// `llm.enabled = false` disables only the `internal` provider: the
+/// proxy stays wired, a registered user provider still resolves, and
+/// requests that fall back to `internal` fail with a clear error.
+#[tokio::test]
+async fn llm_disabled_keeps_user_providers_alive() {
+    use std::sync::Arc as StdArc;
+
+    use nagent_server::config::{LlmConfig, LlmProvider};
+    use nagent_server::llm::client::LlmClient;
+    use nagent_server::llm::resolve::{resolve_upstream, LLM_PROVIDER_HEADER};
+
+    let store = temp_store("llm_disabled_e2e").await;
+    let user_a = store
+        .admin()
+        .users
+        .create("d@example.com", "D", "local", Some(b"hash"))
+        .await
+        .expect("create user");
+    let key = StdArc::new(nagent_server::credentials::key::CredentialsKey::from_bytes(
+        [11u8; 32],
+    ));
+    let resolver = nagent_server::credentials::resolver::CredentialResolver::new(
+        store.clone(),
+        key.clone(),
+        None,
+        None,
+    );
+    let llm_cfg = LlmConfig {
+        enabled: false,
+        provider: LlmProvider::Ollama,
+        base_url: "http://127.0.0.1:11434".into(),
+        default_model: "llama3.1".into(),
+        visible_models: "\"all\"".into(),
+        ..Default::default()
+    };
+    let llm_client = LlmClient::new(StdArc::new(llm_cfg)).expect("client");
+
+    let mut builder = nagent_server::testing::app_state();
+    Arc::make_mut(&mut builder.config).auth.enabled = true;
+    Arc::make_mut(&mut builder.config).auth.backends =
+        vec![nagent_server::config::AuthBackendKind::Local];
+    Arc::make_mut(&mut builder.config).auth.public_url = "https://example.com".into();
+    Arc::make_mut(&mut builder.config).auth.db = nagent_server::config::AuthDbConfig {
+        backend: "sqlite".into(),
+        url: format!(
+            "sqlite://file:llm_disabled_app_{}?mode=memory&cache=shared",
+            Uuid::new_v4()
+        ),
+        max_connections: 1,
+        auto_migrate: true,
+    };
+    let state = builder
+        .with_auth(store.clone())
+        .with_credential_resolver(StdArc::new(resolver), key)
+        .with_llm(llm_client)
+        .build();
+    let auth = state.auth.as_ref().expect("auth");
+
+    auth.store
+        .for_user(user_a)
+        .llm_providers()
+        .create(nagent_db::NewLlmProvider {
+            name: "perso".into(),
+            kind: "openai".into(),
+            base_url: "https://api.openai.com/v1".into(),
+            default_model: "gpt-4o".into(),
+            visible_models: "\"all\"".into(),
+            enabled: true,
+        })
+        .await
+        .expect("create provider");
+
+    let auth_user = nagent_db::AuthUser {
+        id: user_a,
+        email: "d@example.com".into(),
+        display_name: "D".into(),
+        provider: "local".into(),
+        roles: vec![],
+        created_at: chrono::Utc::now(),
+        csrf_token: "csrf".into(),
+        session_expires_at: chrono::Utc::now(),
+        session_source: nagent_db::SessionSource::Bearer,
+        session_token_hash: [0u8; nagent_db::SESSION_HASH_BYTES],
+    };
+
+    // Internal is rejected even though the proxy itself is wired.
+    let headers = axum::http::HeaderMap::new();
+    let err = resolve_upstream(&state, Some(auth), Some(&auth_user), &headers, None)
+        .await
+        .expect_err("internal must be rejected when llm.enabled=false");
+    assert!(
+        err.to_string().contains("internal"),
+        "unexpected error: {err}"
+    );
+
+    // The user provider still resolves through the same proxy.
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        LLM_PROVIDER_HEADER,
+        axum::http::HeaderValue::from_static("perso"),
+    );
+    let r = resolve_upstream(&state, Some(auth), Some(&auth_user), &headers, None)
+        .await
+        .expect("user provider resolves with llm.enabled=false");
+    assert_eq!(r.provider_id, "perso");
+    assert_eq!(r.cfg.base_url, "https://api.openai.com/v1");
 }

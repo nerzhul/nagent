@@ -26,6 +26,7 @@
 pub mod agents;
 pub mod allowed_origins;
 pub mod auth;
+pub mod chat;
 pub mod documents;
 pub mod limits;
 pub mod llm;
@@ -62,6 +63,7 @@ pub use auth::{
     AuthBackendKind, AuthConfig, AuthCredentialsConfig, AuthDbConfig, AuthOidcConfig,
     AuthPasskeyConfig, AuthPasswordConfig,
 };
+pub use chat::ChatConfig;
 pub use documents::DocumentsConfig;
 pub use limits::LimitsConfig;
 pub use llm::{LlmAuthMode, LlmConfig, LlmProvider};

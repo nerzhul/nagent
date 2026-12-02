@@ -158,7 +158,8 @@ that disables STT can leave it unset.
 | `STT_RATE_PER_MIN`           | `120`                                         | Rate limits    | Inbound STT WS frames allowed per source IP per minute (loopback bypasses).                                   |
 | `STT_ENABLED`                | `true`                                        | STT pipeline   | Master switch for the WebSocket STT pipeline. When `false` the `/ws` upgrade route is not registered, the whisper backend is not built, and the frontend hides every STT control (mic button, language picker, voice oscilloscope, in both Transcript and Discussion modes). Mirrors `[stt].enabled` in TOML. |
 | `LLM_RATE_PER_MIN`           | `30`                                          | Rate limits    | Inbound LLM HTTP requests allowed per source IP per minute (`/v1/chat/completions`, `/v1/models`).           |
-| `LLM_ENABLED`                | `false`                                       | LLM proxy      | Master switch. When `false` the `/v1/*` routes are not registered at all.                                     |
+| `LLM_ENABLED`                | `false`                                       | LLM proxy      | Master switch for the `internal` provider only. When `false` requests resolving to `internal` are rejected, but the `/v1/*` routes stay registered and per-user providers keep working. Use `CHAT_ENABLED` to disable the chat UI entirely. |
+| `CHAT_ENABLED`               | `true`                                        | Chat UI        | Master switch for the Discussion-mode chat. When `false` the frontend hides the chat tab and shows the disabled notice. The chat is also greyed out whenever no LLM provider is available. Mirrors `[chat].enabled` in TOML. |
 | `LLM_PROVIDER`               | `ollama`                                      | LLM proxy      | Upstream provider family of the `internal` provider: `ollama` (default), `mistral`, `anthropic`, or `openai-compatible`. Strict parse — a typo is a boot error. Selects the `base_url` / `default_model` / `api_key` defaults and the request-body adaptation. Users can add their own providers at runtime via `POST /api/llm/providers` (see below). See `docs/llm-configuration.md` §Providers. |
 | `LLM_VISIBLE_MODELS`         | `"all"`                                       | LLM proxy      | Display filter for the models the chat UI offers on the `internal` provider: `"all"` or a JSON array of model ids (`["mistral-large-latest"]`). Display only — hidden models stay callable via an explicit `internal/<model>` id. Mirrors `[llm].visible_models`. |
 | `LLM_BASE_URL`               | per provider                                  | LLM proxy      | Base URL of the upstream, any provider (`http://localhost:11434` for ollama, `https://api.mistral.ai/v1` for mistral).                                                            |
@@ -886,10 +887,12 @@ The web UI has two modes, switched at the top of the page:
 - **Discussion** — a chat UI backed by a server-side proxy to a local
   Ollama-compatible endpoint.
 
-Discussion mode is opt-in: the LLM proxy is **off** unless
-`LLM_ENABLED=true` is set. When disabled, the `/v1/*` routes are not
-registered at all and the Discussion view shows a "Chat disabled on this
-server" notice.
+Discussion mode is opt-in: the instance-wide `internal` LLM provider is
+**off** unless `LLM_ENABLED=true` is set. When disabled, requests that
+resolve to `internal` are rejected but per-user providers (registered
+via `POST /api/llm/providers`) keep working; the chat UI is greyed out
+when no provider is available at all. `CHAT_ENABLED=false` disables the
+chat UI entirely regardless of providers.
 
 ### Quick start
 
@@ -934,7 +937,8 @@ LLM-specific knobs are:
 
 | Variable                     | Default                  | Meaning                                                           |
 | ---------------------------- | ------------------------ | ----------------------------------------------------------------- |
-| `LLM_ENABLED`                | `false`                  | Master switch; when `false` the `/v1/*` routes are not registered |
+| `LLM_ENABLED`                | `false`                  | Disables only the `internal` provider; `/v1/*` routes and per-user providers stay up |
+| `CHAT_ENABLED`               | `true`                   | Master switch for the chat UI (`[chat].enabled`); `false` hides the Discussion tab |
 | `LLM_PROVIDER`               | `ollama`                 | Upstream provider of the `internal` instance provider: `ollama` (default), `mistral`, `anthropic`, `openai-compatible`. Picks the `base_url`/`default_model` defaults and the request-body shape (`options.*` vs `max_tokens`). Strict parse. |
 | `LLM_VISIBLE_MODELS`         | `"all"`                  | Display filter for the chat model picker on the `internal` provider: `"all"` or a JSON array of model ids. Display only. |
 | `LLM_BASE_URL`               | per provider             | Base URL of the upstream, any provider (`https://api.mistral.ai/v1` for mistral) |
