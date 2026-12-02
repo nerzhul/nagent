@@ -149,38 +149,42 @@ CREATE INDEX IF NOT EXISTS blueprint_runs_blueprint
 }
 ```
 
-- `nagent-db/src/blueprints.rs`: clone `saved_prompts.rs` —
-  engine-agnostic enum (sqlite + postgres), `ScopedBlueprints` via
-  `store.for_user(user_id).blueprints()`, types in `types.rs`,
-  `is_valid_name` slug `[a-z0-9][a-z0-9-_]{0,40}`, UNIQUE violation →
-  `Error::Conflict` → HTTP 409. Caps: `MAX_GRAPH_BYTES` 256 KiB,
-  `MAX_RUN_RESULT_BYTES` 1 MiB. Run rows pruned to
-  `max_runs_per_blueprint` per blueprint.
+- `nagent-db/src/blueprints.rs` + `nagent-db/src/tasks.rs`: clone the
+  `saved_prompts.rs` shape — engine-agnostic enums (sqlite + postgres),
+  scoped views via `store.for_user(user_id).blueprints()` /
+  `.tasks()`, types in `types.rs`, `is_valid_name` slug
+  `[a-z0-9][a-z0-9-_]{0,40}`, UNIQUE violation → `Error::Conflict` →
+  HTTP 409. Caps: `MAX_GRAPH_BYTES` 256 KiB, `MAX_RUN_RESULT_BYTES`
+  1 MiB. Run rows pruned to `max_runs_per_blueprint` per blueprint.
+- Migration `0019_drop_saved_prompts`: **drops** `saved_prompts`
+  (user instruction: delete the existing prompt system outright — no
+  data migration, the table and its rows go away) and removes the
+  `/api/prompts*` routes, the `prompts/` server module, the
+  `nagent-db/src/saved_prompts.rs` repo, `mount_prompts`, and the
+  prompt-editor half of `static/tasks.js`.
 
-### 1.1 Tasks integration (the Tasks tool builds on blueprints)
+### 1.1 Tasks integration (tasks reference blueprints)
 
-- A **task** is a blueprint with `kind = "task"`. The Tasks tab
-  (`static/tasks.js`) becomes a filtered list (`GET
-  /api/blueprints?kind=task`) with an "Edit graph" button opening the
-  editor; "New task" creates a `kind=task` blueprint pre-seeded with
-  the classic 3-node shape: `input.text` (the prompt body, `{var}`
-  placeholders kept) → `llm.prompt` (template `{{input}}`) →
-  `output.text`.
-- The composer slash commands (`chat.js:6536+`, fed today by
-  `window.__nagentPrompts` over `/api/prompts`) switch to
-  `GET /api/blueprints?kind=task`. Running `/name` keeps today's UX:
-  the client expands `{var}` placeholders, then calls
-  `POST /api/blueprints/:name/run` with
-  `{"inputs": {"<input.text node id>": "<expanded text>"}}` and appends
-  the run's `output.text` result to the chat as an assistant message
-  (SSE streamed). No server-side prompt execution, same as today.
-- Migration `0019` data-migrates existing `saved_prompts` rows into
-  `kind=task` blueprints (one 3-node graph per prompt, `variables`
-  kept on the input node config for the composer's `{var}` expansion),
-  then keeps the `saved_prompts` table for one release as read-only
-  legacy (dropped in a later cleanup). `/api/prompts*` routes stay
-  mounted, now proxying the `kind=task` blueprints, so old clients do
-  not break.
+- A **task** is a row in `tasks`: a slug `name` (the `/name` handle)
+  pointing at one `blueprints` row. CRUD is `/api/tasks*` (create =
+  pick a blueprint + name; rename; delete; reorder).
+- The Tasks tab (`static/tasks.js`, rewritten) lists the caller's
+  tasks with **Run** (opens the referenced blueprint in the editor's
+  run mode), **Edit blueprint**, **Unlink/Delete**. "New task" =
+  pick an existing blueprint (no pre-seeded graph anymore — the user
+  builds the graph in the Blueprints tab first).
+- The blueprint's `input.text` nodes are the task's **parameters**:
+  in run mode the editor shows one labeled field per `input.text`
+  node (label = node `name`, default = node config `text`); submitted
+  values go to `POST /api/blueprints/:name/run` as
+  `{"inputs": {node_id: text}}`.
+- The composer slash menu (`chat.js:6536+`, today fed by
+  `window.__nagentPrompts` over `/api/prompts`) switches to
+  `window.__nagentTasks` over `GET /api/tasks`. Typing `/name`
+  opens the referenced blueprint's editor in run mode (v1: runs launch
+  from the editor only — the slash command is a shortcut into it,
+  the result panel offers "copy into chat" / "send as message").
+  No server-side task execution path exists.
 
 ## 2. Node registry — v1 is exactly five types
 
@@ -191,7 +195,7 @@ descriptors are contributed by the registered `InputProvider`s
 
 | Type | Category | Input ports | v1 config | Output `out` |
 | --- | --- | --- | --- | --- |
-| `input.text` | input | none | `text` (overridable per run via `inputs[node_id]`; `{var}` allowed for tasks) | the text |
+| `input.text` | input | none | `text` — overridable per run via `inputs[node_id]`; these are the blueprint's input parameters, i.e. what a task fills in | the text |
 | `input.github_pr` | input | none | `repo`, `number` (int or `"latest"`), `account?`, `mode`: `detail` \| `diff` \| `files` \| `commits` \| `comments` \| `reviews` \| `ci` | markdown/text slice of the PR, capped |
 | `input.shortcut_story` | input | none | `id?` or `query?`, `mode`: `detail` \| `comments` \| `search`, `limit?` | story detail / comments / search hits, capped |
 | `llm.prompt` | llm | any named ports; convention `input` = primary | `model` (plain id on the internal provider in v1 — `provider/model` full id once plan 1796220971384 lands), `system?`, `template` with `{{port}}` placeholders, `temperature?`, `max_tokens?`, `on_error`: `stop` \| `skip` | assistant text, capped; usage in meta |
@@ -258,7 +262,7 @@ Mounted on the auth-protected subtree next to `mount_prompts`
 (`http/mod.rs:330-331`), inheriting `RequireAuth` + CSRF:
 
 ```
-GET    /api/blueprints?kind=blueprint|task      → list (metadata + graph)
+GET    /api/blueprints                          → list (metadata + graph)
 POST   /api/blueprints                          → create (409 dup name), validates graph
 GET    /api/blueprints/:name                    → one (404 cross-user)
 PUT    /api/blueprints/:name                    → replace graph (re-validates)
@@ -271,11 +275,13 @@ POST   /api/blueprints/:name/run                → SSE: node_started / node_out
 GET    /api/blueprints/:name/runs               → history (metadata, newest first)
 GET    /api/blueprints/:name/runs/:run_id       → one run incl. capped result
 DELETE /api/blueprints/:name/runs/:run_id       → delete one run
-```
 
-`/api/prompts*` (plan 1795894436142) stays mounted and proxies the
-`kind=task` rows (migration 0019) so the existing composer autocomplete
-keeps working unchanged during the transition.
+GET    /api/tasks                               → list caller's tasks (name + blueprint ref)
+POST   /api/tasks                               → {name, blueprint} (409 dup name)
+PUT    /api/tasks/:name                         → rename / re-point blueprint
+DELETE /api/tasks/:name                         → 204 (blueprint itself untouched)
+GET    /api/tasks/:name/blueprint               → the referenced blueprint (for the editor)
+```
 
 State: `BlueprintsState { db, runtime: Arc<dyn Runtime> + providers,
 cfg: BlueprintsConfig, run_slots: Arc<Semaphore> }` added to `AppState`
@@ -287,10 +293,10 @@ on the run route (`rate_limit.rs::RateLimiter` under `[rate_limits]`)
 `tokio::time::timeout` around the DAG.
 
 Audit rows (`nagent-db/src/events.rs`): `blueprint_{create,update,
-delete,duplicate}_ok`, `blueprint_run_{ok,failed}` — names and
-statuses only, **never graph bodies, run outputs or credentials**
-(AGENTS.md §6; run outputs can contain PR/story content, so they live
-only in the capped `result` column).
+delete,duplicate}_ok`, `blueprint_run_{ok,failed}`, `task_{create,
+update,delete}_ok` — names and statuses only, **never graph bodies,
+run outputs or credentials** (AGENTS.md §6; run outputs can contain
+PR/story content, so they live only in the capped `result` column).
 
 ## 5. Config — `[blueprints]` + `BLUEPRINTS_*` env vars
 
@@ -357,35 +363,39 @@ Editor layout (what the user sees):
   grouped `provider/model` full ids once plan 1796220971384 lands —
   the editor stores whatever string the API returns, so no UI change
   later). The template textarea autocompletes `{{…}}` with the names
-  of the ports actually connected, and offers "load from saved
-  prompt" (`GET /api/prompts`) to prefill the template.
+  of the ports actually connected.
 - **Save/validation**: `PUT /api/blueprints/:name`; 422s (cycle,
   unknown port, bad config) are mapped back onto the offending nodes /
   edges with red outlines + a message.
-- **Run view**: "▶ Run" switches the canvas to run mode and streams
-  `POST .../run` SSE. Each node card shows a live state — gray pending,
-  blue pulsing running, green done (with output size), red failed
-  (click → error text), amber needs-approval (v2); edges animate a
-  flowing dash in the direction of the data. A bottom drawer lists the
-  steps in order (step-by-step view) and renders the final
-  `output.text` node as markdown. Runs are also listed per blueprint
-  (`GET .../runs`) and re-openable.
-- **Tasks tab** (`tasks.js`): filtered list of `kind=task` blueprints
-  with Run / Edit graph / Duplicate / Delete; "New task" pre-seeds
-  the 3-node shape. The composer `/name` flow runs the task blueprint
-  and appends the streamed result to the chat (§1.1).
+- **Run view** (the only run entry point in v1): "▶ Run" switches the
+  canvas to run mode, first showing a form with one field per
+  `input.text` node (the blueprint's input parameters — this is what
+  a task fills in, §1.1), then streams `POST .../run` SSE. Each node
+  card shows a live state — gray pending, blue pulsing running, green
+  done (with output size), red failed (click → error text), amber
+  needs-approval (v2); edges animate a flowing dash in the direction
+  of the data. A bottom drawer lists the steps in order (step-by-step
+  view) and renders the final `output.text` node as markdown, with
+  "copy" / "send as chat message" actions. Runs are also listed per
+  blueprint (`GET .../runs`) and re-openable.
+- **Tasks tab** (`tasks.js`, rewritten): list of the caller's tasks
+  (name → referenced blueprint) with Run (opens the blueprint editor
+  in run mode), Edit blueprint, Delete. "New task" = name + pick an
+  existing blueprint. The composer `/name` slash menu is fed by
+  `GET /api/tasks` via `window.__nagentTasks` and opens the same run
+  mode.
 
 ## 7. Phases
 
 | Phase | Work | Risk |
 | --- | --- | --- |
 | 1 | `crates/nagent-blueprints` (model/validate/topo/render/engine/runtime) + unit tests (cycle, ports, render+fence, topo determinism, caps) — pure, no server | low |
-| 2 | Migration `0018` + `nagent-db/src/blueprints.rs` + `0019` saved_prompts→task migration + CRUD/meta routes + graph validation at save + `[blueprints]` config + `BlueprintsState` + audit + tests (404 scoping, 409, 422 cycle) | low — clones prompts/mcp patterns |
+| 2 | Migrations `0018` (blueprints/tasks/blueprint_runs) + `0019` (drop `saved_prompts`, remove `/api/prompts*` + `prompts/` module + `saved_prompts.rs` repo + `mount_prompts`); `nagent-db/src/blueprints.rs` + `tasks.rs`; blueprint + task CRUD/meta routes; graph validation at save; `[blueprints]` config; `BlueprintsState`; audit rows; tests (404 scoping, 409, 422 cycle) | low — clones the prompts/mcp patterns it replaces |
 | 3 | Server runtime: `GithubPrProvider`, `ShortcutStoryProvider`, `LlmCallerAdapter`; run SSE endpoint + run persistence + slots/limiter/timeout; engine tests via a stub `Runtime`; redaction tests (AGENTS.md §6) | medium — credential handling |
-| 4 | UI: tab + list + SVG editor (palette/canvas/pins/edges/inspector) + save-validation mapping | low-medium — biggest JS, zero-comment rule |
-| 5 | Run view (SSE live node states, animated edges, step drawer, markdown output) + task run from composer `/name` + run history | low-medium |
-| 6 | Doc sync: `docs/blueprints.md`, `docs/architecture.md` (workspace table + §1.3 row), README env table, `examples/*.toml`; `cargo audit` | low |
-| v2 later | `tool.<agent>` output nodes behind `BLUEPRINTS_ALLOW_TOOL_OUTPUTS` + approval pause/resume; multi-provider model ids in the picker; scheduling; sharing | — |
+| 4 | UI: Blueprints tab + list + SVG editor (palette/canvas/pins/edges/inspector, model combobox over `GET /v1/models`) + save-validation mapping; rewrite `tasks.js` as the task list; repoint the composer slash menu to `/api/tasks` | low-medium — biggest JS, zero-comment rule |
+| 5 | Run view (input-parameter form for `input.text` nodes, SSE live node states, animated edges, step drawer, markdown output, run history) | low-medium |
+| 6 | Doc sync: `docs/blueprints.md`, `docs/architecture.md` (workspace table gains `nagent-blueprints` + §1.3 row), README env table + tasks/blueprints section, `examples/*.toml`; `cargo audit` | low |
+| v2 later | `tool.<agent>` output nodes behind `BLUEPRINTS_ALLOW_TOOL_OUTPUTS` + approval pause/resume; multi-provider model ids in the picker; scheduling; cross-user sharing | — |
 
 ## 8. Safety rules (repo standard, restated for this plan)
 
