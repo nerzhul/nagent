@@ -80,6 +80,11 @@ const EPICS_CACHE_TOOL: &str = "shortcut_auto_epic";
 /// default state from the saved `default_workflow`.
 const WORKFLOWS_CACHE_TOOL: &str = "shortcut_default_workflow";
 
+/// Cap on native checklist items per story — `checklist_items` is part
+/// of the `POST /stories` body, so a runaway array would bloat the
+/// create payload.
+const MAX_TASKS: usize = 20;
+
 pub struct CreateStoryAgent {
     client: ShortcutClient,
 }
@@ -125,6 +130,67 @@ fn parse_labels(args: &Value) -> Result<Vec<String>, AgentError> {
         }
     }
     Ok(out)
+}
+
+/// Parse the `tasks` argument: the story's **native** Shortcut
+/// checklist (`POST /stories/{id}/tasks`). Strings only, trimmed,
+/// non-empty, deduplicated, capped at [`MAX_TASKS`].
+fn parse_tasks(args: &Value) -> Result<Vec<String>, AgentError> {
+    let Some(raw) = args.get("tasks") else {
+        return Ok(Vec::new());
+    };
+    if raw.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(arr) = raw.as_array() else {
+        return Err(AgentError::InvalidArguments(
+            "`tasks` must be an array of strings".into(),
+        ));
+    };
+    let mut out: Vec<String> = Vec::new();
+    for item in arr {
+        let Some(s) = item.as_str() else {
+            return Err(AgentError::InvalidArguments(
+                "`tasks` must be an array of strings".into(),
+            ));
+        };
+        let s = s.trim();
+        if s.is_empty() || out.iter().any(|e| e == s) {
+            continue;
+        }
+        out.push(s.to_string());
+        if out.len() > MAX_TASKS {
+            return Err(AgentError::InvalidArguments(format!(
+                "`tasks` carries more than {MAX_TASKS} items; send the follow-ups as one checklist of at most {MAX_TASKS} items"
+            )));
+        }
+    }
+    Ok(out)
+}
+
+/// Parse the optional external link (`link_url`): https only. Sent
+/// as `external_links: [url]` in the `POST /stories` body, the field
+/// Shortcut's own create-story schema declares.
+fn parse_link(args: &Value) -> Result<Option<String>, AgentError> {
+    let Some(raw) = args.get("link_url") else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let url = raw
+        .as_str()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .ok_or_else(|| {
+            AgentError::InvalidArguments("`link_url` must be a non-empty https URL".into())
+        })?;
+    if !url.starts_with("https://") {
+        return Err(AgentError::InvalidArguments(
+            "`link_url` must use https (Shortcut drops other schemes)".into(),
+        ));
+    }
+    Ok(Some(url.to_string()))
 }
 
 /// Merge template labels with arg labels (dedup, cap).
@@ -356,7 +422,11 @@ impl Agent for CreateStoryAgent {
          `auto_epic` (default true: when \
          `epic_id` is absent, rank the open epics with a local BM25 against name + \
          description and attach the top epic when confident — the response then carries \
-         `epic_match`; otherwise it carries `epic_candidates` and no epic is set). \
+         `epic_match`; otherwise it carries `epic_candidates` and no epic is set), \
+         `tasks` (array of strings — the story's native Shortcut checklist, sent as \
+         `checklist_items`; use it instead of markdown `- [ ]` lines), `link_url` (https \
+         URL attached as a native external link via `external_links`, e.g. the GitHub PR \
+         the story was drafted from) — both ride in the same create request. \
          Write `name` and `description` in the user's configured Shortcut language — the \
          `language` field saved in Settings → Integrations → Shortcut (the resolved value \
          is echoed in the response as `data.language`); when it is `auto` or unset, use \
@@ -427,6 +497,16 @@ impl Agent for CreateStoryAgent {
                     "default": true,
                     "description": "When epic_id is absent, auto-attach the best-matching open epic if confident (BM25), else return epic_candidates."
                 },
+                "tasks": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 20,
+                    "description": "The story's native Shortcut checklist. Sent as `checklist_items` in the create request. Use this instead of markdown `- [ ]` lines in `description` for follow-up items; entries are trimmed, empties dropped, max 20."
+                },
+                "link_url": {
+                    "type": "string",
+                    "description": "External link to attach to the story (sent as `external_links`), e.g. the GitHub PR URL the story was drafted from. https only."
+                },
                 "preview": {
                     "type": "boolean",
                     "default": false,
@@ -478,9 +558,28 @@ impl Agent for CreateStoryAgent {
             .and_then(|v| v.as_str())
             .map(|t| format!(" via template `{t}`"))
             .unwrap_or_default();
+        let extras = {
+            let tasks = args
+                .get("tasks")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let link = args
+                .get("link_url")
+                .and_then(|v| v.as_str())
+                .map(|u| u.trim())
+                .filter(|u| !u.is_empty())
+                .is_some();
+            match (tasks, link) {
+                (0, false) => String::new(),
+                (n, false) => format!(", {n} checklist item(s)"),
+                (0, true) => ", 1 external link".to_string(),
+                (n, true) => format!(", {n} checklist item(s) + 1 external link"),
+            }
+        };
         confirm_reason_write(
             self.name(),
-            &format!("create story `{name}` (type {story_type}{template})"),
+            &format!("create story `{name}` (type {story_type}{template}{extras})"),
         )
     }
 
@@ -495,6 +594,11 @@ impl Agent for CreateStoryAgent {
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
         let name = parse_required_str(&args, "name")?;
         let details = args.get("details").and_then(|v| v.as_str()).unwrap_or("");
+        // Native checklist + external link: both ride in the create
+        // body (`checklist_items`, `external_links`), so the story is
+        // created complete in a single request.
+        let tasks = parse_tasks(&args)?;
+        let link = parse_link(&args)?;
 
         // 1. Template resolution.
         let templates = load_templates(ctx).await?;
@@ -658,6 +762,21 @@ impl Agent for CreateStoryAgent {
                 .collect::<Vec<_>>()
                 .into();
         }
+        // Native checklist + external link ride in the create body —
+        // the same fields Shortcut's own create-story schema declares
+        // (`checklist_items[]`, `external_links[]`), so the story is
+        // created complete in one request instead of a create
+        // followed by N patching writes.
+        if !tasks.is_empty() {
+            body["checklist_items"] = tasks
+                .iter()
+                .map(|t| json!({ "description": t }))
+                .collect::<Vec<_>>()
+                .into();
+        }
+        if let Some(url) = &link {
+            body["external_links"] = json!([url]);
+        }
 
         // Preview mode (plan 1795894436143 §4.5): return the exact
         // POST payload without writing anything. No cache
@@ -782,6 +901,41 @@ mod tests {
         assert_eq!(parse_labels(&args).unwrap(), vec!["bug", "ui"]);
         let many = json!({"labels": (0..30).map(|i| format!("l{i}")).collect::<Vec<_>>()});
         assert_eq!(parse_labels(&many).unwrap().len(), MAX_LABELS);
+    }
+
+    #[test]
+    fn parse_tasks_trims_dedups_and_refuses_overflow() {
+        assert!(parse_tasks(&json!({})).unwrap().is_empty());
+        assert!(parse_tasks(&json!({"tasks": null})).unwrap().is_empty());
+        let args = json!({"tasks": ["  ctx  ", "ctx", "", "why"]});
+        assert_eq!(
+            parse_tasks(&args).unwrap(),
+            vec!["ctx".to_string(), "why".to_string()]
+        );
+        assert!(parse_tasks(&json!({"tasks": ["ok", 7]})).is_err());
+        let many = json!({"tasks": (0..=MAX_TASKS).map(|i| format!("t{i}")).collect::<Vec<_>>()});
+        assert!(
+            parse_tasks(&many).is_err(),
+            "at most {MAX_TASKS} checklist items are accepted"
+        );
+    }
+
+    #[test]
+    fn parse_link_requires_https() {
+        assert_eq!(parse_link(&json!({})).unwrap(), None);
+        assert_eq!(parse_link(&json!({"link_url": null})).unwrap(), None);
+        assert_eq!(
+            parse_link(&json!({"link_url": " https://github.com/o/r/pull/1 "})).unwrap(),
+            Some("https://github.com/o/r/pull/1".to_string())
+        );
+        // `link_verb` is not a Shortcut `external_links` field: it is
+        // ignored, never forwarded.
+        assert_eq!(
+            parse_link(&json!({"link_url": "https://x/y", "link_verb": " PR "})).unwrap(),
+            Some("https://x/y".to_string())
+        );
+        assert!(parse_link(&json!({"link_url": "http://insecure/x"})).is_err());
+        assert!(parse_link(&json!({"link_url": "   "})).is_err());
     }
 
     #[test]

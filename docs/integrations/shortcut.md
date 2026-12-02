@@ -69,7 +69,9 @@ args: {
   epic_id?: int, project_id?: int,  // optional; no saved default
   workflow_state_id?: int,           // default = saved default_workflow_state, else first unstarted state of default_workflow
   team?: string,                 // UUID, name or mention name; default = saved default_team
-  auto_epic?: bool (default true)
+  auto_epic?: bool (default true),
+  tasks?: string[],              // native Shortcut checklist (one item per entry, max 20)
+  link_url?: string              // native external link, https only
 }
 → {"ok": true, "data": {"story": {…}, "template": "bug",
    "team": {"id": "…", "source": "default_team"},
@@ -77,6 +79,17 @@ args: {
    "owner_id": "…",
    "epic_match": {"epic_id": 7, "auto": true}            // or "epic_candidates": […]}}
 ```
+
+`tasks` and `link_url` are turned into fields of the **single**
+`POST /stories` body — `checklist_items: [{description}]` and
+`external_links: [url]` — the same fields Shortcut's own create-story
+schema declares. Creation is therefore atomic: either the story, its
+native checklist and its link all exist, or nothing is written. That
+lets the model use Shortcut's native checklist and link instead of
+markdown `- [ ]` lines and a pasted URL; the PR dashboard draft
+(`github-prs.js`) relies on it to attach the GitHub PR as an external
+link. `preview: true` shows both fields in `data.payload`, so the
+publish card displays exactly what would be sent.
 
 Resolution order (explicit args always win):
 

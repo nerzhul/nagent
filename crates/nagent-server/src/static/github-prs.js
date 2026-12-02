@@ -544,6 +544,9 @@
     group: ["group_id", "team_id", "team", "group", "space_id"],
     workflow_state: ["workflow_state_id", "workflow_state", "state_id"],
     owner: ["owner_ids", "owner_id", "owners"],
+    tasks: ["tasks", "checklist", "checklist_items"],
+    link_url: ["link_url", "external_link_url", "external_links", "external_link"],
+    link_verb: ["link_verb", "external_link_verb"],
   };
 
   function declaredArg(parameters, concept) {
@@ -661,6 +664,48 @@
         `- The user's Shortcut defaults could not be resolved (integration not configured); if the request needs a group, workflow state or owner, ask the user.`,
       );
     }
+    const tasksKey = declaredArg(parameters, "tasks");
+    const linkUrlKey = declaredArg(parameters, "link_url");
+    const linkVerbKey = declaredArg(parameters, "link_verb");
+    const followUpToolsAllowed = Boolean(createTool) && (!tasksKey || !linkUrlKey);
+    const checklistShape = (() => {
+      const prop = ((parameters && parameters.properties) || {})[tasksKey] || {};
+      const item = prop.items || {};
+      if (item.type === "object" && (item.properties || {}).description) {
+        const required = (item.required || []).includes("description");
+        return `an array of objects like \`[{"description": "one action"}${
+          required ? "" : ", …"
+        }]\``;
+      }
+      return `an array of short strings, one per action`;
+    })();
+    const linkValue = argLiteral(parameters, linkUrlKey, pr.html_url || "");
+    const followUpsBlock = [];
+    if (createTool) {
+      if (tasksKey) {
+        followUpsBlock.push(
+          `- Build the follow-up items as the native Shortcut checklist \`${tasksKey}\`: ${checklistShape}. Do not repeat them as markdown \`- [ ]\` lines in the description.`,
+        );
+      }
+      if (linkUrlKey) {
+        followUpsBlock.push(
+          `- Attach the PR as a native external link: \`${linkUrlKey}\` = ${linkValue}${linkVerbKey ? `, \`${linkVerbKey}\` = "GitHub PR"` : ""}. Do not also paste it as a bare markdown link in the description.`,
+        );
+      }
+      if (!tasksKey && !linkUrlKey) {
+        followUpsBlock.push(
+          `- \`${createTool}\` declares neither a checklist nor a link argument. After the story exists, attach the follow-ups with whichever of your tools takes a story id plus one checklist item description (one call per item) and, for "${pr.html_url || ""}", whichever takes a story id plus a url. If no such tool exists, put the checklist in the description as markdown \`- [ ]\` lines under a "Follow-ups" heading and include the PR url there.`,
+        );
+      } else if (tasksKey && !linkUrlKey) {
+        followUpsBlock.push(
+          `- The tool declares no link argument: put the PR url in the description.`,
+        );
+      } else if (!tasksKey && linkUrlKey) {
+        followUpsBlock.push(
+          `- The tool declares no checklist argument: put the follow-up items in the description as markdown \`- [ ]\` lines under a "Follow-ups" heading.`,
+        );
+      }
+    }
     const lines = [
       `Draft ONE Shortcut follow-up story for the GitHub PR \`${prRef(pr)}\` "${title}" — a single story carrying the follow-up items as a checklist, never several stories.`,
       ``,
@@ -675,7 +720,7 @@
       `Rules:`,
       ...(createTool
         ? [
-            `- The ONLY tools you may call: ${templatesTool ? `\`${templatesTool}\` (at most once, optional) and ` : ""} \`${createTool}\`. Nothing else.`,
+            `- The ONLY tools you may call: ${templatesTool ? `\`${templatesTool}\` (at most once, optional) and ` : ""} \`${createTool}\`${followUpToolsAllowed ? ", then, once the story exists, whichever of your tools attaches a checklist item or an external link to it" : ""}. Nothing else.`,
             previewDeclared
               ? `- Call \`${createTool}\` exactly ONCE — one story per PR, never multiple. Args: name, story_type, description, labels (optional), preview: true. NEVER preview: false in this turn — nothing is published.`
               : `- Call \`${createTool}\` exactly ONCE — one story per PR, never multiple. Args: name, story_type, description, labels (optional). This tool has no preview flag: the story is created immediately.`,
@@ -686,13 +731,13 @@
       ...(createTool
         ? [
             `- story_type: infer it, never ask — title/labels say fix|bug → "bug", docs|chore|refactor → "chore", otherwise "feature".`,
-            `- description: markdown, 3-6 lines, skeleton "Context: PR #N <url>\\nWhy: …\\nAcceptance: …" — always include the PR url.`,
+            `- description: markdown, 3-6 lines, skeleton "Context: PR #N\\nWhy: …\\nAcceptance: …"${linkUrlKey ? "" : ", including the PR url"}.`,
             ...defaultsBlock,
             `- Do NOT set project_id / epic_id unless the user asks; ignore epic_candidates in responses.`,
             templatesTool
               ? `- Pass template: "<name>" only if a saved template from \`${templatesTool}\` clearly fits; otherwise omit it.`
               : `- No template-list tool is registered; omit the template arg.`,
-            `- The description carries the follow-up items as a markdown checklist (\`- [ ] …\` lines under a "Follow-ups" heading) — not as separate stories.`,
+            ...followUpsBlock,
             `- Write name and description in the language of this message.`,
           ]
         : []),
