@@ -550,3 +550,189 @@ async fn resolve_upstream_routes_to_user_provider() {
         .expect_err("unknown provider must fail");
     assert!(err.to_string().contains("ghost"));
 }
+
+/// Migration 0019: the `internal` provider is editable at runtime —
+/// `visible_models` + `enabled` only — via `PATCH
+/// /api/llm/providers/internal`, surfaced on `GET
+/// /api/llm/providers`, and enforced by `resolve_upstream` (a
+/// disabled internal provider rejects requests).
+#[tokio::test]
+async fn internal_override_edit_disable_and_enforce() {
+    use std::sync::Arc as StdArc;
+
+    use nagent_server::config::{LlmConfig, LlmProvider};
+    use nagent_server::llm::client::LlmClient;
+    use nagent_server::llm::resolve::{resolve_upstream, LLM_PROVIDER_HEADER};
+
+    let store = temp_store("llm_internal_ov_e2e").await;
+    let user_a = store
+        .admin()
+        .users
+        .create("i@example.com", "I", "local", Some(b"hash"))
+        .await
+        .expect("create user");
+    let session_a = store
+        .admin()
+        .sessions
+        .create(user_a, Duration::from_secs(3600), None, None)
+        .await
+        .expect("session");
+    let bearer = format!(
+        "Bearer {}",
+        session_a.plaintext_token.clone().expect("token")
+    );
+
+    let key = StdArc::new(nagent_server::credentials::key::CredentialsKey::from_bytes(
+        [9u8; 32],
+    ));
+    let resolver = nagent_server::credentials::resolver::CredentialResolver::new(
+        store.clone(),
+        key.clone(),
+        None,
+        None,
+    );
+    let llm_cfg = LlmConfig {
+        enabled: true,
+        provider: LlmProvider::Mistral,
+        base_url: "https://api.mistral.ai/v1".into(),
+        default_model: "mistral-small-latest".into(),
+        visible_models: "\"all\"".into(),
+        ..Default::default()
+    };
+    let llm_client = LlmClient::new(StdArc::new(llm_cfg)).expect("client");
+
+    let mut builder = nagent_server::testing::app_state();
+    Arc::make_mut(&mut builder.config).auth.enabled = true;
+    Arc::make_mut(&mut builder.config).auth.backends =
+        vec![nagent_server::config::AuthBackendKind::Local];
+    Arc::make_mut(&mut builder.config).auth.public_url = "https://example.com".into();
+    Arc::make_mut(&mut builder.config).auth.db = nagent_server::config::AuthDbConfig {
+        backend: "sqlite".into(),
+        url: format!(
+            "sqlite://file:llm_internal_ov_app_{}?mode=memory&cache=shared",
+            Uuid::new_v4()
+        ),
+        max_connections: 1,
+        auto_migrate: true,
+    };
+    let state = builder
+        .with_auth(store.clone())
+        .with_credential_resolver(StdArc::new(resolver), key)
+        .with_llm(llm_client)
+        .build();
+    let auth_state = state.auth.as_ref().expect("auth wired").clone();
+    let auth_layer = axum::middleware::from_fn_with_state(
+        auth_state,
+        nagent_server::auth::middleware::require_auth_middleware,
+    );
+    let app = nagent_server::llm::providers::build_llm_providers_router()
+        .layer(auth_layer)
+        .with_state(state.clone());
+    let h = Harness {
+        app,
+        store: store.clone(),
+        bearer,
+        bearer_b: String::new(),
+    };
+
+    // Default: internal enabled, visible_models "all".
+    let (status, body) = call(&h, "GET", "/api/llm/providers", None, Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::OK);
+    let internal = &body["providers"][0];
+    assert_eq!(internal["id"], "internal");
+    assert_eq!(internal["enabled"], true);
+    assert_eq!(internal["visible_models"], "\"all\"");
+
+    // Boot-config fields are rejected on internal.
+    let (status, _) = call(
+        &h,
+        "PATCH",
+        "/api/llm/providers/internal",
+        Some(serde_json::json!({"base_url": "https://evil.example"})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Restrict visible_models.
+    let (status, body) = call(
+        &h,
+        "PATCH",
+        "/api/llm/providers/internal",
+        Some(serde_json::json!({"visible_models": ["mistral-small-latest"]})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["visible_models"], "[\"mistral-small-latest\"]");
+    assert_eq!(body["enabled"], true);
+
+    // Persisted in the override table.
+    let ov = store
+        .for_user(user_a)
+        .llm_internal_override()
+        .get()
+        .await
+        .expect("override get")
+        .expect("override row");
+    assert_eq!(ov.visible_models, "[\"mistral-small-latest\"]");
+    assert!(ov.enabled);
+
+    // Disable internal → resolve_upstream rejects it.
+    let (status, body) = call(
+        &h,
+        "PATCH",
+        "/api/llm/providers/internal",
+        Some(serde_json::json!({"enabled": false})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], false);
+
+    let auth_user = nagent_db::AuthUser {
+        id: user_a,
+        email: "i@example.com".into(),
+        display_name: "I".into(),
+        provider: "local".into(),
+        roles: vec![],
+        created_at: chrono::Utc::now(),
+        csrf_token: "csrf".into(),
+        session_expires_at: chrono::Utc::now(),
+        session_source: nagent_db::SessionSource::Bearer,
+        session_token_hash: [0u8; nagent_db::SESSION_HASH_BYTES],
+    };
+    let auth = state.auth.as_ref().expect("auth");
+    let headers = axum::http::HeaderMap::new();
+    let err = resolve_upstream(&state, Some(auth), Some(&auth_user), &headers, None)
+        .await
+        .expect_err("disabled internal must not resolve");
+    assert!(
+        err.to_string().contains("disabled"),
+        "unexpected error: {err}"
+    );
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        LLM_PROVIDER_HEADER,
+        axum::http::HeaderValue::from_static("internal"),
+    );
+    let err = resolve_upstream(&state, Some(auth), Some(&auth_user), &headers, None)
+        .await
+        .expect_err("header-selected disabled internal must not resolve");
+    assert!(err.to_string().contains("disabled"));
+
+    // Re-enable → resolves again.
+    let (status, _) = call(
+        &h,
+        "PATCH",
+        "/api/llm/providers/internal",
+        Some(serde_json::json!({"enabled": true})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let r = resolve_upstream(&state, Some(auth), Some(&auth_user), &headers, None)
+        .await
+        .expect("re-enabled internal resolves");
+    assert_eq!(r.provider_id, "internal");
+}

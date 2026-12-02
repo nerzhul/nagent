@@ -55,6 +55,7 @@ pub mod documents;
 pub mod error;
 pub mod events;
 pub mod github_cache;
+pub mod llm_internal_override;
 pub mod llm_providers;
 pub mod mcp_servers;
 pub mod memories;
@@ -479,6 +480,15 @@ impl UserDb {
     /// another user's registered providers.
     pub fn llm_providers(&self) -> llm_providers::ScopedLlmProviders {
         llm_providers::LlmProviders::new(&self.inner.pool).for_user(self.user_id)
+    }
+
+    /// Scoped `internal`-provider override (migration 0019): `get` /
+    /// `upsert` filter by `user_id` automatically — each user has their
+    /// own `visible_models` / `enabled` knobs for the instance-wide
+    /// provider.
+    pub fn llm_internal_override(&self) -> llm_internal_override::ScopedLlmInternalOverride {
+        llm_internal_override::LlmInternalOverrideStore::new(&self.inner.pool)
+            .for_user(self.user_id)
     }
 }
 

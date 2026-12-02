@@ -120,6 +120,23 @@ pub async fn resolve_upstream(
         .unwrap_or(INTERNAL_PROVIDER_ID);
 
     if provider_id == INTERNAL_PROVIDER_ID {
+        // Per-user runtime override (`llm_internal_override`):
+        // `enabled = false` soft-disables the instance provider for
+        // this user; `visible_models` replaces the boot-config display
+        // filter. With auth disabled there is no user row — the nil
+        // UUID acts as the single implicit user's key.
+        let mut internal = internal;
+        if let Some(auth) = auth {
+            let uid = user.map(|u| u.id).unwrap_or_else(uuid::Uuid::nil);
+            if let Ok(Some(ov)) = auth.store.for_user(uid).llm_internal_override().get().await {
+                if !ov.enabled {
+                    return Err(LlmError::BadRequest(
+                        "the `internal` LLM provider is disabled".into(),
+                    ));
+                }
+                internal.visible_models = ov.visible_models;
+            }
+        }
         let model = if bare_model.is_empty() {
             internal.default_model.clone()
         } else {

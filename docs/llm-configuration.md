@@ -73,7 +73,19 @@ or put in an audit row.
   its `provider/model` full id.
 
 For the `internal` provider the same display filter exists as
-`[llm].visible_models` / `LLM_VISIBLE_MODELS` (`"all"` by default).
+`[llm].visible_models` / `LLM_VISIBLE_MODELS` (`"all"` by default),
+and both knobs are also editable at runtime per user from Settings →
+LLM: `PATCH /api/llm/providers/internal` accepts `visible_models` and
+`enabled` only (boot-config fields are rejected), persisted per user
+in the `llm_internal_override` table (migration `0019`). Setting
+`enabled = false` soft-disables the instance provider for that user —
+it disappears from their `/api/features` `llm_model_groups` and
+`/v1/chat/completions` rejects it. `GET
+/api/llm/providers/internal/models` lists the internal upstream
+models for the settings edit dialog; `GET
+/api/llm/providers/:name/models` does the same for a saved user
+provider, decrypting its vault key server-side (the browser never
+sees the key).
 
 ### Request-body adaptation per provider
 

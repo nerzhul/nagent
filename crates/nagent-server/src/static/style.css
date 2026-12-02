@@ -1061,6 +1061,14 @@ select, input[type="checkbox"] {
   max-width: 16rem;
 }
 
+.llm-provider-enabled {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+
 .llm-provider-visible {
   border: 1px solid var(--border);
   border-radius: 6px;

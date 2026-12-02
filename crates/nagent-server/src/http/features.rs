@@ -311,21 +311,35 @@ async fn build_model_groups(
 
     let mut groups = Vec::new();
     let cfg = llm_state.client.cfg();
-    let internal_models = crate::llm::proxy::fetch_upstream_model_list(&llm_state.client).await;
-    let internal_models = filter_visible(internal_models, &cfg.visible_models);
-    groups.push(ModelGroup {
-        provider: INTERNAL_PROVIDER_ID.to_string(),
-        scope: "internal",
-        label: format!("Internal ({})", cfg.provider.as_str()),
-        kind: cfg.provider.as_str().to_string(),
-        models: internal_models
-            .into_iter()
-            .map(|id| ModelEntry {
-                full_id: format!("{INTERNAL_PROVIDER_ID}/{id}"),
-                id,
-            })
-            .collect(),
-    });
+    // Runtime override (`llm_internal_override`): a disabled internal
+    // provider is omitted from the list; its `visible_models` replaces
+    // the boot-config display filter.
+    let mut internal_visible = cfg.visible_models.clone();
+    let mut internal_enabled = true;
+    if let Some(auth) = state.auth.as_ref() {
+        let uid = user.map(|u| u.id).unwrap_or_else(uuid::Uuid::nil);
+        if let Ok(Some(ov)) = auth.store.for_user(uid).llm_internal_override().get().await {
+            internal_enabled = ov.enabled;
+            internal_visible = ov.visible_models;
+        }
+    }
+    if internal_enabled {
+        let internal_models = crate::llm::proxy::fetch_upstream_model_list(&llm_state.client).await;
+        let internal_models = filter_visible(internal_models, &internal_visible);
+        groups.push(ModelGroup {
+            provider: INTERNAL_PROVIDER_ID.to_string(),
+            scope: "internal",
+            label: format!("Internal ({})", cfg.provider.as_str()),
+            kind: cfg.provider.as_str().to_string(),
+            models: internal_models
+                .into_iter()
+                .map(|id| ModelEntry {
+                    full_id: format!("{INTERNAL_PROVIDER_ID}/{id}"),
+                    id,
+                })
+                .collect(),
+        });
+    }
 
     let (Some(auth), Some(user)) = (state.auth.as_ref(), user) else {
         return groups;

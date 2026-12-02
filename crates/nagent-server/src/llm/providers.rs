@@ -105,9 +105,13 @@ fn row_to_json(row: &LlmProviderRow, has_api_key: bool) -> ProviderJson {
     }
 }
 
-/// The `internal` provider projected from the live [`crate::config::LlmConfig`].
-fn internal_to_json(state: &Arc<AppState>) -> ProviderJson {
-    let (kind, base_url, default_model, visible_models, has_api_key) = match state.llm.as_ref() {
+/// The `internal` provider projected from the live
+/// [`crate::config::LlmConfig`] plus the runtime override
+/// (`llm_internal_override`: `visible_models` display filter + the
+/// `enabled` soft switch). The boot TOML `visible_models` is the
+/// fallback when no override row exists yet.
+async fn internal_to_json(state: &Arc<AppState>, user_id: uuid::Uuid) -> ProviderJson {
+    let (kind, base_url, default_model, cfg_visible, has_api_key) = match state.llm.as_ref() {
         Some(llm) => {
             let cfg = llm.client.cfg();
             (
@@ -126,6 +130,20 @@ fn internal_to_json(state: &Arc<AppState>) -> ProviderJson {
             false,
         ),
     };
+    let mut visible_models = cfg_visible;
+    let mut enabled = state.llm.is_some();
+    if let Some(auth) = state.auth.as_ref() {
+        if let Ok(Some(ov)) = auth
+            .store
+            .for_user(user_id)
+            .llm_internal_override()
+            .get()
+            .await
+        {
+            visible_models = ov.visible_models;
+            enabled = enabled && ov.enabled;
+        }
+    }
     ProviderJson {
         id: INTERNAL_PROVIDER_ID.to_string(),
         scope: "internal",
@@ -134,7 +152,7 @@ fn internal_to_json(state: &Arc<AppState>) -> ProviderJson {
         base_url,
         default_model,
         visible_models,
-        enabled: state.llm.is_some(),
+        enabled,
         has_api_key,
     }
 }
@@ -312,7 +330,7 @@ pub async fn list_providers(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
 ) -> Result<Json<serde_json::Value>, AuthError> {
-    let mut providers = vec![internal_to_json(&state)];
+    let mut providers = vec![internal_to_json(&state, user.id).await];
     let auth = auth_parts(&state)?;
     let rows = auth
         .store
@@ -355,9 +373,7 @@ pub async fn update_provider(
 ) -> Result<Response, AuthError> {
     check_csrf(&headers, &user)?;
     if name == INTERNAL_PROVIDER_ID {
-        return Err(AuthError::BadRequest(format!(
-            "`{INTERNAL_PROVIDER_ID}` is the instance-wide provider and cannot be edited here"
-        )));
+        return update_internal(state, user, headers, body).await;
     }
     let auth = auth_parts(&state)?;
     let scoped = auth.store.for_user(user.id).llm_providers();
@@ -426,6 +442,129 @@ pub async fn update_provider(
     }
     let has = has_api_key(&state, user.id, &row.name).await;
     Ok(Json(json!(row_to_json(&row, has))).into_response())
+}
+
+/// `PATCH /api/llm/providers/internal` — the only knobs editable on
+/// the instance-wide provider are `visible_models` and `enabled`;
+/// kind / base_url / default_model / api_key stay boot-config driven.
+async fn update_internal(
+    state: Arc<AppState>,
+    user: AuthUser,
+    headers: axum::http::HeaderMap,
+    body: ProviderPatchBody,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    if body.name.is_some()
+        || body.kind.is_some()
+        || body.base_url.is_some()
+        || body.default_model.is_some()
+        || body.api_key.is_some()
+    {
+        return Err(AuthError::BadRequest(
+            "only visible_models and enabled can be edited on `internal`".into(),
+        ));
+    }
+    if body.visible_models.is_none() && body.enabled.is_none() {
+        return Err(AuthError::BadRequest(
+            "nothing to update: pass visible_models and/or enabled".into(),
+        ));
+    }
+    let auth = auth_parts(&state)?;
+    let current = internal_to_json(&state, user.id).await;
+    let visible_models = match &body.visible_models {
+        Some(v) => normalize_visible_models(v.clone())?,
+        None => current.visible_models,
+    };
+    let enabled = body.enabled.unwrap_or(current.enabled);
+    auth.store
+        .for_user(user.id)
+        .llm_internal_override()
+        .upsert(&visible_models, enabled)
+        .await
+        .map_err(AuthError::from)?;
+    Ok(Json(json!(internal_to_json(&state, user.id).await)).into_response())
+}
+
+/// `GET /api/llm/providers/internal/models` — upstream model ids of
+/// the internal provider, used by the settings edit dialog to build
+/// the `visible_models` checkbox list.
+pub async fn list_internal_models(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(_user): AxumExtension<AuthUser>,
+) -> Result<Json<serde_json::Value>, AuthError> {
+    let Some(llm) = state.llm.as_ref() else {
+        return Ok(Json(json!({ "models": [] })));
+    };
+    let cfg = llm.client.cfg();
+    let auth = crate::llm::anthropic::auth_headers(cfg);
+    let models =
+        crate::llm::proxy::fetch_models_for(&llm.client.http, &cfg.base_url, &auth, "").await;
+    Ok(Json(json!({ "models": models })))
+}
+
+/// `GET /api/llm/providers/:name/models` — upstream model ids of a
+/// saved user provider, decrypted server-side from the vault (the
+/// settings edit dialog calls this so "List models" works without
+/// re-entering the key, which is never sent to the browser).
+pub async fn list_provider_models(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(name): Path<String>,
+) -> Result<Json<serde_json::Value>, AuthError> {
+    if name == INTERNAL_PROVIDER_ID {
+        return list_internal_models(State(state), AxumExtension(user)).await;
+    }
+    let auth = auth_parts(&state)?;
+    let row = auth
+        .store
+        .for_user(user.id)
+        .llm_providers()
+        .get(&name)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let api_key = match auth.credentials_key.as_ref() {
+        Some(key) => auth
+            .store
+            .for_user(user.id)
+            .credentials()
+            .fetch(&vault_service(&row.name), "api_key")
+            .await
+            .map_err(AuthError::from)?
+            .and_then(|cred_row| {
+                let sealed = crate::credentials::crypto::EncryptedSecret::from(&cred_row);
+                crate::credentials::crypto::decrypt(key.as_ref(), &sealed)
+                    .ok()
+                    .map(|s| secrecy::ExposeSecret::expose_secret(&s).to_string())
+            }),
+        None => None,
+    };
+    let http = match state.llm.as_ref() {
+        Some(llm) => llm.client.http.clone(),
+        None => reqwest::Client::new(),
+    };
+    let auth_headers = match row.kind.as_str() {
+        "anthropic" => {
+            let mut tmp = state
+                .llm
+                .as_ref()
+                .map(|l| l.client.cfg().clone())
+                .unwrap_or_default();
+            tmp.api_key = api_key.clone();
+            crate::llm::anthropic::auth_headers(&tmp)
+        }
+        _ => crate::llm::client::bearer_header(api_key.as_deref())
+            .into_iter()
+            .collect::<Vec<_>>(),
+    };
+    let models = crate::llm::proxy::fetch_models_for(
+        &http,
+        &row.base_url,
+        &auth_headers,
+        &row.default_model,
+    )
+    .await;
+    Ok(Json(json!({ "models": models })))
 }
 
 /// Copy the encrypted `api_key` row from service `llm_provider_<old>`
@@ -531,8 +670,7 @@ pub async fn probe_models(
         Some(llm) => llm.client.http.clone(),
         None => reqwest::Client::new(),
     };
-    let models =
-        crate::llm::proxy::fetch_models_for(&http, &tmp.base_url, &auth, "").await;
+    let models = crate::llm::proxy::fetch_models_for(&http, &tmp.base_url, &auth, "").await;
     Ok(Json(json!({ "models": models })))
 }
 
@@ -542,7 +680,15 @@ pub fn build_llm_providers_router() -> Router<Arc<AppState>> {
             "/api/llm/providers",
             get(list_providers).post(create_provider),
         )
-        .route("/api/llm/providers/probe-models", axum::routing::post(probe_models))
+        .route(
+            "/api/llm/providers/probe-models",
+            axum::routing::post(probe_models),
+        )
+        .route(
+            "/api/llm/providers/internal/models",
+            get(list_internal_models),
+        )
+        .route("/api/llm/providers/:name/models", get(list_provider_models))
         .route(
             "/api/llm/providers/:name",
             patch(update_provider).delete(delete_provider),
