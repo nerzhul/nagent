@@ -684,10 +684,11 @@ function applyMarkdown(bubbleEl, text) {
   // above too. Re-mount it in its original slot (above the markdown
   // body) so the collapsed "Reasoning" pill survives content ticks —
   // during a tool run it is the only visible trace of the thinking.
+  // `chat-message--markdown` is a class on the bubble itself, not on
+  // a child, so `querySelector` would never match it; anchor on
+  // `firstChild` to keep the pill at the very top of the bubble.
   if (bubbleEl._reasoningEl) {
-    const md = bubbleEl.querySelector(".chat-message--markdown");
-    const anchor = md || bubbleEl._toolsFooterEl || bubbleEl._replayBtn || null;
-    bubbleEl.insertBefore(bubbleEl._reasoningEl, anchor);
+    bubbleEl.insertBefore(bubbleEl._reasoningEl, bubbleEl.firstChild);
   }
 }
 
@@ -1316,6 +1317,7 @@ async function appendMessageToServer(sessionId, msg) {
       role: msg.role,
       content: msg.content,
       model: msg.model || null,
+      reasoning: msg.reasoning || undefined,
     }),
   });
   if (!resp.ok) {
@@ -1383,6 +1385,7 @@ async function migrateSessionToServer(sessionId) {
           role: msg.role,
           content: msg.content || "",
           model: msg.model || null,
+          reasoning: msg.reasoning || undefined,
         }),
       });
     } catch (e) {
@@ -1709,11 +1712,10 @@ function renderHistory(sessionId) {
   const inlineVoiceGraph = messagesEl.querySelector(".voice-graph--inline");
   messagesEl.innerHTML = "";
   let history = loadHistory(sessionId);
-  // Plan 1791464974103 §2: legacy history records (created
-  // before the server-mirror landed) have no `id` /
-  // `version`. Mint an id on every record so edit /
-  // regenerate / copy buttons have a stable key, and
-  // persist back so the next render is a no-op.
+  // Plan 1791464974103 §2: legacy history records (created before the
+  // server-mirror landed) have no `id` / `version`. Mint an id on
+  // every record so edit / regenerate / copy buttons have a stable
+  // key, and persist back so the next render is a no-op.
   let mintedAny = false;
   history = history.map((m) => {
     if (m.id) return m;
@@ -1779,6 +1781,7 @@ function renderHistory(sessionId) {
         sessionId,
         messageId: msg.id,
         version: msg.version,
+        reasoning: msg.reasoning || null,
       });
       if (hasToolCalls) {
         // Anchor subsequent tool bubbles under this assistant; do
@@ -2123,6 +2126,7 @@ function setApprovalCardState(toolCallId, kind, toolName, reason = null) {
 function appendBubble(role, text, {
   persist = true, model = null, markdown = false, sessionId = null,
   attachments = null, messageId = null, version = null, linkPreview = null,
+  reasoning = null,
 } = {}) {
   // `sessionId` is required on every persist path: a missing id is a
   // programming error, and silently dropping into the active session
@@ -2179,6 +2183,23 @@ function appendBubble(role, text, {
     // what they typed and we never try to render a hostile prompt as
     // a link.
     div.textContent = text;
+  }
+  // Reasoning pill hydrated from the persisted history (reload /
+  // session switch). Re-created here so the collapsible trace looks
+  // identical to the live-stream one; tracked on `_reasoningEl` so
+  // later `applyMarkdown` calls keep re-mounting it at the top.
+  if (reasoning && role === "assistant") {
+    const details = document.createElement("details");
+    details.className = "chat-message__reasoning";
+    const summary = document.createElement("summary");
+    summary.textContent = "Reasoning";
+    details.appendChild(summary);
+    const pre = document.createElement("pre");
+    pre.className = "chat-message__reasoning-body";
+    pre.textContent = reasoning;
+    details.appendChild(pre);
+    div._reasoningEl = details;
+    div.insertBefore(details, div.firstChild);
   }
   // Attachment chips (composer feature). Rendered AFTER the
   // text node so the text is always the bubble's first
@@ -4463,6 +4484,11 @@ async function streamReply(sessionId, userText, opts = {}) {
   if (model) body.model = model;
 
   let accumulated = "";
+  // Reasoning trace accumulator. Declared next to `accumulated`
+  // (NOT inside the `try`) because the `finally` block persists it
+  // into history — a `let` inside the `try` would throw
+  // ReferenceError there on the first reasoning-free turn.
+  let accumulatedReasoning = "";
   // `finalSource` is the text persisted into history at the end of
   // the turn. On a clean stream it equals `accumulated` (raw markdown
   // source, so reloads re-render with the same vendor libraries). On
@@ -4528,7 +4554,6 @@ async function streamReply(sessionId, userText, opts = {}) {
     // main answer; the visible reply is `delta.content` only. TTS
     // also reads only the answer so the user is not subjected to
     // out-loud chain-of-thought.
-    let accumulatedReasoning = "";
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -4656,10 +4681,12 @@ async function streamReply(sessionId, userText, opts = {}) {
               // Track on the element so `applyMarkdown`'s innerHTML
               // reset can re-mount the pill after every wipe.
               assistantEl._reasoningEl = details;
-              // Insert before the existing markdown body so the
-              // user reads the answer, not the trace, by default.
-              const md = assistantEl.querySelector(".chat-message--markdown") || null;
-              assistantEl.insertBefore(details, md);
+              // Insert at the very top of the bubble so the user
+              // reads the answer first and expands the trace on
+              // demand. (`chat-message--markdown` is a class on the
+              // bubble itself, so `querySelector` would return null
+              // here — anchor on `firstChild` instead.)
+              assistantEl.insertBefore(details, assistantEl.firstChild);
             }
             const reasoningEl = assistantEl.querySelector(".chat-message__reasoning-body");
             if (reasoningEl) reasoningEl.textContent = accumulatedReasoning;
@@ -4841,6 +4868,10 @@ async function streamReply(sessionId, userText, opts = {}) {
       ts: Date.now(),
       model,
       version: 1,
+      // Persist the reasoning trace so a reload re-renders the
+      // collapsible thinking pill. Omit the key when empty to keep
+      // the on-disk shape unchanged for non-reasoning models.
+      reasoning: accumulatedReasoning ? accumulatedReasoning : undefined,
     });
     saveHistory(targetSessionId, h);
     if (assistantEl) {
@@ -4856,6 +4887,7 @@ async function streamReply(sessionId, userText, opts = {}) {
       role: "assistant",
       content: finalSource,
       model,
+      reasoning: accumulatedReasoning ? accumulatedReasoning : undefined,
     }).then((assignedId) => {
       if (assignedId && assignedId !== assistantMessageId) {
         if (assistantEl) assistantEl.dataset.messageId = assignedId;

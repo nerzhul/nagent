@@ -46,6 +46,13 @@ export function formatMarkdown({ title, messages }) {
     const role = msg.role || "unknown";
     const ts = formatTs(msg.ts);
     out.push(`### ${role} (${ts})`, "");
+    // Reasoning trace (chain-of-thought from reasoning-capable
+    // models) is folded into a collapsible block above the answer,
+    // mirroring the in-app pill.
+    if (role === "assistant" && typeof msg.reasoning === "string" && msg.reasoning) {
+      out.push("<details><summary>Reasoning</summary>", "");
+      out.push("```text", msg.reasoning, "```", "</details>", "");
+    }
     if (role === "assistant" && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
       // Prose first (often empty for a tool-only turn), then
       // the tool trace as a collapsible block.
@@ -123,6 +130,9 @@ function renderMessageHtml(msg) {
   const role = msg.role || "unknown";
   const ts = formatTs(msg.ts);
   const tsLine = `<p class="chat-message-meta">${escapeHtml(role)} · ${escapeHtml(ts)}</p>`;
+  const reasoningBlock = (role === "assistant" && typeof msg.reasoning === "string" && msg.reasoning)
+    ? `<details><summary>Reasoning</summary><pre>${escapeHtml(msg.reasoning)}</pre></details>`
+    : "";
   let body;
   if (role === "assistant" && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
     const prose = msg.content ? sanitizeMarkdown(msg.content) : "";
@@ -131,9 +141,9 @@ function renderMessageHtml(msg) {
       const args = escapeHtml(tc.function?.arguments || "");
       return `<li><code>${name}</code>${args ? ` — <code>${args}</code>` : ""}</li>`;
     }).join("");
-    body = `${prose}<details><summary>Tool calls</summary><ul>${tools}</ul></details>`;
+    body = `${reasoningBlock}${prose}<details><summary>Tool calls</summary><ul>${tools}</ul></details>`;
   } else {
-    body = sanitizeMarkdown(msg.content || "");
+    body = `${reasoningBlock}${sanitizeMarkdown(msg.content || "")}`;
   }
   return `<article class="chat-message chat-${escapeHtml(role)}">${tsLine}${body}</article>`;
 }

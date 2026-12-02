@@ -718,6 +718,46 @@ with a tool that has no widget renderer has no widget inset, and so on.
   button is hidden again if the user starts a new turn while the
   replay is playing (`stopOnSend` semantics).
 
+#### 4.6.6 Reasoning trace (thinking)
+
+- Reasoning-capable models (qwen3.5 with reasoning on, DeepSeek-R1,
+  o1/o3, …) stream a separate `delta.reasoning` field in the
+  upstream SSE before the visible `delta.content`. The proxy
+  forwards it verbatim; `streamReply` accumulates it into
+  `accumulatedReasoning` and renders it as a
+  `<details class="chat-message__reasoning">` pill at the **top**
+  of the assistant bubble (above the markdown prose), collapsed by
+  default. The pill is tracked on `bubbleEl._reasoningEl` so
+  `applyMarkdown`'s per-tick `innerHTML` reset re-mounts it at the
+  top on every content token (`insertBefore(_reasoningEl,
+  firstChild)` — the `chat-message--markdown` class lives on the
+  bubble itself, not a child, so `querySelector` would never match
+  it).
+- While only reasoning is flowing, the stream-status pill shows
+  "Reasoning…"; it switches to "Streaming…" on the first content
+  token. TTS reads only `delta.content` — the chain-of-thought is
+  never spoken aloud.
+- During a tool run the reasoning pill stays visible (CSS
+  exemption in `.chat-message--tool-pending`) but is force-collapsed
+  so it does not dominate the bubble.
+- **Persistence**: the trace is stored on the message record
+  (`reasoning` field) in localStorage (`nagent.chat.session.<id>`),
+  mirrored to the server via `POST /v1/chat/session/:sid/messages`
+  (`AppendRequest.reasoning`), and persisted in the
+  `chat_messages.reasoning` column (migration 0017). On reload /
+  session switch, `renderHistory` → `appendBubble({ reasoning })`
+  re-creates the same collapsed `<details>` pill. The field is
+  omitted from the JSON when empty so older rows keep their shape.
+- **Not re-sent to the LLM**: `toWireMessages` (chat-fork-core.js)
+  projects history onto `{role, content, tool_calls?}` only — the
+  reasoning trace is a display/export artifact, never part of the
+  next turn's context (saves tokens and avoids upstreams that
+  reject an unknown `reasoning` field in history).
+- **Export**: `chat-export.js` folds the trace into a
+  `<details><summary>Reasoning</summary>` block above the answer
+  in Markdown and HTML exports; the JSON export passes the
+  `reasoning` field through untouched.
+
 #### 4.6.7 Fork-from-here button (C5)
 
 - Every **assistant** bubble carries a branch-icon button

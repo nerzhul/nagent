@@ -95,6 +95,7 @@ async fn append(
                 role: role.into(),
                 content: content.into(),
                 model: None,
+                reasoning: None,
             },
         )
         .await?;
@@ -262,4 +263,36 @@ async fn fork_copies_prefix_into_a_newly_bound_session() {
         .await
         .unwrap_err();
     assert!(matches!(err, MessageError::NotFound(_, _)));
+}
+
+#[tokio::test]
+async fn append_with_reasoning_round_trips_through_list_and_get() {
+    let store = fresh_store().await;
+    let user = Uuid::new_v4();
+    insert_user(&store, user).await;
+    let (messages, session_id) = build_handle(store.clone(), user).await;
+    let trace = "step 1… step 2… answer 42".to_string();
+    let rec = messages
+        .for_user(user)
+        .append(
+            session_id,
+            NewMessage {
+                id: Uuid::new_v4(),
+                role: "assistant".into(),
+                content: "42".into(),
+                model: Some("qwen3.5".into()),
+                reasoning: Some(trace.clone()),
+            },
+        )
+        .await
+        .expect("append with reasoning");
+    assert_eq!(rec.reasoning.as_deref(), Some(trace.as_str()));
+    let got = messages
+        .for_user(user)
+        .get(session_id, rec.id)
+        .await
+        .expect("get");
+    assert_eq!(got.reasoning.as_deref(), Some(trace.as_str()));
+    let list = messages.for_user(user).list(session_id).await.unwrap();
+    assert_eq!(list[0].reasoning.as_deref(), Some(trace.as_str()));
 }

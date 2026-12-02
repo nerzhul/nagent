@@ -81,6 +81,59 @@ Deno.test("formatMarkdown folds tool_calls into a <details> block", () => {
   assertContains(out, '{"city":"Paris"}');
 });
 
+Deno.test("formatMarkdown folds reasoning into a collapsible <details> above the answer", () => {
+  const out = formatMarkdown({
+    title: "t",
+    messages: [
+      {
+        id: "1",
+        role: "assistant",
+        content: "The answer is 42.",
+        ts: 1,
+        model: "qwen3.5",
+        reasoning: "step 1… step 2…",
+      },
+    ],
+  });
+  assertContains(out, "<details><summary>Reasoning</summary>");
+  assertContains(out, "step 1… step 2…");
+  assertContains(out, "```text");
+  // The reasoning block must precede the visible answer.
+  assert(out.indexOf("Reasoning") < out.indexOf("The answer is 42."),
+    "reasoning block must appear above the answer");
+});
+
+Deno.test("formatHtml renders reasoning in a <details> above the prose", () => {
+  const out = formatHtml({
+    title: "x",
+    messages: [
+      {
+        id: "1",
+        role: "assistant",
+        content: "42",
+        ts: 1,
+        reasoning: "thinking <b>hard</b>",
+      },
+    ],
+  });
+  assertContains(out, "<details><summary>Reasoning</summary>");
+  // The reasoning body is HTML-escaped.
+  assertContains(out, "thinking &lt;b&gt;hard&lt;/b&gt;");
+  assert(!out.includes("<b>hard</b>"), "raw HTML in reasoning must be escaped");
+});
+
+Deno.test("formatJson passes the reasoning field through untouched", () => {
+  const out = formatJson({
+    id: "s",
+    title: "t",
+    messages: [
+      { id: "1", role: "assistant", content: "ok", ts: 1, reasoning: "trace" },
+    ],
+  });
+  const parsed = JSON.parse(out);
+  assertEq(parsed.messages[0].reasoning, "trace");
+});
+
 Deno.test("formatJson returns the full envelope", () => {
   const out = formatJson({
     id: "sess-1",

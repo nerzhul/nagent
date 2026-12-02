@@ -41,6 +41,10 @@ pub struct MessageRecord {
     pub role: String,
     pub content: String,
     pub model: Option<String>,
+    /// Chain-of-thought trace streamed by reasoning-capable models
+    /// (`delta.reasoning` in the upstream SSE). `None` for user /
+    /// system rows and for assistant turns with no reasoning.
+    pub reasoning: Option<String>,
     pub ts: chrono::DateTime<chrono::Utc>,
     pub ordinal: i64,
     pub version: i32,
@@ -85,6 +89,9 @@ pub struct NewMessage {
     pub role: String,
     pub content: String,
     pub model: Option<String>,
+    /// Optional reasoning trace (assistant turns from
+    /// reasoning-capable models). Ignored for `role = "user"`.
+    pub reasoning: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -302,6 +309,7 @@ impl ScopedChatMessages {
                     role: row.role,
                     content: row.content,
                     model: row.model,
+                    reasoning: row.reasoning,
                 },
             )
             .await?;
@@ -334,7 +342,7 @@ pub(crate) mod sqlite {
             session_id: Uuid,
         ) -> Result<Vec<MessageRecord>, MessageError> {
             let rows = sqlx::query(
-                "SELECT id, session_id, user_id, role, content, model, ts, ordinal, version \
+                "SELECT id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = ?1 AND session_id = ?2 \
                  ORDER BY ordinal ASC",
@@ -353,7 +361,7 @@ pub(crate) mod sqlite {
             message_id: Uuid,
         ) -> Result<MessageRecord, MessageError> {
             let row = sqlx::query(
-                "SELECT id, session_id, user_id, role, content, model, ts, ordinal, version \
+                "SELECT id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = ?1 AND session_id = ?2 AND id = ?3",
             )
@@ -400,8 +408,8 @@ pub(crate) mod sqlite {
             let now = Utc::now();
             sqlx::query(
                 "INSERT INTO chat_messages \
-                 (id, session_id, user_id, role, content, model, ts, ordinal, version) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)",
+                 (id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
             )
             .bind(msg.id.to_string())
             .bind(session_id.to_string())
@@ -409,6 +417,7 @@ pub(crate) mod sqlite {
             .bind(&msg.role)
             .bind(&msg.content)
             .bind(msg.model.as_deref())
+            .bind(msg.reasoning.as_deref())
             .bind(now.to_rfc3339())
             .bind(next_ordinal)
             .execute(&self.pool)
@@ -420,6 +429,7 @@ pub(crate) mod sqlite {
                 role: msg.role,
                 content: msg.content,
                 model: msg.model,
+                reasoning: msg.reasoning,
                 ts: now,
                 ordinal: next_ordinal,
                 version: 1,
@@ -551,6 +561,7 @@ pub(crate) mod sqlite {
             role: r.try_get("role")?,
             content: r.try_get("content")?,
             model: r.try_get("model")?,
+            reasoning: r.try_get("reasoning")?,
             ts,
             ordinal: r.try_get("ordinal")?,
             version: r.try_get("version")?,
@@ -582,7 +593,7 @@ pub(crate) mod postgres {
         ) -> Result<Vec<MessageRecord>, MessageError> {
             let rows = sqlx::query(
                 "SELECT id::text AS id, session_id::text AS session_id, \
-                        user_id::text AS user_id, role, content, model, \
+                        user_id::text AS user_id, role, content, model, reasoning, \
                         ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 \
@@ -603,7 +614,7 @@ pub(crate) mod postgres {
         ) -> Result<MessageRecord, MessageError> {
             let row = sqlx::query(
                 "SELECT id::text AS id, session_id::text AS session_id, \
-                        user_id::text AS user_id, role, content, model, \
+                        user_id::text AS user_id, role, content, model, reasoning, \
                         ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 AND id = $3",
@@ -639,10 +650,10 @@ pub(crate) mod postgres {
                      WHERE user_id = $1 AND session_id = $2 \
                  ) \
                  INSERT INTO chat_messages \
-                 (id, session_id, user_id, role, content, model, ts, ordinal, version) \
-                 SELECT $3, $4, $5, $6, $7, $8, NOW(), next.ord, 1 FROM next \
+                 (id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version) \
+                 SELECT $3, $4, $5, $6, $7, $8, $9, NOW(), next.ord, 1 FROM next \
                  RETURNING id::text AS id, session_id::text AS session_id, \
-                           user_id::text AS user_id, role, content, model, \
+                           user_id::text AS user_id, role, content, model, reasoning, \
                            ts, ordinal, version",
             )
             .bind(user_id)
@@ -653,6 +664,7 @@ pub(crate) mod postgres {
             .bind(&msg.role)
             .bind(&msg.content)
             .bind(msg.model.as_deref())
+            .bind(msg.reasoning.as_deref())
             .fetch_one(&self.pool)
             .await?;
             row_to_record(row)
@@ -772,6 +784,7 @@ pub(crate) mod postgres {
             role: r.try_get("role")?,
             content: r.try_get("content")?,
             model: r.try_get("model")?,
+            reasoning: r.try_get("reasoning")?,
             ts,
             ordinal: r.try_get("ordinal")?,
             version: r.try_get("version")?,
@@ -843,6 +856,7 @@ mod tests {
                     role: "user".into(),
                     content: "hello".into(),
                     model: None,
+                    reasoning: None,
                 },
             )
             .await
@@ -855,6 +869,7 @@ mod tests {
                     role: "assistant".into(),
                     content: "hi".into(),
                     model: Some("llama3.1".into()),
+                    reasoning: None,
                 },
             )
             .await
@@ -866,6 +881,50 @@ mod tests {
         assert_eq!(list[1].id, m2.id);
         assert_eq!(list[1].ordinal, 2);
         assert_eq!(list[1].version, 1);
+    }
+
+    #[tokio::test]
+    async fn append_and_list_round_trip_preserves_reasoning() {
+        let db = fresh().await;
+        let user = Uuid::new_v4();
+        let session = Uuid::new_v4();
+        seed_user(&db, user).await;
+        db.admin().chat_sessions.bind(session, user).await.unwrap();
+        let messages = db.for_user(user).chat_messages();
+        let trace = "Let me think… the answer is 42.".to_string();
+        let m = messages
+            .append(
+                session,
+                NewMessage {
+                    id: Uuid::new_v4(),
+                    role: "assistant".into(),
+                    content: "42".into(),
+                    model: Some("qwen3.5".into()),
+                    reasoning: Some(trace.clone()),
+                },
+            )
+            .await
+            .expect("append with reasoning");
+        assert_eq!(m.reasoning.as_deref(), Some(trace.as_str()));
+        let got = messages.get(session, m.id).await.expect("get returns row");
+        assert_eq!(got.reasoning.as_deref(), Some(trace.as_str()));
+        let list = messages.list(session).await.expect("list");
+        assert_eq!(list[0].reasoning.as_deref(), Some(trace.as_str()));
+        // A user row has no reasoning and stays None.
+        let u = messages
+            .append(
+                session,
+                NewMessage {
+                    id: Uuid::new_v4(),
+                    role: "user".into(),
+                    content: "hi".into(),
+                    model: None,
+                    reasoning: None,
+                },
+            )
+            .await
+            .expect("append user row");
+        assert_eq!(u.reasoning, None);
     }
 
     #[tokio::test]
@@ -884,6 +943,7 @@ mod tests {
                     role: "user".into(),
                     content: "first".into(),
                     model: None,
+                    reasoning: None,
                 },
             )
             .await
@@ -923,6 +983,7 @@ mod tests {
                         },
                         content: format!("m{i}"),
                         model: None,
+                        reasoning: None,
                     },
                 )
                 .await
@@ -953,6 +1014,7 @@ mod tests {
                     role: "user".into(),
                     content: "secret".into(),
                     model: None,
+                    reasoning: None,
                 },
             )
             .await
@@ -992,6 +1054,7 @@ mod tests {
                         role: role.into(),
                         content: content.into(),
                         model: None,
+                        reasoning: None,
                     },
                 )
                 .await
@@ -1037,6 +1100,7 @@ mod tests {
                         role: "user".into(),
                         content: format!("m{i}"),
                         model: None,
+                        reasoning: None,
                     },
                 )
                 .await
@@ -1065,6 +1129,7 @@ mod tests {
                     role: "user".into(),
                     content: "hi".into(),
                     model: None,
+                    reasoning: None,
                 },
             )
             .await
@@ -1097,6 +1162,7 @@ mod tests {
                     role: "user".into(),
                     content: "secret".into(),
                     model: None,
+                    reasoning: None,
                 },
             )
             .await
@@ -1125,6 +1191,7 @@ mod tests {
                     role: "tool".into(),
                     content: "x".into(),
                     model: None,
+                    reasoning: None,
                 },
             )
             .await

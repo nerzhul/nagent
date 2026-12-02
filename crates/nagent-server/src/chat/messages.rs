@@ -205,6 +205,8 @@ pub struct MessageResponse {
     pub role: String,
     pub content: String,
     pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
     pub ts: String,
     pub ordinal: i64,
     pub version: i32,
@@ -219,6 +221,7 @@ impl From<MessageRecord> for MessageResponse {
             role: r.role,
             content: r.content,
             model: r.model,
+            reasoning: r.reasoning,
             ts: r.ts.to_rfc3339(),
             ordinal: r.ordinal,
             version: r.version,
@@ -228,13 +231,19 @@ impl From<MessageRecord> for MessageResponse {
 
 /// Request body for `POST /v1/chat/session/:sid/messages`. The
 /// `id` is server-minted (the client never gets to pick); the
-/// `model` is optional and ignored for `role = "user"`.
+/// `model` is optional and ignored for `role = "user"`. The
+/// `reasoning` field carries the model's chain-of-thought trace
+/// (from `delta.reasoning` in the upstream SSE stream) so the
+/// chat UI can re-render the collapsible thinking pill after a
+/// reload; ignored for `role = "user"`.
 #[derive(Debug, Deserialize)]
 pub struct AppendRequest {
     pub role: String,
     pub content: String,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning: Option<String>,
 }
 
 /// Request body for `PATCH /v1/chat/session/:sid/messages/:mid`.
@@ -295,6 +304,7 @@ pub async fn append_handler(
                 role: role.clone(),
                 content: req.content,
                 model: req.model,
+                reasoning: req.reasoning,
             },
         )
         .await?;
