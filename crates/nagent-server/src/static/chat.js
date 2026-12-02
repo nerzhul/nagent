@@ -3238,6 +3238,27 @@ function openApprovalModal(prompt, toolCallId, toolName) {
 function applyRoundPaused(evt) {
   const root = document.getElementById("chat-root") || document.body;
   root.dataset.paused = "true";
+  // The server pauses on the FIRST gated call and silently drops the
+  // other tool_calls of the round (tool_loop.rs "dropped silently").
+  // Those entries would stay `data-state="pending"` forever, keeping
+  // a stale "N en attente d'autorisation" in the footer even after
+  // the user decides — mark them cancelled and refresh the count.
+  // The gated entry itself is already "needs-approval" (its
+  // tool_result frame arrived just before this one) and is skipped.
+  const streamingAssistant = messagesEl.querySelector(
+    ".chat-message.chat-assistant.chat-message--streaming",
+  );
+  if (streamingAssistant) {
+    streamingAssistant
+      .querySelectorAll('.chat-message__tool-entry[data-state="pending"]')
+      .forEach((entry) => {
+        entry.dataset.state = "cancelled";
+        const statusEl = entry._statusEl
+          || entry.querySelector(".chat-tool-status");
+        if (statusEl) statusEl.textContent = "⏸ interrompu (round en pause)";
+      });
+    updateToolsSummaryLabel(streamingAssistant._toolsFooterEl);
+  }
   // The assistant bubble is mid-stream when the round halts: the
   // tool loop returned before the LLM could write a single token,
   // so the `.chat-loader` (the bouncing "…") sits inside the

@@ -2153,6 +2153,12 @@ select, input[type="checkbox"] {
 .chat-message--tool-pending > :not(.chat-message__tool-loading):not(.chat-message__tools-summary):not(.chat-approval-card):not(.chat-weather-card):not(.chat-message__reasoning) {
   display: none;
 }
+/* Tool entries silently dropped when the round paused on another
+ * gated call — dimmed so the stale "pending" look does not read as
+ * an actionable authorization request. */
+.chat-message__tool-entry[data-state="cancelled"] {
+  opacity: 0.55;
+}
 .chat-message__tool-loading {
   color: var(--fg-mute);
   font-style: italic;

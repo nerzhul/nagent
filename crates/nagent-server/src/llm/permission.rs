@@ -702,6 +702,36 @@ fn splice_tool_result(
     }
 }
 
+/// Rewrite the pause-time refusal of `tool_name` in the history into
+/// an explicit "approved — call it again now" instruction. Keyed on
+/// the exact prefix `refusal_message_for_llm` writes so only refusal
+/// rows are touched; other `tool` results are left verbatim.
+fn rewrite_refusal_after_approval(new_messages: &mut [serde_json::Value], tool_name: &str) {
+    let prefix = format!("Tool \"{tool_name}\" did not run:");
+    for msg in new_messages.iter_mut() {
+        let Some(obj) = msg.as_object_mut() else {
+            continue;
+        };
+        if obj.get("role").and_then(|r| r.as_str()) != Some("tool") {
+            continue;
+        }
+        let Some(content) = obj.get("content").and_then(|c| c.as_str()) else {
+            continue;
+        };
+        if !content.starts_with(&prefix) {
+            continue;
+        }
+        obj.insert(
+            "content".into(),
+            json!(format!(
+                "Tool \"{tool_name}\" did not run earlier because it was not approved. \
+                 The user has NOW approved it for this session — call it again now \
+                 with the same arguments and continue the original task."
+            )),
+        );
+    }
+}
+
 /// Drive the permission intercept on the chat-completion body.
 ///
 /// Inspects the last user message for a decision sentinel; on hit:
@@ -854,11 +884,21 @@ pub(crate) async fn run_permission_intercept(
             if let Some(sid) = session_id {
                 permission_store.add_override(sid, tool_name.clone());
             }
-            // No synthetic tool round — the LLM just acks the
-            // override on its next response. When the sentinel was
-            // the only user message after an assistant tail (forked
-            // session), stripping it would leave an `assistant` as
-            // the last message, which strict upstreams reject.
+            // The pause-time refusal ("Do NOT re-call this tool…",
+            // `tool_loop.rs::refusal_message_for_llm`) is still in
+            // the persisted history. Left as-is, the model keeps
+            // waiting for the user after the override instead of
+            // re-calling the tool on its own — the user had to nudge
+            // it with a follow-up ("go"). Rewrite every refusal for
+            // this tool into an explicit "approved — call it again
+            // now" instruction.
+            rewrite_refusal_after_approval(new_messages, &tool_name);
+            // No synthetic tool round — the rewritten tool result
+            // above plus the override is what the LLM acts on. When
+            // the sentinel was the only user message after an
+            // assistant tail (forked session), stripping it would
+            // leave an `assistant` as the last message, which strict
+            // upstreams reject.
             ensure_servable_tail(new_messages);
             Some((new_body, frames))
         }
@@ -888,6 +928,34 @@ pub(crate) async fn run_permission_intercept(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rewrite_refusal_after_approval_touches_only_matching_tool_rows() {
+        let refusal = format!(
+            "Tool \"github_list_prs\" did not run: {}",
+            "the user has not approved it yet. (tail)"
+        );
+        let mut messages = vec![
+            json!({"role": "user", "content": "liste les PR"}),
+            json!({"role": "tool", "tool_call_id": "a", "content": refusal}),
+            json!({"role": "tool", "tool_call_id": "b", "content": "real result"}),
+        ];
+        rewrite_refusal_after_approval(&mut messages, "github_list_prs");
+        // The matching refusal row is rewritten into an explicit
+        // resume instruction.
+        assert!(messages[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("NOW approved it for this session"));
+        assert!(!messages[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("did not run:"));
+        // Unrelated tool result untouched.
+        assert_eq!(messages[2]["content"], json!("real result"));
+        // The user turn is preserved verbatim.
+        assert_eq!(messages[0]["content"], json!("liste les PR"));
+    }
 
     #[test]
     fn parse_approve() {
