@@ -1,13 +1,25 @@
 # Plan — Blueprints: per-user node-graph pipelines (v2), powering the Tasks tool
 
 Status: **proposed, not started — v2 scope locked with the user on
-2026-12-02** (HEAD `b2f5c57`). v2 narrows v1 to five node types, moves
-the engine into its own pure crate, and makes the **Tasks** tool a view
-over blueprints. Companion plans whose seams this one reuses:
-`1795894436142` (saved prompts / Tasks tab — the per-user CRUD pattern
-being unified here), `1796220971384` (multi-provider LLM — the
-`provider/model` full-id vocabulary for the model picker, not landed
-yet), `1796053196518` (user skills — scoped-repo wiring).
+2026-12-02** (HEAD `b2f5c57`). Decisions locked with the user:
+
+- **v1 node set is exactly five types, text output only** (no tool
+  outputs; they arrive in v2 behind an approval card).
+- **Runs launch from the editor only** in v1 (live canvas visual); the
+  chat `/name` command opens the referenced blueprint's editor in run
+  mode.
+- **The engine ships as a dedicated pure crate** `nagent-blueprints`
+  (study in §0: sufficiently self-contained behind a `Runtime` trait).
+- **The Tasks tool references blueprints**: the existing saved-prompts
+  system (`saved_prompts` table, `/api/prompts*`, the prompt editor)
+  is **deleted outright** (user instruction 2026-12-02); a task is a
+  named row pointing at a blueprint, and running it fills that
+  blueprint's `input.text` parameters (§1.1).
+
+Companion plans whose seams this one reuses: `1796220971384`
+(multi-provider LLM — the `provider/model` full-id vocabulary for the
+model picker, not landed yet), `1796053196518` (user skills —
+scoped-repo wiring).
 
 Goal: let every authenticated user compose a **blueprint** — a directed
 acyclic graph of nodes (UE5/Comfy-style editor: palette → canvas →
@@ -20,10 +32,10 @@ pins/edges → inspector) — that chains textual processing steps:
 - one **output** node for v1: `output.text`.
 
 A run executes the DAG node by node and the editor shows a **live
-step-by-step visual** (nodes light up as they run). Blueprints flagged
-`kind = "task"` back the Tasks tab and the `/name` composer slash
-commands: running a task runs its blueprint and streams the result
-into the chat.
+step-by-step visual** (nodes light up as they run). The **Tasks** tab
+lists named tasks that each reference one blueprint; running a task
+opens that blueprint in the editor's run mode with a form for its
+`input.text` parameters (§1.1).
 
 Non-goals for v1: tool outputs (`tool.<agent>` nodes, incl. the
 approval pause), cycles/loops, scheduled runs, cross-user sharing,
@@ -69,15 +81,15 @@ deps). `nagent-agents` is **not** needed by the pure crate — tool
 outputs (v2) are a `Runtime::tool` call implemented server-side over
 `AgentRegistry` + `UserContext`.
 
-## 1. Data model — migration `0018_blueprints.{up,down}.sql`
+## 1. Data model — migrations `0018_blueprints` + `0019_drop_saved_prompts`
 
 ```sql
+-- 0018_blueprints.up.sql
 CREATE TABLE IF NOT EXISTS blueprints (
     id          TEXT    NOT NULL PRIMARY KEY,
     user_id     TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name        TEXT    NOT NULL,                 -- slug + slash-command handle for tasks
+    name        TEXT    NOT NULL,                 -- slug, the API handle
     description TEXT    NOT NULL DEFAULT '',
-    kind        TEXT    NOT NULL DEFAULT 'blueprint',  -- 'blueprint' | 'task'
     graph       TEXT    NOT NULL,                 -- JSON {version, nodes[], edges[]}
     position    INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -85,7 +97,20 @@ CREATE TABLE IF NOT EXISTS blueprints (
     UNIQUE (user_id, name)
 );
 CREATE INDEX IF NOT EXISTS blueprints_user_position ON blueprints (user_id, position);
-CREATE INDEX IF NOT EXISTS blueprints_user_kind ON blueprints (user_id, kind);
+
+-- A task references one blueprint; the blueprint's input.text nodes
+-- are the parameters the user fills when running the task.
+CREATE TABLE IF NOT EXISTS tasks (
+    id           TEXT    NOT NULL PRIMARY KEY,
+    user_id      TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name         TEXT    NOT NULL,                -- slug = /name slash-command handle
+    blueprint_id TEXT    NOT NULL REFERENCES blueprints(id) ON DELETE CASCADE,
+    position     INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at   TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (user_id, name)
+);
+CREATE INDEX IF NOT EXISTS tasks_user_position ON tasks (user_id, position);
 
 CREATE TABLE IF NOT EXISTS blueprint_runs (
     id           TEXT    NOT NULL PRIMARY KEY,
