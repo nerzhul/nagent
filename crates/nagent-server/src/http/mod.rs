@@ -413,7 +413,8 @@ fn mount_features(state: Arc<AppState>) -> Router<Arc<AppState>> {
     features::build_features_router(state)
 }
 
-/// Agents routes — `GET /v1/agents` and `POST /v1/agents/:name/invoke`.
+/// Agents routes — `GET /v1/agents`, `GET /v1/agents/:name/schema`
+/// and `POST /v1/agents/:name/invoke`.
 ///
 /// Gated independently from the LLM proxy so direct curl invocation
 /// (`POST /v1/agents/web_fetch/invoke`) keeps working when only the
@@ -422,6 +423,10 @@ fn mount_features(state: Arc<AppState>) -> Router<Arc<AppState>> {
 fn mount_agents(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let agents_app = Router::new()
         .route("/v1/agents", get(crate::llm::agents_list))
+        .route(
+            "/v1/agents/:name/schema",
+            get(crate::agents::routes::agent_schema),
+        )
         .route("/v1/agents/:name/invoke", post(crate::llm::agent_invoke));
     v1_envelope(&state, agents_app)
 }

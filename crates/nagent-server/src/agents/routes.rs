@@ -1,9 +1,12 @@
 //! `agents::routes` — direct HTTP surface for the chat agents.
 //!
-//! Two routes live here:
+//! Three routes live here:
 //!
 //! - `GET /v1/agents` — list every registered agent (browser UI hint,
 //!   used by `Integrations` to discover tool availability).
+//! - `GET /v1/agents/:name/schema` — one agent's `parameters` JSON
+//!   schema, so the browser can name the exact argument keys a remote
+//!   MCP tool declares instead of hardcoding them.
 //! - `POST /v1/agents/:name/invoke` — direct agent invocation used by
 //!   curl, the integration tests, and any non-streaming consumer. The
 //!   chat UI goes through `/v1/chat/completions` instead so the SSE
@@ -34,12 +37,38 @@ use crate::state::{ArcServices, OptArcAuthState};
 /// can render the "no agents" hint without special-casing 404).
 pub async fn agents_list(State(agents): State<AgentRegistryNewtype>) -> Result<Response, LlmError> {
     let body = json!({ "data": agents.list() }).to_string();
-    Ok(Response::builder()
+    Ok(json_response(body))
+}
+
+/// `GET /v1/agents/:name/schema` — the `parameters` JSON schema of one
+/// registered agent.
+///
+/// The PR dashboard builds its "Create Stories" prompt client-side,
+/// and an MCP tool's argument names come from the remote server
+/// (`team_id`, `group_id`, …), so the client cannot hardcode them: it
+/// reads them back from here. 404 for an unknown agent name.
+pub async fn agent_schema(
+    State(agents): State<AgentRegistryNewtype>,
+    Path(name): Path<String>,
+) -> Result<Response, LlmError> {
+    let agent = agents
+        .get(&name)
+        .ok_or_else(|| LlmError::AgentNotFound(name.clone()))?;
+    let body = json!({
+        "name": agent.name(),
+        "parameters": agent.parameters_schema(),
+    })
+    .to_string();
+    Ok(json_response(body))
+}
+
+fn json_response(body: String) -> Response {
+    Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
         .body(Body::from(body))
-        .expect("static response builder is valid"))
+        .expect("static response builder is valid")
 }
 
 /// `POST /v1/agents/:name/invoke` — direct agent invocation.

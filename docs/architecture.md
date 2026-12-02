@@ -64,7 +64,8 @@ the codebase reaches the network.
    - `mount_prompts` — `GET/POST /api/prompts`, `PUT/DELETE /api/prompts/:name`
      (per-user saved prompts, plan 1795894436142; powers the always-visible
      "Tasks" top-menu tab and the `/name` composer slash commands).
-   - `mount_agents` — `GET /v1/agents`, `POST /v1/agents/:name/invoke`.
+   - `mount_agents` — `GET /v1/agents`, `GET /v1/agents/:name/schema`,
+     `POST /v1/agents/:name/invoke`.
    - `mount_mcp` (feature `mcp-agent`, when at least one MCP server is
      configured) — `GET/POST /v1/mcp/servers`, `PUT/DELETE
      /v1/mcp/servers/:name`, `POST /v1/mcp/servers/:name/probe`
@@ -423,11 +424,15 @@ See `docs/integrations/email.md` for the operator-facing guide.
 ### 2.5 Direct HTTP routes
 
 [`nagent-server/src/agents/routes.rs`](../../crates/nagent-server/src/agents/routes.rs)
-exposes two direct endpoints that bypass the LLM tool loop:
+exposes three direct endpoints that bypass the LLM tool loop:
 
 - `GET /v1/agents` — list every registered agent
   (`{"data": [...]}`). Used by the browser to render the
   "Integrations" tab.
+- `GET /v1/agents/:name/schema` — one agent's `parameters` JSON
+  schema (`{"name": …, "parameters": {…}}`). An MCP tool's argument
+  names come from the remote server, so the PR dashboard's "Create
+  Stories" prompt reads them back here instead of hardcoding them.
 - `POST /v1/agents/:name/invoke` — direct invocation. Body
   `{"arguments": {...}}`; response
   `{"name": "<agent>", "result": "<json string>"}`. Used by

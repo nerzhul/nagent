@@ -309,11 +309,16 @@ The PR dashboard's "Create Stories" button fetches this and embeds the
 resolved values verbatim in the prompt it sends to chat, so the
 story-creation tool receives the caller's group / workflow state /
 owner even when it runs through the remote MCP server, which does
-not know nagent's per-user defaults. The prompt names the group
-argument explicitly — `group_id` on the MCP tool, `team` on the
-native `shortcut_create_story` — because the MCP proxy drops any key
-the remote `inputSchema` does not declare: a misnamed group argument
-would create the story with no group at all. Such a drop is logged at
+not know nagent's per-user defaults. The prompt does not hardcode
+argument names: it reads the live tool's `parameters` schema from
+`GET /v1/agents/:name/schema` and names the keys the tool actually
+declares — the MCP `create_story` tool spells the group `team_id`,
+the native `shortcut_create_story` spells it `team`, and neither
+takes an owner argument (that one is applied server-side). A
+resolved value with no matching argument is reported to the model as
+"omit it" rather than guessed, because the MCP proxy drops any key
+the remote `inputSchema` does not declare — a misnamed group argument
+creates the story with no group at all. Such a drop is logged at
 `debug` (`mcp: dropped arguments the remote schema does not declare`,
 key names only).
 

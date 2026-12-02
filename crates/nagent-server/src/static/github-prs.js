@@ -525,9 +525,48 @@
     return shortcutDefaultsPromise;
   }
 
+  const agentSchemaPromises = new Map();
+  function fetchAgentSchema(name) {
+    if (!name) return Promise.resolve(null);
+    if (!agentSchemaPromises.has(name)) {
+      const promise = apiFetch(`/v1/agents/${encodeURIComponent(name)}/schema`)
+        .then((body) => (body && body.parameters) || null)
+        .catch(() => {
+          agentSchemaPromises.delete(name);
+          return null;
+        });
+      agentSchemaPromises.set(name, promise);
+    }
+    return agentSchemaPromises.get(name);
+  }
+
+  const SHORTCUT_ARG_ALIASES = {
+    group: ["group_id", "team_id", "team", "group", "space_id"],
+    workflow_state: ["workflow_state_id", "workflow_state", "state_id"],
+    owner: ["owner_ids", "owner_id", "owners"],
+  };
+
+  function declaredArg(parameters, concept) {
+    const props = (parameters && parameters.properties) || null;
+    if (!props) return null;
+    for (const alias of SHORTCUT_ARG_ALIASES[concept] || []) {
+      if (Object.prototype.hasOwnProperty.call(props, alias)) return alias;
+    }
+    return null;
+  }
+
+  function argLiteral(parameters, key, value) {
+    const props = (parameters && parameters.properties) || {};
+    const prop = props[key] || {};
+    if (prop.type === "array") return `["${value}"]`;
+    if (prop.type === "integer" || prop.type === "number") return String(value);
+    return `"${value}"`;
+  }
+
   function prefetchStoriesPromptInputs() {
     fetchAgentNames();
     fetchShortcutDefaults();
+    shortcutToolName("create_story").then((name) => fetchAgentSchema(name));
   }
 
   // The prompt embeds everything the row already knows (title,
@@ -539,6 +578,7 @@
   async function storiesPromptFor(pr) {
     const templatesTool = await shortcutToolName("list_templates");
     const createTool = await shortcutToolName("create_story");
+    const parameters = await fetchAgentSchema(createTool);
     const defaults = await fetchShortcutDefaults();
     const title = (pr.title || "").replace(/"/g, "\\\"");
     const labels = (pr.labels || [])
@@ -547,9 +587,61 @@
     const linked = pr.shortcut && Array.isArray(pr.shortcut.stories)
       ? pr.shortcut.stories.map((s) => `sc-${s.id}`).join(", ")
       : "";
-    const isMcp = Boolean(createTool && createTool.startsWith("mcp_"));
+    const groupKey = declaredArg(parameters, "group");
+    const stateKey = declaredArg(parameters, "workflow_state");
+    const ownerKey = declaredArg(parameters, "owner");
+    const previewDeclared = Boolean(
+      parameters &&
+        parameters.properties &&
+        Object.prototype.hasOwnProperty.call(parameters.properties, "preview"),
+    );
     const defaultsBlock = [];
     if (createTool && defaults && defaults.configured) {
+      const assignments = [];
+      const unclaimed = [];
+      if (parameters && defaults.group) {
+        if (groupKey) {
+          assignments.push(`\`${groupKey}\` = ${argLiteral(parameters, groupKey, defaults.group.id)}`);
+        } else {
+          unclaimed.push("the group");
+        }
+      }
+      if (parameters && defaults.workflow_state) {
+        if (stateKey) {
+          assignments.push(
+            `\`${stateKey}\` = ${argLiteral(parameters, stateKey, defaults.workflow_state.id)}`,
+          );
+        } else {
+          unclaimed.push("the workflow state");
+        }
+      }
+      if (parameters && defaults.owner) {
+        if (ownerKey) {
+          assignments.push(`\`${ownerKey}\` = ${argLiteral(parameters, ownerKey, defaults.owner.id)}`);
+        } else {
+          unclaimed.push("the owner");
+        }
+      }
+      const guidance = [];
+      if (parameters) {
+        if (assignments.length) {
+          guidance.push(
+            `- Pass them to \`${createTool}\` as ${assignments.join(", ")} — these argument names are read from the tool's own schema; do not rename them.`,
+          );
+        }
+        if (unclaimed.length) {
+          guidance.push(
+            `- \`${createTool}\` declares no argument for ${unclaimed.join(" / ")}: omit that setting instead of inventing a key.`,
+          );
+        }
+        guidance.push(
+          `- Any other argument the schema does not declare is dropped before the call, so a wrong key silently loses the setting.`,
+        );
+      } else {
+        guidance.push(
+          `- The tool schema could not be read: pass these values under the argument names its own schema declares, and never invent a key — an undeclared argument is dropped before the call.`,
+        );
+      }
       defaultsBlock.push(
         ``,
         `Resolved Shortcut defaults (the user's saved settings — apply them verbatim, do NOT ask the user for these):`,
@@ -562,9 +654,7 @@
         defaults.owner
           ? `- owner: id \`${defaults.owner.id}\` (@${defaults.owner.mention_name})`
           : `- owner: not saved`,
-        isMcp
-          ? `- On \`${createTool}\`: \`group_id\` = the group id, \`workflow_state_id\` = the state id, \`owner_ids: [<owner id>]\` = the owner. Omit anything marked "not saved". An argument the tool schema does not declare is dropped before the call, so a misnamed key silently loses that setting.`
-          : `- On \`${createTool}\`: \`team\` = the group id, \`workflow_state_id\` = the state id, and the owner is applied server-side. Omit anything marked "not saved".`,
+        ...guidance,
       );
     } else if (createTool) {
       defaultsBlock.push(
@@ -586,7 +676,9 @@
       ...(createTool
         ? [
             `- The ONLY tools you may call: ${templatesTool ? `\`${templatesTool}\` (at most once, optional) and ` : ""} \`${createTool}\`. Nothing else.`,
-            `- Call \`${createTool}\` exactly ONCE — one story per PR, never multiple. Args: name, story_type, description, labels (optional), preview: true. NEVER preview: false in this turn — nothing is published.`,
+            previewDeclared
+              ? `- Call \`${createTool}\` exactly ONCE — one story per PR, never multiple. Args: name, story_type, description, labels (optional), preview: true. NEVER preview: false in this turn — nothing is published.`
+              : `- Call \`${createTool}\` exactly ONCE — one story per PR, never multiple. Args: name, story_type, description, labels (optional). This tool has no preview flag: the story is created immediately.`,
           ]
         : [
             `- No Shortcut tool is registered right now (neither \`mcp_shortcut_create_story\` nor \`shortcut_create_story\`). Say so, then list the follow-up checklist as plain markdown instead — do NOT call any other tool.`,

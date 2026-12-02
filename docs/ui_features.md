@@ -815,16 +815,26 @@ need to change.
     for changes (the LLM may use `web_fetch`, the local-fs agent when
     plan 1795894436141 P2 lands, or the `github_*` tools) and then
     re-issues the preview. Loop until Publish.
-- The PRs dashboard rows each carry **Analyze** and **Stories**
+- The PRs dashboard rows each carry **Analyze** and **Create Stories**
   buttons (`github-prs.js`); both switch to Discussion and send a
   prepared prompt through `__nagentChat.sendNew()` (fresh session) —
-  Stories drafts follow-up stories with `preview: true` only. The
-  Stories prompt embeds the row's PR context (title, branch, labels,
-  CI, already-linked stories) and forbids every tool except at most
-  one `shortcut_list_templates` plus one `shortcut_create_story`
-  preview per draft, so the LLM never wanders through `github_*`
-  reads; `story_type` is inferred (fix/bug → bug, docs/chore →
-  chore, else feature), never asked.
+  Create Stories drafts follow-up stories with `preview: true` only.
+  The view switches to chat immediately and the prompt follows once
+  its inputs resolve: the registered tool names (`/v1/agents`), the
+  resolved Shortcut defaults and the create tool's `parameters`
+  schema (`/v1/agents/:name/schema`) are prefetched when the
+  dashboard loads, and while a prompt is still being prepared the
+  button reads "Preparing…" and stays disabled, so a second click
+  cannot queue a duplicate turn. Argument names in the prompt come
+  from that schema, never from a hardcoded guess: the MCP
+  `create_story` tool spells the Shortcut group `team_id`, the native
+  one spells it `team`, and a saved value the chosen tool has no
+  argument for is reported as "omit it". The prompt embeds the row's
+  PR context (title, branch, labels, CI, already-linked stories) and
+  forbids every tool except at most one `shortcut_list_templates`
+  plus one `shortcut_create_story` preview per draft, so the LLM
+  never wanders through `github_*` reads; `story_type` is inferred
+  (fix/bug → bug, docs/chore → chore, else feature), never asked.
 - The PRs table has **CI** and **Story** columns fed by the "CI
   status" / "Stories" checkboxes. The **CI column itself is hidden
   unless the "CI status" checkbox is ticked** (a `prs-hide-ci` class

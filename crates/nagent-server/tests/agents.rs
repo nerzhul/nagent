@@ -350,6 +350,51 @@ async fn agents_list_404s_when_disabled() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
+// ---- 1b. /v1/agents/:name/schema ----
+//
+// The PR dashboard reads a tool's own schema to name the exact
+// argument keys it declares (a remote MCP tool spells the Shortcut
+// group `team_id`, not `group_id`), so the route must return the
+// registered agent's `parameters` verbatim and 404 for unknown names.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_schema_returns_the_tool_parameters() {
+    let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
+    let agents = shared_registry(&cfg.agents);
+    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
+    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let url = start_test_server(state).await;
+
+    #[cfg(feature = "web-agent")]
+    {
+        let resp = reqwest::get(format!("{url}/v1/agents/web_fetch/schema"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["name"], "web_fetch");
+        assert_eq!(body["parameters"]["type"], "object");
+        assert!(
+            body["parameters"]["properties"]["url"].is_object(),
+            "expected a `url` property in {}",
+            body["parameters"]
+        );
+    }
+
+    #[cfg(not(feature = "web-agent"))]
+    {
+        let resp = reqwest::get(format!("{url}/v1/agents/web_fetch/schema"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    let unknown = reqwest::get(format!("{url}/v1/agents/no_such_agent/schema"))
+        .await
+        .unwrap();
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+}
+
 // ---- 2. /v1/agents/:name/invoke ----
 
 #[cfg(feature = "web-agent")]
