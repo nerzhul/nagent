@@ -1,8 +1,8 @@
 # nagent agents needed for local dev & debug of nagent itself
 
-Status: written 2026-11-30 against HEAD `0020a75`; **gap G1 landed the
-same day** (`local_exec` agent, cargo feature `local-exec-agent`,
-default OFF — see §2). Clarification: "agents" here means **nagent's
+Status: written 2026-11-30 against HEAD `0020a75`; gap G1 (`local_exec`
+agent, cargo feature `local-exec-agent`, default OFF) has since landed
+and is removed from §2. Clarification: "agents" here means **nagent's
 own LLM-callable agents** — the `Agent` implementations registered in
 `AGENT_DESCRIPTORS` (`crates/nagent-agents/src/agents.rs`), each behind
 a cargo feature and exposed to the chat LLM as tools (e.g.
@@ -34,19 +34,6 @@ the user tracks nagent tasks in Shortcut).
 
 ## 2. Gaps — what does not exist yet and would complete the picture
 
-- **G1 — `local-exec` agent — LANDED 2026-11-30.** `local_exec` is
-  implemented exactly along the lines above: feature
-  `local-exec-agent` (default OFF, not in `all-agents`, implies
-  `local-fs-agent` for the shared `FsSandbox`), tool
-  `local_exec(root, argv, cwd?)` in
-  `crates/nagent-agents/src/agents/local_exec.rs`, allowlist
-  (`cargo`, `make`, `git`, `rg`, `tail`) with `git` restricted to
-  read-only verbs and dangerous flags refused, argv exec without a
-  shell, cwd confined to `[agents.local_fs].allowed_roots`, scrubbed
-  child environment, per-call confirmation card + session override,
-  timeout + output caps, and `redact_argv` credential redaction
-  (AGENTS.md §6). Config `[agents.local_exec]` +
-  `LOCAL_EXEC_*` env vars; docs in `docs/integrations/local-exec.md`.
 - **G2 — GitHub Actions / CI logs.** The `github_*` tools cover PRs,
   issues and code, but no workflow-run or job-log tool exists. Add
   `github_list_workflow_runs(repo, pr?)` and `github_get_job_log(...)`
@@ -69,9 +56,6 @@ the user tracks nagent tasks in Shortcut).
 3. A decision on `WEB_FETCH_ALLOW_PUBLIC` vs a `WEB_FETCH_ALLOWLIST`
    for `web_fetch` / `link_preview`.
 4. Per-user memory toggle if cross-session debugging notes are wanted.
-5. ~~A go / no-go on building `local-exec` (G1)~~ **DONE** — G1 landed;
-   enable it with `--features local-exec-agent` and a non-empty
-   `allowed_roots`.
 
 ## 4. Validation
 

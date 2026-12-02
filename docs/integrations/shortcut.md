@@ -13,8 +13,8 @@ The Shortcut integration has two halves:
   defaults (`default_team`, `default_workflow(_state)`, `username`
   resolved to the owner member, `language`, `story_templates`)
   projected as one JSON document with id + display name per field,
-  used by the PR dashboard's "Stories" button to embed the resolved
-  values in its chat prompt (plan 1796166350675). All of these
+  used by the PR dashboard's "Create Stories" button to embed the
+  resolved values in its chat prompt. All of these
   read the caller's vault token server-side. This is the
   public-API surface for high-level Shortcut work, and it works
   regardless of whether any chat agent is compiled in.
@@ -305,11 +305,17 @@ and approval cards). When no token is saved the endpoint answers
 malformed field degrades to `null` plus a `warnings` entry. Only
 non-secret fields are returned — never a token (AGENTS.md §6) — and
 each call writes one `shortcut_api_defaults_<outcome>` audit row.
-The PR dashboard's "Stories" button fetches this and embeds the
+The PR dashboard's "Create Stories" button fetches this and embeds the
 resolved values verbatim in the prompt it sends to chat, so the
-story-creation tool receives the caller's team / workflow state /
+story-creation tool receives the caller's group / workflow state /
 owner even when it runs through the remote MCP server, which does
-not know nagent's per-user defaults.
+not know nagent's per-user defaults. The prompt names the group
+argument explicitly — `group_id` on the MCP tool, `team` on the
+native `shortcut_create_story` — because the MCP proxy drops any key
+the remote `inputSchema` does not declare: a misnamed group argument
+would create the story with no group at all. Such a drop is logged at
+`debug` (`mcp: dropped arguments the remote schema does not declare`,
+key names only).
 
 ### Default group + story shortcuts (per-user fields)
 

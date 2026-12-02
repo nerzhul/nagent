@@ -151,6 +151,7 @@
     if (window.__nagentMode?.setPrsEnabled) {
       window.__nagentMode.setPrsEnabled(on);
     }
+    if (on) prefetchStoriesPromptInputs();
   }
 
   // --- Rendering ----------------------------------------------------------
@@ -417,18 +418,21 @@
     const storiesBtn = document.createElement("button");
     storiesBtn.type = "button";
     storiesBtn.className = "ghost prs-action";
-    storiesBtn.textContent = "Stories";
+    storiesBtn.textContent = "Create Stories";
     storiesBtn.title = "Draft one Shortcut follow-up story with a checklist from this PR (preview only, nothing is published)";
-    storiesBtn.addEventListener("click", async () => openInChat(await storiesPromptFor(pr)));
+    storiesBtn.addEventListener("click", () => openStoriesPrompt(pr, storiesBtn));
     actionsTd.append(analyzeBtn, storiesBtn);
     tr.appendChild(actionsTd);
 
     return tr;
   }
 
-  function openInChat(prompt) {
+  function showChatMode() {
     const btn = document.getElementById("mode-discussion-btn");
     if (btn) btn.click();
+  }
+
+  function sendPromptToChat(prompt) {
     const chat = window.__nagentChat;
     if (chat && typeof chat.sendNew === "function") {
       chat.sendNew(prompt);
@@ -436,6 +440,31 @@
       chat.send(prompt);
     } else {
       setStatus("Chat is not available in this view.", "error");
+    }
+  }
+
+  function openInChat(prompt) {
+    showChatMode();
+    sendPromptToChat(prompt);
+  }
+
+  let storiesPromptPending = false;
+
+  async function openStoriesPrompt(pr, btn) {
+    if (storiesPromptPending) return;
+    storiesPromptPending = true;
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = "Preparing…";
+    showChatMode();
+    try {
+      sendPromptToChat(await storiesPromptFor(pr));
+    } finally {
+      storiesPromptPending = false;
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.textContent = label;
     }
   }
 
@@ -468,7 +497,10 @@
           const list = Array.isArray(body && body.data) ? body.data : [];
           return new Set(list.map((a) => a && a.name).filter(Boolean));
         })
-        .catch(() => new Set());
+        .catch(() => {
+          agentNamesPromise = null;
+          return new Set();
+        });
     }
     return agentNamesPromise;
   }
@@ -485,9 +517,17 @@
     if (!shortcutDefaultsPromise) {
       shortcutDefaultsPromise = apiFetch("/api/integrations/shortcut/defaults")
         .then((body) => (body && body.data) || null)
-        .catch(() => null);
+        .catch(() => {
+          shortcutDefaultsPromise = null;
+          return null;
+        });
     }
     return shortcutDefaultsPromise;
+  }
+
+  function prefetchStoriesPromptInputs() {
+    fetchAgentNames();
+    fetchShortcutDefaults();
   }
 
   // The prompt embeds everything the row already knows (title,
@@ -507,25 +547,28 @@
     const linked = pr.shortcut && Array.isArray(pr.shortcut.stories)
       ? pr.shortcut.stories.map((s) => `sc-${s.id}`).join(", ")
       : "";
+    const isMcp = Boolean(createTool && createTool.startsWith("mcp_"));
     const defaultsBlock = [];
     if (createTool && defaults && defaults.configured) {
       defaultsBlock.push(
         ``,
         `Resolved Shortcut defaults (the user's saved settings — apply them verbatim, do NOT ask the user for these):`,
         defaults.group
-          ? `- team/group: id \`${defaults.group.id}\` (name: ${defaults.group.name})`
-          : `- team/group: not saved — omit the group arg`,
+          ? `- group: id \`${defaults.group.id}\` (${defaults.group.name})`
+          : `- group: not saved`,
         defaults.workflow_state
           ? `- workflow state: id \`${defaults.workflow_state.id}\` (${defaults.workflow_state.name})`
-          : `- workflow state: not saved — omit the workflow-state arg`,
+          : `- workflow state: not saved`,
         defaults.owner
           ? `- owner: id \`${defaults.owner.id}\` (@${defaults.owner.mention_name})`
-          : `- owner: not saved — omit the owner arg`,
-        `- When calling \`${createTool}\`, pass these resolved values using the arg names the tool's schema declares: group → \`group_id\` or \`team\`, workflow state → \`workflow_state_id\`, owner → \`owner_ids: ["<owner id>"]\`. Args the schema does not declare are dropped before the call. For the native tool, \`team\` + \`workflow_state_id\` suffice (the owner is applied server-side).`,
+          : `- owner: not saved`,
+        isMcp
+          ? `- On \`${createTool}\`: \`group_id\` = the group id, \`workflow_state_id\` = the state id, \`owner_ids: [<owner id>]\` = the owner. Omit anything marked "not saved". An argument the tool schema does not declare is dropped before the call, so a misnamed key silently loses that setting.`
+          : `- On \`${createTool}\`: \`team\` = the group id, \`workflow_state_id\` = the state id, and the owner is applied server-side. Omit anything marked "not saved".`,
       );
     } else if (createTool) {
       defaultsBlock.push(
-        `- The user's Shortcut defaults could not be resolved (integration not configured); if the request needs a team, workflow state or owner, ask the user.`,
+        `- The user's Shortcut defaults could not be resolved (integration not configured); if the request needs a group, workflow state or owner, ask the user.`,
       );
     }
     const lines = [
@@ -857,6 +900,7 @@
               .join(", ")})`
           : "";
         setStatus(`${data.count || 0} of ${data.total ?? data.count ?? 0} pull requests${errNote}`, "ok");
+        prefetchStoriesPromptInputs();
         // CI / story enrichment runs per row on top of the fresh list,
         // without another full reload.
         kickEnrichments(refresh === true);

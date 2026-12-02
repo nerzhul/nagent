@@ -4,8 +4,7 @@ Status (2026-11-30, re-audited against HEAD `0020a75`): the export /
 per-bubble copy / edit & regenerate features landed, and conversation
 **fork** landed too (`3162f89` — `chat-fork-core.js`,
 `POST /v1/chat/session/:sid/fork`), so C5 left the deferred list.
-`docs/architecture.md` §2.6/§2.7 now documents the `chat_messages`
-family. P0 below is narrowed to the two doc surfaces that are still
+P0 below is narrowed to the doc surfaces that are still
 stale; P1 follows once P0 lands; P2 stays a menu until P0+P1 are
 stable.
 
@@ -31,10 +30,6 @@ chat-messages features.
     sessions as a downloadable file" — `chat-export.js` ships the
     Download ▾ menu. Keep the other items (no light theme, no
     drag-and-drop, no partial streaming, etc.).
-- ~~`docs/architecture.md` §2.6/§2.7~~ **LANDED** — §2.6/§2.7 now
-  documents the `chat_messages` family (table shape, dual-backend,
-  routes, localStorage → server migration shim, `version` optimistic
-  concurrency) and the fork route.
 - `README.md` "API" section — list the new routes
   (`/v1/chat/session/:sid/messages`,
   `/v1/chat/session/:sid/messages/:mid`,

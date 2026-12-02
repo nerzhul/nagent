@@ -68,6 +68,35 @@ fn sanitize_args(schema: &Value, args: &Value) -> Value {
     sanitize_value(schema, args, 0)
 }
 
+/// Top-level `args` keys that [`sanitize_args`] is about to drop,
+/// matching its strictness rule (`properties` declared and
+/// `additionalProperties` neither `true` nor a subschema).
+///
+/// Diagnostics only: a misnamed argument (the model sending `team`
+/// where the remote schema says `group_id`) would otherwise vanish
+/// without a trace. Nested drops are not reported; only key names are
+/// returned, never values (AGENTS.md §6).
+fn undeclared_keys(schema: &Value, args: &Value) -> Vec<String> {
+    let (Some(args), Some(props)) = (
+        args.as_object(),
+        schema.get("properties").and_then(|p| p.as_object()),
+    ) else {
+        return Vec::new();
+    };
+    let keeps_unknown = match schema.get("additionalProperties") {
+        Some(Value::Bool(true)) => true,
+        Some(extra) => extra.is_object(),
+        None => false,
+    };
+    if keeps_unknown {
+        return Vec::new();
+    }
+    args.keys()
+        .filter(|k| !props.contains_key(*k))
+        .cloned()
+        .collect()
+}
+
 fn sanitize_value(schema: &Value, value: &Value, depth: usize) -> Value {
     if depth > MAX_SCHEMA_DEPTH || !schema.is_object() {
         return value.clone();
@@ -472,6 +501,17 @@ impl Agent for McpToolAgent {
         let client = self.client_for(ctx).await?;
         // Drop LLM-hallucinated arguments the remote inputSchema does
         // not declare — strict servers reject the whole call otherwise.
+        let dropped = undeclared_keys(&self.tool.schema, &args);
+        if !dropped.is_empty() {
+            // Key names only — argument values never reach the log
+            // (AGENTS.md §6).
+            tracing::debug!(
+                tool = %self.tool.name,
+                server = %self.server_name,
+                dropped = ?dropped,
+                "mcp: dropped arguments the remote schema does not declare"
+            );
+        }
         let args = sanitize_args(&self.tool.schema, &args);
         let result = client.call_tool(&self.tool.name, args.clone()).await;
         // Reactive OAuth refresh: on an auth-looking failure from a
@@ -624,6 +664,40 @@ mod tests {
         });
         let args = serde_json::json!({"id": "42", "anything": [1, 2]});
         assert_eq!(sanitize_args(&schema, &args), args);
+    }
+
+    #[test]
+    fn undeclared_keys_matches_what_sanitize_args_drops() {
+        // Shortcut's `create_story` case: the model names the group
+        // `team` while the remote schema declares `group_id`, so the
+        // setting is lost. The diagnostic must report exactly the keys
+        // the sanitizer drops, and never claim a key is dropped when
+        // the schema accepts extras.
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "group_id": {"type": "string"},
+                "workflow_state_id": {"type": "integer"},
+            },
+            "additionalProperties": false,
+        });
+        let args = serde_json::json!({
+            "group_id": "abc",
+            "workflow_state_id": 500000002,
+            "team": "Vultures",
+            "preview": true,
+        });
+        let mut dropped = undeclared_keys(&schema, &args);
+        dropped.sort();
+        assert_eq!(dropped, vec!["preview".to_string(), "team".to_string()]);
+
+        let loose = serde_json::json!({
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "additionalProperties": true,
+        });
+        assert!(undeclared_keys(&loose, &args).is_empty());
+        assert!(undeclared_keys(&serde_json::json!({"type": "object"}), &args).is_empty());
     }
 
     #[test]
