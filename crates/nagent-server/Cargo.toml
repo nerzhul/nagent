@@ -103,6 +103,7 @@ stt-core           = { path = "../stt-core" }
 nagent-support     = { path = "../nagent-support" }
 nagent-shortcut    = { path = "../nagent-shortcut" }
 nagent-github      = { path = "../nagent-github" }
+nagent-blueprints  = { path = "../nagent-blueprints" }
 nagent-db          = { path = "../nagent-db" }
 nagent-agents      = { path = "../nagent-agents" }
 nagent-tts         = { path = "../nagent-tts" }

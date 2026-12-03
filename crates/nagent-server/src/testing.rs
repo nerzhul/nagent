@@ -372,7 +372,7 @@ impl AppStateBuilder {
                     .services
                     .unwrap_or_else(|| ServiceRegistry::empty().into_arc()),
                 credential_resolver: self.credential_resolver,
-                credentials_key: self.credentials_key,
+                credentials_key: self.credentials_key.clone(),
                 password_semaphore: Arc::new(tokio::sync::Semaphore::new(hash_concurrency)),
             }
         });
@@ -415,6 +415,14 @@ impl AppStateBuilder {
             None
         };
 
+        let blueprints = crate::blueprints::build_blueprints_state(
+            &self.config.blueprints,
+            llm.as_ref(),
+            auth.as_ref(),
+            &self.config,
+            self.credentials_key.clone(),
+        );
+
         Arc::new(AppState {
             stt,
             llm,
@@ -426,6 +434,7 @@ impl AppStateBuilder {
             tts,
             permission_store: crate::llm::permission::PermissionStore::new(),
             discovered_tools: crate::llm::discovered_tools::DiscoveredTools::new(),
+            blueprints,
             config: self.config,
             #[cfg(feature = "mcp-agent")]
             mcp: self.mcp,
@@ -520,6 +529,7 @@ fn default_test_config() -> Config {
         tts: TtsConfig::default(),
         auth: AuthConfig::default(),
         documents: DocumentsConfig::default(),
+        blueprints: crate::config::BlueprintsConfig::default(),
         allowed_origins,
         x_oauth: crate::config::XOAuthConfig::default(),
         shortcut_oauth: crate::config::ShortcutOAuthConfig::default(),

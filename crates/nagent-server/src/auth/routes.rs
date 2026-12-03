@@ -314,18 +314,30 @@ pub async fn export_settings_handler(
         }
     }
 
-    // Saved prompts.
-    let rows = store.for_user(user.id).saved_prompts().list().await?;
-    let prompts: Vec<serde_json::Value> = rows
+    // Blueprints + tasks (plan 1796228370881; replaced saved prompts).
+    let bp_rows = store.for_user(user.id).blueprints().list().await?;
+    let blueprints: Vec<serde_json::Value> = bp_rows
         .iter()
-        .map(|p| {
-            let variables: serde_json::Value =
-                serde_json::from_str(&p.variables).unwrap_or_else(|_| json!([]));
+        .map(|b| {
             json!({
-                "name": p.name,
-                "description": p.description,
-                "prompt": p.prompt,
-                "variables": variables,
+                "name": b.name,
+                "description": b.description,
+                "graph": serde_json::from_str::<serde_json::Value>(&b.graph)
+                    .unwrap_or_else(|_| json!({})),
+            })
+        })
+        .collect();
+    let task_rows = store.for_user(user.id).tasks().list().await?;
+    let tasks: Vec<serde_json::Value> = task_rows
+        .iter()
+        .map(|t| {
+            let bp_name = bp_rows
+                .iter()
+                .find(|b| b.id == t.blueprint_id)
+                .map(|b| b.name.clone());
+            json!({
+                "name": t.name,
+                "blueprint": bp_name,
             })
         })
         .collect();
@@ -347,7 +359,8 @@ pub async fn export_settings_handler(
             "updated_at": prefs.updated_at.to_rfc3339(),
         },
         "integrations": integrations,
-        "prompts": prompts,
+        "blueprints": blueprints,
+        "tasks": tasks,
     }))
     .into_response())
 }

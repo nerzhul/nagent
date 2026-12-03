@@ -141,9 +141,9 @@ pub async fn chat_completions(
     // upstream URL, the outbound Authorization header and the
     // request-body adaptation below.
     let resolved = crate::llm::resolve::resolve_upstream(
-        &app,
+        app.llm.as_ref(),
         auth_state.0.as_deref(),
-        auth_user.as_ref().map(|axum::Extension(u)| u),
+        auth_user.as_ref().map(|axum::Extension(u)| u.id),
         &headers,
         req.model.clone(),
     )

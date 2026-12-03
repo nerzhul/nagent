@@ -464,6 +464,17 @@
 # pdf_extract_timeout_secs = 30            # wraps the synchronous pdf-extract call
 # purge_interval_hours = 24                # background sweep cadence; set to 0 to disable
 # default_ttl_days = 30                    # rows + files older than this are purged
+# [blueprints]                           # per-user node-graph pipelines (Blueprints tab) + tasks
+# enabled = true                         # runtime gate; requires auth.enabled + [auth.credentials].key
+# max_nodes = 64                         # per-blueprint node cap (validated at save)
+# max_graph_bytes = 262144               # stored graph JSON cap
+# max_template_bytes = 16384             # per llm.prompt node template cap
+# max_text_bytes = 65536                 # per input.text node cap (also the run-input override cap)
+# max_node_output_bytes = 262144         # per-node output truncation
+# max_run_result_bytes = 1048576         # stored run result cap
+# max_run_seconds = 300                  # wall-clock cap per run
+# max_concurrent_runs_per_user = 2       # per-user run slots
+# max_runs_per_blueprint = 50            # run history pruning
 # [auth.credentials]
 # key = "0123…64 hex chars, generate with `openssl rand -hex 32`…"
 

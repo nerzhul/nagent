@@ -1277,6 +1277,52 @@ table lives in the auth DB). The server refuses to boot when the
 cache dir is not writable at boot, surfacing a clear error in
 the startup log.
 
+### Blueprints (user pipelines) — `[blueprints]`
+
+Per-user node-graph pipelines (the **Blueprints** tab) chain input
+nodes (`input.text`, `input.github_pr`, `input.shortcut_story`), an
+`llm.prompt` processor node (model picker fed by the configured
+providers), and an `output.text` sink. The **Tasks** tab lists named
+tasks that each reference one blueprint; running a task fills the
+blueprint's `input.text` nodes. Runs stream per-node progress as SSE
+(`POST /api/blueprints/:name/run`) and are kept as history
+(`blueprint_runs`, capped and pruned).
+
+```toml
+[blueprints]
+enabled = true
+max_nodes = 64
+max_graph_bytes = 262144
+max_template_bytes = 16384
+max_text_bytes = 65536
+max_node_output_bytes = 262144
+max_run_result_bytes = 1048576
+max_run_seconds = 300
+max_concurrent_runs_per_user = 2
+max_runs_per_blueprint = 50
+```
+
+Equivalent env vars (env always wins over TOML):
+
+| Setting | Env var |
+| --- | --- |
+| `enabled` | `BLUEPRINTS_ENABLED` |
+| `max_nodes` | `BLUEPRINTS_MAX_NODES` |
+| `max_graph_bytes` | `BLUEPRINTS_MAX_GRAPH_BYTES` |
+| `max_template_bytes` | `BLUEPRINTS_MAX_TEMPLATE_BYTES` |
+| `max_text_bytes` | `BLUEPRINTS_MAX_TEXT_BYTES` |
+| `max_node_output_bytes` | `BLUEPRINTS_MAX_NODE_OUTPUT_BYTES` |
+| `max_run_result_bytes` | `BLUEPRINTS_MAX_RUN_RESULT_BYTES` |
+| `max_run_seconds` | `BLUEPRINTS_MAX_RUN_SECONDS` |
+| `max_concurrent_runs_per_user` | `BLUEPRINTS_MAX_CONCURRENT_RUNS` |
+| `max_runs_per_blueprint` | `BLUEPRINTS_MAX_RUNS_PER_BLUEPRINT` |
+
+Blueprints are per-user, so the subsystem is mounted only when
+`auth.enabled = true` and a credentials key is configured
+(`[auth.credentials].key`); with `BLUEPRINTS_ENABLED=false` the
+`/api/blueprints*` and `/api/tasks*` routes are not registered.
+See `docs/blueprints.md`.
+
 ### Disk layout
 
 Uploaded files land at

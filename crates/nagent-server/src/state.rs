@@ -298,6 +298,9 @@ pub struct AppState {
     /// helper can ship the discovered JSON Schemas on the next
     /// round.
     pub discovered_tools: DiscoveredTools,
+    /// Blueprint pipelines + tasks subsystem (plan 1796228370881).
+    /// `None` when `[blueprints].enabled = false` or no auth backend.
+    pub blueprints: Option<crate::blueprints::BlueprintsState>,
     pub config: Arc<Config>,
 }
 
@@ -338,6 +341,10 @@ impl std::fmt::Debug for AppState {
             .field("tts", &self.tts.as_ref().map(|_| "<TtsState>"))
             .field("mcp", &self.mcp_dbg())
             .field("permission_store", &self.permission_store)
+            .field(
+                "blueprints",
+                &self.blueprints.as_ref().map(|_| "<BlueprintsState>"),
+            )
             .field("config", &self.config)
             .finish()
     }
@@ -387,6 +394,15 @@ impl FromRef<Arc<AppState>> for LlmState {
             .llm
             .clone()
             .expect("LLM proxy handler reached without an LlmState on AppState")
+    }
+}
+
+impl FromRef<Arc<AppState>> for crate::blueprints::BlueprintsState {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        state
+            .blueprints
+            .clone()
+            .expect("blueprints handler reached without a BlueprintsState on AppState")
     }
 }
 

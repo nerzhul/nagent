@@ -7,6 +7,7 @@ members = [
     "crates/nagent-shortcut",
     "crates/nagent-github",
     "crates/nagent-db",
+    "crates/nagent-blueprints",
     "crates/nagent-agents",
     "crates/nagent-tts",
     "crates/nagent-server",

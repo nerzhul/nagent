@@ -316,35 +316,75 @@ pub struct DocumentRow {
     pub pages_dir: Option<std::path::PathBuf>,
 }
 
-// ---- Saved prompts (recurring tasks, plan 1795894436142) ---------------
+// ---- Blueprints + tasks (plan 1796228370881, replaces saved_prompts) ----
 
-/// One row of the `saved_prompts` table: a user-authored named prompt
-/// that can be re-launched from the "Recurring tasks" tab or with a
-/// `/name` slash command in the chat composer.
+/// One row of the `blueprints` table: a user-authored node graph
+/// (UE5/Comfy-style pipeline) stored as JSON in `graph`.
 #[derive(Debug, Clone)]
-pub struct SavedPrompt {
+pub struct BlueprintRow {
     pub id: Uuid,
     pub name: String,
     pub description: String,
-    pub prompt: String,
-    /// JSON array of placeholder names (`["repo"]`); `{repo}`
-    /// occurrences in `prompt` are substituted at launch time.
-    /// Stored as TEXT, parsed by the caller.
-    pub variables: String,
+    /// JSON text: `{version, nodes[], edges[]}` (validated by
+    /// `nagent-blueprints` before it reaches the repository).
+    pub graph: String,
     pub position: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-/// Parameters for [`crate::saved_prompts::SavedPrompts::create`] /
-/// `update`. `variables` is the raw JSON array text (validated by the
-/// HTTP layer before it reaches the repository).
+/// Parameters for [`crate::blueprints::Blueprints::create`] / `update`.
+/// `graph` is the raw JSON text.
 #[derive(Debug, Clone)]
-pub struct NewSavedPrompt {
+pub struct NewBlueprint {
     pub name: String,
     pub description: String,
-    pub prompt: String,
-    pub variables: String,
+    pub graph: String,
+}
+
+/// One row of the `tasks` table: a named reference to a blueprint.
+/// The blueprint's `input.text` nodes are the parameters the user
+/// fills when running the task.
+#[derive(Debug, Clone)]
+pub struct TaskRow {
+    pub id: Uuid,
+    pub name: String,
+    pub blueprint_id: Uuid,
+    pub position: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Parameters for [`crate::tasks::Tasks::create`] / `update`.
+#[derive(Debug, Clone)]
+pub struct NewTask {
+    pub name: String,
+    pub blueprint_id: Uuid,
+}
+
+/// One row of the `blueprint_runs` table: one execution of a
+/// blueprint. `result` holds the capped per-node outputs JSON and is
+/// never logged (AGENTS.md §6).
+#[derive(Debug, Clone)]
+pub struct BlueprintRunRow {
+    pub id: Uuid,
+    pub blueprint_id: Uuid,
+    /// `"running"` | `"ok"` | `"failed"`.
+    pub status: String,
+    /// JSON object `{node_id: text}` of run-time input overrides.
+    pub inputs: String,
+    /// Capped JSON of per-node outputs, `None` while running.
+    pub result: Option<String>,
+    pub error: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+/// Parameters for [`crate::blueprints::Blueprints::start_run`].
+#[derive(Debug, Clone)]
+pub struct NewBlueprintRun {
+    pub blueprint_id: Uuid,
+    pub inputs: String,
 }
 
 // ---- Per-user MCP servers (plan 1796030114001 phase 2) -----------------

@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::config::agents::AgentConfig;
 use crate::config::allowed_origins::AllowedOriginsConfig;
 use crate::config::auth::AuthConfig;
+use crate::config::blueprints::BlueprintsConfig;
 use crate::config::chat::ChatConfig;
 use crate::config::documents::DocumentsConfig;
 use crate::config::file::{merge_toml_configs, TomlConfig};
@@ -96,6 +97,10 @@ pub struct Config {
     /// whether the `/v1/documents*` routes are mounted and the
     /// `read_document` agent is registered.
     pub documents: DocumentsConfig,
+    /// Blueprint pipelines + tasks (plan 1796228370881). Master
+    /// switch + the per-knob limits; controls whether the
+    /// `/api/blueprints*` and `/api/tasks*` routes are mounted.
+    pub blueprints: BlueprintsConfig,
     /// `[server].allowed_origins` — operator-supplied allow-list
     /// for the `Origin` / `Host` header checks (plan S-2). When
     /// empty, the allow-list is derived from `bind_addr` so the
@@ -196,6 +201,8 @@ impl Config {
         let auth = AuthConfig::from_env_with_toml(toml.and_then(|t| t.auth.as_ref()))?;
         let documents =
             DocumentsConfig::from_env_with_toml(toml.and_then(|t| t.documents.as_ref()))?;
+        let blueprints =
+            BlueprintsConfig::from_env_with_toml(toml.and_then(|t| t.blueprints.as_ref()))?;
         let allowed_origins = AllowedOriginsConfig::from_env_with_toml(
             server.and_then(|s| s.allowed_origins.as_ref()),
         )?;
@@ -219,6 +226,7 @@ impl Config {
             tts,
             auth,
             documents,
+            blueprints,
             allowed_origins,
             x_oauth,
             shortcut_oauth,

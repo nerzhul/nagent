@@ -328,7 +328,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(shortcut_probe_workflows_routes)
             .merge(shortcut_api_routes)
             .merge(mount_memories(state.clone()))
-            .merge(mount_prompts(state.clone()))
+            .merge(mount_blueprints(state.clone()))
             .merge(mount_llm_providers())
             .layer(auth_layer);
         // Layer order is applied bottom-up; the LAST `.layer()`
@@ -516,18 +516,21 @@ fn mount_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::memories::routes::build_memories_router(state)
 }
 
-/// Saved prompts CRUD — `GET/POST /api/prompts`,
-/// `PUT/DELETE /api/prompts/:name` (plan 1795894436142). Same
-/// mounting contract as `mount_memories`: only fires inside the
-/// `auth.enabled` block, so the protected subtree's `RequireAuth` +
-/// CSRF middleware applies automatically.
-fn mount_prompts(state: Arc<AppState>) -> Router<Arc<AppState>> {
-    crate::prompts::routes::build_prompts_router(state)
+/// Blueprints + tasks — `/api/blueprints*`, `/api/tasks*` (plan
+/// 1796228370881). Same mounting contract as `mount_memories`: only
+/// fires inside the `auth.enabled` block, so the protected subtree's
+/// `RequireAuth` + CSRF middleware applies automatically. Mounts
+/// nothing when `[blueprints].enabled = false` (no `BlueprintsState`).
+fn mount_blueprints(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    if state.blueprints.is_none() {
+        return Router::new();
+    }
+    crate::blueprints::routes::build_blueprints_router(state)
 }
 
 /// Per-user LLM provider registry — `GET/POST /api/llm/providers`,
 /// `PATCH/DELETE /api/llm/providers/:name` (plan 1796220971384 phase
-/// 1). Same mounting contract as `mount_prompts`: only fires inside
+/// 1). Same mounting contract as `mount_blueprints`: only fires inside
 /// the `auth.enabled` block, so the protected subtree's `RequireAuth`
 /// + CSRF middleware applies automatically.
 fn mount_llm_providers() -> Router<Arc<AppState>> {

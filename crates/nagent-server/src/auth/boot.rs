@@ -371,6 +371,7 @@ mod tests {
                 credentials: Default::default(),
             },
             documents: Default::default(),
+            blueprints: Default::default(),
         }
     }
 

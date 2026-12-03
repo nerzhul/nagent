@@ -149,6 +149,7 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
         tts: nagent_server::config::TtsConfig::default(),
         auth: nagent_server::config::AuthConfig::default(),
         documents: nagent_server::config::DocumentsConfig::default(),
+        blueprints: nagent_server::config::BlueprintsConfig::default(),
         allowed_origins: nagent_server::config::AllowedOriginsConfig::default(),
         x_oauth: nagent_server::config::XOAuthConfig::default(),
         shortcut_oauth: nagent_server::config::ShortcutOAuthConfig::default(),

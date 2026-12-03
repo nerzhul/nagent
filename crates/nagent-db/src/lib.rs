@@ -48,6 +48,7 @@
 //! to crawl the call graph. We deliberately avoid `sqlx::Any`
 //! until a concrete need pushes us there.
 
+pub mod blueprints;
 pub mod chat_messages;
 pub mod chat_sessions;
 pub mod credentials;
@@ -63,8 +64,8 @@ pub mod migrate;
 pub mod passkeys;
 pub mod pool;
 pub mod preferences;
-pub mod saved_prompts;
 pub mod sessions;
+pub mod tasks;
 pub mod types;
 pub mod users;
 
@@ -80,11 +81,12 @@ pub use pool::{DbEngine, DbOptions};
 // domain module they came from.
 pub use error::Error;
 pub use types::{
-    AuthUser, AuthUserRecord, DocumentRow, GithubCacheRow, LlmProviderRow, McpServerRow,
-    MemoryMeta, MemoryRow, MigrationRow, MigrationStatus, NewAuthEvent, NewGithubCacheEntry,
-    NewLlmProvider, NewMcpServer, NewMemoryRequest, NewPasskeyRecord, NewSavedPrompt,
-    PasskeyRecord, SavedPrompt, SessionRecord, SessionSource, SessionTokenHash, UserCredentialRow,
-    UserPreferences, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
+    AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow, GithubCacheRow,
+    LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
+    NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
+    NewMemoryRequest, NewPasskeyRecord, NewTask, PasskeyRecord, SessionRecord, SessionSource,
+    SessionTokenHash, TaskRow, UserCredentialRow, UserPreferences, SESSION_HASH_BYTES,
+    SESSION_TOKEN_BYTES,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -174,7 +176,8 @@ impl Db {
             chat_sessions: chat_sessions::ChatSessions::new(&self.pool),
             chat_messages: chat_messages::ChatMessages::new(&self.pool),
             memories: memories::Memories::new(&self.pool),
-            saved_prompts: saved_prompts::SavedPrompts::new(&self.pool),
+            blueprints: blueprints::Blueprints::new(&self.pool),
+            tasks: tasks::Tasks::new(&self.pool),
             github_cache: github_cache::GithubCache::new(&self.pool),
             mcp_servers: mcp_servers::McpServers::new(&self.pool),
             llm_providers: llm_providers::LlmProviders::new(&self.pool),
@@ -458,12 +461,18 @@ impl UserDb {
         memories::Memories::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped saved prompts (plan 1795894436142): `list` / `get` /
-    /// `create` / `update` / `delete` filter by `user_id`
-    /// automatically, so a route handler cannot read or mutate
-    /// another user's prompts.
-    pub fn saved_prompts(&self) -> saved_prompts::ScopedSavedPrompts {
-        saved_prompts::SavedPrompts::new(&self.inner.pool).for_user(self.user_id)
+    /// Scoped blueprints (plan 1796228370881): `list` / `get` /
+    /// `create` / `update` / `delete` / run history filter by
+    /// `user_id` automatically, so a route handler cannot read or
+    /// mutate another user's blueprints.
+    pub fn blueprints(&self) -> blueprints::ScopedBlueprints {
+        blueprints::Blueprints::new(&self.inner.pool).for_user(self.user_id)
+    }
+
+    /// Scoped tasks (plan 1796228370881): tasks reference blueprints;
+    /// all per-row methods filter by `user_id` automatically.
+    pub fn tasks(&self) -> tasks::ScopedTasks {
+        tasks::Tasks::new(&self.inner.pool).for_user(self.user_id)
     }
 
     /// Scoped MCP servers (plan 1796030114001 phase 2): `list` /
@@ -513,7 +522,8 @@ pub struct AdminDb {
     pub chat_sessions: chat_sessions::ChatSessions,
     pub chat_messages: chat_messages::ChatMessages,
     pub memories: memories::Memories,
-    pub saved_prompts: saved_prompts::SavedPrompts,
+    pub blueprints: blueprints::Blueprints,
+    pub tasks: tasks::Tasks,
     pub github_cache: github_cache::GithubCache,
     pub mcp_servers: mcp_servers::McpServers,
     pub llm_providers: llm_providers::LlmProviders,
@@ -535,7 +545,8 @@ impl AdminDb {
             chat_sessions: chat_sessions::ChatSessions::new(pool),
             chat_messages: chat_messages::ChatMessages::new(pool),
             memories: memories::Memories::new(pool),
-            saved_prompts: saved_prompts::SavedPrompts::new(pool),
+            blueprints: blueprints::Blueprints::new(pool),
+            tasks: tasks::Tasks::new(pool),
             github_cache: github_cache::GithubCache::new(pool),
             mcp_servers: mcp_servers::McpServers::new(pool),
             llm_providers: llm_providers::LlmProviders::new(pool),

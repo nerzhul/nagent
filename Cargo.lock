@@ -2507,6 +2507,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagent-blueprints"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "uuid 1.29.3",
+]
+
+[[package]]
 name = "nagent-db"
 version = "0.1.0"
 dependencies = [
@@ -2569,6 +2581,7 @@ dependencies = [
  "meval",
  "mime_guess",
  "nagent-agents",
+ "nagent-blueprints",
  "nagent-db",
  "nagent-github",
  "nagent-server",

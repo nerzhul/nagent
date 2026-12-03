@@ -1,7 +1,7 @@
 //! Per-user registered MCP servers repository (plan 1796030114001
 //! phase 2).
 //!
-//! Mirrors [`crate::saved_prompts`] in shape: an engine-agnostic
+//! Mirrors [`crate::blueprints`] in shape: an engine-agnostic
 //! [`McpServers`] enum that owns the per-engine SQL, and a
 //! [`ScopedMcpServers`] view that drops the `user_id` argument from
 //! its per-row methods so a route handler holding a scoped view
@@ -19,7 +19,7 @@ use crate::pool::AnyPool;
 use crate::types::{McpServerRow, NewMcpServer};
 
 /// Map a sqlx unique-constraint violation to [`Error::Conflict`]
-/// (same detection as `saved_prompts::conflict_if_unique_violation`).
+/// (same detection as `blueprints::conflict_if_unique_violation`).
 fn conflict_if_unique_violation(err: sqlx::Error, name: &str) -> Error {
     if let sqlx::Error::Database(db_err) = &err {
         let code = db_err.code().map(|c| c.to_string());
@@ -185,7 +185,7 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<McpServerRow, Error> {
 fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<McpServerRow, Error> {
     use sqlx::Row;
     // The migration declares TEXT/INTEGER columns (portable across
-    // engines, like saved_prompts), so pg rows decode through the
+    // engines, like `blueprints`), so pg rows decode through the
     // same String/i64 shapes as sqlite.
     Ok(McpServerRow {
         id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,

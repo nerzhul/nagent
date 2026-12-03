@@ -602,6 +602,19 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // ---- SttState is built above (inside the `cfg.stt.enabled`
     //      block) and threaded straight into `AppState` below.
 
+    // ---- Blueprints subsystem (plan 1796228370881) -------------------
+    //
+    // Built after `auth` / `credentials_key` so the runtime can read
+    // the per-user vault; `None` when `[blueprints].enabled = false`
+    // or there is no credentials key (no vault → no input providers).
+    let blueprints_state = crate::blueprints::build_blueprints_state(
+        &cfg.blueprints,
+        llm.as_ref(),
+        auth.as_ref(),
+        &cfg,
+        auth.as_ref().and_then(|a| a.credentials_key.clone()),
+    );
+
     Ok(Arc::new(AppState {
         stt,
         llm,
@@ -615,6 +628,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         mcp: mcp_state,
         permission_store: crate::llm::permission::PermissionStore::new(),
         discovered_tools: DiscoveredTools::new(),
+        blueprints: blueprints_state,
         config: cfg,
     }))
 }

@@ -1,7 +1,7 @@
 //! Persistent L2 cache for the GitHub REST client (plan
 //! 1795894436141 residual §1) — the `github_cache` table.
 //!
-//! Shape mirrors [`crate::saved_prompts`]: an engine-agnostic
+//! Shape mirrors [`crate::blueprints`]: an engine-agnostic
 //! [`GithubCache`] enum owning the per-engine SQL. Every method
 //! takes `user_id` explicitly (same posture as
 //! [`crate::preferences`]), so the cache is naturally per-user

@@ -184,6 +184,10 @@ pub struct TomlConfig {
     /// deps (`pdf-extract` + `mime_guess`).
     #[serde(default)]
     pub documents: Option<TomlDocumentsConfig>,
+    /// Blueprint pipeline knobs (plan 1796228370881). See
+    /// [`TomlBlueprintsConfig`] and [`crate::config::BlueprintsConfig`].
+    #[serde(default)]
+    pub blueprints: Option<TomlBlueprintsConfig>,
     /// X OAuth 2.0 PKCE flow config (plan 1790695073418). Top-level
     /// (not under `[auth.*]`) because the X flow is a per-user
     /// integration, not a nagent login backend. Always parsed so a
@@ -1071,6 +1075,48 @@ pub struct TomlDocumentsConfig {
     pub default_ttl_days: Option<u32>,
 }
 
+/// `[blueprints]` TOML section (plan 1796228370881). See
+/// [`crate::config::BlueprintsConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlBlueprintsConfig {
+    pub enabled: Option<bool>,
+    pub max_nodes: Option<usize>,
+    pub max_graph_bytes: Option<usize>,
+    pub max_template_bytes: Option<usize>,
+    pub max_text_bytes: Option<usize>,
+    pub max_node_output_bytes: Option<usize>,
+    pub max_run_result_bytes: Option<usize>,
+    pub max_run_seconds: Option<u64>,
+    pub max_concurrent_runs_per_user: Option<usize>,
+    pub max_runs_per_blueprint: Option<i64>,
+}
+
+fn merge_toml_blueprints(
+    earlier: Option<&TomlBlueprintsConfig>,
+    later: Option<&TomlBlueprintsConfig>,
+) -> Option<TomlBlueprintsConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlBlueprintsConfig {
+            enabled: l.enabled.or(e.enabled),
+            max_nodes: l.max_nodes.or(e.max_nodes),
+            max_graph_bytes: l.max_graph_bytes.or(e.max_graph_bytes),
+            max_template_bytes: l.max_template_bytes.or(e.max_template_bytes),
+            max_text_bytes: l.max_text_bytes.or(e.max_text_bytes),
+            max_node_output_bytes: l.max_node_output_bytes.or(e.max_node_output_bytes),
+            max_run_result_bytes: l.max_run_result_bytes.or(e.max_run_result_bytes),
+            max_run_seconds: l.max_run_seconds.or(e.max_run_seconds),
+            max_concurrent_runs_per_user: l
+                .max_concurrent_runs_per_user
+                .or(e.max_concurrent_runs_per_user),
+            max_runs_per_blueprint: l.max_runs_per_blueprint.or(e.max_runs_per_blueprint),
+        }),
+    }
+}
+
 /// Errors produced when reading or parsing a TOML config file.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigFileError {
@@ -1106,6 +1152,7 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         tts: merge_toml_tts(earlier.tts.as_ref(), later.tts.as_ref()),
         auth: merge_toml_auth(earlier.auth.as_ref(), later.auth.as_ref()),
         documents: merge_toml_documents(earlier.documents.as_ref(), later.documents.as_ref()),
+        blueprints: merge_toml_blueprints(earlier.blueprints.as_ref(), later.blueprints.as_ref()),
         x_oauth: merge_toml_x_oauth(earlier.x_oauth.as_ref(), later.x_oauth.as_ref()),
         shortcut_oauth: merge_toml_shortcut_oauth(
             earlier.shortcut_oauth.as_ref(),

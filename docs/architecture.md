@@ -25,6 +25,7 @@ The workspace has eight crates, listed under `Cargo.toml`
 | `crates/nagent-shortcut` | Pure Shortcut REST API v3 client (`ShortcutClient`, token as a parameter, response cache, JSON projections). No LLM / agent dependency, so both `nagent-agents` (chat tools) and `nagent-server` (pure-API dashboard endpoints) share it. | domain |
 | `crates/nagent-github` | Pure GitHub REST API client (`GithubClient`, PAT as a parameter, two-tier response cache — in-process L1 + persistent L2 behind the `GithubCacheStore` trait with ETag revalidation and per-account rate-limit tracking — JSON projections + the PR-dashboard aggregation). Same split as `nagent-shortcut`: shared by the `github_*` chat tools and by `nagent-server`'s pure-API PR dashboard endpoints + repo probe. | domain |
 | `crates/nagent-db` | `Db` wrapper around `sqlx::Pool` plus migrations / row types shared by auth, credentials, documents, and the `github_cache` L2 table. | infra |
+| `crates/nagent-blueprints` | Pure blueprint pipeline engine (plan 1796228370881): graph model, validation (DAG/ports/caps), topological execution, `{{port}}` template rendering with the untrusted-input fence. Runtime primitives (LLM, external fetchers) are injected behind its `Runtime` trait; only `nagent-server` depends on it. | domain |
 | `crates/nagent-agents` | Chat-agent subsystem (§2). Pure: no dependency on `nagent-server`, `sqlx`, or `whisper-rs`. Re-exports `nagent_support::egress` as its own `egress` module, `nagent_shortcut::ShortcutConfig` as `ShortcutAgentConfig`, and `nagent_github::GithubConfig` as `GithubAgentConfig`. | domain |
 | `crates/nagent-server` | The `axum` HTTP/WebSocket server (§1, §3). The only binary in the workspace. | transport |
 
@@ -61,9 +62,11 @@ the codebase reaches the network.
    `/v1/*` envelope (CORS, per-IP rate limit, bearer-auth gate).
    The subtree is built by conditionally merging:
    - `mount_features` — `GET /api/features` (feature discovery).
-   - `mount_prompts` — `GET/POST /api/prompts`, `PUT/DELETE /api/prompts/:name`
-     (per-user saved prompts, plan 1795894436142; powers the always-visible
-     "Tasks" top-menu tab and the `/name` composer slash commands).
+   - `mount_blueprints` — `/api/blueprints*` (CRUD + node-type meta +
+     `POST …/run` SSE + run history) and `/api/tasks*` (plan
+     1796228370881; powers the "Blueprints" editor tab, the always-visible
+     "Tasks" tab and the `/name` composer slash commands). Mounted only
+     when `[blueprints].enabled` and a credentials key is configured.
    - `mount_agents` — `GET /v1/agents`, `GET /v1/agents/:name/schema`,
      `POST /v1/agents/:name/invoke`.
    - `mount_mcp` (feature `mcp-agent`, when at least one MCP server is
@@ -120,7 +123,7 @@ The subsystems it stitches together:
 | Agents | `agents/` + `nagent-agents` | Chat-agent subsystem (§2). |
 | MCP client | `mcp/` + `nagent-agents/src/agents/mcp/` | Remote MCP servers (streamable HTTP, official `rmcp` SDK) projected into the agent registry as `mcp_<server>_<tool>` agents. Operator-level servers from `[agents.mcp].servers[]` at boot + per-user servers from the `mcp_servers` table (migration `0016`) at request time. Feature `mcp-agent`; when off, `AppState.mcp` is `None` and the `/v1/mcp/servers*` routes are not mounted. |
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |
-| Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `prompts/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user named saved prompts (`saved_prompts` table via migration `0014`, plan 1795894436142). |
+| Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `blueprints/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user blueprints / tasks / run history (`blueprints`, `tasks`, `blueprint_runs` tables via migration `0020`, plan 1796228370881; replaced `saved_prompts`). |
 | TTS | `tts/` | Local Piper text-to-speech engine. Runtime-gated by `[tts].enabled` / `TTS_ENABLED`. |
 | Static frontend | `static/`, `static_assets.rs` | Vendored UI served by the static handler. |
 
@@ -371,21 +374,24 @@ OFF** (not in `all-agents`), and empty `allowed_roots` disables it.
 Config `[agents.local_exec]` + `LOCAL_EXEC_*` env vars. See
 `docs/integrations/local-exec.md`.
 
-The **saved prompts** routes (`prompts/routes.rs`, plan 1795894436142)
-are plain per-user CRUD over the `saved_prompts` table — never proxied
-to a third party: `GET /api/prompts`, `POST /api/prompts`,
-`PUT /api/prompts/:name`, `DELETE /api/prompts/:name`. They back the
-always-visible **Tasks** top-menu tab (`static/tasks.js`: list pane +
-sandbox editor with a "Try it in chat" button) and the `/name` slash
-commands in the chat composer (`chat.js` autocomplete over the same
-list). The prompt `name` is the slash-command handle; the
-`UNIQUE(user_id, name)` index is the duplicate protection, so a
-`/name` command can never be ambiguous (duplicate save → `409`).
-Running a prompt is client-side only: the composer expands `{var}`
-placeholders and sends the result as a normal user message through
-`globalThis.__nagentChat.send()` — no server execution path exists for
-prompts. `tasks.js` also exposes `globalThis.__nagentPrompts`
-(`list` / `expand`) so `chat.js` shares the same expansion code.
+The **blueprints** routes (`blueprints/routes.rs`, plan 1796228370881)
+are per-user CRUD over the `blueprints` / `tasks` / `blueprint_runs`
+tables (migration `0020`; the old `saved_prompts` table and its
+`/api/prompts*` routes were removed in the same migration):
+`GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/:name`,
+`POST …/duplicate`, `GET /api/blueprints/meta/node-types`,
+`POST /api/blueprints/:name/run` (SSE run stream),
+`GET/DELETE …/runs[/:run_id]`, and `/api/tasks*` CRUD. They back the
+**Blueprints** editor tab (`static/blueprints.js` +
+`static/blueprint-editor.js`), the always-visible **Tasks** tab
+(`static/tasks.js`: list of named tasks, each referencing one
+blueprint) and the `/name` slash commands in the chat composer
+(`chat.js` autocomplete over `/api/tasks`). The graph itself is stored
+as JSON and validated (DAG, ports, caps) by the pure
+`nagent-blueprints` crate before it reaches the DB. Running a
+blueprint happens only through `POST …/run` — the slash command opens
+the referenced blueprint's editor in run mode; no prompt is ever
+executed server-side implicitly.
 | `local_list_files` | `local-fs-agent` | Read-only recursive listing of one `[agents.local_fs].allowed_roots` root (optional glob, `max_files` cap, binary skip list). Sandboxed: canonicalised paths must stay inside the canonical root. Confirm-on-read (reads the user's disk). Plan 1795894436141 residual §2. |
 | `local_read_file` | `local-fs-agent` | Read-only read of one text file under an allowed root, capped at `min(max_file_bytes, max_total_bytes)`. Same sandbox; `..` traversal and symlink escapes refused. Confirm-on-read. Plan 1795894436141 residual §2. |
 | `local_exec` | `local-exec-agent` (default OFF) | Run one allowlisted command (argv array, no shell) with cwd inside the `allowed_roots` sandbox; `git` read-only verbs only; scrubbed child env; per-call timeout + output caps; redacted command rendering (AGENTS.md §6). Confirm-per-call. Plan 1796022909851 gap G1. |

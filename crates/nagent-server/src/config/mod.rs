@@ -26,6 +26,7 @@
 pub mod agents;
 pub mod allowed_origins;
 pub mod auth;
+pub mod blueprints;
 pub mod chat;
 pub mod documents;
 pub mod limits;
@@ -63,6 +64,7 @@ pub use auth::{
     AuthBackendKind, AuthConfig, AuthCredentialsConfig, AuthDbConfig, AuthOidcConfig,
     AuthPasskeyConfig, AuthPasswordConfig,
 };
+pub use blueprints::BlueprintsConfig;
 pub use chat::ChatConfig;
 pub use documents::DocumentsConfig;
 pub use limits::LimitsConfig;

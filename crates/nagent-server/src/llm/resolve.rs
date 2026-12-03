@@ -12,18 +12,14 @@
 //! per request (service `llm_provider_<name>`, field `api_key`) and
 //! never logged (AGENTS.md §6).
 
-use std::sync::Arc;
-
 use axum::http::HeaderMap;
 use secrecy::ExposeSecret;
 use uuid::Uuid;
 
-use crate::auth::session::AuthUser;
 use crate::config::{LlmConfig, LlmProvider};
 use crate::llm::client::LlmError;
 use crate::llm::providers::{vault_service, INTERNAL_PROVIDER_ID};
-use crate::state::AuthState;
-use crate::AppState;
+use crate::state::{AuthState, LlmState};
 
 /// Header carrying the explicit provider id for one request.
 pub const LLM_PROVIDER_HEADER: &str = "x-llm-provider";
@@ -94,17 +90,17 @@ pub fn filter_visible(models: Vec<String>, visible_models_raw: &str) -> Vec<Stri
 ///
 /// `model` is the raw `model` field of the request body (may be a
 /// `provider/model` full id). The header wins over the full id when
-/// both are present. `user` is `None` on the `auth.enabled = false`
+/// both are present. `user_id` is `None` on the `auth.enabled = false`
 /// path — user providers are then unavailable and only `internal`
 /// resolves.
 pub async fn resolve_upstream(
-    app: &Arc<AppState>,
+    llm: Option<&LlmState>,
     auth: Option<&AuthState>,
-    user: Option<&AuthUser>,
+    user_id: Option<Uuid>,
     headers: &HeaderMap,
     model: Option<String>,
 ) -> Result<ResolvedUpstream, LlmError> {
-    let Some(llm_state) = app.llm.as_ref() else {
+    let Some(llm_state) = llm else {
         return Err(LlmError::Disabled);
     };
     let internal = llm_state.client.cfg().clone();
@@ -134,7 +130,7 @@ pub async fn resolve_upstream(
         // UUID acts as the single implicit user's key.
         let mut internal = internal;
         if let Some(auth) = auth {
-            let uid = user.map(|u| u.id).unwrap_or_else(uuid::Uuid::nil);
+            let uid = user_id.unwrap_or_else(uuid::Uuid::nil);
             if let Ok(Some(ov)) = auth.store.for_user(uid).llm_internal_override().get().await {
                 if !ov.enabled {
                     return Err(LlmError::BadRequest(
@@ -157,7 +153,7 @@ pub async fn resolve_upstream(
     }
 
     // User provider: needs the auth backend and an authenticated user.
-    let (auth, user) = match (auth, user) {
+    let (auth, uid) = match (auth, user_id) {
         (Some(a), Some(u)) => (a, u),
         _ => {
             return Err(LlmError::BadRequest(format!(
@@ -167,7 +163,7 @@ pub async fn resolve_upstream(
     };
     let row = auth
         .store
-        .for_user(user.id)
+        .for_user(uid)
         .llm_providers()
         .get(provider_id)
         .await
@@ -181,7 +177,7 @@ pub async fn resolve_upstream(
     let api_key = match auth.credentials_key.as_ref() {
         Some(key) => match auth
             .store
-            .for_user(user.id)
+            .for_user(uid)
             .credentials()
             .fetch(&vault_service(&row.name), "api_key")
             .await
@@ -192,7 +188,7 @@ pub async fn resolve_upstream(
                     Ok(secret) => Some(secret.expose_secret().to_string()),
                     Err(e) => {
                         tracing::warn!(
-                            user_id = %user.id,
+                            user_id = %uid,
                             error = %e,
                             "failed to decrypt llm provider api_key; continuing without it"
                         );

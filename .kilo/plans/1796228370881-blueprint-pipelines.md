@@ -1,7 +1,26 @@
 # Plan — Blueprints: per-user node-graph pipelines (v2), powering the Tasks tool
 
-Status: **proposed, not started — v2 scope locked with the user on
-2026-12-02** (HEAD `b2f5c57`). Decisions locked with the user:
+Status: **implementation started 2026-12-02 — v3 anchors updated**
+(HEAD `fea52dd`). What changed since v2 was written and is reused:
+
+- **Multi-provider LLM has landed** (`cb29f97`, `fea52dd`): the
+  `llm.prompt` node's `model` field is now a **`provider/model` full
+  id** resolved exactly like the chat proxy —
+  `llm::resolve::split_full_id` + `llm::resolve::resolve_upstream`
+  (`llm/resolve.rs:100`, header `x-llm-provider` /
+  `LLM_PROVIDER_HEADER` at `:29`). The engine's LLM adapter calls
+  `resolve_upstream` with the node's full id and then does a
+  single-shot upstream call with the resolved `LlmConfig`. The model
+  picker is fed by the grouped `llm_models` in `/api/features`
+  (`http/features.rs:120`) / `GET /v1/models`.
+- **Migrations `0018`/`0019` are taken** (`0018_llm_providers`,
+  `0019_llm_internal_override`) → blueprint migrations are
+  **`0020_blueprints`** and **`0021_drop_saved_prompts`**.
+- Deleting the saved-prompts system also touches the settings export
+  (`auth/routes.rs:318` reads `saved_prompts()`) — it switches to
+  exporting blueprints + tasks.
+
+Decisions locked with the user:
 
 - **v1 node set is exactly five types, text output only** (no tool
   outputs; they arrive in v2 behind an approval card).
@@ -17,9 +36,9 @@ Status: **proposed, not started — v2 scope locked with the user on
   blueprint's `input.text` parameters (§1.1).
 
 Companion plans whose seams this one reuses: `1796220971384`
-(multi-provider LLM — the `provider/model` full-id vocabulary for the
-model picker, not landed yet), `1796053196518` (user skills —
-scoped-repo wiring).
+(multi-provider LLM — **landed** in `cb29f97`/`fea52dd`, provides the
+`provider/model` full-id vocabulary and `resolve_upstream`),
+`1796053196518` (user skills — scoped-repo wiring).
 
 Goal: let every authenticated user compose a **blueprint** — a directed
 acyclic graph of nodes (UE5/Comfy-style editor: palette → canvas →
@@ -81,10 +100,10 @@ deps). `nagent-agents` is **not** needed by the pure crate — tool
 outputs (v2) are a `Runtime::tool` call implemented server-side over
 `AgentRegistry` + `UserContext`.
 
-## 1. Data model — migrations `0018_blueprints` + `0019_drop_saved_prompts`
+## 1. Data model — migrations `0020_blueprints` + `0021_drop_saved_prompts`
 
 ```sql
--- 0018_blueprints.up.sql
+-- 0020_blueprints.up.sql
 CREATE TABLE IF NOT EXISTS blueprints (
     id          TEXT    NOT NULL PRIMARY KEY,
     user_id     TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -156,7 +175,7 @@ CREATE INDEX IF NOT EXISTS blueprint_runs_blueprint
   `[a-z0-9][a-z0-9-_]{0,40}`, UNIQUE violation → `Error::Conflict` →
   HTTP 409. Caps: `MAX_GRAPH_BYTES` 256 KiB, `MAX_RUN_RESULT_BYTES`
   1 MiB. Run rows pruned to `max_runs_per_blueprint` per blueprint.
-- Migration `0019_drop_saved_prompts`: **drops** `saved_prompts`
+- Migration `0021_drop_saved_prompts`: **drops** `saved_prompts`
   (user instruction: delete the existing prompt system outright — no
   data migration, the table and its rows go away) and removes the
   `/api/prompts*` routes, the `prompts/` server module, the
@@ -198,7 +217,7 @@ descriptors are contributed by the registered `InputProvider`s
 | `input.text` | input | none | `text` — overridable per run via `inputs[node_id]`; these are the blueprint's input parameters, i.e. what a task fills in | the text |
 | `input.github_pr` | input | none | `repo`, `number` (int or `"latest"`), `account?`, `mode`: `detail` \| `diff` \| `files` \| `commits` \| `comments` \| `reviews` \| `ci` | markdown/text slice of the PR, capped |
 | `input.shortcut_story` | input | none | `id?` or `query?`, `mode`: `detail` \| `comments` \| `search`, `limit?` | story detail / comments / search hits, capped |
-| `llm.prompt` | llm | any named ports; convention `input` = primary | `model` (plain id on the internal provider in v1 — `provider/model` full id once plan 1796220971384 lands), `system?`, `template` with `{{port}}` placeholders, `temperature?`, `max_tokens?`, `on_error`: `stop` \| `skip` | assistant text, capped; usage in meta |
+| `llm.prompt` | llm | any named ports; convention `input` = primary | `model` — a `provider/model` full id (bare id = `internal`), resolved via `llm::resolve::resolve_upstream`, `system?`, `template` with `{{port}}` placeholders, `temperature?`, `max_tokens?`, `on_error`: `stop` \| `skip` | assistant text, capped; usage in meta |
 | `output.text` | output | `in` | `format`: `text` \| `markdown` | passthrough; terminal sink stored in run result |
 
 Validation (in `nagent-blueprints::validate`, runs at save → 422 and
@@ -359,10 +378,9 @@ Editor layout (what the user sees):
   curve; in v1 each input pin accepts one edge (multi-edge = replace);
   click an edge to select, Del/button to remove.
 - **Inspector**: per-type config form. The `llm.prompt` model field is
-  a combobox fed by `GET /v1/models` (internal provider list in v1;
-  grouped `provider/model` full ids once plan 1796220971384 lands —
-  the editor stores whatever string the API returns, so no UI change
-  later). The template textarea autocompletes `{{…}}` with the names
+  a combobox fed by the grouped `llm_models` of `/api/features`
+  (`http/features.rs:120`) — `provider/model` full ids, multi-provider
+  landed in `cb29f97`. The template textarea autocompletes `{{…}}` with the names
   of the ports actually connected.
 - **Save/validation**: `PUT /api/blueprints/:name`; 422s (cycle,
   unknown port, bad config) are mapped back onto the offending nodes /
@@ -390,7 +408,7 @@ Editor layout (what the user sees):
 | Phase | Work | Risk |
 | --- | --- | --- |
 | 1 | `crates/nagent-blueprints` (model/validate/topo/render/engine/runtime) + unit tests (cycle, ports, render+fence, topo determinism, caps) — pure, no server | low |
-| 2 | Migrations `0018` (blueprints/tasks/blueprint_runs) + `0019` (drop `saved_prompts`, remove `/api/prompts*` + `prompts/` module + `saved_prompts.rs` repo + `mount_prompts`); `nagent-db/src/blueprints.rs` + `tasks.rs`; blueprint + task CRUD/meta routes; graph validation at save; `[blueprints]` config; `BlueprintsState`; audit rows; tests (404 scoping, 409, 422 cycle) | low — clones the prompts/mcp patterns it replaces |
+| 2 | Migrations `0020` (blueprints/tasks/blueprint_runs) + `0021` (drop `saved_prompts`, remove `/api/prompts*` + `prompts/` module + `saved_prompts.rs` repo + `mount_prompts` + the `auth/routes.rs:318` export ref); `nagent-db/src/blueprints.rs` + `tasks.rs`; blueprint + task CRUD/meta routes; graph validation at save; `[blueprints]` config; `BlueprintsState`; audit rows; tests (404 scoping, 409, 422 cycle) | low — clones the prompts/mcp patterns it replaces |
 | 3 | Server runtime: `GithubPrProvider`, `ShortcutStoryProvider`, `LlmCallerAdapter`; run SSE endpoint + run persistence + slots/limiter/timeout; engine tests via a stub `Runtime`; redaction tests (AGENTS.md §6) | medium — credential handling |
 | 4 | UI: Blueprints tab + list + SVG editor (palette/canvas/pins/edges/inspector, model combobox over `GET /v1/models`) + save-validation mapping; rewrite `tasks.js` as the task list; repoint the composer slash menu to `/api/tasks` | low-medium — biggest JS, zero-comment rule |
 | 5 | Run view (input-parameter form for `input.text` nodes, SSE live node states, animated edges, step drawer, markdown output, run history) | low-medium |

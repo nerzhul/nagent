@@ -1459,140 +1459,6 @@ mod memories {
     }
 }
 
-#[cfg(test)]
-mod saved_prompts {
-    use super::*;
-    use crate::saved_prompts::is_valid_name;
-    use crate::types::NewSavedPrompt;
-
-    fn req(name: &str) -> NewSavedPrompt {
-        NewSavedPrompt {
-            name: name.to_string(),
-            description: format!("desc for {name}"),
-            prompt: format!("prompt for {name} with {{repo}}"),
-            variables: "[\"repo\"]".to_string(),
-        }
-    }
-
-    #[test]
-    fn name_slug_validation() {
-        assert!(is_valid_name("pr-review"));
-        assert!(is_valid_name("a"));
-        assert!(is_valid_name("9lives"));
-        assert!(!is_valid_name(""));
-        assert!(!is_valid_name("Pr-Review"));
-        assert!(!is_valid_name("-lead"));
-        assert!(!is_valid_name("has space"));
-        assert!(!is_valid_name(&"x".repeat(42)));
-    }
-
-    #[cfg(feature = "db-sqlite")]
-    #[tokio::test]
-    async fn crud_and_conflict_and_scoping() {
-        let db = sqlite_db().await;
-        let alice = db
-            .admin()
-            .users
-            .create("alice@example.com", "Alice", "local", Some(b"h"))
-            .await
-            .unwrap();
-        let bob = db
-            .admin()
-            .users
-            .create("bob@example.com", "Bob", "local", Some(b"h"))
-            .await
-            .unwrap();
-
-        let created = db
-            .for_user(alice)
-            .saved_prompts()
-            .create(req("pr-review"))
-            .await
-            .expect("create");
-        assert_eq!(created.name, "pr-review");
-        assert_eq!(created.position, 0);
-        assert_eq!(created.variables, "[\"repo\"]");
-
-        let dup = db
-            .for_user(alice)
-            .saved_prompts()
-            .create(req("pr-review"))
-            .await;
-        assert!(
-            matches!(dup, Err(crate::Error::Conflict(_))),
-            "duplicate name must conflict, got {dup:?}"
-        );
-
-        let second = db
-            .for_user(alice)
-            .saved_prompts()
-            .create(req("backlog-summary"))
-            .await
-            .expect("create second");
-        assert_eq!(second.position, 1);
-
-        let list = db.for_user(alice).saved_prompts().list().await.unwrap();
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0].name, "pr-review");
-        assert_eq!(list[1].name, "backlog-summary");
-
-        let renamed = db
-            .for_user(alice)
-            .saved_prompts()
-            .update("pr-review", req("pr-audit"))
-            .await
-            .expect("update")
-            .expect("row exists");
-        assert_eq!(renamed.name, "pr-audit");
-        assert!(db
-            .for_user(alice)
-            .saved_prompts()
-            .get("pr-review")
-            .await
-            .unwrap()
-            .is_none());
-
-        let collide = db
-            .for_user(alice)
-            .saved_prompts()
-            .update("pr-audit", req("backlog-summary"))
-            .await;
-        assert!(matches!(collide, Err(crate::Error::Conflict(_))));
-
-        let bob_list = db.for_user(bob).saved_prompts().list().await.unwrap();
-        assert!(bob_list.is_empty(), "bob must not see alice's prompts");
-        let cross_get = db
-            .for_user(bob)
-            .saved_prompts()
-            .get("backlog-summary")
-            .await
-            .unwrap();
-        assert!(cross_get.is_none());
-        let cross_delete = db
-            .for_user(bob)
-            .saved_prompts()
-            .delete("backlog-summary")
-            .await
-            .unwrap();
-        assert_eq!(cross_delete, 0);
-
-        let affected = db
-            .for_user(alice)
-            .saved_prompts()
-            .delete("backlog-summary")
-            .await
-            .unwrap();
-        assert_eq!(affected, 1);
-        let missing = db
-            .for_user(alice)
-            .saved_prompts()
-            .update("nope", req("nope2"))
-            .await
-            .unwrap();
-        assert!(missing.is_none());
-    }
-}
-
 // ---- github_cache (persistent L2, plan 1795894436141 residual §1) --------
 
 #[cfg(test)]
@@ -2005,5 +1871,230 @@ mod mcp_servers {
         }
         assert_eq!(by_user.get(&alice).map(String::as_str), Some("a-srv"));
         assert_eq!(by_user.get(&bob).map(String::as_str), Some("b-srv"));
+    }
+}
+
+// ---- blueprints + tasks (plan 1796228370881, migration 0020) -------------
+
+#[cfg(test)]
+mod blueprints {
+    use super::*;
+    use crate::types::{NewBlueprint, NewBlueprintRun, NewTask};
+
+    fn bp(name: &str) -> NewBlueprint {
+        NewBlueprint {
+            name: name.to_string(),
+            description: format!("desc of {name}"),
+            graph: r#"{"version":1,"nodes":[],"edges":[]}"#.to_string(),
+        }
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn crud_conflict_and_scoping() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bob = db
+            .admin()
+            .users
+            .create("bob@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+
+        let created = db
+            .for_user(alice)
+            .blueprints()
+            .create(bp("pr-review"))
+            .await
+            .unwrap();
+        assert_eq!(created.name, "pr-review");
+
+        let dup = db
+            .for_user(alice)
+            .blueprints()
+            .create(bp("pr-review"))
+            .await;
+        assert!(matches!(dup, Err(crate::Error::Conflict(_))));
+
+        let got = db
+            .for_user(alice)
+            .blueprints()
+            .get("pr-review")
+            .await
+            .unwrap()
+            .expect("present");
+        assert_eq!(got.id, created.id);
+
+        // Cross-user: invisible (None), not an error.
+        assert!(db
+            .for_user(bob)
+            .blueprints()
+            .get("pr-review")
+            .await
+            .unwrap()
+            .is_none());
+
+        let updated = db
+            .for_user(alice)
+            .blueprints()
+            .update("pr-review", bp("pr-audit"))
+            .await
+            .unwrap()
+            .expect("updated");
+        assert_eq!(updated.name, "pr-audit");
+
+        assert_eq!(
+            db.for_user(alice)
+                .blueprints()
+                .delete("pr-audit")
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.for_user(alice)
+                .blueprints()
+                .delete("pr-audit")
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn runs_lifecycle_and_prune() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bp = db
+            .for_user(alice)
+            .blueprints()
+            .create(bp("pipe"))
+            .await
+            .unwrap();
+
+        let run = db
+            .for_user(alice)
+            .blueprints()
+            .start_run(NewBlueprintRun {
+                blueprint_id: bp.id,
+                inputs: "{}".to_string(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(run.status, "running");
+
+        let done = db
+            .for_user(alice)
+            .blueprints()
+            .finish_run(run.id, "ok", Some("{\"outputs\":{}}"), None)
+            .await
+            .unwrap()
+            .expect("finished");
+        assert_eq!(done.status, "ok");
+        assert!(done.finished_at.is_some());
+
+        let runs = db
+            .for_user(alice)
+            .blueprints()
+            .list_runs(bp.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(runs.len(), 1);
+
+        // Prune keeps the newest `keep` rows.
+        for _ in 0..5 {
+            let r = db
+                .for_user(alice)
+                .blueprints()
+                .start_run(NewBlueprintRun {
+                    blueprint_id: bp.id,
+                    inputs: "{}".to_string(),
+                })
+                .await
+                .unwrap();
+            db.for_user(alice)
+                .blueprints()
+                .finish_run(r.id, "ok", None, None)
+                .await
+                .unwrap();
+        }
+        let pruned = db
+            .for_user(alice)
+            .blueprints()
+            .prune_runs(bp.id, 2)
+            .await
+            .unwrap();
+        assert_eq!(pruned, 4);
+        let runs = db
+            .for_user(alice)
+            .blueprints()
+            .list_runs(bp.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(runs.len(), 2);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn tasks_reference_blueprints() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bp = db
+            .for_user(alice)
+            .blueprints()
+            .create(bp("pipe"))
+            .await
+            .unwrap();
+
+        let task = db
+            .for_user(alice)
+            .tasks()
+            .create(NewTask {
+                name: "review".to_string(),
+                blueprint_id: bp.id,
+            })
+            .await
+            .unwrap();
+        assert_eq!(task.blueprint_id, bp.id);
+
+        let dup = db
+            .for_user(alice)
+            .tasks()
+            .create(NewTask {
+                name: "review".to_string(),
+                blueprint_id: bp.id,
+            })
+            .await;
+        assert!(matches!(dup, Err(crate::Error::Conflict(_))));
+
+        // Deleting the blueprint cascades to the task.
+        db.for_user(alice)
+            .blueprints()
+            .delete("pipe")
+            .await
+            .unwrap();
+        assert!(db
+            .for_user(alice)
+            .tasks()
+            .get("review")
+            .await
+            .unwrap()
+            .is_none());
     }
 }

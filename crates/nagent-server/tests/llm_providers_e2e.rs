@@ -497,9 +497,9 @@ async fn resolve_upstream_routes_to_user_provider() {
     // No header, bare model → internal.
     let headers = axum::http::HeaderMap::new();
     let r = resolve_upstream(
-        &app,
+        app.llm.as_ref(),
         Some(auth),
-        Some(&auth_user),
+        Some(auth_user.id),
         &headers,
         Some("llama3.1".into()),
     )
@@ -516,9 +516,15 @@ async fn resolve_upstream_routes_to_user_provider() {
         LLM_PROVIDER_HEADER,
         axum::http::HeaderValue::from_static("perso"),
     );
-    let r = resolve_upstream(&app, Some(auth), Some(&auth_user), &headers, None)
-        .await
-        .expect("user provider resolves");
+    let r = resolve_upstream(
+        app.llm.as_ref(),
+        Some(auth),
+        Some(auth_user.id),
+        &headers,
+        None,
+    )
+    .await
+    .expect("user provider resolves");
     assert_eq!(r.provider_id, "perso");
     assert_eq!(r.cfg.base_url, "https://api.openai.com/v1");
     assert_eq!(
@@ -535,9 +541,9 @@ async fn resolve_upstream_routes_to_user_provider() {
     // `provider/model` full id selects the provider and strips the prefix.
     let headers = axum::http::HeaderMap::new();
     let r = resolve_upstream(
-        &app,
+        app.llm.as_ref(),
         Some(auth),
-        Some(&auth_user),
+        Some(auth_user.id),
         &headers,
         Some("perso/gpt-4o-mini".into()),
     )
@@ -552,9 +558,15 @@ async fn resolve_upstream_routes_to_user_provider() {
         LLM_PROVIDER_HEADER,
         axum::http::HeaderValue::from_static("ghost"),
     );
-    let err = resolve_upstream(&app, Some(auth), Some(&auth_user), &headers, None)
-        .await
-        .expect_err("unknown provider must fail");
+    let err = resolve_upstream(
+        app.llm.as_ref(),
+        Some(auth),
+        Some(auth_user.id),
+        &headers,
+        None,
+    )
+    .await
+    .expect_err("unknown provider must fail");
     assert!(err.to_string().contains("ghost"));
 }
 
@@ -711,9 +723,15 @@ async fn internal_override_edit_disable_and_enforce() {
     };
     let auth = state.auth.as_ref().expect("auth");
     let headers = axum::http::HeaderMap::new();
-    let err = resolve_upstream(&state, Some(auth), Some(&auth_user), &headers, None)
-        .await
-        .expect_err("disabled internal must not resolve");
+    let err = resolve_upstream(
+        state.llm.as_ref(),
+        Some(auth),
+        Some(auth_user.id),
+        &headers,
+        None,
+    )
+    .await
+    .expect_err("disabled internal must not resolve");
     assert!(
         err.to_string().contains("disabled"),
         "unexpected error: {err}"
@@ -723,9 +741,15 @@ async fn internal_override_edit_disable_and_enforce() {
         LLM_PROVIDER_HEADER,
         axum::http::HeaderValue::from_static("internal"),
     );
-    let err = resolve_upstream(&state, Some(auth), Some(&auth_user), &headers, None)
-        .await
-        .expect_err("header-selected disabled internal must not resolve");
+    let err = resolve_upstream(
+        state.llm.as_ref(),
+        Some(auth),
+        Some(auth_user.id),
+        &headers,
+        None,
+    )
+    .await
+    .expect_err("header-selected disabled internal must not resolve");
     assert!(err.to_string().contains("disabled"));
 
     // Re-enable → resolves again.
@@ -738,9 +762,15 @@ async fn internal_override_edit_disable_and_enforce() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let r = resolve_upstream(&state, Some(auth), Some(&auth_user), &headers, None)
-        .await
-        .expect("re-enabled internal resolves");
+    let r = resolve_upstream(
+        state.llm.as_ref(),
+        Some(auth),
+        Some(auth_user.id),
+        &headers,
+        None,
+    )
+    .await
+    .expect("re-enabled internal resolves");
     assert_eq!(r.provider_id, "internal");
 }
 
@@ -831,9 +861,15 @@ async fn llm_disabled_keeps_user_providers_alive() {
 
     // Internal is rejected even though the proxy itself is wired.
     let headers = axum::http::HeaderMap::new();
-    let err = resolve_upstream(&state, Some(auth), Some(&auth_user), &headers, None)
-        .await
-        .expect_err("internal must be rejected when llm.enabled=false");
+    let err = resolve_upstream(
+        state.llm.as_ref(),
+        Some(auth),
+        Some(auth_user.id),
+        &headers,
+        None,
+    )
+    .await
+    .expect_err("internal must be rejected when llm.enabled=false");
     assert!(
         err.to_string().contains("internal"),
         "unexpected error: {err}"
@@ -845,9 +881,15 @@ async fn llm_disabled_keeps_user_providers_alive() {
         LLM_PROVIDER_HEADER,
         axum::http::HeaderValue::from_static("perso"),
     );
-    let r = resolve_upstream(&state, Some(auth), Some(&auth_user), &headers, None)
-        .await
-        .expect("user provider resolves with llm.enabled=false");
+    let r = resolve_upstream(
+        state.llm.as_ref(),
+        Some(auth),
+        Some(auth_user.id),
+        &headers,
+        None,
+    )
+    .await
+    .expect("user provider resolves with llm.enabled=false");
     assert_eq!(r.provider_id, "perso");
     assert_eq!(r.cfg.base_url, "https://api.openai.com/v1");
 }

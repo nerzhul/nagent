@@ -64,6 +64,7 @@
 pub mod agents;
 pub mod app;
 pub mod auth;
+pub mod blueprints;
 pub mod chat;
 pub mod cli;
 pub mod config;
@@ -77,7 +78,6 @@ pub mod mcp;
 pub mod memories;
 pub mod oauth;
 pub mod probe;
-pub mod prompts;
 pub mod rate_limit;
 pub mod state;
 pub mod stt;

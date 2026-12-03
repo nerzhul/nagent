@@ -1,0 +1,790 @@
+//! HTTP surface of the blueprint subsystem (plan 1796228370881):
+//!
+//! - `GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/:name`,
+//!   `POST /api/blueprints/:name/duplicate`
+//! - `GET /api/blueprints/meta/node-types` — editor palette descriptors
+//! - `POST /api/blueprints/:name/run` — SSE run stream
+//! - `GET /api/blueprints/:name/runs`, `GET/DELETE …/runs/:run_id`
+//! - `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:name`,
+//!   `GET /api/tasks/:name/blueprint`
+//!
+//! All routes sit on the auth-protected subtree (they inherit
+//! `RequireAuth` + CSRF); every handler additionally re-checks CSRF on
+//! the mutating calls, exactly like the old `/api/prompts*` handlers.
+//! Graph validation failures map to `400 bad request` with the
+//! validator's message.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Extension as AxumExtension, Json, Router};
+use bytes::Bytes;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use nagent_blueprints::{Graph, RunEvent, ValidationLimits};
+use nagent_db::{NewBlueprint, NewBlueprintRun, NewTask};
+
+use crate::auth::error::AuthError;
+use crate::auth::middleware::check_csrf;
+use crate::auth::session::AuthUser;
+use crate::blueprints::BlueprintsState;
+use crate::AppState;
+
+const MAX_NAME_LEN: usize = 41;
+const MAX_DESCRIPTION_BYTES: usize = 512;
+
+fn is_valid_name(name: &str) -> bool {
+    let len = name.len();
+    if len == 0 || len > MAX_NAME_LEN {
+        return false;
+    }
+    let mut chars = name.chars();
+    let first = chars.next().unwrap();
+    (first.is_ascii_lowercase() || first.is_ascii_digit())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+fn blueprints_state(state: &Arc<AppState>) -> Result<&BlueprintsState, AuthError> {
+    state.blueprints.as_ref().ok_or_else(|| {
+        AuthError::Internal("blueprints subsystem disabled (BLUEPRINTS_ENABLED=false)".into())
+    })
+}
+
+fn auth_store(state: &Arc<AppState>) -> Result<nagent_db::Db, AuthError> {
+    Ok(state
+        .auth
+        .as_ref()
+        .ok_or(AuthError::Internal(
+            "/api/blueprints mounted without an auth backend".into(),
+        ))?
+        .store
+        .clone())
+}
+
+/// Validate a graph JSON string against the runtime's descriptors +
+/// the configured limits. Returns the parsed graph.
+fn parse_and_validate_graph(bp: &BlueprintsState, graph_raw: &str) -> Result<Graph, AuthError> {
+    let graph: Graph = serde_json::from_str(graph_raw)
+        .map_err(|e| AuthError::BadRequest(format!("invalid graph json: {e}")))?;
+    let descriptors = nagent_blueprints::descriptors_with(&*bp.runtime);
+    nagent_blueprints::validate_graph(
+        &graph,
+        &descriptors,
+        &ValidationLimits {
+            max_nodes: bp.cfg.max_nodes,
+            max_template_bytes: bp.cfg.max_template_bytes,
+            max_text_bytes: bp.cfg.max_text_bytes,
+        },
+    )
+    .map_err(|e| AuthError::BadRequest(format!("invalid graph: {e}")))?;
+    Ok(graph)
+}
+
+// ---- blueprint CRUD -------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlueprintBody {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub graph: Value,
+}
+
+fn validate_blueprint_body(
+    bp: &BlueprintsState,
+    body: &BlueprintBody,
+) -> Result<NewBlueprint, AuthError> {
+    let name = body.name.trim();
+    if !is_valid_name(name) {
+        return Err(AuthError::BadRequest(
+            "`name` must be a slug: 1-41 chars, starting with a lowercase letter or digit, \
+             then lowercase letters, digits, `-` or `_`"
+                .into(),
+        ));
+    }
+    if body.description.len() > MAX_DESCRIPTION_BYTES {
+        return Err(AuthError::BadRequest(format!(
+            "`description` must be at most {MAX_DESCRIPTION_BYTES} bytes"
+        )));
+    }
+    let graph_raw = serde_json::to_string(&body.graph)
+        .map_err(|e| AuthError::Internal(format!("graph encode: {e}")))?;
+    if graph_raw.len() > bp.cfg.max_graph_bytes {
+        return Err(AuthError::BadRequest(format!(
+            "`graph` exceeds max_graph_bytes ({})",
+            bp.cfg.max_graph_bytes
+        )));
+    }
+    parse_and_validate_graph(bp, &graph_raw)?;
+    Ok(NewBlueprint {
+        name: name.to_string(),
+        description: body.description.trim().to_string(),
+        graph: graph_raw,
+    })
+}
+
+fn blueprint_to_json(b: &nagent_db::BlueprintRow) -> Value {
+    let graph: Value = serde_json::from_str(&b.graph).unwrap_or(json!({}));
+    json!({
+        "id": b.id.to_string(),
+        "name": b.name,
+        "description": b.description,
+        "graph": graph,
+        "position": b.position,
+        "created_at": b.created_at.to_rfc3339(),
+        "updated_at": b.updated_at.to_rfc3339(),
+    })
+}
+
+pub async fn list_blueprints_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let rows = store
+        .for_user(user.id)
+        .blueprints()
+        .list()
+        .await
+        .map_err(AuthError::from)?;
+    let data: Vec<Value> = rows.iter().map(blueprint_to_json).collect();
+    Ok(Json(json!({ "data": data, "count": rows.len() })).into_response())
+}
+
+pub async fn create_blueprint_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<BlueprintBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let bp = blueprints_state(&state)?;
+    let req = validate_blueprint_body(bp, &body)?;
+    let store = auth_store(&state)?;
+    let created = store
+        .for_user(user.id)
+        .blueprints()
+        .create(req)
+        .await
+        .map_err(AuthError::from)?;
+    record_audit(&store, user.id, "blueprint_create_ok");
+    Ok((StatusCode::CREATED, Json(blueprint_to_json(&created))).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NamePath {
+    pub name: String,
+}
+
+pub async fn get_blueprint_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<NamePath>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let row = store
+        .for_user(user.id)
+        .blueprints()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    Ok(Json(blueprint_to_json(&row)).into_response())
+}
+
+pub async fn update_blueprint_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<NamePath>,
+    Json(body): Json<BlueprintBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let bp = blueprints_state(&state)?;
+    let req = validate_blueprint_body(bp, &body)?;
+    let store = auth_store(&state)?;
+    let updated = store
+        .for_user(user.id)
+        .blueprints()
+        .update(path.name.trim(), req)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    record_audit(&store, user.id, "blueprint_update_ok");
+    Ok(Json(blueprint_to_json(&updated)).into_response())
+}
+
+pub async fn delete_blueprint_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<NamePath>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let store = auth_store(&state)?;
+    let affected = store
+        .for_user(user.id)
+        .blueprints()
+        .delete(path.name.trim())
+        .await
+        .map_err(AuthError::from)?;
+    if affected == 0 {
+        return Err(AuthError::NotFound);
+    }
+    record_audit(&store, user.id, "blueprint_delete_ok");
+    Ok((StatusCode::NO_CONTENT, "").into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DuplicateBody {
+    pub name: String,
+}
+
+pub async fn duplicate_blueprint_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<NamePath>,
+    Json(body): Json<DuplicateBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let store = auth_store(&state)?;
+    let src = store
+        .for_user(user.id)
+        .blueprints()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let name = body.name.trim();
+    if !is_valid_name(name) {
+        return Err(AuthError::BadRequest(
+            "`name` must be a slug (see create)".into(),
+        ));
+    }
+    let created = store
+        .for_user(user.id)
+        .blueprints()
+        .create(NewBlueprint {
+            name: name.to_string(),
+            description: src.description.clone(),
+            graph: src.graph.clone(),
+        })
+        .await
+        .map_err(AuthError::from)?;
+    record_audit(&store, user.id, "blueprint_duplicate_ok");
+    Ok((StatusCode::CREATED, Json(blueprint_to_json(&created))).into_response())
+}
+
+// ---- node-type meta --------------------------------------------------------
+
+pub async fn node_types_handler(State(state): State<Arc<AppState>>) -> Result<Response, AuthError> {
+    let bp = blueprints_state(&state)?;
+    let descriptors = nagent_blueprints::descriptors_with(&*bp.runtime);
+    let data: Vec<Value> = descriptors
+        .values()
+        .map(|d| {
+            json!({
+                "type": d.type_id,
+                "category": d.category,
+                "input_ports": d.input_ports,
+                "has_output": d.has_output,
+                "hint": d.hint,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "data": data })).into_response())
+}
+
+// ---- run -------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct RunBody {
+    #[serde(default)]
+    pub inputs: HashMap<String, String>,
+}
+
+fn run_event_to_sse(event: &RunEvent) -> String {
+    let (event_name, data) = match event {
+        RunEvent::NodeStarted { node_id, node_type } => (
+            "node_started",
+            json!({ "node_id": node_id, "node_type": node_type }).to_string(),
+        ),
+        RunEvent::NodeOutput { node_id, output } => (
+            "node_output",
+            json!({ "node_id": node_id, "text": output.text, "meta": output.meta }).to_string(),
+        ),
+        RunEvent::NodeSkipped { node_id, reason } => (
+            "node_skipped",
+            json!({ "node_id": node_id, "reason": reason }).to_string(),
+        ),
+        RunEvent::NodeError { node_id, error } => (
+            "node_error",
+            json!({ "node_id": node_id, "error": error }).to_string(),
+        ),
+        RunEvent::RunFinished { result } => (
+            "run_finished",
+            json!({
+                "outputs": result.outputs.iter().map(|(k, v)| (k.clone(), json!({ "text": v.text, "meta": v.meta }))).collect::<serde_json::Map<String, Value>>(),
+                "warnings": result.warnings,
+            })
+            .to_string(),
+        ),
+        RunEvent::RunFailed { error } => (
+            "run_failed",
+            json!({ "error": error }).to_string(),
+        ),
+    };
+    format!("event: {event_name}\ndata: {data}\n\n")
+}
+
+pub async fn run_blueprint_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<NamePath>,
+    Json(body): Json<RunBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let bp = blueprints_state(&state)?.clone();
+    let store = auth_store(&state)?;
+    let row = store
+        .for_user(user.id)
+        .blueprints()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let graph = parse_and_validate_graph(&bp, &row.graph)?;
+
+    // Cap the run-time input overrides.
+    let mut inputs = body.inputs;
+    for (node_id, text) in inputs.iter_mut() {
+        if text.len() > bp.cfg.max_text_bytes {
+            return Err(AuthError::BadRequest(format!(
+                "input override for node `{node_id}` exceeds max_text_bytes"
+            )));
+        }
+    }
+    let inputs_json = serde_json::to_string(&inputs)
+        .map_err(|e| AuthError::Internal(format!("inputs encode: {e}")))?;
+
+    let permit = match bp.run_slots.clone().try_acquire_owned() {
+        Ok(p) => p,
+        Err(_) => {
+            return Err(AuthError::RateLimited {
+                retry_after_secs: 5,
+            })
+        }
+    };
+
+    let run = store
+        .for_user(user.id)
+        .blueprints()
+        .start_run(NewBlueprintRun {
+            blueprint_id: row.id,
+            inputs: inputs_json,
+        })
+        .await
+        .map_err(AuthError::from)?;
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(64);
+    let store2 = store.clone();
+    let runtime = bp.runtime.clone();
+    let engine = bp.engine.clone();
+    let cfg = bp.cfg.clone();
+    let user_id = user.id;
+    let run_id = run.id;
+    let blueprint_id = row.id;
+
+    tokio::spawn(async move {
+        let _permit = permit;
+        let deadline = std::time::Instant::now() + Duration::from_secs(cfg.max_run_seconds);
+        let ctx = nagent_blueprints::RunCtx {
+            user_id,
+            run_id,
+            deadline,
+            max_node_output_bytes: cfg.max_node_output_bytes,
+        };
+        let tx = tx;
+        let emit = |event: RunEvent| {
+            let frame = run_event_to_sse(&event);
+            let _ = tx.try_send(Ok(Bytes::from(frame)));
+        };
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(cfg.max_run_seconds),
+            engine.run(&graph, &inputs, &ctx, &*runtime, &mut |e| emit(e)),
+        )
+        .await;
+        let (status, result_json, error) = match outcome {
+            Ok(Ok(result)) => {
+                let outputs: serde_json::Map<String, Value> = result
+                    .outputs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), json!({ "text": v.text, "meta": v.meta })))
+                    .collect();
+                let mut payload =
+                    json!({ "outputs": Value::Object(outputs), "warnings": result.warnings });
+                let raw = payload.to_string();
+                let capped = if raw.len() > cfg.max_run_result_bytes {
+                    payload["truncated"] = json!(true);
+                    payload.to_string()
+                } else {
+                    raw
+                };
+                ("ok", Some(capped), None)
+            }
+            Ok(Err(e)) => ("failed", None, Some(e.to_string())),
+            Err(_) => ("failed", None, Some("run deadline exceeded".to_string())),
+        };
+        let _ = store2
+            .for_user(user_id)
+            .blueprints()
+            .finish_run(run_id, status, result_json.as_deref(), error.as_deref())
+            .await;
+        let _ = store2
+            .for_user(user_id)
+            .blueprints()
+            .prune_runs(blueprint_id, cfg.max_runs_per_blueprint)
+            .await;
+        record_audit(
+            &store2,
+            user_id,
+            if status == "ok" {
+                "blueprint_run_ok"
+            } else {
+                "blueprint_run_failed"
+            },
+        );
+        let _ = tx.try_send(Ok(Bytes::from("data: [DONE]\n\n")));
+    });
+
+    let stream = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx));
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(axum::http::header::CONTENT_TYPE, "text/event-stream")
+        .header(axum::http::header::CACHE_CONTROL, "no-cache")
+        .body(Body::from_stream(stream))
+        .map_err(|e| AuthError::Internal(format!("sse response: {e}")))
+}
+
+// ---- run history -----------------------------------------------------------
+
+fn run_to_json(r: &nagent_db::BlueprintRunRow) -> Value {
+    json!({
+        "id": r.id.to_string(),
+        "blueprint_id": r.blueprint_id.to_string(),
+        "status": r.status,
+        "inputs": serde_json::from_str::<Value>(&r.inputs).unwrap_or(json!({})),
+        "result": r.result.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()),
+        "error": r.error,
+        "started_at": r.started_at.to_rfc3339(),
+        "finished_at": r.finished_at.map(|t| t.to_rfc3339()),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RunPath {
+    pub name: String,
+    pub run_id: String,
+}
+
+pub async fn list_runs_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<NamePath>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let bp_row = store
+        .for_user(user.id)
+        .blueprints()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let runs = store
+        .for_user(user.id)
+        .blueprints()
+        .list_runs(bp_row.id, 50)
+        .await
+        .map_err(AuthError::from)?;
+    let data: Vec<Value> = runs.iter().map(run_to_json).collect();
+    Ok(Json(json!({ "data": data, "count": runs.len() })).into_response())
+}
+
+pub async fn get_run_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RunPath>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let bp_row = store
+        .for_user(user.id)
+        .blueprints()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let run_id = uuid::Uuid::parse_str(&path.run_id)
+        .map_err(|_| AuthError::BadRequest("bad run id".into()))?;
+    let run = store
+        .for_user(user.id)
+        .blueprints()
+        .get_run(bp_row.id, run_id)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    Ok(Json(run_to_json(&run)).into_response())
+}
+
+pub async fn delete_run_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<RunPath>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let store = auth_store(&state)?;
+    let run_id = uuid::Uuid::parse_str(&path.run_id)
+        .map_err(|_| AuthError::BadRequest("bad run id".into()))?;
+    let affected = store
+        .for_user(user.id)
+        .blueprints()
+        .delete_run(run_id)
+        .await
+        .map_err(AuthError::from)?;
+    if affected == 0 {
+        return Err(AuthError::NotFound);
+    }
+    Ok((StatusCode::NO_CONTENT, "").into_response())
+}
+
+// ---- tasks -----------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskBody {
+    pub name: String,
+    /// Blueprint name (not id) — resolved against the caller's rows.
+    pub blueprint: String,
+}
+
+fn task_to_json(t: &nagent_db::TaskRow, blueprint_name: Option<&str>) -> Value {
+    json!({
+        "id": t.id.to_string(),
+        "name": t.name,
+        "blueprint_id": t.blueprint_id.to_string(),
+        "blueprint": blueprint_name,
+        "position": t.position,
+        "created_at": t.created_at.to_rfc3339(),
+        "updated_at": t.updated_at.to_rfc3339(),
+    })
+}
+
+pub async fn list_tasks_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let tasks = store
+        .for_user(user.id)
+        .tasks()
+        .list()
+        .await
+        .map_err(AuthError::from)?;
+    let blueprints = store
+        .for_user(user.id)
+        .blueprints()
+        .list()
+        .await
+        .map_err(AuthError::from)?;
+    let data: Vec<Value> = tasks
+        .iter()
+        .map(|t| {
+            let name = blueprints
+                .iter()
+                .find(|b| b.id == t.blueprint_id)
+                .map(|b| b.name.as_str());
+            task_to_json(t, name)
+        })
+        .collect();
+    Ok(Json(json!({ "data": data, "count": tasks.len() })).into_response())
+}
+
+async fn resolve_blueprint_id(
+    store: &nagent_db::Db,
+    user_id: uuid::Uuid,
+    blueprint_name: &str,
+) -> Result<uuid::Uuid, AuthError> {
+    store
+        .for_user(user_id)
+        .blueprints()
+        .get(blueprint_name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .map(|b| b.id)
+        .ok_or(AuthError::NotFound)
+}
+
+pub async fn create_task_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<TaskBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let name = body.name.trim();
+    if !is_valid_name(name) {
+        return Err(AuthError::BadRequest(
+            "`name` must be a slug (it becomes the /name command)".into(),
+        ));
+    }
+    let store = auth_store(&state)?;
+    let blueprint_id = resolve_blueprint_id(&store, user.id, &body.blueprint).await?;
+    let created = store
+        .for_user(user.id)
+        .tasks()
+        .create(NewTask {
+            name: name.to_string(),
+            blueprint_id,
+        })
+        .await
+        .map_err(AuthError::from)?;
+    record_audit(&store, user.id, "task_create_ok");
+    Ok((
+        StatusCode::CREATED,
+        Json(task_to_json(&created, Some(body.blueprint.trim()))),
+    )
+        .into_response())
+}
+
+pub async fn update_task_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<NamePath>,
+    Json(body): Json<TaskBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let name = body.name.trim();
+    if !is_valid_name(name) {
+        return Err(AuthError::BadRequest("`name` must be a slug".into()));
+    }
+    let store = auth_store(&state)?;
+    let blueprint_id = resolve_blueprint_id(&store, user.id, &body.blueprint).await?;
+    let updated = store
+        .for_user(user.id)
+        .tasks()
+        .update(
+            path.name.trim(),
+            NewTask {
+                name: name.to_string(),
+                blueprint_id,
+            },
+        )
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    record_audit(&store, user.id, "task_update_ok");
+    Ok(Json(task_to_json(&updated, Some(body.blueprint.trim()))).into_response())
+}
+
+pub async fn delete_task_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<NamePath>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let store = auth_store(&state)?;
+    let affected = store
+        .for_user(user.id)
+        .tasks()
+        .delete(path.name.trim())
+        .await
+        .map_err(AuthError::from)?;
+    if affected == 0 {
+        return Err(AuthError::NotFound);
+    }
+    record_audit(&store, user.id, "task_delete_ok");
+    Ok((StatusCode::NO_CONTENT, "").into_response())
+}
+
+pub async fn task_blueprint_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<NamePath>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let task = store
+        .for_user(user.id)
+        .tasks()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let bp = store
+        .for_user(user.id)
+        .blueprints()
+        .get_by_id(task.blueprint_id)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    Ok(Json(blueprint_to_json(&bp)).into_response())
+}
+
+// ---- audit -----------------------------------------------------------------
+
+fn record_audit(store: &nagent_db::Db, user_id: uuid::Uuid, kind: &str) {
+    store.admin().events.record(nagent_db::NewAuthEvent {
+        user_id: Some(user_id),
+        kind: kind.to_string(),
+        provider: "blueprints".to_string(),
+        target_service: None,
+        ip: None,
+        user_agent: None,
+    });
+}
+
+// ---- router ----------------------------------------------------------------
+
+pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    let _ = state;
+    Router::new()
+        .route(
+            "/api/blueprints",
+            get(list_blueprints_handler).post(create_blueprint_handler),
+        )
+        .route("/api/blueprints/meta/node-types", get(node_types_handler))
+        .route(
+            "/api/blueprints/:name",
+            get(get_blueprint_handler)
+                .put(update_blueprint_handler)
+                .delete(delete_blueprint_handler),
+        )
+        .route(
+            "/api/blueprints/:name/duplicate",
+            post(duplicate_blueprint_handler),
+        )
+        .route("/api/blueprints/:name/run", post(run_blueprint_handler))
+        .route("/api/blueprints/:name/runs", get(list_runs_handler))
+        .route(
+            "/api/blueprints/:name/runs/:run_id",
+            get(get_run_handler).delete(delete_run_handler),
+        )
+        .route(
+            "/api/tasks",
+            get(list_tasks_handler).post(create_task_handler),
+        )
+        .route(
+            "/api/tasks/:name",
+            put(update_task_handler).delete(delete_task_handler),
+        )
+        .route("/api/tasks/:name/blueprint", get(task_blueprint_handler))
+}

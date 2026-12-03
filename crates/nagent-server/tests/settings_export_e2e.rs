@@ -253,7 +253,7 @@ async fn export_rejects_account_without_local_password() {
 }
 
 #[tokio::test]
-async fn export_with_correct_password_returns_preferences_integrations_and_prompts() {
+async fn export_with_correct_password_returns_preferences_integrations_blueprints_tasks() {
     let h = boot().await;
     let resp = post_export(&h, Some(&h.bearer), PASSWORD).await;
     assert_eq!(resp.status(), reqwest::StatusCode::OK);
@@ -278,6 +278,7 @@ async fn export_with_correct_password_returns_preferences_integrations_and_promp
     assert_eq!(caldav["url"], "https://dav.example.com/cal/");
     assert_eq!(caldav["password"], "s3cr3t-p4ss");
 
-    assert!(body["prompts"].is_array());
+    assert!(body["blueprints"].is_array());
+    assert!(body["tasks"].is_array());
     assert_eq!(body["app"], "nagent");
 }
