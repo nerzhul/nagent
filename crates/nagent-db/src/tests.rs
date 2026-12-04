@@ -2068,6 +2068,7 @@ mod blueprints {
             .create(NewTask {
                 name: "review".to_string(),
                 blueprint_id: bp.id,
+                params: "{}".to_string(),
             })
             .await
             .unwrap();
@@ -2079,6 +2080,7 @@ mod blueprints {
             .create(NewTask {
                 name: "review".to_string(),
                 blueprint_id: bp.id,
+                params: "{}".to_string(),
             })
             .await;
         assert!(matches!(dup, Err(crate::Error::Conflict(_))));
@@ -2096,5 +2098,76 @@ mod blueprints {
             .await
             .unwrap()
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn task_params_round_trip_and_remove_param_keys() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("bob@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bp = db
+            .for_user(alice)
+            .blueprints()
+            .create(bp("pipe"))
+            .await
+            .unwrap();
+
+        let params = r#"{"t1":{"text":"hello"},"t2":{"mode":"search"}}"#;
+        let task = db
+            .for_user(alice)
+            .tasks()
+            .create(NewTask {
+                name: "review".to_string(),
+                blueprint_id: bp.id,
+                params: params.to_string(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(task.params, params);
+
+        let updated = db
+            .for_user(alice)
+            .tasks()
+            .update(
+                "review",
+                NewTask {
+                    name: "review".to_string(),
+                    blueprint_id: bp.id,
+                    params: r#"{"t1":{"text":"bye"}}"#.to_string(),
+                },
+            )
+            .await
+            .unwrap()
+            .expect("task exists");
+        assert_eq!(updated.params, r#"{"t1":{"text":"bye"}}"#);
+
+        // set_params overwrites the stored JSON verbatim.
+        let changed = db
+            .for_user(alice)
+            .tasks()
+            .set_params("review", "{}")
+            .await
+            .unwrap();
+        assert_eq!(changed, 1);
+        let after = db
+            .for_user(alice)
+            .tasks()
+            .get("review")
+            .await
+            .unwrap()
+            .expect("task exists");
+        assert_eq!(after.params, "{}");
+
+        let changed = db
+            .for_user(alice)
+            .tasks()
+            .set_params("ghost", "{}")
+            .await
+            .unwrap();
+        assert_eq!(changed, 0);
     }
 }

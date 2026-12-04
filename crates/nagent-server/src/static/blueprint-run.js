@@ -106,9 +106,9 @@
     return n ? (n.name || n.type) : nodeId;
   }
 
-  function openDrawer(name) {
+  function openDrawer(name, titleOverride) {
     currentName = name;
-    if (els.title) els.title.textContent = `Run ${name}`;
+    if (els.title) els.title.textContent = titleOverride || `Run ${name}`;
     if (els.drawer) els.drawer.hidden = false;
   }
 
@@ -157,7 +157,7 @@
     if (d) d.textContent = detail || "";
   }
 
-  function buildRunForm(bp) {
+  function buildRunForm(bp, storedParams) {
     if (!els.form) return;
     els.form.textContent = "";
     const params = inputTextNodes(bp);
@@ -174,7 +174,10 @@
       span.textContent = node.name || node.id;
       const ta = document.createElement("textarea");
       ta.rows = 3;
-      ta.value = (node.config && node.config.text) || "";
+      const stored = storedParams && storedParams[node.id];
+      ta.value = stored && typeof stored.text === "string"
+        ? stored.text
+        : ((node.config && node.config.text) || "");
       ta.dataset.nodeId = node.id;
       ta.placeholder = "Value for this run…";
       label.appendChild(span);
@@ -280,7 +283,7 @@
     setStep("__run__", "run", "failed", message);
   }
 
-  async function start(name) {
+  async function start(name, opts) {
     let bp;
     try {
       bp = await fetchBlueprint(name);
@@ -288,9 +291,40 @@
       showError(`Could not open ${name}: ${err.message}`);
       return;
     }
-    openDrawer(name);
+    openDrawer(name, opts && opts.title);
     resetSteps();
-    buildRunForm(bp);
+    buildRunForm(bp, opts && opts.params);
+  }
+
+  async function streamRun(url, body, bp) {
+    const resp = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { ...csrfHeaders(), "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      let msg = `HTTP ${resp.status}`;
+      try {
+        const errBody = await resp.json();
+        if (errBody && typeof errBody.error === "string") msg = errBody.error;
+      } catch (_e) { /* keep status */ }
+      throw new Error(msg);
+    }
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        if (!handleSseBlock(block, bp)) return;
+      }
+    }
   }
 
   async function submitRun(ev) {
@@ -299,36 +333,51 @@
     const bp = await fetchBlueprint(currentName);
     resetSteps();
     running = true;
-    const inputs = collectInputs();
     try {
-      const resp = await fetch(`${BASE_PATH}/${encodeURIComponent(currentName)}/run`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { ...csrfHeaders(), "content-type": "application/json", accept: "text/event-stream" },
-        body: JSON.stringify({ inputs }),
-      });
-      if (!resp.ok) {
-        let msg = `HTTP ${resp.status}`;
-        try {
-          const body = await resp.json();
-          if (body && typeof body.error === "string") msg = body.error;
-        } catch (_e) { /* keep status */ }
-        throw new Error(msg);
-      }
-      const reader = resp.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let idx;
-        while ((idx = buf.indexOf("\n\n")) >= 0) {
-          const block = buf.slice(0, idx);
-          buf = buf.slice(idx + 2);
-          if (!handleSseBlock(block, bp)) { running = false; return; }
-        }
-      }
+      await streamRun(
+        `${BASE_PATH}/${encodeURIComponent(currentName)}/run`,
+        { inputs: collectInputs() },
+        bp,
+      );
+    } catch (err) {
+      setStep("__run__", "run", "failed", err.message);
+    } finally {
+      running = false;
+    }
+  }
+
+  async function runTask(taskName) {
+    if (running) return;
+    let task = null;
+    try {
+      const body = await apiFetch("/api/tasks");
+      task = ((body && body.data) || []).find((t) => t.name === taskName) || null;
+    } catch (err) {
+      showError(`Could not load tasks: ${err.message}`);
+      return;
+    }
+    if (!task) {
+      showError(`Task /${taskName} not found.`);
+      return;
+    }
+    if (!task.blueprint) {
+      showError(`Task /${taskName} has no blueprint anymore.`);
+      return;
+    }
+    let bp;
+    try {
+      bp = await apiFetch(`/api/tasks/${encodeURIComponent(taskName)}/blueprint`);
+    } catch (err) {
+      showError(`Could not load blueprint ${task.blueprint}: ${err.message}`);
+      return;
+    }
+    currentName = task.blueprint;
+    openDrawer(task.blueprint, `Run /${taskName}`);
+    resetSteps();
+    buildRunForm(bp, task.params);
+    running = true;
+    try {
+      await streamRun(`/api/tasks/${encodeURIComponent(taskName)}/run`, {}, bp);
     } catch (err) {
       setStep("__run__", "run", "failed", err.message);
     } finally {
@@ -449,5 +498,6 @@
     close: closeDrawer,
     showHistory,
     viewRun,
+    runTask,
   };
 })();

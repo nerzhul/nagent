@@ -6717,14 +6717,9 @@ header .subtitle {
 }
 .tasks-body {
   display: grid;
-  grid-template-columns: minmax(18rem, 2fr) minmax(22rem, 3fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
-}
-@media (max-width: 900px) {
-  .tasks-body {
-    grid-template-columns: 1fr;
-  }
 }
 .tasks-list {
   list-style: none;
@@ -6784,11 +6779,9 @@ header .subtitle {
 .tasks-item-desc {
   font-size: 0.85rem;
   opacity: 0.75;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
   flex: 1;
+  overflow-wrap: anywhere;
 }
 .tasks-var-chips {
   display: inline-flex;
@@ -6808,15 +6801,26 @@ header .subtitle {
   flex-shrink: 0;
 }
 .tasks-sandbox {
-  border: 1px solid var(--chat-input-border, #444);
-  border-radius: 0.7rem;
-  padding: 1rem 1.1rem;
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(560px, 100vw);
+  z-index: 1001;
+  overflow-y: auto;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0;
+  padding: 1.2rem 1.4rem;
   display: flex;
   flex-direction: column;
   gap: 0.8rem;
-  background: rgba(127, 127, 127, 0.05);
-  position: sticky;
-  top: 1rem;
+  background: var(--chat-modal-bg, #1d1f23);
+  color: var(--chat-modal-fg, #f1f1f1);
+  box-shadow: -24px 0 80px rgba(0, 0, 0, 0.35), -4px 0 24px rgba(0, 0, 0, 0.25);
+  animation: chat-integration-slide-in var(--dur-pop-in) var(--ease-spring-out);
+}
+.tasks-sandbox[hidden] {
+  display: none;
 }
 .tasks-sandbox-header {
   display: flex;
@@ -7086,6 +7090,8 @@ dialog.confirm-dialog[open]::backdrop {
   flex-direction: column;
   gap: 0.9rem;
   max-width: 72rem;
+  margin: 0 auto;
+  width: 100%;
 }
 
 .bp-editor {
@@ -7762,4 +7768,34 @@ dialog.confirm-dialog[open]::backdrop {
   border-radius: 6px;
   font-family: inherit;
   font-size: 0.9rem;
+}
+
+.tasks-item--invalid {
+  border-color: var(--error);
+}
+.tasks-item--invalid .tasks-item-name,
+.tasks-item--invalid .tasks-item-desc {
+  color: var(--error);
+  opacity: 1;
+}
+.tasks-params {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.tasks-params[hidden] {
+  display: none;
+}
+.tasks-param-node {
+  border: 1px solid var(--chat-input-border, #444);
+  border-radius: 0.55rem;
+  padding: 0.6rem 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.tasks-param-node > h4 {
+  margin: 0;
+  font-size: 0.8rem;
+  opacity: 0.85;
 }

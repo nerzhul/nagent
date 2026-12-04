@@ -248,10 +248,10 @@
     }
   }
 
-  async function openRun(name) {
+  async function openRun(name, opts) {
     await openEditor(name);
     if (window.__nagentBlueprintRun?.start) {
-      window.__nagentBlueprintRun.start(name);
+      window.__nagentBlueprintRun.start(name, opts);
     }
   }
 

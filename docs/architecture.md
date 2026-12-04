@@ -377,20 +377,31 @@ Config `[agents.local_exec]` + `LOCAL_EXEC_*` env vars. See
 The **blueprints** routes (`blueprints/routes.rs`, plan 1796228370881)
 are per-user CRUD over the `blueprints` / `tasks` / `blueprint_runs`
 tables (migration `0020`; the old `saved_prompts` table and its
-`/api/prompts*` routes were removed in the same migration):
+`/api/prompts*` routes were removed in the same migration; the
+`tasks.params` column storing per-input values was added in migration
+`0021`):
 `GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/:name`,
 `POST …/duplicate`, `GET /api/blueprints/meta/node-types`,
 `POST /api/blueprints/:name/run` (SSE run stream),
-`GET/DELETE …/runs[/:run_id]`, and `/api/tasks*` CRUD. They back the
+`GET/DELETE …/runs[/:run_id]`, and `/api/tasks*` CRUD plus
+`GET /api/tasks/:name/blueprint` and `POST /api/tasks/:name/run` (SSE
+run with the task's stored `params`: `input.text` entries become
+run-time overrides, other `input.*` entries are merged into the node
+config for that run). Tasks list with `params` and `missing_inputs`
+(input node ids of the current blueprint with no stored value);
+blueprint updates that drop `input.*` nodes prune those entries from
+every referencing task's `params`. They back the
 **Blueprints** editor tab (`static/blueprints.js` +
 `static/blueprint-editor.js`), the always-visible **Tasks** tab
 (`static/tasks.js`: list of named tasks, each referencing one
-blueprint) and the `/name` slash commands in the chat composer
+blueprint and its stored input values) and the `/name` slash commands
+in the chat composer
 (`chat.js` autocomplete over `/api/tasks`). The graph itself is stored
 as JSON and validated (DAG, ports, caps) by the pure
 `nagent-blueprints` crate before it reaches the DB. Running a
-blueprint happens only through `POST …/run` — the slash command opens
-the referenced blueprint's editor in run mode; no prompt is ever
+blueprint happens only through `POST …/run` (blueprint or task) — the
+slash command opens the referenced blueprint's editor in run mode
+prefilled with the task's params; no prompt is ever
 executed server-side implicitly.
 | `local_list_files` | `local-fs-agent` | Read-only recursive listing of one `[agents.local_fs].allowed_roots` root (optional glob, `max_files` cap, binary skip list). Sandboxed: canonicalised paths must stay inside the canonical root. Confirm-on-read (reads the user's disk). Plan 1795894436141 residual §2. |
 | `local_read_file` | `local-fs-agent` | Read-only read of one text file under an allowed root, capped at `min(max_file_bytes, max_total_bytes)`. Same sandbox; `..` traversal and symlink escapes refused. Confirm-on-read. Plan 1795894436141 residual §2. |

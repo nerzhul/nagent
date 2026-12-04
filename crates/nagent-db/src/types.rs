@@ -343,13 +343,15 @@ pub struct NewBlueprint {
 }
 
 /// One row of the `tasks` table: a named reference to a blueprint.
-/// The blueprint's `input.text` nodes are the parameters the user
-/// fills when running the task.
+/// `params` is the JSON object `{node_id: {field: value}}` of stored
+/// values for the blueprint's `input.*` nodes, reused on every run.
 #[derive(Debug, Clone)]
 pub struct TaskRow {
     pub id: Uuid,
     pub name: String,
     pub blueprint_id: Uuid,
+    /// JSON object text (`{}` when empty).
+    pub params: String,
     pub position: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -360,6 +362,8 @@ pub struct TaskRow {
 pub struct NewTask {
     pub name: String,
     pub blueprint_id: Uuid,
+    /// JSON object text of stored input values (`{}` when empty).
+    pub params: String,
 }
 
 /// One row of the `blueprint_runs` table: one execution of a

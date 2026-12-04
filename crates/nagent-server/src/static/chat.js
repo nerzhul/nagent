@@ -6762,7 +6762,7 @@ function applySlashMatch(p) {
   closeSlashMenu();
   input.focus();
   if (p.blueprint && window.__nagentBlueprints?.openRun) {
-    window.__nagentBlueprints.openRun(p.blueprint);
+    window.__nagentBlueprints.openRun(p.blueprint, { params: p.params });
   }
 }
 

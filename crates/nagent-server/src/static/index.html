@@ -596,7 +596,9 @@
       <p id="tasks-status" class="tasks-status" role="status" aria-live="polite"></p>
       <div class="tasks-body">
         <ul id="tasks-list" class="tasks-list"></ul>
-        <section id="tasks-sandbox" class="tasks-sandbox" hidden>
+      </div>
+      <div id="tasks-backdrop" class="chat-integration-overlay" hidden></div>
+      <section id="tasks-sandbox" class="tasks-sandbox" hidden>
           <header class="tasks-sandbox-header">
             <h3 id="tasks-sandbox-title">New task</h3>
             <button id="tasks-sandbox-close" type="button" class="ghost">Close</button>
@@ -612,6 +614,7 @@
               <select id="tasks-f-blueprint"></select>
             </label>
           </div>
+          <div id="tasks-f-params" class="tasks-params" hidden></div>
           <p id="tasks-sandbox-error" class="tasks-error" role="alert" hidden></p>
           <div class="tasks-sandbox-actions">
             <button id="tasks-f-save" type="button" class="primary">Save</button>
@@ -666,8 +669,8 @@
         <span class="bp-editor-spacer"></span>
         <button id="bp-runs-btn" type="button" class="ghost">Runs</button>
         <button id="bp-run-btn" type="button" class="primary">Run</button>
-        <button id="bp-save-btn" type="button" class="primary">Save</button>
         <button id="bp-dup-btn" type="button" class="ghost">Duplicate</button>
+        <button id="bp-save-btn" type="button" class="primary">Save</button>
         <button id="bp-del-btn" type="button" class="ghost danger">Delete</button>
       </header>
       <p id="bp-editor-status" class="tasks-status" role="status" aria-live="polite"></p>

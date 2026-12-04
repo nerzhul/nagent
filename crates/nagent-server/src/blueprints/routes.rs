@@ -6,7 +6,8 @@
 //! - `POST /api/blueprints/:name/run` — SSE run stream
 //! - `GET /api/blueprints/:name/runs`, `GET/DELETE …/runs/:run_id`
 //! - `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:name`,
-//!   `GET /api/tasks/:name/blueprint`
+//!   `GET /api/tasks/:name/blueprint`, `POST /api/tasks/:name/run` (SSE,
+//!   runs the blueprint with the task's stored input params)
 //!
 //! All routes sit on the auth-protected subtree (they inherit
 //! `RequireAuth` + CSRF); every handler additionally re-checks CSRF on
@@ -39,6 +40,7 @@ use crate::AppState;
 
 const MAX_NAME_LEN: usize = 41;
 const MAX_DESCRIPTION_BYTES: usize = 512;
+const MAX_PARAMS_BYTES: usize = 64 * 1024;
 
 fn is_valid_name(name: &str) -> bool {
     let len = name.len();
@@ -210,6 +212,12 @@ pub async fn update_blueprint_handler(
     let bp = blueprints_state(&state)?;
     let req = validate_blueprint_body(bp, &body)?;
     let store = auth_store(&state)?;
+    let old = store
+        .for_user(user.id)
+        .blueprints()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?;
     let updated = store
         .for_user(user.id)
         .blueprints()
@@ -217,6 +225,40 @@ pub async fn update_blueprint_handler(
         .await
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
+    // When the new graph drops `input.*` nodes, strip their stored values
+    // from every task pointing at this blueprint.
+    if let Some(old_row) = old {
+        let old_ids = raw_graph_input_node_ids(&old_row.graph);
+        let new_ids = raw_graph_input_node_ids(&updated.graph);
+        let removed: Vec<String> = old_ids
+            .into_iter()
+            .filter(|id| !new_ids.contains(id))
+            .collect();
+        if !removed.is_empty() {
+            let tasks = store
+                .for_user(user.id)
+                .tasks()
+                .list()
+                .await
+                .map_err(AuthError::from)?;
+            let mut pruned = 0u64;
+            for t in tasks.iter().filter(|t| t.blueprint_id == updated.id) {
+                let (next, changed) = params_without_keys(&t.params, &removed);
+                if changed {
+                    store
+                        .for_user(user.id)
+                        .tasks()
+                        .set_params(&t.name, &next)
+                        .await
+                        .map_err(AuthError::from)?;
+                    pruned += 1;
+                }
+            }
+            if pruned > 0 {
+                record_audit(&store, user.id, "task_params_pruned");
+            }
+        }
+    }
     record_audit(&store, user.id, "blueprint_update_ok");
     Ok(Json(blueprint_to_json(&updated)).into_response())
 }
@@ -363,9 +405,20 @@ pub async fn run_blueprint_handler(
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
     let graph = parse_and_validate_graph(&bp, &row.graph)?;
+    spawn_run(&store, &user, &bp, &row, graph, body.inputs).await
+}
 
+/// Shared run machinery: cap the input overrides, persist the run row,
+/// execute the graph and stream SSE events back.
+async fn spawn_run(
+    store: &nagent_db::Db,
+    user: &AuthUser,
+    bp: &BlueprintsState,
+    row: &nagent_db::BlueprintRow,
+    graph: Graph,
+    mut inputs: HashMap<String, String>,
+) -> Result<Response, AuthError> {
     // Cap the run-time input overrides.
-    let mut inputs = body.inputs;
     for (node_id, text) in inputs.iter_mut() {
         if text.len() > bp.cfg.max_text_bytes {
             return Err(AuthError::BadRequest(format!(
@@ -381,7 +434,7 @@ pub async fn run_blueprint_handler(
         Err(_) => {
             return Err(AuthError::RateLimited {
                 retry_after_secs: 5,
-            })
+            });
         }
     };
 
@@ -573,14 +626,88 @@ pub struct TaskBody {
     pub name: String,
     /// Blueprint name (not id) — resolved against the caller's rows.
     pub blueprint: String,
+    /// Stored values for the blueprint's `input.*` nodes:
+    /// `{node_id: {field: value}}`, reused on every run.
+    #[serde(default)]
+    pub params: Value,
 }
 
-fn task_to_json(t: &nagent_db::TaskRow, blueprint_name: Option<&str>) -> Value {
+/// Ids of the `input.*` nodes of a parsed graph.
+fn graph_input_node_ids(graph: &Graph) -> Vec<String> {
+    graph
+        .nodes
+        .iter()
+        .filter(|n| n.type_.starts_with("input."))
+        .map(|n| n.id.clone())
+        .collect()
+}
+
+/// Ids of the `input.*` nodes of a stored graph JSON text (empty when
+/// the stored graph does not parse).
+fn raw_graph_input_node_ids(graph_raw: &str) -> Vec<String> {
+    serde_json::from_str::<Graph>(graph_raw)
+        .map(|g| graph_input_node_ids(&g))
+        .unwrap_or_default()
+}
+
+/// Keep only entries whose key is a current input node id and whose
+/// value is an object; encode back to JSON text, capped at `max_bytes`.
+fn prune_task_params(
+    params: &Value,
+    input_ids: &[String],
+    max_bytes: usize,
+) -> Result<String, AuthError> {
+    let empty = serde_json::Map::new();
+    let obj = params.as_object().unwrap_or(&empty);
+    let mut out = serde_json::Map::new();
+    for (k, v) in obj {
+        if v.is_object() && input_ids.iter().any(|i| i == k) {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    let s = Value::Object(out).to_string();
+    if s.len() > max_bytes {
+        return Err(AuthError::BadRequest(format!(
+            "`params` exceeds {max_bytes} bytes"
+        )));
+    }
+    Ok(s)
+}
+
+/// Drop `keys` from a stored params JSON text (used when a blueprint
+/// drops input nodes); returns the new text and whether it changed.
+fn params_without_keys(params: &str, keys: &[String]) -> (String, bool) {
+    let Ok(mut obj) = serde_json::from_str::<serde_json::Map<String, Value>>(params) else {
+        return ("{}".to_string(), false);
+    };
+    let mut changed = false;
+    for k in keys {
+        changed |= obj.remove(k).is_some();
+    }
+    (Value::Object(obj).to_string(), changed)
+}
+
+fn task_to_json(
+    t: &nagent_db::TaskRow,
+    blueprint_name: Option<&str>,
+    input_ids: Option<&[String]>,
+) -> Value {
+    let params: Value = serde_json::from_str(&t.params).unwrap_or_else(|_| json!({}));
+    let missing_inputs: Vec<String> = match input_ids {
+        Some(ids) => ids
+            .iter()
+            .filter(|id| params.get(*id).is_none())
+            .cloned()
+            .collect(),
+        None => vec![],
+    };
     json!({
         "id": t.id.to_string(),
         "name": t.name,
         "blueprint_id": t.blueprint_id.to_string(),
         "blueprint": blueprint_name,
+        "params": params,
+        "missing_inputs": missing_inputs,
         "position": t.position,
         "created_at": t.created_at.to_rfc3339(),
         "updated_at": t.updated_at.to_rfc3339(),
@@ -604,31 +731,33 @@ pub async fn list_tasks_handler(
         .list()
         .await
         .map_err(AuthError::from)?;
+    let input_ids: HashMap<uuid::Uuid, Vec<String>> = blueprints
+        .iter()
+        .map(|b| (b.id, raw_graph_input_node_ids(&b.graph)))
+        .collect();
     let data: Vec<Value> = tasks
         .iter()
         .map(|t| {
-            let name = blueprints
-                .iter()
-                .find(|b| b.id == t.blueprint_id)
-                .map(|b| b.name.as_str());
-            task_to_json(t, name)
+            let bp = blueprints.iter().find(|b| b.id == t.blueprint_id);
+            let name = bp.map(|b| b.name.as_str());
+            let ids = bp.and_then(|b| input_ids.get(&b.id)).map(|v| v.as_slice());
+            task_to_json(t, name, ids)
         })
         .collect();
     Ok(Json(json!({ "data": data, "count": tasks.len() })).into_response())
 }
 
-async fn resolve_blueprint_id(
+async fn resolve_blueprint_row(
     store: &nagent_db::Db,
     user_id: uuid::Uuid,
     blueprint_name: &str,
-) -> Result<uuid::Uuid, AuthError> {
+) -> Result<nagent_db::BlueprintRow, AuthError> {
     store
         .for_user(user_id)
         .blueprints()
         .get(blueprint_name.trim())
         .await
         .map_err(AuthError::from)?
-        .map(|b| b.id)
         .ok_or(AuthError::NotFound)
 }
 
@@ -646,20 +775,27 @@ pub async fn create_task_handler(
         ));
     }
     let store = auth_store(&state)?;
-    let blueprint_id = resolve_blueprint_id(&store, user.id, &body.blueprint).await?;
+    let bp = resolve_blueprint_row(&store, user.id, &body.blueprint).await?;
+    let input_ids = raw_graph_input_node_ids(&bp.graph);
+    let params = prune_task_params(&body.params, &input_ids, MAX_PARAMS_BYTES)?;
     let created = store
         .for_user(user.id)
         .tasks()
         .create(NewTask {
             name: name.to_string(),
-            blueprint_id,
+            blueprint_id: bp.id,
+            params,
         })
         .await
         .map_err(AuthError::from)?;
     record_audit(&store, user.id, "task_create_ok");
     Ok((
         StatusCode::CREATED,
-        Json(task_to_json(&created, Some(body.blueprint.trim()))),
+        Json(task_to_json(
+            &created,
+            Some(body.blueprint.trim()),
+            Some(&input_ids),
+        )),
     )
         .into_response())
 }
@@ -677,7 +813,9 @@ pub async fn update_task_handler(
         return Err(AuthError::BadRequest("`name` must be a slug".into()));
     }
     let store = auth_store(&state)?;
-    let blueprint_id = resolve_blueprint_id(&store, user.id, &body.blueprint).await?;
+    let bp = resolve_blueprint_row(&store, user.id, &body.blueprint).await?;
+    let input_ids = raw_graph_input_node_ids(&bp.graph);
+    let params = prune_task_params(&body.params, &input_ids, MAX_PARAMS_BYTES)?;
     let updated = store
         .for_user(user.id)
         .tasks()
@@ -685,14 +823,20 @@ pub async fn update_task_handler(
             path.name.trim(),
             NewTask {
                 name: name.to_string(),
-                blueprint_id,
+                blueprint_id: bp.id,
+                params,
             },
         )
         .await
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
     record_audit(&store, user.id, "task_update_ok");
-    Ok(Json(task_to_json(&updated, Some(body.blueprint.trim()))).into_response())
+    Ok(Json(task_to_json(
+        &updated,
+        Some(body.blueprint.trim()),
+        Some(&input_ids),
+    ))
+    .into_response())
 }
 
 pub async fn delete_task_handler(
@@ -737,6 +881,59 @@ pub async fn task_blueprint_handler(
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
     Ok(Json(blueprint_to_json(&bp)).into_response())
+}
+
+/// Run the task's blueprint with the task's stored `params`: `input.text`
+/// entries become run-time input overrides, other `input.*` entries are
+/// merged into the node's config for this run.
+pub async fn run_task_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<NamePath>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let bp = blueprints_state(&state)?.clone();
+    let store = auth_store(&state)?;
+    let task = store
+        .for_user(user.id)
+        .tasks()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let row = store
+        .for_user(user.id)
+        .blueprints()
+        .get_by_id(task.blueprint_id)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let mut graph = parse_and_validate_graph(&bp, &row.graph)?;
+    let params: Value = serde_json::from_str(&task.params).unwrap_or_else(|_| json!({}));
+    let mut inputs: HashMap<String, String> = HashMap::new();
+    if let Some(obj) = params.as_object() {
+        for node in graph.nodes.iter_mut() {
+            if !node.type_.starts_with("input.") {
+                continue;
+            }
+            let Some(p) = obj.get(&node.id).and_then(Value::as_object) else {
+                continue;
+            };
+            if node.type_ == "input.text" {
+                if let Some(text) = p.get("text").and_then(Value::as_str) {
+                    inputs.insert(node.id.clone(), text.to_string());
+                }
+            } else if let Some(cfg) = node.config.as_object_mut() {
+                for (k, v) in p {
+                    cfg.insert(k.clone(), v.clone());
+                }
+            } else {
+                node.config = Value::Object(p.clone());
+            }
+        }
+    }
+    spawn_run(&store, &user, &bp, &row, graph, inputs).await
 }
 
 // ---- audit -----------------------------------------------------------------
@@ -787,4 +984,5 @@ pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             put(update_task_handler).delete(delete_task_handler),
         )
         .route("/api/tasks/:name/blueprint", get(task_blueprint_handler))
+        .route("/api/tasks/:name/run", post(run_task_handler))
 }

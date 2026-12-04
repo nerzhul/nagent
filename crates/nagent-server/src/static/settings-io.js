@@ -231,7 +231,7 @@ async function importOneBlueprint(bp) {
 }
 
 async function importOneTask(t) {
-  const body = JSON.stringify({ name: t.name, blueprint: t.blueprint });
+  const body = JSON.stringify({ name: t.name, blueprint: t.blueprint, params: t.params || {} });
   let resp = await fetch("/api/tasks", {
     method: "POST",
     credentials: "same-origin",

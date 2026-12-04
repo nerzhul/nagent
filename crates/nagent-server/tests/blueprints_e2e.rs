@@ -634,3 +634,162 @@ async fn delete_then_recreate_same_name_succeeds() {
     );
     assert_eq!(body["name"], "recreate-me");
 }
+
+fn two_input_graph(second_text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "t1", "type": "input.text", "name": "main", "position": {"x":0,"y":0},
+              "config": { "text": "default main" } },
+            { "id": "t2", "type": "input.text", "name": "extra", "position": {"x":0,"y":120},
+              "config": { "text": second_text } },
+            { "id": "o1", "type": "output.text", "name": "out", "position": {"x":300,"y":0},
+              "config": { "format": "markdown" } }
+        ],
+        "edges": [
+            { "id": "e1", "from": "t1", "from_port": "out", "to": "o1", "to_port": "in" }
+        ]
+    })
+}
+
+#[tokio::test]
+async fn task_params_lifecycle_save_missing_prune_and_run() {
+    let (h, _store, _user) = boot("bp_taskparams").await;
+    call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("pipe", text_graph("default main"))),
+        Some(&h.bearer),
+    )
+    .await;
+
+    // Save with params: unknown node ids are pruned server-side.
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/tasks",
+        Some(serde_json::json!({
+            "name": "review",
+            "blueprint": "pipe",
+            "params": { "t1": { "text": "stored value" }, "ghost": { "text": "x" } }
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["params"]["t1"]["text"], "stored value");
+    assert!(body["params"].get("ghost").is_none());
+    assert_eq!(body["missing_inputs"].as_array().unwrap().len(), 0);
+
+    // A task saved without params is flagged missing its input.
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/tasks",
+        Some(serde_json::json!({ "name": "bare", "blueprint": "pipe" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["missing_inputs"][0], "t1");
+
+    // Adding an input node to the blueprint flags existing tasks.
+    let (status, _) = call(
+        &h,
+        "PUT",
+        "/api/blueprints/pipe",
+        Some(bp_body("pipe", two_input_graph("extra default"))),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(&h, "GET", "/api/tasks", None, Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::OK);
+    let review = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "review")
+        .unwrap()
+        .clone();
+    assert_eq!(review["missing_inputs"][0], "t2");
+    assert_eq!(review["params"]["t1"]["text"], "stored value");
+
+    // Saving the task with the new input clears the flag.
+    let (status, body) = call(
+        &h,
+        "PUT",
+        "/api/tasks/review",
+        Some(serde_json::json!({
+            "name": "review",
+            "blueprint": "pipe",
+            "params": { "t1": { "text": "stored value" }, "t2": { "text": "extra stored" } }
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["missing_inputs"].as_array().unwrap().len(), 0);
+
+    // Removing the input node from the blueprint prunes its stored params
+    // from every task of that blueprint.
+    let (status, _) = call(
+        &h,
+        "PUT",
+        "/api/blueprints/pipe",
+        Some(bp_body("pipe", text_graph("default main"))),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(&h, "GET", "/api/tasks", None, Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::OK);
+    let review = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "review")
+        .unwrap()
+        .clone();
+    assert_eq!(review["params"]["t1"]["text"], "stored value");
+    assert!(review["params"].get("t2").is_none());
+    assert_eq!(review["missing_inputs"].as_array().unwrap().len(), 0);
+
+    // Running the task uses the stored params as input overrides.
+    let (status, raw) = call_raw(
+        &h,
+        "POST",
+        "/api/tasks/review/run",
+        Some(serde_json::json!({})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    assert!(raw.contains("event: run_finished"), "{raw}");
+    assert!(raw.contains("stored value"), "stored param must win: {raw}");
+
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/blueprints/pipe/runs",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 1);
+    assert_eq!(body["data"][0]["inputs"]["t1"], "stored value");
+    assert_eq!(body["data"][0]["status"], "ok");
+
+    // Unknown task → 404.
+    let (status, _) = call_raw(
+        &h,
+        "POST",
+        "/api/tasks/ghost/run",
+        Some(serde_json::json!({})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

@@ -89,35 +89,50 @@ or `AudioCapture` — only the DOM anchor changes.
 - A mode, **Tasks** (`#mode-tasks-btn` / `#view-tasks`), is always
   visible (no integration checkbox gates it) and sits before Settings
   in `#mode-toggle`. Backed by `static/tasks.js` and the per-user
-  `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:name` CRUD routes
-  (plan 1796228370881). A task is a slug `name` pointing at one
-  blueprint; the blueprint's `input.text` nodes are the parameters
-  the run view asks for.
-- Layout: two-column grid (`#tasks-list` left, `#tasks-sandbox` right,
-  stacked under 900 px); the sandbox is a sticky panel hidden until
-  "New task" / "Edit" opens it.
+  `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:name`,
+  `GET /api/tasks/:name/blueprint`, `POST /api/tasks/:name/run` (SSE).
+  A task is a slug `name` pointing at one blueprint plus a stored
+  `params` JSON object (`{node_id: {field: value}}`, migration 0021)
+  holding one entry per `input.*` node of the blueprint — these are
+  the recurring input values reused on every run.
+- Layout: the task list (`#tasks-list`) takes the full content width;
+  the edition form (`#tasks-sandbox`) opens as a fixed right-side
+  drawer (same overlay + drawer pattern as the integrations panel,
+  `#tasks-backdrop` behind it) hidden until "New task" / "Edit" opens
+  it; backdrop click or Esc closes it.
 - **List pane** (`#tasks-list`): one card per task showing a `/name`
   chip and the referenced blueprint, with Run (primary) / Edit
-  blueprint / Delete actions. Run opens the referenced blueprint in
-  the Blueprints editor's run mode (the only run entry point — there
-  is no server-side task execution). The empty state is a dashed card
+  blueprint / Edit / Delete actions. Run executes
+  `POST /api/tasks/:name/run` immediately with the task's stored
+  params and streams the run into the run drawer. A task whose
+  blueprint is gone, or whose blueprint gained `input.*` nodes the
+  task has no stored value for (`missing_inputs` in the list payload),
+  is rendered red (`tasks-item--invalid`) with the missing input
+  labels until it is re-saved. The empty state is a dashed card
   with its own "+ New task" call to action and points at the Blueprints
   tab, where graphs are built.
-- **Sandbox pane** (`#tasks-sandbox`): creation/edition form — a name
-  (the `/name` slug, with a `/` prefix adornment) and a blueprint
-  picker fed by `GET /api/blueprints` ("Create a blueprint in the
-  Blueprints tab first" when the list is empty). A duplicate name
-  returns `409` and shows an inline error.
+- **Edit drawer** (`#tasks-sandbox`): creation/edition form — a name
+  (the `/name` slug, with a `/` prefix adornment), a blueprint
+  picker fed by `GET /api/blueprints`, and one field group per
+  `input.*` node of the selected blueprint (`#tasks-f-params`,
+  prefilled from the task's stored params when editing, else from the
+  node's config defaults). Saving prunes unknown node ids server-side.
+  A duplicate name returns `409` and shows an inline error.
+- **Blueprint edits propagate to tasks**: when a blueprint update
+  removes `input.*` nodes, the server strips those nodes' entries from
+  the `params` of every task referencing the blueprint
+  (`tasks.set_params`, audit `task_params_pruned`); added nodes simply
+  show up as `missing_inputs` (red) until the task is re-saved.
 - **Slash commands**: typing `/` at the **start of the message or
   after a space** in `#chat-input` opens an autocomplete dropdown of
   the caller's tasks (fed by `GET /api/tasks` via
   `window.__nagentTasks`); a `/` inside a word or path (e.g. `api/v1`)
   never opens it. ArrowUp/Down + Enter/Tab select, Esc closes, clicking
   an item selects. Selecting a `/name` opens the referenced blueprint's
-  run view — it does not send anything by itself. Unknown `/foo` stays
-  literal text. The command namespace is the `tasks.name` column with
-  its `UNIQUE(user_id, name)` index, so no duplicate `/command` can
-  ever exist.
+  run view prefilled with the task's stored params — it does not send
+  anything by itself. Unknown `/foo` stays literal text. The command
+  namespace is the `tasks.name` column with its `UNIQUE(user_id, name)`
+  index, so no duplicate `/command` can ever exist.
 
 ### 1.5 Blueprints tab (node-graph editor)
 

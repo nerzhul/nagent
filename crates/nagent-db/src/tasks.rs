@@ -1,9 +1,10 @@
-//! Per-user tasks repository (plan 1796228370881, migration 0020).
+//! Per-user tasks repository (plan 1796228370881, migration 0020;
+//! `params` column added in migration 0021).
 //!
-//! A task is a named reference to one blueprint; the blueprint's
-//! `input.text` nodes are the parameters filled when running the
-//! task. Same shape as [`crate::mcp_servers`]: engine-agnostic enum +
-//! scoped view.
+//! A task is a named reference to one blueprint plus the stored values
+//! (`params`, JSON `{node_id: {field: value}}`) for the blueprint's
+//! `input.*` nodes, reused on every run. Same shape as
+//! [`crate::mcp_servers`]: engine-agnostic enum + scoped view.
 
 use uuid::Uuid;
 
@@ -86,6 +87,16 @@ impl Tasks {
             Tasks::Postgres(p) => p.delete(user_id, name).await,
         }
     }
+
+    /// Overwrite the `params` JSON of one task (used when the
+    /// blueprint drops input nodes and the stored values must be
+    /// pruned). Returns rows affected.
+    pub async fn set_params(&self, user_id: Uuid, name: &str, params: &str) -> Result<u64, Error> {
+        match self {
+            Tasks::Sqlite(s) => s.set_params(user_id, name, params).await,
+            Tasks::Postgres(p) => p.set_params(user_id, name, params).await,
+        }
+    }
 }
 
 /// Per-user scoped view over [`Tasks`].
@@ -119,6 +130,10 @@ impl ScopedTasks {
     pub async fn delete(&self, name: &str) -> Result<u64, Error> {
         self.inner.delete(self.user_id, name).await
     }
+
+    pub async fn set_params(&self, name: &str, params: &str) -> Result<u64, Error> {
+        self.inner.set_params(self.user_id, name, params).await
+    }
 }
 
 fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<TaskRow, Error> {
@@ -127,6 +142,9 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<TaskRow, Error> {
         id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
         name: row.try_get("name")?,
         blueprint_id: Uuid::parse_str(&row.try_get::<String, _>("blueprint_id")?)?,
+        params: row
+            .try_get::<String, _>("params")
+            .unwrap_or_else(|_| "{}".to_string()),
         position: row.try_get::<i64, _>("position")?,
         created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
         updated_at: parse_rfc3339(&row.try_get::<String, _>("updated_at")?),
@@ -139,6 +157,9 @@ fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<TaskRow, Error> {
         id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
         name: row.try_get("name")?,
         blueprint_id: Uuid::parse_str(&row.try_get::<String, _>("blueprint_id")?)?,
+        params: row
+            .try_get::<String, _>("params")
+            .unwrap_or_else(|_| "{}".to_string()),
         position: row.try_get::<i64, _>("position")?,
         created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
         updated_at: parse_rfc3339(&row.try_get::<String, _>("updated_at")?),
@@ -172,7 +193,7 @@ pub(crate) mod sqlite {
 
         pub async fn list(&self, user_id: Uuid) -> Result<Vec<TaskRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, name, blueprint_id, position, created_at, updated_at FROM tasks \
+                "SELECT id, name, blueprint_id, params, position, created_at, updated_at FROM tasks \
                  WHERE user_id = ? ORDER BY position ASC, created_at ASC",
             )
             .bind(user_id.to_string())
@@ -183,7 +204,7 @@ pub(crate) mod sqlite {
 
         pub async fn get(&self, user_id: Uuid, name: &str) -> Result<Option<TaskRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, name, blueprint_id, position, created_at, updated_at FROM tasks \
+                "SELECT id, name, blueprint_id, params, position, created_at, updated_at FROM tasks \
                  WHERE user_id = ? AND name = ?",
             )
             .bind(user_id.to_string())
@@ -196,13 +217,14 @@ pub(crate) mod sqlite {
         pub async fn create(&self, user_id: Uuid, req: NewTask) -> Result<TaskRow, Error> {
             let id = Uuid::new_v4();
             let res = sqlx::query(
-                "INSERT INTO tasks (id, user_id, name, blueprint_id, position) \
-                 VALUES (?, ?, ?, ?, COALESCE((SELECT MAX(position) + 1 FROM tasks WHERE user_id = ?), 0))",
+                "INSERT INTO tasks (id, user_id, name, blueprint_id, params, position) \
+                 VALUES (?, ?, ?, ?, ?, COALESCE((SELECT MAX(position) + 1 FROM tasks WHERE user_id = ?), 0))",
             )
             .bind(id.to_string())
             .bind(user_id.to_string())
             .bind(&req.name)
             .bind(req.blueprint_id.to_string())
+            .bind(&req.params)
             .bind(user_id.to_string())
             .execute(&self.pool)
             .await
@@ -225,11 +247,12 @@ pub(crate) mod sqlite {
             req: NewTask,
         ) -> Result<Option<TaskRow>, Error> {
             let res = sqlx::query(
-                "UPDATE tasks SET name = ?, blueprint_id = ?, updated_at = CURRENT_TIMESTAMP \
+                "UPDATE tasks SET name = ?, blueprint_id = ?, params = ?, updated_at = CURRENT_TIMESTAMP \
                  WHERE user_id = ? AND name = ?",
             )
             .bind(&req.name)
             .bind(req.blueprint_id.to_string())
+            .bind(&req.params)
             .bind(user_id.to_string())
             .bind(name)
             .execute(&self.pool)
@@ -247,6 +270,24 @@ pub(crate) mod sqlite {
                 .bind(name)
                 .execute(&self.pool)
                 .await?;
+            Ok(res.rows_affected() as u64)
+        }
+
+        pub async fn set_params(
+            &self,
+            user_id: Uuid,
+            name: &str,
+            params: &str,
+        ) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE tasks SET params = ?, updated_at = CURRENT_TIMESTAMP \
+                 WHERE user_id = ? AND name = ?",
+            )
+            .bind(params)
+            .bind(user_id.to_string())
+            .bind(name)
+            .execute(&self.pool)
+            .await?;
             Ok(res.rows_affected() as u64)
         }
     }
@@ -273,7 +314,7 @@ pub(crate) mod postgres {
 
         pub async fn list(&self, user_id: Uuid) -> Result<Vec<TaskRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, name, blueprint_id, position, created_at, updated_at FROM tasks \
+                "SELECT id, name, blueprint_id, params, position, created_at, updated_at FROM tasks \
                  WHERE user_id = $1 ORDER BY position ASC, created_at ASC",
             )
             .bind(user_id.to_string())
@@ -284,7 +325,7 @@ pub(crate) mod postgres {
 
         pub async fn get(&self, user_id: Uuid, name: &str) -> Result<Option<TaskRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, name, blueprint_id, position, created_at, updated_at FROM tasks \
+                "SELECT id, name, blueprint_id, params, position, created_at, updated_at FROM tasks \
                  WHERE user_id = $1 AND name = $2",
             )
             .bind(user_id.to_string())
@@ -297,13 +338,14 @@ pub(crate) mod postgres {
         pub async fn create(&self, user_id: Uuid, req: NewTask) -> Result<TaskRow, Error> {
             let id = Uuid::new_v4();
             let res = sqlx::query(
-                "INSERT INTO tasks (id, user_id, name, blueprint_id, position) \
-                 VALUES ($1, $2, $3, $4, COALESCE((SELECT MAX(position) + 1 FROM tasks WHERE user_id = $5), 0))",
+                "INSERT INTO tasks (id, user_id, name, blueprint_id, params, position) \
+                 VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT MAX(position) + 1 FROM tasks WHERE user_id = $6), 0))",
             )
             .bind(id.to_string())
             .bind(user_id.to_string())
             .bind(&req.name)
             .bind(req.blueprint_id.to_string())
+            .bind(&req.params)
             .bind(user_id.to_string())
             .execute(&self.pool)
             .await
@@ -326,11 +368,12 @@ pub(crate) mod postgres {
             req: NewTask,
         ) -> Result<Option<TaskRow>, Error> {
             let res = sqlx::query(
-                "UPDATE tasks SET name = $1, blueprint_id = $2, updated_at = CURRENT_TIMESTAMP \
-                 WHERE user_id = $3 AND name = $4",
+                "UPDATE tasks SET name = $1, blueprint_id = $2, params = $3, updated_at = CURRENT_TIMESTAMP \
+                 WHERE user_id = $4 AND name = $5",
             )
             .bind(&req.name)
             .bind(req.blueprint_id.to_string())
+            .bind(&req.params)
             .bind(user_id.to_string())
             .bind(name)
             .execute(&self.pool)
@@ -348,6 +391,24 @@ pub(crate) mod postgres {
                 .bind(name)
                 .execute(&self.pool)
                 .await?;
+            Ok(res.rows_affected() as u64)
+        }
+
+        pub async fn set_params(
+            &self,
+            user_id: Uuid,
+            name: &str,
+            params: &str,
+        ) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE tasks SET params = $1, updated_at = CURRENT_TIMESTAMP \
+                 WHERE user_id = $2 AND name = $3",
+            )
+            .bind(params)
+            .bind(user_id.to_string())
+            .bind(name)
+            .execute(&self.pool)
+            .await?;
             Ok(res.rows_affected() as u64)
         }
     }

@@ -10,10 +10,12 @@
     refresh: document.getElementById("tasks-refresh"),
     newBtn: document.getElementById("tasks-new"),
     sandbox: document.getElementById("tasks-sandbox"),
+    backdrop: document.getElementById("tasks-backdrop"),
     sandboxTitle: document.getElementById("tasks-sandbox-title"),
     sandboxClose: document.getElementById("tasks-sandbox-close"),
     fName: document.getElementById("tasks-f-name"),
     fBlueprint: document.getElementById("tasks-f-blueprint"),
+    fParams: document.getElementById("tasks-f-params"),
     fSave: document.getElementById("tasks-f-save"),
     sandboxError: document.getElementById("tasks-sandbox-error"),
   };
@@ -22,6 +24,8 @@
   let tasks = [];
   let blueprints = [];
   let editingName = null;
+  let editingParams = null;
+  let paramExtractors = new Map();
 
   function csrfHeaders() {
     return window.nagentAuth?.csrfHeaders?.() || {};
@@ -105,6 +109,9 @@
     for (const t of tasks) {
       const li = document.createElement("li");
       li.className = "tasks-item";
+      const missing = Array.isArray(t.missing_inputs) ? t.missing_inputs : [];
+      const invalid = !t.blueprint || missing.length > 0;
+      if (invalid) li.classList.add("tasks-item--invalid");
 
       const main = document.createElement("div");
       main.className = "tasks-item-main";
@@ -114,7 +121,13 @@
       main.appendChild(name);
       const desc = document.createElement("span");
       desc.className = "tasks-item-desc";
-      desc.textContent = t.blueprint ? `runs blueprint ${t.blueprint}` : "blueprint missing";
+      if (!t.blueprint) {
+        desc.textContent = "blueprint missing";
+      } else if (missing.length > 0) {
+        desc.textContent = `runs blueprint ${t.blueprint} — missing inputs: ${missing.map((id) => inputLabel(t.blueprint, id)).join(", ")}`;
+      } else {
+        desc.textContent = `runs blueprint ${t.blueprint}`;
+      }
       main.appendChild(desc);
 
       const actions = document.createElement("div");
@@ -123,9 +136,10 @@
       runBtn.type = "button";
       runBtn.className = "primary tasks-run";
       runBtn.textContent = "Run";
-      runBtn.title = "Open the blueprint's run view";
+      runBtn.title = "Run now with this task's saved inputs";
       runBtn.addEventListener("click", () => {
-        if (t.blueprint && window.__nagentBlueprints?.openRun) window.__nagentBlueprints.openRun(t.blueprint);
+        if (window.__nagentBlueprintRun?.runTask) window.__nagentBlueprintRun.runTask(t.name);
+        else if (t.blueprint && window.__nagentBlueprints?.openRun) window.__nagentBlueprints.openRun(t.blueprint, { params: t.params });
       });
       const editBpBtn = document.createElement("button");
       editBpBtn.type = "button";
@@ -155,6 +169,168 @@
     }
   }
 
+  function inputNodesOf(bp) {
+    const nodes = (bp && bp.graph && bp.graph.nodes) || [];
+    return nodes.filter((n) => typeof n.type === "string" && n.type.startsWith("input."));
+  }
+
+  function inputLabel(bpName, nodeId) {
+    const bp = blueprints.find((b) => b.name === bpName);
+    const node = bp ? inputNodesOf(bp).find((n) => n.id === nodeId) : null;
+    return node ? (node.name || node.id) : nodeId;
+  }
+
+  function paramField(labelText, input) {
+    const label = document.createElement("label");
+    label.className = "tasks-field";
+    const span = document.createElement("span");
+    span.textContent = labelText;
+    label.appendChild(span);
+    label.appendChild(input);
+    return label;
+  }
+
+  function textEl(value, placeholder) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = value || "";
+    if (placeholder) input.placeholder = placeholder;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    return input;
+  }
+
+  function selectEl(values, selected) {
+    const sel = document.createElement("select");
+    for (const v of values) {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      sel.appendChild(opt);
+    }
+    sel.value = values.includes(selected) ? selected : values[0];
+    window.nagentCombo?.enhance(sel, { filter: true });
+    return sel;
+  }
+
+  function loadGithubAccounts(sel) {
+    apiFetch("/api/integrations/github/accounts")
+      .then((body) => {
+        const accounts = (body && body.accounts) || [];
+        const current = sel.value || "default";
+        for (const acc of accounts) {
+          const o = document.createElement("option");
+          o.value = acc.name;
+          o.textContent = acc.is_default ? `${acc.name} (default)` : acc.name;
+          sel.appendChild(o);
+        }
+        if (current && Array.from(sel.options).some((o) => o.value === current)) sel.value = current;
+        sel.__comboApi?.refresh();
+      })
+      .catch(() => {});
+  }
+
+  function renderParamFields(bp, savedParams) {
+    const host = els.fParams;
+    if (!host) return;
+    host.textContent = "";
+    paramExtractors = new Map();
+    const nodes = bp ? inputNodesOf(bp) : [];
+    if (nodes.length === 0) {
+      host.hidden = true;
+      return;
+    }
+    host.hidden = false;
+    const saved = savedParams && typeof savedParams === "object" ? savedParams : {};
+    for (const node of nodes) {
+      const cfg = node.config && typeof node.config === "object" ? node.config : {};
+      const val = saved[node.id] && typeof saved[node.id] === "object" ? saved[node.id] : {};
+      const box = document.createElement("div");
+      box.className = "tasks-param-node";
+      const h = document.createElement("h4");
+      h.textContent = `${node.name || node.id} — ${node.type}`;
+      box.appendChild(h);
+      const fields = {};
+      const add = (key, labelText, input) => {
+        box.appendChild(paramField(labelText, input));
+        fields[key] = input;
+      };
+      if (node.type === "input.text") {
+        const ta = document.createElement("textarea");
+        ta.rows = 3;
+        ta.value = typeof val.text === "string" ? val.text : (cfg.text || "");
+        add("text", "Text (used on every run)", ta);
+      } else if (node.type === "input.github_pr") {
+        add("repo", "Repo (owner/repo)", textEl(typeof val.repo === "string" ? val.repo : (cfg.repo || ""), "owner/repo"));
+        add("number", "PR number (or \"latest\")", textEl(typeof val.number === "string" ? val.number : (cfg.number || "latest"), "42 or latest"));
+        const account = selectEl(["default"], typeof val.account === "string" ? val.account : (cfg.account || "default"));
+        add("account", "Account", account);
+        loadGithubAccounts(account);
+        add("mode", "Mode", selectEl(["detail", "diff", "files", "commits", "comments", "reviews", "ci"], val.mode || cfg.mode || "detail"));
+      } else if (node.type === "input.shortcut_story") {
+        add("mode", "Mode", selectEl(["detail", "comments", "search"], val.mode || cfg.mode || "detail"));
+        add("id", "Story id (detail/comments)", textEl(val.id != null ? String(val.id) : (cfg.id != null ? String(cfg.id) : ""), "12345"));
+        add("query", "Query (search)", textEl(typeof val.query === "string" ? val.query : (cfg.query || "")));
+        const limit = document.createElement("input");
+        limit.type = "number";
+        limit.min = "1";
+        limit.max = "100";
+        limit.value = val.limit != null ? String(val.limit) : (cfg.limit != null ? String(cfg.limit) : "10");
+        add("limit", "Limit (search)", limit);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.rows = 4;
+        ta.spellcheck = false;
+        ta.value = JSON.stringify(Object.keys(val).length ? val : cfg, null, 2);
+        add("__json", "Fields (JSON)", ta);
+      }
+      paramExtractors.set(node.id, () => {
+        if (node.type === "input.text") return { text: fields.text.value };
+        if (node.type === "input.github_pr") {
+          return {
+            repo: fields.repo.value.trim(),
+            number: fields.number.value.trim() || "latest",
+            account: fields.account.value,
+            mode: fields.mode.value,
+          };
+        }
+        if (node.type === "input.shortcut_story") {
+          return {
+            mode: fields.mode.value,
+            id: fields.id.value.trim(),
+            query: fields.query.value.trim(),
+            limit: Number(fields.limit.value) || 10,
+          };
+        }
+        try {
+          const parsed = JSON.parse(fields.__json.value);
+          return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+        } catch (_e) {
+          return {};
+        }
+      });
+      host.appendChild(box);
+    }
+  }
+
+  function loadParamsForBlueprint(bpName, savedParams) {
+    if (!bpName) {
+      renderParamFields(null, null);
+      return;
+    }
+    apiFetch(`/api/blueprints/${encodeURIComponent(bpName)}`)
+      .then((bp) => renderParamFields(bp, savedParams))
+      .catch(() => renderParamFields(null, null));
+  }
+
+  function collectParams() {
+    const params = {};
+    for (const [nodeId, extract] of paramExtractors) {
+      params[nodeId] = extract();
+    }
+    return params;
+  }
+
   function fillBlueprintSelect(selected) {
     if (!els.fBlueprint) return;
     els.fBlueprint.textContent = "";
@@ -177,6 +353,7 @@
 
   function openSandbox(t) {
     editingName = t ? t.name : null;
+    editingParams = t ? t.params : null;
     if (els.sandboxTitle) {
       els.sandboxTitle.textContent = t ? `Edit /${t.name}` : "New task";
     }
@@ -184,14 +361,19 @@
       els.fName.value = t ? t.name : "";
       els.fName.disabled = false;
     }
-    fillBlueprintSelect(t ? t.blueprint : (blueprints[0] && blueprints[0].name));
+    const selected = t ? t.blueprint : (blueprints[0] && blueprints[0].name);
+    fillBlueprintSelect(selected);
+    loadParamsForBlueprint(selected, editingParams);
     setSandboxError("");
+    if (els.backdrop) els.backdrop.hidden = false;
     if (els.sandbox) els.sandbox.hidden = false;
     if (els.fName) els.fName.focus();
   }
 
   function closeSandbox() {
     editingName = null;
+    editingParams = null;
+    if (els.backdrop) els.backdrop.hidden = true;
     if (els.sandbox) els.sandbox.hidden = true;
     setSandboxError("");
   }
@@ -208,7 +390,7 @@
       setSandboxError("Pick a blueprint — create one in the Blueprints tab first.");
       return;
     }
-    const body = { name, blueprint };
+    const body = { name, blueprint, params: collectParams() };
     try {
       if (editingName) {
         await apiFetch(`${LIST_PATH}/${encodeURIComponent(editingName)}`, {
@@ -254,7 +436,14 @@
   if (els.refresh) els.refresh.addEventListener("click", loadAll);
   if (els.newBtn) els.newBtn.addEventListener("click", () => openSandbox(null));
   if (els.sandboxClose) els.sandboxClose.addEventListener("click", closeSandbox);
+  if (els.backdrop) els.backdrop.addEventListener("click", closeSandbox);
   if (els.fSave) els.fSave.addEventListener("click", saveTask);
+  if (els.fBlueprint) {
+    els.fBlueprint.addEventListener("change", () => loadParamsForBlueprint(els.fBlueprint.value, editingParams));
+  }
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && els.sandbox && !els.sandbox.hidden) closeSandbox();
+  });
 
   document.addEventListener("modechange", (e) => {
     tabVisible = e.detail && e.detail.mode === "tasks";
