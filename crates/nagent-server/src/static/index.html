@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>nagent</title>
-  <script type="importmap">{"imports":{"vue":"/static/vendor/vue/vue.esm-browser.prod.js"}}</script>
   <link rel="stylesheet" href="/static/style.css">
   <!--
     The `@ricky0123/vad-web` package ships only a UMD bundle (no ESM
@@ -829,7 +828,7 @@
       -->
       <label class="chat-reply-language-label settings-row">
         <span>Reply language</span>
-        <select id="chat-reply-language">
+        <select id="chat-reply-language" :value="prefs.reply_language" @change="onReplyLanguage">
           <option value="">Auto (user input)</option>
           <option value="en">English</option>
           <option value="fr">Français</option>
@@ -851,7 +850,7 @@
       -->
       <div class="chat-timezone-advanced settings-row">
         <label class="chat-timezone-toggle-label">
-          <input id="chat-timezone-toggle" type="checkbox">
+          <input id="chat-timezone-toggle" type="checkbox" :checked="prefs.timezone" @change="onTimezone">
           Use browser timezone in LLM context
         </label>
         <p id="chat-timezone-status" class="chat-timezone-status">…</p>
@@ -866,7 +865,7 @@
       -->
       <div id="chat-location-advanced" class="chat-location-advanced settings-row" hidden>
         <label class="chat-location-toggle-label">
-          <input id="chat-location-toggle" type="checkbox">
+          <input id="chat-location-toggle" type="checkbox" :checked="prefs.location" @change="onLocation">
           Include my location in LLM context
         </label>
         <div class="chat-location-actions">
@@ -891,7 +890,7 @@
       -->
       <div class="chat-memory-advanced settings-row">
         <label class="chat-memory-toggle-label">
-          <input id="chat-memory-toggle" type="checkbox">
+          <input id="chat-memory-toggle" type="checkbox" :checked="prefs.memory_enabled" @change="onMemory">
           Remember durable facts across chats (encrypted at rest)
         </label>
         <p class="chat-memory-toggle-help">
@@ -1257,6 +1256,7 @@
   <script src="/static/shortcut-stories.js" defer></script>
   <script src="/static/github-prs.js" defer></script>
   <script src="/static/github-repo-picker.js" defer></script>
+  <script type="module" src="/static/settings-privacy.js"></script>
   <script type="module" src="/static/chat.js"></script>
   <script type="module" src="/static/app.js"></script>
 
