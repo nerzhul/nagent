@@ -220,6 +220,16 @@ async fn security_headers_present_on_root_and_static() {
              onnxruntime-web will fail to compile its WASM modules \
              and VAD will not load. Got: `{csp}`"
         );
+        // `'unsafe-eval'` MUST be present in `script-src` — the vendored
+        // Vue 3 browser build compiles in-DOM templates at runtime via
+        // `new Function`, and a CSP without this token makes every Vue
+        // mount fail with `eval() is not allowed by CSP`. If a future
+        // refactor strips it, this assertion fires.
+        assert!(
+            csp.contains("'unsafe-eval'"),
+            "{path}: CSP missing `'unsafe-eval'` in script-src; \
+             Vue 3 runtime template compilation will not work. Got: `{csp}`"
+        );
         // The CSP must NOT allow remote script sources.
         assert!(
             !csp.contains("https://") && !csp.contains("http://*"),

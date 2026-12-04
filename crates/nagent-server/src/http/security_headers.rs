@@ -36,6 +36,21 @@
 //! same-origin binaries — i.e. files we explicitly vendored under
 //! `static/vendor/`.
 //!
+//! `'unsafe-eval'` is added to `script-src` because the vendored Vue 3
+//! browser build (`vendor/vue/vue.esm-browser.prod.js`) compiles
+//! in-DOM / string templates at runtime via `new Function`. Without
+//! this token every Vue app that uses a `template` option fails with
+//! `Code generation errors: eval() is not allowed by CSP` and the
+//! mounted subtree stays empty. The trade-off: any future HTML
+//! injection bug becomes easier to exploit (injected markup could
+//! call `eval`). This is accepted because `script-src 'self'` still
+//! blocks remote and inline `<script>` — only same-origin code can
+//! eval — and the chat renderer sanitizes all untrusted HTML with
+//! vendored DOMPurify before insertion. The alternative (shipping
+//! only `vue.runtime.*.js` and writing every component with `h()`
+//! render functions) stays possible: the runtime-only build contains
+//! no compiler and needs no `'unsafe-eval'`.
+//!
 //! [`access_log_middleware`] is wired as the **outermost** layer on
 //! the whole router (above the security headers) so it sees every
 //! request and the final status, including 401s from `RequireAuth`.
@@ -67,7 +82,7 @@ pub fn security_headers_layer() -> SetResponseHeaderLayer<HeaderValue> {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'self'; \
-             script-src 'self' 'wasm-unsafe-eval'; \
+             script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; \
              style-src 'self' 'unsafe-inline'; \
              img-src 'self' data:; \
              font-src 'self'; \
