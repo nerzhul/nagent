@@ -125,7 +125,7 @@ The subsystems it stitches together:
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |
 | Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `blueprints/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user blueprints / tasks / run history (`blueprints`, `tasks`, `blueprint_runs` tables via migration `0020`, plan 1796228370881; replaced `saved_prompts`). |
 | TTS | `tts/` | Local Piper text-to-speech engine. Runtime-gated by `[tts].enabled` / `TTS_ENABLED`. |
-| Static frontend | `static/`, `static_assets.rs` | Vendored UI served by the static handler. |
+| Static frontend | `static/`, `static_assets.rs` | Vendored UI served by the static handler. Release builds embed it into the binary (rust-embed); debug builds read `src/static/` from disk per request, so a front-only edit needs no recompile — just reload the page. |
 
 ## 2. Agents (chat-agent subsystem)
 

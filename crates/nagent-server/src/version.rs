@@ -4,9 +4,11 @@
 //!   at compile time. It is what the running server reports about
 //!   itself.
 //! - `frontend_version()` returns a content hash of every file under
-//!   `src/static/`, computed by `build.rs` and embedded via
-//!   `include_str!`. The same string is also dropped next to the other
-//!   static assets as `version.txt` so the browser can read it.
+//!   `src/static/`, computed by `build.rs`. Release builds embed it via
+//!   `include_str!`; debug builds read `src/static/version.txt` from
+//!   disk once per process (see `frontend_version`). The same string
+//!   is also dropped next to the other static assets as `version.txt`
+//!   so the browser can read it.
 //!
 //! Both strings are `&'static str` so the cost is one `.rodata` lookup
 //! per request — no allocation, no I/O.
@@ -22,14 +24,41 @@ pub const fn backend_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Content hash of the embedded frontend assets at the time this binary
-/// was built. Same string is served at `/static/version.txt` for the
+/// Content hash of the frontend assets at the time this binary was
+/// built. Same string is served at `/static/version.txt` for the
 /// browser to compare against.
+///
+/// Release builds bake the hash in with `include_str!` (one `.rodata`
+/// lookup per call, no I/O). Debug builds read `src/static/version.txt`
+/// from disk once per process instead: combined with rust-embed's
+/// default debug behaviour (assets served from disk, not embedded)
+/// this keeps every file under `src/static/` out of the compile graph,
+/// so a frontend-only edit triggers no recompile and no relink — a
+/// running `cargo run` instance serves the new bytes on the next
+/// request.
 pub fn frontend_version() -> &'static str {
-    // The path is computed via `env!("OUT_DIR")` so it is stable across
-    // cargo invocations on the same machine, and the file is written by
-    // `build.rs` before the main crate compiles.
-    include_str!(concat!(env!("OUT_DIR"), "/frontend_version.txt")).trim()
+    #[cfg(not(debug_assertions))]
+    {
+        // The path is computed via `env!("OUT_DIR")` so it is stable across
+        // cargo invocations on the same machine, and the file is written by
+        // `build.rs` before the main crate compiles.
+        include_str!(concat!(env!("OUT_DIR"), "/frontend_version.txt")).trim()
+    }
+    #[cfg(debug_assertions)]
+    {
+        static DISK_HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        DISK_HASH
+            .get_or_init(|| {
+                std::fs::read_to_string(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/src/static/version.txt"
+                ))
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+            })
+            .as_str()
+    }
 }
 
 /// Wire format for `GET /api/version`.

@@ -486,7 +486,7 @@ and ops tooling keeps working:
 | Route                                                | Why it is public                                  |
 | ---------------------------------------------------- | ------------------------------------------------- |
 | `GET /`                                              | Serves the login page (index.html).               |
-| `GET /static/*`                                      | Frontend assets bundled into the binary.          |
+| `GET /static/*`                                      | Frontend assets; embedded into the binary in release builds, served from `src/static/` on disk in debug builds (reload picks up front-only edits). |
 | `GET /healthz`                                       | Health probe for orchestrators / load balancers.  |
 | `GET /api/version`                                   | Version probe used by the frontend update banner. |
 | `POST /api/auth/login/password`                      | Password login.                                   |
@@ -808,6 +808,7 @@ Render any overlay locally with `make kustomize-build-<name>` (see `make help`).
 `make help` lists every target; the commonly relevant ones are:
 
 - `make build` / `make debug` — release / debug build of the workspace.
+- In debug builds (`make debug` / `cargo run`), assets under `crates/nagent-server/src/static/` are read from disk at request time (rust-embed default in debug): edit a frontend file and just reload the page — no recompile, no restart. Release builds embed the assets into the binary as before.
 - `make run` — CPU Whisper backend (real).
 - `make run-mock` — in-process mock backend, no model needed (CI / tests).
 - `make run-vulkan` / `make run-cuda` / `make run-hipblas` — GPU backends.

@@ -88,16 +88,33 @@ fn main() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let static_dir = manifest_dir.join(STATIC_DIR);
 
-    // Rerun this script whenever any file under src/static changes.
-    println!("cargo:rerun-if-changed={}", static_dir.display());
     // Rerun if the script itself is updated.
     println!("cargo:rerun-if-changed=build.rs");
-    // Rerun when any migration file changes. `sqlx::migrate!`
-    // emits `include_str!` for each known migration at compile
-    // time, so without this directive adding a new migration
-    // would NOT trigger a rebuild of the binaries / tests that
-    // embed the migrator static.
-    println!("cargo:rerun-if-changed=migrations");
+    // NOTE: no `rerun-if-changed=migrations` here. The migrator is
+    // embedded by the `nagent-db` crate via `sqlx::migrate!`
+    // (`include_str!`, tracked natively by cargo); this crate has no
+    // `migrations/` directory, and watching a missing path makes
+    // cargo consider the build script dirty on EVERY invocation,
+    // recompiling and relinking the whole server each time.
+
+    // Dev/test profiles serve `src/static/` straight from disk
+    // (rust-embed's default in debug builds) and read the frontend
+    // hash from `src/static/version.txt` at runtime (`version.rs`), so this
+    // script must NOT watch `src/static` here: a `rerun-if-changed`
+    // on that directory marks the whole crate dirty and forces a
+    // recompile + relink on every front-only edit. Release builds
+    // embed the assets and bake the hash, so they keep the full
+    // hashing path below.
+    let profile = std::env::var("PROFILE").unwrap_or_else(|_| "debug".into());
+    if profile != "release" {
+        let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR set by cargo"));
+        write_version(&out_dir.join(OUT_FILE), "dev");
+        println!("cargo:warning=nagent-server frontend hash: dev (assets served from disk in {profile} builds)");
+        return;
+    }
+
+    // Rerun this script whenever any file under src/static changes.
+    println!("cargo:rerun-if-changed={}", static_dir.display());
 
     // Build-time invariant: we need a stable hash even when the static
     // directory is empty (first build, freshly cloned repo). We still
@@ -175,6 +192,15 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn write_version(path: &Path, hash: &str) {
+    // Skip the write when the content is unchanged: a truncated
+    // rewrite bumps the mtime even when the bytes are identical, which
+    // would rerun this script on the next build and dirty the git tree
+    // for no reason.
+    if let Ok(existing) = fs::read_to_string(path) {
+        if existing == hash {
+            return;
+        }
+    }
     let mut f = fs::File::create(path)
         .unwrap_or_else(|e| panic!("failed to create {}: {e}", path.display()));
     f.write_all(hash.as_bytes())
@@ -232,6 +258,11 @@ fn substitute_app_js_version(static_dir: &Path, hash: &str) {
     let Some(dst) = rewrite_app_js_version(&src, hash) else {
         return;
     };
+    // Same idempotency rule as `write_version`: an identical rewrite
+    // would only bump the mtime and rerun this script on the next build.
+    if dst == src {
+        return;
+    }
     fs::write(&path, dst).unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
 }
 
