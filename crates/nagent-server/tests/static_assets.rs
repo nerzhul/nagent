@@ -1383,6 +1383,47 @@ async fn audio_js_passes_segments_to_on_final_transcript() {
 // ---- Keyboard shortcuts surface (P1) ----------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sidebar_auth_buttons_respect_hidden() {
+    // Regression: the sidebar footer renders `#auth-pill-action`
+    // ("Sign in") and `#auth-pill-logout` with a Vue `:hidden` binding,
+    // but `.auth-pill` / `.auth-pill-action` set an author `display`
+    // which beats the user-agent `[hidden] { display: none }` rule —
+    // so a logged-in user still saw "Sign in" next to "Sign out".
+    // The bindings must exist in the markup AND style.css must
+    // re-assert `[hidden]` for those selectors.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    assert!(
+        html.contains("id=\"auth-pill-action\"") && html.contains(":hidden=\"!!authUser\""),
+        "index.html must bind `:hidden` on `#auth-pill-action` so the Sign in button disappears when logged in."
+    );
+    assert!(
+        html.contains("id=\"auth-pill-logout\"") && html.contains(":hidden=\"!authUser\""),
+        "index.html must bind `:hidden` on `#auth-pill-logout` so the Sign out button only shows when logged in."
+    );
+    assert!(
+        css.contains(".auth-pill[hidden]"),
+        "style.css must re-assert the `[hidden]` rule for `.auth-pill` — the author `display: inline-flex` on `.auth-pill` otherwise overrides the user-agent `[hidden]` rule."
+    );
+    assert!(
+        css.contains(".auth-pill-action[hidden]"),
+        "style.css must re-assert the `[hidden]` rule for `.auth-pill-action` for the same reason."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn index_html_mounts_shortcuts_modal() {
     // The `?` help modal lives at the bottom of `index.html`. It must
     // be present, hidden by default (`hidden` attribute), and expose
@@ -1408,8 +1449,17 @@ async fn index_html_mounts_shortcuts_modal() {
     );
     // Every shortcut documented in `shortcuts.js` must appear as a
     // legend entry so the modal stays in sync with the actual
-    // bindings. Pinning the marker strings rather than the wording
-    // keeps the test stable through copy tweaks.
+    // bindings. Since the Vue migration (phase 6d) the legend is
+    // rendered by `shortcuts-view.js` from its `groups` data array, so
+    // the markers are pinned against that served module instead of the
+    // static HTML. Pinning marker strings rather than the wording keeps
+    // the test stable through copy tweaks.
+    let view_js = reqwest::get(format!("{base}/static/shortcuts-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
     for marker in [
         "Toggle recording",
         "Toggle voice recording",
@@ -1417,8 +1467,8 @@ async fn index_html_mounts_shortcuts_modal() {
         "Export the current transcript",
     ] {
         assert!(
-            html.contains(marker),
-            "index.html help modal is missing the `{marker}` entry. The legend has drifted from the keyboard wiring in shortcuts.js."
+            view_js.contains(marker),
+            "shortcuts-view.js help modal legend is missing the `{marker}` entry. The legend has drifted from the keyboard wiring in shortcuts.js."
         );
     }
 }

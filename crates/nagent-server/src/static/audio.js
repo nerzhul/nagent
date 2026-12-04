@@ -648,6 +648,15 @@ export class AudioCapture {
   }
 
   setButtonLabel(label, dataState) {
+    // The transcript-mode record button is a tiny Vue island
+    // (record-button-view.js) that renders the label via a ref;
+    // route through its hook so a Vue re-patch cannot restore the
+    // stale text over our write.
+    const hook = globalThis.__nagentRecordButtons;
+    if (hook) {
+      hook.set(this.cfg.buttonEl, label, dataState);
+      return;
+    }
     this.cfg.buttonEl.dataset.state = dataState;
     // Only write `textContent` when the button has no child elements
     // (Transcript mode's plain text button). The Discussion-mode

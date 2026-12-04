@@ -37,15 +37,6 @@
   // guard + state-machine validation in `_onButtonClick`.
   const recordBtn   = $("record-btn");
 
-  function isMacLike() {
-    // `navigator.platform` is deprecated but still the cheapest
-    // signal for "should we render ⌘ or Ctrl?". Treat iPad/iPhone
-    // as Mac for the same reason.
-    const p = (navigator.platform || "").toLowerCase();
-    return p.includes("mac") || p.includes("iphone") || p.includes("ipad");
-  }
-  const mod = isMacLike() ? "⌘" : "Ctrl";
-
   let closeTimer = null;
 
   function openModal() {
@@ -83,17 +74,6 @@
     }
     modal.classList.add("is-closing");
     closeTimer = setTimeout(finish, 260);
-  }
-
-  /// Replace the `<kbd>Ctrl</kbd>` markers in the static HTML with
-  /// ⌘ on macOS-like platforms. Done once on boot so the modal
-  /// itself stays a static asset (no template strings in the
-  /// bundle). Skipped when `isMacLike()` returns false.
-  function rewriteMacModifiers() {
-    if (!modal || !isMacLike()) return;
-    modal.querySelectorAll(".shortcuts-modal-mod").forEach((el) => {
-      el.textContent = "\u2318"; // ⌘
-    });
   }
 
   /// True when the keydown target is somewhere a user can type free
@@ -201,6 +181,4 @@
   // header help button) can drive the modal without duplicating
   // the markup knowledge.
   globalThis.__nagentShortcuts = { open: openModal, close: closeModal };
-
-  rewriteMacModifiers();
 })();

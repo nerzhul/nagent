@@ -1,0 +1,61 @@
+import { reactive, computed, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { mountApp } from "/static/vue-support.js";
+
+function purifySvg(inner) {
+  if (window.DOMPurify?.sanitize) {
+    return window.DOMPurify.sanitize(inner, { USE_PROFILES: { svg: true } });
+  }
+  return inner;
+}
+
+const SECTIONS = [
+  {
+    id: "privacy",
+    label: "Privacy",
+    icon: purifySvg('<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M12 3l8 3.5v5c0 4.4-3.4 8.4-8 9.5-4.6-1.1-8-5.1-8-9.5v-5L12 3z"/><rect x="9" y="11" width="6" height="5" rx="1" fill="currentColor"/>'),
+  },
+  {
+    id: "llm",
+    label: "LLM",
+    icon: purifySvg('<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M4 7h10M4 17h10M18 7l2 0M18 17l2 0"/><circle cx="17" cy="7" r="1.6" fill="currentColor"/><circle cx="17" cy="17" r="1.6" fill="currentColor"/>'),
+  },
+  {
+    id: "integrations",
+    label: "Integrations",
+    icon: purifySvg('<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M9.5 14.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M14.5 9.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1"/>'),
+  },
+  {
+    id: "mcp",
+    label: "MCP",
+    icon: purifySvg('<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M8 4v4M16 4v4M5 8h14v12H5z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M9 13h6M9 16.5h4"/>'),
+  },
+];
+
+const navState = reactive({
+  activeSection: window.__nagentMode?.settingsSection?.() ?? "privacy",
+});
+
+window.__nagentSettingsNav = {
+  setActive(section) {
+    navState.activeSection = section;
+  },
+};
+
+const SettingsNav = {
+  setup() {
+    onMounted(() => {
+      window.__nagentMode?.rebind?.();
+    });
+    return {
+      sections: SECTIONS,
+      activeSection: computed(() => navState.activeSection),
+    };
+  },
+};
+
+function mountSettingsNav() {
+  mountApp("#settings-nav", SettingsNav);
+}
+
+window.addEventListener("app-shell-mounted", mountSettingsNav);
+mountSettingsNav();

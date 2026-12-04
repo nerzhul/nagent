@@ -8,6 +8,43 @@ import {
   onUnmounted,
 } from "/static/vendor/vue/vue.esm-browser.prod.js";
 
+// Shared `<dialog>`-based modal: slots title/body/actions, `open`
+// prop drives showModal()/close(), backdrop click and Esc emit
+// `close`. Used by the settings export dialog (settings-export-view.js)
+// and available to later phases (6c chat approval card, login).
+export const Modal = {
+  props: {
+    open: { type: Boolean, default: false },
+    dialogClass: { type: String, default: "" },
+    labelledBy: { type: String, default: "" },
+  },
+  emits: ["close"],
+  template: `
+    <dialog ref="dlg" :class="dialogClass" :aria-labelledby="labelledBy || null"
+            @cancel.prevent="$emit('close')" @click.self="$emit('close')">
+      <form method="dialog" class="nagent-modal-form" @submit.prevent>
+        <header class="nagent-modal-header">
+          <h2 class="nagent-modal-title"><slot name="title" /></h2>
+          <button type="button" class="nagent-modal-close" aria-label="Close"
+                  @click="$emit('close')">×</button>
+        </header>
+        <div class="nagent-modal-body"><slot /></div>
+        <div class="nagent-modal-actions"><slot name="actions" /></div>
+      </form>
+    </dialog>`,
+  watch: {
+    open: {
+      immediate: true,
+      handler(v) {
+        const d = this.$refs.dlg;
+        if (!d) return;
+        if (v && !d.open) d.showModal();
+        else if (!v && d.open) d.close();
+      },
+    },
+  },
+};
+
 let dialogApi = null;
 
 const DialogHost = {

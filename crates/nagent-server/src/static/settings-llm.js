@@ -1,5 +1,84 @@
 import { reactive, computed, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
+import {
+  currentFlags,
+  defaults as preferenceDefaults,
+  getSystem,
+  getTemperature,
+  loadFromServer,
+  saveToServer,
+} from "/static/preferences.js";
+
+const llmDefaults = reactive({
+  system: getSystem() || "",
+  temperature:
+    getTemperature() != null ? String(getTemperature()) : String(preferenceDefaults().temperature),
+});
+
+window.__nagentLlmDefaults = {
+  set(system, temperature) {
+    if (typeof system === "string") llmDefaults.system = system;
+    if (typeof temperature === "string" || typeof temperature === "number") {
+      llmDefaults.temperature = String(temperature);
+    }
+  },
+  hydrate(system, temperature) {
+    if (system && !llmDefaults.system) llmDefaults.system = system;
+    if (temperature != null && !llmDefaults.temperature) {
+      llmDefaults.temperature = String(temperature);
+    }
+  },
+};
+
+function persistLlmDefaults() {
+  const f = currentFlags();
+  const raw = llmDefaults.temperature.trim();
+  const n = Number.parseFloat(raw);
+  saveToServer(
+    f.location,
+    f.timezone,
+    f.reply_language,
+    llmDefaults.system.trim() || null,
+    raw !== "" && Number.isFinite(n) ? n : null,
+    f.memory_enabled,
+  );
+}
+
+const LlmDefaultsForm = {
+  setup() {
+    loadFromServer().then((p) => {
+      if (p) window.__nagentLlmDefaults.hydrate(p.additional_instructions, p.temperature);
+    });
+    function onInput() {
+      persistLlmDefaults();
+    }
+    function onReset() {
+      llmDefaults.system = preferenceDefaults().system;
+      llmDefaults.temperature = String(preferenceDefaults().temperature);
+      const f = currentFlags();
+      saveToServer(
+        f.location,
+        f.timezone,
+        f.reply_language,
+        null,
+        preferenceDefaults().temperature,
+        f.memory_enabled,
+      );
+    }
+    return {
+      system: computed({
+        get: () => llmDefaults.system,
+        set: (v) => { llmDefaults.system = v; },
+      }),
+      temperature: computed({
+        get: () => llmDefaults.temperature,
+        set: (v) => { llmDefaults.temperature = v; },
+      }),
+      onInput,
+      onReset,
+    };
+  },
+};
 
 const CATALOG = [
   {
@@ -536,6 +615,7 @@ const ProviderForm = {
 function mountLlmSettings() {
   mountApp("#settings-llm .llm-providers-block", ProvidersLists);
   mountApp("#llm-provider-editor", ProviderForm);
+  mountApp("#settings-llm .settings-llm-defaults", LlmDefaultsForm);
   load();
 }
 

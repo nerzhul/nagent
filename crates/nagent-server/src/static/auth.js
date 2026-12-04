@@ -119,6 +119,15 @@ function unmountShell() {
  */
 function showLoginModal(force) {
   if (!loginModal) return;
+  // The form is a Vue island (login-view.js, mounted on the dialog
+  // before this module runs); drive it through its hook so the
+  // v-model refs stay the single source of truth.
+  const hook = window.__nagentLogin;
+  if (hook) {
+    hook.setEmail(state.user?.email ?? "");
+    hook.open(force);
+    return;
+  }
   loginError.setAttribute("hidden", "");
   loginError.textContent = "";
   loginEmailInput.value = state.user?.email ?? "";
@@ -138,12 +147,19 @@ function showLoginModal(force) {
 /** Close the login modal and clear the forced flag. */
 function hideLoginModal() {
   if (!loginModal) return;
+  const hook = window.__nagentLogin;
+  if (hook) {
+    hook.close();
+    return;
+  }
   loginModal.classList.remove("login-modal--forced");
   if (loginCancel) loginCancel.hidden = false;
   loginModal.close();
 }
 
-if (loginCancel) {
+// With the Vue island present, the Cancel button is wired inside the
+// component (@click); only the imperative fallback needs this.
+if (loginCancel && !window.__nagentLogin) {
   loginCancel.addEventListener("click", hideLoginModal);
 }
 
@@ -155,49 +171,58 @@ if (loginModal) {
     if (loginModal.classList.contains("login-modal--forced") && !state.user) {
       e.preventDefault();
       loginModal.showModal();
-      loginEmailInput.focus();
+      document.getElementById("login-email")?.focus();
     }
   });
 }
 
-if (loginForm) {
+// Shared submit handler: the Vue island calls it with the v-model
+// values; the legacy fallback listener below calls it with the
+// input element values.
+window.__nagentLoginSubmit = async (email, password) => {
+  try {
+    const r = await fetch("/api/auth/login/password", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ email, password }),
+    });
+    if (!r.ok) {
+      let msg = `login failed (${r.status})`;
+      try {
+        const body = await r.json();
+        if (body && body.error) msg = body.error;
+      } catch (_) {}
+      if (window.__nagentLogin) window.__nagentLogin.showError(msg);
+      else {
+        loginError.textContent = msg;
+        loginError.removeAttribute("hidden");
+      }
+      return;
+    }
+    // Server set the cookie automatically; pull the user payload.
+    const body = await r.json();
+    state.user = body.user;
+    state.probed = true;
+    hideLoginModal();
+    mountShell();
+  } catch (err) {
+    if (window.__nagentLogin) window.__nagentLogin.showError(`network error: ${err}`);
+    else {
+      loginError.textContent = `network error: ${err}`;
+      loginError.removeAttribute("hidden");
+    }
+  }
+};
+
+if (loginForm && !window.__nagentLogin) {
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     loginSubmit.disabled = true;
     loginError.setAttribute("hidden", "");
     loginError.textContent = "";
-    try {
-      const r = await fetch("/api/auth/login/password", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          email: loginEmailInput.value,
-          password: loginPasswordInput.value,
-        }),
-      });
-      if (!r.ok) {
-        let msg = `login failed (${r.status})`;
-        try {
-          const body = await r.json();
-          if (body && body.error) msg = body.error;
-        } catch (_) {}
-        loginError.textContent = msg;
-        loginError.removeAttribute("hidden");
-        loginSubmit.disabled = false;
-        return;
-      }
-      // Server set the cookie automatically; pull the user payload.
-      const body = await r.json();
-      state.user = body.user;
-      state.probed = true;
-      hideLoginModal();
-      mountShell();
-    } catch (err) {
-      loginError.textContent = `network error: ${err}`;
-      loginError.removeAttribute("hidden");
-      loginSubmit.disabled = false;
-    }
+    await window.__nagentLoginSubmit(loginEmailInput.value, loginPasswordInput.value);
+    loginSubmit.disabled = false;
   });
 }
 

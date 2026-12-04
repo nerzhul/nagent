@@ -6523,19 +6523,24 @@ function wireLocationControlsOnce() {
     ?.addEventListener("change", handleTimezoneToggleChange);
   document.getElementById("chat-reply-language")
     ?.addEventListener("change", handleReplyLanguageChange);
-  // Settings-tab LLM inputs. Use the `input` event (not `change`) so
-  // every keystroke persists — the server-side row is the source of
-  // truth for cross-device sync, and the user expects the value
-  // they typed to survive a reload even if they never blur the
-  // textarea. The PUT body always carries the full quintuple
-  // (`savePreferencesToServer` reads the cached flags), so this
-  // does not regress the other four fields.
-  document.getElementById("chat-system")
-    ?.addEventListener("input", handleSystemInput);
-  document.getElementById("chat-temperature")
-    ?.addEventListener("input", handleTemperatureInput);
-  document.getElementById("settings-llm-reset")
-    ?.addEventListener("click", handleLlmResetClick);
+  // Settings-tab LLM inputs. When the Vue island (settings-llm.js
+  // mount on `.settings-llm-defaults`) owns `#chat-system` /
+  // `#chat-temperature` / `#settings-llm-reset` via v-model, it also
+  // owns persistence — wiring the imperative handlers on top would
+  // double-save on every keystroke. The request-build path below
+  // still reads `.value` synchronously, which v-model keeps in sync.
+  if (!window.__nagentLlmDefaults) {
+    // Use the `input` event (not `change`) so every keystroke
+    // persists — the server-side row is the source of truth for
+    // cross-device sync, and the user expects the value they typed
+    // to survive a reload even if they never blur the textarea.
+    document.getElementById("chat-system")
+      ?.addEventListener("input", handleSystemInput);
+    document.getElementById("chat-temperature")
+      ?.addEventListener("input", handleTemperatureInput);
+    document.getElementById("settings-llm-reset")
+      ?.addEventListener("click", handleLlmResetClick);
+  }
   // Plan 1791267136806 §7.10: long-term memory opt-in. The toggle
   // shares the existing `savePreferencesToServer` atomic-replace
   // contract — the Settings-tab card is a regular preferences
@@ -6615,8 +6620,13 @@ function renderReplyLanguageUi() {
 /// hydration would silently drop the user's instructions and
 /// reset temperature to the `<input>` HTML default.
 function renderLlmSettingsUi() {
+  const sys = acquireSystemPreference();
+  const temp = acquireTemperaturePreference();
+  if (window.__nagentLlmDefaults) {
+    window.__nagentLlmDefaults.hydrate(sys || "", temp);
+    return;
+  }
   if (systemEl) {
-    const sys = acquireSystemPreference();
     // Only overwrite the textarea if it is still at its HTML
     // default (empty), so a hydration race never wipes a value
     // the user just typed between `renderLlmSettingsUi` being
@@ -6624,7 +6634,6 @@ function renderLlmSettingsUi() {
     if (sys && !systemEl.value) systemEl.value = sys;
   }
   if (tempEl) {
-    const temp = acquireTemperaturePreference();
     if (temp !== null && !tempEl.value) tempEl.value = String(temp);
   }
 }

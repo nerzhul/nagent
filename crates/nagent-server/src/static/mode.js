@@ -101,9 +101,17 @@
       `.settings-section[data-section-page="${section}"]`,
     ) ? section : SECTION_DEFAULT;
 
-    for (const btn of document.querySelectorAll(".settings-nav-item")) {
-      const isActive = btn.dataset.section === target;
-      btn.setAttribute("aria-selected", String(isActive));
+    // When the settings rail is a Vue mount (settings-nav-view.js),
+    // aria-selected is a template binding — push the state through
+    // the hook so a re-patch does not overwrite it imperatively.
+    const navHook = window.__nagentSettingsNav;
+    if (navHook) {
+      navHook.setActive(target);
+    } else {
+      for (const btn of document.querySelectorAll(".settings-nav-item")) {
+        const isActive = btn.dataset.section === target;
+        btn.setAttribute("aria-selected", String(isActive));
+      }
     }
     for (const pane of document.querySelectorAll(".settings-section")) {
       pane.hidden = pane.dataset.sectionPage !== target;

@@ -117,12 +117,18 @@ async function handleExportLocalOnly(statusEl) {
   downloadPayload(payload, statusEl);
 }
 
-// Password-gated export: open the dialog, and on submit fetch the
-// server-side section (preferences + integrations + blueprints + tasks),
-// then merge in the browser-local keys and download the file.
+// Password-gated export: the dialog is a Vue island
+// (settings-export-view.js) that dispatches `nagent:settings-export-submit`
+// with the typed password; the fetch flow lives in the document-level
+// listener below. Fall back to the imperative dialog when the island
+// is absent.
 function handleExport(statusEl) {
   if (!window.nagentAuth) {
     return handleExportLocalOnly(statusEl);
+  }
+  if (window.__nagentExportDialog) {
+    window.__nagentExportDialog.open();
+    return;
   }
   const dialog = document.getElementById("settings-export-dialog");
   const form = document.getElementById("settings-export-form");
@@ -194,10 +200,16 @@ function handleExport(statusEl) {
 }
 
 function applyPreferencesToDom(p) {
-  const sys = document.getElementById("chat-system");
-  if (sys) sys.value = p.additional_instructions || "";
-  const temp = document.getElementById("chat-temperature");
-  if (temp) temp.value = p.temperature != null ? String(p.temperature) : "0.8";
+  const sysValue = p.additional_instructions || "";
+  const tempValue = p.temperature != null ? String(p.temperature) : "0.8";
+  if (window.__nagentLlmDefaults) {
+    window.__nagentLlmDefaults.set(sysValue, tempValue);
+  } else {
+    const sys = document.getElementById("chat-system");
+    if (sys) sys.value = sysValue;
+    const temp = document.getElementById("chat-temperature");
+    if (temp) temp.value = tempValue;
+  }
   const lang = document.getElementById("chat-reply-language");
   if (lang) {
     const v = p.reply_language || "";
@@ -351,9 +363,6 @@ function wireSettingsIoOnce() {
   _wired = true;
   const fileInput = document.getElementById("settings-import-file");
   const statusEl = document.getElementById("settings-io-status");
-  document.getElementById("settings-export-cancel")?.addEventListener("click", () => {
-    document.getElementById("settings-export-dialog")?.close();
-  });
   fileInput?.addEventListener("change", () => {
     handleImportFile(fileInput, statusEl).catch((e) => {
       console.warn("settings import failed", e);
@@ -377,6 +386,43 @@ if (!window.__nagentSettingsIoEventsWired) {
   });
   document.addEventListener("nagent:settings-io-import", () => {
     document.getElementById("settings-import-file")?.click();
+  });
+  document.addEventListener("nagent:settings-export-submit", async (e) => {
+    const password = e.detail?.password ?? "";
+    if (!password) return;
+    const dlg = window.__nagentExportDialog;
+    setStatus(statusEl(), "Exporting…");
+    try {
+      const server = await fetchServerExport(password);
+      if (server === null) {
+        dlg?.done();
+        await handleExportLocalOnly(statusEl());
+        return;
+      }
+      const payload = buildExportPayload({
+        preferences: server.preferences,
+        integrations: server.integrations,
+        localStorage: globalThis.localStorage,
+        blueprints: server.blueprints,
+        tasks: server.tasks,
+      });
+      dlg?.done();
+      downloadPayload(payload, statusEl());
+    } catch (err) {
+      if (err && err.code === "bad_password") {
+        dlg?.showError("Incorrect password — export not created.");
+        setStatus(statusEl(), "Export cancelled: wrong password.");
+      } else if (err && err.code === "rate_limited") {
+        dlg?.showError("Too many attempts — wait a moment and retry.");
+      } else {
+        dlg?.done();
+        console.warn("settings export failed", err);
+        setStatus(statusEl(), "Export failed.");
+      }
+    }
+  });
+  document.addEventListener("nagent:settings-export-cancelled", () => {
+    setStatus(statusEl(), "Export cancelled.");
   });
 }
 

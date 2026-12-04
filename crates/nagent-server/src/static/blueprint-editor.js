@@ -7,19 +7,23 @@
   const META_PATH = "/api/blueprints/meta/node-types";
   const BASE_PATH = "/api/blueprints";
 
+  // Lazy getters: blueprint-editor-view.js mounts Vue islands on
+  // `#bp-palette` / `#bp-editor-status` / `#bp-editor-title`, which
+  // replaces those nodes after this classic script runs — a top-level
+  // capture would hold detached elements.
   const els = {
-    status: document.getElementById("bp-editor-status"),
-    title: document.getElementById("bp-editor-title"),
-    select: document.getElementById("bp-select"),
-    palette: document.getElementById("bp-palette"),
-    canvasWrap: document.getElementById("bp-canvas-wrap"),
-    canvas: document.getElementById("bp-canvas"),
-    inspector: document.getElementById("bp-inspector"),
-    saveBtn: document.getElementById("bp-save-btn"),
-    runBtn: document.getElementById("bp-run-btn"),
-    dupBtn: document.getElementById("bp-dup-btn"),
-    delBtn: document.getElementById("bp-del-btn"),
-    runsBtn: document.getElementById("bp-runs-btn"),
+    get status() { return document.getElementById("bp-editor-status"); },
+    get title() { return document.getElementById("bp-editor-title"); },
+    get select() { return document.getElementById("bp-select"); },
+    get palette() { return document.getElementById("bp-palette"); },
+    get canvasWrap() { return document.getElementById("bp-canvas-wrap"); },
+    get canvas() { return document.getElementById("bp-canvas"); },
+    get inspector() { return document.getElementById("bp-inspector"); },
+    get saveBtn() { return document.getElementById("bp-save-btn"); },
+    get runBtn() { return document.getElementById("bp-run-btn"); },
+    get dupBtn() { return document.getElementById("bp-dup-btn"); },
+    get delBtn() { return document.getElementById("bp-del-btn"); },
+    get runsBtn() { return document.getElementById("bp-runs-btn"); },
   };
 
   let bp = null;
@@ -61,9 +65,23 @@
   }
 
   function setStatus(message, state) {
+    const hook = window.__nagentBpEditorView;
+    if (hook) {
+      hook.setStatus(message || "", state || "");
+      return;
+    }
     if (!els.status) return;
     els.status.textContent = message || "";
     els.status.dataset.state = state || "";
+  }
+
+  function setTitle(t) {
+    const hook = window.__nagentBpEditorView;
+    if (hook) {
+      hook.setTitle(t);
+      return;
+    }
+    if (els.title) els.title.textContent = t;
   }
 
   function svgEl(tag, attrs, parent) {
@@ -226,13 +244,13 @@
 
   function markDirty() {
     dirty = true;
-    if (els.title) els.title.textContent = `${bp.name} *`;
+    setTitle(`${bp.name} *`);
     for (const cb of changeListeners) { try { cb(); } catch (_e) { /* listener error */ } }
   }
 
   function markClean() {
     dirty = false;
-    if (els.title) els.title.textContent = bp.name;
+    setTitle(bp.name);
   }
 
   function canvasPoint(evt) {
@@ -711,12 +729,25 @@
 
   function renderPalette() {
     if (!els.palette) return;
-    els.palette.textContent = "";
     const groups = { input: [], llm: [], output: [] };
     for (const d of Object.values(descriptors)) {
       (groups[d.category] || groups.llm).push(d);
     }
     const labels = { input: "Inputs", llm: "Process", output: "Outputs" };
+    const hook = window.__nagentBpEditorView;
+    if (hook) {
+      hook.setPalette(
+        ["input", "llm", "output"]
+          .filter((cat) => groups[cat].length)
+          .map((cat) => ({
+            cat,
+            label: labels[cat],
+            items: groups[cat].map((d) => ({ type: d.type, hint: d.hint || "" })),
+          })),
+      );
+      return;
+    }
+    els.palette.textContent = "";
     for (const cat of ["input", "llm", "output"]) {
       const list = groups[cat];
       if (!list.length) continue;
@@ -937,6 +968,17 @@
 
   wire();
   loadDescriptors();
+
+  // Palette item clicks come from the Vue island
+  // (blueprint-editor-view.js) as document events; `document`
+  // survives shell re-clones, so guard with a window expando.
+  if (!window.__nagentBpAddNodeWired) {
+    window.__nagentBpAddNodeWired = true;
+    document.addEventListener("nagent:bp-add-node", (e) => {
+      const type = e.detail?.type;
+      if (type) addNode(type, smartPosition(type));
+    });
+  }
 
   globalThis.__nagentBlueprintEditor = {
     load,

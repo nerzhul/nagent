@@ -31,7 +31,7 @@ import { preselectFromBrowser } from "/static/lang-preselect.js";
 // lifetime of the loaded bundle; a reload that picks up a new build
 // picks up a new value. See `maybeShowUpdateBanner` for the
 // comparison logic.
-const __nagentSelfFrontendVersion = "2e6725cc708c4754";
+const __nagentSelfFrontendVersion = "2d787f1fbd88cf40";
 
 // ---- DOM --------------------------------------------------------------------
 
@@ -70,30 +70,38 @@ function setStatus(text, cls) {
 }
 
 function appendLine(text, lang, latencyMs, segments) {
-  const empty = listEl.querySelector(".empty-state");
-  if (empty) empty.remove();
-  const li = document.createElement("li");
   const ts = new Date().toLocaleTimeString();
-  if (lang) {
-    const langSpan = document.createElement("span");
-    langSpan.className = "lang";
-    langSpan.textContent = `[${lang}]`;
-    li.appendChild(langSpan);
+  const latencyLabel =
+    typeof latencyMs === "number" && Number.isFinite(latencyMs) && latencyMs >= 0
+      ? formatLatency(latencyMs)
+      : null;
+  if (window.__nagentTranscript) {
+    window.__nagentTranscript.push({ text, lang, ts, latencyLabel });
+  } else {
+    const empty = listEl.querySelector(".empty-state");
+    if (empty) empty.remove();
+    const li = document.createElement("li");
+    if (lang) {
+      const langSpan = document.createElement("span");
+      langSpan.className = "lang";
+      langSpan.textContent = `[${lang}]`;
+      li.appendChild(langSpan);
+    }
+    const tsSpan = document.createElement("span");
+    tsSpan.className = "ts";
+    tsSpan.textContent = ts;
+    li.appendChild(tsSpan);
+    if (latencyLabel) {
+      const latSpan = document.createElement("span");
+      latSpan.className = "latency";
+      latSpan.title = "Audio → FinalTranscript round-trip latency";
+      latSpan.textContent = latencyLabel;
+      li.appendChild(latSpan);
+    }
+    li.appendChild(document.createTextNode(text));
+    listEl.appendChild(li);
+    listEl.scrollTop = listEl.scrollHeight;
   }
-  const tsSpan = document.createElement("span");
-  tsSpan.className = "ts";
-  tsSpan.textContent = ts;
-  li.appendChild(tsSpan);
-  if (typeof latencyMs === "number" && Number.isFinite(latencyMs) && latencyMs >= 0) {
-    const latSpan = document.createElement("span");
-    latSpan.className = "latency";
-    latSpan.title = "Audio → FinalTranscript round-trip latency";
-    latSpan.textContent = formatLatency(latencyMs);
-    li.appendChild(latSpan);
-  }
-  li.appendChild(document.createTextNode(text));
-  listEl.appendChild(li);
-  listEl.scrollTop = listEl.scrollHeight;
   downloadBtn.disabled = false;
   downloadBtn.hidden = false;
   if (downloadMenu) downloadMenu.removeAttribute("disabled");
@@ -137,7 +145,8 @@ async function clearTranscript() {
   if (!(await window.nagentConfirm("Clear the transcript?"))) return;
   transcript.length = 0;
   cumulativeOffsetMs = 0;
-  listEl.innerHTML = "";
+  if (window.__nagentTranscript) window.__nagentTranscript.clear();
+  else listEl.innerHTML = "";
   downloadBtn.disabled = true;
   downloadBtn.hidden = true;
   if (downloadMenu) downloadMenu.setAttribute("disabled", "");
@@ -151,6 +160,7 @@ function formatLatency(ms) {
 }
 
 function emptyState() {
+  if (window.__nagentTranscript) return;
   if (transcript.length === 0) {
     const li = document.createElement("li");
     li.className = "empty-state";
@@ -209,103 +219,13 @@ new AudioCapture({
 
 // ---- Authentication --------------------------------------------------------
 //
-// The server exposes `/api/me` (returns 200 with the AuthUser JSON
-// when authenticated, 401 when auth is enabled and the user is
-// anonymous, 404 when the auth subsystem is not configured at all)
-// and `POST /api/auth/login/password`.
-//
-// The boot-time probe, the login form, and the modal control logic
-// all live in `auth.js` (loaded directly in the body, outside the
-// app-shell template). By the time this module is executed the
-// template has already been cloned, the modal handlers are wired,
-// and the user is either authenticated or the shell was mounted
-// because the server returned 404 (no auth configured).
-//
-// Here we only render the auth pill based on the state exposed by
-// `window.nagentAuth` and dispatch a `nagent:logout` event when
-// the user clicks "Sign out" — `auth.js` listens for it and tears
-// down the shell + opens the forced modal again.
-
-const authState = {
-  /** @type {null | {id:string,email:string,display_name:string,provider:string,csrf_token:string,session_expires_at:string}} */
-  user: null,
-  /** True after `auth.js` has made the first /api/me probe. */
-  probed: false,
-};
-
-const authPill = document.getElementById("auth-pill");
-const authPillText = document.getElementById("auth-pill-text");
-const authPillLoginBtn = document.getElementById("auth-pill-action");
-const authPillLogoutBtn = document.getElementById("auth-pill-logout");
-
-/** Read the current user + probed flag from `auth.js` and re-render
- *  the pill. The shell only mounts after a 200 or 404, so the pill
- *  is always visible at this point. */
-function refreshAuthState() {
-  const auth = window.nagentAuth;
-  if (!auth) {
-    // Should not happen — `auth.js` is always loaded first.
-    authPill.setAttribute("hidden", "");
-    return;
-  }
-  authState.user = auth.getUser();
-  authState.probed = auth.isProbed();
-  renderAuthPill();
-}
-
-/** Hide or show the auth pill depending on the probe result. */
-function renderAuthPill() {
-  if (!authState.probed) {
-    // 404 from /api/me — auth subsystem not configured, hide the pill
-    // entirely. Pre-PR1 single-user trust boundary.
-    authPill.setAttribute("hidden", "");
-    return;
-  }
-  authPill.removeAttribute("hidden");
-  if (authState.user) {
-    authPillText.textContent = `Logged in as ${authState.user.email}`;
-    authPillLoginBtn.setAttribute("hidden", "");
-    authPillLogoutBtn.removeAttribute("hidden");
-  } else {
-    // Auth is enabled but the server returned 200 with no user
-    // row — an edge case (e.g. session was revoked server-side
-    // between the initial probe and the pill render). Offer the
-    // Sign in button so the user can recover.
-    authPillText.textContent = "Sign in to access the chat view";
-    authPillLoginBtn.textContent = "Sign in";
-    authPillLoginBtn.removeAttribute("hidden");
-    authPillLogoutBtn.setAttribute("hidden", "");
-  }
-}
-
-if (authPillLoginBtn) {
-  authPillLoginBtn.addEventListener("click", () => {
-    window.nagentAuth?.showLoginModal(false);
-  });
-}
-
-if (authPillLogoutBtn) {
-  authPillLogoutBtn.addEventListener("click", async () => {
-    if (!authState.user) return;
-    const csrf = authState.user.csrf_token;
-    authPillLogoutBtn.disabled = true;
-    try {
-      await fetch("/api/auth/logout", {
-        method: "POST",
-        headers: { "x-csrf-token": csrf },
-        credentials: "same-origin",
-      });
-    } catch (e) {
-      console.warn("logout request failed:", e);
-    }
-    // Hand control back to auth.js: it will unmount the app shell
-    // (so the chat/voice UI is no longer in the DOM) and pop the
-    // forced login modal back up. We don't need to re-render the
-    // pill — the entire shell is about to be removed.
-    authPillLogoutBtn.disabled = false;
-    window.dispatchEvent(new CustomEvent("nagent:logout"));
-  });
-}
+// The auth pill lives in the sidebar footer and is rendered by the
+// `#app-sidebar` Vue app (app-sidebar.js), which reads
+// `window.nagentAuth` on mount. The boot-time probe, the login form,
+// and the shell mount/unmount lifecycle stay in `auth.js` (loaded
+// directly in the body, outside the app-shell template); the
+// `nagent:logout` event dispatched by the sidebar app makes `auth.js`
+// tear down the shell + re-open the forced login modal.
 
 // ---- Version drift detection ------------------------------------------------
 
@@ -329,7 +249,10 @@ async function fetchSelfVersion() {
     const r = await fetch("/static/version.txt", { cache: "no-store" });
     if (!r.ok) throw new Error(`status ${r.status}`);
     const text = (await r.text()).trim();
-    if (text && frontendVersionSelf) frontendVersionSelf.textContent = text;
+    if (text) {
+      if (window.__nagentSidebar) window.__nagentSidebar.setVersions({ frontend: text });
+      else if (frontendVersionSelf) frontendVersionSelf.textContent = text;
+    }
   } catch (e) {
     console.warn("could not read self frontend version:", e);
   }
@@ -340,8 +263,9 @@ async function fetchServerVersion() {
     const r = await fetch("/api/version", { cache: "no-store" });
     if (!r.ok) throw new Error(`status ${r.status}`);
     const info = await r.json();
-    if (typeof info.backend === "string" && backendVersionEl) {
-      backendVersionEl.textContent = info.backend;
+    if (typeof info.backend === "string") {
+      if (window.__nagentSidebar) window.__nagentSidebar.setVersions({ backend: info.backend });
+      else if (backendVersionEl) backendVersionEl.textContent = info.backend;
     }
     if (typeof info.frontend === "string") {
       maybeShowUpdateBanner(info.frontend);
@@ -366,11 +290,10 @@ async function fetchServerVersion() {
 // under it.
 function maybeShowUpdateBanner(serverFrontend) {
   if (typeof serverFrontend !== "string" || !serverFrontend) return;
-  if (__nagentSelfFrontendVersion === serverFrontend) {
-    updateBanner?.setAttribute("hidden", "");
-  } else {
-    updateBanner?.removeAttribute("hidden");
-  }
+  const show = __nagentSelfFrontendVersion !== serverFrontend;
+  if (window.__nagentTranscript) window.__nagentTranscript.setBanner(show);
+  else if (show) updateBanner?.removeAttribute("hidden");
+  else updateBanner?.setAttribute("hidden", "");
 }
 
 if (updateBannerReload) {
@@ -388,10 +311,10 @@ if (updateBannerDismiss) {
   if (!versionPollId) {
     versionPollId = setInterval(fetchServerVersion, VERSION_POLL_MS);
   }
-  // The `/api/me` probe, login form, and shell mount/unmount are
-  // owned by `auth.js` (which ran before this module was cloned
-  // into the DOM). Read its exposed state and render the pill.
-  refreshAuthState();
+  // The auth pill is rendered by the sidebar Vue app from
+  // `window.nagentAuth` (owned by `auth.js`, which ran before this
+  // module was cloned into the DOM).
+  window.__nagentSidebar?.refreshAuth?.();
 })();
 
 // ---- Export (SRT / VTT / JSON / TXT) ----------------------------------------
