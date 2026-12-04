@@ -56,6 +56,7 @@
   // — no `<details>` collapses or scroll bookkeeping involved.
   const SECTION_DEFAULT = "privacy";
   const SECTION_STORAGE_KEY = "nagent.settings.section";
+  const SIDEBAR_STORAGE_KEY = "nagent.sidebar.collapsed";
 
   function readStoredMode() {
     try {
@@ -168,30 +169,73 @@
     return DEFAULT_MODE;
   }
 
+  function readStoredSidebarCollapsed() {
+    try {
+      return localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  // Apply the persisted sidebar width *synchronously* at clone time
+  // (this classic script runs before the first paint) so a stored
+  // "collapsed" state does not flash the expanded sidebar.
+  function applyStoredSidebarClass() {
+    const sb = document.getElementById("app-sidebar");
+    if (sb) sb.classList.toggle("sidebar-collapsed", readStoredSidebarCollapsed());
+  }
+
+  // The rebind guards are expando properties (NOT data-* attributes):
+  // a data-* attribute would be serialized into the sidebar's innerHTML
+  // and reappear on the nodes Vue recreates when app-sidebar.js mounts,
+  // which would make rebind() skip exactly the fresh buttons it must
+  // wire. An expando survives only on the live element it was set on.
+  function wireModeButtons() {
+    for (const [mode, pair] of Object.entries(PAIRS)) {
+      const btn = document.getElementById(pair.btn);
+      if (!btn || btn.__modeWired) continue;
+      btn.__modeWired = true;
+      btn.addEventListener("click", onClick(mode));
+    }
+
+    // Settings sub-nav: clicking a rail button persists the new
+    // section and dispatches `settingssectionchange` for any
+    // subscriber that wants to react (e.g. re-hydrating the
+    // Integrations list once it becomes visible).
+    for (const btn of document.querySelectorAll(".settings-nav-item")) {
+      const section = btn.dataset.section;
+      if (!section || btn.__sectionWired) continue;
+      btn.__sectionWired = true;
+      btn.addEventListener("click", () => {
+        writeStoredSection(section);
+        applySettingsSection(section);
+      });
+    }
+  }
+
+  // `app-sidebar.js` mounts a Vue app on `#app-sidebar`, which
+  // replaces the sidebar's children — including the mode buttons
+  // wired above. `rebind` re-attaches the listeners (guarded per
+  // button) and restores the persisted selection state on the fresh
+  // nodes.
+  function rebind() {
+    wireModeButtons();
+    applyMode(activeMode(), { dispatch: false });
+    applySettingsSection(readStoredSection(), { dispatch: false });
+    const storiesBtn = document.getElementById(PAIRS.stories.btn);
+    if (storiesBtn) storiesBtn.hidden = !storiesEnabled;
+    const prsBtn = document.getElementById(PAIRS.prs.btn);
+    if (prsBtn) prsBtn.hidden = !prsEnabled;
+  }
+
   // Re-hydrate the active view from localStorage *before* wiring the
   // listeners so the first paint already reflects the persisted mode
   // (no flash of the wrong tab being selected).
   const initial = readStoredMode();
   applyMode(initial, { dispatch: false });
   applySettingsSection(readStoredSection(), { dispatch: false });
-
-  for (const [mode, pair] of Object.entries(PAIRS)) {
-    const btn = document.getElementById(pair.btn);
-    if (btn) btn.addEventListener("click", onClick(mode));
-  }
-
-  // Settings sub-nav: clicking a rail button persists the new
-  // section and dispatches `settingssectionchange` for any
-  // subscriber that wants to react (e.g. re-hydrating the
-  // Integrations list once it becomes visible).
-  for (const btn of document.querySelectorAll(".settings-nav-item")) {
-    const section = btn.dataset.section;
-    if (!section) continue;
-    btn.addEventListener("click", () => {
-      writeStoredSection(section);
-      applySettingsSection(section);
-    });
-  }
+  applyStoredSidebarClass();
+  wireModeButtons();
 
   // Show / hide the Stories tab (called by shortcut-stories.js once
   // it has read the Shortcut integration's `show_dashboard` flag).
@@ -241,5 +285,8 @@
     storiesEnabled: () => storiesEnabled,
     setPrsEnabled,
     prsEnabled: () => prsEnabled,
+    rebind,
+    sidebarCollapsed: readStoredSidebarCollapsed,
+    SIDEBAR_STORAGE_KEY,
   };
 })();

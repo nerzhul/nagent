@@ -115,19 +115,19 @@
   function closeDrawer() {
     running = false;
     if (els.drawer) els.drawer.hidden = true;
-    if (els.steps) els.steps.textContent = "";
-    if (els.output) els.output.textContent = "";
-    if (els.actions) els.actions.hidden = true;
+    resetSteps();
     if (els.form) els.form.textContent = "";
-    stepEls = new Map();
     lastOutputText = "";
-    if (window.__nagentBlueprintEditor?.resetNodeStates) window.__nagentBlueprintEditor.resetNodeStates();
   }
 
   function resetSteps() {
-    if (els.steps) els.steps.textContent = "";
-    if (els.output) els.output.textContent = "";
-    if (els.actions) els.actions.hidden = true;
+    if (window.__nagentBlueprintRunView) {
+      window.__nagentBlueprintRunView.resetSteps();
+    } else {
+      if (els.steps) els.steps.textContent = "";
+      if (els.output) els.output.textContent = "";
+      if (els.actions) els.actions.hidden = true;
+    }
     stepEls = new Map();
     if (window.__nagentBlueprintEditor?.resetNodeStates) window.__nagentBlueprintEditor.resetNodeStates();
   }
@@ -151,6 +151,10 @@
   }
 
   function setStep(nodeId, label, state, detail) {
+    if (window.__nagentBlueprintRunView) {
+      window.__nagentBlueprintRunView.setStep(nodeId, label, state, detail);
+      return;
+    }
     const li = stepFor(nodeId, label);
     li.className = `bp-run-step ${state}`;
     const d = li.querySelector(".bp-run-step-detail");
@@ -251,7 +255,20 @@
       }
     }
     lastOutputText = parts.map((p) => p.text).join("\n\n---\n\n");
-    if (els.output) {
+    if (window.__nagentBlueprintRunView) {
+      // `html` is pre-sanitized by renderMarkdown (marked + DOMPurify)
+      // — the only content ever fed to the view's `v-html`.
+      const viewParts = parts.map((p) => ({
+        label: nodeLabel(bp, p.node.id),
+        format: p.format,
+        text: p.text,
+        html: p.format === "markdown" ? renderMarkdown(p.text) : null,
+      }));
+      window.__nagentBlueprintRunView.showResult(
+        viewParts,
+        result.warnings && result.warnings.length ? result.warnings.join("; ") : "",
+      );
+    } else if (els.output) {
       els.output.textContent = "";
       for (const p of parts) {
         const h = document.createElement("h4");
@@ -269,8 +286,8 @@
         w.textContent = `Warnings: ${result.warnings.join("; ")}`;
         els.output.appendChild(w);
       }
+      if (els.actions) els.actions.hidden = parts.length === 0;
     }
-    if (els.actions) els.actions.hidden = parts.length === 0;
     setStep("__run__", "run", "done", "finished");
   }
 
@@ -385,13 +402,34 @@
     }
   }
 
+  let historyName = null;
+
+  async function deleteRun(name, runId) {
+    try {
+      await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
+      showHistory(name);
+    } catch (err) {
+      if (window.__nagentBlueprintRunHistory) {
+        window.__nagentBlueprintRunHistory.setError(`Could not delete run: ${err.message}`);
+      } else if (els.historyList) {
+        els.historyList.textContent = `Could not delete run: ${err.message}`;
+      }
+    }
+  }
+
   async function showHistory(name) {
     if (!els.history) return;
     els.history.hidden = false;
-    if (els.historyList) els.historyList.textContent = "Loading…";
+    historyName = name;
+    if (window.__nagentBlueprintRunHistory) window.__nagentBlueprintRunHistory.setLoading();
+    else if (els.historyList) els.historyList.textContent = "Loading…";
     try {
       const body = await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs`);
       const runs = (body && body.data) || [];
+      if (window.__nagentBlueprintRunHistory) {
+        window.__nagentBlueprintRunHistory.setRuns(runs);
+        return;
+      }
       if (!els.historyList) return;
       els.historyList.textContent = "";
       if (runs.length === 0) {
@@ -425,14 +463,7 @@
         delBtn.type = "button";
         delBtn.className = "ghost danger";
         delBtn.textContent = "Delete";
-        delBtn.addEventListener("click", async () => {
-          try {
-            await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
-            showHistory(name);
-          } catch (err) {
-            if (els.historyList) els.historyList.textContent = `Could not delete run: ${err.message}`;
-          }
-        });
+        delBtn.addEventListener("click", () => deleteRun(name, run.id));
         actions.appendChild(viewBtn);
         actions.appendChild(delBtn);
         li.appendChild(main);
@@ -440,7 +471,11 @@
         els.historyList.appendChild(li);
       }
     } catch (err) {
-      if (els.historyList) els.historyList.textContent = `Could not load runs: ${err.message}`;
+      if (window.__nagentBlueprintRunHistory) {
+        window.__nagentBlueprintRunHistory.setError(`Could not load runs: ${err.message}`);
+      } else if (els.historyList) {
+        els.historyList.textContent = `Could not load runs: ${err.message}`;
+      }
     }
   }
 
@@ -492,6 +527,21 @@
   if (els.copyBtn) els.copyBtn.addEventListener("click", copyOutput);
   if (els.sendBtn) els.sendBtn.addEventListener("click", sendOutput);
   if (els.historyClose) els.historyClose.addEventListener("click", () => { if (els.history) els.history.hidden = true; });
+
+  // History rows rendered by the Vue mount (blueprint-run-view.js)
+  // dispatch these document-level events; guarded by window expandos
+  // because `document` survives shell re-clones.
+  if (!window.__nagentBpRunEventsWired) {
+    window.__nagentBpRunEventsWired = true;
+    document.addEventListener("nagent:bp-run-view", (e) => {
+      const id = e.detail?.id;
+      if (id != null && historyName) viewRun(historyName, id);
+    });
+    document.addEventListener("nagent:bp-run-delete", (e) => {
+      const id = e.detail?.id;
+      if (id != null && historyName) deleteRun(historyName, id);
+    });
+  }
 
   globalThis.__nagentBlueprintRun = {
     start,

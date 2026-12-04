@@ -1,0 +1,543 @@
+import { reactive, computed, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { mountApp } from "/static/vue-support.js";
+
+const CATALOG = [
+  {
+    id: "openai",
+    label: "OpenAI",
+    base_url: "https://api.openai.com/v1",
+    editable_base_url: false,
+    key_hint: "sk-…",
+    docs_url: "https://platform.openai.com/docs/api-reference",
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    base_url: "https://api.anthropic.com",
+    editable_base_url: false,
+    key_hint: "sk-ant-…",
+    docs_url: "https://docs.anthropic.com/en/api/getting-started",
+  },
+  {
+    id: "mistral",
+    label: "Mistral",
+    base_url: "https://api.mistral.ai/v1",
+    editable_base_url: false,
+    key_hint: "Mistral API key",
+    docs_url: "https://docs.mistral.ai/api/",
+  },
+  {
+    id: "openai_compatible",
+    label: "OpenAI-compatible",
+    base_url: "",
+    editable_base_url: true,
+    key_hint: "API key (optional for self-hosted)",
+    docs_url: "",
+  },
+];
+
+const EDITABLE_BASE_URL_KINDS = ["ollama", "openai_compatible"];
+
+const FEATURED_KINDS = ["openai", "anthropic", "mistral"];
+
+function csrfHeaders() {
+  return window.nagentAuth?.csrfHeaders?.() || undefined;
+}
+
+async function api(method, uri, body) {
+  const resp = await fetch(uri, {
+    method,
+    credentials: "same-origin",
+    headers: { ...(csrfHeaders() || {}), ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (resp.status === 204) return null;
+  const text = await resp.text();
+  const json = text ? JSON.parse(text) : null;
+  if (!resp.ok) {
+    const msg = json && typeof json === "string" ? json : (json?.error || resp.statusText);
+    throw new Error(msg || `HTTP ${resp.status}`);
+  }
+  return json;
+}
+
+const state = reactive({
+  providers: [],
+  loadError: "",
+  pageStatus: "",
+  pageStatusError: false,
+  form: { name: "", kind: "openai", base_url: "", api_key: "", enabled: true, model: "" },
+  editing: null,
+  visibleRaw: '"all"',
+  savedModel: "",
+  submitLabel: "Add provider",
+  formHidden: true,
+  modelChoices: [],
+  filterQuery: "",
+  visibleSelection: [],
+  nameDisabled: false,
+  kindDisabled: false,
+  baseUrlReadOnly: true,
+  baseUrlDisabled: false,
+  baseUrlPlaceholder: "https://…",
+  apiKeyDisabled: false,
+  apiKeyPlaceholder: "API key (stored encrypted)",
+  listBtnDisabled: false,
+  modelDisabled: true,
+  visibleFieldDisabled: true,
+  drawerStatus: "",
+  drawerStatusError: false,
+});
+
+const customRows = computed(() =>
+  state.providers.filter((p) => p.scope === "user" && !FEATURED_KINDS.includes(p.kind)),
+);
+
+const filteredModels = computed(() => {
+  const q = state.filterQuery.trim().toLowerCase();
+  return q
+    ? state.modelChoices.filter((m) => m.toLowerCase().includes(q))
+    : state.modelChoices;
+});
+
+const canSubmit = computed(() => state.editing === "internal" || Boolean(state.form.model));
+
+function kindDefaults(kind) {
+  return CATALOG.find((c) => c.id === kind) || null;
+}
+
+function parseVisible(raw) {
+  try {
+    const v = JSON.parse(raw);
+    if (v === "all") return null;
+    if (Array.isArray(v)) return v;
+  } catch (_) { /* fall through */ }
+  return null;
+}
+
+function visibleModelsLabel(raw) {
+  try {
+    const v = JSON.parse(raw);
+    if (v === "all") return "all models";
+    if (Array.isArray(v)) return v.length === 0 ? "no models" : `${v.length} selected`;
+  } catch (_) { /* fall through */ }
+  return raw;
+}
+
+function kindMatches(rowKind, catalogId) {
+  return rowKind.replace(/-/g, "_") === catalogId;
+}
+
+function featuredRow(kind) {
+  return (
+    state.providers.find((p) => p.scope === "user" && kindMatches(p.kind, kind)) ||
+    state.providers.find((p) => kindMatches(p.kind, kind))
+  );
+}
+
+function featuredStatus(kind) {
+  const row = featuredRow(kind);
+  if (!row) return "Not configured";
+  if (row.scope === "user") {
+    const userRows = state.providers.filter((p) => p.scope === "user" && kindMatches(p.kind, kind));
+    return [
+      row.has_api_key ? "key saved" : "no key",
+      row.enabled ? "" : "disabled",
+      userRows.length > 1 ? `+${userRows.length - 1} more` : "",
+    ].filter(Boolean).join(" · ");
+  }
+  return "managed by the operator";
+}
+
+function customStatus(p) {
+  return [
+    p.base_url,
+    p.default_model,
+    visibleModelsLabel(p.visible_models),
+    p.has_api_key ? "key saved" : "no key",
+    p.enabled ? "" : "disabled",
+  ].filter(Boolean).join(" · ");
+}
+
+function setStatus(msg, isError) {
+  const inDrawer = Boolean(drawerState) && editorHost?.isConnected;
+  if (inDrawer) {
+    state.drawerStatus = msg || "";
+    state.drawerStatusError = Boolean(isError);
+  } else {
+    state.pageStatus = msg || "";
+    state.pageStatusError = Boolean(isError);
+  }
+}
+
+let editorHost = null;
+let drawerState = null;
+
+function openProviderDrawer(title, subtitle) {
+  closeProviderDrawer();
+  editorHost = document.getElementById("llm-provider-editor") || editorHost;
+  if (!editorHost) return null;
+  const previouslyFocused = document.activeElement;
+  const overlay = document.createElement("div");
+  overlay.className = "chat-integration-overlay";
+  const drawer = document.createElement("div");
+  drawer.className = "chat-integration-drawer";
+  drawer.setAttribute("role", "dialog");
+  drawer.setAttribute("aria-modal", "true");
+  drawer.setAttribute("aria-label", title);
+
+  let closed = false;
+  const finishClose = () => {
+    if (!overlay.isConnected) return;
+    overlay.remove();
+    if (previouslyFocused && typeof previouslyFocused.focus === "function") {
+      previouslyFocused.focus();
+    }
+  };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("keydown", onKeydown, true);
+    drawerState = null;
+    resetForm();
+    setStatus("");
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      finishClose();
+      return;
+    }
+    overlay.classList.add("is-closing");
+    setTimeout(finishClose, 260);
+  };
+  const onKeydown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  };
+  drawerState = { close };
+
+  const head = document.createElement("div");
+  head.className = "chat-integration-drawer-head";
+  const titleRow = document.createElement("div");
+  titleRow.className = "chat-integration-drawer-title-row";
+  const h3 = document.createElement("h3");
+  h3.textContent = title;
+  const subtitleEl = document.createElement("span");
+  subtitleEl.className = "chat-integration-drawer-subtitle";
+  subtitleEl.textContent = subtitle;
+  h3.appendChild(subtitleEl);
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "chat-integration-drawer-close";
+  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", close);
+  titleRow.append(h3, closeBtn);
+  head.appendChild(titleRow);
+  drawer.appendChild(head);
+
+  const body = document.createElement("div");
+  body.className = "chat-integration-drawer-body";
+  editorHost.hidden = false;
+  body.appendChild(editorHost);
+  drawer.appendChild(body);
+
+  overlay.appendChild(drawer);
+  document.body.appendChild(overlay);
+  document.addEventListener("keydown", onKeydown, true);
+  return { drawer, close };
+}
+
+function closeProviderDrawer() {
+  if (drawerState) drawerState.close();
+}
+
+function drawerCatalogSubtitle(kind) {
+  const entry = kindDefaults(kind);
+  if (!entry) return "The API key is stored encrypted and never displayed.";
+  return entry.docs_url
+    ? `${entry.label} — the API key is stored encrypted and never displayed.`
+    : "Point at any server speaking the OpenAI wire protocol. The API key is optional for self-hosted endpoints.";
+}
+
+function applyKindDefaults() {
+  const kind = state.form.kind;
+  const known = kindDefaults(kind);
+  if (EDITABLE_BASE_URL_KINDS.includes(kind)) {
+    state.baseUrlReadOnly = false;
+    state.baseUrlDisabled = false;
+    if (!state.form.base_url) state.form.base_url = known ? known.base_url : "";
+    state.baseUrlPlaceholder = kind === "ollama" ? "http://localhost:11434" : "https://your-endpoint/v1";
+  } else {
+    state.baseUrlReadOnly = true;
+    state.form.base_url = known ? known.base_url : "";
+    state.baseUrlPlaceholder = "https://…";
+  }
+}
+
+function fillModelChoices(models, selected, visibleRaw) {
+  state.modelChoices = models;
+  state.filterQuery = "";
+  const visible = parseVisible(visibleRaw);
+  state.visibleSelection = visible === null ? [...models] : models.filter((m) => visible.includes(m));
+  state.form.model = selected && models.includes(selected) ? selected : models[0] || "";
+  state.modelDisabled = models.length === 0;
+  state.visibleFieldDisabled = models.length === 0;
+  nextTick(() => {
+    document.getElementById("llm-provider-model")?.__comboApi?.refresh?.();
+  });
+}
+
+function resetForm() {
+  state.form = { name: "", kind: "openai", base_url: "", api_key: "", enabled: true, model: "" };
+  state.editing = null;
+  state.visibleRaw = '"all"';
+  state.savedModel = "";
+  state.submitLabel = "Add provider";
+  state.nameDisabled = false;
+  state.kindDisabled = false;
+  state.baseUrlDisabled = false;
+  state.baseUrlReadOnly = true;
+  state.apiKeyDisabled = false;
+  state.apiKeyPlaceholder = "API key (stored encrypted)";
+  state.listBtnDisabled = false;
+  applyKindDefaults();
+  fillModelChoices([], "", '"all"');
+}
+
+async function load() {
+  try {
+    const data = await api("GET", "/api/llm/providers");
+    state.providers = data.providers || [];
+    state.loadError = "";
+    setStatus("");
+  } catch (e) {
+    state.loadError = e.message;
+    setStatus(`Could not load providers: ${e.message}`, true);
+  }
+}
+
+function openFormForKind(kind) {
+  const entry = kindDefaults(kind);
+  openProviderDrawer(
+    kind === "internal" ? "Internal provider" : `Add ${entry ? entry.label : kind}`,
+    drawerCatalogSubtitle(kind),
+  );
+  resetForm();
+  state.formHidden = false;
+  state.form.kind = kind;
+  applyKindDefaults();
+  nextTick(() => document.getElementById("llm-provider-api-key")?.focus());
+}
+
+async function editProvider(id) {
+  const p = state.providers.find((x) => x.id === id);
+  if (!p) return;
+  openProviderDrawer(
+    p.scope === "internal" ? "Internal provider" : `Edit ${p.id}`,
+    drawerCatalogSubtitle(p.kind),
+  );
+  state.editing = p.id;
+  state.visibleRaw = p.visible_models;
+  state.form.enabled = p.enabled;
+  state.submitLabel = "Save changes";
+  state.formHidden = false;
+  if (p.scope === "internal") {
+    state.form.name = p.id;
+    state.form.kind = p.kind;
+    state.nameDisabled = true;
+    state.kindDisabled = true;
+    state.form.base_url = p.base_url;
+    state.baseUrlDisabled = true;
+    state.form.api_key = "";
+    state.apiKeyDisabled = true;
+    state.apiKeyPlaceholder = "managed by the server operator";
+    state.listBtnDisabled = true;
+    setStatus("Fetching internal models…");
+    try {
+      const data = await api("GET", "/api/llm/providers/internal/models");
+      fillModelChoices(data.models || [], p.default_model, p.visible_models);
+      state.modelDisabled = true;
+      setStatus("");
+    } catch (e) {
+      setStatus(e.message, true);
+    }
+    return;
+  }
+  state.form.name = p.id;
+  state.nameDisabled = false;
+  state.form.kind = p.kind;
+  state.baseUrlReadOnly = !EDITABLE_BASE_URL_KINDS.includes(p.kind);
+  state.form.base_url = p.base_url;
+  state.form.api_key = "";
+  state.apiKeyPlaceholder = p.has_api_key ? "API key (saved — leave empty to keep)" : "API key (stored encrypted)";
+  state.savedModel = p.default_model;
+  setStatus("Fetching saved provider models…");
+  try {
+    const data = await api("GET", `/api/llm/providers/${encodeURIComponent(p.id)}/models`);
+    fillModelChoices(data.models || [], p.default_model, p.visible_models);
+    setStatus(data.models?.length ? `${data.models.length} models loaded.` : "Upstream returned no models.");
+  } catch (e) {
+    fillModelChoices([], p.default_model, p.visible_models);
+    setStatus(`Could not list saved models (${e.message}) — List models re-probes with the fields above.`, true);
+  }
+}
+
+async function listModels() {
+  setStatus("Fetching models…");
+  state.listBtnDisabled = true;
+  try {
+    const editing = state.editing;
+    let data;
+    if (editing && editing !== "internal" && !state.form.api_key) {
+      data = await api("GET", `/api/llm/providers/${encodeURIComponent(editing)}/models`);
+    } else {
+      data = await api("POST", "/api/llm/providers/probe-models", {
+        kind: state.form.kind,
+        base_url: state.form.base_url.trim(),
+        api_key: state.form.api_key || undefined,
+      });
+    }
+    fillModelChoices(data.models || [], state.savedModel || "", state.visibleRaw || '"all"');
+    setStatus(data.models?.length ? `${data.models.length} models loaded.` : "Upstream returned no models.");
+  } catch (e) {
+    setStatus(e.message, true);
+  } finally {
+    state.listBtnDisabled = false;
+  }
+}
+
+function collectVisibleModels() {
+  if (state.visibleFieldDisabled) return "all";
+  if (state.visibleSelection.length === state.modelChoices.length) return "all";
+  return state.visibleSelection;
+}
+
+async function onSubmit() {
+  const editing = state.editing;
+  let body;
+  if (editing === "internal") {
+    body = {
+      visible_models: collectVisibleModels(),
+      enabled: state.form.enabled,
+    };
+  } else {
+    const model = state.form.model;
+    if (!model) {
+      setStatus("Pick a default model first (List models).", true);
+      return;
+    }
+    body = {
+      name: state.form.name.trim(),
+      kind: state.form.kind,
+      base_url: state.form.base_url.trim(),
+      default_model: model,
+      visible_models: collectVisibleModels(),
+      enabled: state.form.enabled,
+    };
+    if (state.form.api_key) body.api_key = state.form.api_key;
+  }
+  try {
+    if (editing) {
+      await api("PATCH", `/api/llm/providers/${encodeURIComponent(editing)}`, body);
+    } else {
+      await api("POST", "/api/llm/providers", body);
+    }
+    resetForm();
+    closeProviderDrawer();
+    setStatus(editing ? `Updated ${editing}.` : `Added ${body.name}.`);
+    await load();
+  } catch (e) {
+    setStatus(e.message, true);
+  }
+}
+
+function onFeatured(kind) {
+  const row = featuredRow(kind);
+  if (row) editProvider(row.id);
+  else openFormForKind(kind);
+}
+
+function onAddCustom() {
+  openFormForKind("openai_compatible");
+}
+
+function onEdit(id) {
+  editProvider(id);
+}
+
+async function onDelete(id) {
+  try {
+    await api("DELETE", `/api/llm/providers/${encodeURIComponent(id)}`);
+    await load();
+  } catch (e) {
+    setStatus(e.message, true);
+  }
+}
+
+const ProvidersLists = {
+  setup() {
+    return {
+      catalog: CATALOG,
+      loadError: computed(() => state.loadError),
+      providers: computed(() => state.providers),
+      customRows,
+      pageStatus: computed(() => state.pageStatus),
+      pageStatusError: computed(() => state.pageStatusError),
+      featuredRow,
+      featuredStatus,
+      customStatus,
+      onFeatured,
+      onAddCustom,
+      onEdit,
+      onDelete,
+    };
+  },
+};
+
+const ProviderForm = {
+  setup() {
+    return {
+      form: state.form,
+      formHidden: computed(() => state.formHidden),
+      nameDisabled: computed(() => state.nameDisabled),
+      kindDisabled: computed(() => state.kindDisabled),
+      baseUrlReadOnly: computed(() => state.baseUrlReadOnly),
+      baseUrlDisabled: computed(() => state.baseUrlDisabled),
+      baseUrlPlaceholder: computed(() => state.baseUrlPlaceholder),
+      apiKeyDisabled: computed(() => state.apiKeyDisabled),
+      apiKeyPlaceholder: computed(() => state.apiKeyPlaceholder),
+      listBtnDisabled: computed(() => state.listBtnDisabled),
+      modelDisabled: computed(() => state.modelDisabled),
+      visibleFieldDisabled: computed(() => state.visibleFieldDisabled),
+      modelChoices: computed(() => state.modelChoices),
+      filteredModels,
+      filterQuery: computed({
+        get: () => state.filterQuery,
+        set: (v) => { state.filterQuery = v; },
+      }),
+      visibleSelection: computed({
+        get: () => state.visibleSelection,
+        set: (v) => { state.visibleSelection = v; },
+      }),
+      canSubmit,
+      submitLabel: computed(() => state.submitLabel),
+      drawerStatus: computed(() => state.drawerStatus),
+      drawerStatusError: computed(() => state.drawerStatusError),
+      applyKindDefaults,
+      listModels,
+      onSubmit,
+      closeDrawer: closeProviderDrawer,
+    };
+  },
+};
+
+function mountLlmSettings() {
+  mountApp("#settings-llm .llm-providers-block", ProvidersLists);
+  mountApp("#llm-provider-editor", ProviderForm);
+  load();
+}
+
+window.addEventListener("app-shell-mounted", mountLlmSettings);
+mountLlmSettings();

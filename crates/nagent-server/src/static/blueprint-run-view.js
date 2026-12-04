@@ -1,0 +1,77 @@
+import { ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { mountApp } from "/static/vue-support.js";
+
+const RunDrawer = {
+  setup() {
+    const steps = ref([]);
+    const outputParts = ref([]);
+    const warnings = ref("");
+    const actionsVisible = ref(false);
+
+    window.__nagentBlueprintRunView = {
+      resetSteps() {
+        steps.value = [];
+        outputParts.value = [];
+        warnings.value = "";
+        actionsVisible.value = false;
+      },
+      setStep(nodeId, label, state, detail) {
+        const existing = steps.value.find((s) => s.nodeId === nodeId);
+        if (existing) {
+          existing.label = label;
+          existing.state = state;
+          existing.detail = detail || "";
+        } else {
+          steps.value = [...steps.value, { nodeId, label, state, detail: detail || "" }];
+        }
+      },
+      showResult(parts, warningsText) {
+        outputParts.value = Array.isArray(parts) ? parts : [];
+        warnings.value = warningsText || "";
+        actionsVisible.value = outputParts.value.length > 0;
+      },
+    };
+
+    return { steps, outputParts, warnings, actionsVisible };
+  },
+};
+
+const RunHistory = {
+  setup() {
+    const runs = ref([]);
+    const historyState = ref("rows");
+    const historyError = ref("");
+
+    function onView(r) {
+      document.dispatchEvent(new CustomEvent("nagent:bp-run-view", { detail: { id: r.id } }));
+    }
+
+    function onDelete(r) {
+      document.dispatchEvent(new CustomEvent("nagent:bp-run-delete", { detail: { id: r.id } }));
+    }
+
+    window.__nagentBlueprintRunHistory = {
+      setLoading() {
+        historyState.value = "loading";
+      },
+      setRuns(list) {
+        runs.value = Array.isArray(list) ? list : [];
+        historyState.value = "rows";
+      },
+      setError(message) {
+        historyError.value = message || "";
+        historyState.value = "error";
+      },
+    };
+
+    return { runs, historyState, historyError, onView, onDelete };
+  },
+};
+
+function mountBlueprintRunViews() {
+  mountApp("#bp-run-drawer", RunDrawer);
+  mountApp("#bp-history-list", RunHistory);
+}
+
+window.addEventListener("app-shell-mounted", mountBlueprintRunViews);
+mountBlueprintRunViews();

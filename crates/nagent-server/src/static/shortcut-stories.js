@@ -190,9 +190,13 @@
   }
 
   function renderList(data) {
+    const stories = (data && data.stories) || [];
+    if (window.__nagentStories) {
+      window.__nagentStories.setStories(stories);
+      return;
+    }
     if (!els.list) return;
     els.list.replaceChildren();
-    const stories = (data && data.stories) || [];
     if (!stories.length) {
       const li = document.createElement("li");
       li.className = "stories-empty";
@@ -268,11 +272,15 @@
     if (!hadList) {
       // First load only: show a placeholder row instead of a blank
       // list.
-      els.list.replaceChildren();
-      const li = document.createElement("li");
-      li.className = "stories-empty";
-      li.textContent = "Loading…";
-      els.list.appendChild(li);
+      if (window.__nagentStories) {
+        window.__nagentStories.setListState("loading");
+      } else if (els.list) {
+        els.list.replaceChildren();
+        const li = document.createElement("li");
+        li.className = "stories-empty";
+        li.textContent = "Loading…";
+        els.list.appendChild(li);
+      }
     }
     const promise = (async () => {
       try {
@@ -447,6 +455,17 @@
     }
 
     refreshTabVisibility();
+  }
+
+  // List rows rendered by the Vue mount (stories-view.js) dispatch
+  // this document-level event; guarded by a window expando because
+  // `document` survives shell re-clones and must not be bound twice.
+  if (!window.__nagentStoriesOpenWired) {
+    window.__nagentStoriesOpenWired = true;
+    document.addEventListener("nagent:stories-open", (e) => {
+      const id = e.detail?.id;
+      if (id != null) openStory(id);
+    });
   }
 
   if (document.readyState === "loading") {

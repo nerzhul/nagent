@@ -52,13 +52,14 @@ const feature = () => {
 // `error` set). `consumeOnSend()` only ships the `done` slots;
 // `reset()` / session switches drop everything in flight.
 const pending = [];
+let uidCounter = 0;
 let mounted = false;
 let trayEl = null;
 let streaming = false;
 
 const isEnabled = () => feature() && mounted;
 
-function humanSize(bytes) {
+export function humanSize(bytes) {
   if (!Number.isFinite(bytes)) return "";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -105,6 +106,10 @@ function notify() {
 }
 
 function renderTray() {
+  if (window.__nagentAttachmentsView) {
+    window.__nagentAttachmentsView.setSlots(pending);
+    return;
+  }
   if (!trayEl) return;
   trayEl.innerHTML = "";
   if (!pending.length) return;
@@ -148,7 +153,7 @@ function buildTrayChip(slot) {
   return li;
 }
 
-function mimeBadgeClass(mime) {
+export function mimeBadgeClass(mime) {
   const m = (mime || "").toLowerCase();
   if (m.includes("pdf")) return "chat-attach-chip-mime chat-attach-chip-mime--pdf";
   if (m.includes("markdown")) return "chat-attach-chip-mime chat-attach-chip-mime--md";
@@ -156,7 +161,7 @@ function mimeBadgeClass(mime) {
   return "chat-attach-chip-mime chat-attach-chip-mime--txt";
 }
 
-function mimeLabel(mime) {
+export function mimeLabel(mime) {
   const cls = mimeBadgeClass(mime);
   if (cls.endsWith("--pdf")) return "PDF";
   if (cls.endsWith("--md")) return "MD";
@@ -189,6 +194,7 @@ async function stageFile(file) {
     return;
   }
   const slot = {
+    uid: ++uidCounter,
     file,
     status: "uploading",
     name: file.name,
@@ -371,6 +377,21 @@ window.addEventListener("app-shell-mounted", () => {
   wireOnce();
   applyGate();
 });
+
+// Chip remove buttons rendered by the Vue tray
+// (`composer-attachments-view.js`) dispatch this document-level event;
+// guarded by a window expando because `document` survives shell
+// re-clones and must not be bound twice.
+if (!window.__nagentAttachRemoveWired) {
+  window.__nagentAttachRemoveWired = true;
+  document.addEventListener("nagent:attach-remove", (e) => {
+    const uid = e.detail?.uid;
+    const idx = pending.findIndex((p) => p.uid === uid);
+    if (idx < 0) return;
+    pending.splice(idx, 1);
+    notify();
+  });
+}
 if (window.__nagentSubscribeFeatures) {
   window.__nagentSubscribeFeatures(applyGate);
 }

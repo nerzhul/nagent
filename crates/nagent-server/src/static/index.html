@@ -100,41 +100,40 @@
   <div id="app-root"></div>
 
   <template id="app-shell-template">
-  <header>
-    <div class="logo">
-      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
-        <rect x="2" y="2" width="20" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/>
-        <path d="M6 8h.01M6 12h.01M6 16h.01M10 14h4M14 14h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-      </svg>
+  <div id="app-shell">
+  <aside id="app-sidebar" aria-label="nagent">
+    <div class="sidebar-head">
+      <div class="logo">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+          <rect x="2" y="2" width="20" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M6 8h.01M6 12h.01M6 16h.01M10 14h4M14 14h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <h1>nagent</h1>
     </div>
-    <h1>nagent</h1>
     <p class="subtitle">Local Whisper transcription and local-model chat.</p>
-    <p class="version-line">
-      <span>backend <code id="backend-version">…</code></span>
-      <span>frontend <code id="frontend-version-self">…</code></span>
-    </p>
 
-    <!-- Auth pill: shows "Logged in as <email>" when authenticated,
-         a "Sign in" link when not. Hidden entirely when the
-         runtime config sets `auth.enabled = false` (the `/api/me`
-         probe returns 404, see `auth.js`). -->
-    <div id="auth-pill" class="auth-pill" hidden>
-      <span id="auth-pill-text">…</span>
-      <button id="auth-pill-action" type="button" class="auth-pill-action" hidden></button>
-      <button id="auth-pill-logout" type="button" class="auth-pill-action" hidden>Sign out</button>
-    </div>
-
-    <nav id="mode-toggle" role="tablist" aria-label="Mode">
-      <button role="tab" id="mode-transcript-btn" aria-selected="true"
-              data-mode="transcript" aria-controls="view-transcript">Transcript</button>
-      <button role="tab" id="mode-discussion-btn" aria-selected="false"
-              data-mode="discussion" aria-controls="view-discussion">Discussion</button>
+    <nav id="mode-toggle" role="tablist" aria-label="Mode" aria-orientation="vertical">
+      <button role="tab" id="mode-transcript-btn" aria-selected="true" title="Transcript"
+              data-mode="transcript" aria-controls="view-transcript">
+        <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2z"/>
+        </svg>
+        <span>Transcript</span>
+      </button>
+      <button role="tab" id="mode-discussion-btn" aria-selected="false" title="Discussion"
+              data-mode="discussion" aria-controls="view-discussion">
+        <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/>
+        </svg>
+        <span>Discussion</span>
+      </button>
       <!-- Stories dashboard tab. Hidden by default; shortcut-stories.js
            unhides it when the Shortcut integration has
            `show_dashboard` checked (GET /api/integrations/shortcut).
            Backed by pure-API endpoints — never the LLM. Placed before
            Settings so the per-user dashboard sits with the main views. -->
-      <button role="tab" id="mode-stories-btn" aria-selected="false"
+      <button role="tab" id="mode-stories-btn" aria-selected="false" title="Stories"
               data-mode="stories" aria-controls="view-stories" hidden>
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path fill="currentColor" d="M4 5a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V5zm2 0v14h13V5H6zm2 4h9v2H8V9zm0 4h9v2H8v-2zm0 4h5v2H8v-2z"/>
@@ -145,28 +144,28 @@
            unhides it when the GitHub integration has
            `show_dashboard` checked (GET /api/integrations/github).
            Backed by pure-API endpoints — never the LLM. -->
-      <button role="tab" id="mode-prs-btn" aria-selected="false"
+      <button role="tab" id="mode-prs-btn" aria-selected="false" title="PRs"
               data-mode="prs" aria-controls="view-prs" hidden>
         <svg class="mode-icon" viewBox="0 0 16 16" aria-hidden="true">
           <path fill="currentColor" d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354zM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0z"/>
         </svg>
         <span>PRs</span>
       </button>
-      <button role="tab" id="mode-tasks-btn" aria-selected="false"
+      <button role="tab" id="mode-tasks-btn" aria-selected="false" title="Tasks"
               data-mode="tasks" aria-controls="view-tasks">
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path fill="currentColor" d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 5h-2v6l5.2 3.1 1-1.6-4.2-2.5z"/>
         </svg>
         <span>Tasks</span>
       </button>
-      <button role="tab" id="mode-blueprints-btn" aria-selected="false"
+      <button role="tab" id="mode-blueprints-btn" aria-selected="false" title="Blueprints"
               data-mode="blueprints" aria-controls="view-blueprints">
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path fill="currentColor" d="M6 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3zm0 14a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm12-8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM5.6 10.5l10.8 6.3-1 1.7L4.6 12.2l1-1.7zm1.2 4L17.6 8.2l1 1.7L7.8 16.2l-1-1.7z"/>
         </svg>
         <span>Blueprints</span>
       </button>
-      <button role="tab" id="mode-settings-btn" aria-selected="false"
+      <button role="tab" id="mode-settings-btn" aria-selected="false" title="Settings"
               data-mode="settings" aria-controls="view-settings">
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path fill="currentColor" d="M19.14 12.94a7.5 7.5 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.5 7.5 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.65 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.5 7.5 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.14.24.44.34.7.22l2.39-.96c.5.4 1.04.7 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54a7.5 7.5 0 0 0 1.63-.94l2.39.96c.26.12.56.02.7-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
@@ -174,7 +173,32 @@
         <span>Settings</span>
       </button>
     </nav>
-  </header>
+
+    <div class="sidebar-foot">
+      <!-- Auth pill: shows "Logged in as <email>" when authenticated,
+           a "Sign in" link when not. Hidden entirely when the
+           runtime config sets `auth.enabled = false` (the `/api/me`
+           probe returns 404, see `auth.js`). -->
+      <div id="auth-pill" class="auth-pill" hidden>
+        <span id="auth-pill-text" class="auth-pill-text">…</span>
+        <button id="auth-pill-action" type="button" class="auth-pill-action" hidden></button>
+        <button id="auth-pill-logout" type="button" class="auth-pill-action" hidden>Sign out</button>
+      </div>
+      <p class="version-line">
+        <span>backend <code id="backend-version">…</code></span>
+        <span>frontend <code id="frontend-version-self">…</code></span>
+      </p>
+      <button id="sidebar-collapse-btn" type="button" @click="toggle"
+              :title="collapsed ? 'Expand menu' : 'Collapse menu'"
+              :aria-label="collapsed ? 'Expand menu' : 'Collapse menu'"
+              :aria-expanded="collapsed ? 'false' : 'true'">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path fill="currentColor" d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/>
+        </svg>
+      </button>
+    </div>
+  </aside>
+  <div id="app-main">
 
   <main id="view-transcript" class="view" data-active="true">
     <!-- Transcript-mode voice oscilloscope. Mounted at the top of the
@@ -289,7 +313,18 @@
           <input id="documents-upload-input" type="file"
                  accept=".pdf,.txt,.md,.log" hidden multiple>
         </summary>
-        <ul id="documents-list" class="documents-list" role="list"></ul>
+        <ul id="documents-list" class="documents-list" role="list">
+          <li v-for="doc in docs" :key="doc.id" class="documents-item"
+              :class="{ 'is-removing': removingIds.includes(doc.id) }"
+              :data-doc-id="doc.id">
+            <span class="documents-item-name" :title="doc.name">{{ doc.name }}</span>
+            <span :class="['documents-item-mime', 'documents-item-mime--' + mimeSuffix(doc.mime)]">{{ badge(doc.mime) }}</span>
+            <span class="documents-item-meta">{{ metaText(doc) }}</span>
+            <button type="button" class="documents-item-delete"
+                    :aria-label="`Delete document ${doc.name}`" title="Delete"
+                    @click="onDelete(doc)">×</button>
+          </li>
+        </ul>
         <p id="documents-empty" class="documents-empty">
           Drag a PDF or text file here, or paste one.
         </p>
@@ -521,7 +556,21 @@
       the form hid the feedback behind the send button on
       long viewports.
     -->
-    <ul id="chat-attach-chips" class="chat-attach-chips" hidden></ul>
+    <ul id="chat-attach-chips" class="chat-attach-chips" hidden>
+      <li v-for="slot in slots" :key="slot.uid" class="chat-attach-chip"
+          :class="{
+            'chat-attach-chip--uploading': slot.status === 'uploading',
+            'chat-attach-chip--error': slot.status === 'error',
+          }"
+          :data-doc-id="slot.id || null">
+        <span :class="mimeBadgeClass(slot.mime)">{{ mimeLabel(slot.mime) }}</span>
+        <span class="chat-attach-chip-name">{{ slot.name }}</span>
+        <span class="chat-attach-chip-meta">{{ slot.status === 'error' ? (slot.error || 'Upload failed') : humanSize(slot.size) }}</span>
+        <button type="button" class="chat-attach-chip-remove"
+                :aria-label="`Remove ${slot.name}`" title="Remove"
+                @click="onRemove(slot)">×</button>
+      </li>
+    </ul>
     <form id="chat-form">
       <textarea id="chat-input" rows="1"
                 placeholder="Message… (Enter to send, Ctrl+Enter for newline, Ctrl+Shift+D to talk)"
@@ -672,7 +721,6 @@
           </div>
         </section>
       </div>
-    </div>
   </main>
 
   <main id="view-blueprints" class="view" hidden>
@@ -756,7 +804,23 @@
           <h3>Run history</h3>
           <button id="bp-history-close" type="button" class="ghost">Close</button>
         </header>
-        <ul id="bp-history-list" class="tasks-list"></ul>
+        <ul id="bp-history-list" class="tasks-list">
+          <li v-if="historyState === 'loading'" class="tasks-empty">Loading…</li>
+          <li v-else-if="historyState === 'error'" class="tasks-empty">{{ historyError }}</li>
+          <li v-else-if="!runs.length" class="tasks-empty">No runs yet.</li>
+          <template v-else>
+            <li v-for="r in runs" :key="r.id" class="tasks-item">
+              <div class="tasks-item-main">
+                <code class="tasks-item-name">{{ r.started_at || r.id }}</code>
+                <span class="tasks-item-desc"> {{ r.status }}{{ r.error ? ` — ${r.error}` : "" }}</span>
+              </div>
+              <div class="tasks-item-actions">
+                <button type="button" class="primary" @click="onView(r)">View</button>
+                <button type="button" class="ghost danger" @click="onDelete(r)">Delete</button>
+              </div>
+            </li>
+          </template>
+        </ul>
       </section>
       <section id="bp-run-drawer" class="bp-run-drawer" hidden>
         <header class="tasks-sandbox-header">
@@ -764,9 +828,21 @@
           <button id="bp-run-close" type="button" class="ghost">Close</button>
         </header>
         <form id="bp-run-form" class="bp-run-form"></form>
-        <ol id="bp-run-steps" class="bp-run-steps"></ol>
-        <div id="bp-run-output" class="bp-run-output"></div>
-        <div id="bp-run-actions" class="tasks-sandbox-actions" hidden>
+        <ol id="bp-run-steps" class="bp-run-steps">
+          <li v-for="s in steps" :key="s.nodeId" class="bp-run-step" :class="s.state">
+            <span class="bp-run-step-head">{{ s.label }}</span>
+            <span class="bp-run-step-detail">{{ s.detail }}</span>
+          </li>
+        </ol>
+        <div id="bp-run-output" class="bp-run-output">
+          <template v-for="(p, i) in outputParts" :key="i">
+            <h4>{{ p.label }}</h4>
+            <div v-if="p.format === 'markdown'" class="bp-run-output-body markdown-body" v-html="p.html"></div>
+            <div v-else class="bp-run-output-body">{{ p.text }}</div>
+          </template>
+          <p v-if="warnings" class="bp-run-warnings">Warnings: {{ warnings }}</p>
+        </div>
+        <div id="bp-run-actions" class="tasks-sandbox-actions" :hidden="!actionsVisible">
           <button id="bp-run-copy" type="button" class="ghost">Copy</button>
           <button id="bp-run-send" type="button" class="primary">Send as chat message</button>
         </div>
@@ -1032,22 +1108,66 @@
           stored encrypted and never displayed.
         </p>
         <ul id="llm-providers-featured" class="llm-providers-featured settings-integrations-list">
-          <li class="chat-integrations-empty">Loading providers…</li>
+          <li v-if="loadError" class="chat-integrations-empty">Could not load providers: {{ loadError }}</li>
+          <li v-else-if="!providers.length" class="chat-integrations-empty">Loading providers…</li>
+          <template v-else>
+            <li v-for="entry in catalog" :key="entry.id" class="settings-integration-row"
+                :data-kind="entry.id">
+              <div class="settings-integration-header">
+                <div class="settings-integration-title">
+                  <span class="settings-integration-icon" aria-hidden="true">•</span>
+                  <span class="settings-integration-label">{{ entry.label }}</span>
+                </div>
+                <div class="settings-integration-actions">
+                  <span class="settings-integration-status"
+                        :class="featuredRow(entry.id) ? 'is-configured' : 'is-unconfigured'">{{ featuredStatus(entry.id) }}</span>
+                  <button type="button" :class="featuredRow(entry.id) ? 'ghost' : 'primary'"
+                          :data-llm-provider-kind="entry.id"
+                          @click="onFeatured(entry.id)">{{ featuredRow(entry.id) ? "Edit" : "Add" }}</button>
+                </div>
+              </div>
+            </li>
+          </template>
         </ul>
         <div class="llm-providers-custom-head">
           <h4 class="settings-subtitle">Custom providers</h4>
-          <button id="llm-provider-add-custom" type="button" class="ghost">Add custom</button>
+          <button id="llm-provider-add-custom" type="button" class="ghost"
+                  @click="onAddCustom">Add custom</button>
         </div>
         <ul id="llm-providers-list" class="llm-providers-list">
-          <li class="chat-integrations-empty">Loading providers…</li>
+          <li v-if="loadError" class="chat-integrations-empty">Could not load providers: {{ loadError }}</li>
+          <li v-else-if="!customRows.length" class="chat-integrations-empty">No custom provider yet — add Ollama or any OpenAI-compatible endpoint.</li>
+          <template v-else>
+            <li v-for="p in customRows" :key="p.id" class="settings-integration-row"
+                :data-provider-id="p.id">
+              <div class="settings-integration-header">
+                <div class="settings-integration-title">
+                  <span class="settings-integration-label">{{ p.id }}</span>
+                  <span class="llm-provider-scope llm-provider-scope--user">{{ p.kind }}</span>
+                </div>
+                <div class="settings-integration-actions">
+                  <span class="settings-integration-status is-configured">{{ customStatus(p) }}</span>
+                  <button type="button" class="ghost" :data-llm-provider-edit="p.id"
+                          @click="onEdit(p.id)">Edit</button>
+                  <button type="button" class="ghost danger" :data-llm-provider-delete="p.id"
+                          @click="onDelete(p.id)">Delete</button>
+                </div>
+              </div>
+            </li>
+          </template>
         </ul>
-        <p id="llm-providers-page-status" class="mcp-list-status" role="alert" hidden></p>
-        <div id="llm-provider-editor" hidden>
-        <form id="llm-provider-add-form" class="llm-provider-form" hidden>
+        <p id="llm-providers-page-status" class="mcp-list-status" role="alert"
+           :hidden="!pageStatus" :class="{ error: pageStatusError }">{{ pageStatus }}</p>
+      </div>
+      <div id="llm-provider-editor" hidden>
+        <form id="llm-provider-add-form" class="llm-provider-form" :hidden="formHidden"
+              @submit.prevent="onSubmit">
           <div class="llm-provider-form-grid">
             <input id="llm-provider-name" name="name" type="text" required
-                   placeholder="name (e.g. perso-openai)" pattern="[a-z0-9][a-z0-9\-_]{0,40}">
-            <select id="llm-provider-kind" name="kind">
+                   placeholder="name (e.g. perso-openai)" pattern="[a-z0-9][a-z0-9\-_]{0,40}"
+                   v-model.trim="form.name" :disabled="nameDisabled">
+            <select id="llm-provider-kind" name="kind" v-model="form.kind"
+                    :disabled="kindDisabled" data-combo-skip @change="applyKindDefaults">
               <option value="openai">OpenAI / ChatGPT</option>
               <option value="anthropic">Anthropic</option>
               <option value="mistral">Mistral</option>
@@ -1055,49 +1175,63 @@
               <option value="openai_compatible">Custom OpenAI-compatible endpoint</option>
             </select>
             <input id="llm-provider-base-url" name="base_url" type="url" required
-                   placeholder="https://…" readonly>
+                   :placeholder="baseUrlPlaceholder" :readonly="baseUrlReadOnly" :disabled="baseUrlDisabled"
+                   v-model.trim="form.base_url">
             <input id="llm-provider-api-key" name="api_key" type="password"
-                   placeholder="API key (stored encrypted)" autocomplete="off">
+                   :placeholder="apiKeyPlaceholder" autocomplete="off"
+                   v-model="form.api_key" :disabled="apiKeyDisabled">
           </div>
           <div class="llm-provider-form-actions">
-            <button type="button" id="llm-provider-list-models" class="ghost">
+            <button type="button" id="llm-provider-list-models" class="ghost"
+                    :disabled="listBtnDisabled" @click="listModels">
               List models
             </button>
-            <input id="llm-provider-model-filter" type="search" hidden
-                   placeholder="Filter models…" autocomplete="off">
-            <select id="llm-provider-model" name="default_model" disabled>
-              <option value="">(list models first)</option>
+            <input id="llm-provider-model-filter" type="search"
+                   :hidden="modelChoices.length <= 12"
+                   placeholder="Filter models…" autocomplete="off" v-model="filterQuery">
+            <select id="llm-provider-model" name="default_model" v-model="form.model"
+                    :disabled="modelDisabled" data-combo-skip>
+              <option v-if="!filteredModels.length" value="">{{ modelChoices.length ? "(no model matches the filter)" : "(upstream returned no models)" }}</option>
+              <option v-for="m in filteredModels" :key="m" :value="m">{{ m }}</option>
             </select>
           </div>
-          <fieldset id="llm-provider-visible-field" class="llm-provider-visible" disabled>
+          <fieldset id="llm-provider-visible-field" class="llm-provider-visible" :disabled="visibleFieldDisabled">
             <legend>Models shown in the chat picker</legend>
-            <div id="llm-provider-visible-list" class="llm-provider-visible-list"></div>
+            <div id="llm-provider-visible-list" class="llm-provider-visible-list">
+              <label v-for="m in filteredModels" :key="m" class="llm-provider-visible-item">
+                <input type="checkbox" :value="m" v-model="visibleSelection">
+                {{ m }}
+              </label>
+            </div>
           </fieldset>
           <div class="llm-provider-drawer-foot">
             <label class="llm-provider-enabled">
-              <input type="checkbox" id="llm-provider-enabled" checked>
+              <input type="checkbox" id="llm-provider-enabled" v-model="form.enabled">
               Enabled
             </label>
             <span class="llm-provider-foot-spacer"></span>
-            <button type="button" id="llm-provider-cancel" class="ghost">Cancel</button>
-            <button type="submit" class="primary" id="llm-provider-submit">Add provider</button>
+            <button type="button" id="llm-provider-cancel" class="ghost" @click="closeDrawer">Cancel</button>
+            <button type="submit" class="primary" id="llm-provider-submit"
+                    :disabled="!canSubmit">{{ submitLabel }}</button>
           </div>
         </form>
-        <p id="llm-providers-status" class="mcp-list-status" role="alert" hidden></p>
-        </div>
+        <p id="llm-providers-status" class="mcp-list-status" role="alert"
+           :hidden="!drawerStatus" :class="{ error: drawerStatusError }">{{ drawerStatus }}</p>
       </div>
       <div class="settings-io settings-row">
         <div class="settings-io-actions">
-          <button id="settings-export-btn" type="button" class="ghost">
+          <button id="settings-export-btn" type="button" class="ghost"
+                  @click="onExport">
             Export settings
           </button>
-          <button id="settings-import-btn" type="button" class="ghost">
+          <button id="settings-import-btn" type="button" class="ghost"
+                  @click="onImport">
             Import settings…
           </button>
           <input id="settings-import-file" type="file"
                  accept="application/json,.json" hidden>
         </div>
-        <p id="settings-io-status" class="settings-io-status"></p>
+        <p id="settings-io-status" class="settings-io-status">{{ status }}</p>
       </div>
     </section>
 
@@ -1278,7 +1412,25 @@
       </header>
       <p id="stories-status" class="stories-status" role="status" aria-live="polite"></p>
       <!-- List pane: one button per story. -->
-      <ul id="stories-list" class="stories-list"></ul>
+      <ul id="stories-list" class="stories-list">
+        <li v-if="listState === 'loading'" class="stories-empty">Loading…</li>
+        <li v-else-if="!stories.length" class="stories-empty">No stories match this query.</li>
+        <template v-else>
+          <li v-for="s in stories" :key="s.id" class="stories-item-row">
+            <button type="button" class="stories-item" :data-story-id="String(s.id)"
+                    @click="onOpen(s.id)">
+              <span class="stories-item-title">{{ s.name || `(story #${s.id})` }}</span>
+              <span class="stories-item-meta">{{ metaText(s) }}</span>
+              <span class="stories-item-labels">
+                <span v-for="(name, i) in (s.labels || [])" :key="i" class="stories-label">{{ name }}</span>
+              </span>
+            </button>
+            <a v-if="appHref(s.app_url)" :href="appHref(s.app_url)" target="_blank"
+               rel="noopener noreferrer" class="stories-item-ext"
+               aria-label="Open in Shortcut" title="Open in Shortcut">↗</a>
+          </li>
+        </template>
+      </ul>
     </div>
 
     <!-- Story detail opens as an overlay on top of the list (closed
@@ -1341,34 +1493,126 @@
       </header>
       <p id="prs-status" class="prs-status" role="status" aria-live="polite"></p>
       <div class="prs-table-wrap">
-        <table id="prs-table" class="prs-table">
+        <table id="prs-table" class="prs-table"
+               :class="{ 'prs-hide-ci': !ciEnabled }"
+               :aria-busy="tableState === 'loader' ? 'true' : null">
           <thead>
             <tr>
-              <th data-sort="repo" scope="col">Repo</th>
-              <th data-sort="number" scope="col">#</th>
-              <th data-sort="title" scope="col">Title</th>
-              <th data-sort="state" scope="col">State</th>
+              <th data-sort="repo" scope="col" :aria-sort="sortAria('repo')">Repo</th>
+              <th data-sort="number" scope="col" :aria-sort="sortAria('number')">#</th>
+              <th data-sort="title" scope="col" :aria-sort="sortAria('title')">Title</th>
+              <th data-sort="state" scope="col" :aria-sort="sortAria('state')">State</th>
               <th scope="col" class="prs-col-ci">CI</th>
               <th scope="col">Story</th>
-              <th data-sort="created_at" scope="col">Created</th>
-              <th data-sort="updated_at" scope="col">Updated</th>
+              <th data-sort="created_at" scope="col" :aria-sort="sortAria('created_at')">Created</th>
+              <th data-sort="updated_at" scope="col" :aria-sort="sortAria('updated_at')">Updated</th>
               <th scope="col">Actions</th>
             </tr>
           </thead>
-          <tbody id="prs-list"></tbody>
+          <tbody id="prs-list">
+            <tr v-if="tableState === 'loader'">
+              <td :colspan="colSpan" class="prs-loader-cell">
+                <div class="nagent-loader" role="status">{{ loaderLabel }}</div>
+              </td>
+            </tr>
+            <tr v-else-if="tableState === 'error'">
+              <td :colspan="colSpan" class="prs-empty prs-error">{{ errorMessage }}</td>
+            </tr>
+            <tr v-else-if="!rows.length">
+              <td :colspan="colSpan" class="prs-empty">No pull requests to show.</td>
+            </tr>
+            <template v-else>
+              <tr v-for="pr in rows" :key="rowKey(pr)">
+                <td class="prs-repo">
+                  {{ pr.repo || "" }}
+                  <template v-if="pr.account">
+                    <button type="button" class="prs-meta-toggle"
+                            :aria-label="`Source account of #${pr.number ?? ''}: ${pr.account}`">i</button>
+                    <span class="prs-meta-pop">via {{ pr.account }}</span>
+                  </template>
+                </td>
+                <td>
+                  <a v-if="prHref(pr)" :href="prHref(pr)" target="_blank" rel="noopener noreferrer"
+                     class="prs-link">#{{ pr.number }}</a>
+                  <template v-else>#{{ pr.number ?? "" }}</template>
+                </td>
+                <td class="prs-title">
+                  {{ pr.title || "" }}
+                  <template v-if="pr.user || branchOf(pr) || (pr.labels || []).length">
+                    <button type="button" class="prs-meta-toggle" :aria-label="metaAria(pr)">i</button>
+                    <span class="prs-meta-pop">
+                      <span v-if="pr.user || branchOf(pr)">{{ metaLines(pr) }}</span>
+                      <span v-if="(pr.labels || []).length" class="prs-meta-labels">
+                        <span v-for="(l, i) in pr.labels" :key="i" class="prs-label"
+                              :style="l && l.color ? { borderColor: `#${l.color}` } : null">{{ labelText(l) }}</span>
+                      </span>
+                    </span>
+                  </template>
+                </td>
+                <td>
+                  <span class="prs-state" :data-state="pr.draft ? 'draft' : pr.state || ''">{{ pr.draft ? "draft" : pr.state || "" }}</span>
+                </td>
+                <td class="prs-col-ci">
+                  <a v-if="pr.ci && ciHref(pr.ci)" :href="ciHref(pr.ci)" target="_blank" rel="noopener noreferrer"
+                     class="prs-ci-link">
+                    <span class="prs-ci" :data-state="ciStateOf(pr.ci)" :title="pr.ci.detail || null">{{ ciText(pr.ci) }}</span>
+                  </a>
+                  <span v-else-if="pr.ci" class="prs-ci" :data-state="ciStateOf(pr.ci)" :title="pr.ci.detail || null">{{ ciText(pr.ci) }}</span>
+                  <span v-else-if="ciEnabled" class="prs-ci" data-state="checking">…</span>
+                  <span v-else class="prs-ci" data-state="none">no checks</span>
+                </td>
+                <td>
+                  <span v-if="pr.shortcut" class="prs-stories">
+                    <span v-if="!storyList(pr.shortcut).length" class="prs-story" data-state="none"
+                          :title="pr.shortcut.configured === false ? 'Shortcut integration not configured — no story verification possible' : null">{{ pr.shortcut.configured === false ? "n/a" : "none" }}</span>
+                    <template v-else>
+                      <template v-for="st in storyList(pr.shortcut)" :key="st.id">
+                        <a v-if="storyHref(st)" :href="storyHref(st)" target="_blank" rel="noopener noreferrer"
+                           class="prs-story-link">
+                          <span class="prs-story" :data-verified="st.verified ? 'true' : 'false'"
+                                :title="storyTitle(st)">sc-{{ st.id }}</span>
+                        </a>
+                        <span v-else class="prs-story" :data-verified="st.verified ? 'true' : 'false'"
+                              :title="storyTitle(st)">sc-{{ st.id }}</span>
+                      </template>
+                    </template>
+                  </span>
+                  <span v-else-if="pr.shortcutError" class="prs-story" data-state="unknown"
+                        :title="pr.shortcutError">n/a</span>
+                  <span v-else-if="storiesEnabled" class="prs-story" data-state="checking">…</span>
+                  <span v-else></span>
+                </td>
+                <td :title="dateTimeTitle(pr.created_at)">{{ fmtDate(pr.created_at) }}</td>
+                <td :title="dateTimeTitle(pr.updated_at)">{{ fmtDate(pr.updated_at) }}</td>
+                <td class="prs-actions">
+                  <button type="button" class="ghost prs-action" title="Analyse this PR in chat"
+                          @click="onAction('analyze', pr, $event)">Analyze</button>
+                  <button type="button" class="ghost prs-action"
+                          title="Draft one Shortcut follow-up story with a checklist from this PR (preview only, nothing is published)"
+                          @click="onAction('stories', pr, $event)">Create Stories</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
         </table>
       </div>
     </div>
   </main>
+  </div>
+  </div>
 
   <!-- Mode toggle is a plain script (no imports) so it can run as a
        classic non-module script. chat.js is a module so we can use
        top-level await + scoped imports cleanly. Both are independent
        of the UMD globals above. -->
   <script src="/static/mode.js" defer></script>
+  <script type="module" src="/static/app-sidebar.js"></script>
   <script src="/static/blueprint-editor.js" defer></script>
+  <script type="module" src="/static/blueprint-run-view.js"></script>
   <script src="/static/blueprint-run.js" defer></script>
+  <script type="module" src="/static/stories-view.js"></script>
   <script src="/static/shortcut-stories.js" defer></script>
+  <script type="module" src="/static/github-prs-view.js"></script>
   <script src="/static/github-prs.js" defer></script>
   <script type="module" src="/static/chat-model-combo.js"></script>
   <script type="module" src="/static/chat-sessions-view.js"></script>
@@ -1446,7 +1690,45 @@
   -->
   <div id="vue-dialog-host"></div>
   <div id="vue-picker-host"></div>
+  <div id="integration-editor-host" hidden>
+    <div class="chat-integration-drawer-head">
+      <div class="chat-integration-drawer-title-row">
+        <h3>{{ title }}<span class="chat-integration-drawer-subtitle">{{ subtitle }}</span></h3>
+        <span class="chat-integration-drawer-spinner" role="status" :hidden="!loading"><span class="chat-integration-sr-only">Loading saved values…</span></span>
+        <button type="button" class="chat-integration-drawer-close" aria-label="Close" @click="onClose">×</button>
+      </div>
+      <a v-if="docsUrl" class="chat-integration-drawer-docs" :href="docsUrl" target="_blank" rel="noopener noreferrer">Setup guide →</a>
+    </div>
+    <div class="chat-integration-drawer-body">
+      <form ref="formEl" class="chat-integration-form" :class="{ 'is-loading': loading }" @submit.prevent="onSubmit">
+        <label v-for="f in fields" :key="f.key" class="chat-integration-field"
+               :class="{ 'chat-integration-field-checkbox': f.kind === 'checkbox' }">
+          <span>{{ f.label }}</span>
+          <div class="chat-integration-input-group">
+            <input v-if="f.kind === 'checkbox'" type="checkbox" :name="f.key" :data-key="f.key"
+                   :checked="values[f.key] === 'true'">
+            <select v-else-if="f.kind === 'select'" :name="f.key" :data-key="f.key" autocomplete="off"
+                    data-combo-skip :value="values[f.key] || ''">
+              <option value="">— pick a value —</option>
+              <option v-for="o in f.options || []" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+            <input v-else :name="f.key" :data-key="f.key" :type="inputType(f.kind)"
+                   :placeholder="placeholderFor(f)" autocomplete="off" spellcheck="false"
+                   :step="f.kind === 'number' ? '1' : null" :value="values[f.key] ?? ''">
+          </div>
+          <small v-if="f.help">{{ f.help }}</small>
+        </label>
+        <div class="chat-integration-actions">
+          <button v-if="configured" type="button" class="danger" @click="onRemove">Remove</button>
+          <span class="chat-integration-actions-spacer"></span>
+          <button type="button" class="ghost" data-action="cancel" @click="onClose">Cancel</button>
+          <button type="submit" class="primary">{{ submitLabel }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
   <script type="module" src="/static/vue-components.js"></script>
+  <script type="module" src="/static/integrations-editor-view.js"></script>
   <script type="module" src="/static/auth.js"></script>
   <!--
     Per-user integrations UI. Loaded after `auth.js` so the
@@ -1457,7 +1739,7 @@
     integrations available yet" pill.
   -->
   <script type="module" src="/static/integrations.js"></script>
-  <script type="module" src="/static/llm-providers-settings.js"></script>
+  <script type="module" src="/static/settings-llm.js"></script>
   <!--
     Per-user preferences sync (location / timezone opt-ins).
     Loaded before `chat.js` so `acquireCurrentPreferenceFlags` is
@@ -1466,6 +1748,7 @@
     (after `auth.js` has confirmed a session exists).
   -->
   <script type="module" src="/static/preferences.js"></script>
+  <script type="module" src="/static/settings-io-view.js"></script>
   <script type="module" src="/static/settings-io.js"></script>
   <!--
     Documents panel. Loaded as a module so `chat.js` can import
@@ -1474,7 +1757,9 @@
     reports documents disabled (the panel stays in the DOM but
     shows no rows).
   -->
+  <script type="module" src="/static/documents-view.js"></script>
   <script type="module" src="/static/documents.js"></script>
+  <script type="module" src="/static/composer-attachments-view.js"></script>
   <script type="module" src="/static/composer-attachments.js"></script>
   <dialog id="chat-approval-modal" class="chat-approval-modal" aria-labelledby="chat-approval-modal-title">
     <form method="dialog" class="chat-approval-modal__form">

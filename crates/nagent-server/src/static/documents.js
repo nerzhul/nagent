@@ -215,6 +215,20 @@ function isDocumentsEnabled() {
 window.addEventListener("app-shell-mounted", () => {
   initDocumentsPanel();
 });
+
+// Row delete buttons rendered by the Vue list (`documents-view.js`)
+// dispatch this document-level event; the confirm + network call stay
+// here. Guarded by a window expando because `document` survives shell
+// re-clones and we must not bind twice.
+if (!window.__nagentDocumentsDeleteWired) {
+  window.__nagentDocumentsDeleteWired = true;
+  document.addEventListener("nagent:documents-delete", async (e) => {
+    const { id, name } = e.detail || {};
+    if (!id) return;
+    if (!(await window.nagentConfirm(`Delete “${name || "document"}”?`))) return;
+    deleteDoc(id);
+  });
+}
 if (typeof window !== "undefined" && window.__nagentSubscribeFeatures) {
   window.__nagentSubscribeFeatures((features) => {
     // After the feature flag flip, re-evaluate the panel state.
@@ -435,20 +449,28 @@ async function deleteDoc(id) {
       return;
     }
     // Drop the row from the DOM.
-    const row = document.getElementById("documents-list")?.querySelector(
-      `[data-doc-id="${CSS.escape(id)}"]`,
-    );
-    if (row) {
-      row.classList.add("is-removing");
-      setTimeout(() => row.remove(), 150);
+    if (window.__nagentDocuments) {
+      window.__nagentDocuments.removeAnimated(id);
+    } else {
+      const row = document.getElementById("documents-list")?.querySelector(
+        `[data-doc-id="${CSS.escape(id)}"]`,
+      );
+      if (row) {
+        row.classList.add("is-removing");
+        setTimeout(() => row.remove(), 150);
+      }
+      refreshEmpty();
     }
-    refreshEmpty();
   } catch (e) {
     showToast(`Delete failed: ${e.message}`, "error");
   }
 }
 
 function renderList(docs) {
+  if (window.__nagentDocuments) {
+    window.__nagentDocuments.setDocs(docs);
+    return;
+  }
   const list = document.getElementById("documents-list");
   if (!list) return;
   list.innerHTML = "";
@@ -459,6 +481,10 @@ function renderList(docs) {
 }
 
 function prependRow(doc) {
+  if (window.__nagentDocuments) {
+    window.__nagentDocuments.prepend(doc);
+    return;
+  }
   const list = document.getElementById("documents-list");
   if (!list) return;
   // If we were in the empty state, clear it.
@@ -530,7 +556,7 @@ function buildRow(doc) {
 /// when the name fits; the underlying `textContent` keeps the
 /// original filename so DevTools copy / screen-reader / title
 /// hover are unaffected.
-function truncateNameIfOverflowing(nameEl) {
+export function truncateNameIfOverflowing(nameEl) {
   if (!nameEl || !nameEl.isConnected) return;
   const full = nameEl.textContent;
   if (!full) return;
@@ -555,6 +581,10 @@ function truncateNameIfOverflowing(nameEl) {
 }
 
 function renderEmpty(message) {
+  if (window.__nagentDocuments) {
+    window.__nagentDocuments.setDocs([], message || "Drag a PDF or text file here, or paste one.");
+    return;
+  }
   const list = document.getElementById("documents-list");
   if (!list) return;
   list.innerHTML = "";
@@ -572,6 +602,7 @@ function renderEmptyHint(text) {
 }
 
 function refreshEmpty() {
+  if (window.__nagentDocuments) return;
   const list = document.getElementById("documents-list");
   const empty = document.getElementById("documents-empty");
   if (!list || !empty) return;

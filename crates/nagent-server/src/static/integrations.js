@@ -102,133 +102,6 @@ async function renderList() {
   document.dispatchEvent(new CustomEvent("integrations-refresh", { detail: { services: data } }));
 }
 
-// Write a server-supplied `field.value` into a form control. Shared
-// by `buildFormField` (initial render) and the edit-modal refetch in
-// `openIntegrationEditor`, so a saved value lands in the control the
-// exact same way in both paths. Password fields are never echoed
-// (AGENTS.md §6) — they only get the "already saved" placeholder, and
-// an empty password input still means "keep the saved ciphertext".
-function applyFieldValue(input, field) {
-  if (field.kind === "checkbox") {
-    // Wire format is "true" / "false". The submit handler reads
-    // `checked` (not `value`, which is always "on" for a checkbox)
-    // and always submits the box explicitly, so an unchecked toggle
-    // persists "false" instead of being skipped like an empty input.
-    input.checked = field.value === "true";
-    return;
-  }
-  if (field.kind === "select") {
-    if (typeof field.value === "string" && field.value) {
-      input.value = field.value;
-      // Drop the blank placeholder once a saved value is
-      // pre-selected — keeps the form honest about which value the
-      // user is about to save.
-      const blank = input.querySelector('option[value=""]');
-      if (input.value === field.value && blank) blank.remove();
-    }
-    return;
-  }
-  if (field.kind === "password" && field.filled && !field.value) {
-    input.placeholder = "••• already saved — leave empty to keep";
-  }
-  if (typeof field.value === "string") input.value = field.value;
-}
-
-function buildFormField(field) {
-  const wrap = document.createElement("label");
-  wrap.className = "chat-integration-field";
-  const text = document.createElement("span");
-  text.textContent = field.label;
-  wrap.appendChild(text);
-
-  // The form needs a single, unified way to read the user's
-  // current value (the submit handler below iterates over
-  // every form control and reads `dataset.key + value`).
-  // Three different DOM elements share that contract: a
-  // plain `<input>` (Text / Password / Url / Number), a
-  // `<select>` (Select), a checkbox (`Checkbox`). We branch
-  // on `field.kind` here.
-  let input;
-  if (field.kind === "checkbox") {
-    input = document.createElement("input");
-    input.type = "checkbox";
-    input.name = field.key;
-    input.dataset.key = field.key;
-    wrap.classList.add("chat-integration-field-checkbox");
-  } else if (field.kind === "select") {
-    input = document.createElement("select");
-    input.name = field.key;
-    input.dataset.key = field.key;
-    input.autocomplete = "off";
-    // An empty placeholder option so the user sees a
-    // "Pick a value" hint before they touch the dropdown.
-    // When the server echoed back a saved value, that
-    // option is removed below and the matching one is
-    // selected — same UX as a native `<select>` with a
-    // pre-filled choice.
-    const blank = document.createElement("option");
-    blank.value = "";
-    blank.textContent = "— pick a value —";
-    input.appendChild(blank);
-    for (const opt of field.options || []) {
-      const o = document.createElement("option");
-      o.value = opt.value;
-      o.textContent = opt.label;
-      input.appendChild(o);
-    }
-    // A saved value is pre-selected by `applyFieldValue` below; the
-    // submit handler skips empty values, so a `<select>` left on
-    // the blank placeholder does not overwrite the saved row.
-  } else {
-    input = document.createElement("input");
-    input.name = field.key;
-    input.dataset.key = field.key;
-    input.type =
-      field.kind === "password"
-        ? "password"
-        : field.kind === "url"
-        ? "url"
-        : field.kind === "number"
-        ? "number"
-        : "text";
-    if (field.placeholder) input.placeholder = field.placeholder;
-    // Saved values (and the "••• already saved" password marker)
-    // are applied by `applyFieldValue` below. The server only
-    // populates `field.value` for non-`password` kinds (URL,
-    // username, host, …); secret fields always come back as
-    // `undefined` so we never auto-populate a password. Leaving
-    // the field empty on edit is also a valid "keep what is
-    // already saved" signal — the PUT handler skips empty inputs
-    // and the existing ciphertext row stays untouched.
-    input.autocomplete = "off";
-    input.spellcheck = false;
-    // Numeric fields store as strings on the wire; pin the
-    // browser's `step` so a stray decimal does not slip
-    // through client-side validation. The server is the
-    // source of truth and rejects non-integers with a
-    // 400-class error.
-    if (field.kind === "number") {
-      input.step = "1";
-    }
-  }
-  applyFieldValue(input, field);
-  // The input lives inside a flex group so a service that
-  // exposes a probe affordance (CalDAV, email, GitHub)
-  // can place a button next to it without changing the
-  // markup contract for the other services.
-  const group = document.createElement("div");
-  group.className = "chat-integration-input-group";
-  group.appendChild(input);
-  if (input.tagName === "SELECT" && window.nagentCombo) window.nagentCombo.enhance(input, { filter: true });
-  wrap.appendChild(group);
-  if (field.help) {
-    const help = document.createElement("small");
-    help.textContent = field.help;
-    wrap.appendChild(help);
-  }
-  return wrap;
-}
-
 // ---------------------------------------------------------------------------
 // CalDAV setup-only probe (plan 1790963194218 §2.7).
 //
@@ -2092,7 +1965,7 @@ function attachGithubTestButton(form, actions) {
 // list endpoint never populates `field.value` so we cannot reuse
 // the row we already have on hand.
 async function openIntegrationEditor(svc) {
-  const handle = openEditor(svc, { loading: true });
+  const handle = await openEditor(svc, { loading: true });
   let fresh = svc;
   try {
     const fetched = await fetchIntegration(svc.id);
@@ -2113,7 +1986,21 @@ async function openIntegrationEditor(svc) {
   if (first && handle.isOpen()) first.focus();
 }
 
-function openEditor(svc, opts = {}) {
+let currentSvcId = null;
+let editorLoading = false;
+let closeCurrentEditor = null;
+
+function initialFieldValues(svc, managed) {
+  const values = {};
+  for (const f of svc.fields || []) {
+    if (managed.has(f.key)) continue;
+    if (f.kind === "checkbox") values[f.key] = f.value === "true" ? "true" : "false";
+    else values[f.key] = typeof f.value === "string" ? f.value : "";
+  }
+  return values;
+}
+
+async function openEditor(svc, opts = {}) {
   const previouslyFocused = document.activeElement;
   const overlay = document.createElement("div");
   overlay.className = "chat-integration-overlay";
@@ -2124,11 +2011,17 @@ function openEditor(svc, opts = {}) {
   drawer.setAttribute("aria-modal", "true");
   drawer.setAttribute("aria-label", `Configure ${svc.display_name}`);
 
+  const host = document.getElementById("integration-editor-host");
+  const hook = window.__nagentIntegrationEditor;
+  if (!host || !hook) return null;
+
   let closed = false;
   let loading = !!opts.loading;
   const finishClose = () => {
     if (!overlay.isConnected) return;
     overlay.remove();
+    host.remove();
+    host.hidden = true;
     if (previouslyFocused && typeof previouslyFocused.focus === "function") {
       previouslyFocused.focus();
     }
@@ -2136,11 +2029,8 @@ function openEditor(svc, opts = {}) {
   const close = () => {
     if (closed) return;
     closed = true;
+    closeCurrentEditor = null;
     document.removeEventListener("keydown", onKeydown, true);
-    // Play the exit animation (overlay fades, drawer slides back
-    // out) before removing the node, so closing mirrors opening.
-    // With reduced motion the CSS animations are ~0ms, so skip
-    // straight to removal.
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       finishClose();
       return;
@@ -2155,180 +2045,47 @@ function openEditor(svc, opts = {}) {
       close();
     }
   };
+  closeCurrentEditor = close;
 
-  const header = document.createElement("div");
-  header.className = "chat-integration-drawer-head";
+  drawer.appendChild(host);
+  host.hidden = false;
+  overlay.appendChild(drawer);
+  document.body.appendChild(overlay);
+  document.addEventListener("keydown", onKeydown, true);
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) close();
+  });
 
-  const titleRow = document.createElement("div");
-  titleRow.className = "chat-integration-drawer-title-row";
-
-  const title = document.createElement("h3");
-  title.textContent = `Configure ${svc.display_name}`;
-  // Subtitle gives a one-liner about the connector so the
-  // user lands in the right mental model before reading the
-  // field labels. Different services get a hand-written
-  // blurb; falls back to the generic "encrypted at rest"
-  // reassurance for any future ServiceDef.
-  const subtitle = document.createElement("span");
-  subtitle.className = "chat-integration-drawer-subtitle";
-  subtitle.textContent = MODAL_SUBTITLES[svc.id] ||
-    "Credentials are encrypted with AES-256-GCM at rest. The chat agents use them when you ask the assistant to read or act on this service.";
-  title.appendChild(subtitle);
-
-  // Small spinner in the header while the per-id refetch is in
-  // flight (see openIntegrationEditor) — the Edit click gets an
-  // immediate visible response instead of a silent wait.
-  const spinner = document.createElement("span");
-  spinner.className = "chat-integration-drawer-spinner";
-  spinner.setAttribute("role", "status");
-  spinner.hidden = !loading;
-  const spinnerLabel = document.createElement("span");
-  spinnerLabel.className = "chat-integration-sr-only";
-  spinnerLabel.textContent = "Loading saved values…";
-  spinner.appendChild(spinnerLabel);
-
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "chat-integration-drawer-close";
-  closeBtn.setAttribute("aria-label", "Close");
-  closeBtn.textContent = "×";
-  closeBtn.addEventListener("click", close);
-
-  titleRow.append(title, spinner, closeBtn);
-  header.appendChild(titleRow);
-
-  // Operator-facing setup guide. Lives inside the drawer (not
-  // on the card) so the link is always one click away from
-  // the form the user is filling out — CalDAV's
-  // Nextcloud/Fastmail/iCloud specifics and the X Developer
-  // app registration both require non-trivial context that
-  // fits in a separate tab, not a sentence under a status
-  // pill. The link is omitted when the ServiceDef did not
-  // ship a `docs_url` so future connectors without
-  // documentation still render cleanly.
-  if (svc.docs_url) {
-    const docs = document.createElement("a");
-    docs.className = "chat-integration-drawer-docs";
-    docs.href = svc.docs_url;
-    docs.target = "_blank";
-    docs.rel = "noopener noreferrer";
-    docs.textContent = "Setup guide →";
-    header.appendChild(docs);
-  }
-  drawer.appendChild(header);
-
-  const body = document.createElement("div");
-  body.className = "chat-integration-drawer-body";
-
-  const form = document.createElement("form");
-  form.className = "chat-integration-form";
-  if (loading) form.classList.add("is-loading");
-  // Fields listed in `managed_fields` are written out of band
-  // (e.g. by the OAuth callback redirect) — they are NOT rendered
-  // as inputs, so the form never submits them and the saved rows
-  // are preserved on PUT. The per-service block below renders a
-  // read-only status for them instead.
+  currentSvcId = svc.id;
+  editorLoading = loading;
   const managed = new Set(svc.managed_fields || []);
-  for (const f of svc.fields) {
-    if (managed.has(f.key)) continue;
-    form.appendChild(buildFormField(f));
-  }
-  body.appendChild(form);
-  drawer.appendChild(body);
+  await hook.open({
+    title: `Configure ${svc.display_name}`,
+    subtitle: MODAL_SUBTITLES[svc.id] ||
+      "Credentials are encrypted with AES-256-GCM at rest. The chat agents use them when you ask the assistant to read or act on this service.",
+    docsUrl: svc.docs_url || "",
+    configured: !!svc.configured,
+    submitLabel: svc.configured ? "Save changes" : "Save",
+    loading,
+    fields: (svc.fields || []).filter((f) => !managed.has(f.key)),
+    values: initialFieldValues(svc, managed),
+  });
 
-  // Plan 1790963194218: the CalDAV `ServiceDef` ships a
-  // setup-only probe endpoint. The chat agents only know how
-  // to read / create against a *calendar collection* URL; the
-  // probe endpoint authenticates with the principal URL and
-  // lets the user pick the collection they want. This is a
-  // UX layer on top of the existing credential form — the
-  // auto-filled `url` is saved through the same `PUT
-  // /api/integrations/caldav/credentials` flow as any other
-  // integration.
+  const form = hook.getForm();
+  const actions = form ? form.querySelector(".chat-integration-actions") : null;
+
+  // Per-service imperative widgets (probe buttons, OAuth, pickers,
+  // …) attach after the Vue-rendered fields are in the DOM.
   if (svc.id === CALDAV_SERVICE_ID) {
     attachCalDavDiscover(form, drawer);
   }
-
-  const actions = document.createElement("div");
-  actions.className = "chat-integration-actions";
-
-  // Remove (danger) sits on the left when the service is
-  // already configured; the spacer pushes Cancel + Save to
-  // the right so the destructive action is visually isolated
-  // from the positive "Save" CTA — a hard requirement for
-  // any modal that can lose data.
-  if (svc.configured) {
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "danger";
-    del.textContent = "Remove";
-    del.addEventListener("click", async () => {
-      try {
-        await deleteCredentials(svc.id);
-        close();
-        await renderList();
-        document.dispatchEvent(
-          new CustomEvent("integrationsupdated", { detail: { service: svc.id } }),
-        );
-      } catch (e) {
-        console.error("delete credentials failed:", e);
-        alert(`Delete failed: ${e.message}`);
-      }
-    });
-    actions.appendChild(del);
-    const spacer = document.createElement("span");
-    spacer.className = "chat-integration-actions-spacer";
-    actions.appendChild(spacer);
-  } else {
-    const spacer = document.createElement("span");
-    spacer.className = "chat-integration-actions-spacer";
-    actions.appendChild(spacer);
-  }
-
-  const cancel = document.createElement("button");
-  cancel.type = "button";
-  cancel.className = "ghost";
-  cancel.textContent = "Cancel";
-  cancel.dataset.action = "cancel";
-  cancel.addEventListener("click", close);
-  actions.appendChild(cancel);
-
-  const save = document.createElement("button");
-  save.type = "submit";
-  save.className = "primary";
-  save.textContent = svc.configured ? "Save changes" : "Save";
-  actions.appendChild(save);
-  form.appendChild(actions);
-
-  // Plan 1791566269874: the IMAP / SMTP `ServiceDef`s each
-  // ship a setup-only probe endpoint so the user can
-  // validate the credentials + the operator's
-  // `[email].allowlist` before committing them to the
-  // per-user vault. The probe is real (Phases 3 + 5 of
-  // the plan landed in the same commit): IMAP runs
-  // `LOGIN` + `LIST "" *"`, SMTP runs `EHLO` /
-  // `STARTTLS` / `AUTH PLAIN` / `MAIL FROM:<addr>`. The
-  // button is wired to the actions row rather than
-  // placed next to the host field — see the comment in
-  // `attachEmailTestButton` for the UX rationale. The
-  // call MUST happen after `form.appendChild(actions)` so
-  // the actions row is in the DOM and the function can
-  // find it.
   if (svc.id === "email_imap" || svc.id === "email_smtp") {
-    // The TLS→port auto-fill listener must be wired
-    // before the user starts changing the dropdown so
-    // the very first `change` event surfaces a default.
     attachEmailPortAutofill(form, svc.id);
     attachEmailTestButton(form, drawer, actions, svc.id);
   }
   if (svc.id === GITHUB_SERVICE_ID) {
     attachGithubTestButton(form, actions);
-    // Plan 1795686864347: the PRs dashboard repo list is chosen in the
-    // dedicated repo picker (orgs + checkbox list), not typed by hand.
     attachGithubReposPickerButton(form);
-    // Plan 1795793328177: named extra GitHub accounts (multi-PAT) are
-    // managed through the dedicated accounts endpoints; the section
-    // also hosts the "Default account" selector.
     attachGithubAccountsSection(form, actions, svc);
   }
   if (svc.id === SHORTCUT_SERVICE_ID) {
@@ -2341,20 +2098,38 @@ function openEditor(svc, opts = {}) {
     attachShortcutOauthButtons(form, actions, svc);
   }
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    // Never submit while the refetch prefill is still in flight.
-    if (loading) return;
+  if (!loading && form) {
+    const firstControl = form.querySelector("input, select, textarea");
+    if (firstControl) firstControl.focus();
+  }
+
+  const setLoading = (v) => {
+    loading = v;
+    editorLoading = v;
+    hook.setLoading(v);
+  };
+  const prefill = (freshSvc) => {
+    if (closed) return;
+    hook.prefill(freshSvc);
+  };
+  return {
+    form,
+    prefill,
+    setLoading,
+    isOpen: () => !closed && overlay.isConnected,
+  };
+}
+
+// The persistent editor host (integrations-editor-view.js) dispatches
+// these document-level events; guarded by window expandos because
+// `document` survives shell re-clones and must not be bound twice.
+if (!window.__nagentIntegrationEditorEventsWired) {
+  window.__nagentIntegrationEditorEventsWired = true;
+  document.addEventListener("nagent:integration-submit", async (e) => {
+    const form = e.detail?.form;
+    if (!form || !currentSvcId) return;
+    if (editorLoading) return;
     const fields = {};
-    // Walk every form control (inputs AND selects) so a
-    // `Select`-kind field ships its chosen value too. Empty
-    // values are skipped — the PUT handler treats a missing
-    // key as "keep the existing ciphertext row untouched",
-    // which is the expected behaviour when the user reopens
-    // the form and just clicks Save without changing anything.
-    // Checkboxes are the exception: they always submit, as
-    // "true" / "false", because an unchecked box is a real
-    // value to persist (not an empty input to skip).
     for (const ctrl of form.querySelectorAll("input, select, textarea")) {
       if (ctrl.type === "checkbox") {
         fields[ctrl.dataset.key] = ctrl.checked ? "true" : "false";
@@ -2364,56 +2139,34 @@ function openEditor(svc, opts = {}) {
       fields[ctrl.dataset.key] = ctrl.value;
     }
     try {
-      await putCredentials(svc.id, fields);
-      close();
+      await putCredentials(currentSvcId, fields);
+      closeCurrentEditor?.();
       await renderList();
-      // Let the top-level UI re-evaluate integration-driven
-      // surfaces (e.g. the Shortcut "Stories" tab visibility)
-      // after a save.
       document.dispatchEvent(
-        new CustomEvent("integrationsupdated", { detail: { service: svc.id } }),
+        new CustomEvent("integrationsupdated", { detail: { service: currentSvcId } }),
       );
     } catch (err) {
       console.error("save credentials failed:", err);
       alert(`Save failed: ${err.message}`);
     }
   });
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) close();
+  document.addEventListener("nagent:integration-close", () => {
+    closeCurrentEditor?.();
   });
-  document.addEventListener("keydown", onKeydown, true);
-
-  overlay.appendChild(drawer);
-  document.body.appendChild(overlay);
-
-  // While loading, focus is deferred — `openIntegrationEditor`
-  // moves it to the first control once the refetched values land.
-  if (!loading) {
-    const firstControl = form.querySelector("input, select, textarea");
-    if (firstControl) firstControl.focus();
-  }
-
-  const setLoading = (v) => {
-    loading = v;
-    form.classList.toggle("is-loading", v);
-    spinner.hidden = !v;
-  };
-  // Apply a freshly refetched service summary to the already-open
-  // form: write each `echo_on_edit` value into its control through
-  // the same `applyFieldValue` path the initial render uses.
-  const prefill = (freshSvc) => {
-    if (closed) return;
-    for (const f of freshSvc.fields || []) {
-      const ctrl = form.querySelector(`[data-key="${f.key}"]`);
-      if (ctrl) applyFieldValue(ctrl, f);
+  document.addEventListener("nagent:integration-remove", async () => {
+    if (!currentSvcId) return;
+    try {
+      await deleteCredentials(currentSvcId);
+      closeCurrentEditor?.();
+      await renderList();
+      document.dispatchEvent(
+        new CustomEvent("integrationsupdated", { detail: { service: currentSvcId } }),
+      );
+    } catch (e) {
+      console.error("delete credentials failed:", e);
+      alert(`Delete failed: ${e.message}`);
     }
-  };
-  return {
-    form,
-    prefill,
-    setLoading,
-    isOpen: () => !closed && overlay.isConnected,
-  };
+  });
 }
 
 async function putCredentials(serviceId, fields) {

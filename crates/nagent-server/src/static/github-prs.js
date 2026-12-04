@@ -453,18 +453,22 @@
   async function openStoriesPrompt(pr, btn) {
     if (storiesPromptPending) return;
     storiesPromptPending = true;
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.setAttribute("aria-busy", "true");
-    btn.textContent = "Preparing…";
+    const label = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "Preparing…";
+    }
     showChatMode();
     try {
       sendPromptToChat(await storiesPromptFor(pr));
     } finally {
       storiesPromptPending = false;
-      btn.disabled = false;
-      btn.removeAttribute("aria-busy");
-      btn.textContent = label;
+      if (btn) {
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+        btn.textContent = label;
+      }
     }
   }
 
@@ -766,7 +770,12 @@
   // The CI column is only shown while the "CI status" checkbox is
   // ticked; the class on the table lets CSS hide both the header
   // cell and every row cell.
+  function syncEnrichToView() {
+    window.__nagentPrs?.setEnrich({ ci: enrichCi, stories: enrichStories });
+  }
+
   function applyCiColumnVisibility() {
+    syncEnrichToView();
     if (els.table) els.table.classList.toggle("prs-hide-ci", !enrichCi);
   }
 
@@ -785,6 +794,10 @@
   }
 
   function showTableLoader(label) {
+    if (window.__nagentPrs) {
+      window.__nagentPrs.setTableState("loader", label);
+      return;
+    }
     if (!els.tbody) return;
     if (els.table) els.table.setAttribute("aria-busy", "true");
     els.tbody.replaceChildren();
@@ -803,6 +816,10 @@
   }
 
   function showTableError(message) {
+    if (window.__nagentPrs) {
+      window.__nagentPrs.setTableState("error", message);
+      return;
+    }
     hideTableLoader();
     if (!els.tbody) return;
     els.tbody.replaceChildren();
@@ -817,9 +834,13 @@
   }
 
   function renderTable(data) {
+    const rows = sortRows(lastRows, sortSpec);
+    if (window.__nagentPrs) {
+      window.__nagentPrs.setRows(rows);
+      return;
+    }
     if (!els.tbody) return;
     hideTableLoader();
-    const rows = sortRows(lastRows, sortSpec);
     els.tbody.replaceChildren();
     rowCells = new Map();
     if (!rows.length) {
@@ -885,15 +906,28 @@
         try {
           const data = await fetchPrEnrich(pr, kind, forceRefresh);
           if (gen !== enrichGen) return;
-          if (kind === "ci") pr.ci = data;
-          else pr.shortcut = data;
-          const cells = rowCells.get(rowKey(pr));
-          if (cells) {
-            const td = kind === "ci" ? cells.ciTd : cells.storyTd;
-            td.replaceChildren(kind === "ci" ? ciCellContent(pr) : storyCellContent(pr));
+          if (window.__nagentPrs) {
+            if (kind === "ci") window.__nagentPrs.updateRow(rowKey(pr), { ci: data });
+            else window.__nagentPrs.updateRow(rowKey(pr), { shortcut: data });
+          } else {
+            if (kind === "ci") pr.ci = data;
+            else pr.shortcut = data;
+            const cells = rowCells.get(rowKey(pr));
+            if (cells) {
+              const td = kind === "ci" ? cells.ciTd : cells.storyTd;
+              td.replaceChildren(kind === "ci" ? ciCellContent(pr) : storyCellContent(pr));
+            }
           }
         } catch (e) {
           if (gen !== enrichGen) return;
+          if (window.__nagentPrs) {
+            if (kind === "ci") {
+              window.__nagentPrs.updateRow(rowKey(pr), { ci: { state: "unknown", detail: e.message } });
+            } else {
+              window.__nagentPrs.updateRow(rowKey(pr), { shortcutError: e.message });
+            }
+            return;
+          }
           const cells = rowCells.get(rowKey(pr));
           if (cells) {
             const td = kind === "ci" ? cells.ciTd : cells.storyTd;
@@ -1080,13 +1114,17 @@
     } else {
       sortSpec = { key, dir: "asc" };
     }
-    for (const other of els.table.querySelectorAll("th[data-sort]")) {
-      other.removeAttribute("aria-sort");
+    if (window.__nagentPrs) {
+      window.__nagentPrs.setSortUi(sortSpec);
+    } else {
+      for (const other of els.table.querySelectorAll("th[data-sort]")) {
+        other.removeAttribute("aria-sort");
+      }
+      th.setAttribute(
+        "aria-sort",
+        sortSpec.dir === "asc" ? "ascending" : "descending",
+      );
     }
-    th.setAttribute(
-      "aria-sort",
-      sortSpec.dir === "asc" ? "ascending" : "descending",
-    );
     renderTable();
   }
 
@@ -1154,6 +1192,7 @@
     if (els.enrichStories) {
       els.enrichStories.addEventListener("change", () => {
         enrichStories = els.enrichStories.checked;
+        syncEnrichToView();
         if (!enrichStories) cancelEnrichments();
         renderTable();
         if (enrichStories) kickEnrichments(false);
@@ -1176,6 +1215,20 @@
     applyCiColumnVisibility();
     refreshTabVisibility();
     renderAccountFilter();
+  }
+
+  // Row action buttons rendered by the Vue table (github-prs-view.js)
+  // dispatch this document-level event; guarded by a window expando
+  // because `document` survives shell re-clones and must not be bound
+  // twice.
+  if (!window.__nagentPrsActionWired) {
+    window.__nagentPrsActionWired = true;
+    document.addEventListener("nagent:prs-action", (e) => {
+      const { action, pr, button } = e.detail || {};
+      if (!pr) return;
+      if (action === "analyze") openInChat(analyzePromptFor(pr));
+      else if (action === "stories") openStoriesPrompt(pr, button || null);
+    });
   }
 
   if (document.readyState === "loading") {

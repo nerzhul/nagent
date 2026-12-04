@@ -13,6 +13,10 @@ function csrf() {
 }
 
 function setStatus(el, text) {
+  if (window.__nagentSettingsIo) {
+    window.__nagentSettingsIo.setStatus(text);
+    return;
+  }
   if (el) el.textContent = text;
 }
 
@@ -345,24 +349,34 @@ function wireSettingsIoOnce() {
   const exportBtn = document.getElementById("settings-export-btn");
   if (!exportBtn) return;
   _wired = true;
-  const importBtn = document.getElementById("settings-import-btn");
   const fileInput = document.getElementById("settings-import-file");
   const statusEl = document.getElementById("settings-io-status");
   document.getElementById("settings-export-cancel")?.addEventListener("click", () => {
     document.getElementById("settings-export-dialog")?.close();
   });
-  exportBtn.addEventListener("click", () => {
-    Promise.resolve(handleExport(statusEl)).catch((e) => {
-      console.warn("settings export failed", e);
-      setStatus(statusEl, "Export failed.");
-    });
-  });
-  importBtn?.addEventListener("click", () => fileInput?.click());
   fileInput?.addEventListener("change", () => {
     handleImportFile(fileInput, statusEl).catch((e) => {
       console.warn("settings import failed", e);
       setStatus(statusEl, "Import failed.");
     });
+  });
+}
+
+// The export / import buttons are rendered by the Vue mount
+// (`settings-io-view.js`) and dispatch these document-level events;
+// guarded by window expandos because `document` survives shell
+// re-clones and must not be bound twice.
+if (!window.__nagentSettingsIoEventsWired) {
+  window.__nagentSettingsIoEventsWired = true;
+  const statusEl = () => document.getElementById("settings-io-status");
+  document.addEventListener("nagent:settings-io-export", () => {
+    Promise.resolve(handleExport(statusEl())).catch((e) => {
+      console.warn("settings export failed", e);
+      setStatus(statusEl(), "Export failed.");
+    });
+  });
+  document.addEventListener("nagent:settings-io-import", () => {
+    document.getElementById("settings-import-file")?.click();
   });
 }
 
