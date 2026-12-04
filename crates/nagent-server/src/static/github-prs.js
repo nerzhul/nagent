@@ -939,6 +939,7 @@
     }
     els.filter.value = repos && repos.includes(previous) ? previous : "";
     currentRepo = els.filter.value;
+    if (els.filter.__comboApi) els.filter.__comboApi.refresh();
   }
 
   // Populate the account filter from GET …/accounts ("all" plus one
@@ -965,6 +966,7 @@
         ? previous
         : "all";
       currentAccount = els.account.value;
+      if (els.account.__comboApi) els.account.__comboApi.refresh();
     } catch {
       // Endpoint absent (older server / feature off): keep the
       // single "all" option already in the markup.

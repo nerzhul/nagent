@@ -18,7 +18,7 @@
     sandboxError: document.getElementById("tasks-sandbox-error"),
   };
 
-  let tabVisible = false;
+  let tabVisible = window.__nagentMode?.current?.() === "tasks";
   let tasks = [];
   let blueprints = [];
   let editingName = null;
@@ -65,8 +65,8 @@
     return text ? JSON.parse(text) : null;
   }
 
-  async function loadAll() {
-    if (!tabVisible) return;
+  async function loadAll(force) {
+    if (!tabVisible && !force) return;
     setStatus("Loading…", "loading");
     try {
       const [tasksBody, bpBody] = await Promise.all([
@@ -172,6 +172,7 @@
       if (bp.name === selected) opt.selected = true;
       els.fBlueprint.appendChild(opt);
     }
+    if (els.fBlueprint.__comboApi) els.fBlueprint.__comboApi.refresh();
   }
 
   function openSandbox(t) {
@@ -236,10 +237,13 @@
   }
 
   async function deleteTask(t) {
-    if (!window.confirm(`Delete the task /${t.name}? The blueprint is kept.`)) return;
+    const ok = window.nagentConfirm
+      ? await window.nagentConfirm(`Delete the task /${t.name}? The blueprint is kept.`, { confirmLabel: "Delete" })
+      : window.confirm(`Delete the task /${t.name}?`);
+    if (!ok) return;
     try {
       await apiFetch(`${LIST_PATH}/${encodeURIComponent(t.name)}`, { method: "DELETE" });
-      await loadAll();
+      await loadAll(true);
       document.dispatchEvent(new CustomEvent("tasks-changed"));
       setStatus(`Deleted /${t.name}.`, "ok");
     } catch (err) {
@@ -254,8 +258,10 @@
 
   document.addEventListener("modechange", (e) => {
     tabVisible = e.detail && e.detail.mode === "tasks";
-    if (tabVisible) loadAll();
+    if (tabVisible) loadAll(true);
   });
+
+  if (tabVisible) loadAll(true);
 
   document.addEventListener("blueprints-changed", () => {
     if (tabVisible) loadAll();

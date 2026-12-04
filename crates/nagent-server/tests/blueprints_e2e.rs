@@ -578,3 +578,59 @@ async fn run_with_failing_llm_node_persists_failed() {
     assert_eq!(body["data"][0]["status"], "failed");
     assert!(body["data"][0]["error"].is_string());
 }
+
+#[tokio::test]
+async fn delete_then_recreate_same_name_succeeds() {
+    let (h, _store, _user) = boot("bp_recreate").await;
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("recreate-me", text_graph("one"))),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    // A task and a run reference the blueprint; both cascade on delete.
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/tasks",
+        Some(serde_json::json!({ "name": "recreate-task", "blueprint": "recreate-me" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = call(
+        &h,
+        "DELETE",
+        "/api/blueprints/recreate-me",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(
+        &h,
+        "GET",
+        "/api/blueprints/recreate-me",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("recreate-me", text_graph("two"))),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "recreate after delete must not 409: {body}"
+    );
+    assert_eq!(body["name"], "recreate-me");
+}

@@ -429,6 +429,7 @@ function buildFormField(field) {
   const group = document.createElement("div");
   group.className = "chat-integration-input-group";
   group.appendChild(input);
+  if (input.tagName === "SELECT" && window.nagentCombo) window.nagentCombo.enhance(input, { filter: true });
   wrap.appendChild(group);
   if (field.help) {
     const help = document.createElement("small");
@@ -1735,6 +1736,7 @@ function attachGithubAccountsSection(form, actions, _svc) {
     // the section, just without the selector swap.
     form.appendChild(defaultSelect);
   }
+  if (window.nagentCombo) window.nagentCombo.enhance(defaultSelect, { filter: true });
 
   // Same swap for `default_orgs`: the declared Text input becomes a
   // hidden input carrying the JSON array (so the generic submit ships

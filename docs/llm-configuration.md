@@ -68,7 +68,13 @@ AES-256-GCM-encrypted in the credentials vault (service
 or put in an audit row.
 
 - `kind`: `openai` | `anthropic` | `mistral` | `ollama` (the last
-  covers any local OpenAI-compatible server).
+  covers any local OpenAI-compatible server) | `openai_compatible`
+  (free-form `base_url` speaking the OpenAI wire protocol — OpenRouter,
+  Groq, vLLM, LiteLLM, …; `api_key` is optional for
+  self-hosted endpoints).
+- `GET /api/llm/providers/catalog` serves the featured-provider
+  catalog (labels, fixed base_urls, key hints) rendered by the
+  Settings → LLM featured cards.
 - `visible_models`: `"all"` or a JSON array of model ids — a **display
   filter only** for the chat model picker; hidden models stay callable
   via `/v1/chat/completions` with an explicit `provider/model` id.

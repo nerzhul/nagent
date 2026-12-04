@@ -390,6 +390,57 @@ async fn llm_providers_crud_vault_and_isolation() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// The featured-provider catalog + the generic `openai_compatible`
+/// kind: the catalog route serves four entries with no key material,
+/// and a custom endpoint can be created without an api_key.
+#[tokio::test]
+async fn provider_catalog_and_openai_compatible_kind() {
+    let h = boot().await;
+
+    let (status, catalog) = call(
+        &h,
+        "GET",
+        "/api/llm/providers/catalog",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = catalog.as_array().expect("catalog array");
+    assert_eq!(entries.len(), 4);
+    let ids: Vec<&str> = entries.iter().filter_map(|e| e["id"].as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["openai", "anthropic", "mistral", "openai_compatible"]
+    );
+    let raw = serde_json::to_string(&catalog).unwrap();
+    assert!(!raw.contains("sk-test"), "no key material in catalog");
+
+    let mut body = provider_body("my-vllm");
+    body["kind"] = serde_json::json!("openai_compatible");
+    body["base_url"] = serde_json::json!("http://127.0.0.1:8000/v1");
+    body["default_model"] = serde_json::json!("qwen2.5-32b");
+    body.as_object_mut().unwrap().remove("api_key");
+    let (status, created) = call(
+        &h,
+        "POST",
+        "/api/llm/providers",
+        Some(body),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["kind"], "openai_compatible");
+    assert_eq!(created["has_api_key"], false);
+
+    // Duplicate name → 409, kind-independent.
+    let mut dup = provider_body("my-vllm");
+    dup["kind"] = serde_json::json!("openai_compatible");
+    dup["base_url"] = serde_json::json!("http://127.0.0.1:8000/v1");
+    let (status, _) = call(&h, "POST", "/api/llm/providers", Some(dup), Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
 /// Phase 2 routing: `resolve_upstream` picks the user provider from
 /// the `x-llm-provider` header or the `provider/model` full id, and
 /// decrypts its vault API key. The resolved struct's `Debug` must
@@ -568,6 +619,38 @@ async fn resolve_upstream_routes_to_user_provider() {
     .await
     .expect_err("unknown provider must fail");
     assert!(err.to_string().contains("ghost"));
+
+    // The generic `openai_compatible` kind resolves onto
+    // `LlmProvider::OpenAiCompatible` with the row's own base_url and
+    // works with no vault key at all (self-hosted endpoints).
+    auth.store
+        .for_user(user_a)
+        .llm_providers()
+        .create(nagent_db::NewLlmProvider {
+            name: "my-vllm".into(),
+            kind: "openai_compatible".into(),
+            base_url: "http://127.0.0.1:8000/v1".into(),
+            default_model: "qwen2.5-32b".into(),
+            visible_models: "\"all\"".into(),
+            enabled: true,
+        })
+        .await
+        .expect("create openai_compatible provider");
+    let headers = axum::http::HeaderMap::new();
+    let r = resolve_upstream(
+        app.llm.as_ref(),
+        Some(auth),
+        Some(auth_user.id),
+        &headers,
+        Some("my-vllm/qwen".into()),
+    )
+    .await
+    .expect("openai_compatible resolves");
+    assert_eq!(r.provider_id, "my-vllm");
+    assert_eq!(r.model, "qwen");
+    assert_eq!(r.cfg.provider, LlmProvider::OpenAiCompatible);
+    assert_eq!(r.cfg.base_url, "http://127.0.0.1:8000/v1");
+    assert!(r.cfg.api_key.is_none());
 }
 
 /// Migration 0019: the `internal` provider is editable at runtime —

@@ -271,12 +271,21 @@
     setStep("__run__", "run", "done", "finished");
   }
 
+  function showError(message) {
+    const status = document.getElementById("bp-editor-status");
+    if (status) {
+      status.textContent = message;
+      status.dataset.state = "error";
+    }
+    setStep("__run__", "run", "failed", message);
+  }
+
   async function start(name) {
     let bp;
     try {
       bp = await fetchBlueprint(name);
     } catch (err) {
-      alert(`Could not open ${name}: ${err.message}`);
+      showError(`Could not open ${name}: ${err.message}`);
       return;
     }
     openDrawer(name);
@@ -372,7 +381,7 @@
             await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
             showHistory(name);
           } catch (err) {
-            alert(`Could not delete run: ${err.message}`);
+            if (els.historyList) els.historyList.textContent = `Could not delete run: ${err.message}`;
           }
         });
         actions.appendChild(viewBtn);
@@ -408,7 +417,7 @@
         showResult(bp, result || { outputs: {} });
       }
     } catch (err) {
-      alert(`Could not load run: ${err.message}`);
+      showError(`Could not load run: ${err.message}`);
     }
   }
 

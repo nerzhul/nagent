@@ -42,8 +42,73 @@ pub const INTERNAL_PROVIDER_ID: &str = "internal";
 /// Valid provider kinds on the wire. `ollama` covers any local
 /// OpenAI-compatible server; `openai` / `mistral` are hosted
 /// OpenAI-compatible APIs; `anthropic` gets its own request
-/// translation (phase 3).
-pub const PROVIDER_KINDS: [&str; 4] = ["openai", "anthropic", "mistral", "ollama"];
+/// translation (phase 3). `openai_compatible` is the generic
+/// user-supplied endpoint speaking the OpenAI wire protocol
+/// (OpenRouter, Groq, vLLM, LiteLLM, …) — `base_url` is free-form
+/// and `api_key` is optional (self-hosted endpoints may have none).
+/// The fixed `base_url` of the hosted kinds is a UI concern only:
+/// the API itself accepts any non-empty URL for every kind.
+pub const PROVIDER_KINDS: [&str; 5] = [
+    "openai",
+    "anthropic",
+    "mistral",
+    "ollama",
+    "openai_compatible",
+];
+
+/// One featured card of the settings UI + the custom-endpoint flow.
+/// Served verbatim by `GET /api/llm/providers/catalog` so the UI's
+/// kind / base_url / copy never drift from the server.
+#[derive(Debug, Serialize)]
+pub struct ProviderCatalogEntry {
+    /// Featured card id / form prefill kind.
+    pub id: &'static str,
+    pub label: &'static str,
+    /// Empty for `openai_compatible` — the user supplies it.
+    pub base_url: &'static str,
+    pub editable_base_url: bool,
+    /// Placeholder text for the API key field.
+    pub key_hint: &'static str,
+    pub docs_url: &'static str,
+}
+
+/// `ollama` is intentionally absent from the featured cards: it is a
+/// local endpoint, not a hosted provider, and stays selectable in the
+/// custom form's kind dropdown.
+pub const PROVIDER_CATALOG: [ProviderCatalogEntry; 4] = [
+    ProviderCatalogEntry {
+        id: "openai",
+        label: "OpenAI",
+        base_url: "https://api.openai.com/v1",
+        editable_base_url: false,
+        key_hint: "sk-…",
+        docs_url: "https://platform.openai.com/docs/api-reference",
+    },
+    ProviderCatalogEntry {
+        id: "anthropic",
+        label: "Anthropic",
+        base_url: "https://api.anthropic.com",
+        editable_base_url: false,
+        key_hint: "sk-ant-…",
+        docs_url: "https://docs.anthropic.com/en/api/getting-started",
+    },
+    ProviderCatalogEntry {
+        id: "mistral",
+        label: "Mistral",
+        base_url: "https://api.mistral.ai/v1",
+        editable_base_url: false,
+        key_hint: "Mistral API key",
+        docs_url: "https://docs.mistral.ai/api/",
+    },
+    ProviderCatalogEntry {
+        id: "openai_compatible",
+        label: "OpenAI-compatible",
+        base_url: "",
+        editable_base_url: true,
+        key_hint: "API key (optional for self-hosted)",
+        docs_url: "",
+    },
+];
 
 /// Same slug rule as MCP server names: `[a-z0-9][a-z0-9-_]{0,40}`.
 pub fn is_valid_provider_name(name: &str) -> bool {
@@ -680,12 +745,20 @@ pub async fn probe_models(
     Ok(Json(json!({ "models": models })))
 }
 
+/// `GET /api/llm/providers/catalog` — featured-card catalog for the
+/// settings UI (labels, fixed base_urls, key hints). Read-only, no
+/// secret material.
+pub async fn provider_catalog() -> Json<serde_json::Value> {
+    Json(json!(PROVIDER_CATALOG))
+}
+
 pub fn build_llm_providers_router() -> Router<Arc<AppState>> {
     Router::new()
         .route(
             "/api/llm/providers",
             get(list_providers).post(create_provider),
         )
+        .route("/api/llm/providers/catalog", get(provider_catalog))
         .route(
             "/api/llm/providers/probe-models",
             axum::routing::post(probe_models),
@@ -761,5 +834,55 @@ mod tests {
         body.kind = "ollama".into();
         body.base_url = "   ".into();
         assert!(validate_body(&body).is_err());
+    }
+
+    #[test]
+    fn openai_compatible_kind_accepted_without_api_key() {
+        let body = ProviderBody {
+            name: "my-vllm".into(),
+            kind: "openai_compatible".into(),
+            base_url: "http://localhost:8000/v1".into(),
+            default_model: "qwen2.5-32b".into(),
+            visible_models: serde_json::json!("all"),
+            enabled: true,
+            api_key: None,
+        };
+        let req = validate_body(&body).expect("openai_compatible with no key is valid");
+        assert_eq!(req.kind, "openai_compatible");
+        assert_eq!(req.base_url, "http://localhost:8000/v1");
+    }
+
+    #[test]
+    fn openai_compatible_kind_still_requires_base_url() {
+        let body = ProviderBody {
+            name: "my-vllm".into(),
+            kind: "openai_compatible".into(),
+            base_url: "  ".into(),
+            default_model: "qwen2.5-32b".into(),
+            visible_models: serde_json::json!("all"),
+            enabled: true,
+            api_key: None,
+        };
+        let err = validate_body(&body).unwrap_err();
+        assert!(matches!(err, AuthError::BadRequest(_)));
+        assert!(err.to_string().contains("base_url"));
+    }
+
+    #[test]
+    fn provider_catalog_has_no_secret_material() {
+        assert_eq!(PROVIDER_CATALOG.len(), 4);
+        for entry in &PROVIDER_CATALOG {
+            let json = serde_json::to_string(entry).expect("catalog entry serializes");
+            assert!(!json.contains("api_key"));
+            // key_hint is a short placeholder, never a full credential.
+            assert!(entry.key_hint.len() < 64);
+            if entry.id == "openai_compatible" {
+                assert!(entry.editable_base_url);
+                assert!(entry.base_url.is_empty());
+            } else {
+                assert!(!entry.editable_base_url);
+                assert!(entry.base_url.starts_with("https://"));
+            }
+        }
     }
 }

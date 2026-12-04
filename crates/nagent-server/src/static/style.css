@@ -42,6 +42,7 @@ header {
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.6rem;
 }
 
@@ -608,6 +609,7 @@ select, input[type="checkbox"] {
 #view-transcript[hidden],
 #view-discussion[hidden],
 #view-tasks[hidden],
+#view-blueprints[hidden],
 #view-settings[hidden],
 #view-stories[hidden],
 #view-prs[hidden]        { display: none; }
@@ -995,6 +997,18 @@ select, input[type="checkbox"] {
   gap: 0.3rem;
 }
 
+.llm-providers-custom-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+}
+
+.llm-providers-featured {
+  gap: 0.5rem;
+}
+
 .llm-provider-row {
   display: flex;
   align-items: center;
@@ -1074,6 +1088,43 @@ select, input[type="checkbox"] {
   border-radius: 6px;
   margin: 0;
   padding: 0.4rem 0.6rem 0.6rem;
+}
+
+.chat-integration-drawer .llm-provider-form-grid,
+.chat-integration-drawer .llm-provider-form {
+  display: block;
+}
+.chat-integration-drawer .llm-provider-form-grid {
+  grid-template-columns: 1fr;
+  gap: 0.6rem;
+}
+.chat-integration-drawer .llm-provider-form-grid input,
+.chat-integration-drawer .llm-provider-form-grid select,
+.chat-integration-drawer .llm-provider-form-actions select {
+  width: 100%;
+  max-width: none;
+  padding: 0.5rem 0.6rem;
+  font-size: 0.9rem;
+  box-sizing: border-box;
+}
+.chat-integration-drawer .llm-provider-form-actions {
+  margin-top: 0.6rem;
+}
+.chat-integration-drawer .llm-provider-visible {
+  margin-top: 0.8rem;
+}
+
+.llm-provider-drawer-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border);
+}
+
+.llm-provider-foot-spacer {
+  flex: 1;
 }
 
 .llm-provider-visible legend {
@@ -6978,10 +7029,6 @@ dialog.confirm-dialog {
   padding: 1.1rem 1.25rem;
   max-width: min(26rem, calc(100vw - 2rem));
 }
-/* Same motion language as the integration drawer: soft scale-in on
- * open, scale-out on close (the `is-closing` class is added by
- * confirm-dialog.js, which preventDefaults the native close until
- * the exit animation has played). */
 dialog.confirm-dialog[open] {
   animation: confirm-dialog-pop-in 220ms var(--ease-spring-out);
 }
@@ -6991,23 +7038,11 @@ dialog.confirm-dialog[open]::backdrop {
   backdrop-filter: blur(10px) saturate(1.4);
   animation: confirm-dialog-backdrop-in 220ms ease-out;
 }
-dialog.confirm-dialog.is-closing {
-  animation: confirm-dialog-pop-out 180ms ease-in forwards;
-}
-dialog.confirm-dialog.is-closing::backdrop {
-  animation: confirm-dialog-backdrop-out 180ms ease-in forwards;
-}
 @keyframes confirm-dialog-pop-in {
   from { opacity: 0; transform: scale(0.96) translateY(6px); }
 }
-@keyframes confirm-dialog-pop-out {
-  to { opacity: 0; transform: scale(0.97) translateY(4px); }
-}
 @keyframes confirm-dialog-backdrop-in {
   from { opacity: 0; }
-}
-@keyframes confirm-dialog-backdrop-out {
-  to { opacity: 0; }
 }
 .confirm-dialog-message {
   margin: 0 0 1rem;
@@ -7035,8 +7070,16 @@ dialog.confirm-dialog.is-closing::backdrop {
 }
 
 #view-blueprints {
-  max-width: 1280px;
+  max-width: 1725px;
+  padding-bottom: 1rem;
 }
+
+.bp-dashboard[hidden],
+.bp-editor[hidden],
+.bp-run-drawer[hidden],
+.tasks-sandbox[hidden],
+.tasks-sandbox-actions[hidden],
+.tasks-error[hidden] { display: none; }
 
 .bp-dashboard {
   display: flex;
@@ -7049,6 +7092,9 @@ dialog.confirm-dialog.is-closing::backdrop {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  height: calc(100vh - 9rem);
+  height: calc(100dvh - 9rem);
+  min-height: 540px;
 }
 
 .bp-editor-header {
@@ -7070,13 +7116,14 @@ dialog.confirm-dialog.is-closing::backdrop {
 }
 
 .bp-editor-body {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr) 280px;
+  grid-template-rows: minmax(0, 1fr);
   border: 1px solid var(--chat-input-border, #333);
   border-radius: 0.7rem;
   overflow: hidden;
-  height: min(72vh, 760px);
-  min-height: 420px;
   background: var(--bg);
 }
 
@@ -7087,10 +7134,14 @@ dialog.confirm-dialog.is-closing::backdrop {
 }
 
 @media (max-width: 780px) {
+  .bp-editor {
+    height: auto;
+    min-height: 0;
+  }
   .bp-editor-body {
+    flex: none;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(320px, 50vh) auto;
-    height: auto;
   }
   .bp-palette {
     border-right: none;
@@ -7162,6 +7213,8 @@ dialog.confirm-dialog.is-closing::backdrop {
 }
 
 .bp-canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -7592,4 +7645,121 @@ dialog.confirm-dialog.is-closing::backdrop {
   .bp-run-step.running .bp-run-step-head {
     animation: none;
   }
+}
+
+.combo {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+
+.combo-btn {
+  padding: 0.3rem 0.6rem;
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.llm-provider-form-grid .combo,
+.chat-integration-input-group .combo,
+.tasks-field .combo,
+.settings-row .combo,
+.chat-tts-voice-label .combo,
+.chat-audio .combo {
+  display: block;
+  width: 100%;
+}
+
+.combo-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.combo-dropdown {
+  position: fixed;
+  z-index: 2000;
+  width: max-content;
+  max-width: 24rem;
+  max-height: 22rem;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.combo-dropdown[hidden] {
+  display: none;
+}
+
+.combo-dropdown input {
+  margin: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.85rem;
+}
+
+.combo-options {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0.3rem;
+  overflow-y: auto;
+}
+
+.combo-group {
+  padding: 0.35rem 0.6rem 0.2rem;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-mute);
+  position: sticky;
+  top: 0;
+  background: var(--bg-elev);
+}
+
+.combo-option {
+  padding: 0.3rem 0.6rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.combo-option:hover {
+  background: var(--bg);
+}
+
+.combo-option--selected {
+  color: var(--accent, #7aa2f7);
+}
+
+.confirm-dialog-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 1rem;
+  padding: 0.4rem 0.55rem;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.9rem;
 }

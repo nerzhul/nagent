@@ -2,20 +2,62 @@ const LIST_ID = "llm-providers-list";
 const FORM_ID = "llm-provider-add-form";
 const STATUS_ID = "llm-providers-status";
 
-const KIND_BASE_URL = {
-  openai: "https://api.openai.com/v1",
-  anthropic: "https://api.anthropic.com",
-  mistral: "https://api.mistral.ai/v1",
-  ollama: "http://localhost:11434",
-};
+const CATALOG = [
+  {
+    id: "openai",
+    label: "OpenAI",
+    base_url: "https://api.openai.com/v1",
+    editable_base_url: false,
+    key_hint: "sk-…",
+    docs_url: "https://platform.openai.com/docs/api-reference",
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    base_url: "https://api.anthropic.com",
+    editable_base_url: false,
+    key_hint: "sk-ant-…",
+    docs_url: "https://docs.anthropic.com/en/api/getting-started",
+  },
+  {
+    id: "mistral",
+    label: "Mistral",
+    base_url: "https://api.mistral.ai/v1",
+    editable_base_url: false,
+    key_hint: "Mistral API key",
+    docs_url: "https://docs.mistral.ai/api/",
+  },
+  {
+    id: "openai_compatible",
+    label: "OpenAI-compatible",
+    base_url: "",
+    editable_base_url: true,
+    key_hint: "API key (optional for self-hosted)",
+    docs_url: "",
+  },
+];
+
+const EDITABLE_BASE_URL_KINDS = ["ollama", "openai_compatible"];
+
+const FEATURED_KINDS = ["openai", "anthropic", "mistral"];
+
+let editorHost = null;
+let drawerState = null;
+
+function kindDefaults(kind) {
+  return CATALOG.find((c) => c.id === kind) || null;
+}
 
 function csrfHeaders() {
   return window.nagentAuth?.csrfHeaders?.() || undefined;
 }
 
+let editorForm = null;
+
 function formEls() {
-  const form = document.getElementById(FORM_ID);
+  const form = editorForm || document.getElementById(FORM_ID);
   if (!form) return null;
+  editorForm = form;
   return {
     form,
     name: form.querySelector("#llm-provider-name"),
@@ -26,6 +68,7 @@ function formEls() {
     model: form.querySelector("#llm-provider-model"),
     visibleField: form.querySelector("#llm-provider-visible-field"),
     visibleList: form.querySelector("#llm-provider-visible-list"),
+    modelFilter: form.querySelector("#llm-provider-model-filter"),
     enabled: form.querySelector("#llm-provider-enabled"),
     submit: form.querySelector("#llm-provider-submit"),
   };
@@ -43,11 +86,15 @@ function parseVisible(raw) {
 }
 
 function setStatus(msg, isError) {
-  const el = document.getElementById(STATUS_ID);
-  if (!el) return;
-  el.hidden = !msg;
-  el.textContent = msg || "";
-  el.classList.toggle("error", Boolean(isError));
+  const inDrawer = Boolean(drawerState) && editorHost?.isConnected;
+  const ids = inDrawer ? [STATUS_ID] : ["llm-providers-page-status"];
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.hidden = !msg;
+    el.textContent = msg || "";
+    el.classList.toggle("error", Boolean(isError));
+  }
 }
 
 async function api(method, uri, body) {
@@ -75,40 +122,250 @@ function visibleModelsLabel(raw) {
   return raw;
 }
 
-function renderProviders(providers) {
+function kindMatches(rowKind, catalogId) {
+  return rowKind.replace(/-/g, "_") === catalogId;
+}
+
+function renderFeatured(providers) {
+  const list = document.getElementById("llm-providers-featured");
+  if (!list) return;
+  list.innerHTML = "";
+  for (const entry of CATALOG) {
+    const li = document.createElement("li");
+    li.className = "settings-integration-row";
+    li.dataset.kind = entry.id;
+
+    const header = document.createElement("div");
+    header.className = "settings-integration-header";
+
+    const titleGroup = document.createElement("div");
+    titleGroup.className = "settings-integration-title";
+    const icon = document.createElement("span");
+    icon.className = "settings-integration-icon";
+    icon.textContent = "•";
+    icon.setAttribute("aria-hidden", "true");
+    titleGroup.appendChild(icon);
+    const label = document.createElement("span");
+    label.className = "settings-integration-label";
+    label.textContent = entry.label;
+    titleGroup.appendChild(label);
+    header.appendChild(titleGroup);
+
+    const actions = document.createElement("div");
+    actions.className = "settings-integration-actions";
+    const row =
+      providers.find(
+        (p) => p.scope === "user" && kindMatches(p.kind, entry.id),
+      ) || providers.find((p) => kindMatches(p.kind, entry.id));
+
+    const status = document.createElement("span");
+    status.className = `settings-integration-status${row ? " is-configured" : " is-unconfigured"}`;
+    if (!row) {
+      status.textContent = "Not configured";
+    } else if (row.scope === "user") {
+      const userRows = providers.filter((p) => p.scope === "user" && kindMatches(p.kind, entry.id));
+      status.textContent = [
+        row.has_api_key ? "key saved" : "no key",
+        row.enabled ? "" : "disabled",
+        userRows.length > 1 ? `+${userRows.length - 1} more` : "",
+      ].filter(Boolean).join(" · ");
+    } else {
+      status.textContent = "managed by the operator";
+    }
+    actions.appendChild(status);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = row ? "ghost" : "primary";
+    btn.textContent = row ? "Edit" : "Add";
+    btn.dataset.llmProviderKind = entry.id;
+    actions.appendChild(btn);
+    header.appendChild(actions);
+
+    li.appendChild(header);
+    list.appendChild(li);
+  }
+}
+
+function renderCustom(providers) {
   const list = document.getElementById(LIST_ID);
   if (!list) return;
   list.innerHTML = "";
-  for (const p of providers) {
+  const rows = providers.filter(
+    (p) => p.scope === "user" && !FEATURED_KINDS.includes(p.kind),
+  );
+  if (rows.length === 0) {
     const li = document.createElement("li");
-    li.className = "llm-provider-row";
-    const badge = document.createElement("span");
-    badge.className = `llm-provider-scope llm-provider-scope--${p.scope}`;
-    badge.textContent = p.scope;
-    const name = document.createElement("strong");
+    li.className = "chat-integrations-empty";
+    li.textContent = "No custom provider yet — add Ollama or any OpenAI-compatible endpoint.";
+    list.appendChild(li);
+    return;
+  }
+  for (const p of rows) {
+    const li = document.createElement("li");
+    li.className = "settings-integration-row";
+    li.dataset.providerId = p.id;
+
+    const header = document.createElement("div");
+    header.className = "settings-integration-header";
+
+    const titleGroup = document.createElement("div");
+    titleGroup.className = "settings-integration-title";
+    const name = document.createElement("span");
+    name.className = "settings-integration-label";
     name.textContent = p.id;
-    const meta = document.createElement("span");
-    meta.className = "llm-provider-meta";
-    meta.textContent = ` ${p.kind} · ${p.default_model} · ${visibleModelsLabel(p.visible_models)} · ${p.has_api_key ? "key saved" : "no key"}${p.enabled ? "" : " · disabled"}`;
-    li.appendChild(badge);
-    li.appendChild(name);
-    li.appendChild(meta);
+    titleGroup.appendChild(name);
+
+    const kind = document.createElement("span");
+    kind.className = "llm-provider-scope llm-provider-scope--user";
+    kind.textContent = p.kind;
+    titleGroup.appendChild(kind);
+    header.appendChild(titleGroup);
+
+    const actions = document.createElement("div");
+    actions.className = "settings-integration-actions";
+
+    const status = document.createElement("span");
+    status.className = "settings-integration-status is-configured";
+    status.textContent = [
+      p.base_url,
+      p.default_model,
+      visibleModelsLabel(p.visible_models),
+      p.has_api_key ? "key saved" : "no key",
+      p.enabled ? "" : "disabled",
+    ].filter(Boolean).join(" · ");
+    actions.appendChild(status);
+
     const edit = document.createElement("button");
     edit.type = "button";
     edit.className = "ghost";
     edit.textContent = "Edit";
     edit.dataset.llmProviderEdit = p.id;
-    li.appendChild(edit);
-    if (p.scope === "user") {
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "ghost danger";
-      del.textContent = "Delete";
-      del.dataset.llmProviderDelete = p.id;
-      li.appendChild(del);
-    }
+    actions.appendChild(edit);
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "ghost danger";
+    del.textContent = "Delete";
+    del.dataset.llmProviderDelete = p.id;
+    actions.appendChild(del);
+
+    header.appendChild(actions);
+    li.appendChild(header);
     list.appendChild(li);
   }
+}
+
+function renderProviders(providers) {
+  renderFeatured(providers);
+  renderCustom(providers);
+}
+
+function openProviderDrawer(title, subtitle) {
+  closeProviderDrawer();
+  editorHost = document.getElementById("llm-provider-editor") || editorHost;
+  if (!editorHost) return null;
+  const previouslyFocused = document.activeElement;
+  const overlay = document.createElement("div");
+  overlay.className = "chat-integration-overlay";
+  const drawer = document.createElement("div");
+  drawer.className = "chat-integration-drawer";
+  drawer.setAttribute("role", "dialog");
+  drawer.setAttribute("aria-modal", "true");
+  drawer.setAttribute("aria-label", title);
+
+  let closed = false;
+  const finishClose = () => {
+    if (!overlay.isConnected) return;
+    overlay.remove();
+    if (previouslyFocused && typeof previouslyFocused.focus === "function") {
+      previouslyFocused.focus();
+    }
+  };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("keydown", onKeydown, true);
+    drawerState = null;
+    resetForm();
+    const statusEl = document.getElementById(STATUS_ID);
+    if (statusEl) {
+      statusEl.hidden = true;
+      statusEl.textContent = "";
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      finishClose();
+      return;
+    }
+    overlay.classList.add("is-closing");
+    setTimeout(finishClose, 260);
+  };
+  const onKeydown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  };
+  drawerState = { close };
+
+  const head = document.createElement("div");
+  head.className = "chat-integration-drawer-head";
+  const titleRow = document.createElement("div");
+  titleRow.className = "chat-integration-drawer-title-row";
+  const h3 = document.createElement("h3");
+  h3.textContent = title;
+  const subtitleEl = document.createElement("span");
+  subtitleEl.className = "chat-integration-drawer-subtitle";
+  subtitleEl.textContent = subtitle;
+  h3.appendChild(subtitleEl);
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "chat-integration-drawer-close";
+  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", close);
+  titleRow.append(h3, closeBtn);
+  head.appendChild(titleRow);
+  drawer.appendChild(head);
+
+  const body = document.createElement("div");
+  body.className = "chat-integration-drawer-body";
+  editorHost.hidden = false;
+  body.appendChild(editorHost);
+  drawer.appendChild(body);
+
+  overlay.appendChild(drawer);
+  document.body.appendChild(overlay);
+  document.addEventListener("keydown", onKeydown, true);
+  return { drawer, close };
+}
+
+function closeProviderDrawer() {
+  if (drawerState) drawerState.close();
+}
+
+function drawerCatalogSubtitle(kind) {
+  const entry = kindDefaults(kind);
+  if (!entry) return "The API key is stored encrypted and never displayed.";
+  return entry.docs_url
+    ? `${entry.label} — the API key is stored encrypted and never displayed.`
+    : "Point at any server speaking the OpenAI wire protocol. The API key is optional for self-hosted endpoints.";
+}
+
+function openFormForKind(kind) {
+  const els = formEls();
+  if (!els) return;
+  const entry = kindDefaults(kind);
+  openProviderDrawer(
+    kind === "internal" ? "Internal provider" : `Add ${entry ? entry.label : kind}`,
+    drawerCatalogSubtitle(kind),
+  );
+  resetForm();
+  els.form.hidden = false;
+  els.kind.value = kind;
+  applyKindDefaults();
+  els.apiKey.focus();
 }
 
 async function load() {
@@ -118,13 +375,15 @@ async function load() {
     renderProviders(providersCache);
     setStatus("");
   } catch (e) {
-    const list = document.getElementById(LIST_ID);
-    if (list) {
-      list.innerHTML = "";
-      const li = document.createElement("li");
-      li.className = "chat-integrations-empty";
-      li.textContent = `Could not load providers: ${e.message}`;
-      list.appendChild(li);
+    for (const id of ["llm-providers-featured", LIST_ID]) {
+      const list = document.getElementById(id);
+      if (list) {
+        list.innerHTML = "";
+        const li = document.createElement("li");
+        li.className = "chat-integrations-empty";
+        li.textContent = `Could not load providers: ${e.message}`;
+        list.appendChild(li);
+      }
     }
     setStatus(`Could not load providers: ${e.message}`, true);
   }
@@ -134,25 +393,42 @@ function applyKindDefaults() {
   const els = formEls();
   if (!els) return;
   const kind = els.kind.value;
-  const known = KIND_BASE_URL[kind];
-  if (kind === "ollama") {
+  const known = kindDefaults(kind);
+  if (EDITABLE_BASE_URL_KINDS.includes(kind)) {
     els.baseUrl.readOnly = false;
-    els.baseUrl.value = els.baseUrl.value || known;
-    els.baseUrl.placeholder = "http://localhost:11434";
+    els.baseUrl.value = els.baseUrl.value || (known ? known.base_url : "");
+    els.baseUrl.placeholder = kind === "ollama" ? "http://localhost:11434" : "https://your-endpoint/v1";
   } else {
     els.baseUrl.readOnly = true;
-    els.baseUrl.value = known;
+    els.baseUrl.value = known ? known.base_url : "";
   }
 }
+
+let modelChoices = [];
 
 function fillModelChoices(models, selected, visibleRaw) {
   const els = formEls();
   if (!els) return;
+  modelChoices = models;
+  els.modelFilter.hidden = models.length <= 12;
+  els.modelFilter.value = "";
+  renderModelChoices(selected, visibleRaw);
+}
+
+function renderModelChoices(selected, visibleRaw) {
+  const els = formEls();
+  if (!els) return;
+  const q = els.modelFilter.value.trim().toLowerCase();
+  const models = q
+    ? modelChoices.filter((m) => m.toLowerCase().includes(q))
+    : modelChoices;
   els.model.innerHTML = "";
   if (!models.length) {
     const opt = document.createElement("option");
     opt.value = "";
-    opt.textContent = "(upstream returned no models)";
+    opt.textContent = modelChoices.length
+      ? "(no model matches the filter)"
+      : "(upstream returned no models)";
     els.model.appendChild(opt);
   }
   for (const m of models) {
@@ -178,7 +454,7 @@ function fillModelChoices(models, selected, visibleRaw) {
     label.appendChild(document.createTextNode(m));
     els.visibleList.appendChild(label);
   }
-  els.visibleField.disabled = models.length === 0;
+  els.visibleField.disabled = modelChoices.length === 0;
 }
 
 async function listModels() {
@@ -229,6 +505,10 @@ function resetForm() {
   els.listBtn.disabled = false;
   els.enabled.checked = true;
   els.submit.textContent = "Add provider";
+  if (els.modelFilter) {
+    els.modelFilter.hidden = true;
+    els.modelFilter.value = "";
+  }
   applyKindDefaults();
   fillModelChoices([], "");
 }
@@ -237,10 +517,15 @@ async function editProvider(id) {
   const p = providersCache.find((x) => x.id === id);
   const els = formEls();
   if (!p || !els) return;
+  openProviderDrawer(
+    p.scope === "internal" ? "Internal provider" : `Edit ${p.id}`,
+    drawerCatalogSubtitle(p.kind),
+  );
   els.form.dataset.editing = p.id;
   els.form.dataset.visible = p.visible_models;
   els.enabled.checked = p.enabled;
   els.submit.textContent = "Save changes";
+  els.form.hidden = false;
   if (p.scope === "internal") {
     els.name.value = p.id;
     els.name.disabled = true;
@@ -265,7 +550,7 @@ async function editProvider(id) {
   els.name.value = p.id;
   els.name.disabled = false;
   els.kind.value = p.kind;
-  els.baseUrl.readOnly = p.kind !== "ollama";
+  els.baseUrl.readOnly = !EDITABLE_BASE_URL_KINDS.includes(p.kind);
   els.baseUrl.value = p.base_url;
   els.apiKey.value = "";
   els.apiKey.placeholder = p.has_api_key ? "API key (saved — leave empty to keep)" : "API key (stored encrypted)";
@@ -315,6 +600,7 @@ async function submitForm(ev) {
       await api("POST", "/api/llm/providers", body);
     }
     resetForm();
+    closeProviderDrawer();
     setStatus(editing ? `Updated ${editing}.` : `Added ${body.name}.`);
     await load();
   } catch (e) {
@@ -324,6 +610,19 @@ async function submitForm(ev) {
 
 document.addEventListener("change", (ev) => {
   if (ev.target && ev.target.id === "llm-provider-kind") applyKindDefaults();
+  if (ev.target && ev.target.id === "llm-provider-model-filter") {
+    const els = formEls();
+    if (!els) return;
+    renderModelChoices(els.model.value, els.form.dataset.visible || '"all"');
+  }
+});
+
+document.addEventListener("input", (ev) => {
+  if (ev.target && ev.target.id === "llm-provider-model-filter") {
+    const els = formEls();
+    if (!els) return;
+    renderModelChoices(els.model.value, els.form.dataset.visible || '"all"');
+  }
 });
 
 document.addEventListener("click", (ev) => {
@@ -331,6 +630,30 @@ document.addEventListener("click", (ev) => {
   if (btn) {
     ev.preventDefault();
     listModels();
+    return;
+  }
+  const cancelBtn = ev.target?.closest?.("#llm-provider-cancel");
+  if (cancelBtn) {
+    ev.preventDefault();
+    closeProviderDrawer();
+    return;
+  }
+  const addCustom = ev.target?.closest?.("#llm-provider-add-custom");
+  if (addCustom) {
+    ev.preventDefault();
+    openFormForKind("openai_compatible");
+    return;
+  }
+  const featured = ev.target?.closest?.("[data-llm-provider-kind]");
+  if (featured) {
+    ev.preventDefault();
+    const kind = featured.dataset.llmProviderKind;
+    const row =
+      providersCache.find(
+        (p) => p.scope === "user" && kindMatches(p.kind, kind),
+      ) || providersCache.find((p) => kindMatches(p.kind, kind));
+    if (row) editProvider(row.id);
+    else openFormForKind(kind);
     return;
   }
   const edit = ev.target?.closest?.("[data-llm-provider-edit]");

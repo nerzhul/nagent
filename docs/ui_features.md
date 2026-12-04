@@ -135,9 +135,14 @@ or `AudioCapture` — only the DOM anchor changes.
   `output.text`), an SVG canvas (`#bp-canvas`) with pan/zoom where nodes
   are cards wired by dragging output pin → input pin (bezier edges; one
   edge per input port; click an edge + Del to remove; drag a card to
-  move it), and an inspector with the selected node's config form. The
-  `llm.prompt` model field is a combobox fed by the grouped
-  `llm_models` of `/api/features` (`provider/model` full ids), and the
+  move it), and an inspector with the selected node's config form. New
+  nodes are placed smartly: same type as the selected node → below it;
+  next category in the input → process → output chain → to its right
+  (or below the last node of that type if one exists); otherwise the
+  canvas center. The `llm.prompt` model field is a combobox fed by the
+  grouped `llm_models` of `/api/features` (`provider/model` full ids),
+  the `input.github_pr` account field lists the caller's GitHub
+  accounts (`GET /api/integrations/github/accounts`), and the
   template textarea autocompletes `{{…}}` with the connected port
   names. Save = `PUT /api/blueprints/:name`; validation errors (cycle,
   unknown port, bad config → HTTP 400) are mapped back onto the
@@ -149,6 +154,26 @@ or `AudioCapture` — only the DOM anchor changes.
   `output.text` renders as markdown with "copy" / "send as chat
   message". Past runs are listed per blueprint (`GET …/runs`) and
   re-openable.
+
+### 1.6 Generic select component
+
+- `static/ui-combo.js` exports `nagentCombo.enhance(select, {filter})` /
+  `enhanceAll(root)`: it turns any `<select>` into a button + dropdown
+  combo (the same pattern as the chat model picker `#chat-model`, which
+  keeps its own wiring via `data-combo-skip`). The `<select>` stays in
+  the DOM hidden as the value holder, so existing `value` reads and
+  `change` listeners keep working; the combo dispatches a bubbling
+  `change` on the select when an option is picked. The filter input is
+  only shown when the select has more than 8 options. All selects in
+  `index.html` (language, TTS voices, reply language, LLM provider
+  kind/model, auth, PR filters, task blueprint picker, blueprint
+  picker) and the dynamically created ones (integration field selects,
+  GitHub `default_account`, blueprint inspector selects) are enhanced
+  automatically on `DOMContentLoaded` / `app-shell-mounted`.
+- `static/confirm-dialog.js` exports `nagentConfirm(message, opts)`
+  (danger confirm) and `nagentPrompt(message, defaultValue, opts)`
+  (text input dialog) — the app-wide replacement for the raw
+  `window.confirm` / `window.prompt` / `alert()` calls.
 
 ## 2. Audio capture pipeline (shared)
 

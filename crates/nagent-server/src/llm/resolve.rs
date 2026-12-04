@@ -64,6 +64,9 @@ fn kind_to_provider(kind: &str) -> LlmProvider {
         "ollama" => LlmProvider::Ollama,
         "mistral" => LlmProvider::Mistral,
         "anthropic" => LlmProvider::Anthropic,
+        // Explicit arm for the generic user-supplied endpoint kind;
+        // the catch-all below maps unknown kinds here too.
+        "openai_compatible" => LlmProvider::OpenAiCompatible,
         _ => LlmProvider::OpenAiCompatible,
     }
 }

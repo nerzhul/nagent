@@ -1,5 +1,4 @@
-//! Per-user blueprint pipelines + tasks (plan 1796228370881,
-//! migrations 0020/0021).
+//! Per-user blueprint pipelines + tasks
 //!
 //! - [`routes`]: `/api/blueprints*` (CRUD + node-type meta + run SSE + run history) and `/api/tasks*`, mounted on the auth-protected subtree where `/api/prompts` used to live.
 //! - [`runtime`]: the server-side [`nagent_blueprints::Runtime`] impl — GitHub PR / Shortcut story input providers (vault credentials, same resolution as the dashboard endpoints) and the LLM adapter (`provider/model` full id resolved through [`crate::llm::resolve::resolve_upstream`]).

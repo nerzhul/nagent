@@ -8,7 +8,6 @@
     editorView: document.getElementById("bp-editor-view"),
     list: document.getElementById("bp-list"),
     status: document.getElementById("bp-status"),
-    refresh: document.getElementById("bp-refresh"),
     newBtn: document.getElementById("bp-new"),
     newDialog: document.getElementById("bp-new-dialog"),
     newClose: document.getElementById("bp-new-close"),
@@ -20,7 +19,7 @@
     back: document.getElementById("bp-back"),
   };
 
-  let tabVisible = false;
+  let tabVisible = window.__nagentMode?.current?.() === "blueprints";
   let blueprints = [];
   let currentName = null;
 
@@ -70,8 +69,8 @@
     return { version: 1, nodes: [], edges: [] };
   }
 
-  async function loadList() {
-    if (!tabVisible) return;
+  async function loadList(force) {
+    if (!tabVisible && !force) return;
     setStatus("Loading…", "loading");
     try {
       const body = await apiFetch(LIST_PATH);
@@ -94,6 +93,7 @@
       if (bp.name === currentName) opt.selected = true;
       els.select.appendChild(opt);
     }
+    if (els.select.__comboApi) els.select.__comboApi.refresh();
   }
 
   function nodeCount(bp) {
@@ -188,7 +188,7 @@
         body: JSON.stringify({ name, description, graph: emptyGraph() }),
       });
       closeNewDialog();
-      await loadList();
+      await loadList(true);
       document.dispatchEvent(new CustomEvent("blueprints-changed"));
       setStatus(`Blueprint ${created.name} created.`, "ok");
       openEditor(created.name);
@@ -200,10 +200,13 @@
   }
 
   async function deleteBlueprint(bp) {
-    if (!window.confirm(`Delete the blueprint ${bp.name}? Tasks referencing it keep their name but will fail to resolve.`)) return;
+    const ok = window.nagentConfirm
+      ? await window.nagentConfirm(`Delete the blueprint ${bp.name}? Tasks referencing it keep their name but will fail to resolve.`, { confirmLabel: "Delete" })
+      : window.confirm(`Delete the blueprint ${bp.name}?`);
+    if (!ok) return;
     try {
       await apiFetch(`${LIST_PATH}/${encodeURIComponent(bp.name)}`, { method: "DELETE" });
-      await loadList();
+      await loadList(true);
       document.dispatchEvent(new CustomEvent("blueprints-changed"));
       setStatus(`Deleted ${bp.name}.`, "ok");
     } catch (err) {
@@ -222,7 +225,7 @@
     if (els.listView) els.listView.hidden = false;
     if (window.__nagentBlueprintRun?.close) window.__nagentBlueprintRun.close();
     if (window.__nagentBlueprintEditor?.unload) window.__nagentBlueprintEditor.unload();
-    loadList();
+    loadList(true);
   }
 
   async function openEditor(name) {
@@ -252,7 +255,6 @@
     }
   }
 
-  if (els.refresh) els.refresh.addEventListener("click", loadList);
   if (els.newBtn) els.newBtn.addEventListener("click", openNewDialog);
   if (els.newClose) els.newClose.addEventListener("click", closeNewDialog);
   if (els.fCreate) els.fCreate.addEventListener("click", createBlueprint);
@@ -265,8 +267,10 @@
 
   document.addEventListener("modechange", (e) => {
     tabVisible = e.detail && e.detail.mode === "blueprints";
-    if (tabVisible && !currentName) loadList();
+    if (tabVisible && !currentName) loadList(true);
   });
+
+  if (tabVisible && !currentName) loadList(true);
 
   globalThis.__nagentBlueprints = {
     list: () => apiFetch(LIST_PATH).then((body) => (body && body.data) || []),

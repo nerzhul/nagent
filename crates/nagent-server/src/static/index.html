@@ -542,7 +542,7 @@
       -->
       <div class="chat-model" id="chat-model-wrap">
         <span class="chat-model-label">Model</span>
-        <select id="chat-model" hidden></select>
+        <select id="chat-model" hidden data-combo-skip></select>
         <button type="button" id="chat-model-btn" class="chat-model-btn"
                 aria-haspopup="listbox" aria-expanded="false">(no models)</button>
         <div id="chat-model-dropdown" class="chat-model-dropdown" hidden>
@@ -629,7 +629,6 @@
         </div>
         <div class="tasks-header-actions">
           <button id="bp-new" type="button" class="primary">+ New blueprint</button>
-          <button id="bp-refresh" type="button" class="ghost">Refresh</button>
         </div>
       </header>
       <p id="bp-status" class="tasks-status" role="status" aria-live="polite"></p>
@@ -958,10 +957,19 @@
           operator. Add your own providers here — their API key is
           stored encrypted and never displayed.
         </p>
+        <ul id="llm-providers-featured" class="llm-providers-featured settings-integrations-list">
+          <li class="chat-integrations-empty">Loading providers…</li>
+        </ul>
+        <div class="llm-providers-custom-head">
+          <h4 class="settings-subtitle">Custom providers</h4>
+          <button id="llm-provider-add-custom" type="button" class="ghost">Add custom</button>
+        </div>
         <ul id="llm-providers-list" class="llm-providers-list">
           <li class="chat-integrations-empty">Loading providers…</li>
         </ul>
-        <form id="llm-provider-add-form" class="llm-provider-form">
+        <p id="llm-providers-page-status" class="mcp-list-status" role="alert" hidden></p>
+        <div id="llm-provider-editor" hidden>
+        <form id="llm-provider-add-form" class="llm-provider-form" hidden>
           <div class="llm-provider-form-grid">
             <input id="llm-provider-name" name="name" type="text" required
                    placeholder="name (e.g. perso-openai)" pattern="[a-z0-9][a-z0-9\-_]{0,40}">
@@ -970,6 +978,7 @@
               <option value="anthropic">Anthropic</option>
               <option value="mistral">Mistral</option>
               <option value="ollama">Local (OpenAI-compatible / Ollama)</option>
+              <option value="openai_compatible">Custom OpenAI-compatible endpoint</option>
             </select>
             <input id="llm-provider-base-url" name="base_url" type="url" required
                    placeholder="https://…" readonly>
@@ -980,21 +989,28 @@
             <button type="button" id="llm-provider-list-models" class="ghost">
               List models
             </button>
+            <input id="llm-provider-model-filter" type="search" hidden
+                   placeholder="Filter models…" autocomplete="off">
             <select id="llm-provider-model" name="default_model" disabled>
               <option value="">(list models first)</option>
             </select>
-            <label class="llm-provider-enabled">
-              <input type="checkbox" id="llm-provider-enabled" checked>
-              Enabled
-            </label>
-            <button type="submit" class="ghost" id="llm-provider-submit">Add provider</button>
           </div>
           <fieldset id="llm-provider-visible-field" class="llm-provider-visible" disabled>
             <legend>Models shown in the chat picker</legend>
             <div id="llm-provider-visible-list" class="llm-provider-visible-list"></div>
           </fieldset>
+          <div class="llm-provider-drawer-foot">
+            <label class="llm-provider-enabled">
+              <input type="checkbox" id="llm-provider-enabled" checked>
+              Enabled
+            </label>
+            <span class="llm-provider-foot-spacer"></span>
+            <button type="button" id="llm-provider-cancel" class="ghost">Cancel</button>
+            <button type="submit" class="primary" id="llm-provider-submit">Add provider</button>
+          </div>
         </form>
         <p id="llm-providers-status" class="mcp-list-status" role="alert" hidden></p>
+        </div>
       </div>
       <div class="settings-io settings-row">
         <div class="settings-io-actions">
@@ -1229,6 +1245,7 @@
        of the UMD globals above. -->
   <script src="/static/mode.js" defer></script>
   <script src="/static/confirm-dialog.js" defer></script>
+  <script src="/static/ui-combo.js" defer></script>
   <script src="/static/tasks.js" defer></script>
   <script src="/static/blueprints.js" defer></script>
   <script src="/static/blueprint-editor.js" defer></script>
