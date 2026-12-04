@@ -1569,9 +1569,17 @@ function modelLabelFor(fullId) {
   return opt ? opt.textContent : fullId;
 }
 function syncModelButton() {
+  if (window.__nagentModelCombo) {
+    window.__nagentModelCombo.sync();
+    return;
+  }
   if (modelBtnEl) modelBtnEl.textContent = modelEl.value ? modelLabelFor(modelEl.value) : "(no models)";
 }
 function closeModelDropdown() {
+  if (window.__nagentModelCombo) {
+    window.__nagentModelCombo.close();
+    return;
+  }
   if (modelDropdownEl) modelDropdownEl.hidden = true;
   if (modelBtnEl) modelBtnEl.setAttribute("aria-expanded", "false");
 }
@@ -1595,7 +1603,7 @@ function selectModel(fullId) {
   modelEl.dispatchEvent(new Event("change"));
 }
 function wireModelCombo() {
-  if (_modelComboWired || !modelBtnEl || !modelDropdownEl) return;
+  if (window.__nagentModelCombo || _modelComboWired || !modelBtnEl || !modelDropdownEl) return;
   _modelComboWired = true;
   modelBtnEl.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -3915,20 +3923,22 @@ function loadModels() {
           .map((id) => ({ id, full_id: `internal/${id}` })),
       }];
   modelEl.innerHTML = "";
-  if (modelOptionsEl) modelOptionsEl.innerHTML = "";
+  const useCombo = !!window.__nagentModelCombo;
+  if (modelOptionsEl && !useCombo) modelOptionsEl.innerHTML = "";
   const flat = [];
   if (groups.every((g) => !Array.isArray(g.models) || g.models.length === 0)) {
     const opt = document.createElement("option");
     opt.value = "";
     opt.textContent = "(no models)";
     modelEl.appendChild(opt);
+    if (useCombo) window.__nagentModelCombo.setGroups([]);
     modelsLoaded = true;
     syncModelButton();
     return;
   }
   for (const g of groups) {
     const groupKey = g.provider || "internal";
-    if (modelOptionsEl) {
+    if (modelOptionsEl && !useCombo) {
       const gh = document.createElement("li");
       gh.className = `chat-model-group chat-model-group--${g.scope}`;
       gh.dataset.group = groupKey;
@@ -3942,7 +3952,7 @@ function loadModels() {
       opt.textContent = m.id || "(unnamed)";
       modelEl.appendChild(opt);
       flat.push(fullId);
-      if (modelOptionsEl) {
+      if (modelOptionsEl && !useCombo) {
         const item = document.createElement("li");
         item.className = "chat-model-option";
         item.dataset.fullId = fullId;
@@ -3967,8 +3977,12 @@ function loadModels() {
   if (saved && flat.includes(saved)) {
     modelEl.value = saved;
   }
+  if (useCombo) {
+    window.__nagentModelCombo.setGroups(groups);
+    window.__nagentModelCombo.sync();
+  }
   syncModelButton();
-  if (modelOptionsEl) {
+  if (modelOptionsEl && !useCombo) {
     for (const item of Array.from(modelOptionsEl.querySelectorAll("li.chat-model-option"))) {
       item.classList.toggle("chat-model-option--selected", item.dataset.fullId === modelEl.value);
     }
@@ -4266,7 +4280,7 @@ async function refreshMemoryList() {
       forget.className = "ghost";
       forget.textContent = "Forget";
       forget.addEventListener("click", async () => {
-        if (!confirm("Forget this stored memory?")) return;
+        if (!(await window.nagentConfirm("Forget this stored memory?"))) return;
         try {
           const r2 = await fetch(
             `/api/memories/${encodeURIComponent(li.dataset.memoryId)}`,
@@ -5185,7 +5199,7 @@ function stop() {
   if (inflight) inflight.controller.abort();
 }
 
-function clearChat() {
+async function clearChat() {
   // "Clear" deletes the *active* session entirely: the message list,
   // the sidebar entry, and the active-id pointer all go away. This
   // matches the user's mental model — "clear" means the conversation
@@ -5199,7 +5213,7 @@ function clearChat() {
   // below removes that session entirely — so the marker is persisted
   // briefly into a session that's about to be wiped, which is the
   // right behaviour: nothing survives).
-  if (!confirm("Clear the conversation?")) return;
+  if (!(await window.nagentConfirm("Clear the conversation?"))) return;
   const sid = activeSessionId();
   if (inflight) inflight.controller.abort();
   resetTurnQueue();
@@ -6272,8 +6286,12 @@ function newSession() {
 
 function renderSessionList() {
   if (!sessionsListEl) return;
-  sessionsListEl.innerHTML = "";
   const sessions = sortedSessions(loadSessions());
+  if (window.__nagentSessionList) {
+    window.__nagentSessionList.setSessions(sessions, currentSessionId);
+    return;
+  }
+  sessionsListEl.innerHTML = "";
   for (const s of sessions) {
     const li = document.createElement("li");
     li.className = "chat-session-item";
@@ -6294,9 +6312,9 @@ function renderSessionList() {
     delBtn.setAttribute("aria-label", `Delete session “${s.title || DEFAULT_TITLE}”`);
     delBtn.title = "Delete session";
     delBtn.textContent = "×";
-    delBtn.addEventListener("click", (ev) => {
+    delBtn.addEventListener("click", async (ev) => {
       ev.stopPropagation();
-      if (!confirm(`Delete “${s.title || DEFAULT_TITLE}”?`)) return;
+      if (!(await window.nagentConfirm(`Delete “${s.title || DEFAULT_TITLE}”?`))) return;
       const wasActive = s.id === currentSessionId;
       deleteSession(s.id);
       // Pick a replacement for the active session if we just deleted
@@ -6342,6 +6360,40 @@ window.addEventListener("app-shell-mounted", wireChatSidebarOnce);
 // immediately (the module-top-level code runs before `auth.js` has a
 // chance to dispatch the event in that case).
 wireChatSidebarOnce();
+
+// The session list itself is rendered by the Vue app in
+// `chat-sessions-view.js`; it reports row actions through these
+// document-level events. The guard lives on `window` (not in module
+// scope) so a shell re-clone does not stack duplicate listeners on
+// `document`, which survives the clone.
+function wireSessionListEvents() {
+  if (window.__nagentSessionListEventsWired) return;
+  window.__nagentSessionListEventsWired = true;
+  document.addEventListener("nagent:session-switch", (ev) => {
+    const id = ev.detail && ev.detail.id;
+    if (id) switchToSession(id);
+  });
+  document.addEventListener("nagent:session-delete", async (ev) => {
+    const s = ev.detail || {};
+    if (!(await window.nagentConfirm(`Delete “${s.title || DEFAULT_TITLE}”?`))) return;
+    const wasActive = s.id === currentSessionId;
+    deleteSession(s.id);
+    // Pick a replacement for the active session if we just deleted
+    // it. Otherwise the next mutation would auto-create a new one
+    // and the user would see a surprising empty entry appear.
+    if (wasActive) {
+      const remaining = sortedSessions(loadSessions());
+      if (remaining.length > 0) {
+        switchToSession(remaining[0].id);
+      } else {
+        newSession();
+      }
+    } else {
+      renderSessionList();
+    }
+  });
+}
+wireSessionListEvents();
 
 // ---- Wire up the geolocation / timezone controls --------------------------
 //

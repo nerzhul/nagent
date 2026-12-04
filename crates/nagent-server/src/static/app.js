@@ -31,7 +31,7 @@ import { preselectFromBrowser } from "/static/lang-preselect.js";
 // lifetime of the loaded bundle; a reload that picks up a new build
 // picks up a new value. See `maybeShowUpdateBanner` for the
 // comparison logic.
-const __nagentSelfFrontendVersion = "dca839d5515916d2";
+const __nagentSelfFrontendVersion = "d6cbcad43c320984";
 
 // ---- DOM --------------------------------------------------------------------
 
@@ -131,10 +131,10 @@ function appendLine(text, lang, latencyMs, segments) {
   }
 }
 
-function clearTranscript() {
+async function clearTranscript() {
   // Confirmation guards against accidental clicks — clearing is
   // destructive and the transcript is not persisted to disk.
-  if (!confirm("Clear the transcript?")) return;
+  if (!(await window.nagentConfirm("Clear the transcript?"))) return;
   transcript.length = 0;
   cumulativeOffsetMs = 0;
   listEl.innerHTML = "";

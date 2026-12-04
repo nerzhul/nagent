@@ -258,7 +258,18 @@
         <span class="chat-new-session-icon" aria-hidden="true">+</span>
         <span>New chat</span>
       </button>
-      <ul id="chat-sessions" class="chat-sessions" role="list"></ul>
+      <ul id="chat-sessions" class="chat-sessions" role="list">
+        <li v-for="s in sessions" :key="s.id" class="chat-session-item"
+            :class="{ 'chat-session-item--active': s.id === activeId }"
+            :data-session-id="s.id"
+            :aria-current="s.id === activeId ? 'true' : null">
+          <button type="button" class="chat-session-title" :title="s.title || 'New chat'"
+                  @click="onSwitch(s)">{{ s.title || "New chat" }}</button>
+          <button type="button" class="chat-session-delete"
+                  :aria-label="'Delete session “' + (s.title || 'New chat') + '”'"
+                  title="Delete session" @click="onDelete(s)">×</button>
+        </li>
+      </ul>
       <!--
         Documents panel. Lives inside the chat sidebar so the
         Discussion-mode layout stays a 2-column shell (sidebar +
@@ -468,9 +479,31 @@
       <details id="chat-integrations" class="chat-integrations" hidden>
         <summary>Integrations</summary>
         <ul id="chat-integrations-list" class="chat-integrations-list">
-          <li class="chat-integrations-empty">
+          <li v-if="!services" class="chat-integrations-empty">
             No integrations available yet.
           </li>
+          <template v-else>
+            <li v-for="agent in agents" :key="'agent-' + agent.name"
+                class="chat-integration-row chat-integration-row--agent"
+                :data-agent-name="agent.name">
+              <span class="chat-integration-icon" aria-hidden="true">🛠</span>
+              <span class="chat-integration-label" :title="agent.description || ''">{{ agent.name }}</span>
+              <span class="chat-integration-status chat-integration-status--agent">Server-side tool</span>
+              <span class="chat-integration-edit chat-integration-edit--agent" aria-hidden="true"></span>
+              <p v-if="agent.description" class="chat-integration-description">{{ agent.description }}</p>
+            </li>
+            <li v-for="svc in services" :key="svc.id" class="chat-integration-row"
+                :data-service-id="svc.id" :data-configured="svc.configured ? '1' : '0'">
+              <span class="chat-integration-icon" aria-hidden="true">{{ svc.icon || "•" }}</span>
+              <span class="chat-integration-label">{{ svc.display_name }}</span>
+              <span class="chat-integration-status">{{ svc.configured ? "Configured" : "Not configured" }}</span>
+              <button type="button" class="chat-integration-edit ghost"
+                      @click="openEditor(svc)">{{ svc.configured ? "Edit" : "Configure" }}</button>
+            </li>
+            <li v-if="!agents.length && !services.length" class="chat-integrations-empty">
+              No integrations available yet.
+            </li>
+          </template>
         </ul>
       </details>
     </details>
@@ -543,13 +576,7 @@
       <div class="chat-model" id="chat-model-wrap">
         <span class="chat-model-label">Model</span>
         <select id="chat-model" hidden data-combo-skip></select>
-        <button type="button" id="chat-model-btn" class="chat-model-btn"
-                aria-haspopup="listbox" aria-expanded="false">(no models)</button>
-        <div id="chat-model-dropdown" class="chat-model-dropdown" hidden>
-          <input id="chat-model-filter" type="text" placeholder="Filter models…"
-                 autocomplete="off" spellcheck="false">
-          <ul id="chat-model-options" class="chat-model-options" role="listbox"></ul>
-        </div>
+        <div id="chat-model-combo"></div>
       </div>
       <button id="chat-record-btn" type="button" data-state="idle"
               aria-label="Start voice recording (Ctrl+Shift+D)"
@@ -588,35 +615,60 @@
           <p class="tasks-sub">Named shortcuts you launch from chat with a <code>/name</code> command; each task runs one blueprint.</p>
         </div>
         <div class="tasks-header-actions">
-          <button id="tasks-new" type="button" class="primary">+ New task</button>
-          <button id="tasks-refresh" type="button" class="ghost">Refresh</button>
+          <button id="tasks-new" type="button" class="primary" @click="openSandbox(null)">+ New task</button>
+          <button id="tasks-refresh" type="button" class="ghost" @click="loadAll(true)">Refresh</button>
         </div>
       </header>
-      <p id="tasks-status" class="tasks-status" role="status" aria-live="polite"></p>
+      <p id="tasks-status" class="tasks-status" role="status" aria-live="polite"
+         :data-state="statusState">{{ statusText }}</p>
       <div class="tasks-body">
-        <ul id="tasks-list" class="tasks-list"></ul>
+        <ul id="tasks-list" class="tasks-list">
+          <li v-if="!tasks.length" class="tasks-empty">
+            <p>No task yet.</p>
+            <p class="tasks-empty-hint">Create a blueprint in the Blueprints tab first, then attach a task to it. Typing /name in chat opens the blueprint's run view.</p>
+            <button type="button" class="primary" @click="openSandbox(null)">+ New task</button>
+          </li>
+          <li v-for="t in tasks" :key="t.name" class="tasks-item"
+              :class="{ 'tasks-item--invalid': isInvalid(t) }">
+            <div class="tasks-item-main">
+              <code class="tasks-item-name">/{{ t.name }}</code>
+              <span class="tasks-item-desc">{{ descFor(t) }}</span>
+            </div>
+            <div class="tasks-item-actions">
+              <button type="button" class="primary tasks-run" title="Run now with this task's saved inputs"
+                      @click="runTask(t)">Run</button>
+              <button type="button" class="ghost" @click="editBlueprint(t)">Edit blueprint</button>
+              <button type="button" class="ghost" @click="openSandbox(t)">Edit</button>
+              <button type="button" class="ghost danger" @click="deleteTask(t)">Delete</button>
+            </div>
+          </li>
+        </ul>
       </div>
-      <div id="tasks-backdrop" class="chat-integration-overlay" hidden></div>
-      <section id="tasks-sandbox" class="tasks-sandbox" hidden>
+      <div id="tasks-backdrop" class="chat-integration-overlay" :hidden="!sandboxOpen" @click="closeSandbox"></div>
+      <section id="tasks-sandbox" class="tasks-sandbox" :hidden="!sandboxOpen">
           <header class="tasks-sandbox-header">
-            <h3 id="tasks-sandbox-title">New task</h3>
-            <button id="tasks-sandbox-close" type="button" class="ghost">Close</button>
+            <h3 id="tasks-sandbox-title">{{ sandboxTitle }}</h3>
+            <button id="tasks-sandbox-close" type="button" class="ghost" @click="closeSandbox">Close</button>
           </header>
           <div class="tasks-sandbox-grid">
             <label class="tasks-field">
               <span>Name <em>— becomes the /name command</em></span>
               <span class="tasks-name-wrap"><span class="tasks-name-prefix">/</span><input id="tasks-f-name" type="text" maxlength="41"
-                   placeholder="pr-review" autocomplete="off" spellcheck="false"></span>
+                   placeholder="pr-review" autocomplete="off" spellcheck="false" v-model="sandbox.name"></span>
             </label>
             <label class="tasks-field">
               <span>Blueprint <em>— the pipeline this task runs</em></span>
-              <select id="tasks-f-blueprint"></select>
+              <select id="tasks-f-blueprint" v-model="sandbox.blueprint" data-combo-skip
+                      @change="onBlueprintChange">
+                <option v-if="!blueprints.length" value="">(no blueprint yet — create one in the Blueprints tab)</option>
+                <option v-for="bp in blueprints" :key="bp.name" :value="bp.name">{{ bp.name }}</option>
+              </select>
             </label>
           </div>
-          <div id="tasks-f-params" class="tasks-params" hidden></div>
-          <p id="tasks-sandbox-error" class="tasks-error" role="alert" hidden></p>
+          <div id="tasks-f-params" ref="fParams" class="tasks-params" :hidden="paramsHidden"></div>
+          <p id="tasks-sandbox-error" class="tasks-error" role="alert" :hidden="!sandboxError">{{ sandboxError }}</p>
           <div class="tasks-sandbox-actions">
-            <button id="tasks-f-save" type="button" class="primary">Save</button>
+            <button id="tasks-f-save" type="button" class="primary" @click="saveTask">Save</button>
           </div>
         </section>
       </div>
@@ -631,31 +683,50 @@
           <p class="tasks-sub">Node-graph pipelines: chain inputs, LLM prompts and text outputs, then run them live.</p>
         </div>
         <div class="tasks-header-actions">
-          <button id="bp-new" type="button" class="primary">+ New blueprint</button>
+          <button id="bp-new" type="button" class="primary" @click="openNewDialog">+ New blueprint</button>
         </div>
       </header>
-      <p id="bp-status" class="tasks-status" role="status" aria-live="polite"></p>
-      <ul id="bp-list" class="tasks-list"></ul>
-      <section id="bp-new-dialog" class="tasks-sandbox" hidden>
+      <p id="bp-status" class="tasks-status" role="status" aria-live="polite"
+         :data-state="statusState">{{ statusText }}</p>
+      <ul id="bp-list" class="tasks-list">
+        <li v-if="!blueprints.length" class="tasks-empty">
+          <p>No blueprint yet.</p>
+          <p class="tasks-empty-hint">Create a blueprint, compose its node graph in the editor, then reference it from a task.</p>
+          <button type="button" class="primary" @click="openNewDialog">+ New blueprint</button>
+        </li>
+        <li v-for="bp in blueprints" :key="bp.name" class="tasks-item">
+          <div class="tasks-item-main">
+            <code class="tasks-item-name">{{ bp.name }}</code>
+            <span class="tasks-item-desc">{{ bp.description || `${nodeCount(bp)} node(s)` }}</span>
+          </div>
+          <div class="tasks-item-actions">
+            <button type="button" class="primary" @click="openEditor(bp.name)">Edit</button>
+            <button type="button" class="ghost tasks-run" title="Open this blueprint in run mode"
+                    @click="openRun(bp.name)">Run</button>
+            <button type="button" class="ghost danger" @click="deleteBlueprint(bp)">Delete</button>
+          </div>
+        </li>
+      </ul>
+      <section id="bp-new-dialog" class="tasks-sandbox" :hidden="!newDialogOpen">
         <header class="tasks-sandbox-header">
           <h3>New blueprint</h3>
-          <button id="bp-new-close" type="button" class="ghost">Close</button>
+          <button id="bp-new-close" type="button" class="ghost" @click="closeNewDialog">Close</button>
         </header>
         <div class="tasks-sandbox-grid">
           <label class="tasks-field">
             <span>Name <em>— slug used by the API and by tasks</em></span>
-            <input id="bp-f-name" type="text" maxlength="41"
+            <input id="bp-f-name" type="text" maxlength="41" v-model.trim="newForm.name"
                    placeholder="pr-review" autocomplete="off" spellcheck="false">
           </label>
           <label class="tasks-field">
             <span>Description <em>— shown in the list</em></span>
-            <input id="bp-f-description" type="text" maxlength="512"
+            <input id="bp-f-description" type="text" maxlength="512" v-model.trim="newForm.description"
                    placeholder="Review a PR with an LLM" autocomplete="off">
           </label>
         </div>
-        <p id="bp-new-error" class="tasks-error" role="alert" hidden></p>
+        <p id="bp-new-error" class="tasks-error" role="alert" :hidden="!newError">{{ newError }}</p>
         <div class="tasks-sandbox-actions">
-          <button id="bp-f-create" type="button" class="primary">Create</button>
+          <button id="bp-f-create" type="button" class="primary" @click="createBlueprint">Create</button>
         </div>
       </section>
     </div>
@@ -1058,18 +1129,34 @@
         you ask the assistant to read or act on those resources.
       </p>
       <ul id="settings-integrations-list" class="settings-integrations-list">
-        <li class="chat-integrations-empty">
-          Loading integrations…
-        </li>
+        <li v-if="!authed" class="settings-integrations-empty">Sign in to configure your integrations.</li>
+        <template v-else-if="services && services.length">
+          <li v-for="svc in services" :key="svc.id" class="settings-integration-row"
+              :data-service-id="svc.id" :data-configured="svc.configured ? '1' : '0'">
+            <div class="settings-integration-header">
+              <div class="settings-integration-title">
+                <span class="settings-integration-icon" aria-hidden="true">{{ svc.icon || "•" }}</span>
+                <span class="settings-integration-label">{{ svc.display_name }}</span>
+              </div>
+              <div class="settings-integration-actions">
+                <span class="settings-integration-status"
+                      :class="svc.configured ? 'is-configured' : 'is-unconfigured'">{{ svc.configured ? "Configured" : "Not configured" }}</span>
+                <button type="button" :class="svc.configured ? 'ghost' : 'primary'"
+                        @click="openEditor(svc)">{{ svc.configured ? "Edit" : "Configure" }}</button>
+              </div>
+            </div>
+          </li>
+        </template>
+        <li v-else-if="services" class="settings-integrations-empty">No integrations available yet. New connectors (CalDAV, IMAP, Home Assistant, GitHub, …) will appear here as they are added to your server.</li>
+        <li v-else class="settings-integrations-empty">Loading integrations…</li>
       </ul>
     </section>
 
     <!-- MCP servers (plan 1796030114001): remote MCP endpoints whose
          tools surface in chat as mcp_<name>_<tool>. Own settings tab so
          "paste a URL, press Add" stays the primary flow; populated by
-         `static/mcp-settings.js` (event delegation at document level,
-         because this section lives inside #app-shell-template and is
-         cloned into #app-root only after the /api/me probe). -->
+         `static/settings-mcp.js` (Vue app mounted on the section inside
+         #app-shell-template, re-mounted on every shell clone). -->
     <section class="settings-section" id="settings-mcp" data-section-page="mcp" hidden
              role="tabpanel" aria-labelledby="settings-mcp-title">
       <h3 id="settings-mcp-title" class="settings-section-title">
@@ -1087,15 +1174,16 @@
         right away; press <em>Disable</em> on the server's row to hide
         them again (use <em>List tools</em> to preview what it exposes).
       </p>
-      <form id="mcp-server-add-form" class="chat-integration-form mcp-server-add-form">
+      <form id="mcp-server-add-form" class="chat-integration-form mcp-server-add-form"
+            @submit.prevent="onSubmit">
         <label class="chat-integration-field mcp-url-field">
           <span>MCP server URL</span>
-          <input name="url" type="url" required maxlength="2048"
+          <input name="url" type="url" required maxlength="2048" v-model.trim="form.url"
                  placeholder="https://mcp.shortcut.com/mcp" />
         </label>
         <label class="chat-integration-field">
           <span>Name (optional — derived from the URL host, becomes the tool prefix)</span>
-          <input name="name" type="text" maxlength="41"
+          <input name="name" type="text" maxlength="41" v-model.trim="form.name"
                  pattern="[a-z0-9][a-z0-9\-_]{0,40}"
                  placeholder="shortcut" />
         </label>
@@ -1103,33 +1191,64 @@
           <summary>Advanced — auth &amp; tool allowlist</summary>
           <label class="chat-integration-field">
             <span>Auth</span>
-            <select name="auth">
+            <select name="auth" v-model="form.auth" data-combo-skip>
               <option value="none">none</option>
               <option value="bearer">bearer token</option>
               <option value="oauth">OAuth (connect in browser)</option>
             </select>
           </label>
-          <label class="chat-integration-field" data-mcp-token-field hidden>
+          <label class="chat-integration-field" data-mcp-token-field
+                 :hidden="form.auth !== 'bearer'">
             <span>Bearer token (stored encrypted, never echoed)</span>
-            <input name="token" type="password" maxlength="4096" autocomplete="off" />
+            <input name="token" type="password" maxlength="4096" autocomplete="off"
+                   v-model="form.token" :required="form.auth === 'bearer'" />
           </label>
           <label class="chat-integration-field">
             <span>Tool allowlist (comma-separated, empty = all tools)</span>
-            <input name="tool_allowlist" type="text" maxlength="2048"
+            <input name="tool_allowlist" type="text" maxlength="2048" v-model="form.allowlist"
                    placeholder="run, read_file" />
           </label>
           <label class="chat-integration-field chat-integration-field-checkbox">
-            <input name="enabled" type="checkbox" checked />
+            <input name="enabled" type="checkbox" v-model="form.enabled" />
             <span>Enabled (tools join the chat immediately; uncheck to save the server dormant)</span>
           </label>
         </details>
         <div class="chat-integration-actions">
-          <button type="submit" id="mcp-server-add-btn">Add server</button>
-          <span class="mcp-server-form-status" role="status"></span>
+          <button type="submit" id="mcp-server-add-btn" :disabled="busy">Add server</button>
+          <span class="mcp-server-form-status" role="status"
+                :class="{ 'mcp-form-error': statusError }">{{ status }}</span>
         </div>
       </form>
       <ul id="settings-mcp-servers-list" class="settings-integrations-list mcp-servers-list">
-        <li class="chat-integrations-empty">Loading MCP servers…</li>
+        <li v-if="banner" class="settings-integrations-banner">{{ banner }}</li>
+        <template v-if="authed && servers !== null && servers.length">
+          <li v-for="srv in servers" :key="srv.name" class="mcp-server-row"
+              :data-mcp-name="srv.name">
+            <div class="mcp-server-row-header">
+              <strong>mcp_{{ srv.name }}</strong>
+              <span class="mcp-server-row-url">{{ srv.url }}</span>
+              <span class="mcp-server-badge">{{ srv.enabled ? "enabled" : "disabled" }}</span>
+            </div>
+            <div class="mcp-server-row-actions">
+              <button type="button" class="ghost"
+                      data-mcp-action="toggle" :data-mcp-name="srv.name"
+                      @click="toggle(srv.name)">{{ srv.enabled ? "Disable" : "Enable" }}</button>
+              <button type="button" class="ghost"
+                      data-mcp-action="probe" :data-mcp-name="srv.name"
+                      @click="probe(srv.name)">List tools</button>
+              <button v-if="srv.auth === 'oauth'" type="button" class="ghost"
+                      data-mcp-action="connect" :data-mcp-name="srv.name"
+                      @click="connect(srv.name)">{{ srv.has_token ? "Reconnect OAuth" : "Connect OAuth" }}</button>
+              <button type="button" class="ghost danger"
+                      data-mcp-action="delete" :data-mcp-name="srv.name"
+                      @click="remove(srv.name)">Remove</button>
+            </div>
+            <div class="mcp-server-probe-result">{{ rowToolsText(srv) }}</div>
+          </li>
+        </template>
+        <li v-else-if="authed && servers !== null" class="chat-integrations-empty">No MCP servers yet — paste an endpoint URL above.</li>
+        <li v-else-if="authed" class="chat-integrations-empty">MCP remote agents are not enabled on this server.</li>
+        <li v-else class="chat-integrations-empty">Sign in to manage MCP servers.</li>
       </ul>
       <p id="mcp-list-status" class="mcp-list-status" role="alert" hidden></p>
     </section>
@@ -1247,15 +1366,17 @@
        top-level await + scoped imports cleanly. Both are independent
        of the UMD globals above. -->
   <script src="/static/mode.js" defer></script>
-  <script src="/static/confirm-dialog.js" defer></script>
-  <script src="/static/ui-combo.js" defer></script>
-  <script src="/static/tasks.js" defer></script>
-  <script src="/static/blueprints.js" defer></script>
   <script src="/static/blueprint-editor.js" defer></script>
   <script src="/static/blueprint-run.js" defer></script>
   <script src="/static/shortcut-stories.js" defer></script>
   <script src="/static/github-prs.js" defer></script>
-  <script src="/static/github-repo-picker.js" defer></script>
+  <script type="module" src="/static/chat-model-combo.js"></script>
+  <script type="module" src="/static/chat-sessions-view.js"></script>
+  <script type="module" src="/static/settings-mcp.js"></script>
+  <script type="module" src="/static/settings-integrations.js"></script>
+  <script type="module" src="/static/chat-integrations-drawer.js"></script>
+  <script type="module" src="/static/tasks-view.js"></script>
+  <script type="module" src="/static/blueprints-view.js"></script>
   <script type="module" src="/static/settings-privacy.js"></script>
   <script type="module" src="/static/chat.js"></script>
   <script type="module" src="/static/app.js"></script>
@@ -1323,6 +1444,9 @@
     It is the only thing that can show the login modal before the
     rest of the UI exists in the DOM.
   -->
+  <div id="vue-dialog-host"></div>
+  <div id="vue-picker-host"></div>
+  <script type="module" src="/static/vue-components.js"></script>
   <script type="module" src="/static/auth.js"></script>
   <!--
     Per-user integrations UI. Loaded after `auth.js` so the
@@ -1333,12 +1457,6 @@
     integrations available yet" pill.
   -->
   <script type="module" src="/static/integrations.js"></script>
-  <!--
-    Per-user MCP server registry UI (Settings > MCP tab, plan
-    1796030114001). Uses document-level event delegation so the
-    handlers survive the #app-shell-template clone / re-clone cycle.
-  -->
-  <script type="module" src="/static/mcp-settings.js"></script>
   <script type="module" src="/static/llm-providers-settings.js"></script>
   <!--
     Per-user preferences sync (location / timezone opt-ins).

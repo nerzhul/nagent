@@ -813,9 +813,7 @@
 
   async function deleteCurrent() {
     if (!bp) return;
-    const ok = window.nagentConfirm
-      ? await window.nagentConfirm(`Delete the blueprint ${bp.name}?`, { confirmLabel: "Delete" })
-      : window.confirm(`Delete the blueprint ${bp.name}?`);
+    const ok = await window.nagentConfirm(`Delete the blueprint ${bp.name}?`, { confirmLabel: "Delete" });
     if (!ok) return;
     try {
       await apiFetch(`${BASE_PATH}/${encodeURIComponent(bp.name)}`, { method: "DELETE" });

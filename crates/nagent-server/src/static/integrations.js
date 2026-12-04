@@ -76,191 +76,21 @@ async function fetchIntegration(id) {
   return resp.json();
 }
 
-// Fetch the agent catalogue. `/v1/agents` is anonymous (same as the
-// chat-completions route family) and returns `{ data: [{ name,
-// description }, ...] }`. A 404 means the operator compiled the
-// build without any agent cargo feature — return `[]` so the drawer
-// still renders the per-user credentials rows below without a
-// confusing "agents unavailable" placeholder.
-async function fetchAgents() {
-  try {
-    const resp = await fetch("/v1/agents", {
-      cache: "no-store",
-      credentials: "same-origin",
-    });
-    if (resp.status === 404) return [];
-    if (!resp.ok) throw new Error(`/v1/agents returned ${resp.status}`);
-    const body = await resp.json();
-    const arr = Array.isArray(body?.data) ? body.data : [];
-    return arr.filter((a) => a && typeof a.name === "string");
-  } catch (e) {
-    console.warn("agents list failed:", e);
-    return [];
-  }
-}
-
-function renderAgentRow(agent) {
-  const li = document.createElement("li");
-  li.className = "chat-integration-row chat-integration-row--agent";
-  li.dataset.agentName = agent.name;
-
-  const icon = document.createElement("span");
-  icon.className = "chat-integration-icon";
-  icon.textContent = "🛠";
-  li.appendChild(icon);
-
-  const label = document.createElement("span");
-  label.className = "chat-integration-label";
-  label.textContent = agent.name;
-  if (agent.description) label.title = agent.description;
-  li.appendChild(label);
-
-  const status = document.createElement("span");
-  status.className = "chat-integration-status chat-integration-status--agent";
-  status.textContent = "Server-side tool";
-  li.appendChild(status);
-
-  // Informational rows only — no Configure button. We still keep a
-  // ghost link so the visual weight of the row matches the
-  // per-user rows below (icon + label + status pill + button slot).
-  const placeholder = document.createElement("span");
-  placeholder.className = "chat-integration-edit chat-integration-edit--agent";
-  placeholder.setAttribute("aria-hidden", "true");
-  li.appendChild(placeholder);
-
-  if (agent.description) {
-    const desc = document.createElement("p");
-    desc.className = "chat-integration-description";
-    desc.textContent = agent.description;
-    li.appendChild(desc);
-  }
-  return li;
-}
-
-function renderIntegrationRow(svc) {
-  const li = document.createElement("li");
-  li.className = "chat-integration-row";
-  li.dataset.serviceId = svc.id;
-  li.dataset.configured = svc.configured ? "1" : "0";
-
-  const icon = document.createElement("span");
-  icon.className = "chat-integration-icon";
-  icon.textContent = svc.icon || "•";
-  li.appendChild(icon);
-
-  const label = document.createElement("span");
-  label.className = "chat-integration-label";
-  label.textContent = svc.display_name;
-  li.appendChild(label);
-
-  const status = document.createElement("span");
-  status.className = "chat-integration-status";
-  status.textContent = svc.configured ? "Configured" : "Not configured";
-  li.appendChild(status);
-
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "chat-integration-edit ghost";
-  btn.textContent = svc.configured ? "Edit" : "Configure";
-  // Edit / Configure click — refetch the single integration so the
-  // form pre-fills the saved URL (and any other `echo_on_edit`
-  // field). The list endpoint deliberately omits `field.value`
-  // to keep the list cheap; see `fetchIntegration` for the full
-  // rationale. The freshly-loaded summary replaces the list-row
-  // snapshot we already have so `openEditor` sees the populated
-  // `field.value` strings.
-  btn.addEventListener("click", () => openIntegrationEditor(svc));
-  li.appendChild(btn);
-  return li;
-}
-
-// Settings-tab variant: the visual weight matches
-// `.settings-section` (no chat-integration-icon leading), the
-// status pill is more compact, and the action button is the
-// primary CTA so users spot "Configure CalDAV" without
-// hunting. The two surfaces share `openEditor` so the
-// discover flow stays single-sourced.
-function renderSettingsIntegrationRow(svc) {
-  const li = document.createElement("li");
-  li.className = "settings-integration-row";
-  li.dataset.serviceId = svc.id;
-  li.dataset.configured = svc.configured ? "1" : "0";
-
-  // Header row: icon + label on the left, status + CTA on the
-  // right. Flex-wrap lets the status pill / CTA drop under the
-  // label on narrow viewports (mobile / side panel).
-  const header = document.createElement("div");
-  header.className = "settings-integration-header";
-
-  const titleGroup = document.createElement("div");
-  titleGroup.className = "settings-integration-title";
-  const icon = document.createElement("span");
-  icon.className = "settings-integration-icon";
-  icon.textContent = svc.icon || "•";
-  icon.setAttribute("aria-hidden", "true");
-  titleGroup.appendChild(icon);
-
-  const label = document.createElement("span");
-  label.className = "settings-integration-label";
-  label.textContent = svc.display_name;
-  titleGroup.appendChild(label);
-  header.appendChild(titleGroup);
-
-  const actions = document.createElement("div");
-  actions.className = "settings-integration-actions";
-
-  const status = document.createElement("span");
-  status.className = `settings-integration-status${
-    svc.configured ? " is-configured" : " is-unconfigured"
-  }`;
-  status.textContent = svc.configured ? "Configured" : "Not configured";
-  actions.appendChild(status);
-
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = svc.configured ? "ghost" : "primary";
-  btn.textContent = svc.configured ? "Edit" : "Configure";
-  btn.addEventListener("click", () => openIntegrationEditor(svc));
-  actions.appendChild(btn);
-
-  header.appendChild(actions);
-  li.appendChild(header);
-
-  return li;
-}
-
+// The chat drawer list (`#chat-integrations-list`) is rendered by the
+// Vue app in `chat-integrations-drawer.js`; renderList only owns the
+// section visibility and hands the fetched rows over through the
+// `integrations-refresh` event.
 async function renderList() {
-  const root = document.getElementById(LIST_ID);
-  const settingsRoot = document.getElementById(SETTINGS_LIST_ID);
-  if (!root && !settingsRoot) return;
-  if (root) root.replaceChildren();
-  if (settingsRoot) settingsRoot.replaceChildren();
+  if (!document.getElementById(LIST_ID)) return;
   if (!isAuthed()) {
     setSectionVisible(false);
-    if (settingsRoot) {
-      // The Settings tab is auth-gated: replace the
-      // "Loading…" placeholder with a quiet hint so the
-      // user knows the section is not broken.
-      const empty = document.createElement("li");
-      empty.className = "settings-integrations-empty";
-      empty.textContent = "Sign in to configure your integrations.";
-      settingsRoot.appendChild(empty);
-    }
+    document.dispatchEvent(new CustomEvent("integrations-refresh", { detail: { services: null } }));
     return;
   }
-  // Fetch in parallel — the two endpoints are independent and
-  // parallelising shaves a round-trip off the first paint of the
-  // drawer.
   let data = null;
-  let agents = [];
   try {
-    [data, agents] = await Promise.all([
-      fetchIntegrations(),
-      fetchAgents(),
-    ]);
+    data = await fetchIntegrations();
   } catch (e) {
-    // `Promise.all` rejects on the first failure; treat the same as
-    // a single-fetch rejection so we don't half-render the list.
     console.warn("integrations list failed:", e);
     return;
   }
@@ -269,47 +99,7 @@ async function renderList() {
     return;
   }
   setSectionVisible(true);
-  // The chat-coupled drawer is hidden when the build has no
-  // per-user services to show (the same `data` array drives both
-  // surfaces — if `data` is empty the drawer stays hidden via
-  // setSectionVisible(false), and the Settings tab gets an empty
-  // state hint so the user does not think the section is broken).
-  let appended = 0;
-  if (root) {
-    for (const agent of agents) {
-      root.appendChild(renderAgentRow(agent));
-      appended++;
-    }
-    for (const svc of data) {
-      root.appendChild(renderIntegrationRow(svc));
-      appended++;
-    }
-    if (appended === 0) {
-      const empty = document.createElement("li");
-      empty.className = "chat-integrations-empty";
-      empty.textContent = "No integrations available yet.";
-      root.appendChild(empty);
-    }
-  }
-  if (settingsRoot) {
-    if (data.length === 0) {
-      // The empty state is intentionally *not* technical. The
-      // operator-facing reason (build feature) is documented in
-      // the deployment guide; the user just needs to know "this
-      // section is empty because there are no integrations to
-      // configure right now". A future "Request an integration"
-      // link would live here.
-      const empty = document.createElement("li");
-      empty.className = "settings-integrations-empty";
-      empty.textContent =
-        "No integrations available yet. New connectors (CalDAV, IMAP, Home Assistant, GitHub, …) will appear here as they are added to your server.";
-      settingsRoot.appendChild(empty);
-    } else {
-      for (const svc of data) {
-        settingsRoot.appendChild(renderSettingsIntegrationRow(svc));
-      }
-    }
-  }
+  document.dispatchEvent(new CustomEvent("integrations-refresh", { detail: { services: data } }));
 }
 
 // Write a server-supplied `field.value` into a form control. Shared
@@ -2028,7 +1818,7 @@ function attachGithubAccountsSection(form, actions, _svc) {
           removeBtn.className = "danger";
           removeBtn.textContent = "Remove";
           removeBtn.addEventListener("click", async () => {
-            if (!confirm(`Remove the GitHub account \`${acc.name}\`?`)) return;
+            if (!(await window.nagentConfirm(`Remove the GitHub account \`${acc.name}\`?`))) return;
             removeBtn.disabled = true;
             try {
               await githubAccountsApi(
@@ -2693,3 +2483,11 @@ function refreshOnAuthChange() {
 bindOpenRefresh();
 refreshOnAuthChange();
 showShortcutOauthResultBanner();
+
+// The Settings-tab list (`#settings-integrations-list`) is rendered by
+// the Vue app in `settings-integrations.js`; this handle lets its rows
+// open the same imperative editor drawer implemented above.
+window.__nagentIntegrations = {
+  openEditor: openIntegrationEditor,
+  renderList,
+};

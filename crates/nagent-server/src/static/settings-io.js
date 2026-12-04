@@ -281,7 +281,7 @@ async function handleImportFile(fileInput, statusEl) {
     return;
   }
   const summary = importSummary(parsed, file.name);
-  if (!confirm(summary.text)) {
+  if (!(await window.nagentConfirm(summary.text))) {
     setStatus(statusEl, "Import cancelled.");
     return;
   }

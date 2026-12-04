@@ -502,8 +502,8 @@ function buildRow(doc) {
   del.setAttribute("aria-label", `Delete document ${doc.name}`);
   del.title = "Delete";
   del.textContent = "×";
-  del.addEventListener("click", () => {
-    if (!confirm(`Delete “${doc.name}”?`)) return;
+  del.addEventListener("click", async () => {
+    if (!(await window.nagentConfirm(`Delete “${doc.name}”?`))) return;
     deleteDoc(doc.id);
   });
 
