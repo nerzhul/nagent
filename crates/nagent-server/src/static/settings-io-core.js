@@ -1,7 +1,9 @@
 export const EXPORT_KIND = "nagent-settings-export";
-// Version 2 adds the `integrations` section (vault fields decrypted
-// server-side behind a password re-check). Version 1 never shipped.
-export const EXPORT_VERSION = 2;
+// Version 3 replaces the `prompts` section with `blueprints` + `tasks`
+// (the saved-prompts system was removed). Version 2 added the
+// `integrations` section (vault fields decrypted server-side behind a
+// password re-check). Version 1 never shipped.
+export const EXPORT_VERSION = 3;
 export const EXPORT_APP = "nagent";
 
 export const ALLOWED_LS_KEYS = [
@@ -14,9 +16,9 @@ export const ALLOWED_LS_KEYS = [
   "nagent.chat.model",
 ];
 
-const PROMPT_NAME_RE = /^[a-z0-9][a-z0-9-_]{0,40}$/;
-const MAX_PROMPT_CHARS = 200000;
-const MAX_DESCRIPTION_CHARS = 4000;
+const SLUG_RE = /^[a-z0-9][a-z0-9-_]{0,40}$/;
+const MAX_GRAPH_CHARS = 262144;
+const MAX_DESCRIPTION_CHARS = 512;
 const INTEGRATION_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 const MAX_FIELD_VALUE_CHARS = 65536;
 
@@ -58,19 +60,25 @@ export function normalisePreferences(p) {
   };
 }
 
-export function sanitisePromptEntry(entry) {
-  if (!entry || typeof entry !== "object") return null;
+export function sanitiseBlueprintEntry(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
   const name = typeof entry.name === "string" ? entry.name.trim() : "";
-  const prompt = typeof entry.prompt === "string" ? entry.prompt : "";
-  if (!PROMPT_NAME_RE.test(name)) return null;
-  if (prompt.trim() === "" || prompt.length > MAX_PROMPT_CHARS) return null;
+  if (!SLUG_RE.test(name)) return null;
+  const graph = entry.graph;
+  if (!graph || typeof graph !== "object" || Array.isArray(graph)) return null;
+  if (JSON.stringify(graph).length > MAX_GRAPH_CHARS) return null;
   const description = typeof entry.description === "string"
     ? entry.description.slice(0, MAX_DESCRIPTION_CHARS)
     : "";
-  const variables = Array.isArray(entry.variables)
-    ? entry.variables.filter((v) => typeof v === "string" && PROMPT_NAME_RE.test(v))
-    : [];
-  return { name, description, prompt, variables };
+  return { name, description, graph };
+}
+
+export function sanitiseTaskEntry(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const name = typeof entry.name === "string" ? entry.name.trim() : "";
+  const blueprint = typeof entry.blueprint === "string" ? entry.blueprint.trim() : "";
+  if (!SLUG_RE.test(name) || !SLUG_RE.test(blueprint)) return null;
+  return { name, blueprint };
 }
 
 /**
@@ -78,11 +86,12 @@ export function sanitisePromptEntry(entry) {
  * @param {object} args.preferences - the six user_preferences fields
  * @param {object} [args.integrations] - `{ service_id: { field_key: value } }`
  * @param {Storage} [args.localStorage]
- * @param {any[]} [args.prompts]
+ * @param {any[]} [args.blueprints]
+ * @param {any[]} [args.tasks]
  * @param {Date} [now]
  */
 export function buildExportPayload(
-  { preferences, integrations, localStorage, prompts },
+  { preferences, integrations, localStorage, blueprints, tasks },
   now = new Date(),
 ) {
   const ls = {};
@@ -93,8 +102,11 @@ export function buildExportPayload(
       if (v != null) ls[key] = v;
     }
   }
-  const cleanPrompts = Array.isArray(prompts)
-    ? prompts.map(sanitisePromptEntry).filter((p) => p !== null)
+  const cleanBlueprints = Array.isArray(blueprints)
+    ? blueprints.map(sanitiseBlueprintEntry).filter((b) => b !== null)
+    : [];
+  const cleanTasks = Array.isArray(tasks)
+    ? tasks.map(sanitiseTaskEntry).filter((t) => t !== null)
     : [];
   return {
     app: EXPORT_APP,
@@ -104,7 +116,8 @@ export function buildExportPayload(
     preferences: normalisePreferences(preferences),
     integrations: sanitiseIntegrations(integrations),
     localStorage: ls,
-    prompts: cleanPrompts,
+    blueprints: cleanBlueprints,
+    tasks: cleanTasks,
   };
 }
 
@@ -135,21 +148,26 @@ export function parseImportFile(text) {
       ls[key] = rawLs[key];
     }
   }
-  const prompts = Array.isArray(obj.prompts)
-    ? obj.prompts.map(sanitisePromptEntry).filter((p) => p !== null)
+  const blueprints = Array.isArray(obj.blueprints)
+    ? obj.blueprints.map(sanitiseBlueprintEntry).filter((b) => b !== null)
+    : [];
+  const tasks = Array.isArray(obj.tasks)
+    ? obj.tasks.map(sanitiseTaskEntry).filter((t) => t !== null)
     : [];
   return {
     preferences: normalisePreferences(obj.preferences),
     integrations: sanitiseIntegrations(obj.integrations),
     localStorage: ls,
-    prompts,
+    blueprints,
+    tasks,
   };
 }
 
 export function importSummary(parsed, fileName) {
   const lsCount = Object.keys(parsed.localStorage).length;
   const integrationCount = Object.keys(parsed.integrations).length;
-  const promptCount = parsed.prompts.length;
+  const blueprintCount = parsed.blueprints.length;
+  const taskCount = parsed.tasks.length;
   const credsNote = integrationCount > 0
     ? ` It also restores ${integrationCount} integration(s) — the file contains their credentials in clear text and they are re-encrypted into this instance's vault.`
     : "";
@@ -157,7 +175,8 @@ export function importSummary(parsed, fileName) {
     fileName: fileName || "settings file",
     lsCount,
     integrationCount,
-    promptCount,
-    text: `Import ${lsCount} local setting(s), the 6 preferences, ${integrationCount} integration(s) and ${promptCount} saved prompt(s) from "${fileName || "settings file"}"? Matching settings on this instance are overwritten.${credsNote}`,
+    blueprintCount,
+    taskCount,
+    text: `Import ${lsCount} local setting(s), the 6 preferences, ${integrationCount} integration(s), ${blueprintCount} blueprint(s) and ${taskCount} task(s) from "${fileName || "settings file"}"? Matching settings on this instance are overwritten.${credsNote}`,
   };
 }

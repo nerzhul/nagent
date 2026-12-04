@@ -1,7 +1,11 @@
 # Plan — Blueprints: per-user node-graph pipelines (v2), powering the Tasks tool
 
-Status: **implementation started 2026-12-02 — v3 anchors updated**
-(HEAD `fea52dd`). What changed since v2 was written and is reused:
+Status: **v1 landed 2026-12-03 — all six phases implemented**
+(HEAD `7e49f4e` "prepare blueprint system", plus uncommitted UI/docs
+work in the working tree: `blueprints.js`, `blueprint-editor.js`,
+`blueprint-run.js`, `docs/blueprints.md`, and the `tasks.js` /
+`chat.js` / `index.html` / `settings-io*.js` rewires). What changed
+since v2 was written and is reused:
 
 - **Multi-provider LLM has landed** (`cb29f97`, `fea52dd`): the
   `llm.prompt` node's `model` field is now a **`provider/model` full
@@ -14,11 +18,61 @@ Status: **implementation started 2026-12-02 — v3 anchors updated**
   picker is fed by the grouped `llm_models` in `/api/features`
   (`http/features.rs:120`) / `GET /v1/models`.
 - **Migrations `0018`/`0019` are taken** (`0018_llm_providers`,
-  `0019_llm_internal_override`) → blueprint migrations are
-  **`0020_blueprints`** and **`0021_drop_saved_prompts`**.
+  `0019_llm_internal_override`) → the blueprint migration is
+  **`0020_blueprints`**, which also carries the
+  `DROP TABLE saved_prompts` (the planned separate `0021` was folded
+  into `0020` — one migration does create + drop).
 - Deleting the saved-prompts system also touches the settings export
-  (`auth/routes.rs:318` reads `saved_prompts()`) — it switches to
-  exporting blueprints + tasks.
+  (`auth/routes.rs:318` now reads `blueprints()` + `tasks()` and
+  emits `{"blueprints": […], "tasks": […]}`; the client-side export
+  format is bumped to **version 3** in `settings-io-core.js`).
+
+Delivery map (v4, what actually shipped vs this plan):
+
+- **Phase 1 — pure crate `nagent-blueprints`**: landed in
+  `7e49f4e`. `model.rs`, `validate.rs`, `topo.rs`, `render.rs`,
+  `engine.rs`, `runtime.rs`, `lib.rs`. One deviation: the
+  `Runtime` trait gained `extra_node_descriptors()` so input
+  providers register their `input.*` descriptors from the server
+  side (no separate `InputProvider` registry object).
+- **Phase 2 — persistence + CRUD + config**: landed in `7e49f4e`.
+  Migration `0020_blueprints.{up,down}.sql` (creates `blueprints`,
+  `tasks`, `blueprint_runs`; drops `saved_prompts`);
+  `nagent-db/src/blueprints.rs` + `tasks.rs`; `saved_prompts.rs`
+  deleted; `prompts/` server module and `tests/prompts_e2e.rs`
+  deleted; `blueprints/routes.rs` serves all 14 routes from §4;
+  `config/blueprints.rs` + `TomlBlueprintsConfig`; `BlueprintsState`
+  in `state.rs`, mounted in `http/mod.rs`.
+- **Phase 3 — server runtime + run SSE**: landed in `7e49f4e`.
+  `blueprints/runtime.rs` implements `ServerRuntime` with the GitHub
+  PR and Shortcut story fetchers inline (`fetch_github_pr`,
+  `fetch_shortcut_story`, vault-cred resolution like the dashboard
+  endpoints) plus the LLM adapter over `llm::client::LlmClient`.
+  `run_blueprint_handler` streams SSE (`node_started` /
+  `node_output` / `node_error` / `run_finished`) and persists the
+  capped result; slots/limiter/timeout wired in `routes.rs`.
+  E2E coverage in `tests/blueprints_e2e.rs` (CRUD+409+400 cycle,
+  node-types meta, tasks CRUD, cross-user 404, SSE run persist,
+  failing-LLM run persist).
+- **Phase 4 — editor UI**: in the working tree (uncommitted).
+  `static/blueprints.js` (list + routing), `static/blueprint-editor.js`
+  (palette/canvas/pins/edges/inspector), `index.html` gains the
+  Blueprints tab; `tasks.js` rewritten as the task list; `chat.js`
+  slash menu switched from `__nagentPrompts` to `__nagentTasks` and
+  `/name` now calls `window.__nagentBlueprints.openRun(blueprint)`;
+  the `bp-*` styles live in `style.css` (added in the 2026-12-03
+  second pass — the first pass shipped the JS with no CSS at all).
+- **Phase 5 — run view**: in the working tree.
+  `static/blueprint-run.js` (input-parameter form for `input.text`
+  nodes, SSE live node states, step drawer, markdown output) +
+  `.bp-run-*` / `.markdown-body` styles in `style.css`.
+- **Phase 6 — doc sync**: landed in `7e49f4e` for `README.md` env
+  table + `[blueprints]` section, `docs/architecture.md`,
+  `docs/examples/config.toml.example`; `docs/blueprints.md` and
+  `docs/ui_features.md` updated in the working tree.
+- **Extra config key not in the v3 plan**: `max_text_bytes` /
+  `BLUEPRINTS_MAX_TEXT_BYTES` (default 65536) caps each `input.text`
+  node's text and the per-run `inputs[node_id]` override.
 
 Decisions locked with the user:
 
@@ -78,7 +132,7 @@ network — the same reason `nagent-github` exists.
 crates/nagent-blueprints        (new, leaf: serde, serde_json, uuid,
                                  thiserror, async-trait, tokio)
   ├── model.rs      Graph / Node / Edge / node descriptors, serde
-  ├── validate.rs   DAG check, ports, config schemas, caps → 422 data
+  ├── validate.rs   DAG check, ports, config schemas, caps → error data (HTTP 400 via `AuthError::BadRequest`)
   ├── topo.rs       Kahn topological order (deterministic)
   ├── render.rs     {{port}} template rendering + untrusted fence
   ├── engine.rs     Engine::run(graph, inputs, initial_outputs,
@@ -100,7 +154,7 @@ deps). `nagent-agents` is **not** needed by the pure crate — tool
 outputs (v2) are a `Runtime::tool` call implemented server-side over
 `AgentRegistry` + `UserContext`.
 
-## 1. Data model — migrations `0020_blueprints` + `0021_drop_saved_prompts`
+## 1. Data model — migration `0020_blueprints` (the planned `0021_drop_saved_prompts` was folded into `0020`: the `DROP TABLE saved_prompts` lives at the bottom of `0020_blueprints.up.sql`)
 
 ```sql
 -- 0020_blueprints.up.sql
@@ -175,12 +229,14 @@ CREATE INDEX IF NOT EXISTS blueprint_runs_blueprint
   `[a-z0-9][a-z0-9-_]{0,40}`, UNIQUE violation → `Error::Conflict` →
   HTTP 409. Caps: `MAX_GRAPH_BYTES` 256 KiB, `MAX_RUN_RESULT_BYTES`
   1 MiB. Run rows pruned to `max_runs_per_blueprint` per blueprint.
-- Migration `0021_drop_saved_prompts`: **drops** `saved_prompts`
+- The saved-prompts teardown (planned as `0021_drop_saved_prompts`,
+  folded into `0020` in the implementation): **drops** `saved_prompts`
   (user instruction: delete the existing prompt system outright — no
   data migration, the table and its rows go away) and removes the
   `/api/prompts*` routes, the `prompts/` server module, the
   `nagent-db/src/saved_prompts.rs` repo, `mount_prompts`, and the
-  prompt-editor half of `static/tasks.js`.
+  prompt-editor half of `static/tasks.js`. All of this landed in
+  `7e49f4e`.
 
 ### 1.1 Tasks integration (tasks reference blueprints)
 
@@ -220,10 +276,11 @@ descriptors are contributed by the registered `InputProvider`s
 | `llm.prompt` | llm | any named ports; convention `input` = primary | `model` — a `provider/model` full id (bare id = `internal`), resolved via `llm::resolve::resolve_upstream`, `system?`, `template` with `{{port}}` placeholders, `temperature?`, `max_tokens?`, `on_error`: `stop` \| `skip` | assistant text, capped; usage in meta |
 | `output.text` | output | `in` | `format`: `text` \| `markdown` | passthrough; terminal sink stored in run result |
 
-Validation (in `nagent-blueprints::validate`, runs at save → 422 and
-again at run): unique node/edge ids; edges reference existing nodes and
-declared ports; **graph is acyclic** (Kahn; cycle → 422 with the cycle
-listed); every `llm.prompt` has ≥ 1 incoming edge unless its template
+Validation (in `nagent-blueprints::validate`, runs at save and
+again at run; failures surface as HTTP 400 — `AuthError::BadRequest`,
+not 422 as earlier revisions of this plan said): unique node/edge ids;
+edges reference existing nodes and declared ports; **graph is acyclic**
+(Kahn; cycle → 400 with the cycle listed); every `llm.prompt` has ≥ 1 incoming edge unless its template
 has no placeholder; `output.*` nodes are terminal; node count ≤
 `max_nodes`; config matches the descriptor's schema fragment.
 
@@ -328,6 +385,7 @@ New `config/blueprints.rs` + `TomlBlueprintsConfig` in `config_file.rs`
 | `max_nodes` | `BLUEPRINTS_MAX_NODES` | 64 | per-blueprint node cap |
 | `max_graph_bytes` | `BLUEPRINTS_MAX_GRAPH_BYTES` | 262144 | stored graph JSON cap |
 | `max_template_bytes` | `BLUEPRINTS_MAX_TEMPLATE_BYTES` | 16384 | per prompt-node template |
+| `max_text_bytes` | `BLUEPRINTS_MAX_TEXT_BYTES` | 65536 | per `input.text` node text and per-run `inputs[node_id]` override (added during implementation, not in v3) |
 | `max_node_output_bytes` | `BLUEPRINTS_MAX_NODE_OUTPUT_BYTES` | 262144 | per-node output truncation |
 | `max_run_result_bytes` | `BLUEPRINTS_MAX_RUN_RESULT_BYTES` | 1048576 | stored run result cap |
 | `max_run_seconds` | `BLUEPRINTS_MAX_RUN_SECONDS` | 300 | wall-clock per run |
@@ -382,7 +440,7 @@ Editor layout (what the user sees):
   (`http/features.rs:120`) — `provider/model` full ids, multi-provider
   landed in `cb29f97`. The template textarea autocompletes `{{…}}` with the names
   of the ports actually connected.
-- **Save/validation**: `PUT /api/blueprints/:name`; 422s (cycle,
+- **Save/validation**: `PUT /api/blueprints/:name`; 400s (cycle,
   unknown port, bad config) are mapped back onto the offending nodes /
   edges with red outlines + a message.
 - **Run view** (the only run entry point in v1): "▶ Run" switches the
@@ -405,15 +463,15 @@ Editor layout (what the user sees):
 
 ## 7. Phases
 
-| Phase | Work | Risk |
+| Phase | Work | Status |
 | --- | --- | --- |
-| 1 | `crates/nagent-blueprints` (model/validate/topo/render/engine/runtime) + unit tests (cycle, ports, render+fence, topo determinism, caps) — pure, no server | low |
-| 2 | Migrations `0020` (blueprints/tasks/blueprint_runs) + `0021` (drop `saved_prompts`, remove `/api/prompts*` + `prompts/` module + `saved_prompts.rs` repo + `mount_prompts` + the `auth/routes.rs:318` export ref); `nagent-db/src/blueprints.rs` + `tasks.rs`; blueprint + task CRUD/meta routes; graph validation at save; `[blueprints]` config; `BlueprintsState`; audit rows; tests (404 scoping, 409, 422 cycle) | low — clones the prompts/mcp patterns it replaces |
-| 3 | Server runtime: `GithubPrProvider`, `ShortcutStoryProvider`, `LlmCallerAdapter`; run SSE endpoint + run persistence + slots/limiter/timeout; engine tests via a stub `Runtime`; redaction tests (AGENTS.md §6) | medium — credential handling |
-| 4 | UI: Blueprints tab + list + SVG editor (palette/canvas/pins/edges/inspector, model combobox over `GET /v1/models`) + save-validation mapping; rewrite `tasks.js` as the task list; repoint the composer slash menu to `/api/tasks` | low-medium — biggest JS, zero-comment rule |
-| 5 | Run view (input-parameter form for `input.text` nodes, SSE live node states, animated edges, step drawer, markdown output, run history) | low-medium |
-| 6 | Doc sync: `docs/blueprints.md`, `docs/architecture.md` (workspace table gains `nagent-blueprints` + §1.3 row), README env table + tasks/blueprints section, `examples/*.toml`; `cargo audit` | low |
-| v2 later | `tool.<agent>` output nodes behind `BLUEPRINTS_ALLOW_TOOL_OUTPUTS` + approval pause/resume; multi-provider model ids in the picker; scheduling; cross-user sharing | — |
+| 1 | `crates/nagent-blueprints` (model/validate/topo/render/engine/runtime) + unit tests (cycle, ports, render+fence, topo determinism, caps) — pure, no server | **done** `7e49f4e` — `Runtime` gained `extra_node_descriptors()` (deviation from v3 plan) |
+| 2 | Migrations `0020` (blueprints/tasks/blueprint_runs + drop `saved_prompts` in the same file — no separate `0021`); remove `/api/prompts*` + `prompts/` module + `saved_prompts.rs` repo + `mount_prompts` + the `auth/routes.rs:318` export ref; `nagent-db/src/blueprints.rs` + `tasks.rs`; blueprint + task CRUD/meta routes; graph validation at save; `[blueprints]` config; `BlueprintsState`; audit rows; tests (404 scoping, 409, 400 cycle) | **done** `7e49f4e` — e2e in `tests/blueprints_e2e.rs` |
+| 3 | Server runtime: GitHub PR + Shortcut story fetchers + LLM adapter (folded into one `ServerRuntime` in `blueprints/runtime.rs`); run SSE endpoint + run persistence + slots/limiter/timeout; engine tests via a stub `Runtime`; redaction tests (AGENTS.md §6) | **done** `7e49f4e` — `run_blueprint_handler` SSE + persist; 2 run e2e tests |
+| 4 | UI: Blueprints tab + list + SVG editor (palette/canvas/pins/edges/inspector, model combobox over `GET /v1/models`) + save-validation mapping; rewrite `tasks.js` as the task list; repoint the composer slash menu to `/api/tasks` | **done** (uncommitted) — `blueprints.js`, `blueprint-editor.js`, `tasks.js`, `chat.js` slash → `__nagentTasks` + `openRun`, `index.html` tab |
+| 5 | Run view (input-parameter form for `input.text` nodes, SSE live node states, animated edges, step drawer, markdown output, run history) | **done** (uncommitted) — `blueprint-run.js` |
+| 6 | Doc sync: `docs/blueprints.md`, `docs/architecture.md` (workspace table gains `nagent-blueprints` + §1.3 row), README env table + tasks/blueprints section, `examples/*.toml`; `cargo audit` | **done** — `7e49f4e` for README/architecture/example config; `docs/blueprints.md` + `docs/ui_features.md` uncommitted |
+| v2 later | `tool.<agent>` output nodes behind `BLUEPRINTS_ALLOW_TOOL_OUTPUTS` + approval pause/resume (`Runtime::tool` + `NeedsApproval` event + `initial_outputs` resume already plumbed in the engine); scheduling; cross-user sharing | — |
 
 ## 8. Safety rules (repo standard, restated for this plan)
 
@@ -429,7 +487,7 @@ Editor layout (what the user sees):
    moves (AGENTS.md §5) — §5 table is the checklist.
 5. No commit without an explicit user instruction (AGENTS.md §7).
 
-## 9. Out of scope (v1)
+## 9. Out of scope (v1) — roadmap for v2
 
 - Tool output nodes and the approval pause (they arrive in v2 through
   `Runtime::tool`; `mcp_<server>_<tool>` agents ride along for free
@@ -437,3 +495,105 @@ Editor layout (what the user sees):
   runs, cross-user sharing/gallery, streaming tokens inside a prompt
   node (the run view shows the node result when done), multi-edge
   input pins (one edge per input port in v1).
+- ~~Multi-provider model ids in the picker~~ — already in v1: the
+  `llm.prompt` `model` field takes `provider/model` full ids
+  (multi-provider LLM landed in `cb29f97`/`fea52dd` before the
+  blueprint engine was written).
+
+## 10. Open items right after the v1 landing (2026-12-03)
+
+Audit run on 2026-12-03 (this session), all green:
+
+- **Backend delivery verified**: all 14 routes from §4 served by
+  `build_blueprints_router`; audit rows emitted via `record_audit`
+  (`blueprint_{create,update,delete,duplicate,run_ok,run_failed}`,
+  `task_{create,update,delete}_ok`); per-user run slots
+  (`run_slots: Arc<Semaphore>`, `try_acquire_owned` →
+  `AuthError::RateLimited`) and wall-clock `max_run_seconds`
+  `tokio::time::timeout` in `run_blueprint_handler`; run result
+  capped + pruned (`max_runs_per_blueprint`); CSRF checked on all
+  mutating handlers. Deviation from §4: no *separate*
+  `[rate_limits]` entry for the run route — the semaphore slots are
+  the limiter (noted, accepted).
+- **UI wiring verified**: `index.html` has the Blueprints tab
+  (`#mode-blueprints-btn` / `#view-blueprints`) and loads
+  `blueprints.js` / `blueprint-editor.js` / `blueprint-run.js`;
+  `mode.js` accepts the `blueprints` mode; every DOM id referenced
+  by the four JS files exists in `index.html` (`bp-viewport` is a
+  dynamically created SVG `<g>`, not a static id);
+  `__nagentBlueprints.openRun` / `__nagentTasks` /
+  `__nagentBlueprintEditor` / `__nagentBlueprintRun` all exported;
+  `chat.js` slash menu fed by `GET /api/tasks` and opens the run
+  view; `settings-io*.js` export/import format v3
+  (`blueprints` + `tasks` replace `prompts`, 409 → PUT fallback);
+  no leftover `/api/prompts` / `saved_prompts` reference outside
+  the historical migrations and explanatory comments.
+- **Build**: `cargo build --all-targets` finished clean in ~15 min —
+  zero compile errors, zero code warnings (only the pre-existing
+  `lints.cargo` manifest note, the build-script frontend-hash line
+  and the `imap-proto`/`nom` future-incompat notes on third-party
+  deps).
+- **Environment gaps**: this sandbox has no `rustfmt`, `clippy` or
+  `cargo audit` — `cargo fmt` / `clippy` / `audit` could not be run
+  here; no `.rs` file is modified in the working tree (UI + docs
+  only), so `fmt` has nothing to reformat. Run them in CI or a full
+  toolchain before committing.
+- Still **uncommitted** in the working tree: the UI half of phases
+  4–5 plus `docs/blueprints.md` / `docs/ui_features.md` /
+  `docs/architecture.md` (`blueprints.js`, `blueprint-editor.js`,
+  `blueprint-run.js`, `tasks.js`, `chat.js`, `index.html`, `app.js`,
+  `mode.js`, `settings-io*.js`, `style.css`, `version.txt`). Per
+  AGENTS.md §7, no commit without an explicit user instruction.
+
+## 11. Second-pass audit + gap fixes (2026-12-03, later session)
+
+Re-audit of the uncommitted UI/docs half, then fixes. Findings:
+
+- **Tests**: `cargo test -p nagent-blueprints` — 13/13 pass (cycle,
+  ports, render+fence, topo determinism, caps, on_error stop/skip,
+  truncation).
+- **DOM wiring**: all 50 `getElementById` ids used by
+  `blueprints.js` / `blueprint-editor.js` / `blueprint-run.js` /
+  `tasks.js` exist in `index.html`; `querySelector("#…")` ids too.
+  Exports land on `globalThis` (`__nagentBlueprints` with
+  `openRun`/`apiFetch`, `__nagentBlueprintEditor`,
+  `__nagentBlueprintRun`, `__nagentTasks`); `chat.js` consumes
+  `__nagentTasks` and `__nagentFeatures` (a live getter defined via
+  `Object.defineProperty`, so the editor's `modelOptions()` sees the
+  grouped `llm_model_groups` / `ModelEntry{id, full_id}` from
+  `/api/features`); `modechange` carries `detail.mode`;
+  `__nagentChat.sendNew` exists for the run view's "send as chat
+  message".
+- **API cross-check**: every endpoint the JS calls matches a route in
+  `blueprints/routes.rs`; SSE event names and payloads match
+  `run_event_to_sse` (`node_started` / `node_output` / `node_skipped` /
+  `node_error` / `run_finished{outputs, warnings}` / `run_failed` +
+  terminal `data: [DONE]`; `run_finished` deliberately carries no
+  `run_id` — the id lives in the run history). No `/api/prompts` /
+  `saved_prompts` / `__nagentPrompts` reference left in `static/`.
+- **Status codes**: graph validation failures are HTTP **400**
+  (`AuthError::BadRequest`), not 422 — earlier revisions of this plan
+  said 422; the e2e tests assert 400 and `docs/blueprints.md` already
+  documents 400. All 422 mentions in this plan were corrected in this
+  pass.
+- **Gap found and fixed — no CSS**: `style.css` had zero `bp-*`
+  rules, so the whole editor/run view shipped unstyled. Added the
+  full block at the end of `style.css` (layout `#view-blueprints` /
+  `.bp-dashboard` / `.bp-editor*`, palette, SVG canvas `bp-node` /
+  `bp-edge` / `bp-pin` + state classes `selected`/`error`/`running`/
+  `done`/`failed`/`skipped`/`flow` with a dash animation, inspector +
+  `bp-autocomplete`, run drawer `bp-run-*` steps with counters,
+  `.markdown-body` typography mirroring the chat bubble rules, and a
+  `prefers-reduced-motion` collapse). Zero comments in the CSS per
+  AGENTS.md §4. `bp-run-field` / `tasks-run` are styled through their
+  base classes (`tasks-field` / `ghost`) on purpose.
+- **Bug found and fixed**: `blueprint-run.js` had a no-op statement
+  (`window.__nagentBlueprints?.apiFetch;`) in `start()`'s error path —
+  removed.
+- **Environment gaps unchanged**: no `rustfmt` / `clippy` /
+  `cargo audit` in this sandbox; no `.rs` file is modified in the
+  working tree, so `cargo fmt` has nothing to reformat. Run the full
+  toolchain in CI before committing.
+- Still **uncommitted**, per AGENTS.md §7. Next step when the user is
+  ready: run `cargo fmt` / `clippy` / `audit` on a full toolchain,
+  then commit the UI + docs half.

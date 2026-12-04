@@ -1,0 +1,444 @@
+(function () {
+  "use strict";
+
+  const BASE_PATH = "/api/blueprints";
+
+  const els = {
+    drawer: document.getElementById("bp-run-drawer"),
+    title: document.getElementById("bp-run-title"),
+    close: document.getElementById("bp-run-close"),
+    form: document.getElementById("bp-run-form"),
+    steps: document.getElementById("bp-run-steps"),
+    output: document.getElementById("bp-run-output"),
+    actions: document.getElementById("bp-run-actions"),
+    copyBtn: document.getElementById("bp-run-copy"),
+    sendBtn: document.getElementById("bp-run-send"),
+    history: document.getElementById("bp-history"),
+    historyList: document.getElementById("bp-history-list"),
+    historyClose: document.getElementById("bp-history-close"),
+  };
+
+  let currentName = null;
+  let stepEls = new Map();
+  let lastOutputText = "";
+  let running = false;
+
+  function csrfHeaders() {
+    return window.nagentAuth?.csrfHeaders?.() || {};
+  }
+
+  async function apiFetch(path, options) {
+    const resp = await fetch(path, {
+      credentials: "same-origin",
+      ...(options || {}),
+      headers: { ...(csrfHeaders() || {}), ...((options || {}).headers || {}) },
+    });
+    if (!resp.ok) {
+      let msg = `HTTP ${resp.status}`;
+      try {
+        const body = await resp.json();
+        if (body && typeof body.error === "string") msg = body.error;
+      } catch (_e) { /* keep the status */ }
+      const err = new Error(msg);
+      err.status = resp.status;
+      throw err;
+    }
+    if (resp.status === 204) return null;
+    const text = await resp.text();
+    return text ? JSON.parse(text) : null;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => {
+      switch (c) {
+        case "&": return "&amp;";
+        case "<": return "&lt;";
+        case ">": return "&gt;";
+        case '"': return "&quot;";
+        default: return "&#39;";
+      }
+    });
+  }
+
+  function renderMarkdown(text) {
+    if (!text) return "";
+    if (
+      typeof window.marked?.parse === "function" &&
+      typeof window.DOMPurify?.sanitize === "function"
+    ) {
+      const raw = window.marked.parse(String(text), { breaks: true, gfm: true });
+      return window.DOMPurify.sanitize(raw, { ADD_ATTR: ["target", "rel"] });
+    }
+    return escapeHtml(text).replace(/\n/g, "<br>");
+  }
+
+  function fmtBytes(n) {
+    if (n == null) return "";
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+  }
+
+  function graphOf(name) {
+    const editor = window.__nagentBlueprintEditor;
+    if (editor && editor.currentName && editor.currentName() === name) return editor.current();
+    return null;
+  }
+
+  async function fetchBlueprint(name) {
+    const cached = graphOf(name);
+    if (cached) return cached;
+    return apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}`);
+  }
+
+  function inputTextNodes(bp) {
+    const g = (bp && bp.graph) || {};
+    return (g.nodes || []).filter((n) => n.type === "input.text");
+  }
+
+  function outputTextNodes(bp) {
+    const g = (bp && bp.graph) || {};
+    return (g.nodes || []).filter((n) => n.type === "output.text");
+  }
+
+  function nodeLabel(bp, nodeId) {
+    const n = ((bp.graph && bp.graph.nodes) || []).find((x) => x.id === nodeId);
+    return n ? (n.name || n.type) : nodeId;
+  }
+
+  function openDrawer(name) {
+    currentName = name;
+    if (els.title) els.title.textContent = `Run ${name}`;
+    if (els.drawer) els.drawer.hidden = false;
+  }
+
+  function closeDrawer() {
+    running = false;
+    if (els.drawer) els.drawer.hidden = true;
+    if (els.steps) els.steps.textContent = "";
+    if (els.output) els.output.textContent = "";
+    if (els.actions) els.actions.hidden = true;
+    if (els.form) els.form.textContent = "";
+    stepEls = new Map();
+    lastOutputText = "";
+    if (window.__nagentBlueprintEditor?.resetNodeStates) window.__nagentBlueprintEditor.resetNodeStates();
+  }
+
+  function resetSteps() {
+    if (els.steps) els.steps.textContent = "";
+    if (els.output) els.output.textContent = "";
+    if (els.actions) els.actions.hidden = true;
+    stepEls = new Map();
+    if (window.__nagentBlueprintEditor?.resetNodeStates) window.__nagentBlueprintEditor.resetNodeStates();
+  }
+
+  function stepFor(nodeId, label) {
+    let li = stepEls.get(nodeId);
+    if (!li) {
+      li = document.createElement("li");
+      li.className = "bp-run-step pending";
+      const head = document.createElement("span");
+      head.className = "bp-run-step-head";
+      head.textContent = label;
+      const detail = document.createElement("span");
+      detail.className = "bp-run-step-detail";
+      li.appendChild(head);
+      li.appendChild(detail);
+      if (els.steps) els.steps.appendChild(li);
+      stepEls.set(nodeId, li);
+    }
+    return li;
+  }
+
+  function setStep(nodeId, label, state, detail) {
+    const li = stepFor(nodeId, label);
+    li.className = `bp-run-step ${state}`;
+    const d = li.querySelector(".bp-run-step-detail");
+    if (d) d.textContent = detail || "";
+  }
+
+  function buildRunForm(bp) {
+    if (!els.form) return;
+    els.form.textContent = "";
+    const params = inputTextNodes(bp);
+    if (params.length === 0) {
+      const p = document.createElement("p");
+      p.className = "bp-run-form-empty";
+      p.textContent = "This blueprint has no input.text parameter.";
+      els.form.appendChild(p);
+    }
+    for (const node of params) {
+      const label = document.createElement("label");
+      label.className = "tasks-field bp-run-field";
+      const span = document.createElement("span");
+      span.textContent = node.name || node.id;
+      const ta = document.createElement("textarea");
+      ta.rows = 3;
+      ta.value = (node.config && node.config.text) || "";
+      ta.dataset.nodeId = node.id;
+      ta.placeholder = "Value for this run…";
+      label.appendChild(span);
+      label.appendChild(ta);
+      els.form.appendChild(label);
+    }
+    const actions = document.createElement("div");
+    actions.className = "tasks-sandbox-actions";
+    const runBtn = document.createElement("button");
+    runBtn.type = "submit";
+    runBtn.className = "primary";
+    runBtn.textContent = "Start run";
+    actions.appendChild(runBtn);
+    els.form.appendChild(actions);
+  }
+
+  function collectInputs() {
+    const inputs = {};
+    if (!els.form) return inputs;
+    for (const ta of els.form.querySelectorAll("textarea[data-node-id]")) {
+      inputs[ta.dataset.nodeId] = ta.value;
+    }
+    return inputs;
+  }
+
+  function handleSseBlock(block, bp) {
+    let eventName = "message";
+    const dataLines = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) eventName = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+    }
+    const data = dataLines.join("\n");
+    if (data === "[DONE]") return false;
+    let payload = null;
+    try { payload = JSON.parse(data); } catch (_e) { payload = null; }
+    const editor = window.__nagentBlueprintEditor;
+    if (eventName === "node_started" && payload) {
+      editor?.setNodeState(payload.node_id, "running", "running…");
+      setStep(payload.node_id, nodeLabel(bp, payload.node_id), "running", "running…");
+    } else if (eventName === "node_output" && payload) {
+      const size = fmtBytes((payload.text || "").length);
+      editor?.setNodeState(payload.node_id, "done", `done (${size})`);
+      setStep(payload.node_id, nodeLabel(bp, payload.node_id), "done", `done (${size})`);
+    } else if (eventName === "node_skipped" && payload) {
+      editor?.setNodeState(payload.node_id, "skipped", payload.reason || "skipped");
+      setStep(payload.node_id, nodeLabel(bp, payload.node_id), "skipped", payload.reason || "skipped");
+    } else if (eventName === "node_error" && payload) {
+      editor?.setNodeState(payload.node_id, "failed", payload.error || "error");
+      setStep(payload.node_id, nodeLabel(bp, payload.node_id), "failed", payload.error || "error");
+    } else if (eventName === "run_finished" && payload) {
+      showResult(bp, payload);
+    } else if (eventName === "run_failed" && payload) {
+      setStep("__run__", "run", "failed", payload.error || "run failed");
+      editor?.setNodeState("__run__", null, "");
+    }
+    return true;
+  }
+
+  function showResult(bp, result) {
+    const outputs = (result && result.outputs) || {};
+    const outs = outputTextNodes(bp);
+    const parts = [];
+    for (const node of outs) {
+      const o = outputs[node.id];
+      if (o && o.text) parts.push({ node, text: o.text, format: (node.config && node.config.format) || "markdown" });
+    }
+    if (parts.length === 0) {
+      for (const [id, o] of Object.entries(outputs)) {
+        if (o && o.text) parts.push({ node: { id, name: id, config: { format: "markdown" } }, text: o.text, format: "markdown" });
+      }
+    }
+    lastOutputText = parts.map((p) => p.text).join("\n\n---\n\n");
+    if (els.output) {
+      els.output.textContent = "";
+      for (const p of parts) {
+        const h = document.createElement("h4");
+        h.textContent = nodeLabel(bp, p.node.id);
+        const div = document.createElement("div");
+        div.className = "bp-run-output-body markdown-body";
+        if (p.format === "markdown") div.innerHTML = renderMarkdown(p.text);
+        else div.textContent = p.text;
+        els.output.appendChild(h);
+        els.output.appendChild(div);
+      }
+      if (result.warnings && result.warnings.length) {
+        const w = document.createElement("p");
+        w.className = "bp-run-warnings";
+        w.textContent = `Warnings: ${result.warnings.join("; ")}`;
+        els.output.appendChild(w);
+      }
+    }
+    if (els.actions) els.actions.hidden = parts.length === 0;
+    setStep("__run__", "run", "done", "finished");
+  }
+
+  async function start(name) {
+    let bp;
+    try {
+      bp = await fetchBlueprint(name);
+    } catch (err) {
+      alert(`Could not open ${name}: ${err.message}`);
+      return;
+    }
+    openDrawer(name);
+    resetSteps();
+    buildRunForm(bp);
+  }
+
+  async function submitRun(ev) {
+    ev.preventDefault();
+    if (running || !currentName) return;
+    const bp = await fetchBlueprint(currentName);
+    resetSteps();
+    running = true;
+    const inputs = collectInputs();
+    try {
+      const resp = await fetch(`${BASE_PATH}/${encodeURIComponent(currentName)}/run`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { ...csrfHeaders(), "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({ inputs }),
+      });
+      if (!resp.ok) {
+        let msg = `HTTP ${resp.status}`;
+        try {
+          const body = await resp.json();
+          if (body && typeof body.error === "string") msg = body.error;
+        } catch (_e) { /* keep status */ }
+        throw new Error(msg);
+      }
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf("\n\n")) >= 0) {
+          const block = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          if (!handleSseBlock(block, bp)) { running = false; return; }
+        }
+      }
+    } catch (err) {
+      setStep("__run__", "run", "failed", err.message);
+    } finally {
+      running = false;
+    }
+  }
+
+  async function showHistory(name) {
+    if (!els.history) return;
+    els.history.hidden = false;
+    if (els.historyList) els.historyList.textContent = "Loading…";
+    try {
+      const body = await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs`);
+      const runs = (body && body.data) || [];
+      if (!els.historyList) return;
+      els.historyList.textContent = "";
+      if (runs.length === 0) {
+        const li = document.createElement("li");
+        li.className = "tasks-empty";
+        li.textContent = "No runs yet.";
+        els.historyList.appendChild(li);
+        return;
+      }
+      for (const run of runs) {
+        const li = document.createElement("li");
+        li.className = "tasks-item";
+        const main = document.createElement("div");
+        main.className = "tasks-item-main";
+        const nameEl = document.createElement("code");
+        nameEl.className = "tasks-item-name";
+        nameEl.textContent = run.started_at || run.id;
+        main.appendChild(nameEl);
+        const desc = document.createElement("span");
+        desc.className = "tasks-item-desc";
+        desc.textContent = ` ${run.status}${run.error ? ` — ${run.error}` : ""}`;
+        main.appendChild(desc);
+        const actions = document.createElement("div");
+        actions.className = "tasks-item-actions";
+        const viewBtn = document.createElement("button");
+        viewBtn.type = "button";
+        viewBtn.className = "primary";
+        viewBtn.textContent = "View";
+        viewBtn.addEventListener("click", () => viewRun(name, run.id));
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "ghost danger";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", async () => {
+          try {
+            await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
+            showHistory(name);
+          } catch (err) {
+            alert(`Could not delete run: ${err.message}`);
+          }
+        });
+        actions.appendChild(viewBtn);
+        actions.appendChild(delBtn);
+        li.appendChild(main);
+        li.appendChild(actions);
+        els.historyList.appendChild(li);
+      }
+    } catch (err) {
+      if (els.historyList) els.historyList.textContent = `Could not load runs: ${err.message}`;
+    }
+  }
+
+  async function viewRun(name, runId) {
+    try {
+      const run = await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs/${encodeURIComponent(runId)}`);
+      const bp = await fetchBlueprint(name);
+      openDrawer(name);
+      resetSteps();
+      if (els.form) els.form.textContent = "";
+      const result = run.result;
+      const outputs = (result && result.outputs) || {};
+      const editor = window.__nagentBlueprintEditor;
+      for (const [nodeId, o] of Object.entries(outputs)) {
+        if (o && typeof o.text === "string") {
+          editor?.setNodeState(nodeId, "done", fmtBytes(o.text.length));
+          setStep(nodeId, nodeLabel(bp, nodeId), "done", fmtBytes(o.text.length));
+        }
+      }
+      if (run.status === "failed") {
+        setStep("__run__", "run", "failed", run.error || "run failed");
+      } else {
+        showResult(bp, result || { outputs: {} });
+      }
+    } catch (err) {
+      alert(`Could not load run: ${err.message}`);
+    }
+  }
+
+  function copyOutput() {
+    if (!lastOutputText) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(lastOutputText).catch(() => {});
+    }
+  }
+
+  function sendOutput() {
+    if (!lastOutputText) return;
+    const chat = window.__nagentChat;
+    if (chat && typeof chat.sendNew === "function") {
+      chat.sendNew(lastOutputText);
+      const btn = document.getElementById("mode-discussion-btn");
+      if (btn) btn.click();
+    }
+  }
+
+  if (els.close) els.close.addEventListener("click", closeDrawer);
+  if (els.form) els.form.addEventListener("submit", submitRun);
+  if (els.copyBtn) els.copyBtn.addEventListener("click", copyOutput);
+  if (els.sendBtn) els.sendBtn.addEventListener("click", sendOutput);
+  if (els.historyClose) els.historyClose.addEventListener("click", () => { if (els.history) els.history.hidden = true; });
+
+  globalThis.__nagentBlueprintRun = {
+    start,
+    close: closeDrawer,
+    showHistory,
+    viewRun,
+  };
+})();

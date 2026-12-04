@@ -159,6 +159,13 @@
         </svg>
         <span>Tasks</span>
       </button>
+      <button role="tab" id="mode-blueprints-btn" aria-selected="false"
+              data-mode="blueprints" aria-controls="view-blueprints">
+        <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M6 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3zm0 14a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm12-8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM5.6 10.5l10.8 6.3-1 1.7L4.6 12.2l1-1.7zm1.2 4L17.6 8.2l1 1.7L7.8 16.2l-1-1.7z"/>
+        </svg>
+        <span>Blueprints</span>
+      </button>
       <button role="tab" id="mode-settings-btn" aria-selected="false"
               data-mode="settings" aria-controls="view-settings">
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -577,8 +584,8 @@
     <div class="tasks-dashboard">
       <header class="tasks-header">
         <div class="tasks-header-text">
-          <h2>Recurring tasks</h2>
-          <p class="tasks-sub">Saved prompts you can re-run in chat with a <code>/name</code> command.</p>
+          <h2>Tasks</h2>
+          <p class="tasks-sub">Named shortcuts you launch from chat with a <code>/name</code> command; each task runs one blueprint.</p>
         </div>
         <div class="tasks-header-actions">
           <button id="tasks-new" type="button" class="primary">+ New task</button>
@@ -590,7 +597,7 @@
         <ul id="tasks-list" class="tasks-list"></ul>
         <section id="tasks-sandbox" class="tasks-sandbox" hidden>
           <header class="tasks-sandbox-header">
-            <h3 id="tasks-sandbox-title">Sandbox</h3>
+            <h3 id="tasks-sandbox-title">New task</h3>
             <button id="tasks-sandbox-close" type="button" class="ghost">Close</button>
           </header>
           <div class="tasks-sandbox-grid">
@@ -600,32 +607,97 @@
                    placeholder="pr-review" autocomplete="off" spellcheck="false"></span>
             </label>
             <label class="tasks-field">
-              <span>Description <em>— shown in the list</em></span>
-              <input id="tasks-f-description" type="text" maxlength="512"
-                     placeholder="Review the open PRs of my repos" autocomplete="off">
+              <span>Blueprint <em>— the pipeline this task runs</em></span>
+              <select id="tasks-f-blueprint"></select>
             </label>
           </div>
-          <label class="tasks-field">
-            <span>Prompt <em>— write <code>{placeholders}</code> for values asked at run time</em></span>
-            <textarea id="tasks-f-prompt" rows="7"
-                      placeholder="Analyse the PR {pr} …"></textarea>
-          </label>
-          <div class="tasks-placeholders" id="tasks-f-placeholders" hidden>
-            <span>Detected in the prompt:</span>
-            <span class="tasks-placeholder-chips" id="tasks-f-placeholder-chips"></span>
-          </div>
-          <label class="tasks-field">
-            <span>Variables <em>— comma-separated names; each <code>{name}</code> in the prompt is asked for when the task runs</em></span>
-            <input id="tasks-f-variables" type="text"
-                   placeholder="pr,repo" autocomplete="off" spellcheck="false">
-          </label>
           <p id="tasks-sandbox-error" class="tasks-error" role="alert" hidden></p>
           <div class="tasks-sandbox-actions">
-            <button id="tasks-f-try" type="button" class="ghost">Try it in chat (does not save)</button>
             <button id="tasks-f-save" type="button" class="primary">Save</button>
           </div>
         </section>
       </div>
+    </div>
+  </main>
+
+  <main id="view-blueprints" class="view" hidden>
+    <div class="bp-dashboard" id="bp-list-view">
+      <header class="tasks-header">
+        <div class="tasks-header-text">
+          <h2>Blueprints</h2>
+          <p class="tasks-sub">Node-graph pipelines: chain inputs, LLM prompts and text outputs, then run them live.</p>
+        </div>
+        <div class="tasks-header-actions">
+          <button id="bp-new" type="button" class="primary">+ New blueprint</button>
+          <button id="bp-refresh" type="button" class="ghost">Refresh</button>
+        </div>
+      </header>
+      <p id="bp-status" class="tasks-status" role="status" aria-live="polite"></p>
+      <ul id="bp-list" class="tasks-list"></ul>
+      <section id="bp-new-dialog" class="tasks-sandbox" hidden>
+        <header class="tasks-sandbox-header">
+          <h3>New blueprint</h3>
+          <button id="bp-new-close" type="button" class="ghost">Close</button>
+        </header>
+        <div class="tasks-sandbox-grid">
+          <label class="tasks-field">
+            <span>Name <em>— slug used by the API and by tasks</em></span>
+            <input id="bp-f-name" type="text" maxlength="41"
+                   placeholder="pr-review" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="tasks-field">
+            <span>Description <em>— shown in the list</em></span>
+            <input id="bp-f-description" type="text" maxlength="512"
+                   placeholder="Review a PR with an LLM" autocomplete="off">
+          </label>
+        </div>
+        <p id="bp-new-error" class="tasks-error" role="alert" hidden></p>
+        <div class="tasks-sandbox-actions">
+          <button id="bp-f-create" type="button" class="primary">Create</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="bp-editor" id="bp-editor-view" hidden>
+      <header class="bp-editor-header">
+        <button id="bp-back" type="button" class="ghost">&larr; All blueprints</button>
+        <select id="bp-select" aria-label="Blueprint"></select>
+        <span id="bp-editor-title" class="bp-editor-title"></span>
+        <span class="bp-editor-spacer"></span>
+        <button id="bp-runs-btn" type="button" class="ghost">Runs</button>
+        <button id="bp-run-btn" type="button" class="primary">Run</button>
+        <button id="bp-save-btn" type="button" class="primary">Save</button>
+        <button id="bp-dup-btn" type="button" class="ghost">Duplicate</button>
+        <button id="bp-del-btn" type="button" class="ghost danger">Delete</button>
+      </header>
+      <p id="bp-editor-status" class="tasks-status" role="status" aria-live="polite"></p>
+      <div class="bp-editor-body">
+        <aside id="bp-palette" class="bp-palette" aria-label="Node palette"></aside>
+        <div id="bp-canvas-wrap" class="bp-canvas-wrap">
+          <svg id="bp-canvas" tabindex="0" role="application" aria-label="Blueprint canvas"></svg>
+        </div>
+        <aside id="bp-inspector" class="bp-inspector" aria-label="Node inspector"></aside>
+      </div>
+      <section id="bp-history" class="bp-history" hidden>
+        <header class="tasks-sandbox-header">
+          <h3>Run history</h3>
+          <button id="bp-history-close" type="button" class="ghost">Close</button>
+        </header>
+        <ul id="bp-history-list" class="tasks-list"></ul>
+      </section>
+      <section id="bp-run-drawer" class="bp-run-drawer" hidden>
+        <header class="tasks-sandbox-header">
+          <h3 id="bp-run-title">Run</h3>
+          <button id="bp-run-close" type="button" class="ghost">Close</button>
+        </header>
+        <form id="bp-run-form" class="bp-run-form"></form>
+        <ol id="bp-run-steps" class="bp-run-steps"></ol>
+        <div id="bp-run-output" class="bp-run-output"></div>
+        <div id="bp-run-actions" class="tasks-sandbox-actions" hidden>
+          <button id="bp-run-copy" type="button" class="ghost">Copy</button>
+          <button id="bp-run-send" type="button" class="primary">Send as chat message</button>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -1158,6 +1230,9 @@
   <script src="/static/mode.js" defer></script>
   <script src="/static/confirm-dialog.js" defer></script>
   <script src="/static/tasks.js" defer></script>
+  <script src="/static/blueprints.js" defer></script>
+  <script src="/static/blueprint-editor.js" defer></script>
+  <script src="/static/blueprint-run.js" defer></script>
   <script src="/static/shortcut-stories.js" defer></script>
   <script src="/static/github-prs.js" defer></script>
   <script src="/static/github-repo-picker.js" defer></script>

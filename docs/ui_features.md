@@ -84,49 +84,71 @@ The shared-code contract means a future mode (or a re-skin) can
 mount a third instance of the widget without touching `createScope`
 or `AudioCapture` — only the DOM anchor changes.
 
-### 1.4 Recurring tasks tab (saved prompts)
+### 1.4 Tasks tab (named pointers to blueprints)
 
-- A fifth mode, **Tasks** (`#mode-tasks-btn` / `#view-tasks`), is
-  always visible (no integration checkbox gates it) and sits before
-  Settings in `#mode-toggle`. Backed by `static/tasks.js` and the
-  per-user `GET/POST /api/prompts`, `PUT/DELETE /api/prompts/:name`
-  CRUD routes (plan 1795894436142).
+- A mode, **Tasks** (`#mode-tasks-btn` / `#view-tasks`), is always
+  visible (no integration checkbox gates it) and sits before Settings
+  in `#mode-toggle`. Backed by `static/tasks.js` and the per-user
+  `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:name` CRUD routes
+  (plan 1796228370881). A task is a slug `name` pointing at one
+  blueprint; the blueprint's `input.text` nodes are the parameters
+  the run view asks for.
 - Layout: two-column grid (`#tasks-list` left, `#tasks-sandbox` right,
   stacked under 900 px); the sandbox is a sticky panel hidden until
   "New task" / "Edit" opens it.
-- **List pane** (`#tasks-list`): one card per saved prompt showing a
-  `/name` chip, the description, and one `{var}` chip per declared
-  variable, with Run (primary) / Edit / Delete actions. Run expands
-  the prompt's `{variables}` (each value asked via a prompt dialog;
-  missing values stay literal), switches to Discussion and sends the
-  expanded text through `__nagentChat.sendNew()` — **a fresh chat
-  session every time**, so a task run never pollutes the conversation
-  in progress. The empty state is a
-  dashed card with its own "+ New task" call to action.
-- **Sandbox pane** (`#tasks-sandbox`): editor form (name with a `/`
-  prefix adornment, description, prompt, variables) opened by
-  "New task" or "Edit". Placeholders `{like-this}` found in the
-  prompt are detected live and shown as chips under the textarea; if
-  the variables field is left empty at save time, the detected
-  placeholders become the variables. "Try it in chat (does not
-  save)" runs the current draft exactly like Run — in a fresh session,
-  without saving — so the user sees the result in the chat before
-  committing; "Save"
-  validates and persists (a duplicate name returns `409` and shows an
-  inline error). The name is the `/name` slash command.
+- **List pane** (`#tasks-list`): one card per task showing a `/name`
+  chip and the referenced blueprint, with Run (primary) / Edit
+  blueprint / Delete actions. Run opens the referenced blueprint in
+  the Blueprints editor's run mode (the only run entry point — there
+  is no server-side task execution). The empty state is a dashed card
+  with its own "+ New task" call to action and points at the Blueprints
+  tab, where graphs are built.
+- **Sandbox pane** (`#tasks-sandbox`): creation/edition form — a name
+  (the `/name` slug, with a `/` prefix adornment) and a blueprint
+  picker fed by `GET /api/blueprints` ("Create a blueprint in the
+  Blueprints tab first" when the list is empty). A duplicate name
+  returns `409` and shows an inline error.
 - **Slash commands**: typing `/` at the **start of the message or
   after a space** in `#chat-input` opens an autocomplete dropdown of
-  saved prompts (cached, refreshed on `prompts-changed`); a `/`
-  inside a word or path (e.g. `api/v1`) never opens it, so the
-  recurring tasks are only surfaced on demand — otherwise they live
-  exclusively on this tab (nothing about them is injected into the
-  LLM system prompt). ArrowUp/Down + Enter/Tab select, Esc closes,
-  clicking an item selects. Selecting replaces the `/token` with the
-  expanded prompt as a **prefill** — the user still presses Enter to
-  send, and history stores the expanded text. Unknown `/foo` stays
-  literal text. The command namespace is the `saved_prompts.name`
-  column with its `UNIQUE(user_id, name)` index, so no duplicate
-  `/command` can ever exist.
+  the caller's tasks (fed by `GET /api/tasks` via
+  `window.__nagentTasks`); a `/` inside a word or path (e.g. `api/v1`)
+  never opens it. ArrowUp/Down + Enter/Tab select, Esc closes, clicking
+  an item selects. Selecting a `/name` opens the referenced blueprint's
+  run view — it does not send anything by itself. Unknown `/foo` stays
+  literal text. The command namespace is the `tasks.name` column with
+  its `UNIQUE(user_id, name)` index, so no duplicate `/command` can
+  ever exist.
+
+### 1.5 Blueprints tab (node-graph editor)
+
+- A mode, **Blueprints** (`#mode-blueprints-btn` / `#view-blueprints`),
+  always visible next to Tasks. Backed by `static/blueprints.js` (list +
+  routing), `static/blueprint-editor.js` (canvas) and
+  `static/blueprint-run.js` (run view), over the per-user
+  `/api/blueprints*` routes (plan 1796228370881; see
+  `docs/blueprints.md`).
+- **List view**: the caller's blueprints with "+ New blueprint"
+  (name + description) and per-card Edit / Run / Duplicate / Delete.
+- **Editor view**: three panes — palette (node types from
+  `GET /api/blueprints/meta/node-types`: `input.text`,
+  `input.github_pr`, `input.shortcut_story`, `llm.prompt`,
+  `output.text`), an SVG canvas (`#bp-canvas`) with pan/zoom where nodes
+  are cards wired by dragging output pin → input pin (bezier edges; one
+  edge per input port; click an edge + Del to remove; drag a card to
+  move it), and an inspector with the selected node's config form. The
+  `llm.prompt` model field is a combobox fed by the grouped
+  `llm_models` of `/api/features` (`provider/model` full ids), and the
+  template textarea autocompletes `{{…}}` with the connected port
+  names. Save = `PUT /api/blueprints/:name`; validation errors (cycle,
+  unknown port, bad config → HTTP 400) are mapped back onto the
+  offending nodes/edges with red outlines + a message.
+- **Run view** ("▶ Run"): a form with one labeled field per `input.text`
+  node, then the SSE stream of `POST /api/blueprints/:name/run` —
+  node cards light up live (pending / running / done / failed), edges
+  animate, a step drawer lists the execution, and the final
+  `output.text` renders as markdown with "copy" / "send as chat
+  message". Past runs are listed per blueprint (`GET …/runs`) and
+  re-openable.
 
 ## 2. Audio capture pipeline (shared)
 
@@ -393,13 +415,13 @@ Four sections, in vertical rhythm with the rest of the UI
       server returns the preferences (incl. the privacy toggles) and
       every saved integration field **decrypted from the vault** —
       the target instance has a different credentials key, so this is
-      the only way to migrate integrations — plus the saved prompts;
-      the browser merges in the allow-listed `nagent.chat.*`
+      the only way to migrate integrations — plus the blueprints and
+      tasks; the browser merges in the allow-listed `nagent.chat.*`
       localStorage mirrors and downloads
       `nagent-settings-<yyyymmdd-hhmm>.json`. Payload:
-      `{app, kind: "nagent-settings-export", version: 2,
+      `{app, kind: "nagent-settings-export", version: 3,
       exported_at, preferences, integrations, localStorage,
-      prompts}`. The localStorage allow-list
+      blueprints, tasks}`. The localStorage allow-list
       (`settings-io-core.js::ALLOWED_LS_KEYS`) still excludes the
       precise-location cache, the server session id, sessions and
       histories. On `auth.enabled = false` builds (no vault, no
@@ -407,8 +429,9 @@ Four sections, in vertical rhythm with the rest of the UI
       (integrations section empty).
     - **Import** parses + validates the file (`kind` / `version`
       check, localStorage keys filtered against the same
-      allow-list, prompt names re-validated against the
-      `/name` slug contract, integration service/field keys
+      allow-list, blueprint/task names re-validated against the
+      `/name` slug contract, graphs capped at `max_graph_bytes`,
+      integration service/field keys
       validated against a slug regex and length-capped), gates on an
       in-app confirmation dialog (`confirm-dialog.js`) summarising
       what will be overwritten (with an explicit credentials warning
@@ -416,12 +439,16 @@ Four sections, in vertical rhythm with the rest of the UI
       mirrors, PUTs the
       preferences through `saveToServer`, restores each integration
       via `PUT /api/integrations/:id/credentials` (re-encrypted
-      into this instance's vault), upserts each prompt
-      (`POST /api/prompts`, on `409` → `PUT /api/prompts/:name`),
+      into this instance's vault), upserts each blueprint
+      (`POST /api/blueprints`, on `409` → `PUT /api/blueprints/:name`)
+      then each task (`POST /api/tasks`, on `409` →
+      `PUT /api/tasks/:name`; blueprints first because a task
+      references its blueprint by name),
       repaints the Settings inputs, and reports counts in the
       status line. This is the supported path for migrating
       settings — including credentials — between two nagent
-      instances.
+      instances. Version 2 export files (with a `prompts` section)
+      are refused: the saved-prompts system was removed.
 
 Header also hosts the **Agents banner** (`#chat-agents-banner`,
 moved here from the old Advanced disclosure): shown when the

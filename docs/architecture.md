@@ -86,7 +86,7 @@ the codebase reaches the network.
    (`/api/auth/login/*`) merge into `public`; identity routes
    (`/api/me`, `/api/me/preferences`, `POST /api/me/settings/export`
    (plan C7: password-gated settings export returning preferences +
-   decrypted integration fields + saved prompts for instance
+   decrypted integration fields + blueprints and tasks for instance
    migration), `/api/auth/logout`, passkey register) and credentials
    routes (`/v1/credentials/*`) merge into `protected` and are
    wrapped with `RequireAuth`.

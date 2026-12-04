@@ -16,9 +16,9 @@ function setStatus(el, text) {
   if (el) el.textContent = text;
 }
 
-async function collectPrompts() {
+async function collectServerList(path) {
   try {
-    const resp = await fetch("/api/prompts", {
+    const resp = await fetch(path, {
       credentials: "same-origin",
       cache: "no-store",
     });
@@ -30,9 +30,17 @@ async function collectPrompts() {
   }
 }
 
+async function collectBlueprintsAndTasks() {
+  const [blueprints, tasks] = await Promise.all([
+    collectServerList("/api/blueprints"),
+    collectServerList("/api/tasks"),
+  ]);
+  return { blueprints, tasks };
+}
+
 // Fetch the server-side part of the export (preferences incl. the
-// privacy toggles, integrations with decrypted vault fields, saved
-// prompts). The export is password-gated server-side
+// privacy toggles, integrations with decrypted vault fields, blueprints
+// and tasks). The export is password-gated server-side
 // (POST /api/me/settings/export) because the integrations section
 // contains credentials in clear text — required to migrate to
 // another instance. Returns null when auth is disabled (the route
@@ -77,7 +85,7 @@ function downloadPayload(payload, statusEl) {
   setStatus(
     statusEl,
     `Exported ${Object.keys(payload.localStorage).length} local key(s), preferences, `
-      + `${integrationCount} integration(s) and ${payload.prompts.length} saved prompt(s). `
+      + `${integrationCount} integration(s), ${payload.blueprints.length} blueprint(s) and ${payload.tasks.length} task(s). `
       + `The file contains your integration credentials in clear text — keep it safe.`,
   );
 }
@@ -87,7 +95,7 @@ function downloadPayload(payload, statusEl) {
 async function handleExportLocalOnly(statusEl) {
   setStatus(statusEl, "Exporting…");
   const flags = currentFlags();
-  const prompts = await collectPrompts();
+  const { blueprints, tasks } = await collectBlueprintsAndTasks();
   const payload = buildExportPayload({
     preferences: {
       share_location_enabled: !!flags.location,
@@ -99,14 +107,15 @@ async function handleExportLocalOnly(statusEl) {
     },
     integrations: {},
     localStorage: globalThis.localStorage,
-    prompts,
+    blueprints,
+    tasks,
   });
   downloadPayload(payload, statusEl);
 }
 
 // Password-gated export: open the dialog, and on submit fetch the
-// server-side section (preferences + integrations + prompts), then
-// merge in the browser-local keys and download the file.
+// server-side section (preferences + integrations + blueprints + tasks),
+// then merge in the browser-local keys and download the file.
 function handleExport(statusEl) {
   if (!window.nagentAuth) {
     return handleExportLocalOnly(statusEl);
@@ -142,7 +151,8 @@ function handleExport(statusEl) {
         preferences: server.preferences,
         integrations: server.integrations,
         localStorage: globalThis.localStorage,
-        prompts: server.prompts,
+        blueprints: server.blueprints,
+        tasks: server.tasks,
       });
       dialog.close();
       downloadPayload(payload, statusEl);
@@ -197,21 +207,39 @@ function applyPreferencesToDom(p) {
   if (mem) mem.checked = p.memory_enabled;
 }
 
-async function importOnePrompt(pr) {
+async function importOneBlueprint(bp) {
   const body = JSON.stringify({
-    name: pr.name,
-    description: pr.description || "",
-    prompt: pr.prompt,
-    variables: pr.variables || [],
+    name: bp.name,
+    description: bp.description || "",
+    graph: bp.graph,
   });
-  let resp = await fetch("/api/prompts", {
+  let resp = await fetch("/api/blueprints", {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", ...csrf() },
     body,
   });
   if (resp.status === 409) {
-    resp = await fetch(`/api/prompts/${encodeURIComponent(pr.name)}`, {
+    resp = await fetch(`/api/blueprints/${encodeURIComponent(bp.name)}`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", ...csrf() },
+      body,
+    });
+  }
+  return resp.ok;
+}
+
+async function importOneTask(t) {
+  const body = JSON.stringify({ name: t.name, blueprint: t.blueprint });
+  let resp = await fetch("/api/tasks", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...csrf() },
+    body,
+  });
+  if (resp.status === 409) {
+    resp = await fetch(`/api/tasks/${encodeURIComponent(t.name)}`, {
       method: "PUT",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", ...csrf() },
@@ -269,14 +297,24 @@ async function handleImportFile(fileInput, statusEl) {
     p.temperature,
     p.memory_enabled,
   );
-  let promptOk = 0;
-  let promptFail = 0;
-  for (const pr of parsed.prompts) {
+  let blueprintOk = 0;
+  let blueprintFail = 0;
+  for (const bp of parsed.blueprints) {
     try {
-      if (await importOnePrompt(pr)) promptOk += 1;
-      else promptFail += 1;
+      if (await importOneBlueprint(bp)) blueprintOk += 1;
+      else blueprintFail += 1;
     } catch (_e) {
-      promptFail += 1;
+      blueprintFail += 1;
+    }
+  }
+  let taskOk = 0;
+  let taskFail = 0;
+  for (const t of parsed.tasks) {
+    try {
+      if (await importOneTask(t)) taskOk += 1;
+      else taskFail += 1;
+    } catch (_e) {
+      taskFail += 1;
     }
   }
   let integrationOk = 0;
@@ -293,11 +331,12 @@ async function handleImportFile(fileInput, statusEl) {
   window.__nagentChat?.refreshSettingsUi?.();
   const failNote = [
     integrationFail ? `${integrationFail} integration(s) refused` : "",
-    promptFail ? `${promptFail} prompt(s) refused` : "",
+    blueprintFail ? `${blueprintFail} blueprint(s) refused` : "",
+    taskFail ? `${taskFail} task(s) refused` : "",
   ].filter(Boolean).join(", ");
   setStatus(
     statusEl,
-    `Imported ${summary.lsCount} local key(s), preferences, ${integrationOk} integration(s), ${promptOk} prompt(s)${failNote ? ` (${failNote})` : ""}.`,
+    `Imported ${summary.lsCount} local key(s), preferences, ${integrationOk} integration(s), ${blueprintOk} blueprint(s), ${taskOk} task(s)${failNote ? ` (${failNote})` : ""}.`,
   );
 }
 

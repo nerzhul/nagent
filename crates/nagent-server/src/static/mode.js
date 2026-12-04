@@ -27,7 +27,7 @@
   "use strict";
 
   const STORAGE_KEY = "nagent.mode";
-  const VALID_MODES = new Set(["transcript", "discussion", "tasks", "settings", "stories", "prs"]);
+  const VALID_MODES = new Set(["transcript", "discussion", "tasks", "blueprints", "settings", "stories", "prs"]);
   const DEFAULT_MODE = "transcript";
   // Whether the Stories / PRs tabs are currently available (driven
   // by the integrations' `show_dashboard` checkboxes — see
@@ -43,6 +43,7 @@
     transcript: { btn: "mode-transcript-btn", view: "view-transcript" },
     discussion: { btn: "mode-discussion-btn", view: "view-discussion" },
     tasks:      { btn: "mode-tasks-btn",      view: "view-tasks"      },
+    blueprints: { btn: "mode-blueprints-btn", view: "view-blueprints" },
     settings:   { btn: "mode-settings-btn",   view: "view-settings"   },
     stories:    { btn: "mode-stories-btn",    view: "view-stories"    },
     prs:        { btn: "mode-prs-btn",        view: "view-prs"        },

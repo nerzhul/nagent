@@ -6670,25 +6670,25 @@ let slashMenuEl = null;
 let slashMatches = [];
 let slashActiveIndex = -1;
 let slashTokenStart = -1;
-let savedPromptsCache = null;
+let tasksCache = null;
 
-async function fetchSavedPrompts(force) {
-  if (savedPromptsCache && !force) return savedPromptsCache;
-  if (!window.__nagentPrompts || typeof window.__nagentPrompts.list !== "function") {
-    savedPromptsCache = [];
-    return savedPromptsCache;
+async function fetchTasks(force) {
+  if (tasksCache && !force) return tasksCache;
+  if (!window.__nagentTasks || typeof window.__nagentTasks.list !== "function") {
+    tasksCache = [];
+    return tasksCache;
   }
   try {
-    savedPromptsCache = await window.__nagentPrompts.list();
+    tasksCache = await window.__nagentTasks.list();
   } catch (_e) {
-    savedPromptsCache = [];
+    tasksCache = [];
   }
-  return savedPromptsCache;
+  return tasksCache;
 }
 
-document.addEventListener("prompts-changed", () => {
-  savedPromptsCache = null;
-  fetchSavedPrompts(true);
+document.addEventListener("tasks-changed", () => {
+  tasksCache = null;
+  fetchTasks(true);
 });
 
 function closeSlashMenu() {
@@ -6712,7 +6712,7 @@ function currentSlashToken(input) {
 }
 
 function renderSlashMenu(input, token, start) {
-  const all = savedPromptsCache || [];
+  const all = tasksCache || [];
   slashMatches = all.filter((p) => p.name.startsWith(token));
   slashTokenStart = start;
   if (slashMatches.length === 0) {
@@ -6734,7 +6734,7 @@ function renderSlashMenu(input, token, start) {
     const cmd = document.createElement("code");
     cmd.textContent = `/${p.name}`;
     const desc = document.createElement("span");
-    desc.textContent = p.description || "";
+    desc.textContent = p.blueprint ? `runs blueprint ${p.blueprint}` : "";
     li.appendChild(cmd);
     li.appendChild(desc);
     if (i === slashActiveIndex) li.setAttribute("aria-selected", "true");
@@ -6758,19 +6758,12 @@ function applySlashMatch(p) {
   const value = input.value;
   const before = value.slice(0, slashTokenStart);
   const after = value.slice(slashTokenStart).replace(/^\/[a-z0-9-_]*/, "");
-  const variables = Array.isArray(p.variables) ? p.variables : [];
-  const values = {};
-  for (const name of variables) {
-    const v = window.prompt(`Value for {${name}}?`, "");
-    if (v != null && v !== "") values[name] = v;
-  }
-  const expand = window.__nagentPrompts && window.__nagentPrompts.expand;
-  const expanded = expand
-    ? expand(p.prompt, variables, values)
-    : p.prompt;
-  input.value = before + expanded + after;
+  input.value = before + after;
   closeSlashMenu();
   input.focus();
+  if (p.blueprint && window.__nagentBlueprints?.openRun) {
+    window.__nagentBlueprints.openRun(p.blueprint);
+  }
 }
 
 function wireSlashCommands(input) {
@@ -6798,7 +6791,7 @@ function wireSlashCommands(input) {
       closeSlashMenu();
       return;
     }
-    fetchSavedPrompts(false).then(() => {
+    fetchTasks(false).then(() => {
       if (currentSlashToken(input)?.token === token.token) {
         renderSlashMenu(input, token.token, token.start);
       }

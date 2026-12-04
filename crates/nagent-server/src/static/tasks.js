@@ -1,7 +1,8 @@
 (function () {
   "use strict";
 
-  const LIST_PATH = "/api/prompts";
+  const LIST_PATH = "/api/tasks";
+  const BLUEPRINTS_PATH = "/api/blueprints";
 
   const els = {
     list: document.getElementById("tasks-list"),
@@ -12,16 +13,14 @@
     sandboxTitle: document.getElementById("tasks-sandbox-title"),
     sandboxClose: document.getElementById("tasks-sandbox-close"),
     fName: document.getElementById("tasks-f-name"),
-    fDescription: document.getElementById("tasks-f-description"),
-    fPrompt: document.getElementById("tasks-f-prompt"),
-    fVariables: document.getElementById("tasks-f-variables"),
-    fTry: document.getElementById("tasks-f-try"),
+    fBlueprint: document.getElementById("tasks-f-blueprint"),
     fSave: document.getElementById("tasks-f-save"),
     sandboxError: document.getElementById("tasks-sandbox-error"),
   };
 
   let tabVisible = false;
-  let prompts = [];
+  let tasks = [];
+  let blueprints = [];
   let editingName = null;
 
   function csrfHeaders() {
@@ -66,37 +65,16 @@
     return text ? JSON.parse(text) : null;
   }
 
-  function parseVariablesField(text) {
-    return String(text || "")
-      .split(",")
-      .map((v) => v.trim().toLowerCase())
-      .filter((v) => /^[a-z0-9][a-z0-9-_]{0,40}$/.test(v));
-  }
-
-  function expandPrompt(prompt, variables, values) {
-    let out = String(prompt || "");
-    for (const name of variables || []) {
-      const val = values && values[name] != null ? String(values[name]) : `{${name}}`;
-      out = out.split(`{${name}}`).join(val);
-    }
-    return out;
-  }
-
-  function collectVariableValues(variables) {
-    const values = {};
-    for (const name of variables) {
-      const v = window.prompt(`Value for {${name}}?`, "");
-      if (v != null && v !== "") values[name] = v;
-    }
-    return values;
-  }
-
-  async function loadPrompts() {
+  async function loadAll() {
     if (!tabVisible) return;
     setStatus("Loading…", "loading");
     try {
-      const body = await apiFetch(LIST_PATH);
-      prompts = (body && body.data) || [];
+      const [tasksBody, bpBody] = await Promise.all([
+        apiFetch(LIST_PATH),
+        apiFetch(BLUEPRINTS_PATH).catch(() => ({ data: [] })),
+      ]);
+      tasks = (tasksBody && tasksBody.data) || [];
+      blueprints = (bpBody && bpBody.data) || [];
       setStatus("", "");
       renderList();
     } catch (err) {
@@ -104,29 +82,17 @@
     }
   }
 
-  function variableChips(variables) {
-    const wrap = document.createElement("span");
-    wrap.className = "tasks-var-chips";
-    for (const v of variables || []) {
-      const chip = document.createElement("code");
-      chip.className = "tasks-var-chip";
-      chip.textContent = `{${v}}`;
-      wrap.appendChild(chip);
-    }
-    return wrap;
-  }
-
   function renderList() {
     if (!els.list) return;
     els.list.textContent = "";
-    if (prompts.length === 0) {
+    if (tasks.length === 0) {
       const li = document.createElement("li");
       li.className = "tasks-empty";
       const text = document.createElement("p");
-      text.textContent = "No saved task yet.";
+      text.textContent = "No task yet.";
       const hint = document.createElement("p");
       hint.className = "tasks-empty-hint";
-      hint.textContent = "Create one in the sandbox: write a prompt once, then re-run it from chat with a /name command.";
+      hint.textContent = "Create a blueprint in the Blueprints tab first, then attach a task to it. Typing /name in chat opens the blueprint's run view.";
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "primary";
@@ -136,7 +102,7 @@
       els.list.appendChild(li);
       return;
     }
-    for (const p of prompts) {
+    for (const t of tasks) {
       const li = document.createElement("li");
       li.className = "tasks-item";
 
@@ -144,14 +110,12 @@
       main.className = "tasks-item-main";
       const name = document.createElement("code");
       name.className = "tasks-item-name";
-      name.textContent = `/${p.name}`;
+      name.textContent = `/${t.name}`;
       main.appendChild(name);
       const desc = document.createElement("span");
       desc.className = "tasks-item-desc";
-      desc.textContent = p.description || p.prompt.slice(0, 100);
+      desc.textContent = t.blueprint ? `runs blueprint ${t.blueprint}` : "blueprint missing";
       main.appendChild(desc);
-      const vars = Array.isArray(p.variables) ? p.variables : [];
-      if (vars.length) main.appendChild(variableChips(vars));
 
       const actions = document.createElement("div");
       actions.className = "tasks-item-actions";
@@ -159,19 +123,29 @@
       runBtn.type = "button";
       runBtn.className = "primary tasks-run";
       runBtn.textContent = "Run";
-      runBtn.title = "Run this task in chat";
-      runBtn.addEventListener("click", () => runPrompt(p));
+      runBtn.title = "Open the blueprint's run view";
+      runBtn.addEventListener("click", () => {
+        if (t.blueprint && window.__nagentBlueprints?.openRun) window.__nagentBlueprints.openRun(t.blueprint);
+      });
+      const editBpBtn = document.createElement("button");
+      editBpBtn.type = "button";
+      editBpBtn.className = "ghost";
+      editBpBtn.textContent = "Edit blueprint";
+      editBpBtn.addEventListener("click", () => {
+        if (t.blueprint && window.__nagentBlueprints?.openEditor) window.__nagentBlueprints.openEditor(t.blueprint);
+      });
       const editBtn = document.createElement("button");
       editBtn.type = "button";
       editBtn.className = "ghost";
       editBtn.textContent = "Edit";
-      editBtn.addEventListener("click", () => openSandbox(p));
+      editBtn.addEventListener("click", () => openSandbox(t));
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "ghost danger";
       delBtn.textContent = "Delete";
-      delBtn.addEventListener("click", () => deletePrompt(p));
+      delBtn.addEventListener("click", () => deleteTask(t));
       actions.appendChild(runBtn);
+      actions.appendChild(editBpBtn);
       actions.appendChild(editBtn);
       actions.appendChild(delBtn);
 
@@ -181,73 +155,38 @@
     }
   }
 
-  function detectPlaceholders(text) {
-    const found = [];
-    const re = /\{([a-z0-9][a-z0-9-_]{0,40})\}/g;
-    let m;
-    while ((m = re.exec(text || "")) !== null) {
-      if (!found.includes(m[1])) found.push(m[1]);
-    }
-    return found;
-  }
-
-  function renderPlaceholderChips() {
-    const wrap = document.getElementById("tasks-f-placeholders");
-    const chips = document.getElementById("tasks-f-placeholder-chips");
-    if (!wrap || !chips) return;
-    const detected = detectPlaceholders(els.fPrompt.value);
-    chips.textContent = "";
-    if (detected.length === 0) {
-      wrap.hidden = true;
+  function fillBlueprintSelect(selected) {
+    if (!els.fBlueprint) return;
+    els.fBlueprint.textContent = "";
+    if (blueprints.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "(no blueprint yet — create one in the Blueprints tab)";
+      els.fBlueprint.appendChild(opt);
       return;
     }
-    wrap.hidden = false;
-    for (const name of detected) {
-      const chip = document.createElement("code");
-      chip.className = "tasks-var-chip";
-      chip.textContent = `{${name}}`;
-      chips.appendChild(chip);
+    for (const bp of blueprints) {
+      const opt = document.createElement("option");
+      opt.value = bp.name;
+      opt.textContent = bp.name;
+      if (bp.name === selected) opt.selected = true;
+      els.fBlueprint.appendChild(opt);
     }
   }
 
-  function runPrompt(p) {
-    const variables = Array.isArray(p.variables) ? p.variables : [];
-    const values = collectVariableValues(variables);
-    const expanded = expandPrompt(p.prompt, variables, values);
-    switchToChat();
-    sendToFreshChat(expanded);
-  }
-
-  function sendToFreshChat(text) {
-    const chat = window.__nagentChat;
-    if (chat && typeof chat.sendNew === "function") {
-      chat.sendNew(text);
-    } else if (chat && typeof chat.send === "function") {
-      chat.send(text);
-    } else {
-      setStatus("Chat is not available in this view.", "error");
-    }
-  }
-
-  function switchToChat() {
-    const btn = document.getElementById("mode-discussion-btn");
-    if (btn) btn.click();
-  }
-
-  function openSandbox(p) {
-    editingName = p ? p.name : null;
+  function openSandbox(t) {
+    editingName = t ? t.name : null;
     if (els.sandboxTitle) {
-      els.sandboxTitle.textContent = p ? `Edit /${p.name}` : "Sandbox — new task";
+      els.sandboxTitle.textContent = t ? `Edit /${t.name}` : "New task";
     }
-    els.fName.value = p ? p.name : "";
-    els.fDescription.value = p ? p.description : "";
-    els.fPrompt.value = p ? p.prompt : "";
-    els.fVariables.value = p && Array.isArray(p.variables) ? p.variables.join(",") : "";
-    els.fName.disabled = !!p;
+    if (els.fName) {
+      els.fName.value = t ? t.name : "";
+      els.fName.disabled = false;
+    }
+    fillBlueprintSelect(t ? t.blueprint : (blueprints[0] && blueprints[0].name));
     setSandboxError("");
     if (els.sandbox) els.sandbox.hidden = false;
-    renderPlaceholderChips();
-    els.fPrompt.focus();
+    if (els.fName) els.fName.focus();
   }
 
   function closeSandbox() {
@@ -256,19 +195,19 @@
     setSandboxError("");
   }
 
-  async function savePrompt() {
+  async function saveTask() {
     setSandboxError("");
-    const name = els.fName.value.trim().toLowerCase();
-    let variables = parseVariablesField(els.fVariables.value);
-    if (variables.length === 0) {
-      variables = detectPlaceholders(els.fPrompt.value);
+    const name = (els.fName.value || "").trim().toLowerCase();
+    const blueprint = els.fBlueprint ? els.fBlueprint.value : "";
+    if (!name) {
+      setSandboxError("Pick a name for the /name command.");
+      return;
     }
-    const body = {
-      name,
-      description: els.fDescription.value,
-      prompt: els.fPrompt.value,
-      variables,
-    };
+    if (!blueprint) {
+      setSandboxError("Pick a blueprint — create one in the Blueprints tab first.");
+      return;
+    }
+    const body = { name, blueprint };
     try {
       if (editingName) {
         await apiFetch(`${LIST_PATH}/${encodeURIComponent(editingName)}`, {
@@ -284,65 +223,48 @@
         });
       }
       closeSandbox();
-      await loadPrompts();
-      document.dispatchEvent(new CustomEvent("prompts-changed"));
+      await loadAll();
+      document.dispatchEvent(new CustomEvent("tasks-changed"));
       setStatus(editingName ? "Task updated." : "Task saved.", "ok");
     } catch (err) {
       setSandboxError(err.status === 409
         ? `A task named /${name} already exists — pick another name.`
-        : `Could not save: ${err.message}`);
+        : err.status === 404
+          ? `Blueprint ${blueprint} was not found.`
+          : `Could not save: ${err.message}`);
     }
   }
 
-  async function deletePrompt(p) {
-    if (!window.confirm(`Delete the task /${p.name}?`)) return;
+  async function deleteTask(t) {
+    if (!window.confirm(`Delete the task /${t.name}? The blueprint is kept.`)) return;
     try {
-      await apiFetch(`${LIST_PATH}/${encodeURIComponent(p.name)}`, { method: "DELETE" });
-      await loadPrompts();
-      document.dispatchEvent(new CustomEvent("prompts-changed"));
-      setStatus(`Deleted /${p.name}.`, "ok");
+      await apiFetch(`${LIST_PATH}/${encodeURIComponent(t.name)}`, { method: "DELETE" });
+      await loadAll();
+      document.dispatchEvent(new CustomEvent("tasks-changed"));
+      setStatus(`Deleted /${t.name}.`, "ok");
     } catch (err) {
       setStatus(`Could not delete: ${err.message}`, "error");
     }
   }
 
-  function tryInChat() {
-    setSandboxError("");
-    const variables = parseVariablesField(els.fVariables.value);
-    const values = collectVariableValues(variables);
-    const expanded = expandPrompt(els.fPrompt.value, variables, values);
-    if (!expanded.trim()) {
-      setSandboxError("Write a prompt in the sandbox first.");
-      return;
-    }
-    switchToChat();
-    const chat = window.__nagentChat;
-    if (chat && typeof chat.sendNew === "function") {
-      chat.sendNew(expanded);
-    } else if (chat && typeof chat.send === "function") {
-      chat.send(expanded);
-    } else {
-      setSandboxError("Chat is not available in this view.");
-    }
-  }
-
-  if (els.refresh) els.refresh.addEventListener("click", loadPrompts);
+  if (els.refresh) els.refresh.addEventListener("click", loadAll);
   if (els.newBtn) els.newBtn.addEventListener("click", () => openSandbox(null));
   if (els.sandboxClose) els.sandboxClose.addEventListener("click", closeSandbox);
-  if (els.fSave) els.fSave.addEventListener("click", savePrompt);
-  if (els.fTry) els.fTry.addEventListener("click", tryInChat);
-  if (els.fPrompt) els.fPrompt.addEventListener("input", renderPlaceholderChips);
+  if (els.fSave) els.fSave.addEventListener("click", saveTask);
 
   document.addEventListener("modechange", (e) => {
     tabVisible = e.detail && e.detail.mode === "tasks";
-    if (tabVisible) loadPrompts();
+    if (tabVisible) loadAll();
   });
 
-  globalThis.__nagentPrompts = {
+  document.addEventListener("blueprints-changed", () => {
+    if (tabVisible) loadAll();
+  });
+
+  globalThis.__nagentTasks = {
     async list() {
       const body = await apiFetch(LIST_PATH);
       return (body && body.data) || [];
     },
-    expand: expandPrompt,
   };
 })();
