@@ -151,7 +151,19 @@ import {
 } from "/static/chat/slash.js";
 
 initSlashCommands({ sendTyped });
-import { lazyEl } from "/static/chat/dom.js";
+import { $, lazyEl } from "/static/chat/dom.js";
+import {
+  TTS_LS_ENABLED,
+  TTS_LS_VOICE_EN,
+  TTS_LS_VOICE_FR,
+  TTS_LS_SPEED,
+  TTS_LS_AUTOPLAY,
+  TTS_LS_STOPSEND,
+  sanitizeForTts,
+  getTtsSettings,
+  resolveTtsVoice,
+  refreshReplayButtonVisibility,
+} from "/static/chat/tts.js";
 import {
   syncModelButton,
   wireModelCombo,
@@ -981,7 +993,6 @@ function scheduleMarkdownRender(bubbleEl, getText) {
   });
 }
 
-const $ = (id) => document.getElementById(id);
 const messagesEl   = lazyEl("chat-messages");
 const formEl       = lazyEl("chat-form");
 const inputEl      = lazyEl("chat-input");
@@ -4765,170 +4776,6 @@ window.addEventListener("app-shell-mounted", initAudioCaptureOnce);
 // Best-effort eager init: if the shell was already mounted (a
 // cached page reload), wire it up without waiting for the event.
 initAudioCaptureOnce();
-
-// ---- Text-to-Speech (Piper, local) -----------------------------------------
-//
-// Settings are persisted to `localStorage` (with try/catch wrapping to
-// tolerate private-mode browsers) so the user's voice + speed choice
-// survives a page reload. Defaults are conservative: TTS off, neutral
-// speed, "stop on new message" on (matches typical chat UX where each
-// user turn is a fresh interaction).
-
-/**
- * Strip markdown syntax from `text` so espeak-ng doesn't phonemise
- * characters that are meaningful in markdown but meaningless to a
- * TTS engine:
- *
- *   `*`, `**`, `_`, `__`, `` ` ``, `#`, `>`, `[]()`, `![]()`, etc.
- *
- * espeak-ng's tokenizer falls back to spelling out isolated
- * punctuation marks when it can't classify them as a known symbol,
- * so `**bold**` becomes "astérisque astérisque bold astérisque
- * astérisque" -- annoying and breaks the prose rhythm.
- *
- * The sanitisation is regex-based (not a full markdown parser) and
- * applied at DELTA granularity, so a multi-delta construct like
- * `**bo` + `ld**` may briefly match an extra `*` mid-stream. In
- * practice LLM tokens are short enough that this rarely happens,
- * and a stray single `*` is far less audible than the double form.
- *
- * The visible bubble still renders the original markdown via
- * `marked.parse` + `DOMPurify` -- only the TTS path gets the
- * plain-text variant.
- */
-function sanitizeForTts(text) {
-  if (!text) return "";
-  return text
-    // Fenced code blocks: drop entirely. Piper would otherwise try
-    // to read identifiers and punctuation from code, which sounds
-    // awful. The markdown renderer keeps the original block for
-    // visual users.
-    .replace(/```[\s\S]*?```/g, " ")
-    // Inline code: keep content, drop backticks.
-    .replace(/`+([^`]+?)`+/g, "$1")
-    // Images: keep alt text, drop `![]()` boilerplate.
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    // Links: keep visible text, drop URL.
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    // Reference-style short links (`[text][ref]`).
-    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
-    // Reference-style link definitions (`[1]: https://...`).
-    .replace(/^\s{0,3}\[[^\]]+\]:\s+\S+.*$/gm, "")
-    // Bold then italic (longer match first so `**` wins over `*`).
-    .replace(/\*\*([^*\n]+?)\*\*/g, "$1")
-    .replace(/__([^_\n]+?)__/g, "$1")
-    .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, "$1$2")
-    .replace(/(^|\s)_([^_\n]+?)_(?!\w)/g, "$1$2")
-    // Strikethrough.
-    .replace(/~~([^~\n]+?)~~/g, "$1")
-    // Orphan asterisks (NOT between digits): `A single * is here.`
-    // and stray bullet markers mid-line. We explicitly keep `*`
-    // between digits so arithmetic like `2*3=6` reads as
-    // "deux multiplié trois égalent six" rather than collapsing to
-    // "23=6". Piper's espeak-ng reads a bare `*` as "astérisque",
-    // which is the whole point of this rule.
-    .replace(/([^\d\s]|^)\*(?=[^\d\s]|$)/g, "$1")
-    .replace(/(?<=[^\d\s]|^)\*(?=[^\d\s\s]|$)/g, "")
-    // Heading markers at line start.
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    // Blockquote markers at line start (only when at start; leave
-    // comparison `>` mid-sentence alone so espeak-ng can read
-    // "x supérieur 5" rather than collapsing to "x5").
-    .replace(/^\s{0,3}>\s?/gm, "")
-    // Unordered list markers at line start (`-`, `*`, `+`). The
-    // hyphen case is tricky: a real em-dash `—` is wider, so this
-    // matches ASCII `-` only and leaves prose hyphens alone.
-    .replace(/^\s{0,3}[-*+]\s+/gm, "")
-    // Ordered list markers (`1.`, `2.`, ...) at line start.
-    .replace(/^\s{0,3}\d+\.\s+/gm, "")
-    // Horizontal rules (3+ dashes/asterisks/underscores alone).
-    .replace(/^\s{0,3}[-*_]{3,}\s*$/gm, "")
-    // HTML-ish tags.
-    .replace(/<\/?[a-zA-Z][^>]*>/g, "")
-    // Stray HTML entities (`&`, `<`, `>`, `&#NNN;`).
-    // Keep named entities that may carry semantics the user typed
-    // literally (e.g. `&` in prose) but strip the common ones
-    // espeak-ng would otherwise read as "et commercial", "inférieur
-    // strict", etc.
-    .replace(/&(?:amp|lt|gt|quot|apos|nbsp);/g, " ")
-    // Trailing whitespace per line (keeps sentence boundaries clean).
-    .replace(/[ \t]+$/gm, "");
-}
-
-const TTS_LS_ENABLED  = "nagent.chat.ttsEnabled";
-const TTS_LS_VOICE_EN = "nagent.chat.tts.voiceEn";
-const TTS_LS_VOICE_FR = "nagent.chat.tts.voiceFr";
-const TTS_LS_SPEED    = "nagent.chat.tts.speed";
-const TTS_LS_AUTOPLAY = "nagent.chat.tts.autoplay";
-const TTS_LS_STOPSEND = "nagent.chat.tts.stopOnSend";
-
-/**
- * Resolve the current TTS settings from the DOM controls (which are
- * the source of truth at runtime — `localStorage` only seeds them on
- * boot). Called by `streamReply` once per turn so a user changing the
- * speed mid-conversation takes effect on the very next request.
- */
-function getTtsSettings() {
-  return {
-    enabled: !!$("chat-tts-check")?.checked,
-    voiceEn: $("chat-tts-voice-en")?.value || "",
-    voiceFr: $("chat-tts-voice-fr")?.value || "",
-    // Speed slider: 0.5…1.5x where smaller = faster. Piper's
-    // `length_scale` is inverted: >1 = slower. We send the slider
-    // value directly (the server applies the mapping). 1.0x is the
-    // neutral value.
-    speed: parseFloat($("chat-tts-speed")?.value || "1.0") || 1.0,
-    autoplay: !!$("chat-tts-autoplay")?.checked,
-    stopOnSend: !!$("chat-tts-stop-on-send")?.checked,
-  };
-}
-
-/**
- * Voice resolver used by `tts.js`. Reads the per-user *reply*
- * language preference (NOT the STT input language picker — the
- * two are decoupled so a user transcribing in one language but
- * asking for replies in another gets replies spoken in the right
- * voice). Returns the corresponding voice id from the saved
- * settings. Defaults to English when the hint is empty / unknown
- * — mirrors `TtsEngine::default_voice_for` server-side.
- */
-function resolveTtsVoice() {
-  const s = getTtsSettings();
-  const lang = (getReplyLanguage() || "").toLowerCase();
-  if (lang === "fr" || lang.startsWith("fr-")) return s.voiceFr;
-  return s.voiceEn;
-}
-
-/**
- * Show / hide the per-bubble replay button. The button is visible
- * on every assistant bubble when the server reports TTS support
- * (`probeTtsVoices` sets `window.__ttsAvailable = true` on success).
- * The master `#chat-tts-check` is independent — clicking the button
- * toggles the master on if needed, so a first-time user can hear
- * replies without having to find the Advanced drawer first.
- *
- * When the probe hasn't completed yet (still in flight at boot),
- * `__ttsAvailable` is undefined and we default to showing the
- * button optimistically; if the probe fails, the click handler's
- * 503 / network error surfaces a toast to the user.
- *
- * The runtime `feature("tts")` flag (from `/api/features`) is the
- * authoritative source — when the server was started with
- * `[tts].enabled = false` the `/v1/audio/*` routes are not even
- * registered, so the probe is guaranteed to fail and we hide every
- * replay button up-front. The probe still acts as a redundant
- * runtime check (e.g. the operator may have rebuilt the server
- * without the `tts` cargo feature, which removes the routes
- * without flipping the runtime flag).
- */
-function refreshReplayButtonVisibility() {
-  const serverTtsOn = feature("tts");
-  const probeOk = window.__ttsAvailable !== false;
-  const available = serverTtsOn && probeOk;
-  document.querySelectorAll(".chat-message-replay").forEach((btn) => {
-    btn.hidden = !available;
-  });
-}
 
 /**
  * Replay a single assistant message aloud. Unlike the streaming

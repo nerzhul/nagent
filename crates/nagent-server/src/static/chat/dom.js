@@ -1,3 +1,5 @@
+export const $ = (id) => document.getElementById(id);
+
 export function lazyEl(id) {
   const iterator = function* () {};
   const makeStub = () => {
