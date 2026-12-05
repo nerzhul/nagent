@@ -67,12 +67,9 @@ import {
   touchSession,
 } from "/static/chat-sessions.js";
 import {
-  formatMarkdown as exportFormatMarkdown,
-  formatJson as exportFormatJson,
-  formatHtml as exportFormatHtml,
-  downloadBlob as exportDownloadBlob,
-  filenameFor as exportFilenameFor,
-} from "/static/chat-export.js";
+  refreshExportMenuVisibility,
+  runSessionExport,
+} from "/static/chat/session-export.js";
 import {
   clearCachedLocation,
   formatLocationMessage,
@@ -927,7 +924,7 @@ async function regenerateLastAssistant() {
   if (removedAny) {
     saveHistory(sid, h);
     renderHistory(sid);
-    refreshExportMenuVisibility();
+    refreshExportMenuVisibility(activeSessionId());
   }
   const serverSid = await getServerSessionId();
   try {
@@ -1483,7 +1480,7 @@ function renderHistory(sessionId) {
   // A1: re-evaluate the export menu after every render — a
   // session switch (active session has no messages) re-locks
   // the menu.
-  refreshExportMenuVisibility();
+  refreshExportMenuVisibility(activeSessionId());
 }
 
 let denyPopoverSeq = 0;
@@ -1913,7 +1910,7 @@ function appendBubble(role, text, {
       touchSession(sid);
     }
     renderSessionList();
-    refreshExportMenuVisibility();
+    refreshExportMenuVisibility(activeSessionId());
     // Fire-and-forget mirror to the server (the localStorage
     // copy stays the source of truth until the round-trip
     // returns; a transient failure is retried on the next
@@ -4437,7 +4434,7 @@ async function streamReply(sessionId, userText, opts = {}) {
     }
     touchSession(targetSessionId);
     renderSessionList();
-    refreshExportMenuVisibility();
+    refreshExportMenuVisibility(activeSessionId());
     appendMessageToServer(targetSessionId, {
       id: assistantMessageId,
       role: "assistant",
@@ -4679,69 +4676,10 @@ function wireFormOnce() {
       const target = e.target.closest("[data-format]");
       if (!target) return;
       e.preventDefault();
-      runSessionExport(target.dataset.format);
+      runSessionExport(activeSessionId(), target.dataset.format);
     });
   }
-  refreshExportMenuVisibility();
-}
-
-/**
- * Lift / drop the `[disabled]` flag on the export menu based
- * on whether the active session has at least one message.
- * Mirrors the same `disabled` contract the Transcript-mode
- * `#download-menu` uses (so the dropdown greys out until a
- * turn has actually landed).
- */
-function refreshExportMenuVisibility() {
-  const menu = document.getElementById("chat-export-menu");
-  if (!menu) return;
-  const sid = activeSessionId();
-  if (!sid) {
-    menu.setAttribute("disabled", "");
-    return;
-  }
-  const history = loadHistory(sid);
-  if (history.length === 0) {
-    menu.setAttribute("disabled", "");
-  } else {
-    menu.removeAttribute("disabled");
-  }
-}
-
-function runSessionExport(format) {
-  const sid = activeSessionId();
-  if (!sid) return;
-  const sessions = loadSessions();
-  const session = sessions.find((s) => s.id === sid);
-  const history = loadHistory(sid);
-  const payload = {
-    id: sid,
-    title: session?.title || "",
-    messages: history,
-  };
-  let content, mime, ext;
-  try {
-    if (format === "md") {
-      content = exportFormatMarkdown(payload);
-      mime = "text/markdown";
-      ext = "md";
-    } else if (format === "json") {
-      content = exportFormatJson(payload);
-      mime = "application/json";
-      ext = "json";
-    } else if (format === "html") {
-      content = exportFormatHtml(payload);
-      mime = "text/html";
-      ext = "html";
-    } else {
-      console.warn("chat.js: unknown export format", format);
-      return;
-    }
-  } catch (e) {
-    console.warn("chat.js: export formatter threw", e);
-    return;
-  }
-  exportDownloadBlob(content, mime, exportFilenameFor(payload.title, ext));
+  refreshExportMenuVisibility(activeSessionId());
 }
 window.addEventListener("app-shell-mounted", wireFormOnce);
 // In the unlikely event the shell is already mounted (a cached
