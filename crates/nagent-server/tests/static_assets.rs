@@ -2087,7 +2087,7 @@ async fn chat_js_export_menu_handler_matches_buttons_not_only_anchors() {
          selector silently drops every click and the export menu does nothing."
     );
     assert!(
-        body.contains("runSessionExport(target.dataset.format)"),
+        body.contains("runSessionExport(activeSessionId(), target.dataset.format)"),
         "chat.js export-menu click handler no longer forwards the format to \
          runSessionExport — the export menu is wired but inert."
     );
