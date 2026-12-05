@@ -85,7 +85,7 @@ pub use types::{
     AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow, GithubCacheRow,
     LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
     NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
-    NewMemoryRequest, NewPasskeyRecord, NewTask, PasskeyRecord, SESSION_HASH_BYTES,
+    NewMemoryRequest, NewPasskeyRecord, NewTask, PasskeyRecord, RecentRunRow, SESSION_HASH_BYTES,
     SESSION_TOKEN_BYTES, SessionRecord, SessionSource, SessionTokenHash, TaskRow,
     ToolPermissionRow, UserCredentialRow, UserPreferences,
 };

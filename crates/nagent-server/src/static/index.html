@@ -727,6 +727,52 @@
           </li>
         </ul>
       </div>
+      <section v-if="activeRun" id="tasks-active-run" class="tasks-active-run" :data-state="activeRun.status">
+        <header class="tasks-header">
+          <div class="tasks-header-text">
+            <h3>Run /{{ activeRun.task }}</h3>
+            <p class="tasks-sub">Blueprint {{ activeRun.blueprint }} — {{ activeRun.status }}</p>
+          </div>
+          <div class="tasks-header-actions">
+            <button type="button" class="ghost" @click="openActiveInEditor">Open in blueprint editor</button>
+            <button type="button" class="ghost" @click="dismissActiveRun">Dismiss</button>
+          </div>
+        </header>
+        <ul class="bp-run-steps">
+          <li v-for="s in activeRun.steps" :key="s.nodeId" class="bp-run-step" :class="s.state">
+            <span class="bp-run-step-head">{{ s.label }}</span>
+            <span class="bp-run-step-detail">{{ s.detail }}</span>
+          </li>
+        </ul>
+        <div v-if="activeRun.resultText" class="tasks-run-output markdown-body">
+          <Markdown :source="activeRun.resultText" />
+        </div>
+        <p v-if="activeRun.warnings" class="bp-run-warnings">Warnings: {{ activeRun.warnings }}</p>
+      </section>
+      <section id="tasks-runs" class="tasks-runs">
+        <header class="tasks-header">
+          <div class="tasks-header-text">
+            <h3>Recent runs</h3>
+            <p class="tasks-sub">Latest runs across all blueprints, newest first.</p>
+          </div>
+          <div class="tasks-header-actions">
+            <button id="tasks-runs-refresh" type="button" class="ghost" @click="loadRuns">Refresh</button>
+          </div>
+        </header>
+        <p v-if="runsError" class="tasks-status" role="alert" data-state="error">{{ runsError }}</p>
+        <ul id="tasks-runs-list" class="tasks-list">
+          <li v-if="!runs.length && !runsError" class="tasks-empty"><p>No runs yet — launch a task above.</p></li>
+          <li v-for="r in runs" :key="r.id" class="tasks-item">
+            <div class="tasks-item-main">
+              <code class="tasks-item-name">{{ r.task ? "/" + r.task : r.blueprint }}</code>
+              <span class="tasks-item-desc">{{ r.blueprint }} — <span class="tasks-run-status" :data-state="r.status">{{ r.status }}</span> — {{ fmtRunDate(r.started_at) }}<template v-if="r.error"> — {{ r.error }}</template></span>
+            </div>
+            <div class="tasks-item-actions">
+              <button type="button" class="primary" @click="viewRun(r)">View</button>
+            </div>
+          </li>
+        </ul>
+      </section>
       <div id="tasks-backdrop" class="chat-integration-overlay" :hidden="!sandboxOpen" @click="closeSandbox"></div>
       <section id="tasks-sandbox" class="tasks-sandbox" :hidden="!sandboxOpen">
           <header class="tasks-sandbox-header">

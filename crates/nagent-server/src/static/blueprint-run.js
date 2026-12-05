@@ -22,6 +22,18 @@
   let stepEls = new Map();
   let lastOutputText = "";
   let running = false;
+  let mirrorTasks = null;
+
+  // When a task run is launched with { stay: true } (from the tasks
+  // view), every SSE step/result is mirrored as a document-level
+  // `nagent:task-run` CustomEvent so the tasks view can render the
+  // live run without navigating to the blueprints view.
+  function mirrorTaskRun(phase, detail) {
+    if (!mirrorTasks) return;
+    document.dispatchEvent(new CustomEvent("nagent:task-run", {
+      detail: { phase, task: mirrorTasks.task, blueprint: mirrorTasks.blueprint, ...(detail || {}) },
+    }));
+  }
 
   // JSON calls go through the shared window.nagentApi (vue-support.js);
   // the SSE run stream below keeps its own raw fetch + reader.
@@ -120,6 +132,7 @@
   }
 
   function setStep(nodeId, label, state, detail) {
+    mirrorTaskRun("step", { nodeId, label, state, detail });
     if (window.__nagentBlueprintRunView) {
       window.__nagentBlueprintRunView.setStep(nodeId, label, state, detail);
       return;
@@ -258,6 +271,10 @@
       if (els.actions) els.actions.hidden = parts.length === 0;
     }
     setStep("__run__", "run", "done", "finished");
+    mirrorTaskRun("result", {
+      text: lastOutputText,
+      warnings: result.warnings && result.warnings.length ? result.warnings.join("; ") : "",
+    });
   }
 
   function showError(message) {
@@ -332,7 +349,7 @@
     }
   }
 
-  async function runTask(taskName) {
+  async function runTask(taskName, opts) {
     if (running) return;
     let task = null;
     try {
@@ -358,10 +375,16 @@
       return;
     }
     currentName = task.blueprint;
-    window.__nagentRouter?.go?.("blueprints");
-    openDrawer(task.blueprint, `Run /${taskName}`);
+    const stay = !!(opts && opts.stay);
+    if (stay) {
+      mirrorTasks = { task: taskName, blueprint: task.blueprint };
+    } else {
+      window.__nagentRouter?.go?.("blueprints");
+      openDrawer(task.blueprint, `Run /${taskName}`);
+    }
+    mirrorTaskRun("start", {});
     resetSteps();
-    buildRunForm(bp, task.params);
+    if (!stay) buildRunForm(bp, task.params);
     running = true;
     try {
       await streamRun(`/api/tasks/${encodeURIComponent(taskName)}/run`, {}, bp);
@@ -369,6 +392,10 @@
       setStep("__run__", "run", "failed", err.message);
     } finally {
       running = false;
+      if (mirrorTasks) {
+        mirrorTaskRun("end", {});
+        mirrorTasks = null;
+      }
     }
   }
 

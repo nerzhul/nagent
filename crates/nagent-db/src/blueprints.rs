@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::error::Error;
 use crate::pool::AnyPool;
-use crate::types::{BlueprintRow, BlueprintRunRow, NewBlueprint, NewBlueprintRun};
+use crate::types::{BlueprintRow, BlueprintRunRow, NewBlueprint, NewBlueprintRun, RecentRunRow};
 
 /// Map a sqlx unique-constraint violation to [`Error::Conflict`].
 fn conflict_if_unique_violation(err: sqlx::Error, name: &str) -> Error {
@@ -154,6 +154,17 @@ impl Blueprints {
         }
     }
 
+    pub async fn list_recent_runs(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<RecentRunRow>, Error> {
+        match self {
+            Blueprints::Sqlite(s) => s.list_recent_runs(user_id, limit).await,
+            Blueprints::Postgres(p) => p.list_recent_runs(user_id, limit).await,
+        }
+    }
+
     pub async fn get_run(
         &self,
         user_id: Uuid,
@@ -257,6 +268,10 @@ impl ScopedBlueprints {
             .await
     }
 
+    pub async fn list_recent_runs(&self, limit: i64) -> Result<Vec<RecentRunRow>, Error> {
+        self.inner.list_recent_runs(self.user_id, limit).await
+    }
+
     pub async fn get_run(
         &self,
         blueprint_id: Uuid,
@@ -334,6 +349,38 @@ fn row_to_run_pg(row: &sqlx::postgres::PgRow) -> Result<BlueprintRunRow, Error> 
     })
 }
 
+fn row_to_recent_run_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<RecentRunRow, Error> {
+    use sqlx::Row;
+    Ok(RecentRunRow {
+        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        blueprint_id: Uuid::parse_str(&row.try_get::<String, _>("blueprint_id")?)?,
+        blueprint: row.try_get("blueprint_name")?,
+        task: row.try_get::<Option<String>, _>("task_name")?,
+        status: row.try_get("status")?,
+        error: row.try_get("error")?,
+        started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
+        finished_at: row
+            .try_get::<Option<String>, _>("finished_at")?
+            .map(|s| parse_rfc3339(&s)),
+    })
+}
+
+fn row_to_recent_run_pg(row: &sqlx::postgres::PgRow) -> Result<RecentRunRow, Error> {
+    use sqlx::Row;
+    Ok(RecentRunRow {
+        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        blueprint_id: Uuid::parse_str(&row.try_get::<String, _>("blueprint_id")?)?,
+        blueprint: row.try_get("blueprint_name")?,
+        task: row.try_get::<Option<String>, _>("task_name")?,
+        status: row.try_get("status")?,
+        error: row.try_get("error")?,
+        started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
+        finished_at: row
+            .try_get::<Option<String>, _>("finished_at")?
+            .map(|s| parse_rfc3339(&s)),
+    })
+}
+
 fn parse_rfc3339(s: &str) -> chrono::DateTime<chrono::Utc> {
     // sqlite's CURRENT_TIMESTAMP is `YYYY-MM-DD HH:MM:SS` (space, no
     // zone); postgres emits RFC 3339. Accept both, UTC.
@@ -350,9 +397,14 @@ pub(crate) mod sqlite {
     use uuid::Uuid;
 
     use crate::error::Error;
-    use crate::types::{BlueprintRow, BlueprintRunRow, NewBlueprint, NewBlueprintRun};
+    use crate::types::{
+        BlueprintRow, BlueprintRunRow, NewBlueprint, NewBlueprintRun, RecentRunRow,
+    };
 
-    use super::{conflict_if_unique_violation, row_to_blueprint_sqlite, row_to_run_sqlite};
+    use super::{
+        conflict_if_unique_violation, row_to_blueprint_sqlite, row_to_recent_run_sqlite,
+        row_to_run_sqlite,
+    };
 
     #[derive(Clone, Debug)]
     pub struct SqliteBlueprints {
@@ -548,6 +600,26 @@ pub(crate) mod sqlite {
             rows.iter().map(row_to_run_sqlite).collect()
         }
 
+        pub async fn list_recent_runs(
+            &self,
+            user_id: Uuid,
+            limit: i64,
+        ) -> Result<Vec<RecentRunRow>, Error> {
+            let rows = sqlx::query(
+                "SELECT r.id, r.blueprint_id, b.name AS blueprint_name, \
+                 (SELECT t.name FROM tasks t WHERE t.blueprint_id = r.blueprint_id \
+                  AND t.user_id = r.user_id ORDER BY t.position ASC, t.name ASC LIMIT 1) AS task_name, \
+                 r.status, r.error, r.started_at, r.finished_at \
+                 FROM blueprint_runs r JOIN blueprints b ON b.id = r.blueprint_id \
+                 WHERE r.user_id = ? ORDER BY r.started_at DESC, r.id DESC LIMIT ?",
+            )
+            .bind(user_id.to_string())
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter().map(row_to_recent_run_sqlite).collect()
+        }
+
         pub async fn get_run(
             &self,
             user_id: Uuid,
@@ -603,9 +675,13 @@ pub(crate) mod postgres {
     use uuid::Uuid;
 
     use crate::error::Error;
-    use crate::types::{BlueprintRow, BlueprintRunRow, NewBlueprint, NewBlueprintRun};
+    use crate::types::{
+        BlueprintRow, BlueprintRunRow, NewBlueprint, NewBlueprintRun, RecentRunRow,
+    };
 
-    use super::{conflict_if_unique_violation, row_to_blueprint_pg, row_to_run_pg};
+    use super::{
+        conflict_if_unique_violation, row_to_blueprint_pg, row_to_recent_run_pg, row_to_run_pg,
+    };
 
     #[derive(Clone, Debug)]
     pub struct PgBlueprints {
@@ -799,6 +875,26 @@ pub(crate) mod postgres {
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_run_pg).collect()
+        }
+
+        pub async fn list_recent_runs(
+            &self,
+            user_id: Uuid,
+            limit: i64,
+        ) -> Result<Vec<RecentRunRow>, Error> {
+            let rows = sqlx::query(
+                "SELECT r.id, r.blueprint_id, b.name AS blueprint_name, \
+                 (SELECT t.name FROM tasks t WHERE t.blueprint_id = r.blueprint_id \
+                  AND t.user_id = r.user_id ORDER BY t.position ASC, t.name ASC LIMIT 1) AS task_name, \
+                 r.status, r.error, r.started_at, r.finished_at \
+                 FROM blueprint_runs r JOIN blueprints b ON b.id = r.blueprint_id \
+                 WHERE r.user_id = $1 ORDER BY r.started_at DESC, r.id DESC LIMIT $2",
+            )
+            .bind(user_id.to_string())
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter().map(row_to_recent_run_pg).collect()
         }
 
         pub async fn get_run(

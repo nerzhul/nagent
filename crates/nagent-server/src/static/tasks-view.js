@@ -1,10 +1,13 @@
 import { reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
-import { mountApp, useApi } from "/static/vue-support.js";
+import { mountApp, useApi, formatDateTime } from "/static/vue-support.js";
+import { Markdown } from "/static/vue-components.js";
 
 const LIST_PATH = "/api/tasks";
 const BLUEPRINTS_PATH = "/api/blueprints";
+const RECENT_RUNS_PATH = "/api/tasks/runs?limit=25";
 
 const TasksView = {
+  components: { Markdown },
   setup() {
     const api = useApi();
     const tabVisible = ref(window.__nagentMode?.current?.() === "tasks");
@@ -12,6 +15,9 @@ const TasksView = {
     const blueprints = ref([]);
     const statusText = ref("");
     const statusState = ref("");
+    const runs = ref([]);
+    const runsError = ref("");
+    const activeRun = ref(null);
     const sandboxOpen = ref(false);
     const sandboxTitle = ref("New task");
     const sandboxError = ref("");
@@ -42,9 +48,24 @@ const TasksView = {
         tasks.value = (tasksBody && tasksBody.data) || [];
         blueprints.value = (bpBody && bpBody.data) || [];
         setStatus("", "");
+        loadRuns();
       } catch (err) {
         setStatus(`Could not load tasks: ${err.message}`, "error");
       }
+    }
+
+    async function loadRuns() {
+      try {
+        const body = await api.get(RECENT_RUNS_PATH);
+        runs.value = (body && body.data) || [];
+        runsError.value = "";
+      } catch (err) {
+        runsError.value = `Could not load runs: ${err.data?.error || err.message}`;
+      }
+    }
+
+    function fmtRunDate(iso) {
+      return formatDateTime(iso);
     }
 
     function inputNodesOf(bp) {
@@ -73,9 +94,61 @@ const TasksView = {
     }
 
     function runTask(t) {
-      if (window.__nagentBlueprintRun?.runTask) window.__nagentBlueprintRun.runTask(t.name);
+      if (window.__nagentBlueprintRun?.runTask) window.__nagentBlueprintRun.runTask(t.name, { stay: true });
       else if (t.blueprint && window.__nagentBlueprints?.openRun) window.__nagentBlueprints.openRun(t.blueprint, { params: t.params });
     }
+
+    function viewRun(r) {
+      if (!r || !r.blueprint) return;
+      window.__nagentRouter?.go?.("blueprints");
+      if (window.__nagentBlueprintRun?.viewRun) window.__nagentBlueprintRun.viewRun(r.blueprint, r.id);
+    }
+
+    function openActiveInEditor() {
+      if (!activeRun.value) return;
+      window.__nagentRouter?.go?.("blueprints");
+      if (activeRun.value.blueprint && window.__nagentBlueprints?.openRun) {
+        window.__nagentBlueprints.openRun(activeRun.value.blueprint, { title: `Run /${activeRun.value.task}` });
+      }
+    }
+
+    function dismissActiveRun() {
+      activeRun.value = null;
+    }
+
+    document.addEventListener("nagent:task-run", (e) => {
+      if (!tabVisible.value) return;
+      const d = e.detail || {};
+      if (d.phase === "start") {
+        activeRun.value = {
+          task: d.task || "",
+          blueprint: d.blueprint || "",
+          status: "running",
+          steps: [],
+          resultText: "",
+          warnings: "",
+        };
+        return;
+      }
+      const cur = activeRun.value;
+      if (!cur) return;
+      if (d.phase === "step") {
+        const existing = cur.steps.find((s) => s.nodeId === d.nodeId);
+        if (existing) {
+          existing.label = d.label;
+          existing.state = d.state;
+          existing.detail = d.detail || "";
+        } else {
+          cur.steps.push({ nodeId: d.nodeId, label: d.label, state: d.state, detail: d.detail || "" });
+        }
+      } else if (d.phase === "result") {
+        cur.resultText = d.text || "";
+        cur.warnings = d.warnings || "";
+      } else if (d.phase === "end") {
+        cur.status = cur.steps.some((s) => s.state === "failed") ? "failed" : "ok";
+        loadRuns();
+      }
+    });
 
     function editBlueprint(t) {
       if (t.blueprint && window.__nagentBlueprints?.openEditor) window.__nagentBlueprints.openEditor(t.blueprint);
@@ -325,9 +398,10 @@ const TasksView = {
 
     return {
       tasks, blueprints, statusText, statusState,
+      runs, runsError, activeRun,
       sandboxOpen, sandboxTitle, sandboxError, paramsHidden, fParams, sandbox,
-      loadAll, isInvalid, descFor, runTask, editBlueprint, openSandbox, closeSandbox,
-      onBlueprintChange, saveTask, deleteTask,
+      loadAll, loadRuns, isInvalid, descFor, runTask, editBlueprint, openSandbox, closeSandbox,
+      onBlueprintChange, saveTask, deleteTask, viewRun, openActiveInEditor, dismissActiveRun, fmtRunDate,
     };
   },
 };

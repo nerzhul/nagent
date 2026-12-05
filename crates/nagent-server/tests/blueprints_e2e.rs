@@ -793,3 +793,108 @@ async fn task_params_lifecycle_save_missing_prune_and_run() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn recent_runs_endpoint_lists_runs_across_blueprints_with_names() {
+    let (h, store, _user) = boot("bp_recentruns").await;
+    call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("pipe", text_graph("default main"))),
+        Some(&h.bearer),
+    )
+    .await;
+    call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("solo", text_graph("lone default"))),
+        Some(&h.bearer),
+    )
+    .await;
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/tasks",
+        Some(serde_json::json!({
+            "name": "review",
+            "blueprint": "pipe",
+            "params": { "t1": { "text": "stored value" } }
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // One run through the task (bound to "pipe"), one direct blueprint
+    // run (no task bound to "solo").
+    let (status, raw) = call_raw(
+        &h,
+        "POST",
+        "/api/tasks/review/run",
+        Some(serde_json::json!({})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    assert!(raw.contains("event: run_finished"), "{raw}");
+    let (status, raw) = call_raw(
+        &h,
+        "POST",
+        "/api/blueprints/solo/run",
+        Some(serde_json::json!({ "inputs": { "t1": "direct" } })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    assert!(raw.contains("event: run_finished"), "{raw}");
+
+    // The aggregated endpoint must not be swallowed by /api/tasks/:name.
+    let (status, body) = call(&h, "GET", "/api/tasks/runs", None, Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["count"], 2, "{body}");
+    let runs = body["data"].as_array().unwrap();
+    let pipe_run = runs
+        .iter()
+        .find(|r| r["blueprint"] == "pipe")
+        .expect("pipe run listed");
+    assert_eq!(pipe_run["task"], "review");
+    assert_eq!(pipe_run["status"], "ok");
+    assert!(pipe_run["id"].as_str().is_some());
+    assert!(pipe_run["started_at"].as_str().is_some());
+    let solo_run = runs
+        .iter()
+        .find(|r| r["blueprint"] == "solo")
+        .expect("solo run listed");
+    assert!(solo_run["task"].is_null());
+
+    let (status, body) = call(&h, "GET", "/api/tasks/runs?limit=1", None, Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["count"], 1, "{body}");
+
+    // Another user of the same store sees none of these runs.
+    let other_id = store
+        .admin()
+        .users
+        .create("other@example.com", "Other", "local", Some(b"hash"))
+        .await
+        .expect("create other user");
+    let other_session = store
+        .admin()
+        .sessions
+        .create(other_id, Duration::from_secs(3600), None, None)
+        .await
+        .expect("create other session");
+    let other_bearer = format!(
+        "Bearer {}",
+        other_session.plaintext_token.clone().expect("token")
+    );
+    let (status, body) = call(&h, "GET", "/api/tasks/runs", None, Some(&other_bearer)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["count"], 0, "{body}");
+
+    // Unauthenticated → 401.
+    let (status, _) = call(&h, "GET", "/api/tasks/runs", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

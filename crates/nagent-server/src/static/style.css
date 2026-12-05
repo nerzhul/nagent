@@ -6974,6 +6974,33 @@ kbd {
   gap: 1rem;
   align-items: start;
 }
+.tasks-active-run {
+  margin-top: 1.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-bg, transparent);
+}
+.tasks-active-run[data-state="failed"] {
+  border-color: var(--error);
+}
+.tasks-run-output {
+  margin-top: 0.75rem;
+  max-height: 320px;
+  overflow: auto;
+}
+.tasks-runs {
+  margin-top: 1.5rem;
+}
+.tasks-run-status[data-state="ok"] {
+  color: var(--ok);
+}
+.tasks-run-status[data-state="failed"] {
+  color: var(--error);
+}
+.tasks-run-status[data-state="running"] {
+  color: var(--accent-2);
+}
 .tasks-list {
   list-style: none;
   margin: 0;

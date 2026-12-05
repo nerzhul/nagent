@@ -8,6 +8,8 @@
 //! - `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:name`,
 //!   `GET /api/tasks/:name/blueprint`, `POST /api/tasks/:name/run` (SSE,
 //!   runs the blueprint with the task's stored input params)
+//! - `GET /api/tasks/runs?limit=N` — recent runs across all blueprints,
+//!   joined with blueprint/task names for the tasks view's run list
 //!
 //! All routes sit on the auth-protected subtree (they inherit
 //! `RequireAuth` + CSRF); every handler additionally re-checks CSRF on
@@ -20,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -543,10 +545,28 @@ fn run_to_json(r: &nagent_db::BlueprintRunRow) -> Value {
     })
 }
 
+fn recent_run_to_json(r: &nagent_db::RecentRunRow) -> Value {
+    json!({
+        "id": r.id.to_string(),
+        "blueprint_id": r.blueprint_id.to_string(),
+        "blueprint": r.blueprint,
+        "task": r.task,
+        "status": r.status,
+        "error": r.error,
+        "started_at": r.started_at.to_rfc3339(),
+        "finished_at": r.finished_at.map(|t| t.to_rfc3339()),
+    })
+}
+
 #[derive(Debug, Deserialize)]
 pub struct RunPath {
     pub name: String,
     pub run_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecentRunsQuery {
+    limit: Option<i64>,
 }
 
 pub async fn list_runs_handler(
@@ -569,6 +589,23 @@ pub async fn list_runs_handler(
         .await
         .map_err(AuthError::from)?;
     let data: Vec<Value> = runs.iter().map(run_to_json).collect();
+    Ok(Json(json!({ "data": data, "count": runs.len() })).into_response())
+}
+
+pub async fn list_recent_runs_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Query(query): Query<RecentRunsQuery>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let limit = query.limit.unwrap_or(25).clamp(1, 100);
+    let runs = store
+        .for_user(user.id)
+        .blueprints()
+        .list_recent_runs(limit)
+        .await
+        .map_err(AuthError::from)?;
+    let data: Vec<Value> = runs.iter().map(recent_run_to_json).collect();
     Ok(Json(json!({ "data": data, "count": runs.len() })).into_response())
 }
 
@@ -975,6 +1012,7 @@ pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/blueprints/:name/runs/:run_id",
             get(get_run_handler).delete(delete_run_handler),
         )
+        .route("/api/tasks/runs", get(list_recent_runs_handler))
         .route(
             "/api/tasks",
             get(list_tasks_handler).post(create_task_handler),

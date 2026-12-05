@@ -391,6 +391,24 @@ pub struct NewBlueprintRun {
     pub inputs: String,
 }
 
+/// One recent run across all of a user's blueprints, joined with the
+/// blueprint's name and — when a task is bound to that blueprint — the
+/// task's name. Feeds the tasks view's "recent runs" list; `inputs` and
+/// `result` are deliberately left out (the per-blueprint `get_run`
+/// endpoint serves the full row).
+#[derive(Debug, Clone)]
+pub struct RecentRunRow {
+    pub id: Uuid,
+    pub blueprint_id: Uuid,
+    pub blueprint: String,
+    pub task: Option<String>,
+    /// `"running"` | `"ok"` | `"failed"`.
+    pub status: String,
+    pub error: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
 // ---- Per-user MCP servers (plan 1796030114001 phase 2) -----------------
 
 /// One row of the `mcp_servers` table: a user-registered remote MCP
