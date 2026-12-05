@@ -132,6 +132,12 @@ export {
   refreshServerSessionId,
   getServerSessionId,
 } from "/static/chat/server-session.js";
+import {
+  chatMessagesEnabled,
+  appendMessageToServer,
+  editMessageOnServer,
+  migrateAllSessionsToServer,
+} from "/static/chat/server-sync.js";
 
 // ---- Session storage -------------------------------------------------------
 //
@@ -938,128 +944,6 @@ async function regenerateLastAssistant() {
       const userText = h[i].content;
       enqueueTurn(() => streamReply(sid, userText));
       return;
-    }
-  }
-}
-
-// ---- Server-side message store helpers -----------------------------------
-//
-// Plan 1791464974103 §1.4: the localStorage copy of every
-// session is a hydration cache, not the only source of truth.
-// On the first authenticated load, every not-yet-migrated
-// session is POSTed to `/v1/chat/session/:sid/messages` (one
-// message at a time so a transient failure retries the tail
-// only). Subsequent appends / edits go through the same route.
-//
-// Every helper below is a no-op when the server does not
-// advertise the `chat_messages` feature (a build without the
-// migration; the UI keeps using localStorage only).
-
-function chatMessagesEnabled() {
-  return Boolean(window.__nagentFeatures && window.__nagentFeatures.chat_messages);
-}
-
-async function appendMessageToServer(sessionId, msg) {
-  if (!chatMessagesEnabled()) return null;
-  if (!msg.content || !msg.content.trim()) return null;
-  const serverSid = await getServerSessionId();
-  const resp = await fetch(`/v1/chat/session/${serverSid}/messages`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...window.nagentAuth?.csrfHeaders(),
-    },
-    body: JSON.stringify({
-      role: msg.role,
-      content: msg.content,
-      model: msg.model || null,
-      reasoning: msg.reasoning || undefined,
-    }),
-  });
-  if (!resp.ok) {
-    throw await asHttpError(resp, "appendMessageToServer");
-  }
-  const body = await resp.json();
-  return body.id || null;
-}
-
-async function editMessageOnServer(sessionId, messageId, content, version) {
-  if (!chatMessagesEnabled()) {
-    // Local-only edit (localStorage is the only source of
-    // truth on builds without the table).
-    return { id: messageId, content, version };
-  }
-  const serverSid = await getServerSessionId();
-  const resp = await fetch(
-    `/v1/chat/session/${serverSid}/messages/${messageId}`,
-    {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        ...window.nagentAuth?.csrfHeaders(),
-      },
-      body: JSON.stringify({ content, version }),
-    },
-  );
-  if (!resp.ok) {
-    throw await asHttpError(resp, "editMessageOnServer");
-  }
-  return await resp.json();
-}
-
-async function asHttpError(resp, ctx) {
-  const body = await resp.text().catch(() => "");
-  const e = new Error(`${ctx}: HTTP ${resp.status} ${body}`);
-  e.status = resp.status;
-  e.body = body;
-  return e;
-}
-
-async function migrateSessionToServer(sessionId) {
-  if (!chatMessagesEnabled()) return;
-  if (isMigrated(sessionId)) return;
-  const history = loadHistory(sessionId);
-  if (!history.length) {
-    markMigrated(sessionId);
-    return;
-  }
-  const serverSid = await getServerSessionId();
-  for (const msg of history) {
-    if (!msg.role || !["user", "assistant", "system"].includes(msg.role)) {
-      // Skip tool traces / malformed rows — the server
-      // CHECK constraint would refuse them.
-      continue;
-    }
-    try {
-      await fetch(`/v1/chat/session/${serverSid}/messages`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...window.nagentAuth?.csrfHeaders(),
-        },
-        body: JSON.stringify({
-          role: msg.role,
-          content: msg.content || "",
-          model: msg.model || null,
-          reasoning: msg.reasoning || undefined,
-        }),
-      });
-    } catch (e) {
-      // Don't mark migrated on failure — the next load retries
-      // the tail.
-      console.warn("chat.js: migrateSessionToServer POST failed", e);
-      return;
-    }
-  }
-  markMigrated(sessionId);
-}
-
-async function migrateAllSessionsToServer() {
-  if (!chatMessagesEnabled()) return;
-  const sessions = loadSessions();
-  for (const s of sessions) {
-    if (!isMigrated(s.id)) {
-      await migrateSessionToServer(s.id);
     }
   }
 }
