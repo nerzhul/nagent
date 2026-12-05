@@ -17,13 +17,15 @@ visitors never see the chat/voice controls at all — see §8.
 
 ## 1. Top-level structure
 
-### 1.1 Modes (Transcript / Discussion)
+### 1.1 Modes (Welcome / Transcript / Discussion / Tasks / Blueprints / Settings / Stories / PRs)
 
-- A `role="tablist"` toggle in the header switches between the two views
-  (`#mode-transcript-btn`, `#mode-discussion-btn`).
+- A `role="tablist"` toggle in the sidebar switches between the views
+  (`#mode-welcome-btn`, `#mode-transcript-btn`, `#mode-discussion-btn`, …).
 - The active mode is persisted in `localStorage` under `nagent.mode`
-  (`crates/nagent-server/src/static/mode.js`); the toggle is rehydrated before
-  listeners are wired so the first paint already reflects the saved mode.
+  (`crates/nagent-server/src/static/mode.js`) and mirrored into
+  `location.hash` (`#/mode`, `#/settings/<section>` — see §1.7), so every
+  view has a shareable URL; the toggle is rehydrated before listeners are
+  wired so the first paint already reflects the saved mode.
 - A `modechange` `CustomEvent` is dispatched on `document` whenever the
   mode flips; `chat.js` listens for it to lazily hydrate the model list
   and history on first entry to Discussion.
@@ -35,8 +37,8 @@ visitors never see the chat/voice controls at all — see §8.
   (`crates/nagent-server/src/static/shortcut-stories.js` reads
   `GET /api/integrations/shortcut` and calls
   `__nagentMode.setStoriesEnabled`). A persisted `stories` mode with
-  the tab hidden falls back to Transcript instead of showing an empty
-  view. The tab's content comes from the pure-API endpoints
+  the tab hidden falls back to the default mode (Welcome) instead of
+  showing an empty view. The tab's content comes from the pure-API endpoints
   `/api/integrations/shortcut/stories…` — never through the LLM.
   Clicking a story opens its detail in a modal overlay (× / backdrop /
   Esc to close); each list row carries a quiet icon-only "↗" link
@@ -47,6 +49,20 @@ visitors never see the chat/voice controls at all — see §8.
   to the caller (`owner:<mention_name>` ANDed with the free-text
   filter) and hides done stories unless the "Include done" checkbox
   is ticked.
+- **Adding a new view/mode — checklist** (missing any step is the
+  classic "the new panel shows on top of every other panel" bug):
+  1. `<main id="view-x" class="view" hidden>` inside
+     `<template id="app-shell-template">` + a `#mode-x-btn` tab in
+     `#mode-toggle`;
+  2. the `x` entry in `VALID_MODES` + `PAIRS` in `mode.js` (plus its
+     `#/x` hash route via `router.js`);
+  3. **`#view-x[hidden]` added to the high-specificity hide rule in
+     `style.css`** — the global `main { display: block }` rule beats
+     the user-agent `[hidden] { display: none }`, so without the ID
+     selector the hidden view stays visible on every panel;
+  4. `<main id="view-x"` added to the inside-template assertion list
+     in `tests/static_assets.rs` (`index_html_wraps_app_shell_in_template`)
+     and a `[hidden]` guard in `css_hides_inactive_view_with_higher_specificity`.
 
 ### 1.2 Header and version display
 
@@ -189,6 +205,52 @@ or `AudioCapture` — only the DOM anchor changes.
   (danger confirm) and `nagentPrompt(message, defaultValue, opts)`
   (text input dialog) — the app-wide replacement for the raw
   `window.confirm` / `window.prompt` / `alert()` calls.
+
+### 1.7 URL routes (hash-based) and the Welcome view
+
+- Every view has a shareable hash route: `#/welcome`, `#/transcript`,
+  `#/discussion`, `#/tasks`, `#/blueprints`, `#/settings` and
+  `#/settings/<section>` (`privacy` / `llm` / `integrations` / `mcp`),
+  plus the conditional `#/stories` and `#/prs`.
+- `static/router.js` (included **before** `mode.js`) owns the hash side:
+  `hashchange` → `__nagentMode.show(mode, section)`. A deep link present
+  at load is held as `__nagentRouter.pending` and applied on
+  `app-shell-mounted` with `dispatch: false`, so no spurious initial
+  `modechange` fires. Unknown hashes fall back to the default mode and
+  the hash is rewritten to match. Hash routing (not the History API) is
+  deliberate: the server serves the shell only at `/` and `/index.html`
+  (`crates/nagent-server/src/http/mod.rs`), so path-based routes would
+  404 on refresh.
+- `mode.js` mirrors the active view back into `location.hash` via
+  `history.replaceState` (which does not fire `hashchange`, so there is
+  no loop) on every `applyMode` / `applySettingsSection`.
+  `localStorage["nagent.mode"]` stays as the no-hash fallback; both
+  stores are written on every navigation. Mode-button and settings-rail
+  clicks only set `location.hash`; the `hashchange` handler applies the
+  mode, so `modechange` / `settingssectionchange` are still dispatched
+  exactly once per navigation.
+- The **Welcome** view (`#view-welcome`, first sidebar tab
+  `#mode-welcome-btn`) is the default mode for fresh profiles
+  (`DEFAULT_MODE = "welcome"` in `mode.js`; a stored `nagent.mode` still
+  wins, so existing users land where they left off).
+- The Welcome view renders a widget grid (`#welcome-widgets`, Vue mount
+  `welcome-view.js`) fed by the classic module `welcome.js`:
+  - **PRs card** — `GET /api/integrations/github/prs?state=open&limit=1`,
+    response envelope `{ data: { total, count, prs, … } }` (the handler
+    wraps the client payload in `data`); the card reads `data.total`,
+    which the server computes before the limit truncation, so `limit=1`
+    is enough. Links to `#/prs`.
+  - **Stories card** — `GET /api/integrations/shortcut/stories?limit=1`,
+    reads `data.total` (falling back to `data.count`); links to
+    `#/stories`.
+  - Both cards are gated on the same `show_dashboard` flags as their
+    tabs (`__nagentMode.prsEnabled()` / `storiesEnabled()`); when the tab
+    is disabled the card shows a "Connect in Settings" state linking to
+    `#/settings/integrations`. States: loading / ok / zero / error /
+    disabled. Counts reload on entering the view, on
+    `integrationsupdated`, and on `dashboardflags` (dispatched by
+    `mode.js` whenever a dashboard tab is shown/hidden). Pure-API
+    endpoints only — never the LLM.
 
 ## 2. Audio capture pipeline (shared)
 
@@ -1194,7 +1256,8 @@ from `chat.js` on boot.
 
 | Key                                | Used by        | Purpose                          |
 |------------------------------------|----------------|----------------------------------|
-| `nagent.mode`                      | mode.js        | Active mode                      |
+| `nagent.mode`                      | mode.js        | Active mode (no-hash fallback)   |
+| `location.hash` (`#/mode`, `#/settings/<section>`) | router.js / mode.js | Shareable URL mirror of the active view (see §1.7) |
 | `nagent.audio.inactivityEnabled`   | app.js         | Inactivity checkbox              |
 | `nagent.chat.sessions`             | chat-sessions  | Sidebar metadata                 |
 | `nagent.chat.active`               | chat-sessions  | Active session id                |

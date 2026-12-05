@@ -5243,12 +5243,10 @@ async function clearChat() {
 // that event sees the live element and the wire-up happens
 // automatically.
 
-let _formWired = false;
 function wireFormOnce() {
-  if (_formWired) return;
   const form = document.getElementById("chat-form");
-  if (!form) return;
-  _formWired = true;
+  if (!form || form.__nagentWired) return;
+  form.__nagentWired = true;
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     sendTyped();
@@ -6347,12 +6345,10 @@ function renderSessionList() {
 // handler, with an idempotency guard so a duplicate dispatch from
 // `auth.js` does not stack two click handlers on the same button.
 
-let _chatSidebarWired = false;
 function wireChatSidebarOnce() {
-  if (_chatSidebarWired) return;
   const btn = document.getElementById("chat-new-session");
-  if (!btn) return;
-  _chatSidebarWired = true;
+  if (!btn || btn.__nagentWired) return;
+  btn.__nagentWired = true;
   btn.addEventListener("click", newSession);
 }
 window.addEventListener("app-shell-mounted", wireChatSidebarOnce);
@@ -6499,17 +6495,15 @@ function handleLlmResetClick() {
   );
 }
 
-let _locationWired = false;
 function wireLocationControlsOnce() {
-  if (_locationWired) return;
   // Re-query here instead of trusting the module-level `lazyEl`
   // proxies: the listener may fire while the shell is still being
   // cloned (defence in depth — today auth.js dispatches the event
   // AFTER `appendChild`, but the contract is "elements are
   // mountable" rather than "elements exist synchronously").
   const shareBtn = document.getElementById("chat-location-share");
-  if (!shareBtn) return;
-  _locationWired = true;
+  if (!shareBtn || shareBtn.__nagentWired) return;
+  shareBtn.__nagentWired = true;
   shareBtn.addEventListener("click", handleShareLocationClick);
   document.getElementById("chat-location-pill")
     ?.addEventListener("click", openAdvancedForLocation);

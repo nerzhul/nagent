@@ -1,6 +1,58 @@
 # Plan — Shareable URL routes + welcome dashboard widgets
 
-Status: **not started** (plan only — no code changed yet).
+Status: **phases 1–4 implemented and green** (uncommitted, working tree).
+Phase 5 (pretty URLs) intentionally not done.
+
+Implemented:
+
+- Phase 1 — `static/router.js` (hash router: `hashchange` →
+  `__nagentMode.show`, deep-link `pending` applied on
+  `app-shell-mounted`, invalid hashes rewritten) + `mode.js` hash mirror
+  via `history.replaceState` (`syncHashFromDom`), `show()` /
+  `resyncHash` exports, `dashboardflags` event, clicks navigate through
+  `location.hash` so `modechange` fires exactly once. Hash routes:
+  `#/welcome`, `#/transcript`, …, `#/settings/<section>`, `#/stories`,
+  `#/prs`. Verified with a Deno DOM-stub harness (26 checks: boot
+  default, click nav, deep links, disabled-tab fallback, reload
+  semantics hash-wins/storage-fallback).
+- Phase 2 — `welcome` mode (`DEFAULT_MODE = "welcome"`, stored mode
+  still wins), `#view-welcome` + `#mode-welcome-btn` in the shell
+  template, `welcome-view.js` Vue mount on `#welcome-widgets`,
+  `welcome.js` data layer, `.welcome-*` CSS cards.
+- Phase 3 — PR card reads `data.total` from
+  `GET /api/integrations/github/prs?state=open&limit=1` (envelope
+  `{ data: { total, count, prs } }`; `total` is computed before the
+  limit truncation in `nagent-github` client.rs, both single- and
+  multi-account paths) and links to `#/prs`; stories card reads
+  `data.total ?? data.count` from
+  `GET /api/integrations/shortcut/stories?limit=1` and links to
+  `#/stories`. Both gated on `prsEnabled()` / `storiesEnabled()` with a
+  "Connect in Settings" disabled state → `#/settings/integrations`.
+  Fixed after review: PR count initially read `body.total` (undefined)
+  and always showed 0 — now unwraps `body.data`.
+- Phase 4 — 5 new substring guards in `tests/static_assets.rs`
+  (router wiring, index.html markers + script order, mode.js default /
+  hash sync / dashboardflags, welcome.js endpoints + `data` unwrap,
+  welcome CSS incl. 720px collapse), `#view-welcome[hidden]` added to
+  the high-specificity hide rule (the "new panel visible on every
+  panel" pitfall — `main { display: block }` beats UA `[hidden]`) and to
+  `css_hides_inactive_view_with_higher_specificity`; `docs/ui_features.md`
+  §1.1 checklist for adding a view, new §1.7 (routes + welcome), §7.2
+  hash row.
+
+Gates: `cargo fmt`, `cargo build --workspace --all-targets` zero
+warnings, `cargo clippy --workspace --all-targets -- -D warnings` clean,
+`cargo test -p nagent-server` all 30 test binaries ok (incl. 49/49
+static_assets), `cargo audit` no vulnerabilities, `deno lint` clean on
+the new files. `cargo test --workspace` has one PRE-EXISTING failure
+unrelated to this plan: `nagent-agents` loopback
+`repo_account_resolution_tries_accounts_and_caches` fails with
+left=4/right=3 whenever `github-agent` feature is unified in (e.g.
+`cargo test -p nagent-agents -p nagent-server`, because nagent-server's
+default features pull `nagent-agents/all-agents`); reproduces on
+pristine HEAD with `--features github-agent` alone. Not touched here
+(AGENTS.md §3 arbitration: needs a user decision).
+
 
 Related: `.kilo/plans/1796392906641-vue3-ui-adoption.md` (the in-DOM Vue 3
 mount pattern this plan reuses), `crates/nagent-server/tests/static_assets.rs`

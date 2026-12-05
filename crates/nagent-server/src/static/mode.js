@@ -1,8 +1,10 @@
-// nagent — mode toggle (Transcript / Discussion / Tasks / Settings / Stories / PRs).
+// nagent — mode toggle (Welcome / Transcript / Discussion / Tasks / Settings / Stories / PRs).
 //
-// Six views, only one visible at a time. The active mode is
+// Eight views, only one visible at a time. The active mode is
 // persisted in `localStorage` so a reload lands the user where
-// they left off. `applyMode` flips the DOM nodes by-id from the
+// they left off, and mirrored into `location.hash` (`#/mode`,
+// `#/settings/<section>`) by `router.js` so every view has a
+// shareable URL. `applyMode` flips the DOM nodes by-id from the
 // PAIRS table without any per-mode branching.
 //
 // The Stories and PRs views are special: their tabs only exist
@@ -27,8 +29,8 @@
   "use strict";
 
   const STORAGE_KEY = "nagent.mode";
-  const VALID_MODES = new Set(["transcript", "discussion", "tasks", "blueprints", "settings", "stories", "prs"]);
-  const DEFAULT_MODE = "transcript";
+  const VALID_MODES = new Set(["welcome", "transcript", "discussion", "tasks", "blueprints", "settings", "stories", "prs"]);
+  const DEFAULT_MODE = "welcome";
   // Whether the Stories / PRs tabs are currently available (driven
   // by the integrations' `show_dashboard` checkboxes — see
   // shortcut-stories.js / github-prs.js). Read by `applyMode` so a
@@ -40,6 +42,7 @@
   // list of modes is the only source of truth — `applyMode` walks
   // it and flips `hidden` / `aria-selected` per pair.
   const PAIRS = {
+    welcome:    { btn: "mode-welcome-btn",    view: "view-welcome"    },
     transcript: { btn: "mode-transcript-btn", view: "view-transcript" },
     discussion: { btn: "mode-discussion-btn", view: "view-discussion" },
     tasks:      { btn: "mode-tasks-btn",      view: "view-tasks"      },
@@ -92,6 +95,41 @@
     } catch (_e) { /* same fallback rationale as writeStoredMode */ }
   }
 
+  // Mirror the active mode / settings section into `location.hash`
+  // via replaceState (which does NOT fire `hashchange`, so there is
+  // no loop with router.js). Skipped while router.js still holds a
+  // pending deep link to apply — otherwise the boot-time applyMode
+  // would clobber `#/prs` with the stored mode before router.js runs.
+  function syncHashFromDom() {
+    const router = globalThis.__nagentRouter;
+    if (router && router.pending && router.pending.mode) return;
+    const mode = activeMode();
+    const section = mode === "settings" ? activeSettingsSection() : "";
+    const h = "#/" + mode + (section ? "/" + section : "");
+    try {
+      if (location.hash !== h) {
+        history.replaceState(null, "", location.pathname + location.search + h);
+      }
+    } catch (_e) { /* sandboxed iframe: URL stays stale, navigation still works */ }
+  }
+
+  // Single entry point used by router.js (hashchange / deep link) and
+  // by the `__nagentRouter.go` fallback: validate the mode, persist
+  // it, apply it, and apply the settings section when relevant.
+  // `applyMode` / `applySettingsSection` take care of the hash sync.
+  function show(mode, section, { dispatch = true } = {}) {
+    const valid = VALID_MODES.has(mode);
+    const m = valid ? mode : DEFAULT_MODE;
+    if (valid) writeStoredMode(m);
+    if (activeMode() !== m) applyMode(m, { dispatch });
+    else syncHashFromDom();
+    if (m === "settings") {
+      const sec = section || readStoredSection();
+      writeStoredSection(sec);
+      applySettingsSection(sec, { dispatch });
+    }
+  }
+
   // Show the requested section in the right pane and mark the
   // matching rail button as selected. Unknown section ids fall back
   // to `SECTION_DEFAULT` so a stale localStorage value from an older
@@ -123,6 +161,7 @@
         }),
       );
     }
+    if (activeMode() === "settings") syncHashFromDom();
   }
 
   function activeSettingsSection() {
@@ -155,14 +194,19 @@
         new CustomEvent("modechange", { detail: { mode: active } }),
       );
     }
+    syncHashFromDom();
   }
 
   function onClick(mode) {
     return () => {
       const current = activeMode();
       if (mode === current) return;
-      writeStoredMode(mode);
-      applyMode(mode);
+      const router = globalThis.__nagentRouter;
+      if (router && router.go) router.go(mode, "");
+      else {
+        writeStoredMode(mode);
+        applyMode(mode);
+      }
     };
   }
 
@@ -215,8 +259,12 @@
       if (!section || btn.__sectionWired) continue;
       btn.__sectionWired = true;
       btn.addEventListener("click", () => {
-        writeStoredSection(section);
-        applySettingsSection(section);
+        const router = globalThis.__nagentRouter;
+        if (router && router.go) router.go("settings", section);
+        else {
+          writeStoredSection(section);
+          applySettingsSection(section);
+        }
       });
     }
   }
@@ -261,6 +309,11 @@
       writeStoredMode(DEFAULT_MODE);
       applyMode(DEFAULT_MODE);
     }
+    document.dispatchEvent(
+      new CustomEvent("dashboardflags", {
+        detail: { stories: storiesEnabled, prs: prsEnabled },
+      }),
+    );
   }
 
   // Same as `setStoriesEnabled` but for the GitHub "PRs" tab (called
@@ -277,6 +330,11 @@
       writeStoredMode(DEFAULT_MODE);
       applyMode(DEFAULT_MODE);
     }
+    document.dispatchEvent(
+      new CustomEvent("dashboardflags", {
+        detail: { stories: storiesEnabled, prs: prsEnabled },
+      }),
+    );
   }
 
   // Export a tiny read-only handle for chat.js to detect re-entries
@@ -285,6 +343,8 @@
   globalThis.__nagentMode = {
     current: () => activeMode(),
     settingsSection: () => activeSettingsSection(),
+    show,
+    resyncHash: syncHashFromDom,
     showSettingsSection: (section) => {
       writeStoredSection(section);
       applySettingsSection(section);

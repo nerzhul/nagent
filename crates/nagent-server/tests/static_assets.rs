@@ -641,10 +641,13 @@ async fn css_hides_inactive_view_with_higher_specificity() {
     // anchor would just force a future formatter refactor to fight
     // this test.
     assert!(
-        css.contains("#view-transcript[hidden]")
+        css.contains("#view-welcome[hidden]")
+            && css.contains("#view-transcript[hidden]")
             && css.contains("#view-discussion[hidden]")
+            && css.contains("#view-stories[hidden]")
+            && css.contains("#view-prs[hidden]")
             && css.contains("display: none"),
-        "style.css no longer carries the high-specificity `[hidden] {{ display: none }}` rule for both view IDs. Without it, the `#view-discussion {{ display: flex }}` rule wins on specificity and the inactive view stays visible after a mode switch."
+        "style.css no longer carries the high-specificity `[hidden] {{ display: none }}` rule for every view ID. Without the new view's ID in the selector list, the global `main {{ display: block }}` rule beats the user-agent `[hidden]` rule and the inactive view stays visible on top of every other panel."
     );
 }
 
@@ -1608,6 +1611,7 @@ async fn index_html_wraps_app_shell_in_template() {
         "template open/close markers are out of order"
     );
     for must_be_inside in [
+        "<main id=\"view-welcome\"",
         "<main id=\"view-transcript\"",
         "<main id=\"view-discussion\"",
         "id=\"shortcuts-modal\"",
@@ -2077,5 +2081,251 @@ async fn chat_js_export_menu_handler_matches_buttons_not_only_anchors() {
         body.contains("runSessionExport(target.dataset.format)"),
         "chat.js export-menu click handler no longer forwards the format to \
          runSessionExport — the export menu is wired but inert."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn index_html_field_components_are_explicitly_closed() {
+    // Regression: `<Field ... />` self-closing custom components are not
+    // valid in an in-DOM template — the HTML parser treats them as open
+    // tags, so the second Field swallowed the following siblings and
+    // `#chat-temperature` never rendered; chat.js then read a lazyEl
+    // stub and `parseFloat(tempEl.value)` threw on every send. Every
+    // `<Field` in index.html must have a matching `</Field>`.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let opens = html.matches("<Field").count();
+    let closes = html.matches("</Field>").count();
+    assert!(
+        opens > 0 && opens == closes,
+        "index.html has {opens} `<Field` tags but {closes} `</Field>` closers — a self-closing `<Field ... />` is parsed as an open tag in an in-DOM template and hides the following fields from the DOM."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_js_wire_once_guards_survive_shell_reclones() {
+    // Regression: the wire-once guards for the chat form, the New-chat
+    // button and the location controls were module-level `let` flags.
+    // Template module scripts evaluate only once per page load, so
+    // after a shell re-clone (logout/login) the flags stayed true and
+    // the fresh elements were never re-wired — New chat went dead while
+    // document-level listeners (guarded on window) kept working. The
+    // guard must be an expando on the element itself.
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/chat.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    for flag in [
+        "let _formWired",
+        "let _chatSidebarWired",
+        "let _locationWired",
+    ] {
+        assert!(
+            !js.contains(flag),
+            "chat.js still declares the module-level guard `{flag}` — module scripts run once per page load, so the flag blocks re-wiring after a shell re-clone. Guard on the element expando instead."
+        );
+    }
+    for expando in [
+        "form.__nagentWired",
+        "btn.__nagentWired",
+        "shareBtn.__nagentWired",
+    ] {
+        assert!(
+            js.contains(expando),
+            "chat.js is missing the element-expando guard `{expando}` — without it the wire-once functions cannot tell a fresh (re-cloned) element from an already-wired one."
+        );
+    }
+}
+
+// ---- Hash routing + welcome dashboard (plan .kilo/plans/1796459854920) ------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn router_js_served_and_wires_hashchange() {
+    // router.js is the hash-routing layer: it must be served as a real
+    // JS module asset (the generic first-party-refs test covers the
+    // 200/MIME part for every referenced file; here we guard the wiring
+    // substrings so a refactor that drops the hashchange listener —
+    // and with it every shareable URL — fails CI).
+    let base = serve_once().await;
+    let body = reqwest::get(format!("{base}/static/router.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("addEventListener(\"hashchange\""),
+        "router.js no longer listens for `hashchange` — pasting `#/prs` in a new tab would not switch the view."
+    );
+    assert!(
+        body.contains("applyFromHash") && body.contains("consumePending"),
+        "router.js lost the deep-link apply path (applyFromHash/consumePending). A hard load on `#/prs` would land on the stored mode instead."
+    );
+    assert!(
+        body.contains("mode === \"settings\""),
+        "router.js no longer special-cases the `#/settings/<section>` route — deep links into a settings section would break."
+    );
+    assert!(
+        body.contains("__nagentRouter"),
+        "router.js no longer exports `__nagentRouter` — mode.js falls back to hash-less navigation and links stop being shareable."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn index_html_carries_welcome_view_and_routing_scripts_in_order() {
+    // The welcome view, its sidebar tab and the three new script tags
+    // must be present; router.js must be referenced BEFORE mode.js so
+    // the deep-link pending route is registered before mode.js's boot
+    // would mirror the stored mode into the hash.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for marker in [
+        "<main id=\"view-welcome\"",
+        "id=\"mode-welcome-btn\"",
+        "data-mode=\"welcome\"",
+        "id=\"welcome-widgets\"",
+        "src=\"/static/router.js\"",
+        "src=\"/static/mode.js\"",
+        "src=\"/static/welcome-view.js\"",
+        "src=\"/static/welcome.js\"",
+    ] {
+        assert!(
+            html.contains(marker),
+            "index.html is missing `{marker}` — the welcome view / hash router is not wired into the shell."
+        );
+    }
+    let router_pos = html.find("src=\"/static/router.js\"").unwrap();
+    let mode_pos = html.find("src=\"/static/mode.js\"").unwrap();
+    assert!(
+        router_pos < mode_pos,
+        "router.js must be included before mode.js (pos {router_pos} vs {mode_pos}) so the pending deep link exists before mode.js mirrors the stored mode into location.hash."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mode_js_defaults_to_welcome_and_mirrors_hash() {
+    // mode.js owns the mode table and the hash sync. Guards: the
+    // welcome mode is the default (fresh profiles land on it), the
+    // hash mirror exists (replaceState, no hashchange loop), and the
+    // dashboardflags event lets the welcome widgets re-gate themselves
+    // when an integration toggles `show_dashboard`.
+    let base = serve_once().await;
+    let body = reqwest::get(format!("{base}/static/mode.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("DEFAULT_MODE = \"welcome\""),
+        "mode.js no longer defaults to the welcome mode — fresh profiles would not land on the welcome panel."
+    );
+    assert!(
+        body.contains("\"welcome\"") && body.contains("mode-welcome-btn") && body.contains("view-welcome"),
+        "mode.js lost the welcome entry in VALID_MODES/PAIRS — the Welcome tab cannot be activated."
+    );
+    assert!(
+        body.contains("function syncHashFromDom(") && body.contains("history.replaceState"),
+        "mode.js no longer mirrors the active mode into location.hash — URLs would stop reflecting (and sharing) the visible view."
+    );
+    assert!(
+        body.contains("resyncHash") && body.contains("function show("),
+        "mode.js no longer exports show/resyncHash on __nagentMode — router.js could not apply deep links."
+    );
+    assert!(
+        body.contains("dashboardflags"),
+        "mode.js no longer dispatches `dashboardflags` — the welcome widgets would not refresh when a dashboard tab is enabled/disabled."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn welcome_js_fetches_pr_and_story_counts_with_limit_1() {
+    // The welcome widgets read the PR/story counts from the pure-API
+    // list endpoints with `limit=1`: the server computes `total`
+    // before truncating (nagent-github client.rs) / passes through the
+    // Shortcut search `total`, so one cheap cached call yields the real
+    // count. Guards pin both endpoints and the `__nagentWelcome` hook.
+    let base = serve_once().await;
+    let body = reqwest::get(format!("{base}/static/welcome.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("/api/integrations/github/prs") && body.contains("state=open&limit=1"),
+        "welcome.js no longer fetches the open-PR count via `/api/integrations/github/prs?state=open&limit=1` — the PR widget would have no data source."
+    );
+    assert!(
+        body.contains("body?.data ?? body"),
+        "welcome.js no longer unwraps the `{{ data: … }}` envelope on the PR list response — `GET /api/integrations/github/prs` returns `{{ data: {{ total, count, prs, … }} }}`, so reading `body.total` directly is undefined and the widget would always show 0."
+    );
+    assert!(
+        body.contains("/api/integrations/shortcut/stories") && body.contains("limit=1"),
+        "welcome.js no longer fetches the story count via `/api/integrations/shortcut/stories?limit=1` — the stories widget would have no data source."
+    );
+    assert!(
+        body.contains("__nagentWelcome") && body.contains("prsEnabled") && body.contains("storiesEnabled"),
+        "welcome.js lost the Vue hook or the show_dashboard gating — widgets would render even when the PRs/Stories tabs are disabled."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn welcome_view_and_css_carry_widget_contract() {
+    // welcome-view.js mounts the widget grid and pushes state through
+    // `__nagentWelcome`; style.css must carry the card BEM classes plus
+    // the mobile single-column collapse inside the 720px media query.
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/welcome-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        js.contains("__nagentWelcome") && js.contains("#welcome-widgets") && js.contains("nagent:welcome-view-ready"),
+        "welcome-view.js lost the hook, the mount point or the ready event — welcome.js could not push widget state into the grid."
+    );
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for cls in [
+        ".welcome-grid",
+        ".welcome-card",
+        ".welcome-card-count",
+        ".welcome-card--error",
+    ] {
+        assert!(
+            css.contains(cls),
+            "style.css no longer defines `{cls}` — the welcome widgets render unstyled."
+        );
+    }
+    // rfind: an unrelated 720px media query exists earlier in the file;
+    // the welcome collapse block is appended at the end.
+    let media_pos = css
+        .rfind("@media (max-width: 720px)")
+        .expect("style.css is missing the 720px media query");
+    let block = &css[media_pos..media_pos + 400.min(css.len() - media_pos)];
+    assert!(
+        block.contains(".welcome-grid") && block.contains("grid-template-columns: 1fr"),
+        "the 720px media query no longer collapses .welcome-grid to a single column — mobile users get a horizontally cramped widget grid."
     );
 }

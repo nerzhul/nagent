@@ -760,6 +760,7 @@ select, input[type="checkbox"] {
  *     the global `display: block` won and `[hidden]` was a no-op.
  *     Adding `#view-settings[hidden]` to this rule restores the
  *     tab behaviour for every mode. */
+#view-welcome[hidden],
 #view-transcript[hidden],
 #view-discussion[hidden],
 #view-tasks[hidden],
@@ -8007,4 +8008,84 @@ dialog.confirm-dialog[open]::backdrop {
   margin: 0;
   font-size: 0.8rem;
   opacity: 0.85;
+}
+
+.welcome-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.welcome-header h2 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+.welcome-sub {
+  margin: 0.2rem 0 0;
+  color: var(--fg-mute);
+  font-size: 0.9rem;
+}
+.welcome-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.9rem;
+}
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 1rem 1.1rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-refined);
+  border-radius: 0.7rem;
+  color: var(--fg);
+  text-decoration: none;
+  transition: transform 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+.welcome-card:hover,
+.welcome-card:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  background: var(--bg-elev-2);
+  outline: none;
+}
+.welcome-card-icon {
+  width: 22px;
+  height: 22px;
+  color: var(--accent);
+}
+.welcome-card-count {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.welcome-card-label {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.welcome-card-hint {
+  font-size: 0.78rem;
+  color: var(--fg-mute);
+}
+.welcome-card--ok .welcome-card-count {
+  color: var(--accent-2);
+}
+.welcome-card--loading .welcome-card-count,
+.welcome-card--disabled .welcome-card-count {
+  color: var(--fg-mute);
+}
+.welcome-card--zero .welcome-card-count {
+  color: var(--fg-mute);
+}
+.welcome-card--error {
+  border-color: var(--error);
+}
+.welcome-card--error .welcome-card-icon,
+.welcome-card--error .welcome-card-count {
+  color: var(--error);
+}
+@media (max-width: 720px) {
+  .welcome-grid {
+    grid-template-columns: 1fr;
+  }
 }
