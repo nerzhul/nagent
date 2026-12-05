@@ -1,13 +1,13 @@
 import { reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi, formatDateTime } from "/static/vue-support.js";
-import { Markdown } from "/static/vue-components.js";
+import { Markdown, PageHeader, StatusPill } from "/static/vue-components.js";
 
 const LIST_PATH = "/api/tasks";
 const BLUEPRINTS_PATH = "/api/blueprints";
 const RECENT_RUNS_PATH = "/api/tasks/runs?limit=25";
 
 const TasksView = {
-  components: { Markdown },
+  components: { Markdown, PageHeader, StatusPill },
   setup() {
     const api = useApi();
     const tabVisible = ref(window.__nagentMode?.current?.() === "tasks");

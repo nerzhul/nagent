@@ -226,6 +226,37 @@ export const DropdownMenu = {
 // `type: "textarea"` renders a <textarea>; anything else is an <input>.
 // All control attributes are declared props so they do NOT fall through
 // onto the root <label>.
+export const PageHeader = {
+  props: {
+    title: { type: String, required: true },
+    subtitle: { type: String, default: "" },
+    crumb: { type: String, default: "nagent" },
+  },
+  template: `
+    <header class="tasks-header page-header">
+      <div class="tasks-header-text">
+        <nav class="page-header-crumb" aria-label="Breadcrumb">{{ crumb }} <span aria-hidden="true">›</span> {{ title }}</nav>
+        <h2>{{ title }}</h2>
+        <p v-if="$slots.subtitle" class="tasks-sub"><slot name="subtitle"></slot></p>
+        <p v-else-if="subtitle" class="tasks-sub">{{ subtitle }}</p>
+      </div>
+      <div class="tasks-header-actions"><slot name="actions"></slot></div>
+    </header>`,
+};
+
+export const StatusPill = {
+  props: {
+    state: { type: String, default: "muted" },
+    label: { type: String, default: "" },
+  },
+  computed: {
+    text() {
+      return this.label || this.state;
+    },
+  },
+  template: `<span class="status-pill" :data-state="state">{{ text }}</span>`,
+};
+
 export const Field = {
   props: {
     label: { type: String, default: "" },

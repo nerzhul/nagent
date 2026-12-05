@@ -20,10 +20,13 @@ export const store = reactive({
   sidebar: { collapsed: false, loggingOut: false },
   versions: { backend: "…", frontend: "…" },
   features: null,
+  ui: { theme: "auto" },
 });
 
 const collapsedRaw = useLocalStorage("nagent.sidebar.collapsed", "0");
 store.sidebar.collapsed = collapsedRaw.value === "1";
+
+if (window.__nagentTheme?.mode) store.ui.theme = window.__nagentTheme.mode();
 
 // Two-way bridge between the raw "1"/"0" storage format (read at clone
 // time by mode.js) and the boolean store slice: the sidebar toggle

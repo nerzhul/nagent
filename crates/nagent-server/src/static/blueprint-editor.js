@@ -267,7 +267,7 @@
     els.canvas.textContent = "";
     const defs = svgEl("defs", {}, els.canvas);
     const pattern = svgEl("pattern", { id: "bp-grid", width: 24, height: 24, patternUnits: "userSpaceOnUse" }, defs);
-    svgEl("path", { d: "M 24 0 L 0 0 0 24", fill: "none", stroke: "var(--bp-grid, #2a2f3a)", "stroke-width": 1 }, pattern);
+    svgEl("path", { d: "M 24 0 L 0 0 0 24", fill: "none", style: "stroke: var(--bp-grid, var(--border));", "stroke-width": 1 }, pattern);
     const vp = svgEl("g", { id: "bp-viewport" }, els.canvas);
     svgEl("rect", { x: -100000, y: -100000, width: 200000, height: 200000, fill: "url(#bp-grid)", class: "bp-bg" }, vp);
 
@@ -475,176 +475,110 @@
     return out;
   }
 
-  function field(labelText, input) {
-    const label = document.createElement("label");
-    label.className = "tasks-field bp-inspector-field";
-    const span = document.createElement("span");
-    span.textContent = labelText;
-    label.appendChild(span);
-    label.appendChild(input);
-    if (input.tagName === "SELECT" && window.nagentCombo) {
-      window.nagentCombo.enhance(input, { filter: true });
-    }
-    return label;
-  }
-
-  function textInput(value, onChange, placeholder) {
-    const input = document.createElement("input");
-    input.type = "text";
-    input.value = value == null ? "" : String(value);
-    if (placeholder) input.placeholder = placeholder;
-    input.autocomplete = "off";
-    input.addEventListener("input", () => onChange(input.value));
-    return input;
-  }
-
-  function textArea(value, onChange, rows) {
-    const ta = document.createElement("textarea");
-    ta.rows = rows || 4;
-    ta.value = value == null ? "" : String(value);
-    ta.addEventListener("input", () => onChange(ta.value));
-    return ta;
-  }
-
-  function selectInput(value, options, onChange) {
-    const sel = document.createElement("select");
-    for (const opt of options) {
-      const o = document.createElement("option");
-      o.value = opt.value;
-      o.textContent = opt.label;
-      sel.appendChild(o);
-    }
-    sel.value = value;
-    sel.addEventListener("change", () => onChange(sel.value));
-    return sel;
-  }
-
-  function accountSelect(value, onChange) {
-    const sel = document.createElement("select");
-    const def = document.createElement("option");
-    def.value = "default";
-    def.textContent = "default";
-    sel.appendChild(def);
-    sel.value = value || "default";
-    sel.addEventListener("change", () => onChange(sel.value));
-    apiFetch("/api/integrations/github/accounts")
-      .then((body) => {
-        const accounts = (body && body.accounts) || [];
-        for (const acc of accounts) {
-          const o = document.createElement("option");
-          o.value = acc.name;
-          o.textContent = acc.is_default ? `${acc.name} (default)` : acc.name;
-          sel.appendChild(o);
-        }
-        if (value && accounts.some((a) => a.name === value)) sel.value = value;
-        if (sel.__comboApi) sel.__comboApi.refresh();
-      })
-      .catch(() => {});
-    return sel;
-  }
-
-  function numberInput(value, onChange, placeholder) {
-    const input = document.createElement("input");
-    input.type = "number";
-    input.step = "any";
-    input.value = value == null || value === "" ? "" : String(value);
-    if (placeholder) input.placeholder = placeholder;
-    input.addEventListener("input", () => {
-      const v = input.value.trim();
-      onChange(v === "" ? "" : Number(v));
-    });
-    return input;
-  }
-
-  function renderInspector() {
-    if (!els.inspector) return;
-    els.inspector.textContent = "";
-    const node = selectedNodeId ? nodeById(selectedNodeId) : null;
-    if (!node || !bp) {
-      const p = document.createElement("p");
-      p.className = "bp-inspector-empty";
-      p.textContent = bp ? "Select a node to edit its configuration." : "";
-      els.inspector.appendChild(p);
-      return;
-    }
-    const cfg = ensureConfig(node);
-    const d = desc(node.type);
-
-    const h = document.createElement("h3");
-    h.textContent = node.type;
-    els.inspector.appendChild(h);
-
-    els.inspector.appendChild(field("Name", textInput(node.name, (v) => { node.name = v; markDirty(); renderCanvas(); })));
-
+  function inspectorFields(node, cfg) {
+    const fields = [{ key: "name", type: "text", label: "Name", value: node.name || "" }];
     if (node.type === "input.text") {
-      els.inspector.appendChild(field("Text (default; overridable per run)", textArea(cfg.text, (v) => { cfg.text = v; markDirty(); }, 5)));
+      fields.push({ key: "text", type: "textarea", label: "Text (default; overridable per run)", value: cfg.text || "", rows: 5 });
     } else if (node.type === "input.github_pr") {
-      els.inspector.appendChild(field("Repo (owner/repo)", textInput(cfg.repo, (v) => { cfg.repo = v; markDirty(); }, "owner/repo")));
-      els.inspector.appendChild(field("PR number (or \"latest\")", textInput(cfg.number, (v) => { cfg.number = v; markDirty(); }, "42 or latest")));
-      els.inspector.appendChild(field("Account", accountSelect(cfg.account, (v) => { cfg.account = v; markDirty(); })));
-      els.inspector.appendChild(field("Mode", selectInput(cfg.mode || "detail", [
+      fields.push({ key: "repo", type: "text", label: "Repo (owner/repo)", value: cfg.repo || "", placeholder: "owner/repo" });
+      fields.push({ key: "number", type: "text", label: 'PR number (or "latest")', value: cfg.number || "", placeholder: "42 or latest" });
+      fields.push({ key: "account", type: "select", label: "Account", value: cfg.account || "default", options: [{ value: "default", label: "default" }] });
+      fields.push({ key: "mode", type: "select", label: "Mode", value: cfg.mode || "detail", options: [
         { value: "detail", label: "detail" }, { value: "diff", label: "diff" }, { value: "files", label: "files" },
         { value: "commits", label: "commits" }, { value: "comments", label: "comments" }, { value: "reviews", label: "reviews" },
         { value: "ci", label: "ci" },
-      ], (v) => { cfg.mode = v; markDirty(); })));
+      ] });
     } else if (node.type === "input.shortcut_story") {
-      els.inspector.appendChild(field("Mode", selectInput(cfg.mode || "detail", [
+      fields.push({ key: "mode", type: "select", label: "Mode", value: cfg.mode || "detail", options: [
         { value: "detail", label: "detail" }, { value: "comments", label: "comments" }, { value: "search", label: "search" },
-      ], (v) => { cfg.mode = v; markDirty(); })));
-      els.inspector.appendChild(field("Story id (detail/comments)", textInput(cfg.id, (v) => { cfg.id = v; markDirty(); }, "12345")));
-      els.inspector.appendChild(field("Query (search)", textInput(cfg.query, (v) => { cfg.query = v; markDirty(); })));
-      els.inspector.appendChild(field("Limit (search)", numberInput(cfg.limit, (v) => { cfg.limit = v; markDirty(); }, "10")));
+      ] });
+      fields.push({ key: "id", type: "text", label: "Story id (detail/comments)", value: cfg.id ?? "", placeholder: "12345" });
+      fields.push({ key: "query", type: "text", label: "Query (search)", value: cfg.query || "" });
+      fields.push({ key: "limit", type: "number", label: "Limit (search)", value: cfg.limit ?? "", placeholder: "10" });
     } else if (node.type === "llm.prompt") {
       const models = modelOptions();
       if (cfg.model && !models.some((m) => m.value === cfg.model)) {
         models.push({ value: cfg.model, label: cfg.model });
       }
-      els.inspector.appendChild(field(
-        "Model (provider/model)",
-        selectInput(cfg.model || (models[0] && models[0].value) || "", models, (v) => { cfg.model = v; markDirty(); }),
-      ));
-      els.inspector.appendChild(field("System prompt (optional)", textArea(cfg.system, (v) => { cfg.system = v; markDirty(); }, 3)));
-      const tmpl = textArea(cfg.template, (v) => { cfg.template = v; markDirty(); }, 6);
-      tmpl.id = "bp-inspector-template";
-      tmpl.spellcheck = false;
-      wireTemplateAutocomplete(tmpl, node);
-      els.inspector.appendChild(field("Template — {{port}} injects upstream outputs", tmpl));
-      els.inspector.appendChild(field("Temperature (0-2, optional)", numberInput(cfg.temperature, (v) => { cfg.temperature = v; markDirty(); }, "0.7")));
-      els.inspector.appendChild(field("Max tokens (optional)", numberInput(cfg.max_tokens, (v) => { cfg.max_tokens = v; markDirty(); }, "4096")));
-      els.inspector.appendChild(field("On error", selectInput(cfg.on_error || "stop", [
+      fields.push({ key: "model", type: "select", label: "Model (provider/model)", value: cfg.model || (models[0] && models[0].value) || "", options: models });
+      fields.push({ key: "system", type: "textarea", label: "System prompt (optional)", value: cfg.system || "", rows: 3 });
+      fields.push({ key: "template", type: "textarea", label: "Template — {{port}} injects upstream outputs", value: cfg.template || "", rows: 6, id: "bp-inspector-template", spellcheck: false });
+      fields.push({ key: "temperature", type: "number", label: "Temperature (0-2, optional)", value: cfg.temperature ?? "", placeholder: "0.7" });
+      fields.push({ key: "max_tokens", type: "number", label: "Max tokens (optional)", value: cfg.max_tokens ?? "", placeholder: "4096" });
+      fields.push({ key: "on_error", type: "select", label: "On error", value: cfg.on_error || "stop", options: [
         { value: "stop", label: "stop the run" }, { value: "skip", label: "skip this node" },
-      ], (v) => { cfg.on_error = v; markDirty(); })));
+      ] });
     } else if (node.type === "output.text") {
-      els.inspector.appendChild(field("Format", selectInput(cfg.format || "markdown", [
+      fields.push({ key: "format", type: "select", label: "Format", value: cfg.format || "markdown", options: [
         { value: "markdown", label: "markdown" }, { value: "text", label: "text" },
-      ], (v) => { cfg.format = v; markDirty(); })));
+      ] });
     }
+    return fields;
+  }
 
-    const ports = incomingEdges(node.id).map((e) => e.to_port);
-    if (d && d.category === "llm" && ports.length) {
-      const wrap = document.createElement("div");
-      wrap.className = "tasks-placeholders";
-      const span = document.createElement("span");
-      span.textContent = "Connected ports:";
-      wrap.appendChild(span);
-      const chips = document.createElement("span");
-      chips.className = "tasks-placeholder-chips";
-      for (const p of ports) {
-        const chip = document.createElement("code");
-        chip.className = "tasks-var-chip";
-        chip.textContent = `{{${p}}}`;
-        chips.appendChild(chip);
+  let inspectorModel = null;
+
+  function renderInspector() {
+    const hook = window.__nagentBpInspector;
+    if (!hook || !els.inspector) return;
+    const node = selectedNodeId ? nodeById(selectedNodeId) : null;
+    if (!node || !bp) {
+      inspectorModel = {
+        title: "",
+        empty: bp ? "Select a node to edit its configuration." : "",
+        fields: [],
+        ports: [],
+        canDelete: false,
+        onField() {},
+        onDelete() {},
+      };
+      hook.setModel(inspectorModel);
+      return;
+    }
+    const cfg = ensureConfig(node);
+    const d = desc(node.type);
+    const fields = inspectorFields(node, cfg);
+    inspectorModel = {
+      title: node.type,
+      empty: "",
+      fields,
+      ports: d && d.category === "llm" ? incomingEdges(node.id).map((e) => `{{${e.to_port}}}`) : [],
+      canDelete: true,
+      onField(key, value) {
+        if (key === "name") {
+          node.name = value;
+          markDirty();
+          renderCanvas();
+          return;
+        }
+        cfg[key] = value;
+        markDirty();
+      },
+      onDelete() {
+        removeNode(node.id);
+      },
+    };
+    hook.setModel(inspectorModel);
+    if (node.type === "input.github_pr") {
+      apiFetch("/api/integrations/github/accounts")
+        .then((body) => {
+          const accounts = (body && body.accounts) || [];
+          const f = inspectorModel && inspectorModel.fields.find((x) => x.key === "account");
+          if (!f) return;
+          f.options = [{ value: "default", label: "default" }].concat(
+            accounts.map((a) => ({ value: a.name, label: a.is_default ? `${a.name} (default)` : a.name })),
+          );
+          if (cfg.account && accounts.some((a) => a.name === cfg.account)) f.value = cfg.account;
+        })
+        .catch(() => {});
+    }
+    requestAnimationFrame(() => {
+      const ta = document.getElementById("bp-inspector-template");
+      if (ta && !ta.__bpAutocompleteWired) {
+        ta.__bpAutocompleteWired = true;
+        wireTemplateAutocomplete(ta, node);
       }
-      wrap.appendChild(chips);
-      els.inspector.appendChild(wrap);
-    }
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "ghost danger";
-    delBtn.textContent = "Delete node";
-    delBtn.addEventListener("click", () => removeNode(node.id));
-    els.inspector.appendChild(delBtn);
+    });
   }
 
   function wireTemplateAutocomplete(ta, node) {

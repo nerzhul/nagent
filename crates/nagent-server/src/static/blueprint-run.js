@@ -97,7 +97,7 @@
     running = false;
     if (els.drawer) els.drawer.hidden = true;
     resetSteps();
-    if (els.form) els.form.textContent = "";
+    window.__nagentBlueprintRunForm?.setFields([]);
     lastOutputText = "";
   }
 
@@ -144,40 +144,19 @@
   }
 
   function buildRunForm(bp, storedParams) {
-    if (!els.form) return;
-    els.form.textContent = "";
     const params = inputTextNodes(bp);
-    if (params.length === 0) {
-      const p = document.createElement("p");
-      p.className = "bp-run-form-empty";
-      p.textContent = "This blueprint has no input.text parameter.";
-      els.form.appendChild(p);
-    }
-    for (const node of params) {
-      const label = document.createElement("label");
-      label.className = "tasks-field bp-run-field";
-      const span = document.createElement("span");
-      span.textContent = node.name || node.id;
-      const ta = document.createElement("textarea");
-      ta.rows = 3;
+    const fields = params.map((node) => {
       const stored = storedParams && storedParams[node.id];
-      ta.value = stored && typeof stored.text === "string"
-        ? stored.text
-        : ((node.config && node.config.text) || "");
-      ta.dataset.nodeId = node.id;
-      ta.placeholder = "Value for this run…";
-      label.appendChild(span);
-      label.appendChild(ta);
-      els.form.appendChild(label);
-    }
-    const actions = document.createElement("div");
-    actions.className = "tasks-sandbox-actions";
-    const runBtn = document.createElement("button");
-    runBtn.type = "submit";
-    runBtn.className = "primary";
-    runBtn.textContent = "Start run";
-    actions.appendChild(runBtn);
-    els.form.appendChild(actions);
+      return {
+        nodeId: node.id,
+        label: node.name || node.id,
+        value: stored && typeof stored.text === "string"
+          ? stored.text
+          : ((node.config && node.config.text) || ""),
+        placeholder: "Value for this run…",
+      };
+    });
+    window.__nagentBlueprintRunForm?.setFields(fields);
   }
 
   function collectInputs() {
@@ -482,7 +461,7 @@
       const bp = await fetchBlueprint(name);
       openDrawer(name);
       resetSteps();
-      if (els.form) els.form.textContent = "";
+      window.__nagentBlueprintRunForm?.setFields([]);
       const result = run.result;
       const outputs = (result && result.outputs) || {};
       const editor = window.__nagentBlueprintEditor;

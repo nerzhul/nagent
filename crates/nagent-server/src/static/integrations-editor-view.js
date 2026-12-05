@@ -1,5 +1,40 @@
-import { reactive, ref, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { reactive, ref, nextTick, getCurrentInstance } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
+
+const ProbeResults = {
+  setup() {
+    const items = ref([]);
+    const emptyText = ref("");
+    const pickHandler = ref(null);
+    const host = getCurrentInstance().proxy.$el;
+    if (!window.__nagentProbeResults) window.__nagentProbeResults = new WeakMap();
+    window.__nagentProbeResults.set(host, {
+      set(data) {
+        items.value = Array.isArray(data && data.items) ? data.items : [];
+        emptyText.value = (data && data.emptyText) || "";
+        pickHandler.value = (data && data.onPick) || null;
+      },
+    });
+    function pick(href) {
+      if (pickHandler.value) pickHandler.value(href);
+    }
+    return { items, emptyText, pick };
+  },
+  template: `
+    <p v-if="!items.length" class="chat-integration-probe-empty">{{ emptyText }}</p>
+    <ul v-else class="chat-integration-probe-list">
+      <li v-for="(it, i) in items" :key="i" class="chat-integration-probe-item">
+        <span class="chat-integration-probe-name">{{ it.name }}</span>
+        <code v-if="it.href" class="chat-integration-probe-href">{{ it.href }}</code>
+        <code v-if="it.meta" class="chat-integration-probe-href">{{ it.meta }}</code>
+        <button v-if="it.pickable" type="button" class="primary" @click="pick(it.href)">Use this</button>
+      </li>
+    </ul>`,
+};
+
+export function mountProbeResults(el) {
+  return mountApp(el, ProbeResults);
+}
 
 function inputType(kind) {
   if (kind === "password") return "password";

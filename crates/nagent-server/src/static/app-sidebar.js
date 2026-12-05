@@ -30,6 +30,20 @@ const AppSidebar = {
     const backendVersion = computed(() => store.versions.backend);
     const frontendVersion = computed(() => store.versions.frontend);
 
+    const themeMode = computed({
+      get: () => store.ui.theme,
+      set: (v) => {
+        store.ui.theme = v;
+      },
+    });
+    const themeToggleTitle = computed(() => `Theme: ${themeMode.value} — click to switch (auto / light / dark)`);
+
+    function cycleTheme() {
+      const next = themeMode.value === "auto" ? "light" : themeMode.value === "light" ? "dark" : "auto";
+      window.__nagentTheme?.set?.(next);
+      themeMode.value = next;
+    }
+
     function applyClass(v) {
       const aside = document.getElementById("app-sidebar");
       if (aside) aside.classList.toggle("sidebar-collapsed", v);
@@ -80,6 +94,9 @@ const AppSidebar = {
       loggingOut,
       backendVersion,
       frontendVersion,
+      themeMode,
+      themeToggleTitle,
+      cycleTheme,
       onSignIn,
       onSignOut,
     };

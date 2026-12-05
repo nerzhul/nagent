@@ -31,6 +31,56 @@ const BpTitle = {
   },
 };
 
+const inspectorState = reactive({ model: null, empty: "" });
+
+const BpInspector = {
+  setup() {
+    function num(v) {
+      const t = String(v).trim();
+      return t === "" ? "" : Number(t);
+    }
+    function onInput(f, ev) {
+      const v = f.type === "number" ? num(ev.target.value) : ev.target.value;
+      f.value = v;
+      inspectorState.model?.onField?.(f.key, v);
+    }
+    function onChange(f, ev) {
+      f.value = ev.target.value;
+      inspectorState.model?.onField?.(f.key, ev.target.value);
+    }
+    return { inspectorState, onInput, onChange };
+  },
+  template: `
+    <div class="bp-inspector-inner">
+      <p v-if="!inspectorState.model" class="bp-inspector-empty">{{ inspectorState.empty }}</p>
+      <template v-else>
+        <h3>{{ inspectorState.model.title }}</h3>
+        <label v-for="f in inspectorState.model.fields" :key="f.key" class="tasks-field bp-inspector-field">
+          <span>{{ f.label }}</span>
+          <textarea v-if="f.type === 'textarea'" :id="f.id || null" :rows="f.rows || 4" :spellcheck="f.spellcheck ?? true" :value="f.value" @input="onInput(f, $event)"></textarea>
+          <select v-else-if="f.type === 'select'" data-combo-skip :value="f.value" @change="onChange(f, $event)">
+            <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
+          </select>
+          <input v-else :type="f.type === 'number' ? 'number' : 'text'" :step="f.type === 'number' ? 'any' : null" :placeholder="f.placeholder || null" autocomplete="off" :value="f.value" @input="onInput(f, $event)">
+        </label>
+        <div v-if="inspectorState.model.ports && inspectorState.model.ports.length" class="tasks-placeholders">
+          <span>Connected ports:</span>
+          <span class="tasks-placeholder-chips">
+            <code v-for="p in inspectorState.model.ports" :key="p" class="tasks-var-chip">{{ p }}</code>
+          </span>
+        </div>
+        <button v-if="inspectorState.model.canDelete" type="button" class="ghost danger" @click="inspectorState.model.onDelete()">Delete node</button>
+      </template>
+    </div>`,
+};
+
+window.__nagentBpInspector = {
+  setModel(m) {
+    inspectorState.model = m || null;
+    inspectorState.empty = (m && m.empty) || "";
+  },
+};
+
 window.__nagentBpEditorView = {
   setPalette(groups) {
     editorState.paletteGroups = groups;
@@ -47,6 +97,7 @@ function mountBpEditorView() {
   mountApp("#bp-palette", BpPalette);
   mountApp("#bp-editor-status", BpStatus);
   mountApp("#bp-editor-title", BpTitle);
+  mountApp("#bp-inspector", BpInspector);
 }
 
 window.addEventListener("app-shell-mounted", mountBpEditorView);

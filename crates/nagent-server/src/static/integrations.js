@@ -32,6 +32,7 @@ const LIST_ID = "chat-integrations-list";
 // stays for the chat-coupled "I can ask the model about X"
 // hint; the Settings tab is the setup entry point.
 import { useApi } from "/static/vue-support.js";
+import { mountProbeResults } from "/static/integrations-editor-view.js";
 
 const SETTINGS_LIST_ID = "settings-integrations-list";
 const SETTINGS_SECTION_ID = "settings-integrations";
@@ -757,44 +758,24 @@ async function probeCalendars(principalUrl, username, password) {
 }
 
 function renderProbeResults(container, calendars, urlField) {
-  // Replace any previous probe results.
-  container.replaceChildren();
-  if (!calendars.length) {
-    const empty = document.createElement("p");
-    empty.className = "chat-integration-probe-empty";
-    empty.textContent =
-      "No calendars found at this URL. Double-check the principal URL and credentials, then try again.";
-    container.appendChild(empty);
-    return;
+  if (!container.__probeMounted) {
+    container.__probeMounted = true;
+    mountProbeResults(container);
   }
-  const list = document.createElement("ul");
-  list.className = "chat-integration-probe-list";
-  for (const cal of calendars) {
-    const li = document.createElement("li");
-    li.className = "chat-integration-probe-item";
-    const name = document.createElement("span");
-    name.className = "chat-integration-probe-name";
-    name.textContent = cal.display_name || cal.href;
-    const href = document.createElement("code");
-    href.className = "chat-integration-probe-href";
-    href.textContent = cal.href;
-    const pick = document.createElement("button");
-    pick.type = "button";
-    pick.className = "primary";
-    pick.textContent = "Use this";
-    pick.addEventListener("click", () => {
-      // Auto-fill the `url` field with the picked calendar's
-      // href and visually highlight the change so the user
-      // knows what happened before they hit Save.
-      urlField.value = cal.href;
+  window.__nagentProbeResults?.get(container)?.set({
+    emptyText: "No calendars found at this URL. Double-check the principal URL and credentials, then try again.",
+    items: calendars.map((cal) => ({
+      name: cal.display_name || cal.href,
+      href: cal.href,
+      pickable: true,
+    })),
+    onPick(href) {
+      urlField.value = href;
       urlField.dispatchEvent(new Event("input", { bubbles: true }));
       urlField.focus();
       urlField.select();
-    });
-    li.append(name, href, pick);
-    list.appendChild(li);
-  }
-  container.appendChild(list);
+    },
+  });
 }
 
 function attachCalDavDiscover(form, modal) {
@@ -1104,32 +1085,19 @@ function attachEmailTestButton(form, modal, actions, serviceId) {
 /// handled by the caller (the status line already says
 /// "no mailboxes" / "probe failed").
 function renderProbeMailboxList(container, mailboxes) {
-  container.replaceChildren();
-  if (!Array.isArray(mailboxes) || mailboxes.length === 0) {
-    const empty = document.createElement("p");
-    empty.className = "chat-integration-probe-empty";
-    empty.textContent = "The server returned no mailboxes.";
-    container.appendChild(empty);
-    return;
+  if (!container.__probeMounted) {
+    container.__probeMounted = true;
+    mountProbeResults(container);
   }
-  const list = document.createElement("ul");
-  list.className = "chat-integration-probe-list";
-  for (const mb of mailboxes) {
-    const li = document.createElement("li");
-    li.className = "chat-integration-probe-item";
-    const name = document.createElement("span");
-    name.className = "chat-integration-probe-name";
-    name.textContent = mb.name || "(unnamed)";
-    li.appendChild(name);
-    if (typeof mb.total === "number" && mb.total >= 0) {
-      const count = document.createElement("code");
-      count.className = "chat-integration-probe-href";
-      count.textContent = `${mb.total} message${mb.total === 1 ? "" : "s"}`;
-      li.appendChild(count);
-    }
-    list.appendChild(li);
-  }
-  container.appendChild(list);
+  const list = Array.isArray(mailboxes) ? mailboxes : [];
+  window.__nagentProbeResults?.get(container)?.set({
+    emptyText: "The server returned no mailboxes.",
+    items: list.map((mb) => ({
+      name: mb.name || "(unnamed)",
+      meta: typeof mb.total === "number" && mb.total >= 0 ? `${mb.total} message${mb.total === 1 ? "" : "s"}` : null,
+      pickable: false,
+    })),
+  });
 }
 
 // The PAT travels in the request body only; useApi's error path

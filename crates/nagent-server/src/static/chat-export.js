@@ -103,6 +103,28 @@ export function formatJson({ id, title, messages }) {
  * `verify-chat-export` test harness) the pipeline falls back to
  * a plain-text render.
  */
+const EXPORT_THEME_VARS = [
+  "--bg", "--bg-elev", "--bg-elev-2", "--bg-surface", "--fg", "--fg-mute",
+  "--accent", "--accent-2", "--ok", "--error", "--warn", "--border", "--code-bg",
+];
+
+// Re-embed the *current* theme's custom properties so the exported
+// file matches what the user saw (dark or light). Empty under the
+// Deno verify harness (no DOM) — the static palette above is the
+// fallback there.
+function currentThemeCss() {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return "";
+  const cs = getComputedStyle(document.documentElement);
+  const decls = EXPORT_THEME_VARS
+    .map((n) => [n, cs.getPropertyValue(n).trim()])
+    .filter(([, v]) => v)
+    .map(([n, v]) => `${n}: ${v};`)
+    .join(" ");
+  if (!decls) return "";
+  const scheme = cs.getPropertyValue("color-scheme").trim() || "dark";
+  return `:root { color-scheme: ${scheme}; ${decls} }`;
+}
+
 export function formatHtml({ title, messages }) {
   const safeTitle = escapeHtml((title || "Chat export").trim() || "Chat export");
   const body = messages.map((msg) => renderMessageHtml(msg)).join("\n");
@@ -111,7 +133,7 @@ export function formatHtml({ title, messages }) {
 <head>
 <meta charset="utf-8">
 <title>${safeTitle}</title>
-<style>${EXPORT_HTML_CSS}</style>
+<style>${EXPORT_HTML_CSS}${currentThemeCss()}</style>
 </head>
 <body>
 <header>

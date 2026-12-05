@@ -1,5 +1,28 @@
-import { ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
+
+const runFormState = reactive({ fields: [] });
+
+const RunForm = {
+  setup() {
+    return { runFormState };
+  },
+  template: `
+    <p v-if="!runFormState.fields.length" class="bp-run-form-empty">This blueprint has no input.text parameter.</p>
+    <label v-for="f in runFormState.fields" :key="f.nodeId" class="tasks-field bp-run-field">
+      <span>{{ f.label }}</span>
+      <textarea rows="3" :placeholder="f.placeholder || null" v-model="f.value" :data-node-id="f.nodeId"></textarea>
+    </label>
+    <div v-if="runFormState.fields.length" class="tasks-sandbox-actions">
+      <button type="submit" class="primary">Start run</button>
+    </div>`,
+};
+
+window.__nagentBlueprintRunForm = {
+  setFields(fields) {
+    runFormState.fields = Array.isArray(fields) ? fields : [];
+  },
+};
 
 const RunDrawer = {
   setup() {
@@ -71,6 +94,7 @@ const RunHistory = {
 function mountBlueprintRunViews() {
   mountApp("#bp-run-drawer", RunDrawer);
   mountApp("#bp-history-list", RunHistory);
+  mountApp("#bp-run-form", RunForm);
 }
 
 window.addEventListener("app-shell-mounted", mountBlueprintRunViews);

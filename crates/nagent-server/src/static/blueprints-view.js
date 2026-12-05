@@ -1,5 +1,6 @@
 import { reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi } from "/static/vue-support.js";
+import { PageHeader } from "/static/vue-components.js";
 
 const LIST_PATH = "/api/blueprints";
 
@@ -10,6 +11,7 @@ const api = useApi();
 const apiFetch = (path, options) => api.request(path, options);
 
 const BlueprintsView = {
+  components: { PageHeader },
   setup() {
     let tabVisible = window.__nagentMode?.current?.() === "blueprints";
     const blueprints = ref([]);

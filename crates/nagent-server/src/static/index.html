@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>nagent</title>
+  <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/style.css">
   <!--
     The `@ricky0123/vad-web` package ships only a UMD bundle (no ESM
@@ -207,6 +208,18 @@
         <span aria-hidden="true">·</span>
         <span id="frontend-version-self" :title="frontendVersion">{{ frontendVersion }}</span>
       </p>
+      <button id="theme-toggle-btn" type="button" class="sidebar-foot-icon-btn" @click="cycleTheme"
+              :title="themeToggleTitle" :aria-label="themeToggleTitle">
+        <svg v-if="themeMode === 'light'" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path fill="currentColor" d="M12 17a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0-15 1.5 3h-3L12 2zm0 20 1.5-3h-3L12 22zM2 12l3-1.5v3L2 12zm20 0-3-1.5v3l3 1.5zM4.9 4.9l3.2 1.2-2.1 2.1-1.1-3.3zm14.2 14.2-3.2-1.2 2.1-2.1 1.1 3.3zM4.9 19.1l1.2-3.2 2.1 2.1-3.3 1.1zm14.2-14.2-1.2 3.2-2.1-2.1 3.3-1.1z"/>
+        </svg>
+        <svg v-else-if="themeMode === 'dark'" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path fill="currentColor" d="M20.4 14.2A8.5 8.5 0 0 1 9.8 3.6a8.5 8.5 0 1 0 10.6 10.6z"/>
+        </svg>
+        <svg v-else viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path fill="currentColor" d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 2v16a8 8 0 0 1 0-16z"/>
+        </svg>
+      </button>
       <button id="sidebar-collapse-btn" type="button" @click="toggle"
               :title="collapsed ? 'Expand menu' : 'Collapse menu'"
               :aria-label="collapsed ? 'Expand menu' : 'Collapse menu'"
@@ -222,6 +235,7 @@
   <main id="view-welcome" class="view" hidden>
     <div class="welcome-dashboard">
       <header class="welcome-header">
+        <nav class="page-header-crumb" aria-label="Breadcrumb">nagent <span aria-hidden="true">›</span> Welcome</nav>
         <h2>Welcome</h2>
         <p class="welcome-sub">Your open work at a glance.</p>
       </header>
@@ -366,6 +380,7 @@
     </aside>
     <div class="chat-main">
     <header class="chat-header">
+      <nav class="page-header-crumb" aria-label="Breadcrumb">nagent <span aria-hidden="true">›</span> Discussion</nav>
       <h2>Assistant</h2>
       <!--
         The model selector has been moved into `#chat-form` (llama.cpp
@@ -692,16 +707,13 @@
 
   <main id="view-tasks" class="view" hidden>
     <div class="tasks-dashboard">
-      <header class="tasks-header">
-        <div class="tasks-header-text">
-          <h2>Tasks</h2>
-          <p class="tasks-sub">Named shortcuts you launch from chat with a <code>/name</code> command; each task runs one blueprint.</p>
-        </div>
-        <div class="tasks-header-actions">
+      <PageHeader title="Tasks">
+        <template #subtitle>Named shortcuts you launch from chat with a <code>/name</code> command; each task runs one blueprint.</template>
+        <template #actions>
           <button id="tasks-new" type="button" class="primary" @click="openSandbox(null)">+ New task</button>
           <button id="tasks-refresh" type="button" class="ghost" @click="loadAll(true)">Refresh</button>
-        </div>
-      </header>
+        </template>
+      </PageHeader>
       <p id="tasks-status" class="tasks-status" role="status" aria-live="polite"
          :data-state="statusState">{{ statusText }}</p>
       <div class="tasks-body">
@@ -731,7 +743,7 @@
         <header class="tasks-header">
           <div class="tasks-header-text">
             <h3>Run /{{ activeRun.task }}</h3>
-            <p class="tasks-sub">Blueprint {{ activeRun.blueprint }} — {{ activeRun.status }}</p>
+            <p class="tasks-sub">Blueprint {{ activeRun.blueprint }} — <StatusPill :state="activeRun.status" /></p>
           </div>
           <div class="tasks-header-actions">
             <button type="button" class="ghost" @click="openActiveInEditor">Open in blueprint editor</button>
@@ -765,7 +777,7 @@
           <li v-for="r in runs" :key="r.id" class="tasks-item">
             <div class="tasks-item-main">
               <code class="tasks-item-name">{{ r.task ? "/" + r.task : r.blueprint }}</code>
-              <span class="tasks-item-desc">{{ r.blueprint }} — <span class="tasks-run-status" :data-state="r.status">{{ r.status }}</span> — {{ fmtRunDate(r.started_at) }}<template v-if="r.error"> — {{ r.error }}</template></span>
+              <span class="tasks-item-desc">{{ r.blueprint }} — <StatusPill :state="r.status" /> — {{ fmtRunDate(r.started_at) }}<template v-if="r.error"> — {{ r.error }}</template></span>
             </div>
             <div class="tasks-item-actions">
               <button type="button" class="primary" @click="viewRun(r)">View</button>
@@ -805,15 +817,11 @@
 
   <main id="view-blueprints" class="view" hidden>
     <div class="bp-dashboard" id="bp-list-view">
-      <header class="tasks-header">
-        <div class="tasks-header-text">
-          <h2>Blueprints</h2>
-          <p class="tasks-sub">Node-graph pipelines: chain inputs, LLM prompts and text outputs, then run them live.</p>
-        </div>
-        <div class="tasks-header-actions">
+      <PageHeader title="Blueprints" subtitle="Node-graph pipelines: chain inputs, LLM prompts and text outputs, then run them live.">
+        <template #actions>
           <button id="bp-new" type="button" class="primary" @click="openNewDialog">+ New blueprint</button>
-        </div>
-      </header>
+        </template>
+      </PageHeader>
       <p id="bp-status" class="tasks-status" role="status" aria-live="polite"
          :data-state="statusState">{{ statusText }}</p>
       <ul id="bp-list" class="tasks-list">
@@ -957,6 +965,7 @@
       last-visited section selected.
     -->
     <header class="settings-header">
+      <nav class="page-header-crumb" aria-label="Breadcrumb">nagent <span aria-hidden="true">›</span> Settings</nav>
       <h2>Settings</h2>
       <!--
         Agents banner. Mirrored from the old Advanced disclosure so
@@ -1466,6 +1475,7 @@
   <main id="view-stories" class="view" hidden>
     <div class="stories-dashboard">
       <header class="stories-header">
+        <nav class="page-header-crumb" aria-label="Breadcrumb">nagent <span aria-hidden="true">›</span> Stories</nav>
         <h2>My Shortcut stories</h2>
         <div class="stories-header-actions">
           <input id="stories-search" type="search"
@@ -1544,6 +1554,7 @@
   <main id="view-prs" class="view" hidden>
     <div class="prs-dashboard">
       <header class="prs-header">
+        <nav class="page-header-crumb" aria-label="Breadcrumb">nagent <span aria-hidden="true">›</span> PRs</nav>
         <h2>My GitHub pull requests</h2>
         <div class="prs-header-actions">
           <select id="prs-account-filter" aria-label="Filter by account">
