@@ -776,13 +776,26 @@
         <p v-if="runsError" class="tasks-status" role="alert" data-state="error">{{ runsError }}</p>
         <ul id="tasks-runs-list" class="tasks-list">
           <li v-if="!runs.length && !runsError" class="tasks-empty"><p>No runs yet — launch a task above.</p></li>
-          <li v-for="r in runs" :key="r.id" class="tasks-item">
+          <li v-for="r in runs" :key="r.id" class="tasks-item" :class="{ 'tasks-item-open': expandedRunId === r.id }">
             <div class="tasks-item-main">
               <code class="tasks-item-name">{{ r.task ? "/" + r.task : r.blueprint }}</code>
               <span class="tasks-item-desc">{{ r.blueprint }} — <StatusPill :state="r.status" /> — {{ fmtRunDate(r.started_at) }}<template v-if="r.error"> — {{ r.error }}</template></span>
             </div>
             <div class="tasks-item-actions">
-              <button type="button" class="primary" @click="viewRun(r)">View</button>
+              <button type="button" class="primary" @click="toggleRun(r)">{{ expandedRunId === r.id ? "Hide" : "View" }}</button>
+            </div>
+            <div v-if="expandedRunId === r.id" class="tasks-run-detail">
+              <p v-if="runDetailLoading" class="tasks-sub">Loading run…</p>
+              <p v-else-if="runDetailError" class="tasks-status" role="alert" data-state="error">{{ runDetailError }}</p>
+              <template v-else-if="runDetail">
+                <p class="tasks-sub">{{ fmtRunDate(runDetail.started_at) }} → {{ runDetail.finished_at ? fmtRunDate(runDetail.finished_at) : "—" }} — <StatusPill :state="runDetail.status" /></p>
+                <p v-if="runDetail.error" class="bp-run-warnings">{{ runDetail.error }}</p>
+                <div v-for="(o, nodeId) in runOutputs" :key="nodeId" class="tasks-run-output-block">
+                  <code class="tasks-run-node">{{ nodeId }}</code>
+                  <div class="tasks-run-output markdown-body"><Markdown :source="o.text" /></div>
+                </div>
+                <p v-if="!runDetail.error && !Object.keys(runOutputs).length" class="tasks-sub">No text output from this run.</p>
+              </template>
             </div>
           </li>
         </ul>

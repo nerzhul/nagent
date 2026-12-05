@@ -58,7 +58,9 @@ const AppSidebar = {
       if (prsBtn && !prsBtn.hidden) {
         try {
           const body = await api.get("/api/integrations/github/prs?state=open&limit=100");
-          store.ui.badges.prs = Array.isArray(body && body.data) ? body.data.length : 0;
+          const d = (body && body.data) || {};
+          const list = Array.isArray(d) ? d : (Array.isArray(d.prs) ? d.prs : []);
+          store.ui.badges.prs = list.length;
         } catch {
           store.ui.badges.prs = 0;
         }

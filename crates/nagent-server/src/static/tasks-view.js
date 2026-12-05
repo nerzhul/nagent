@@ -1,4 +1,4 @@
-import { reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { computed, reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi, formatDateTime } from "/static/vue-support.js";
 import { Markdown, PageHeader, StatusPill } from "/static/vue-components.js";
 
@@ -18,6 +18,19 @@ const TasksView = {
     const runs = ref([]);
     const runsError = ref("");
     const activeRun = ref(null);
+    const expandedRunId = ref(null);
+    const runDetail = ref(null);
+    const runDetailError = ref("");
+    const runDetailLoading = ref(false);
+    const runOutputs = computed(() => {
+      const outputs = runDetail.value?.result?.outputs;
+      if (!outputs || typeof outputs !== "object") return {};
+      const out = {};
+      for (const [nodeId, o] of Object.entries(outputs)) {
+        if (o && typeof o.text === "string" && o.text) out[nodeId] = o;
+      }
+      return out;
+    });
     const sandboxOpen = ref(false);
     const sandboxTitle = ref("New task");
     const sandboxError = ref("");
@@ -98,10 +111,24 @@ const TasksView = {
       else if (t.blueprint && window.__nagentBlueprints?.openRun) window.__nagentBlueprints.openRun(t.blueprint, { params: t.params });
     }
 
-    function viewRun(r) {
-      if (!r || !r.blueprint) return;
-      window.__nagentRouter?.go?.("blueprints");
-      if (window.__nagentBlueprintRun?.viewRun) window.__nagentBlueprintRun.viewRun(r.blueprint, r.id);
+    async function toggleRun(r) {
+      if (!r || !r.blueprint || !r.id) return;
+      if (expandedRunId.value === r.id) {
+        expandedRunId.value = null;
+        return;
+      }
+      expandedRunId.value = r.id;
+      runDetail.value = null;
+      runDetailError.value = "";
+      runDetailLoading.value = true;
+      try {
+        const body = await api.get(`/api/blueprints/${encodeURIComponent(r.blueprint)}/runs/${encodeURIComponent(r.id)}`);
+        runDetail.value = body && body.data && typeof body.data === "object" ? body.data : body;
+      } catch (err) {
+        runDetailError.value = (err && err.data && err.data.error) || err.message;
+      } finally {
+        runDetailLoading.value = false;
+      }
     }
 
     function openActiveInEditor() {
@@ -399,9 +426,10 @@ const TasksView = {
     return {
       tasks, blueprints, statusText, statusState,
       runs, runsError, activeRun,
+      expandedRunId, runDetail, runDetailError, runDetailLoading, runOutputs,
       sandboxOpen, sandboxTitle, sandboxError, paramsHidden, fParams, sandbox,
       loadAll, loadRuns, isInvalid, descFor, runTask, editBlueprint, openSandbox, closeSandbox,
-      onBlueprintChange, saveTask, deleteTask, viewRun, openActiveInEditor, dismissActiveRun, fmtRunDate,
+      onBlueprintChange, saveTask, deleteTask, toggleRun, openActiveInEditor, dismissActiveRun, fmtRunDate,
     };
   },
 };
