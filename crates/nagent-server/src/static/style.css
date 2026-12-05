@@ -106,7 +106,8 @@ body {
   align-items: stretch;
   width: calc(100% - 0rem);
   max-width: 1400px;
-  min-height: calc(100vh - 2.5rem);
+  height: calc(100vh - 2.5rem);
+  height: calc(100dvh - 2.5rem);
   margin: 0 auto;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -118,13 +119,15 @@ body {
 #app-sidebar {
   flex: 0 0 auto;
   width: 208px;
+  height: 100%;
   padding: 1.25rem 0 0.75rem;
   background: var(--bg-elev);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
   transition: width 160ms ease;
 }
 
@@ -135,6 +138,8 @@ body {
 #app-main {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .sidebar-head {
@@ -3256,14 +3261,22 @@ select, input[type="checkbox"] {
     flex-direction: column;
     width: 100%;
     max-width: none;
+    height: auto;
     min-height: 100vh;
     margin: 0;
     border: none;
     border-radius: 0;
     box-shadow: none;
   }
+  #app-main {
+    overflow: visible;
+  }
+  #view-settings {
+    height: auto;
+  }
   #app-sidebar {
     width: 100%;
+    height: auto;
     flex-direction: row;
     align-items: center;
     flex-wrap: wrap;
@@ -3271,6 +3284,7 @@ select, input[type="checkbox"] {
     padding: 0.5rem 0.75rem;
     border-right: none;
     border-bottom: 1px solid var(--border);
+    overflow: visible;
   }
   #app-sidebar.sidebar-collapsed {
     width: 100%;
@@ -5057,8 +5071,7 @@ kbd {
  * min-height + header + `.view` padding summed to ~100vh + 18px and
  * produced a slight page scrollbar even when everything was visible. */
 #view-settings {
-  height: 100vh;
-  height: 100dvh;
+  height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -7544,8 +7557,8 @@ dialog.confirm-dialog[open]::backdrop {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  height: calc(100vh - 9rem);
-  height: calc(100dvh - 9rem);
+  height: calc(100vh - 11.5rem);
+  height: calc(100dvh - 11.5rem);
   min-height: 540px;
 }
 
