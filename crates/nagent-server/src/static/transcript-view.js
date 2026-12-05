@@ -1,5 +1,13 @@
 import { reactive, computed, watch, nextTick, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
+import { DropdownMenu } from "/static/vue-components.js";
+
+const EXPORT_ITEMS = [
+  { label: "Plain text (.txt)", format: "txt" },
+  { label: "SubRip (.srt)", format: "srt" },
+  { label: "WebVTT (.vtt)", format: "vtt" },
+  { label: "JSON (.json)", format: "json" },
+];
 
 const state = reactive({
   lines: [],
@@ -55,6 +63,12 @@ window.__nagentTranscript = {
 function mountTranscriptView() {
   mountApp("#view-transcript .transcript", TranscriptList);
   mountApp("#update-banner", UpdateBanner);
+  mountApp("#download-menu-host", DropdownMenu, {
+    menuId: "download-menu",
+    summary: "Download ▾",
+    items: EXPORT_ITEMS,
+    disabled: true,
+  });
 }
 
 window.addEventListener("app-shell-mounted", mountTranscriptView);

@@ -1334,14 +1334,22 @@ async fn app_js_exposes_srt_vtt_json_builders() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn index_html_wires_download_dropdown_to_exporters() {
-    // The four export formats are listed in the `<details>` dropdown
-    // by `data-format` attribute; `app.js` reads them back via
+    // The four export formats are rendered into the `<details>` dropdown
+    // by the shared DropdownMenu component (transcript-view.js) as
+    // `data-format` attributes; `app.js` reads them back via
     // `[data-format]`. A refactor that uses a different selector
-    // (e.g. `<button>` + JSON) would break the click handler. The
-    // index must mention all four formats so every menu entry maps
-    // to a real builder.
+    // (e.g. `<button>` + JSON) would break the click handler. Since the
+    // Vue migration the menu entries live in transcript-view.js's
+    // EXPORT_ITEMS, so the formats are pinned against that module and
+    // the host against index.html.
     let base = serve_once().await;
     let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let view_js = reqwest::get(format!("{base}/static/transcript-view.js"))
         .await
         .unwrap()
         .text()
@@ -1350,13 +1358,17 @@ async fn index_html_wires_download_dropdown_to_exporters() {
 
     for fmt in ["txt", "srt", "vtt", "json"] {
         assert!(
-            html.contains(&format!("data-format=\"{fmt}\"")),
-            "index.html is missing a `data-format=\"{fmt}\"` menu entry. The download dropdown will not offer this format."
+            view_js.contains(&format!("format: \"{fmt}\"")),
+            "transcript-view.js is missing the `{fmt}` menu entry. The download dropdown will not offer this format."
         );
     }
     assert!(
-        html.contains("id=\"download-menu\""),
-        "index.html is missing `id=\"download-menu\"`. The dropdown wrapper cannot be enabled/disabled by app.js."
+        html.contains("id=\"download-menu\"") && html.contains("id=\"download-menu-host\""),
+        "index.html is missing the `#download-menu` / `#download-menu-host` wrapper. The dropdown cannot be rendered or enabled/disabled by app.js."
+    );
+    assert!(
+        view_js.contains("menuId: \"download-menu\""),
+        "transcript-view.js must pass `menuId: \"download-menu\"` so the rendered <details> keeps the id app.js queries."
     );
 }
 
@@ -1420,6 +1432,63 @@ async fn sidebar_auth_buttons_respect_hidden() {
     assert!(
         css.contains(".auth-pill-action[hidden]"),
         "style.css must re-assert the `[hidden]` rule for `.auth-pill-action` for the same reason."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn integration_editor_host_stays_attached_on_close() {
+    // Regression: `finishClose` used to `host.remove()` the persistent
+    // `#integration-editor-host`, detaching the Vue mount from the
+    // document. The next `openEditor` then found no host, returned a
+    // null handle, and `handle.prefill(...)` threw while the refetch
+    // still hit the network — the drawer never reopened. The host must
+    // be returned to the body (hidden), and the caller must guard the
+    // null handle.
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/integrations.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    assert!(
+        !js.contains("host.remove()"),
+        "integrations.js must not detach `#integration-editor-host` on close — a detached host breaks the next openEditor."
+    );
+    assert!(
+        js.contains("document.body.appendChild(host)"),
+        "integrations.js must return the editor host to the body on close so the persistent Vue mount stays reachable."
+    );
+    assert!(
+        js.contains("if (!handle) return;"),
+        "openIntegrationEditor must guard against a null handle instead of calling `handle.prefill`."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vue_mounted_reply_language_select_skips_combo() {
+    // Regression: `#chat-reply-language` lives inside the
+    // `#settings-privacy` Vue mount. Without `data-combo-skip`,
+    // `nagentCombo.enhanceAll` wraps it in a combo button, and the next
+    // Vue re-render restores the bare `<select>` (hidden by the combo),
+    // so clicking the field opens nothing. Selects inside a Vue mount
+    // must always carry `data-combo-skip`.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let tag = html
+        .split("\n")
+        .find(|l| l.contains("id=\"chat-reply-language\""))
+        .unwrap_or_else(|| panic!("index.html is missing `#chat-reply-language`"));
+    assert!(
+        tag.contains("data-combo-skip"),
+        "the `#chat-reply-language` select sits inside the `#settings-privacy` Vue mount and must carry `data-combo-skip`, otherwise the combo wrapper is wiped by the next Vue patch and the dropdown stops opening."
     );
 }
 

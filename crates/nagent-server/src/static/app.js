@@ -31,7 +31,7 @@ import { preselectFromBrowser } from "/static/lang-preselect.js";
 // lifetime of the loaded bundle; a reload that picks up a new build
 // picks up a new value. See `maybeShowUpdateBanner` for the
 // comparison logic.
-const __nagentSelfFrontendVersion = "2d787f1fbd88cf40";
+const __nagentSelfFrontendVersion = "e6140e8fb21f1206";
 
 // ---- DOM --------------------------------------------------------------------
 
@@ -63,11 +63,6 @@ const transcript = []; // { text, lang, ts, latencyMs?, segments: [{ text, t0_ms
 // this counter by the longest segment in the previous chunk on every
 // arrival. Reset to 0 on `clearTranscript` (a fresh recording session).
 let cumulativeOffsetMs = 0;
-
-function setStatus(text, cls) {
-  statusEl.textContent = text;
-  statusEl.className = "status " + cls;
-}
 
 function appendLine(text, lang, latencyMs, segments) {
   const ts = new Date().toLocaleTimeString();

@@ -269,15 +269,9 @@
         until the first transcript line lands (same `disabled`
         contract as the legacy `Download .txt` button).
       -->
-      <details id="download-menu" class="download-menu" disabled>
-        <summary class="download-menu-summary">Download ▾</summary>
-        <ul class="download-menu-list" role="menu">
-          <li><button type="button" role="menuitem" data-format="txt">Plain text (.txt)</button></li>
-          <li><button type="button" role="menuitem" data-format="srt">SubRip (.srt)</button></li>
-          <li><button type="button" role="menuitem" data-format="vtt">WebVTT (.vtt)</button></li>
-          <li><button type="button" role="menuitem" data-format="json">JSON (.json)</button></li>
-        </ul>
-      </details>
+      <div id="download-menu-host">
+        <details id="download-menu" class="download-menu" disabled></details>
+      </div>
       <button id="clear-btn" type="button" class="ghost" disabled>Clear</button>
       <span id="status" class="status idle">idle</span>
       <span id="backend-info" class="backend-info"></span>
@@ -806,7 +800,7 @@
         <button id="bp-save-btn" type="button" class="primary">Save</button>
         <button id="bp-del-btn" type="button" class="ghost danger">Delete</button>
       </header>
-      <p id="bp-editor-status" class="tasks-status" role="status" aria-live="polite">{{ bpStatus }}</p>
+      <p id="bp-editor-status" class="tasks-status" role="status" aria-live="polite"></p>
       <div class="bp-editor-body">
         <aside id="bp-palette" class="bp-palette" aria-label="Node palette">
           <template v-for="g in paletteGroups" :key="g.cat">
@@ -952,7 +946,7 @@
       -->
       <label class="chat-reply-language-label settings-row">
         <span>Reply language</span>
-        <select id="chat-reply-language" :value="prefs.reply_language" @change="onReplyLanguage">
+        <select id="chat-reply-language" :value="prefs.reply_language" @change="onReplyLanguage" data-combo-skip>
           <option value="">Auto (user input)</option>
           <option value="en">English</option>
           <option value="fr">Français</option>
@@ -1047,26 +1041,24 @@
         move out of the Advanced disclosure.
       -->
       <div class="settings-llm-defaults">
-      <label class="chat-system-label settings-row">
-        Additional instructions
-        <textarea id="chat-system" rows="2"
-                  placeholder="Optional. Appended to the server's default system prompt."
-                  v-model="system" @input="onInput"></textarea>
-      </label>
+      <!--
+        Rendered through the shared `Field` component (registered on the
+        `.settings-llm-defaults` app in settings-llm.js). `id="chat-system"`
+        and `id="chat-temperature"` are preserved so the request-build
+        code in chat.js keeps reading them unchanged.
+      -->
+      <Field label="Additional instructions" label-class="chat-system-label settings-row"
+             type="textarea" input-id="chat-system" :rows="2"
+             placeholder="Optional. Appended to the server's default system prompt."
+             v-model="system" @input="onInput" />
       <!--
         Temperature input. `min="0" max="2" step="0.1"` matches the
-        LLM proxy contract. `value="0.8"` is the UI default; the
-        server stores `NULL` until the field has been touched, then
-        re-saves the parsed `parseFloat(tempEl.value)` on every
-        edit. `id="chat-temperature"` is preserved for the same
-        reason as `#chat-system` (chat.js reads it when the user
-        sends a message).
+        LLM proxy contract; the server stores `NULL` until the field
+        has been touched, then re-saves the parsed value on every edit.
       -->
-      <label class="chat-temperature-label settings-row">
-        Temperature
-        <input id="chat-temperature" type="number" min="0"
-               max="2" step="0.1" value="0.8" v-model="temperature" @input="onInput">
-      </label>
+      <Field label="Temperature" label-class="chat-temperature-label settings-row"
+             type="number" input-id="chat-temperature" min="0" max="2" step="0.1"
+             v-model="temperature" @input="onInput" />
       <!--
         Reset-to-defaults button. Clears the two LLM inputs back to
         their UI defaults (`""` for instructions, `0.8` for

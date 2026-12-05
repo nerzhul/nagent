@@ -1,0 +1,54 @@
+import { reactive, watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { useLocalStorage } from "/static/vue-support.js";
+
+// Reactive global store: the single shared state object for the Vue
+// apps, replacing the `window.__nagent*` + "delegate only if the hook
+// is present" layer as screens migrate. A `window.__nagent*` global is
+// kept only while an external vanilla module still reads it (see the
+// per-phase notes); new code imports the store directly.
+//
+// Slices:
+// - auth: mirrors `window.nagentAuth` (user + probed) so Vue apps
+//   react to login/logout without re-mounting;
+// - sidebar.collapsed: persisted via useLocalStorage under the
+//   existing `nagent.sidebar.collapsed` key ("1"/"0" raw format kept
+//   so mode.js's clone-time reader stays compatible);
+// - versions: backend/frontend version strings for the sidebar footer;
+// - features: last `/api/features` payload (6c chrome reads it).
+export const store = reactive({
+  auth: { user: null, probed: false },
+  sidebar: { collapsed: false, loggingOut: false },
+  versions: { backend: "…", frontend: "…" },
+  features: null,
+});
+
+const collapsedRaw = useLocalStorage("nagent.sidebar.collapsed", "0");
+store.sidebar.collapsed = collapsedRaw.value === "1";
+
+// Two-way bridge between the raw "1"/"0" storage format (read at clone
+// time by mode.js) and the boolean store slice: the sidebar toggle
+// mutates the store, the watcher pushes it back into the raw ref,
+// whose own watcher persists it.
+watch(
+  () => store.sidebar.collapsed,
+  (v) => {
+    collapsedRaw.value = v ? "1" : "0";
+  },
+);
+
+export function useStore() {
+  return store;
+}
+
+export function refreshAuthFromGlobal() {
+  const auth = window.nagentAuth;
+  if (!auth) return;
+  store.auth.user = auth.getUser();
+  store.auth.probed = auth.isProbed();
+}
+
+export function setVersions(v) {
+  if (!v) return;
+  if (typeof v.backend === "string" && v.backend) store.versions.backend = v.backend;
+  if (typeof v.frontend === "string" && v.frontend) store.versions.frontend = v.frontend;
+}

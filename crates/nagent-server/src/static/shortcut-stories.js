@@ -41,33 +41,13 @@
   // Refresh button re-runs the same search.
   let currentQuery = "";
 
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, (c) => {
-      switch (c) {
-        case "&": return "&amp;";
-        case "<": return "&lt;";
-        case ">": return "&gt;";
-        case '"': return "&quot;";
-        default: return "&#39;";
-      }
-    });
-  }
-
-  // Same pipeline as chat.js's renderMarkdown: marked (gfm +
-  // breaks) then DOMPurify, with anchors forced to open in a new
-  // tab. Story descriptions and comments are untrusted upstream
-  // content, so they only ever reach the DOM through this path.
+  // Same pipeline as every other markdown surface: the shared
+  // window.nagentMarkdown.markdownToHtml (vue-components.js) - marked
+  // (gfm + breaks) -> DOMPurify. Story descriptions and comments are
+  // untrusted upstream content, so they only ever reach the DOM through
+  // this sanitized path.
   function renderMarkdown(text) {
-    if (!text) return "";
-    if (
-      typeof window.marked?.parse === "function" &&
-      typeof window.DOMPurify?.sanitize === "function"
-    ) {
-      const raw = window.marked.parse(String(text), { breaks: true, gfm: true });
-      return window.DOMPurify.sanitize(raw, { ADD_ATTR: ["target", "rel"] });
-    }
-    // Vendor scripts missing: escaped plain text fallback.
-    return escapeHtml(text).replace(/\n/g, "<br>");
+    return window.nagentMarkdown?.markdownToHtml(text) ?? String(text || "");
   }
 
   function setStatus(message, state) {

@@ -1,5 +1,6 @@
 import { reactive, computed, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
+import { Field } from "/static/vue-components.js";
 import {
   currentFlags,
   defaults as preferenceDefaults,
@@ -45,6 +46,7 @@ function persistLlmDefaults() {
 }
 
 const LlmDefaultsForm = {
+  components: { Field },
   setup() {
     loadFromServer().then((p) => {
       if (p) window.__nagentLlmDefaults.hydrate(p.additional_instructions, p.temperature);

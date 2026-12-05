@@ -1,12 +1,12 @@
-import { reactive, computed, watch, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
-import { mountApp } from "/static/vue-support.js";
+import { reactive, computed } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { mountApp, useStatus } from "/static/vue-support.js";
 
 const editorState = reactive({
   paletteGroups: [],
-  status: "",
-  statusState: "",
   title: "",
 });
+
+const bpStatus = useStatus("bp-editor-status", { mode: "data" });
 
 const BpPalette = {
   setup() {
@@ -21,18 +21,7 @@ const BpPalette = {
 
 const BpStatus = {
   setup() {
-    onMounted(() => {
-      watch(
-        () => [editorState.status, editorState.statusState],
-        ([text, state]) => {
-          const el = document.getElementById("bp-editor-status");
-          if (el) el.dataset.state = state || "";
-          void text;
-        },
-        { immediate: true },
-      );
-    });
-    return { bpStatus: computed(() => editorState.status) };
+    return {};
   },
 };
 
@@ -47,8 +36,7 @@ window.__nagentBpEditorView = {
     editorState.paletteGroups = groups;
   },
   setStatus(text, state) {
-    editorState.status = text || "";
-    editorState.statusState = state || "";
+    bpStatus.set(text || "", state || "");
   },
   setTitle(t) {
     editorState.title = t || "";

@@ -45,6 +45,229 @@ export const Modal = {
   },
 };
 
+// ---- Shared HTML / markdown pipeline ---------------------------------------
+//
+// Single choke point for anything that reaches the DOM as HTML.
+// `v-html` must only ever be fed through `sanitizeHtml` (DOMPurify);
+// the `SafeHtml` / `Markdown` components below do exactly that.
+// Also exposed as `window.nagentMarkdown` because classic (non-module)
+// scripts like blueprint-run.js / shortcut-stories.js cannot import.
+
+export function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+const LATEX_CMD = /\\[a-zA-Z]+/;
+
+// Rewrite `[ ... ]`-wrapped LaTeX into `\\[...\\]` so KaTeX has
+// delimiters to match. The closing-`]` lookahead keeps real markdown
+// links `[label](url)` intact; the single-line pass's lookbehind skips
+// blocks already wrapped by the multi-line pass. Same rules as the
+// historical chat.js implementation.
+export function normalizeMathDelimiters(text) {
+  text = text.replace(
+    /\[\s*\n([\s\S]*?)\n\s*\](?!\s*\()/g,
+    (m, inner) => (LATEX_CMD.test(inner) ? `\\[\n${inner}\n\\]` : m),
+  );
+  text = text.replace(
+    /(?<!\\)\[(\s*\\[a-zA-Z][\s\S]*?)\](?!\s*\()/g,
+    (_m, inner) => `\\[${inner}\\]`,
+  );
+  return text;
+}
+
+export function sanitizeHtml(html) {
+  if (typeof window.DOMPurify?.sanitize === "function") {
+    return window.DOMPurify.sanitize(String(html), { ADD_ATTR: ["target", "rel"] });
+  }
+  return escapeHtml(html);
+}
+
+// marked (gfm + breaks) → DOMPurify, the one pipeline every markdown
+// surface must use. Vendor scripts missing → escaped plain text.
+export function markdownToHtml(text) {
+  if (!text) return "";
+  const normalized = normalizeMathDelimiters(String(text));
+  if (
+    typeof window.marked?.parse === "function" &&
+    typeof window.DOMPurify?.sanitize === "function"
+  ) {
+    const raw = window.marked.parse(normalized, { breaks: true, gfm: true });
+    return window.DOMPurify.sanitize(raw, { ADD_ATTR: ["target", "rel"] });
+  }
+  return escapeHtml(normalized).replace(/\n/g, "<br>");
+}
+
+// Force every link inside `root` to open in a new tab. Runs AFTER
+// sanitization on the live DOM so DOMPurify's URL checks are not
+// bypassed for unsafe hrefs.
+export function decorateSafeLinks(root) {
+  for (const a of root.querySelectorAll("a[href]")) {
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+  }
+}
+
+const KATEX_RENDER_OPTIONS = {
+  delimiters: [
+    { left: "$$", right: "$$", display: true },
+    { left: "$", right: "$", display: false },
+    { left: "\\\\(", right: "\\\\)", display: false },
+    { left: "\\\\[", right: "\\\\]", display: true },
+  ],
+  throwOnError: false,
+};
+
+export function renderMathInDom(root) {
+  if (typeof window.renderMathInElement !== "function" || !root) return;
+  try {
+    window.renderMathInElement(root, KATEX_RENDER_OPTIONS);
+  } catch (e) {
+    console.warn("KaTeX render failed:", e);
+  }
+}
+
+// Renders a pre-sanitized HTML string via v-html — the ONLY sanctioned
+// v-html path. `html` is sanitized in a computed, never trust the prop.
+export const SafeHtml = {
+  props: {
+    html: { type: String, default: "" },
+    tag: { type: String, default: "div" },
+  },
+  computed: {
+    sanitized() {
+      return sanitizeHtml(this.html);
+    },
+  },
+  template: `<component :is="tag" v-html="sanitized"></component>`,
+};
+
+// Markdown source → sanitized HTML → optional KaTeX pass on the live
+// DOM. Absorbs renderMarkdown/applyMarkdown/scheduleMarkdownRender in
+// 6c; until then the imperative callers use `markdownToHtml` directly.
+export const Markdown = {
+  props: {
+    source: { type: String, default: "" },
+    tag: { type: String, default: "div" },
+    math: { type: Boolean, default: true },
+  },
+  computed: {
+    html() {
+      return markdownToHtml(this.source);
+    },
+  },
+  watch: {
+    html: {
+      immediate: true,
+      handler() {
+        nextTick(() => {
+          if (this.math) renderMathInDom(this.$el);
+          decorateSafeLinks(this.$el);
+        });
+      },
+    },
+  },
+  template: `<component :is="tag" v-html="html"></component>`,
+};
+
+// Shared `<details class="download-menu">` dropdown: options as v-for,
+// close-on-outside-click and close-after-pick handled once here.
+// Mount it on a wrapper host (its template root is the <details> itself,
+// so the rendered node carries `menuId`). Option clicks still bubble,
+// so imperative delegated listeners on the details root keep working.
+export const DropdownMenu = {
+  props: {
+    menuId: { type: String, default: "" },
+    summary: { type: String, default: "Menu ▾" },
+    items: { type: Array, default: () => [] },
+    disabled: { type: Boolean, default: false },
+  },
+  emits: ["select"],
+  template: `
+    <details :id="menuId || null" ref="root" class="download-menu" :disabled="disabled || null">
+      <summary class="download-menu-summary">{{ summary }}</summary>
+      <ul class="download-menu-list" role="menu" @click="onPick">
+        <li v-for="(it, i) in items" :key="i">
+          <button type="button" role="menuitem"
+                  :data-format="it.format ?? null" :data-value="it.value ?? null">{{ it.label }}</button>
+        </li>
+      </ul>
+    </details>`,
+  mounted() {
+    this._outside = (e) => {
+      const root = this.$refs.root;
+      if (root?.open && !root.contains(e.target)) root.open = false;
+    };
+    document.addEventListener("click", this._outside);
+  },
+  beforeUnmount() {
+    document.removeEventListener("click", this._outside);
+  },
+  methods: {
+    onPick(e) {
+      const btn = e.target.closest("button[data-format], button[data-value]");
+      if (!btn) return;
+      this.$emit("select", {
+        format: btn.dataset.format ?? null,
+        value: btn.dataset.value ?? null,
+      });
+      const root = this.$refs.root;
+      if (root) root.open = false;
+    },
+  },
+};
+
+// Shared form field: label + control + hint + error, v-model capable.
+// `type: "textarea"` renders a <textarea>; anything else is an <input>.
+// All control attributes are declared props so they do NOT fall through
+// onto the root <label>.
+export const Field = {
+  props: {
+    label: { type: String, default: "" },
+    labelClass: { type: String, default: "" },
+    modelValue: { type: [String, Number], default: "" },
+    type: { type: String, default: "text" },
+    inputId: { type: String, default: "" },
+    placeholder: { type: String, default: "" },
+    hint: { type: String, default: "" },
+    error: { type: String, default: "" },
+    rows: { type: [Number, String], default: 2 },
+    min: { type: [Number, String], default: undefined },
+    max: { type: [Number, String], default: undefined },
+    step: { type: [Number, String], default: undefined },
+    required: { type: Boolean, default: false },
+  },
+  emits: ["update:modelValue"],
+  template: `
+    <label :class="labelClass || null">
+      {{ label }}
+      <textarea v-if="type === 'textarea'" :id="inputId || null" :rows="rows"
+                :placeholder="placeholder || null" :required="required || null"
+                :value="modelValue"
+                @input="$emit('update:modelValue', $event.target.value)"></textarea>
+      <input v-else :id="inputId || null" :type="type" :placeholder="placeholder || null"
+             :required="required || null" :min="min" :max="max" :step="step"
+             :value="modelValue"
+             @input="$emit('update:modelValue', $event.target.value)" />
+      <small v-if="hint">{{ hint }}</small>
+      <p v-if="error" class="field-error" role="alert">{{ error }}</p>
+    </label>`,
+};
+
+window.nagentMarkdown = {
+  escapeHtml,
+  normalizeMathDelimiters,
+  sanitizeHtml,
+  markdownToHtml,
+  decorateSafeLinks,
+  renderMathInDom,
+};
+
 let dialogApi = null;
 
 const DialogHost = {

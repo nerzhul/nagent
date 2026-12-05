@@ -1,4 +1,54 @@
-import { createApp } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { createApp, ref, watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
+
+// Reactive localStorage ref: reads once on creation (JSON round-trip
+// when the default is not a string, raw string otherwise so legacy
+// keys like `nagent.mode = "transcript"` or `"1"`/`"0"` keep their
+// exact on-disk format), writes back on every change. All storage
+// access is try/catch'd — private mode / disabled storage degrades
+// to an in-memory ref instead of throwing.
+export function useLocalStorage(key, defaultValue) {
+  const isJson = typeof defaultValue !== "string";
+  let initial = defaultValue;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw !== null) {
+      initial = isJson ? JSON.parse(raw) : raw;
+    }
+  } catch (_e) {
+    initial = defaultValue;
+  }
+  const value = ref(initial);
+  watch(value, (v) => {
+    try {
+      localStorage.setItem(key, isJson ? JSON.stringify(v) : String(v));
+    } catch (_e) { /* storage unavailable: keep the in-memory value */ }
+  });
+  return value;
+}
+
+// One composable for the `setStatus(text, cls)` pattern duplicated in
+// ~12 files: two refs plus a watcher that paints the element. `mode:
+// "class"` (default) writes `className = "status " + cls` (app.js /
+// audio.js shape); `mode: "data"` writes `dataset.state` instead
+// (blueprint-editor.js / shortcut-stories.js shape). The element is
+// re-queried on every write so the composable survives shell
+// re-clones and Vue mounts replacing the node.
+export function useStatus(elOrId, { mode = "class", initial = "", initialState = "" } = {}) {
+  const text = ref(initial);
+  const state = ref(initialState);
+  watch([text, state], ([t, s]) => {
+    const el = typeof elOrId === "string" ? document.getElementById(elOrId) : elOrId;
+    if (!el) return;
+    el.textContent = t;
+    if (mode === "data") el.dataset.state = s || "";
+    else el.className = "status " + (s || "");
+  });
+  function set(t, s) {
+    text.value = t;
+    state.value = s;
+  }
+  return { text, state, set };
+}
 
 export function mountApp(selector, rootComponent, props = {}) {
   const el = typeof selector === "string" ? document.querySelector(selector) : selector;

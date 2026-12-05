@@ -1966,6 +1966,7 @@ function attachGithubTestButton(form, actions) {
 // the row we already have on hand.
 async function openIntegrationEditor(svc) {
   const handle = await openEditor(svc, { loading: true });
+  if (!handle) return;
   let fresh = svc;
   try {
     const fetched = await fetchIntegration(svc.id);
@@ -2020,7 +2021,11 @@ async function openEditor(svc, opts = {}) {
   const finishClose = () => {
     if (!overlay.isConnected) return;
     overlay.remove();
-    host.remove();
+    // The host is a persistent body-level Vue mount: it must go back
+    // into the document (hidden), never be detached — a detached host
+    // is invisible to `getElementById`, so the next openEditor would
+    // bail out with a null hook while the refetch still runs.
+    document.body.appendChild(host);
     host.hidden = true;
     if (previouslyFocused && typeof previouslyFocused.focus === "function") {
       previouslyFocused.focus();

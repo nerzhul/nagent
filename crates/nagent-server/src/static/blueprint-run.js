@@ -48,28 +48,12 @@
     return text ? JSON.parse(text) : null;
   }
 
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, (c) => {
-      switch (c) {
-        case "&": return "&amp;";
-        case "<": return "&lt;";
-        case ">": return "&gt;";
-        case '"': return "&quot;";
-        default: return "&#39;";
-      }
-    });
-  }
-
+  // Markdown -> sanitized HTML lives in the shared pipeline
+  // (vue-components.js, exposed as window.nagentMarkdown because this
+  // is a classic script): marked (gfm + breaks) -> DOMPurify, with the
+  // escaped-plain-text fallback when the vendor bundles are missing.
   function renderMarkdown(text) {
-    if (!text) return "";
-    if (
-      typeof window.marked?.parse === "function" &&
-      typeof window.DOMPurify?.sanitize === "function"
-    ) {
-      const raw = window.marked.parse(String(text), { breaks: true, gfm: true });
-      return window.DOMPurify.sanitize(raw, { ADD_ATTR: ["target", "rel"] });
-    }
-    return escapeHtml(text).replace(/\n/g, "<br>");
+    return window.nagentMarkdown?.markdownToHtml(text) ?? String(text || "");
   }
 
   function fmtBytes(n) {

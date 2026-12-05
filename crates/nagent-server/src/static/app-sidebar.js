@@ -1,20 +1,24 @@
-import { ref, computed, watch, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { computed, watch, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
-
-const SIDEBAR_STORAGE_KEY = "nagent.sidebar.collapsed";
+import { store, refreshAuthFromGlobal, setVersions } from "/static/store.js";
 
 const AppSidebar = {
   setup() {
-    const collapsed = ref(
-      window.__nagentMode?.sidebarCollapsed?.() ?? false,
-    );
-    const authUser = ref(null);
-    const authProbed = ref(false);
-    const loggingOut = ref(false);
-    const backendVersion = ref("…");
-    const frontendVersion = ref("…");
+    const collapsed = computed({
+      get: () => store.sidebar.collapsed,
+      set: (v) => {
+        store.sidebar.collapsed = !!v;
+      },
+    });
+    const loggingOut = computed({
+      get: () => store.sidebar.loggingOut,
+      set: (v) => {
+        store.sidebar.loggingOut = !!v;
+      },
+    });
 
-    const authVisible = computed(() => authProbed.value);
+    const authUser = computed(() => store.auth.user);
+    const authVisible = computed(() => store.auth.probed);
     const authText = computed(() =>
       authUser.value ? authUser.value.email : "Not signed in",
     );
@@ -23,6 +27,8 @@ const AppSidebar = {
         ? `Logged in as ${authUser.value.email}`
         : "Sign in to access the chat view",
     );
+    const backendVersion = computed(() => store.versions.backend);
+    const frontendVersion = computed(() => store.versions.frontend);
 
     function applyClass(v) {
       const aside = document.getElementById("app-sidebar");
@@ -31,25 +37,9 @@ const AppSidebar = {
 
     function toggle() {
       collapsed.value = !collapsed.value;
-      try {
-        localStorage.setItem(SIDEBAR_STORAGE_KEY, collapsed.value ? "1" : "0");
-      } catch (_e) { /* private mode: keep the in-page toggle */ }
     }
 
     watch(collapsed, (v) => applyClass(v));
-
-    function refreshAuth() {
-      const auth = window.nagentAuth;
-      if (!auth) return;
-      authUser.value = auth.getUser();
-      authProbed.value = auth.isProbed();
-    }
-
-    function setVersions(v) {
-      if (!v) return;
-      if (typeof v.backend === "string" && v.backend) backendVersion.value = v.backend;
-      if (typeof v.frontend === "string" && v.frontend) frontendVersion.value = v.frontend;
-    }
 
     function onSignIn() {
       window.nagentAuth?.showLoginModal(false);
@@ -74,11 +64,11 @@ const AppSidebar = {
 
     onMounted(() => {
       applyClass(collapsed.value);
-      refreshAuth();
+      refreshAuthFromGlobal();
       window.__nagentMode?.rebind?.();
     });
 
-    window.__nagentSidebar = { refreshAuth, setVersions };
+    window.__nagentSidebar = { refreshAuth: refreshAuthFromGlobal, setVersions };
 
     return {
       collapsed,
