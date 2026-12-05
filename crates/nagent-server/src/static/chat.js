@@ -85,6 +85,27 @@ import {
 } from "/static/geolocation.js";
 import { computeForkPrefix, toWireMessages } from "/static/chat-fork-core.js";
 import {
+  conditionEmoji,
+  currentSlashToken,
+  detectBrowserTimezone,
+  detectFirstUrl,
+  detectWeatherMode,
+  extractCountFromSummary,
+  extractErrorBodyJson,
+  formatDate,
+  formatDayShort,
+  formatLocal,
+  formatLocalTimestamp,
+  formatTimezoneMessage,
+  pickWeatherDays,
+  safeHostOf,
+  safeNum,
+  safeStr,
+  sanitizeDenyReason,
+  toolIcon,
+  truncateSummary,
+} from "/static/chat/text.js";
+import {
   currentFlags as acquireCurrentPreferenceFlags,
   getMemoryEnabled,
   getReplyLanguage,
@@ -228,109 +249,18 @@ export {
 // renders cleanly for codes the upstream adds later. Pure function, no
 // side effects, no DOM access — candidate first target for a JS test
 // harness if the repo ever adopts one.
-function conditionEmoji(code) {
-  const map = {
-    1000: "\u2600",  // ☀️ Clear / Sunny
-    1003: "\u{1F324}", // 🌤️ Partly cloudy
-    1006: "\u2601",  // ☁️ Cloudy
-    1009: "\u2601",  // ☁️ Overcast
-    1030: "\u{1F32B}", // 🌫 Mist
-    1063: "\u{1F326}", // 🌦 Patchy rain
-    1066: "\u{1F328}", // 🌨 Patchy snow
-    1069: "\u{1F328}", // 🌨 Patchy sleet
-    1074: "\u{1F328}", // 🌨 Patchy freezing drizzle
-    1087: "\u26C8",  // ⛈ Thundery outbreaks
-    1114: "\u{1F328}", // 🌨 Blowing snow
-    1117: "\u2744",  // ❄️ Blizzard
-    1135: "\u{1F32B}", // 🌫 Fog
-    1147: "\u{1F32B}", // 🌫 Freezing fog
-    1150: "\u{1F326}", // 🌦 Patchy light drizzle
-    1153: "\u{1F326}", // 🌦 Light drizzle
-    1168: "\u{1F327}", // 🌧 Freezing drizzle
-    1171: "\u{1F327}", // 🌧 Heavy freezing drizzle
-    1180: "\u{1F326}", // 🌦 Patchy light rain
-    1183: "\u{1F327}", // 🌧 Light rain
-    1186: "\u{1F327}", // 🌧 Moderate rain at times
-    1189: "\u{1F327}", // 🌧 Moderate rain
-    1192: "\u{1F327}", // 🌧 Heavy rain at times
-    1195: "\u{1F327}", // 🌧 Heavy rain
-    1198: "\u{1F327}", // 🌧 Light freezing rain
-    1201: "\u{1F327}", // 🌧 Moderate / heavy freezing rain
-    1204: "\u{1F328}", // 🌨 Light sleet
-    1207: "\u{1F328}", // 🌨 Moderate / heavy sleet
-    1208: "\u{1F328}", // 🌨 Light freezing drizzle
-    1210: "\u2744",  // ❄️ Patchy light snow
-    1213: "\u2744",  // ❄️ Light snow
-    1216: "\u{1F328}", // 🌨 Patchy moderate snow
-    1219: "\u{1F328}", // 🌨 Moderate snow
-    1222: "\u{1F328}", // 🌨 Patchy heavy snow
-    1225: "\u2744",  // ❄️ Heavy snow
-    1237: "\u{1F328}", // 🌨 Ice pellets
-    1240: "\u{1F326}", // 🌦 Light rain shower
-    1243: "\u{1F327}", // 🌧 Rain shower
-    1246: "\u{1F327}", // 🌧 Torrential rain shower
-    1249: "\u{1F328}", // 🌨 Light sleet showers
-    1252: "\u2744",  // ❄️ Light snow showers
-    1255: "\u{1F328}", // 🌨 Snow showers
-    1258: "\u{1F328}", // 🌨 Heavy snow showers
-    1261: "\u{1F328}", // 🌨 Light ice pellet showers
-    1264: "\u2744",  // ❄️ Moderate / heavy ice pellet showers
-    1273: "\u26C8",  // ⛈ Light rain with thunder
-    1276: "\u26C8",  // ⛈ Rain with thunder
-    1279: "\u26C8",  // ⛈ Snow with thunder
-    1282: "\u26C8",  // ⛈ Heavy thunderstorms
-  };
-  return map[code] || "\u{1F321}"; // 🌡 fallback for unknown codes
-}
 
 // Format a YYYY-MM-DD date string as a short weekday label ("Wed") in the
 // location's timezone. Returns the input unchanged when parsing fails so
 // the rest of the widget keeps rendering even on a malformed date.
-function formatDayShort(dateStr, tz) {
-  if (!dateStr) return "";
-  // `YYYY-MM-DD HH:MM` parses as local-time; appending `T00:00:00` and a
-  // timezone would let `Intl.DateTimeFormat` give us the right weekday
-  // even when the user's browser is in a different zone. Strip any time
-  // component first.
-  const datePart = String(dateStr).slice(0, 10);
-  const parts = datePart.split("-");
-  if (parts.length !== 3) return datePart;
-  const [y, m, d] = parts;
-  const isoUtc = `${y}-${m}-${d}T12:00:00Z`; // noon avoids DST flips
-  const dt = new Date(isoUtc);
-  if (isNaN(dt.getTime())) return datePart;
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      weekday: "short",
-      timeZone: tz || undefined,
-    }).format(dt);
-  } catch (_e) {
-    return new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(dt);
-  }
-}
 
 // Format `localtime` ("YYYY-MM-DD HH:MM" in the location's tz) as
 // "Tue 26 Sep 14:00" — a compact header that fits both on desktop and on
 // narrow viewports.
-function formatLocalTimestamp(localtime) {
-  if (!localtime) return "";
-  const trimmed = String(localtime).trim();
-  const dayLabel = formatDayShort(trimmed);
-  // Keep just the HH:MM portion of the time-of-day field for the as-of line.
-  const timePart = trimmed.slice(11, 16);
-  return timePart ? `${dayLabel} ${timePart}` : dayLabel;
-}
 
 // Read a string field off an arbitrary object/JSON value. `data.current`
 // and `data.forecast[].date` are wrapped defensively so a partial or
 // schema-drift payload doesn't throw the stream into a crash loop.
-function safeStr(value, fallback = "") {
-  return typeof value === "string" ? value : fallback;
-}
-function safeNum(value, fallback = 0) {
-  const n = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(n) ? n : fallback;
-}
 
 // Pick the three forecast days to display. Current mode = today's slice
 // plus the next two (the agent already returns forecast[0..N] in source
@@ -338,40 +268,11 @@ function safeNum(value, fallback = 0) {
 // matching slice and returns it plus the next two (or fewer if the
 // forecast is shorter). Historical mode with `requested_date` returns
 // just the matching single day so the card header can read "On …".
-function pickWeatherDays(data, mode) {
-  const list = Array.isArray(data?.forecast) ? data.forecast : [];
-  if (list.length === 0) return [];
-  if (mode === "historical") {
-    const target = safeStr(data.requested_date);
-    return target ? list.filter((d) => safeStr(d.date) === target).slice(0, 1) : list.slice(0, 1);
-  }
-  if (mode === "forecast") {
-    const target = safeStr(data.requested_date);
-    if (target) {
-      const idx = list.findIndex((d) => safeStr(d.date) === target);
-      if (idx >= 0) return list.slice(idx, idx + 3);
-    }
-    return list.slice(0, 3);
-  }
-  // current mode — first three entries (today, tomorrow, day after).
-  return list.slice(0, 3);
-}
 
 // Inspect `requested_date` / `location.localtime` to decide which mode
 // the query fell into. The agent only emits `requested_date` for the
 // SingleDate arm of `Mode` (weather_agent.rs:432-437), so absence implies
 // a current-snapshot query.
-function detectWeatherMode(data) {
-  const requested = safeStr(data?.requested_date);
-  if (!requested) return "current";
-  const localtime = safeStr(data?.location?.localtime);
-  const today = localtime.slice(0, 10);
-  if (requested === today) return "current";
-  // Distinguishing past from future is cheaper than sorting: compare
-  // the YYYY-MM-DD strings lexicographically (ISO format sorts cleanly).
-  if (requested < today) return "historical";
-  return "forecast";
-}
 
 const HLJS_AVAILABLE = typeof window.hljs?.highlightElement === "function";
 
@@ -1776,17 +1677,6 @@ function renderHistory(sessionId) {
 
 let denyPopoverSeq = 0;
 
-function sanitizeDenyReason(text) {
-  const kept = [];
-  for (const ch of String(text)) {
-    const code = ch.codePointAt(0);
-    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) continue;
-    if (ch === "]") continue;
-    kept.push(ch);
-    if (kept.length >= 500) break;
-  }
-  return kept.join("");
-}
 
 function closeDenyReasonPopover() {
   document
@@ -2352,24 +2242,6 @@ async function renderModelNotFoundIfApplicable(assistantEl, err) {
 /// (``HTTP 404: {"error":...}``) and pull out the JSON object. Some
 /// upstream bodies are plain text (e.g. ``llm disabled``); those
 /// return `null`.
-function extractErrorBodyJson(err) {
-  const msg = err && err.message ? String(err.message) : String(err || "");
-  const idx = msg.indexOf("{");
-  if (idx < 0) return null;
-  // Try to parse from the first `{` to the matching `}`. We can't
-  // do real bracket matching in linear time without a stack, so
-  // attempt progressively-longer tails until one parses.
-  for (let end = msg.length; end > idx; end--) {
-    if (msg[end - 1] !== "}") continue;
-    try {
-      const v = JSON.parse(msg.slice(idx, end));
-      if (v && typeof v === "object") return v;
-    } catch (_e) {
-      // keep trying
-    }
-  }
-  return null;
-}
 
 /// Apply a model pick from the picker: update the dropdown, persist
 /// the choice, and re-run the user's last user turn against the new
@@ -2466,14 +2338,7 @@ function ensureInlineVoiceGraphAtEnd() {
 // matches the wire format the LLM proxy already emits and what
 // Ollama expects on the next round.
 
-const TOOL_ICON = {
-  web_fetch: "\u{1F50E}",       // 🔎
-  get_weather: "\u{1F324}",      // 🌤️ — matches the card's condition icon family
-};
 
-function toolIcon(name) {
-  return TOOL_ICON[name] || "\u{1F6E0}"; // 🔧 (default wrench)
-}
 
 /**
  * Render a human-readable caption for a tool call. Falls back to the
@@ -2556,46 +2421,8 @@ function describeTool(name, args, resultSummary) {
   return name || "Outil";
 }
 
-function extractCountFromSummary(s) {
-  if (!s) return null;
-  const m = String(s).match(/(\d+)\s*événement/);
-  return m ? Number(m[1]) : null;
-}
 
-function formatDate(iso) {
-  if (!iso) return "";
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return String(iso);
-    return d.toLocaleDateString("fr-FR", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
-  } catch (_e) {
-    return String(iso);
-  }
-}
 
-function formatLocal(iso, tz) {
-  if (!iso) return "";
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return String(iso);
-    const opts = {
-      weekday: "short",
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    };
-    if (tz) opts.timeZone = tz;
-    return d.toLocaleString("fr-FR", opts);
-  } catch (_e) {
-    return String(iso);
-  }
-}
 
 /**
  * Lazily create the per-bubble tools footer (a `<details>` that holds
@@ -3643,11 +3470,6 @@ function parseWeatherPayload(content) {
   return inner;
 }
 
-function truncateSummary(s) {
-  if (!s) return "";
-  const str = String(s);
-  return str.length > 120 ? str.slice(0, 117) + "…" : str;
-}
 
 // ---- Models ----------------------------------------------------------------
 
@@ -3874,15 +3696,6 @@ function maybeBuildLocationBlock() {
 /// We treat both as "no timezone" so the toggle quietly does nothing
 /// rather than sending `"UTC"` to a user who actually has a real
 /// zone but whose browser refused to disclose it.
-function detectBrowserTimezone() {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (typeof tz !== "string" || !tz) return null;
-    return tz;
-  } catch (_e) {
-    return null;
-  }
-}
 
 function loadTimezoneEnabled() {
   // Same boolean string convention as `loadLocationEnabled` — "true"
@@ -3900,50 +3713,6 @@ function setTimezoneEnabled(enabled) {
 /// message. The marker prefix MUST stay at the start so the server's
 /// defensive strip can match it. The `now` parameter is overridable
 /// for unit tests.
-function formatTimezoneMessage(tz, now = new Date()) {
-  // `Intl.DateTimeFormat` with `timeZoneName: "shortOffset"` yields
-  // strings like "GMT+1" or "GMT-05:00"; we want the colon-bearing
-  // form so the LLM has a deterministic shape to parse. Falling back
-  // to the long name (e.g. "Central European Summer Time") keeps the
-  // message informative even on browsers that do not implement
-  // `shortOffset`.
-  let offsetLabel;
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone: tz,
-      timeZoneName: "shortOffset",
-    }).formatToParts(now);
-    offsetLabel = parts.find((p) => p.type === "timeZoneName")?.value
-      || tz;
-  } catch (_e) {
-    offsetLabel = tz;
-  }
-  // Snapshot the local time in the user's zone so the LLM has an
-  // instant to anchor on without calling `get_datetime`. The marker
-  // paragraph below tells it to prefer the tool when it needs an
-  // authoritative answer.
-  let localTime;
-  try {
-    localTime = new Intl.DateTimeFormat("sv-SE", {
-      timeZone: tz,
-      year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit",
-      weekday: "long",
-    }).format(now);
-  } catch (_e) {
-    localTime = now.toISOString();
-  }
-  return (
-    `The user's local timezone is "${tz}" (${offsetLabel}, current local `
-    + `time on the user's device: ${localTime}). Always answer time-related `
-    + `questions ("what time is it", "today", "this week", "tonight", ...) in `
-    + `this timezone unless the user explicitly names another one. When you `
-    + `need an authoritative current time, call get_datetime with `
-    + `timezone="${tz}" so the tool's answer matches what the user sees on `
-    + `their device. The snapshot above is captured at message-build time `
-    + `and may be a few seconds stale by the time you see it.`
-  );
-}
 
 /// Build the ephemeral timezone system message for this turn, or
 /// `null` when sharing is disabled or the browser refused to disclose
@@ -4887,21 +4656,8 @@ async function streamReply(sessionId, userText, opts = {}) {
 
 // ---- User turn entry points ------------------------------------------------
 
-const CHAT_URL_RE = /\bhttps?:\/\/[^\s<>"'`\])}]+/i;
 
-function detectFirstUrl(text) {
-  const m = CHAT_URL_RE.exec(String(text || ""));
-  if (!m) return null;
-  return m[0].replace(/[.,;:!?]+$/, "");
-}
 
-function safeHostOf(url) {
-  try {
-    return new URL(url).host || url;
-  } catch (_e) {
-    return url;
-  }
-}
 
 function renderLinkPreviewCard(bubbleEl, preview) {
   if (!preview || bubbleEl.querySelector(":scope > .link-preview-card")) return;
@@ -6529,15 +6285,6 @@ function closeSlashMenu() {
   slashTokenStart = -1;
 }
 
-function currentSlashToken(input) {
-  const value = input.value;
-  const caret = input.selectionStart != null ? input.selectionStart : value.length;
-  const before = value.slice(0, caret);
-  const match = before.match(/(?:^|\s)\/([a-z0-9-_]*)$/);
-  if (!match) return null;
-  const slashPos = caret - match[1].length - 1;
-  return { token: match[1], start: slashPos };
-}
 
 function renderSlashMenu(input, token, start) {
   const all = tasksCache || [];

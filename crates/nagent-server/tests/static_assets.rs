@@ -667,6 +667,15 @@ async fn chat_js_renders_weather_widget_for_get_weather() {
         .text()
         .await
         .unwrap();
+    // 6c-0 split: pure helpers moved to /static/chat/text.js — the
+    // substring guards below search the concatenation of both modules.
+    let text_mod = reqwest::get(format!("{base}/static/chat/text.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let body = format!("{body}\n{text_mod}");
 
     assert!(
         body.contains("function renderWeatherWidget("),
@@ -674,7 +683,7 @@ async fn chat_js_renders_weather_widget_for_get_weather() {
     );
     assert!(
         body.contains("function conditionEmoji("),
-        "chat.js is missing `conditionEmoji(...)`. Without the emoji lookup the widget has no icons."
+        "chat modules are missing `conditionEmoji(...)`. Without the emoji lookup the widget has no icons."
     );
     assert!(
         body.contains("name === \"get_weather\""),
