@@ -138,6 +138,15 @@ import {
   editMessageOnServer,
   migrateAllSessionsToServer,
 } from "/static/chat/server-sync.js";
+import {
+  nagentFeatures,
+  feature,
+  chatAvailable,
+  subscribeFeatures,
+  refreshFeatures,
+} from "/static/chat/features.js";
+
+export { readNagentConfig } from "/static/chat/features.js";
 
 // ---- Session storage -------------------------------------------------------
 //
@@ -4750,136 +4759,6 @@ wireFormOnce();
 // session in localStorage or mints a fresh one). Re-rendering
 // here means the user immediately sees the session sidebar +
 // chat history on first load, without waiting for a tab click.
-// Server-side feature flags. The endpoint is fetched once per
-// page load (after `/api/me` succeeds) and the result lives on
-// `window.__nagentFeatures`. UI modules read `feature(name)`
-// before rendering — every feature defaults to `false` so a
-// missing endpoint / a 401 / a network failure hides the
-// corresponding UI rather than failing open. The cache is
-// rebuilt on every page load (no `localStorage`) so an operator
-// who flips a config flag and rebuilds the server sees the new
-// state on the next refresh.
-const DEFAULT_FEATURES = Object.freeze({
-  documents: false,
-  llm: false,
-  // `chat` is the `[chat].enabled` / `CHAT_ENABLED` master switch
-  // (default true server-side). The chat UI is available only when
-  // this is true AND at least one LLM provider serves models — see
-  // `chatAvailable()`.
-  chat: false,
-  // `llm_models` is the list the server returned in its
-  // `/api/features` response — populated only when `llm: true`.
-  // Default is `[]` so a missing / failed feature fetch leaves the
-  // dropdown empty (the loadModels fallback then renders the
-  // "(no models)" placeholder).
-  llm_models: Object.freeze([]),
-  // `llm_provider` is the `[llm].provider` string from
-  // `/api/features` ("ollama" | "openai-compatible" | "mistral");
-  // `null` when the LLM proxy is off or the fetch failed. Used to
-  // pick the right remediation hint on a `model_not_found` error.
-  llm_provider: null,
-  // `stt` gates the entire speech-to-text surface — both modes
-  // (Transcript Record button + Discussion mic button + their
-  // language pickers + voice oscilloscope). `false` when the
-  // server was started with `[stt].enabled = false` or
-  // `STT_ENABLED=false`; defaults to `true` so the
-  // historical "STT is always wired" behaviour holds.
-  stt: true,
-  tts: false,
-  agents: false,
-  agent_names: Object.freeze([]),
-  chat_sessions: false,
-  tools: Object.freeze([]),
-});
-let nagentFeatures = { ...DEFAULT_FEATURES };
-const featureListeners = new Set();
-function feature(name) {
-  return Boolean(nagentFeatures[name]);
-}
-// True when at least one provider group carries models (the flat
-// `llm_models` fallback covers servers that only send that field).
-function hasLlmProviders() {
-  const groups = nagentFeatures.llm_model_groups;
-  if (Array.isArray(groups) && groups.some((g) => Array.isArray(g.models) && g.models.length > 0)) {
-    return true;
-  }
-  return Array.isArray(nagentFeatures.llm_models) && nagentFeatures.llm_models.length > 0;
-}
-// The chat UI is usable only when the server allows chat AND at
-// least one LLM provider is available — otherwise it stays greyed
-// out (disabled notice / hidden Discussion tab).
-function chatAvailable() {
-  return feature("chat") && hasLlmProviders();
-}
-function subscribeFeatures(listener) {
-  featureListeners.add(listener);
-  return () => featureListeners.delete(listener);
-}
-function emitFeatures() {
-  for (const l of featureListeners) {
-    try { l(nagentFeatures); } catch (e) { console.warn("feature listener threw", e); }
-  }
-}
-async function refreshFeatures() {
-  try {
-    const resp = await fetch("/api/features", {
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-    });
-    if (!resp.ok) {
-      // 401 (anonymous), 404 (auth disabled), or 5xx — keep
-      // defaults (every UI section hidden). The user sees a
-      // minimal but functional shell.
-      nagentFeatures = { ...DEFAULT_FEATURES };
-      emitFeatures();
-      return;
-    }
-    const body = await resp.json();
-    // Merge defensively: server may be ahead of client (new
-    // field added) — fall back to the default for missing keys.
-    nagentFeatures = { ...DEFAULT_FEATURES, ...body };
-    emitFeatures();
-  } catch (e) {
-    // Network failure: keep defaults. The UI is degraded
-    // (panels hidden) but the page still loads.
-    console.warn("features: /api/features fetch failed", e);
-    nagentFeatures = { ...DEFAULT_FEATURES };
-    emitFeatures();
-  }
-}
-// Back-compat alias for `readNagentConfig()` — the documents
-// module used to read `#nagent-config` from the HTML; that
-// block is gone now and the panel reads `feature("documents")`.
-export function readNagentConfig() {
-  return { documentsEnabled: feature("documents") };
-}
-
-// Expose the feature registry on `window.__nagentFeatures` so
-// the `documents.js` module (which lives in a separate file
-// and avoids the chat.js ↔ documents.js cyclic import) can read
-// it without going through `import`. Every reader also subscribes
-// via `subscribeFeatures` so a future feature toggle (e.g.
-// after a settings panel mutation) propagates without a page
-// reload.
-//
-// `__nagentFeatures` is a getter (not a one-time assignment)
-// because `nagentFeatures` is REASSIGNED in `refreshFeatures` —
-// a plain `window.__nagentFeatures = nagentFeatures` would freeze
-// the property on the original DEFAULT_FEATURES object, leaving
-// every consumer (the Documents panel, the new composer attach
-// module) reading `documents: false` even after a successful
-// `/api/features` response. The getter returns the live binding
-// on every read. `__nagentFeature` is already a function
-// (closure over the same `nagentFeatures` binding) and is the
-// preferred reader — see `composer-attachments.js#feature()`.
-Object.defineProperty(window, "__nagentFeatures", {
-  get: () => nagentFeatures,
-  configurable: true,
-});
-window.__nagentFeature = feature;
-window.__nagentSubscribeFeatures = subscribeFeatures;
-
 function rehydrateAfterMount() {
   // Make sure `currentSessionId` is bound before we render —
   // `activeSessionId()` is idempotent (no-op when the persisted
