@@ -1,5 +1,5 @@
 import { computed, watch, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
-import { mountApp } from "/static/vue-support.js";
+import { mountApp, useApi } from "/static/vue-support.js";
 import { store, refreshAuthFromGlobal, setVersions } from "/static/store.js";
 
 const AppSidebar = {
@@ -44,6 +44,40 @@ const AppSidebar = {
       themeMode.value = next;
     }
 
+    const api = useApi();
+    const badges = computed(() => store.ui.badges);
+
+    function badgeLabel(kind) {
+      const n = store.ui.badges[kind] || 0;
+      return n > 99 ? "99+" : String(n);
+    }
+
+    async function loadBadges() {
+      const prsBtn = document.getElementById("mode-prs-btn");
+      const storiesBtn = document.getElementById("mode-stories-btn");
+      if (prsBtn && !prsBtn.hidden) {
+        try {
+          const body = await api.get("/api/integrations/github/prs?state=open&limit=100");
+          store.ui.badges.prs = Array.isArray(body && body.data) ? body.data.length : 0;
+        } catch {
+          store.ui.badges.prs = 0;
+        }
+      } else {
+        store.ui.badges.prs = 0;
+      }
+      if (storiesBtn && !storiesBtn.hidden) {
+        try {
+          const body = await api.get("/api/integrations/shortcut/stories?limit=100");
+          const d = (body && body.data) || {};
+          store.ui.badges.stories = typeof d.count === "number" ? d.count : (Array.isArray(d) ? d.length : 0);
+        } catch {
+          store.ui.badges.stories = 0;
+        }
+      } else {
+        store.ui.badges.stories = 0;
+      }
+    }
+
     function applyClass(v) {
       const aside = document.getElementById("app-sidebar");
       if (aside) aside.classList.toggle("sidebar-collapsed", v);
@@ -80,9 +114,16 @@ const AppSidebar = {
       applyClass(collapsed.value);
       refreshAuthFromGlobal();
       window.__nagentMode?.rebind?.();
+      loadBadges();
     });
 
-    window.__nagentSidebar = { refreshAuth: refreshAuthFromGlobal, setVersions };
+    window.__nagentSidebar = { refreshAuth: refreshAuthFromGlobal, setVersions, loadBadges };
+
+    if (!window.__nagentSidebarBadgesWired) {
+      window.__nagentSidebarBadgesWired = true;
+      window.addEventListener("hashchange", () => window.__nagentSidebar?.loadBadges?.());
+      document.addEventListener("nagent:badges-refresh", () => window.__nagentSidebar?.loadBadges?.());
+    }
 
     return {
       collapsed,
@@ -97,6 +138,8 @@ const AppSidebar = {
       themeMode,
       themeToggleTitle,
       cycleTheme,
+      badges,
+      badgeLabel,
       onSignIn,
       onSignOut,
     };

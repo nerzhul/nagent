@@ -8428,3 +8428,31 @@ textarea,
 select {
   border-radius: 10px;
 }
+
+#mode-toggle button {
+  position: relative;
+}
+
+.nav-badge {
+  position: absolute;
+  top: 3px;
+  left: calc(0.75rem + 1em - 7px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--error);
+  color: var(--fg-on-accent);
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+#app-sidebar.sidebar-collapsed .nav-badge {
+  left: calc(50% + 4px);
+  top: 2px;
+}

@@ -20,7 +20,7 @@ export const store = reactive({
   sidebar: { collapsed: false, loggingOut: false },
   versions: { backend: "…", frontend: "…" },
   features: null,
-  ui: { theme: "auto" },
+  ui: { theme: "auto", badges: { prs: 0, stories: 0 } },
 });
 
 const collapsedRaw = useLocalStorage("nagent.sidebar.collapsed", "0");

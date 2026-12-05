@@ -1449,10 +1449,7 @@ function wireModelCombo() {
 // authoritative.
 const systemEl     = lazyEl("chat-system");
 const tempEl       = lazyEl("chat-temperature");
-const statusEl     = lazyEl("chat-status");
 const disabledNoticeEl = lazyEl("chat-disabled-notice");
-const agentsBannerEl = $("chat-agents-banner");
-const agentsBannerNamesEl = $("chat-agents-banner-names");
 // Geolocation UI handles. The initial opt-in lives in the form footer;
 // the status pill in the header and the advanced-panel controls show
 // up only after a position has been cached. Stored as `lazyEl` proxies
@@ -1562,8 +1559,7 @@ let lastAudioStatus = { text: "idle", cls: "idle" };
 let lastStreamState = null; // null when no reply in flight, else { text, cls }
 function renderStatus() {
   const { text, cls } = lastStreamState ?? lastAudioStatus;
-  statusEl.textContent = text;
-  statusEl.className = "status " + cls;
+  window.__nagentChatChrome?.setStatus(text, "status " + cls);
 }
 function setAudioStatus(text, cls) {
   lastAudioStatus = { text, cls };
@@ -3661,25 +3657,17 @@ function truncateSummary(s) {
 // swallowed silently — the chat is the primary surface, the banner
 // is cosmetic.
 async function loadAgentsBanner() {
-  if (!agentsBannerEl) return;
   try {
     const r = await fetch("/v1/agents", { cache: "no-store" });
     if (!r.ok) {
-      agentsBannerEl.hidden = true;
+      window.__nagentChatChrome?.setAgents([]);
       return;
     }
     const body = await r.json();
     const agents = Array.isArray(body?.data) ? body.data : [];
-    if (agents.length === 0) {
-      agentsBannerEl.hidden = true;
-      return;
-    }
-    if (agentsBannerNamesEl) {
-      agentsBannerNamesEl.textContent = agents.map((a) => a.name).join(", ");
-    }
-    agentsBannerEl.hidden = false;
-  } catch (_e) {
-    agentsBannerEl.hidden = true;
+    window.__nagentChatChrome?.setAgents(agents.map((a) => a.name));
+  } catch {
+    window.__nagentChatChrome?.setAgents([]);
   }
 }
 
@@ -3723,8 +3711,7 @@ function loadModels() {
       voiceGraphEl.hidden = true;
       chatAdvancedEl.hidden = true;
     }
-    statusEl.textContent = "disabled";
-    statusEl.className = "status idle";
+    window.__nagentChatChrome?.setStatus("disabled", "status idle");
     modelsLoaded = true;
     return;
   }

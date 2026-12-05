@@ -509,6 +509,7 @@
   function renderTable() {
     const rows = sortRows(lastRows, sortSpec);
     window.__nagentPrs?.setRows(rows);
+    document.dispatchEvent(new CustomEvent("nagent:badges-refresh"));
   }
 
   // --- Progressive per-row enrichment (CI / Shortcut stories) -------

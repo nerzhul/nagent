@@ -136,6 +136,7 @@
         if (gen !== listGen) return;
         lastData = body.data;
         renderList(body.data);
+        document.dispatchEvent(new CustomEvent("nagent:badges-refresh"));
         const total = body.data && body.data.total;
         setStatus(
           typeof total === "number"
