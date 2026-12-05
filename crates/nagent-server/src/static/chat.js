@@ -121,94 +121,17 @@ import {
   renderMathInDom,
 } from "/static/vue-components.js";
 import { safeHttpsUrl } from "/static/vue-support.js";
-
-// ---- Chat session id (server-minted) ---------------------------------------
-//
-// The `X-Chat-Session-Id` header sent on every `/v1/*` request
-// was previously client-controlled (the browser minted a UUID
-// v4 in `chat-sessions.js`). The audit flagged that: a
-// logged-in user could send any UUID and reach another user's
-// docs if the value was leaked. The server now mints the id via
-// `POST /v1/chat/session`; we cache the returned value in
-// localStorage and re-mint on a 403 (binding lost — e.g. logout
-// from another tab).
-const SERVER_SESSION_STORAGE_KEY = "nagent.chat.serverSessionId";
-let serverSessionId = "";
-let serverSessionPromise = null;
-
-async function ensureServerSessionId() {
-  if (serverSessionId) return serverSessionId;
-  if (serverSessionPromise) return serverSessionPromise;
-  serverSessionPromise = (async () => {
-    try {
-      const rawCached = lsGet(SERVER_SESSION_STORAGE_KEY);
-      if (rawCached) serverSessionId = rawCached;
-      if (serverSessionId) return serverSessionId;
-      const resp = await fetch("/v1/chat/session", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...window.nagentAuth?.csrfHeaders(),
-        },
-        body: "{}",
-      });
-      if (!resp.ok) {
-        // 404 / 405 = endpoint not mounted (e.g. a build with
-        // `chat_sessions` disabled). Treat silently — the chat
-        // session id is only useful for documents scoping, so a
-        // missing endpoint just means the scoping is off. We
-        // still fall back to "" which makes `X-Chat-Session-Id:
-        // ` (empty header) harmless on the server side.
-        if (resp.status !== 404 && resp.status !== 405) {
-          console.warn(
-            "chat.js: POST /v1/chat/session failed",
-            resp.status,
-            resp.statusText
-          );
-        }
-        return "";
-      }
-      const body = await resp.json();
-      if (!body || typeof body.id !== "string") {
-        console.warn("chat.js: POST /v1/chat/session returned no id");
-        return "";
-      }
-      serverSessionId = body.id;
-      try {
-        lsSet(SERVER_SESSION_STORAGE_KEY, serverSessionId);
-      } catch (e) {
-        // localStorage can throw under quota pressure; the
-        // session id is still cached in-memory for this page
-        // load so we keep working.
-        console.warn("chat.js: localStorage.setItem failed", e);
-      }
-      return serverSessionId;
-    } catch (e) {
-      console.warn("chat.js: POST /v1/chat/session network error", e);
-      return "";
-    } finally {
-      serverSessionPromise = null;
-    }
-  })();
-  return serverSessionPromise;
-}
-
-async function refreshServerSessionId() {
-  serverSessionId = "";
-  lsRemove(SERVER_SESSION_STORAGE_KEY);
-  return ensureServerSessionId();
-}
-
-async function getServerSessionId() {
-  if (serverSessionId) return serverSessionId;
-  return ensureServerSessionId();
-}
+import { lsGet, lsSet, lsGetBool, lsGetNum } from "/static/chat/prefs.js";
+import {
+  getServerSessionId,
+  adoptServerSessionId,
+} from "/static/chat/server-session.js";
 
 export {
   ensureServerSessionId,
   refreshServerSessionId,
   getServerSessionId,
-};
+} from "/static/chat/server-session.js";
 
 // ---- Session storage -------------------------------------------------------
 //
@@ -686,11 +609,6 @@ function ensureForkButton(bubbleEl) {
   bubbleEl.appendChild(btn);
   bubbleEl._forkBtn = btn;
   return btn;
-}
-
-function adoptServerSessionId(id) {
-  serverSessionId = id;
-  lsSet(SERVER_SESSION_STORAGE_KEY, id);
 }
 
 async function forkFromBubble(bubbleEl) {
@@ -5321,30 +5239,6 @@ initAudioCaptureOnce();
 // survives a page reload. Defaults are conservative: TTS off, neutral
 // speed, "stop on new message" on (matches typical chat UX where each
 // user turn is a fresh interaction).
-
-// localStorage helpers — try/catch wrapping because Safari private
-// mode throws on `setItem`. We never throw from these helpers; failed
-// writes silently fall back to in-memory state for the session.
-function lsGet(key) {
-  try { return localStorage.getItem(key); } catch (_) { return null; }
-}
-function lsSet(key, value) {
-  try { localStorage.setItem(key, value); } catch (_) { /* ignored */ }
-}
-function lsRemove(key) {
-  try { localStorage.removeItem(key); } catch (_) { /* ignored */ }
-}
-function lsGetBool(key, fallback) {
-  const v = lsGet(key);
-  if (v === null) return fallback;
-  return v === "1" || v === "true";
-}
-function lsGetNum(key, fallback) {
-  const v = lsGet(key);
-  if (v === null || v === "") return fallback;
-  const n = parseFloat(v);
-  return Number.isFinite(n) ? n : fallback;
-}
 
 /**
  * Strip markdown syntax from `text` so espeak-ng doesn't phonemise
