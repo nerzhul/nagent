@@ -24,10 +24,10 @@
 use secrecy::SecretString;
 use serde_json::Value;
 
-use nagent_github::{account_meta, parse_accounts, AccountDef, ALL_ACCOUNTS, DEFAULT_ACCOUNT_NAME};
+use nagent_github::{ALL_ACCOUNTS, AccountDef, DEFAULT_ACCOUNT_NAME, account_meta, parse_accounts};
 
-use crate::agents::{AgentError, UserContext};
 use crate::GithubAgentConfig;
+use crate::agents::{AgentError, UserContext};
 
 /// One resolved account: its name plus the token to authenticate
 /// with. The name is what the cache key, the confirmation card and
@@ -86,11 +86,7 @@ pub async fn vault_default_account(ctx: &UserContext) -> Option<String> {
     match ctx.secret("github", "default_account").await {
         Ok(Some(v)) => {
             let s = v.expose_secret().trim().to_string();
-            if s.is_empty() {
-                None
-            } else {
-                Some(s)
-            }
+            if s.is_empty() { None } else { Some(s) }
         }
         _ => None,
     }
@@ -144,13 +140,13 @@ pub async fn resolve_account(
         return account_by_name(ctx, cfg, name).await;
     }
     // 2. default_account field
-    if let Some(name) = vault_default_account(ctx).await {
-        if let Ok(acc) = account_by_name(ctx, cfg, &name).await {
-            return Ok(acc);
-        }
-        // fall through to "default" when the stored name no longer
-        // resolves (e.g. the account was deleted without repointing)
+    if let Some(name) = vault_default_account(ctx).await
+        && let Ok(acc) = account_by_name(ctx, cfg, &name).await
+    {
+        return Ok(acc);
     }
+    // fall through to "default" when the stored name no longer
+    // resolves (e.g. the account was deleted without repointing)
     // 3. "default"
     account_by_name(ctx, cfg, DEFAULT_ACCOUNT_NAME).await
 }
@@ -251,8 +247,8 @@ pub async fn list_accounts(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::SecretSource;
     use crate::ServiceRegistry;
+    use crate::agents::SecretSource;
     use std::sync::Arc;
 
     const PAT: &str = "ghp_default_token_0000000000000000";

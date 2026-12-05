@@ -494,10 +494,10 @@ pub async fn resolve_event_href(client: &CalDavClient, uid: &str) -> Result<Stri
             std::str::from_utf8(&bytes).unwrap_or(""),
             &client.principal,
         )?;
-        if let Some(e) = events.into_iter().find(|e| e.uid == uid) {
-            if !e.href.is_empty() {
-                return Ok(e.href);
-            }
+        if let Some(e) = events.into_iter().find(|e| e.uid == uid)
+            && !e.href.is_empty()
+        {
+            return Ok(e.href);
         }
     }
     // Fallback: the `<uid>.ics` href convention.
@@ -947,10 +947,10 @@ fn find_close_tag_in_lower(lower: &str, start: usize, name: &str) -> Option<usiz
                 .unwrap_or(lower.len());
             i = after;
         } else {
-            if let Some(open_pos) = next_open_tag_at(lower, next_lt, name) {
-                if open_pos == next_lt {
-                    depth += 1;
-                }
+            if let Some(open_pos) = next_open_tag_at(lower, next_lt, name)
+                && open_pos == next_lt
+            {
+                depth += 1;
             }
             let after = lower_bytes[next_lt..]
                 .iter()
@@ -1148,20 +1148,19 @@ fn parse_dt(raw: &str, params: &[(String, String)]) -> Option<DateTime<Utc>> {
             // Floating date-time first (no Z, no offset).
             let formats = ["%Y%m%dT%H%M%S", "%Y%m%dT%H%M"];
             for fmt in formats {
-                if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, fmt) {
-                    if let Some(local) = tz.from_local_datetime(&naive).earliest() {
-                        return Some(local.with_timezone(&Utc));
-                    }
+                if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, fmt)
+                    && let Some(local) = tz.from_local_datetime(&naive).earliest()
+                {
+                    return Some(local.with_timezone(&Utc));
                 }
             }
             // Date-only fallback (RFC 5545 §3.3.4 with TZID,
             // uncommon but legal for all-day events).
-            if let Ok(date) = chrono::NaiveDate::parse_from_str(raw, "%Y%m%d") {
-                if let Some(naive) = date.and_hms_opt(0, 0, 0) {
-                    if let Some(local) = tz.from_local_datetime(&naive).earliest() {
-                        return Some(local.with_timezone(&Utc));
-                    }
-                }
+            if let Ok(date) = chrono::NaiveDate::parse_from_str(raw, "%Y%m%d")
+                && let Some(naive) = date.and_hms_opt(0, 0, 0)
+                && let Some(local) = tz.from_local_datetime(&naive).earliest()
+            {
+                return Some(local.with_timezone(&Utc));
             }
             // Unknown local time (DST gap): surface as None so
             // the caller can decide. We deliberately do NOT
@@ -1253,15 +1252,15 @@ fn split_blocks(body: &str) -> Vec<Block> {
                 properties: Vec::new(),
             });
         } else if let Some(kind) = line.strip_prefix("END:") {
-            if let Some(block) = stack.pop() {
-                if block.kind == kind {
-                    // Push at the parent's level. We only
-                    // surface the top-level VCALENDAR's
-                    // children; nested components (VALARM)
-                    // are ignored.
-                    if stack.len() == 1 {
-                        blocks.push(block);
-                    }
+            if let Some(block) = stack.pop()
+                && block.kind == kind
+            {
+                // Push at the parent's level. We only
+                // surface the top-level VCALENDAR's
+                // children; nested components (VALARM)
+                // are ignored.
+                if stack.len() == 1 {
+                    blocks.push(block);
                 }
             }
         } else if let Some(block) = stack.last_mut() {
@@ -1536,9 +1535,11 @@ mod tests {
         let homes = extract_calendar_home_hrefs(xml, &principal);
         assert_eq!(homes.len(), 2);
         assert!(homes.iter().any(|h| h.ends_with("/calendars/alice/")));
-        assert!(homes
-            .iter()
-            .any(|h| h.ends_with("/calendars/alice-shared/")));
+        assert!(
+            homes
+                .iter()
+                .any(|h| h.ends_with("/calendars/alice-shared/"))
+        );
     }
 
     /// A calendar home URL (no `calendar-home-set` in the
@@ -1855,8 +1856,7 @@ mod tests {
     fn parse_vevent_handles_unfolding() {
         // RFC 5545 §3.1 line folding: a CR-LF followed by a
         // single space (or tab) is part of the previous line.
-        let ical =
-            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:fold-1\r\nDTSTAMP:20260101T120000Z\r\nDTSTART:20260201T140000Z\r\nSUMMARY:long\r\n  title continues here\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let ical = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:fold-1\r\nDTSTAMP:20260101T120000Z\r\nDTSTART:20260201T140000Z\r\nSUMMARY:long\r\n  title continues here\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let event = parse_vevent(ical, "x").expect("parse");
         assert_eq!(event.summary, "long title continues here");
     }
@@ -1872,8 +1872,7 @@ mod tests {
     /// slice index panicked at runtime.
     #[test]
     fn parse_vevent_handles_lf_only_line_endings_with_folded_continuation() {
-        let ical =
-            "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:lf-1\nDTSTAMP:20260101T120000Z\nDTSTART:20260201T140000Z\nSUMMARY:long\n  title continues here\nEND:VEVENT\nEND:VCALENDAR\n";
+        let ical = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:lf-1\nDTSTAMP:20260101T120000Z\nDTSTART:20260201T140000Z\nSUMMARY:long\n  title continues here\nEND:VEVENT\nEND:VCALENDAR\n";
         let event = parse_vevent(ical, "x").expect("parse");
         assert_eq!(event.summary, "long title continues here");
     }

@@ -56,10 +56,10 @@ use chrono::TimeZone;
 use imap::types::Fetch;
 use imap::{Client, Session};
 use imap_proto::types::{Address, Envelope};
-use rustls::pki_types::ServerName;
 use rustls::ClientConfig;
 use rustls::ClientConnection;
 use rustls::StreamOwned;
+use rustls::pki_types::ServerName;
 use serde::Serialize;
 use tokio::task;
 

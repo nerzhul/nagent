@@ -24,7 +24,7 @@
 //! as the chat agents.
 
 use crate::services::{
-    FieldDef, FieldKind, ServiceDef, ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD,
+    ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, FieldDef, FieldKind, ServiceDef,
 };
 
 /// `caldav` integration entry in the per-user service catalogue.

@@ -12,12 +12,10 @@ function csrf() {
   return window.nagentAuth?.csrfHeaders?.() || {};
 }
 
-function setStatus(el, text) {
-  if (window.__nagentSettingsIo) {
-    window.__nagentSettingsIo.setStatus(text);
-    return;
-  }
-  if (el) el.textContent = text;
+// The status line is rendered by the Vue mount (settings-io-view.js);
+// the `el` argument is kept for call-site compatibility but unused.
+function setStatus(_el, text) {
+  window.__nagentSettingsIo?.setStatus(text);
 }
 
 async function collectServerList(path) {

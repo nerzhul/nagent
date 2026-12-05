@@ -13,21 +13,21 @@
 
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use bytes::Bytes;
 use futures_util::stream;
 use secrecy::ExposeSecret;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::Duration;
 use tracing::{debug, warn};
 
 use crate::agents::{AgentRegistry, AgentRegistryNewtype, ResolverSecretSource};
 use crate::config::LlmConfig;
-use crate::credentials::{decrypt, EncryptedSecret};
-use crate::llm::client::{parse_chat_session_header, LlmError};
-use crate::llm::debug_log::{obj as dbg_obj, tool_names, ToolDebugLog};
+use crate::credentials::{EncryptedSecret, decrypt};
+use crate::llm::client::{LlmError, parse_chat_session_header};
+use crate::llm::debug_log::{ToolDebugLog, obj as dbg_obj, tool_names};
 use crate::llm::discovered_tools::DiscoveredTools;
 use crate::llm::permission::run_permission_intercept;
 use crate::llm::privacy::{
@@ -100,10 +100,6 @@ pub async fn chat_completions(
     body: Bytes,
 ) -> Result<Response, LlmError> {
     let llm = &llm_state.client;
-    // Full AppState handle — only read inside the `mcp-agent`
-    // cfg block below; this `let _` keeps the binding used on
-    // builds without the feature.
-    let _ = &app;
 
     let req: ChatRequest = serde_json::from_slice(&body)
         .map_err(|e| LlmError::BadRequest(format!("invalid json body: {e}")))?;
@@ -255,22 +251,22 @@ pub async fn chat_completions(
                 // inject is skipped silently — the kill-switch
                 // strip then runs for symmetry with the reply-
                 // language block.
-                if prefs.memory_enabled {
-                    if let Some(mem_src) = llm_state.memory_source.as_ref() {
-                        let rows = mem_src.recall(user.id, None, None, None, 10).await;
-                        match rows {
-                            Ok(rows) => {
-                                if let Some(block) = build_memories_block(&rows) {
-                                    inject_memories_block(&mut forward_body, &block);
-                                }
+                if prefs.memory_enabled
+                    && let Some(mem_src) = llm_state.memory_source.as_ref()
+                {
+                    let rows = mem_src.recall(user.id, None, None, None, 10).await;
+                    match rows {
+                        Ok(rows) => {
+                            if let Some(block) = build_memories_block(&rows) {
+                                inject_memories_block(&mut forward_body, &block);
                             }
-                            Err(e) => {
-                                warn!(
-                                    user_id = %user.id,
-                                    error = %e,
-                                    "failed to recall memories for short-term injection; skipping"
-                                );
-                            }
+                        }
+                        Err(e) => {
+                            warn!(
+                                user_id = %user.id,
+                                error = %e,
+                                "failed to recall memories for short-term injection; skipping"
+                            );
                         }
                     }
                 }
@@ -420,19 +416,18 @@ pub async fn chat_completions(
             .as_ref()
             .map(|axum::Extension(u)| u.id)
             .unwrap_or_else(uuid::Uuid::nil);
-        if uid != uuid::Uuid::nil() {
-            if let (Some(mcp), Some(auth)) = (app.mcp.as_ref(), auth_state.0.as_ref()) {
-                if let Some(key) = auth.credentials_key.as_ref() {
-                    crate::mcp::ensure_user_servers_registered(
-                        mcp,
-                        &auth.store,
-                        key,
-                        uid,
-                        llm_state.tools_router.as_ref(),
-                    )
-                    .await;
-                }
-            }
+        if uid != uuid::Uuid::nil()
+            && let (Some(mcp), Some(auth)) = (app.mcp.as_ref(), auth_state.0.as_ref())
+            && let Some(key) = auth.credentials_key.as_ref()
+        {
+            crate::mcp::ensure_user_servers_registered(
+                mcp,
+                &auth.store,
+                key,
+                uid,
+                llm_state.tools_router.as_ref(),
+            )
+            .await;
         }
     }
     let agents = agents.0.clone().map(|arc| (*arc).clone());
@@ -455,6 +450,16 @@ pub async fn chat_completions(
     let user_id = auth_user
         .map(|axum::Extension(u)| u.id)
         .unwrap_or_else(uuid::Uuid::nil);
+    // Plan 1796470390095: handle on the per-user permanent tool
+    // grants table, gated by the operator kill-switch. `None` on the
+    // `auth.enabled = false` trust boundary or when
+    // `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS=false` — the tool loop
+    // and the permission intercept then behave exactly as before.
+    let tool_perms = if cfg.allow_permanent_tool_permissions {
+        app.auth.as_ref().map(|a| a.store.clone())
+    } else {
+        None
+    };
     // Wire the per-user credential resolver into the tool loop
     // so agents that read `ctx.secret(...)` (currently
     // `caldav_list_events` / `caldav_get_event` /
@@ -507,6 +512,8 @@ pub async fn chat_completions(
         user_id,
         resolver.clone(),
         permission_store.0.clone(),
+        tool_perms.clone(),
+        cfg.allow_permanent_tool_permissions,
     )
     .await
     {
@@ -653,6 +660,10 @@ pub async fn chat_completions(
             resolver,
             memory_source,
             permission_store.0,
+            // Plan 1796470390095: permanent tool grants for the
+            // bypass check (already gated by the kill-switch when
+            // `tool_perms` was built above).
+            tool_perms,
             llm_state.tools_router.clone(),
             // Plan 1791317253718: the per-session discovered-tools
             // store the tool loop writes to after every successful
@@ -795,18 +806,16 @@ pub(crate) fn build_tools_for_round_opts(
     let mut out: Vec<Value> = Vec::new();
 
     // 1. search_tools first (unless the anti-loop guard removed it).
-    if include_search_tools {
-        if let Some(st) = registry.get(nagent_agents::SEARCH_TOOLS_NAME) {
-            seen.insert(st.name().to_string());
-            out.push(json!({
-                "type": "function",
-                "function": {
-                    "name": st.name(),
-                    "description": st.description(),
-                    "parameters": st.parameters_schema(),
-                },
-            }));
-        }
+    if include_search_tools && let Some(st) = registry.get(nagent_agents::SEARCH_TOOLS_NAME) {
+        seen.insert(st.name().to_string());
+        out.push(json!({
+            "type": "function",
+            "function": {
+                "name": st.name(),
+                "description": st.description(),
+                "parameters": st.parameters_schema(),
+            },
+        }));
     }
 
     // 2. Router pre-selection. `router == None` when agents
@@ -897,18 +906,19 @@ pub(crate) async fn fetch_upstream_model_list(
     .await
 }
 
-/// Fetch the `/v1/models` list of an arbitrary upstream (plan
-/// 1796220971384 phase 2: per-provider groups). Bounded by
-/// [`UPSTREAM_MODELS_TIMEOUT`]; on any failure the list collapses to
-/// `[default_model]` so a picker is never empty. `auth_headers` carries
-/// the provider-appropriate auth (bearer, or `x-api-key` +
-/// `anthropic-version` for anthropic).
-pub(crate) async fn fetch_models_for(
+/// Strict `/v1/models` fetch: returns the upstream list verbatim
+/// (possibly empty) on success, or an `Err` describing the failure on
+/// transport error, non-2xx status, unreadable body, or timeout. The
+/// `Err` string is safe to surface to the HTTP client: it carries only
+/// the upstream status or a generic transport note — never the URL
+/// (a user may embed a key in `base_url`) and never a request header
+/// (AGENTS.md §6). Server-side logs keep the error kind only, for the
+/// same reason.
+pub(crate) async fn fetch_models_for_strict(
     http: &reqwest::Client,
     base_url: &str,
     auth_headers: &[(axum::http::HeaderName, HeaderValue)],
-    default_model: &str,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let url = crate::llm::provider::upstream_url(base_url, "models");
     debug!(%url, "fetching upstream models");
 
@@ -919,15 +929,26 @@ pub(crate) async fn fetch_models_for(
 
     let send_result = req.send().await;
     let parse = async {
-        let resp = send_result.map_err(|e| format!("upstream send failed: {e}"))?;
+        let resp = send_result.map_err(|e| {
+            warn!(
+                connect = e.is_connect(),
+                timeout = e.is_timeout(),
+                "upstream models send failed"
+            );
+            "upstream unreachable".to_string()
+        })?;
         if !resp.status().is_success() {
-            warn!(status = %resp.status(), "upstream models failed");
-            return Ok::<_, String>(None);
+            let status = resp.status();
+            warn!(status = %status, "upstream models failed");
+            return Err(format!("upstream returned HTTP {status}"));
         }
-        let body: Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("upstream read failed: {e}"))?;
+        let body: Value = resp.json().await.map_err(|e| {
+            warn!(
+                parse_failed = e.is_decode() || e.is_body(),
+                "upstream models body unreadable"
+            );
+            "upstream returned an unreadable body".to_string()
+        })?;
         let arr = body.get("data").and_then(|d| d.as_array());
         let models = arr
             .map(|arr| {
@@ -936,20 +957,42 @@ pub(crate) async fn fetch_models_for(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        Ok(Some(models))
+        Ok(models)
     };
 
     match tokio::time::timeout(UPSTREAM_MODELS_TIMEOUT, parse).await {
-        Ok(Ok(Some(models))) if !models.is_empty() => models,
-        Ok(Ok(Some(_))) => {
-            // Upstream reachable but returned an empty list — still
-            // fall back to the default so the dropdown has at least
-            // one entry rather than rendering empty.
+        Ok(res) => res,
+        Err(_) => {
+            warn!("upstream models fetch timed out");
+            Err(format!(
+                "upstream models fetch timed out after {}s",
+                UPSTREAM_MODELS_TIMEOUT.as_secs()
+            ))
+        }
+    }
+}
+
+/// Lenient variant for page-load surfaces (`/api/features`,
+/// `GET /v1/models`): bounded by [`UPSTREAM_MODELS_TIMEOUT`]; on any
+/// failure — or an empty upstream list — the result collapses to
+/// `[default_model]` so a picker is never empty. Settings-UI endpoints
+/// that let the user test a provider configuration must use
+/// [`fetch_models_for_strict`] instead, otherwise a wrong URL or API
+/// key silently shows up as "1 model".
+pub(crate) async fn fetch_models_for(
+    http: &reqwest::Client,
+    base_url: &str,
+    auth_headers: &[(axum::http::HeaderName, HeaderValue)],
+    default_model: &str,
+) -> Vec<String> {
+    match fetch_models_for_strict(http, base_url, auth_headers).await {
+        Ok(models) if !models.is_empty() => models,
+        Ok(_) => {
             warn!("upstream models list empty; falling back to default_model");
             vec![default_model.to_string()]
         }
-        Ok(Ok(None)) | Ok(Err(_)) | Err(_) => {
-            warn!("upstream models fetch failed; falling back to default_model");
+        Err(e) => {
+            warn!(error = %e, "upstream models fetch failed; falling back to default_model");
             vec![default_model.to_string()]
         }
     }
@@ -1048,10 +1091,10 @@ mod build_tools_for_round_tests {
     use super::*;
     use crate::llm::discovered_tools::DiscoveredTools;
     use async_trait::async_trait;
+    use nagent_agents::UserContext;
     use nagent_agents::agents::Agent;
     use nagent_agents::agents::AgentError;
-    use nagent_agents::UserContext;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     use std::sync::Arc;
 
     struct StubAgent {

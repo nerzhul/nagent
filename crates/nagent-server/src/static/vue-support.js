@@ -67,26 +67,43 @@ export function isAuthenticated() {
   return currentUser() != null;
 }
 
+// Only plain objects are JSON-serialized; FormData / Blob / string /
+// ArrayBuffer bodies pass through untouched (the browser sets the
+// multipart boundary itself for FormData).
+function isJsonBody(body) {
+  return body !== undefined && body !== null && typeof body === "object"
+    && !(body instanceof FormData) && !(body instanceof Blob)
+    && !(body instanceof ArrayBuffer) && !(body instanceof URLSearchParams);
+}
+
 export function useApi() {
-  async function request(path, { method = "GET", body, headers = {} } = {}) {
+  async function request(path, { method = "GET", body, headers = {}, signal } = {}) {
     const mutating = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
     const resp = await fetch(path, {
       method,
       credentials: "same-origin",
       cache: "no-store",
       headers: {
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(isJsonBody(body) ? { "Content-Type": "application/json" } : {}),
         ...(mutating ? window.nagentAuth?.csrfHeaders?.() || {} : {}),
         ...headers,
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: isJsonBody(body) ? JSON.stringify(body) : body,
+      signal,
     });
     if (!resp.ok) {
-      const err = new Error(`request to ${path} failed (HTTP ${resp.status})`);
-      err.status = resp.status;
+      const text = await resp.text().catch(() => "");
+      let data = null;
       try {
-        err.data = await resp.json();
+        data = text ? JSON.parse(text) : null;
       } catch (_) {}
+      const msg = data && typeof data.error === "string"
+        ? data.error
+        : `request to ${path} failed (HTTP ${resp.status})`;
+      const err = new Error(msg);
+      err.status = resp.status;
+      err.data = data;
+      err.text = text;
       throw err;
     }
     if (resp.status === 204) return null;
@@ -141,3 +158,62 @@ export function openModal(dialogEl) {
 export function closeModal(dialogEl) {
   if (dialogEl?.open) dialogEl.close();
 }
+
+// Lazy per-key `useLocalStorage` cache for imperative (non-component)
+// modules that read/write many keys through generic helpers — one ref
+// per key, created on first use, persisted by its own watcher.
+const lsRefCache = new Map();
+export function lsRef(key, defaultValue) {
+  let r = lsRefCache.get(key);
+  if (!r) {
+    r = useLocalStorage(key, defaultValue);
+    lsRefCache.set(key, r);
+  }
+  return r;
+}
+
+export function formatDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString();
+}
+
+export function formatDateTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
+}
+
+// Upstream URLs (GitHub `html_url`, Shortcut `app_url`, link-preview
+// `final_url`) are untrusted: only https URLs may become an `href`.
+export function safeHttpsUrl(url) {
+  if (typeof url !== "string" || !url) return null;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:") return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+// Single page-level toast: console always, plus the chat status pill
+// for errors so the message is actually visible to the user.
+export function showToast(message, level = "info") {
+  if (level === "error") console.warn("[toast]", message);
+  else console.info("[toast]", message);
+  const status = document.getElementById("chat-status");
+  if (status && level === "error") {
+    const prev = status.textContent;
+    status.textContent = message;
+    setTimeout(() => {
+      if (status.textContent === message) status.textContent = prev;
+    }, 4000);
+  }
+}
+
+// Globals for classic (non-module) scripts, which cannot `import`:
+// same pattern as `window.nagentMarkdown` in vue-components.js.
+window.nagentApi = useApi();
+window.showToast = showToast;
+window.nagentUi = { showToast, formatDate, formatDateTime, safeHttpsUrl, lsRef, useStatus, useLocalStorage };

@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 
 use crate::config::file::TomlTtsConfig;
-use crate::config::{env_opt, resolve_opt_string, resolve_primitive, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_opt_string, resolve_primitive};
 
 /// Configuration for the optional server-side Piper TTS engine.
 #[derive(Debug, Clone)]

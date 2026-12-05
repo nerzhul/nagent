@@ -23,29 +23,14 @@
   let lastOutputText = "";
   let running = false;
 
+  // JSON calls go through the shared window.nagentApi (vue-support.js);
+  // the SSE run stream below keeps its own raw fetch + reader.
   function csrfHeaders() {
     return window.nagentAuth?.csrfHeaders?.() || {};
   }
 
-  async function apiFetch(path, options) {
-    const resp = await fetch(path, {
-      credentials: "same-origin",
-      ...(options || {}),
-      headers: { ...(csrfHeaders() || {}), ...((options || {}).headers || {}) },
-    });
-    if (!resp.ok) {
-      let msg = `HTTP ${resp.status}`;
-      try {
-        const body = await resp.json();
-        if (body && typeof body.error === "string") msg = body.error;
-      } catch (_e) { /* keep the status */ }
-      const err = new Error(msg);
-      err.status = resp.status;
-      throw err;
-    }
-    if (resp.status === 204) return null;
-    const text = await resp.text();
-    return text ? JSON.parse(text) : null;
+  function apiFetch(path, options) {
+    return window.nagentApi.request(path, options);
   }
 
   // Markdown -> sanitized HTML lives in the shared pipeline
@@ -373,6 +358,7 @@
       return;
     }
     currentName = task.blueprint;
+    window.__nagentRouter?.go?.("blueprints");
     openDrawer(task.blueprint, `Run /${taskName}`);
     resetSteps();
     buildRunForm(bp, task.params);

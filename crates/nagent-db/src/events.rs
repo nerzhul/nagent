@@ -21,6 +21,8 @@
 //! | `memory_forget`               | `memory`         | `memories::adapter` (plan 1791267136806) |
 //! | `memory_inject`               | `memory`         | reserved for follow-up per-row throttling|
 //! | `memory_decrypt_failed`       | `memory`         | `memories::adapter` (AES-GCM auth)        |
+//! | `tool_permission_grant`       | tool name        | `llm::permission` intercept (plan 1796470390095) |
+//! | `tool_permission_revoke`      | tool name        | `tool_permissions::routes` (plan 1796470390095)  |
 //!
 //! Rows are appended by the `record_event` helper, which fires the
 //! insert on a `tokio::spawn` so a slow DB never blocks the hot path.

@@ -6,7 +6,7 @@
 //! `humantime` parsing) stay next to the code they exercise.
 
 use clap::Parser;
-use nagent_server::cli::{auth::AuthCmd, documents::DocumentsCmd, migrate::MigrateCmd, Cli};
+use nagent_server::cli::{Cli, auth::AuthCmd, documents::DocumentsCmd, migrate::MigrateCmd};
 
 // === Cli top-level ====================================================
 

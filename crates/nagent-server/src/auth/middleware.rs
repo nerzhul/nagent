@@ -13,7 +13,7 @@
 //! single-user trust boundary.
 
 use axum::extract::Request;
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
@@ -137,10 +137,10 @@ pub async fn require_auth_middleware(
             // through; mutating verbs need the header (or a
             // bearer Authorization).
             let method = req.method().clone();
-            if session::requires_csrf_check(&method) {
-                if let Err(e) = check_csrf(req.headers(), &user) {
-                    return e.into_response();
-                }
+            if session::requires_csrf_check(&method)
+                && let Err(e) = check_csrf(req.headers(), &user)
+            {
+                return e.into_response();
             }
             // Inject the resolved `AuthUser` on BOTH the request
             // (so the route handler can pick it up via
@@ -173,11 +173,11 @@ fn unauthorized_response() -> Response {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use axum::Router;
     use axum::body::Body;
     use axum::http::{Request as HttpRequest, StatusCode};
     use axum::middleware::from_fn_with_state;
     use axum::routing::get;
-    use axum::Router;
     use tower::ServiceExt;
 
     /// Build an in-memory sqlite-backed `AuthStore` and run the

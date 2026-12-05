@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::{header, HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::config::LlmConfig;
@@ -255,15 +255,15 @@ pub(crate) fn detect_model_not_found(
             .unwrap_or_default();
         return Some((name, message));
     }
-    if err.get("param").and_then(|v| v.as_str()) == Some("model") {
-        if let Some(msg) = message.as_deref() {
-            let lower = msg.to_ascii_lowercase();
-            if lower.contains("not found") || lower.contains("does not exist") {
-                let name = extract_single_quoted_model_name(msg)
-                    .or_else(|| extract_double_quoted_model_name(msg))
-                    .unwrap_or_default();
-                return Some((name, message));
-            }
+    if err.get("param").and_then(|v| v.as_str()) == Some("model")
+        && let Some(msg) = message.as_deref()
+    {
+        let lower = msg.to_ascii_lowercase();
+        if lower.contains("not found") || lower.contains("does not exist") {
+            let name = extract_single_quoted_model_name(msg)
+                .or_else(|| extract_double_quoted_model_name(msg))
+                .unwrap_or_default();
+            return Some((name, message));
         }
     }
 

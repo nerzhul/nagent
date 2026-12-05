@@ -8,10 +8,12 @@
 //!    tool call id, and emits an enriched `tool_result` SSE frame with
 //!    `needs_approval = true` so the client can render the approval
 //!    card.
-//! 2. The user clicks one of the three buttons
-//!    (Autoriser / Toujours pour cette session / Refuser); `chat.js`
+//! 2. The user clicks one of the buttons
+//!    (Autoriser / Toujours pour cette session / Toujours autoriser /
+//!    Refuser); `chat.js`
 //!    sends a synthetic user message whose first token is a sentinel
 //!    (`[APPROVE:tool_call_id]`, `[APPROVE_ALWAYS:tool_name]`,
+//!    `[APPROVE_PERMANENT:tool_name]` (plan 1796470390095),
 //!    `[DENY:tool_call_id]`, or `[DENY:tool_call_id|reason]` when the
 //!    user picked a refusal reason in the deny popover).
 //! 3. [`parse_decision_prefix`] recognises the sentinel on the next
@@ -63,6 +65,13 @@ pub(crate) enum DecisionPrefix {
     Approve { tool_call_id: String },
     /// Approve every future call of the named tool within this session.
     ApproveAlways { tool_name: String },
+    /// Approve every future call of the named tool, persistently
+    /// (per-user `tool_permissions` row — plan 1796470390095). Only
+    /// honoured when the tool exists in the registry, the operator
+    /// kill-switch is on, and the agent has not opted out via
+    /// `Agent::allow_permanent_override`; otherwise degrades to
+    /// `ApproveAlways` (session-only).
+    ApprovePermanent { tool_name: String },
     /// Cancel a pending tool call; the LLM sees a denial tool_result.
     /// `reason` carries the optional free-text explanation the user
     /// picked in the deny popover, so the LLM can learn why the
@@ -82,6 +91,8 @@ pub(crate) enum DecisionPrefix {
 /// Format:
 /// - `[APPROVE:<tool_call_id>]`
 /// - `[APPROVE_ALWAYS:<tool_name>]`
+/// - `[APPROVE_PERMANENT:<tool_name>]` — plan 1796470390095,
+///   persistent per-user grant ("Toujours autoriser")
 /// - `[DENY:<tool_call_id>]`
 /// - `[DENY:<tool_call_id>|<reason>]` — optional refusal reason; the
 ///   reason is everything between the first `|` and the closing `]`
@@ -118,6 +129,20 @@ pub(crate) fn parse_decision_prefix(text: &str) -> Option<(DecisionPrefix, &str)
         let remainder = &rest[close + 1..];
         return Some((
             DecisionPrefix::ApproveAlways {
+                tool_name: name.to_string(),
+            },
+            remainder,
+        ));
+    }
+    if let Some(rest) = trimmed.strip_prefix("[APPROVE_PERMANENT:") {
+        let close = rest.find(']')?;
+        let name = &rest[..close];
+        if !is_safe_tool_name(name) {
+            return None;
+        }
+        let remainder = &rest[close + 1..];
+        return Some((
+            DecisionPrefix::ApprovePermanent {
                 tool_name: name.to_string(),
             },
             remainder,
@@ -534,12 +559,19 @@ fn evict_expired(state: &mut SessionPermissionState, now: Instant) {
 
 /// Build the JSON payload describing an approval request, matching
 /// the shape the chat UI expects in the `prompt` field of the
-/// `tool_result` SSE event.
-pub(crate) fn approval_prompt_json(p: &ApprovalPrompt) -> serde_json::Value {
+/// `tool_result` SSE event. `permanent_allowed` (plan 1796470390095)
+/// tells the card whether the "Toujours autoriser" button should be
+/// shown — pinned always-ask tools (`email_send`, destructive MCP
+/// tools) pass `false` via `Agent::allow_permanent_override`.
+pub(crate) fn approval_prompt_json(
+    p: &ApprovalPrompt,
+    permanent_allowed: bool,
+) -> serde_json::Value {
     json!({
         "title": p.title,
         "body": p.body,
         "danger": p.danger.as_str(),
+        "permanent_allowed": permanent_allowed,
     })
 }
 
@@ -643,6 +675,12 @@ pub(crate) fn shape_permission_body(
             ensure_servable_tail(new_messages);
             Some(new_body)
         }
+        DecisionPrefix::ApprovePermanent { tool_name: _ } => {
+            // The caller persisted the permanent grant (or degraded
+            // to session-only); same wire shape as ApproveAlways.
+            ensure_servable_tail(new_messages);
+            Some(new_body)
+        }
         DecisionPrefix::Deny {
             tool_call_id,
             reason,
@@ -683,10 +721,8 @@ fn splice_tool_result(
                         .any(|tc| tc.get("id").and_then(|i| i.as_str()) == Some(tool_call_id))
                 })
     });
-    if !has_assistant {
-        if let Some(entry) = assistant_entry {
-            messages.push(entry);
-        }
+    if !has_assistant && let Some(entry) = assistant_entry {
+        messages.push(entry);
     }
     if let Some(t) = messages.iter_mut().find(|m| {
         m.get("role").and_then(|r| r.as_str()) == Some("tool")
@@ -750,6 +786,12 @@ pub(crate) async fn run_permission_intercept(
     user_id: uuid::Uuid,
     resolver: Option<std::sync::Arc<dyn nagent_agents::SecretSource>>,
     permission_store: PermissionStore,
+    // Plan 1796470390095: per-user permanent tool grants. `None` on
+    // the `auth.enabled = false` trust boundary; `permanent_enabled`
+    // is the operator kill-switch (`LLM_ALLOW_PERMANENT_TOOL_
+    // PERMISSIONS`). Both must be present to persist a grant.
+    tool_perms: Option<nagent_db::Db>,
+    permanent_enabled: bool,
 ) -> Option<(serde_json::Value, Vec<bytes::Bytes>)> {
     let messages = body.get("messages")?.as_array()?;
     let last_user_idx = messages
@@ -902,6 +944,59 @@ pub(crate) async fn run_permission_intercept(
             ensure_servable_tail(new_messages);
             Some((new_body, frames))
         }
+        DecisionPrefix::ApprovePermanent { tool_name } => {
+            // Plan 1796470390095: persist a per-user grant when the
+            // tool is known to this build, the operator kill-switch
+            // is on, a DB handle is wired, and the agent has not
+            // opted out (`Agent::allow_permanent_override`). Any
+            // other case degrades to the session-only override so a
+            // forged or stale sentinel can never elevate a pinned
+            // tool or an unknown name.
+            let agent_allows = agents
+                .and_then(|registry| registry.get(&tool_name))
+                .map(|agent| agent.allow_permanent_override())
+                .unwrap_or(false);
+            if permanent_enabled
+                && agent_allows
+                && user_id != uuid::Uuid::nil()
+                && let Some(db) = &tool_perms
+            {
+                match db
+                    .for_user(user_id)
+                    .tool_permissions()
+                    .grant(&tool_name)
+                    .await
+                {
+                    Ok(_inserted) => {
+                        // Idempotent grant — audit row carries the
+                        // tool name only (never a credential,
+                        // AGENTS.md §6).
+                        let mut ev = nagent_db::NewAuthEvent::auth(
+                            Some(user_id),
+                            "tool_permission_grant",
+                            "tool_permissions",
+                        );
+                        ev.target_service = Some(tool_name.clone());
+                        db.admin().events.record(ev);
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            tool = %tool_name,
+                            "failed to persist permanent tool permission; keeping session-only override"
+                        );
+                    }
+                }
+            }
+            // The current session benefits immediately, whether or
+            // not the grant persisted.
+            if let Some(sid) = session_id {
+                permission_store.add_override(sid, tool_name.clone());
+            }
+            rewrite_refusal_after_approval(new_messages, &tool_name);
+            ensure_servable_tail(new_messages);
+            Some((new_body, frames))
+        }
         DecisionPrefix::Deny {
             tool_call_id,
             reason,
@@ -943,14 +1038,18 @@ mod tests {
         rewrite_refusal_after_approval(&mut messages, "github_list_prs");
         // The matching refusal row is rewritten into an explicit
         // resume instruction.
-        assert!(messages[1]["content"]
-            .as_str()
-            .unwrap()
-            .contains("NOW approved it for this session"));
-        assert!(!messages[1]["content"]
-            .as_str()
-            .unwrap()
-            .contains("did not run:"));
+        assert!(
+            messages[1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("NOW approved it for this session")
+        );
+        assert!(
+            !messages[1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("did not run:")
+        );
         // Unrelated tool result untouched.
         assert_eq!(messages[2]["content"], json!("real result"));
         // The user turn is preserved verbatim.
@@ -991,6 +1090,43 @@ mod tests {
             }
         );
         assert_eq!(rest, "");
+    }
+
+    #[test]
+    fn parse_approve_permanent() {
+        let (d, rest) = parse_decision_prefix("[APPROVE_PERMANENT:web_fetch] go").unwrap();
+        assert_eq!(
+            d,
+            DecisionPrefix::ApprovePermanent {
+                tool_name: "web_fetch".into()
+            }
+        );
+        assert_eq!(rest, " go");
+    }
+
+    #[test]
+    fn parse_approve_permanent_rejects_unsafe_names() {
+        assert!(parse_decision_prefix("[APPROVE_PERMANENT:has space]").is_none());
+        assert!(parse_decision_prefix("[APPROVE_PERMANENT:]").is_none());
+        assert!(parse_decision_prefix("[APPROVE_PERMANENT:web_fetch").is_none());
+        // Mid-message occurrence is plain text.
+        assert!(parse_decision_prefix("ok [APPROVE_PERMANENT:web_fetch]").is_none());
+    }
+
+    #[test]
+    fn shape_body_approve_permanent_behaves_like_always() {
+        let body = json!({"messages": [
+            {"role":"user","content":"hi"},
+            {"role":"assistant","content":"voici"},
+            {"role":"user","content":"[APPROVE_PERMANENT:web_fetch]"}
+        ]});
+        let out = shape_permission_body(&body, |_| None).unwrap();
+        let msgs = out.get("messages").unwrap().as_array().unwrap();
+        // Sentinel-only tail after an assistant message → user nudge
+        // appended, same as ApproveAlways.
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[2].get("role").unwrap(), "user");
+        assert_eq!(msgs[2].get("content").unwrap(), "Please continue.");
     }
 
     #[test]
@@ -1340,12 +1476,14 @@ mod tests {
         let out = shape_permission_body(&body, |_| None).unwrap();
         let msgs = out.get("messages").unwrap().as_array().unwrap();
         assert_eq!(msgs.len(), 1);
-        assert!(msgs[0]
-            .get("content")
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .contains("refusé"));
+        assert!(
+            msgs[0]
+                .get("content")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .contains("refusé")
+        );
     }
 
     #[test]
@@ -1407,5 +1545,227 @@ mod tests {
         let msgs = out.get("messages").unwrap().as_array().unwrap();
         assert_eq!(msgs.len(), 3);
         assert_eq!(msgs[2].get("role").unwrap(), "tool");
+    }
+
+    // ---- plan 1796470390095: [APPROVE_PERMANENT:…] intercept tests ----
+
+    struct StubToolAgent {
+        name: &'static str,
+        permanent: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl nagent_agents::agents::Agent for StubToolAgent {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn description(&self) -> &str {
+            "stub for the permanent-permission intercept tests"
+        }
+        fn parameters_schema(&self) -> serde_json::Value {
+            json!({"type": "object", "properties": {}})
+        }
+        async fn invoke(
+            &self,
+            _ctx: &nagent_agents::UserContext,
+            _args: serde_json::Value,
+        ) -> Result<String, nagent_agents::agents::AgentError> {
+            Ok("{}".into())
+        }
+        fn allow_permanent_override(&self) -> bool {
+            self.permanent
+        }
+    }
+
+    async fn sqlite_db(tag: &str) -> nagent_db::Db {
+        let opts = nagent_db::DbOptions {
+            backend: nagent_db::DbEngine::Sqlite,
+            url: format!(
+                "sqlite://file:{tag}_{}?mode=memory&cache=shared",
+                Uuid::new_v4()
+            ),
+            max_connections: 1,
+            auto_migrate: false,
+        };
+        let db = nagent_db::Db::connect(&opts).await.expect("connect");
+        db.migrate().await.expect("migrate");
+        db
+    }
+
+    fn permanent_body(tool: &str) -> serde_json::Value {
+        json!({"messages": [
+            {"role":"user","content":"hi"},
+            {"role":"assistant","content":"","tool_calls":[
+                {"id":"c1","type":"function","function":{"name":tool,"arguments":"{}"}}
+            ]},
+            {"role":"tool","tool_call_id":"c1","content":format!("Tool \"{tool}\" did not run: not approved yet")},
+            {"role":"user","content":format!("[APPROVE_PERMANENT:{tool}]")}
+        ]})
+    }
+
+    #[tokio::test]
+    async fn intercept_approve_permanent_persists_grant_and_session_override() {
+        let db = sqlite_db("perm_ok").await;
+        let user = db
+            .admin()
+            .users
+            .create("tp-ok@example.com", "T", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let mut registry = nagent_agents::AgentRegistry::empty();
+        registry.push_agent(StubToolAgent {
+            name: "stub_tool",
+            permanent: true,
+        });
+        let store = PermissionStore::new();
+        let sid = Uuid::new_v4();
+        let out = run_permission_intercept(
+            &permanent_body("stub_tool"),
+            Some(&registry),
+            Some(sid),
+            user,
+            None,
+            store.clone(),
+            Some(db.clone()),
+            true,
+        )
+        .await
+        .expect("sentinel handled");
+        let (new_body, _frames) = out;
+        // Persisted per-user grant.
+        assert!(
+            db.for_user(user)
+                .tool_permissions()
+                .has("stub_tool")
+                .await
+                .unwrap()
+        );
+        // Session override set too (current session benefits at once).
+        assert!(store.has_override(sid, "stub_tool"));
+        // The pause-time refusal row was rewritten into a resume hint.
+        let msgs = new_body["messages"].as_array().unwrap();
+        let tool_msg = msgs
+            .iter()
+            .find(|m| m["role"] == "tool")
+            .expect("tool row kept");
+        assert!(
+            tool_msg["content"]
+                .as_str()
+                .unwrap()
+                .contains("NOW approved")
+        );
+    }
+
+    #[tokio::test]
+    async fn intercept_approve_permanent_pinned_tool_degrades_to_session_only() {
+        let db = sqlite_db("perm_pinned").await;
+        let user = db
+            .admin()
+            .users
+            .create("tp-pin@example.com", "T", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let mut registry = nagent_agents::AgentRegistry::empty();
+        registry.push_agent(StubToolAgent {
+            name: "stub_pinned",
+            permanent: false,
+        });
+        let store = PermissionStore::new();
+        let sid = Uuid::new_v4();
+        run_permission_intercept(
+            &permanent_body("stub_pinned"),
+            Some(&registry),
+            Some(sid),
+            user,
+            None,
+            store.clone(),
+            Some(db.clone()),
+            true,
+        )
+        .await
+        .expect("sentinel handled");
+        // NOT persisted (agent opted out), but the session override
+        // still applies so the current round can proceed.
+        assert!(
+            !db.for_user(user)
+                .tool_permissions()
+                .has("stub_pinned")
+                .await
+                .unwrap()
+        );
+        assert!(store.has_override(sid, "stub_pinned"));
+    }
+
+    #[tokio::test]
+    async fn intercept_approve_permanent_kill_switch_off_not_persisted() {
+        let db = sqlite_db("perm_ks").await;
+        let user = db
+            .admin()
+            .users
+            .create("tp-ks@example.com", "T", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let mut registry = nagent_agents::AgentRegistry::empty();
+        registry.push_agent(StubToolAgent {
+            name: "stub_tool",
+            permanent: true,
+        });
+        let store = PermissionStore::new();
+        let sid = Uuid::new_v4();
+        run_permission_intercept(
+            &permanent_body("stub_tool"),
+            Some(&registry),
+            Some(sid),
+            user,
+            None,
+            store.clone(),
+            Some(db.clone()),
+            false, // operator kill-switch off
+        )
+        .await
+        .expect("sentinel handled");
+        assert!(
+            !db.for_user(user)
+                .tool_permissions()
+                .has("stub_tool")
+                .await
+                .unwrap()
+        );
+        assert!(store.has_override(sid, "stub_tool"));
+    }
+
+    #[tokio::test]
+    async fn intercept_approve_permanent_unknown_tool_not_persisted() {
+        let db = sqlite_db("perm_ghost").await;
+        let user = db
+            .admin()
+            .users
+            .create("tp-ghost@example.com", "T", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let registry = nagent_agents::AgentRegistry::empty();
+        let store = PermissionStore::new();
+        let sid = Uuid::new_v4();
+        run_permission_intercept(
+            &permanent_body("ghost_tool"),
+            Some(&registry),
+            Some(sid),
+            user,
+            None,
+            store.clone(),
+            Some(db.clone()),
+            true,
+        )
+        .await
+        .expect("sentinel handled");
+        // Unknown tool names are never persisted.
+        assert!(
+            !db.for_user(user)
+                .tool_permissions()
+                .has("ghost_tool")
+                .await
+                .unwrap()
+        );
+        assert!(store.has_override(sid, "ghost_tool"));
     }
 }

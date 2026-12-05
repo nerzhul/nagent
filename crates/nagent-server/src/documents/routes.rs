@@ -20,11 +20,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use axum::Json;
 use axum::body::Body;
 use axum::extract::{Multipart, Path as AxPath, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use bytes::BytesMut;
 use chrono::Utc;
 use serde_json::json;
@@ -33,9 +33,9 @@ use uuid::Uuid;
 use crate::auth::session::AuthUser;
 use crate::config::DocumentsConfig;
 
+use super::DocumentStore;
 use super::extract::ExtractionError;
 use super::storage::DiskLayout;
-use super::DocumentStore;
 use crate::auth::error::AuthError as DocumentError;
 use nagent_db::documents::DocumentError as DbDocumentError;
 

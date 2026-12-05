@@ -5,7 +5,7 @@
 //! an iteration, not archived).
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
 use super::{confirm_reason, parse_limit, project_story, run};

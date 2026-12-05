@@ -9,7 +9,7 @@
 //! call sites (`crate::auth::store::AuthUserRecord`,
 //! `crate::auth::session::SessionRecord`) keep resolving.
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -419,6 +419,19 @@ pub struct NewMcpServer {
     pub auth_kind: String,
     pub enabled: bool,
     pub tool_allowlist: String,
+}
+
+// ---- Per-user permanent tool permissions (plan 1796470390095) -----------
+
+/// One row of the `tool_permissions` table: a tool the user
+/// permanently allowed from the approval card ("Toujours autoriser",
+/// sentinel `[APPROVE_PERMANENT:…]`). Only the snake_case agent
+/// name is stored — never a credential (AGENTS.md §6).
+#[derive(Debug, Clone)]
+pub struct ToolPermissionRow {
+    pub id: Uuid,
+    pub tool_name: String,
+    pub created_at: DateTime<Utc>,
 }
 
 // ---- Per-user LLM providers (plan 1796220971384 phase 1) ----------------

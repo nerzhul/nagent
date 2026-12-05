@@ -15,14 +15,14 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use url::Url;
 
+use crate::CalDavAgentConfig;
 use crate::agents::caldav::{
-    build_egress, parse_vevent, resolve_event_href, BasicAuth, CalDavClient, EventPatch,
+    BasicAuth, CalDavClient, EventPatch, build_egress, parse_vevent, resolve_event_href,
 };
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
-use crate::CalDavAgentConfig;
 
 #[derive(Clone)]
 pub struct UpdateEventAgent {
@@ -163,12 +163,12 @@ impl Agent for UpdateEventAgent {
             description: req.description.or(current.description),
             location: req.location.or(current.location),
         };
-        if let Some(e) = patch.end {
-            if e < patch.start {
-                return Err(AgentError::InvalidArguments(
-                    "`end` must not be before `start`".into(),
-                ));
-            }
+        if let Some(e) = patch.end
+            && e < patch.start
+        {
+            return Err(AgentError::InvalidArguments(
+                "`end` must not be before `start`".into(),
+            ));
         }
         let body = patch.to_ical_with_uid(&req.uid);
         client.update(&href, &body).await?;

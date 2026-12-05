@@ -1,22 +1,8 @@
 import { ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
-import { mountApp } from "/static/vue-support.js";
+import { mountApp, formatDate, safeHttpsUrl } from "/static/vue-support.js";
 
-function safeAppUrl(url) {
-  if (typeof url !== "string" || !url) return null;
-  try {
-    const u = new URL(url);
-    if (u.protocol !== "https:") return null;
-    return u.href;
-  } catch {
-    return null;
-  }
-}
-
-function fmtDate(iso) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString();
-}
+const fmtDate = formatDate;
+const safeAppUrl = safeHttpsUrl;
 
 const StoriesView = {
   setup() {

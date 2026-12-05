@@ -6,11 +6,11 @@
 
 use std::time::Duration;
 
-use tokio::time::{interval, MissedTickBehavior};
+use tokio::time::{MissedTickBehavior, interval};
 use tracing::{debug, info};
 use uuid::Uuid;
 
-use crate::stt::session::{unregister, SessionMap};
+use crate::stt::session::{SessionMap, unregister};
 
 /// Run the watchdog loop forever.
 ///

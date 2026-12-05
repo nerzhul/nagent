@@ -72,8 +72,8 @@ pub mod parse;
 pub mod search;
 pub mod send;
 
-pub use client_imap::{fetch_to_summary, ImapClient, ImapTlsMode};
-pub use client_smtp::{build_message, mail_from_probe, send_message, SmtpClient, SmtpTlsMode};
+pub use client_imap::{ImapClient, ImapTlsMode, fetch_to_summary};
+pub use client_smtp::{SmtpClient, SmtpTlsMode, build_message, mail_from_probe, send_message};
 
 /// One folder / mailbox name advertised by the IMAP server. Returned
 /// by the IMAP probe so the user picks which folder the chat agents

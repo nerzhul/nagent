@@ -1,7 +1,7 @@
 //! `trusted_proxies` — `[server].trusted_proxies` CIDR list (security plan #5).
 
 use crate::config::file::TomlTrustedProxiesConfig;
-use crate::config::{env_opt, resolve_primitive, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_primitive};
 
 /// Trusted-proxy configuration (security plan #5).
 ///

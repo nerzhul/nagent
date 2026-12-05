@@ -6,8 +6,8 @@
 //! `cargo test -p stt-core --test pool_round_robin` independently of
 //! the rest of the unit suite.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;

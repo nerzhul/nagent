@@ -56,8 +56,8 @@ async fn fresh_store() -> nagent_db::Db {
 /// (which mints its own UUID) by writing through the
 /// `AuthStore::sqlite()` accessor.
 async fn insert_user_for_test(store: &nagent_db::Db, user_id: Uuid) {
-    use argon2::password_hash::{rand_core::OsRng, PasswordHasher, SaltString};
     use argon2::Argon2;
+    use argon2::password_hash::{PasswordHasher, SaltString, rand_core::OsRng};
     let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default()
         .hash_password(b"test-only-do-not-use", &salt)

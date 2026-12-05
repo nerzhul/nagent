@@ -77,10 +77,10 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -89,8 +89,8 @@ use nagent_db::NewAuthEvent;
 use nagent_github::{GithubClient, GithubError};
 use nagent_shortcut::{ShortcutAuth, ShortcutClient};
 
-use crate::auth::error::AuthError;
 use crate::auth::AuthUser;
+use crate::auth::error::AuthError;
 use crate::credentials::crypto::decrypt_row;
 use crate::credentials::key::CredentialsKey;
 use crate::probe::ProbeOutcome;
@@ -257,10 +257,10 @@ async fn shortcut_vault_auth(
     state: &GithubApiState,
     user_id: Uuid,
 ) -> Result<Option<ShortcutAuth>, Response> {
-    if let Some(access) = vault_field_in(state, user_id, "shortcut", "access_token").await? {
-        if !access.expose_secret().trim().is_empty() {
-            return Ok(Some(ShortcutAuth::Bearer(access)));
-        }
+    if let Some(access) = vault_field_in(state, user_id, "shortcut", "access_token").await?
+        && !access.expose_secret().trim().is_empty()
+    {
+        return Ok(Some(ShortcutAuth::Bearer(access)));
     }
     match vault_field_in(state, user_id, "shortcut", "api_token").await? {
         Some(token) if !token.expose_secret().trim().is_empty() => {
@@ -403,11 +403,7 @@ async fn vault_username(state: &GithubApiState, user_id: Uuid) -> Option<String>
     match vault_field(state, user_id, "username").await {
         Ok(Some(v)) => {
             let s = v.expose_secret().trim().to_string();
-            if s.is_empty() {
-                None
-            } else {
-                Some(s)
-            }
+            if s.is_empty() { None } else { Some(s) }
         }
         _ => None,
     }
@@ -914,22 +910,21 @@ pub async fn get_pr_shortcut(
         ));
     };
     let args = serde_json::json!({ "repo": full, "number": number });
-    if !refresh {
-        if let Some(cached) = state
+    if !refresh
+        && let Some(cached) = state
             .client
             .cache_get_tiered(user.id, &account, API_PR_SHORTCUT_TOOL, &args)
             .await
-        {
-            tracing::debug!(user_id = %user.id, "github api cache hit");
-            write_api_audit(&state.store, user.id, "pr_shortcut", ProbeOutcome::Ok);
-            return match serde_json::from_str::<serde_json::Value>(&cached) {
-                Ok(data) => Ok(Json(serde_json::json!({ "data": data })).into_response()),
-                Err(_) => Ok(error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "corrupt cached shortcut-link payload".into(),
-                )),
-            };
-        }
+    {
+        tracing::debug!(user_id = %user.id, "github api cache hit");
+        write_api_audit(&state.store, user.id, "pr_shortcut", ProbeOutcome::Ok);
+        return match serde_json::from_str::<serde_json::Value>(&cached) {
+            Ok(data) => Ok(Json(serde_json::json!({ "data": data })).into_response()),
+            Err(_) => Ok(error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "corrupt cached shortcut-link payload".into(),
+            )),
+        };
     }
     let pq = nagent_github::PrQuery {
         client: &state.client,
@@ -966,10 +961,10 @@ pub async fn get_pr_shortcut(
     let mut comment_ids: Vec<u64> = Vec::new();
     if let Ok(comments) = nagent_github::list_pr_issue_comments(&pq).await {
         for c in &comments {
-            if nagent_github::is_shortcut_app_comment(c) {
-                if let Some(body) = c.get("body").and_then(|b| b.as_str()) {
-                    comment_ids.extend(nagent_github::extract_shortcut_story_ids(body));
-                }
+            if nagent_github::is_shortcut_app_comment(c)
+                && let Some(body) = c.get("body").and_then(|b| b.as_str())
+            {
+                comment_ids.extend(nagent_github::extract_shortcut_story_ids(body));
             }
         }
     }

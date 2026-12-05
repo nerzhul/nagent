@@ -37,7 +37,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::config::UnitConvertAgentConfig;

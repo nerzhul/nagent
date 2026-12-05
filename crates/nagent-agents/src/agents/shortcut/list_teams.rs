@@ -7,7 +7,7 @@
 //! integrations UI's "default group" picker.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
 use super::{cached_get_groups, confirm_reason, project_team};

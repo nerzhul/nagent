@@ -11,10 +11,10 @@
 //! (or short-circuit specific subsystems through
 //! [`crate::testing`]).
 
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use stt_core::{default_worker_count, WhisperBackend, WorkerPool};
+use stt_core::{WhisperBackend, WorkerPool, default_worker_count};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
@@ -22,8 +22,8 @@ use crate::auth::login_rate_limit::LoginRateLimiter;
 use crate::config::{AuthBackendKind, Config};
 use crate::credentials::{CredentialResolver, CredentialsKey};
 use crate::http::build_rate_limiters;
-use crate::llm::discovered_tools::DiscoveredTools;
 use crate::llm::LlmClient;
+use crate::llm::discovered_tools::DiscoveredTools;
 use crate::state::{
     AppState, AuthState, ChatMessagesState, ChatSessionsState, DocumentsState, LlmState, SttState,
     TtsState,
@@ -712,36 +712,37 @@ fn setup_espeak_data_dir() {
         None
     };
 
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(target_dir) = exe.parent().and_then(|p| p.parent()) {
-            if let Ok(rd) = std::fs::read_dir(target_dir.join("build")) {
-                let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = rd
-                    .flatten()
-                    .filter_map(|e| {
-                        let name = e.file_name().to_string_lossy().to_string();
-                        if !name.starts_with("espeak-rs-sys-") {
-                            return None;
-                        }
-                        let out_share = e.path().join("out").join("share");
-                        let modified = e
-                            .metadata()
-                            .and_then(|m| m.modified())
-                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-                        find_data(&out_share).map(|p| (modified, p))
-                    })
-                    .collect();
-                candidates.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-                if let Some((_, path)) = candidates.into_iter().next() {
-                    std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", &path);
-                    return;
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(target_dir) = exe.parent().and_then(|p| p.parent())
+        && let Ok(rd) = std::fs::read_dir(target_dir.join("build"))
+    {
+        let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = rd
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !name.starts_with("espeak-rs-sys-") {
+                    return None;
                 }
-            }
+                let out_share = e.path().join("out").join("share");
+                let modified = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                find_data(&out_share).map(|p| (modified, p))
+            })
+            .collect();
+        candidates.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+        if let Some((_, path)) = candidates.into_iter().next() {
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", &path) };
+            return;
         }
     }
 
     for parent in ["/usr/share", "/usr/local/share"] {
         if let Some(p) = find_data(std::path::Path::new(parent)) {
-            std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", &p);
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", &p) };
             return;
         }
     }

@@ -21,20 +21,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use axum::http::{header, HeaderValue, StatusCode};
-use axum::routing::post;
 use axum::Router;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::routing::post;
 use nagent_agents::agents::{Agent, AgentError, AgentRegistry, ConfirmationDecision, UserContext};
 use nagent_agents::egress::EgressPool;
 use nagent_agents::{AgentConfigs, ServiceRegistry};
+use nagent_server::AppState;
 use nagent_server::config::{
     AgentConfig, LlmAuthMode, LlmConfig, LlmProvider, RateLimitConfig, TrustedProxiesConfig,
 };
 use nagent_server::http::build_router;
 use nagent_server::llm::LlmClient;
 use nagent_server::testing::app_state;
-use nagent_server::AppState;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -132,6 +132,7 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
             allow_user_reply_language: true,
             allow_user_memory: true,
             allow_user_shortcut_language: true,
+            allow_permanent_tool_permissions: true,
             llm_max_tool_rounds: 4,
             llm_max_auto_continues: 0,
             ollama_num_predict: None,

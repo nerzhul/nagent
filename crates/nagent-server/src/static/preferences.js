@@ -38,6 +38,9 @@ import {
   SYSTEM_KEY,
   TEMPERATURE_KEY,
 } from "/static/chat-sessions.js";
+import { useApi } from "/static/vue-support.js";
+
+const api = useApi();
 
 /// `localStorage` key that mirrors the per-user reply-language
 /// preference for the anonymous / pre-auth fallback path. Kept
@@ -84,9 +87,7 @@ let _cachedPrefs = {
   memory_enabled: null,
 };
 
-function csrfHeaders() {
-  return window.nagentAuth?.csrfHeaders?.() || undefined;
-}
+
 
 /// Read the current preference flags from localStorage. Used as
 /// the fallback when the server fetch fails AND as the source of
@@ -217,20 +218,16 @@ function _writeLocal(
 /// for the same reason.
 export async function loadFromServer() {
   try {
-    const resp = await fetch("/api/me/preferences", {
-      credentials: "same-origin",
-      cache: "no-store",
-    });
-    if (!resp.ok) {
+    const body = await api.get("/api/me/preferences").catch((e) => {
       // 401 (anonymous) and 404 (route not mounted) are expected
       // failure modes — both fall back to localStorage. Other
       // statuses are noisy but non-fatal.
-      if (resp.status !== 401 && resp.status !== 404) {
-        console.warn("preferences fetch failed:", resp.status);
+      if (e.status !== 401 && e.status !== 404) {
+        console.warn("preferences fetch failed:", e.status);
       }
-      return _readLocal();
-    }
-    const body = await resp.json();
+      return null;
+    });
+    if (!body) return _readLocal();
     const location = !!body?.share_location_enabled;
     const timezone = !!body?.share_timezone_enabled;
     // Server returns `null` (or omits the field on an older build)
@@ -328,32 +325,21 @@ export function saveToServer(
   // the same flags on next login. We do not await it.
   (async () => {
     try {
-      const resp = await fetch("/api/me/preferences", {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: {
-          "Content-Type": "application/json",
-          ...(csrfHeaders() || {}),
-        },
-        body: JSON.stringify({
-          share_location_enabled: !!location,
-          share_timezone_enabled: !!timezone,
-          // Wire-level Auto: JSON `null`. The server treats this
-          // the same as a missing key (see the route handler
-          // comment for the rationale).
-          reply_language: normalisedLang,
-          additional_instructions: normalisedInstructions,
-          temperature: normalisedTemp,
-          memory_enabled: !!memory_enabled,
-        }),
+      await api.put("/api/me/preferences", {
+        share_location_enabled: !!location,
+        share_timezone_enabled: !!timezone,
+        // Wire-level Auto: JSON `null`. The server treats this
+        // the same as a missing key (see the route handler
+        // comment for the rationale).
+        reply_language: normalisedLang,
+        additional_instructions: normalisedInstructions,
+        temperature: normalisedTemp,
+        memory_enabled: !!memory_enabled,
       });
-      if (!resp.ok) {
-        if (resp.status !== 401 && resp.status !== 404) {
-          console.warn("preferences save failed:", resp.status);
-        }
-      }
     } catch (e) {
-      console.warn("preferences save error:", e);
+      if (e.status !== 401 && e.status !== 404) {
+        console.warn("preferences save failed:", e.status);
+      }
     }
   })();
 }

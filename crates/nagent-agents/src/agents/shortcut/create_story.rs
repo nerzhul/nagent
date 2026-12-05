@@ -48,7 +48,7 @@
 
 use async_trait::async_trait;
 use secrecy::ExposeSecret;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
 use super::{
@@ -196,14 +196,14 @@ fn parse_link(args: &Value) -> Result<Option<String>, AgentError> {
 /// Merge template labels with arg labels (dedup, cap).
 fn merge_labels(template: Option<&Value>, arg_labels: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    if let Some(t) = template {
-        if let Some(arr) = t.get("labels").and_then(|v| v.as_array()) {
-            for item in arr {
-                if let Some(s) = item.as_str() {
-                    let s = s.trim();
-                    if !s.is_empty() && !out.iter().any(|e| e == s) {
-                        out.push(s.to_string());
-                    }
+    if let Some(t) = template
+        && let Some(arr) = t.get("labels").and_then(|v| v.as_array())
+    {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                let s = s.trim();
+                if !s.is_empty() && !out.iter().any(|e| e == s) {
+                    out.push(s.to_string());
                 }
             }
         }

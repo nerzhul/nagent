@@ -308,7 +308,7 @@ impl McpToolAgent {
                                 return Err(AgentError::CredentialsMissing {
                                     service,
                                     field: "access_token".into(),
-                                })
+                                });
                             }
                         }
                     }
@@ -484,19 +484,16 @@ impl Agent for McpToolAgent {
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
         self.tool_allowed()?;
         // Per-user rows carry their own allowlist — re-check it here.
-        if let McpEndpoint::User { server_name } = &self.endpoint {
-            if let Some(source) = mcp_server_source() {
-                if let Some(row) = source.server(ctx.user_id(), server_name).await? {
-                    if !row.tool_allowlist.is_empty()
-                        && !row.tool_allowlist.iter().any(|t| t == &self.tool.name)
-                    {
-                        return Err(AgentError::InvalidArguments(format!(
-                            "tool '{}' is not in the allowlist of mcp server '{server_name}'",
-                            self.tool.name
-                        )));
-                    }
-                }
-            }
+        if let McpEndpoint::User { server_name } = &self.endpoint
+            && let Some(source) = mcp_server_source()
+            && let Some(row) = source.server(ctx.user_id(), server_name).await?
+            && !row.tool_allowlist.is_empty()
+            && !row.tool_allowlist.iter().any(|t| t == &self.tool.name)
+        {
+            return Err(AgentError::InvalidArguments(format!(
+                "tool '{}' is not in the allowlist of mcp server '{server_name}'",
+                self.tool.name
+            )));
         }
         let client = self.client_for(ctx).await?;
         // Drop LLM-hallucinated arguments the remote inputSchema does
@@ -519,18 +516,17 @@ impl Agent for McpToolAgent {
         // client, and retry the call a single time.
         match result {
             Err(e) => {
-                if looks_like_auth_error(&e) {
-                    if let McpEndpoint::User { server_name } = &self.endpoint {
-                        let service = format!("mcp_{server_name}");
-                        if let Ok((key, url, _token, _allow)) = self.resolve_endpoint(ctx).await {
-                            if let Ok(Some(_fresh)) =
-                                force_refresh_oauth(ctx, &service, &url, &self.cfg).await
-                            {
-                                self.clients.remove(&key);
-                                if let Ok(client) = self.client_for(ctx).await {
-                                    return client.call_tool(&self.tool.name, args).await;
-                                }
-                            }
+                if looks_like_auth_error(&e)
+                    && let McpEndpoint::User { server_name } = &self.endpoint
+                {
+                    let service = format!("mcp_{server_name}");
+                    if let Ok((key, url, _token, _allow)) = self.resolve_endpoint(ctx).await
+                        && let Ok(Some(_fresh)) =
+                            force_refresh_oauth(ctx, &service, &url, &self.cfg).await
+                    {
+                        self.clients.remove(&key);
+                        if let Ok(client) = self.client_for(ctx).await {
+                            return client.call_tool(&self.tool.name, args).await;
                         }
                     }
                 }
@@ -572,6 +568,13 @@ impl Agent for McpToolAgent {
     fn allow_session_override(&self) -> bool {
         // Destructive remote tools never get the session-wide
         // "always allow" bypass — every call asks.
+        !self.tool.destructive
+    }
+
+    fn allow_permanent_override(&self) -> bool {
+        // Same posture for the persisted "Toujours autoriser"
+        // grant (plan 1796470390095): destructive remote tools
+        // stay pinned to always-ask across sessions.
         !self.tool.destructive
     }
 
@@ -785,12 +788,14 @@ mod tests {
             other => panic!("expected NeedsConfirmation, got {other:?}"),
         }
         assert!(!a.allow_session_override());
+        assert!(!a.allow_permanent_override());
         assert!(a.untrusted_output());
 
         // read-only → allow, session override ok
         let ro = agent("sandbox", spec("list", true, false, false));
         assert!(ro.requires_confirmation(&ctx(), &Value::Null).is_allowed());
         assert!(ro.allow_session_override());
+        assert!(ro.allow_permanent_override());
 
         // unannotated (defaults: not read-only) → confirm
         let un = agent("sandbox", spec("mystery", false, false, false));

@@ -10,7 +10,7 @@
 //! See [`crate::rate_limit`] for the implementation.
 
 use crate::config::file::TomlRateLimitConfig;
-use crate::config::{env_opt, resolve_primitive, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_primitive};
 
 /// Rate-limit knobs applied per source IP.
 #[derive(Debug, Clone)]

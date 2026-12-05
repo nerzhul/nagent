@@ -93,8 +93,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::agents::{AgentError, ConfirmationDecision, UserContext};
 use crate::GithubAgentConfig;
+use crate::agents::{AgentError, ConfirmationDecision, UserContext};
 
 /// Run one tool end-to-end for one resolved account through the
 /// two-tier cache (plan 1795894436141 residual §1):
@@ -677,13 +677,15 @@ mod tests {
             .unwrap(),
             "closed"
         );
-        assert!(parse_enum(
-            &json!({"state": "merged"}),
-            "state",
-            &["open", "closed", "all"],
-            "open"
-        )
-        .is_err());
+        assert!(
+            parse_enum(
+                &json!({"state": "merged"}),
+                "state",
+                &["open", "closed", "all"],
+                "open"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -760,8 +762,8 @@ mod tests {
 #[cfg(test)]
 mod loopback {
     use super::*;
-    use crate::agents::{Agent, SecretSource, UserContext};
     use crate::ServiceRegistry;
+    use crate::agents::{Agent, SecretSource, UserContext};
     use base64::Engine;
     use serde_json::json;
     use std::net::SocketAddr;
@@ -1382,10 +1384,12 @@ mod loopback {
             .unwrap();
         let parsed: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed["data"]["truncated"], true);
-        assert!(parsed["data"]["content"]
-            .as_str()
-            .unwrap()
-            .ends_with("…[truncated]"));
+        assert!(
+            parsed["data"]["content"]
+                .as_str()
+                .unwrap()
+                .ends_with("…[truncated]")
+        );
     }
 
     #[tokio::test]
@@ -1435,10 +1439,12 @@ mod loopback {
         let files = data["files"].as_array().unwrap();
         assert_eq!(files[0]["filename"], "src/a.rs");
         assert_eq!(files[0]["patch_truncated"], true);
-        assert!(files[0]["patch"]
-            .as_str()
-            .unwrap()
-            .ends_with("…[truncated]"));
+        assert!(
+            files[0]["patch"]
+                .as_str()
+                .unwrap()
+                .ends_with("…[truncated]")
+        );
         assert_eq!(files[1]["patch"], Value::Null);
         assert_eq!(files[1]["patch_truncated"], false);
         assert_eq!(files[2]["filename"], "src/c.rs");
@@ -1485,10 +1491,12 @@ mod loopback {
         let parsed: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed["data"]["truncated"], true);
         assert_eq!(parsed["data"]["max_diff_bytes"], 32);
-        assert!(parsed["data"]["diff"]
-            .as_str()
-            .unwrap()
-            .ends_with("…[truncated]"));
+        assert!(
+            parsed["data"]["diff"]
+                .as_str()
+                .unwrap()
+                .ends_with("…[truncated]")
+        );
         let reqs = fx.requests();
         let diff_req = reqs
             .iter()
@@ -1516,10 +1524,11 @@ mod loopback {
         assert_eq!(data["count"], 2);
         assert_eq!(data["truncated"], true);
         assert_eq!(data["entries"][0]["path"], "src");
-        assert!(fx
-            .requests()
-            .iter()
-            .any(|r| r.0.contains("/git/trees/HEAD?recursive=1")));
+        assert!(
+            fx.requests()
+                .iter()
+                .any(|r| r.0.contains("/git/trees/HEAD?recursive=1"))
+        );
     }
 
     #[tokio::test]
@@ -1568,10 +1577,11 @@ mod loopback {
         assert_eq!(parsed["data"]["count"], 1);
         assert_eq!(parsed["data"]["items"][0]["repo"], "octo/hello");
         assert_eq!(parsed["data"]["items"][0]["path"], "src/main.rs");
-        assert!(fx
-            .requests()
-            .iter()
-            .any(|r| r.0.starts_with("GET /search/code?")));
+        assert!(
+            fx.requests()
+                .iter()
+                .any(|r| r.0.starts_with("GET /search/code?"))
+        );
     }
 
     #[tokio::test]
@@ -1589,10 +1599,11 @@ mod loopback {
         assert_eq!(parsed["data"]["count"], 1);
         assert_eq!(parsed["data"]["repos"][0]["full_name"], "acme/api");
         assert_eq!(parsed["data"]["repos"][0]["language"], "Rust");
-        assert!(fx
-            .requests()
-            .iter()
-            .any(|r| r.0.starts_with("GET /orgs/acme/repos?")));
+        assert!(
+            fx.requests()
+                .iter()
+                .any(|r| r.0.starts_with("GET /orgs/acme/repos?"))
+        );
         let err = agent.invoke(&ctx, json!({"org": "a/b"})).await.unwrap_err();
         assert!(matches!(err, AgentError::InvalidArguments(_)));
     }
@@ -1615,10 +1626,12 @@ mod loopback {
         assert_eq!(data["message"], "fix: thing");
         assert_eq!(data["files_count"], 1);
         assert_eq!(data["files"][0]["patch_truncated"], true);
-        assert!(data["files"][0]["patch"]
-            .as_str()
-            .unwrap()
-            .ends_with("…[truncated]"));
+        assert!(
+            data["files"][0]["patch"]
+                .as_str()
+                .unwrap()
+                .ends_with("…[truncated]")
+        );
     }
 
     #[tokio::test]
@@ -1657,14 +1670,16 @@ mod loopback {
         assert_eq!(data["comments"][0]["body"], "issue comment");
         assert_eq!(data["comments"][1]["kind"], "review");
         assert_eq!(data["comments"][1]["path"], "src/a.rs");
-        assert!(fx
-            .requests()
-            .iter()
-            .any(|r| r.0.contains("/pulls/7/comments")));
-        assert!(fx
-            .requests()
-            .iter()
-            .any(|r| r.0.contains("/issues/7/comments")));
+        assert!(
+            fx.requests()
+                .iter()
+                .any(|r| r.0.contains("/pulls/7/comments"))
+        );
+        assert!(
+            fx.requests()
+                .iter()
+                .any(|r| r.0.contains("/issues/7/comments"))
+        );
     }
 
     #[tokio::test]
@@ -2468,15 +2483,21 @@ mod loopback {
         // upstream call and a distinct L2 row (the account is part
         // of the key).
         assert_eq!(fx.requests().len(), 2);
-        assert!(store
-            .row(ctx.user_id(), "default", "github_test_etag", &args)
-            .is_some());
-        assert!(store
-            .row(ctx.user_id(), "work", "github_test_etag", &args)
-            .is_some());
-        assert!(store
-            .row(ctx.user_id(), "other", "github_test_etag", &args)
-            .is_none());
+        assert!(
+            store
+                .row(ctx.user_id(), "default", "github_test_etag", &args)
+                .is_some()
+        );
+        assert!(
+            store
+                .row(ctx.user_id(), "work", "github_test_etag", &args)
+                .is_some()
+        );
+        assert!(
+            store
+                .row(ctx.user_id(), "other", "github_test_etag", &args)
+                .is_none()
+        );
         // Repeat both: fully cached, no new calls.
         run(
             &client,

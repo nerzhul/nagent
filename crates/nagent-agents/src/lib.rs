@@ -62,7 +62,7 @@ pub use config::{
     UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig, WikipediaAgentConfig,
     XTimelineAgentConfig,
 };
-pub use tools_router::{ToolsRouter, SEARCH_TOOLS_NAME};
+pub use tools_router::{SEARCH_TOOLS_NAME, ToolsRouter};
 
 // Re-export the `read_document` agent unconditionally so the
 // `DocumentSource` trait + the server's `StoreDocumentSource` impl
@@ -77,10 +77,10 @@ pub use agents::read_document::ReadDocumentAgent;
 #[cfg(feature = "tool-search-agent")]
 pub use agents::tool_search::ToolSearchAgent;
 pub use egress::{
-    EgressClient, EgressConfig, EgressError, ValidateOk, DEFAULT_MAX_BODY_BYTES, MAX_REDIRECTS,
-    MIN_TIMEOUT_MS,
+    DEFAULT_MAX_BODY_BYTES, EgressClient, EgressConfig, EgressError, MAX_REDIRECTS, MIN_TIMEOUT_MS,
+    ValidateOk,
 };
 pub use services::{
-    language_label, FieldDef, FieldKind, FieldSummary, SelectOption, ServiceDef, ServiceRegistry,
-    ServiceSummary, ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, LANGUAGE_OPTIONS,
+    ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, FieldDef, FieldKind, FieldSummary,
+    LANGUAGE_OPTIONS, SelectOption, ServiceDef, ServiceRegistry, ServiceSummary, language_label,
 };

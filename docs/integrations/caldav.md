@@ -33,7 +33,11 @@ sentinel-prefixed user message and the server-side
 in `llm::permission` drives the matching action. The "Toujours
 pour cette session" button persists a session-wide override on
 the `PermissionStore`, so subsequent calls of the same tool in
-the same chat session skip the card entirely. See
+the same chat session skip the card entirely. The "Toujours
+autoriser" button additionally persists a per-user row in the
+`tool_permissions` table, so the card is skipped in every future
+chat and across server restarts; it can be revoked in
+Settings → Tools (plan 1796470390095). See
 `docs/architecture.md` §3.4.1 for the full wire-level contract.
 
 **Why reads require confirmation.** An earlier revision left the
@@ -112,8 +116,9 @@ re-validates the saved `url` on every call.
 `caldav_update_event` and `caldav_delete_event` ship behind the
 same `caldav-agent` cargo feature and the same confirm-on-write
 policy as `caldav_create_event` (every call surfaces the inline
-approval card; only the "Toujours pour cette session" override
-skips it):
+approval card; only the "Toujours pour cette session" /
+"Toujours autoriser" overrides skip it — the latter persisted,
+revocable in Settings → Tools):
 
 - `CalDavClient::update()` PUTs the re-rendered iCalendar body
   over the event's **existing** href with `If-Match: *`, so the

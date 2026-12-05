@@ -2,7 +2,7 @@
 //! Only the first line of each commit message is kept.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::GithubClient;
 use super::{

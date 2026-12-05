@@ -790,6 +790,10 @@ select, input[type="checkbox"] {
   max-width: 1500px;
 }
 
+#view-settings {
+  max-width: 1500px;
+}
+
 /* ---- Discussion mode layout: sidebar + main column -----------------------
  *
  * `#view-discussion` is a flex container: a fixed-width sidebar on
@@ -1187,6 +1191,8 @@ select, input[type="checkbox"] {
 .llm-provider-meta {
   color: var(--fg-mute);
   font-size: 0.8rem;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .llm-provider-form-grid {
@@ -2367,6 +2373,14 @@ select, input[type="checkbox"] {
 .chat-approval-card__button--always:hover {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
+.chat-approval-card__button--forever {
+  border-color: var(--ok);
+  color: var(--ok);
+  font-weight: 600;
+}
+.chat-approval-card__button--forever:hover {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+}
 .chat-approval-card__button--deny {
   border-color: var(--error);
   color: var(--error);
@@ -2411,6 +2425,9 @@ select, input[type="checkbox"] {
 }
 .chat-approval-card__result--always {
   color: var(--accent);
+}
+.chat-approval-card__result--forever {
+  color: var(--ok);
 }
 .chat-approval-card__result--deny {
   color: var(--error);
@@ -3846,6 +3863,32 @@ select, input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+}
+
+.tools-permission-row {
+  border: 1px solid var(--chat-input-border, #444);
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  background: var(--chat-input-bg, #232529);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.tools-permission-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88rem;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tools-permission-date {
+  font-size: 0.76rem;
+  opacity: 0.6;
+  white-space: nowrap;
+}
+.tools-permission-row > button {
+  flex-shrink: 0;
 }
 
 /* ---- Settings > MCP tab (plan 1796030114001) ----------------------- */

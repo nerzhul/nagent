@@ -29,8 +29,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use crate::agents::AgentError;
 use crate::LocalFsAgentConfig;
+use crate::agents::AgentError;
 
 /// Maximum directory depth walked by `local_list_files`. Bounds
 /// the recursion independently of the entry cap.
@@ -203,7 +203,7 @@ fn validate_relative_path(path_arg: &str) -> Result<(), AgentError> {
             _ => {
                 return Err(AgentError::InvalidArguments(
                     "`path` must not contain `..` or root/prefix components".into(),
-                ))
+                ));
             }
         }
     }

@@ -9,7 +9,7 @@
 //! the disabled notice. Defaults to `true`.
 
 use crate::config::file::TomlChatConfig;
-use crate::config::{env_opt, resolve_primitive, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_primitive};
 
 /// Runtime configuration of the chat feature.
 #[derive(Debug, Clone)]

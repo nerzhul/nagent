@@ -83,6 +83,7 @@ pub mod state;
 pub mod stt;
 #[cfg(feature = "test-util")]
 pub mod testing;
+pub mod tool_permissions;
 pub mod tts;
 pub mod version;
 

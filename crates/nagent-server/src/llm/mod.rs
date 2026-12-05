@@ -52,6 +52,6 @@ pub mod tool_loop;
 // Back-compat re-exports — the pre-split callers reached these items
 // through `crate::llm::*`; keep that working until the follow-up
 // commit rewrites the call sites in place.
-pub use client::{parse_chat_session_header, LlmClient, LlmError, CHAT_SESSION_HEADER};
+pub use client::{CHAT_SESSION_HEADER, LlmClient, LlmError, parse_chat_session_header};
 pub use privacy::{strip_user_location_if_disabled, strip_user_timezone_if_disabled};
 pub use proxy::{agent_invoke, agents_list, chat_completions, models_list};

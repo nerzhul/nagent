@@ -47,7 +47,7 @@
 //! second.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, UserContext};
 use crate::config::WikipediaAgentConfig;
@@ -397,10 +397,12 @@ mod tests {
         assert_eq!(agent.name(), "wikipedia");
         let schema = agent.parameters_schema();
         assert_eq!(schema["type"], "object");
-        assert!(schema["required"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("title")));
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("title"))
+        );
         assert_eq!(schema["properties"]["title"]["maxLength"], 200);
     }
 

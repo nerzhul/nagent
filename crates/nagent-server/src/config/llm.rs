@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::config::file::TomlLlmConfig;
 use crate::config::{
-    env_opt, resolve_csv, resolve_opt_primitive, resolve_opt_string, resolve_primitive, ConfigError,
+    ConfigError, env_opt, resolve_csv, resolve_opt_primitive, resolve_opt_string, resolve_primitive,
 };
 
 /// Authentication mode applied to inbound `/v1/*` requests.
@@ -292,6 +292,14 @@ pub struct LlmConfig {
     /// `true` — the user's picker in the integrations drawer is the
     /// primary gate. Independent from the other four flags.
     pub allow_user_shortcut_language: bool,
+    /// Whether users may permanently allow a tool from the approval
+    /// card ("Toujours autoriser", plan 1796470390095). When `false`
+    /// the tool loop ignores the persisted `tool_permissions` rows
+    /// and the intercept degrades `[APPROVE_PERMANENT:…]` to a
+    /// session-only override. Env var
+    /// `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS`, TOML key
+    /// `[llm].allow_permanent_tool_permissions`. Defaults to `true`.
+    pub allow_permanent_tool_permissions: bool,
     /// Maximum number of tool-call rounds a single user turn may
     /// trigger before the proxy bails out and surfaces an error
     /// bubble. Defends against models that loop on a tool call.
@@ -421,6 +429,7 @@ impl Default for LlmConfig {
             allow_user_reply_language: true,
             allow_user_memory: true,
             allow_user_shortcut_language: true,
+            allow_permanent_tool_permissions: true,
             llm_max_tool_rounds: 64,
             llm_max_auto_continues: 32,
             ollama_num_predict: None,
@@ -556,6 +565,12 @@ impl LlmConfig {
             defaults.allow_user_shortcut_language,
             "LLM_ALLOW_USER_SHORTCUT_LANGUAGE",
         )?;
+        let allow_permanent_tool_permissions = resolve_primitive(
+            env_opt("LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS").as_deref(),
+            toml.allow_permanent_tool_permissions,
+            defaults.allow_permanent_tool_permissions,
+            "LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS",
+        )?;
         let llm_max_tool_rounds = resolve_primitive(
             env_opt("LLM_MAX_TOOL_ROUNDS").as_deref(),
             toml.llm_max_tool_rounds,
@@ -626,6 +641,7 @@ impl LlmConfig {
             allow_user_reply_language,
             allow_user_memory,
             allow_user_shortcut_language,
+            allow_permanent_tool_permissions,
             llm_max_tool_rounds,
             llm_max_auto_continues,
             ollama_num_predict,

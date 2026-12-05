@@ -16,7 +16,7 @@
 //! module's.
 
 use axum::body::Body;
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use rust_embed::Embed;
 use sha2::{Digest, Sha256};

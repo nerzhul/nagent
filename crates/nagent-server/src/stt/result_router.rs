@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use stt_core::InferResponse;
 
-use crate::stt::session::{outbound_for, OutboundMessage, SessionMap};
+use crate::stt::session::{OutboundMessage, SessionMap, outbound_for};
 use stt_proto::{FinalTranscript, Segment};
 
 /// Result router task.

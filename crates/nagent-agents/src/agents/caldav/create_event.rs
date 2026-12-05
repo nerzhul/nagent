@@ -11,12 +11,12 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use url::Url;
 
-use crate::agents::caldav::{build_egress, BasicAuth, CalDavClient, EventPatch};
-use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::CalDavAgentConfig;
+use crate::agents::caldav::{BasicAuth, CalDavClient, EventPatch, build_egress};
+use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
 #[derive(Clone)]
 pub struct CreateEventAgent {
@@ -225,12 +225,12 @@ fn parse_args(args: &Value) -> Result<ParsedArgs, AgentError> {
                 .map_err(|e| AgentError::InvalidArguments(format!("`end` must be RFC 3339: {e}")))
         })
         .transpose()?;
-    if let Some(e) = end {
-        if e < start_dt {
-            return Err(AgentError::InvalidArguments(
-                "`end` must not be before `start`".into(),
-            ));
-        }
+    if let Some(e) = end
+        && e < start_dt
+    {
+        return Err(AgentError::InvalidArguments(
+            "`end` must not be before `start`".into(),
+        ));
     }
     let description = obj
         .get("description")

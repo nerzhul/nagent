@@ -22,14 +22,14 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::auth::error::{require_auth_store, AuthError};
+use crate::auth::error::{AuthError, require_auth_store};
 use crate::auth::middleware::check_csrf;
 use nagent_agents::{FieldKind, ServiceDef, ServiceRegistry};
 // Plan 4.A: the `AuthStore` shim is on its way out. The
@@ -37,7 +37,7 @@ use nagent_agents::{FieldKind, ServiceDef, ServiceRegistry};
 // (its `store: nagent_db::Db` field) and route handlers reach
 // per-user scoped views through it.
 use crate::auth::AuthUser;
-use crate::credentials::crypto::{decrypt, encrypt, EncryptedSecret};
+use crate::credentials::crypto::{EncryptedSecret, decrypt, encrypt};
 use crate::credentials::key::CredentialsKey;
 
 /// Per-route state. `store` is the shared `nagent_db::Db`; the
@@ -306,8 +306,10 @@ pub async fn put_credentials(
                 ))
             })?;
             rows.push((f.key.to_string(), sealed.nonce, sealed.ciphertext));
-        } else if let Ok(Some(row)) = creds.fetch(svc.id, f.key).await {
-            rows.push((f.key.to_string(), row.nonce, row.ciphertext));
+        } else {
+            if let Ok(Some(row)) = creds.fetch(svc.id, f.key).await {
+                rows.push((f.key.to_string(), row.nonce, row.ciphertext));
+            }
         }
     }
     creds.upsert(svc.id, &rows).await?;

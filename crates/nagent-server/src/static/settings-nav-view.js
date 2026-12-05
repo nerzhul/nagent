@@ -29,6 +29,11 @@ const SECTIONS = [
     label: "MCP",
     icon: purifySvg('<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M8 4v4M16 4v4M5 8h14v12H5z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M9 13h6M9 16.5h4"/>'),
   },
+  {
+    id: "tools",
+    label: "Tools",
+    icon: purifySvg('<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a4.2 4.2 0 0 0-5.6 5.6L4 17v3h3l5.1-5.1a4.2 4.2 0 0 0 5.6-5.6l-2.7 2.7-2.2-.6-.6-2.2 2.5-2.7z"/>'),
+  },
 ];
 
 const navState = reactive({

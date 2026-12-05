@@ -42,8 +42,8 @@ use chrono::{DateTime, Duration, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 
-use crate::agents::{AgentError, UserContext};
 use crate::ShortcutAgentConfig;
+use crate::agents::{AgentError, UserContext};
 
 use super::optional_secret;
 
@@ -174,22 +174,22 @@ impl ShortcutClient {
             let expires_at = optional_secret(ctx.secret("shortcut", "token_expires_at").await)?;
             let stale =
                 token_needs_refresh(expires_at.as_ref().map(|s| s.expose_secret()), Utc::now());
-            if stale {
-                if let Some(rt) = optional_secret(ctx.secret("shortcut", "refresh_token").await)? {
-                    match self.refresh_access_token(rt.expose_secret()).await {
-                        Ok(refreshed) => {
-                            self.persist_refreshed(ctx, &refreshed).await;
-                            return Ok(ShortcutAuth::Bearer(SecretString::from(
-                                refreshed.access_token,
-                            )));
-                        }
-                        Err(e) => {
-                            // A failed proactive refresh is not
-                            // fatal: fall through and try the
-                            // stored token; the 401 retry path
-                            // gets a second chance.
-                            tracing::warn!(error = %e, "shortcut: proactive token refresh failed");
-                        }
+            if stale
+                && let Some(rt) = optional_secret(ctx.secret("shortcut", "refresh_token").await)?
+            {
+                match self.refresh_access_token(rt.expose_secret()).await {
+                    Ok(refreshed) => {
+                        self.persist_refreshed(ctx, &refreshed).await;
+                        return Ok(ShortcutAuth::Bearer(SecretString::from(
+                            refreshed.access_token,
+                        )));
+                    }
+                    Err(e) => {
+                        // A failed proactive refresh is not
+                        // fatal: fall through and try the
+                        // stored token; the 401 retry path
+                        // gets a second chance.
+                        tracing::warn!(error = %e, "shortcut: proactive token refresh failed");
                     }
                 }
             }
@@ -351,16 +351,15 @@ impl ShortcutClient {
             match result {
                 Err(nagent_shortcut::ShortcutError::Unauthorized(msg)) if !retried => {
                     let can_refresh = matches!(auth, ShortcutAuth::Bearer(_));
-                    if can_refresh {
-                        if let Some(rt) =
+                    if can_refresh
+                        && let Some(rt) =
                             optional_secret(ctx.secret("shortcut", "refresh_token").await)?
-                        {
-                            retried = true;
-                            let refreshed = self.refresh_access_token(rt.expose_secret()).await?;
-                            self.persist_refreshed(ctx, &refreshed).await;
-                            auth = ShortcutAuth::Bearer(SecretString::from(refreshed.access_token));
-                            continue;
-                        }
+                    {
+                        retried = true;
+                        let refreshed = self.refresh_access_token(rt.expose_secret()).await?;
+                        self.persist_refreshed(ctx, &refreshed).await;
+                        auth = ShortcutAuth::Bearer(SecretString::from(refreshed.access_token));
+                        continue;
                     }
                     return Err(AgentError::from(
                         nagent_shortcut::ShortcutError::Unauthorized(msg),

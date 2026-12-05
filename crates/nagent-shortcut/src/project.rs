@@ -8,7 +8,7 @@
 //! a change in the upstream schema does not ripple into every
 //! caller.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Project one Shortcut story object into the LLM-facing row.
 /// Used by the list / search tools; `shortcut_get_story` adds the

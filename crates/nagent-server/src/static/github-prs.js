@@ -98,6 +98,8 @@
   // a hung upstream can never wedge the view.
   const FETCH_TIMEOUT_MS = 20_000;
 
+  // Fetch mechanics come from the shared window.nagentApi (vue-support.js);
+  // only the 20 s timeout + caller-signal plumbing stays local.
   async function apiFetch(path, signal) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
@@ -107,23 +109,7 @@
       else signal.addEventListener("abort", onAbort, { once: true });
     }
     try {
-      const resp = await fetch(path, { credentials: "same-origin", signal: ctrl.signal });
-      if (!resp.ok) {
-        let msg = `HTTP ${resp.status}`;
-        try {
-          const body = await resp.json();
-          if (body && typeof body.error === "string") msg = body.error;
-        } catch {
-          /* keep the status */
-        }
-        const err = new Error(msg);
-        err.status = resp.status;
-        throw err;
-      }
-      // Defensive: never JSON.parse an empty body (204 / empty 200).
-      if (resp.status === 204) return null;
-      const text = await resp.text();
-      return text ? JSON.parse(text) : null;
+      return await window.nagentApi.get(path, { signal: ctrl.signal });
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener("abort", onAbort);
@@ -156,32 +142,10 @@
 
   // --- Rendering ----------------------------------------------------------
 
-  function fmtDate(iso) {
-    if (!iso) return "";
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString();
-  }
-
-  function fmtDateTimeTitle(iso) {
-    if (!iso) return "";
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
-  }
-
-  // `html_url` comes from the upstream GitHub API (untrusted), so it
-  // is only turned into a link after a strict parse: https only.
-  // The URL is assigned via `a.href =` (never innerHTML), and the
-  // link always opens in a new tab with noopener.
-  function safeHttpsUrl(url) {
-    if (typeof url !== "string" || !url) return null;
-    try {
-      const u = new URL(url);
-      if (u.protocol !== "https:") return null;
-      return u.href;
-    } catch {
-      return null;
-    }
-  }
+  // Shared date + https-URL guards live in window.nagentUi (vue-support.js).
+  const fmtDate = (iso) => window.nagentUi.formatDate(iso);
+  const fmtDateTimeTitle = (iso) => window.nagentUi.formatDateTime(iso);
+  const safeHttpsUrl = (url) => window.nagentUi.safeHttpsUrl(url);
 
   function prLink(pr) {
     const href = safeHttpsUrl(pr.html_url);

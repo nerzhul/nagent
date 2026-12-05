@@ -2,7 +2,7 @@
 //! with the description capped at `[agents.shortcut].max_body_bytes`.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
 use super::{cap_text, confirm_reason, label_names, parse_id, run};

@@ -304,6 +304,16 @@ pub struct TomlLlmConfig {
     /// are set. Defaults to `true`. Independent from the four other
     /// kill-switches.
     pub allow_user_shortcut_language: Option<bool>,
+    /// Whether users may permanently allow a tool from the
+    /// approval card ("Toujours autoriser", plan 1796470390095) —
+    /// the grant persists per-user in `tool_permissions` and skips
+    /// the confirmation card across sessions and restarts. When
+    /// `false`, the button is hidden, the sentinel degrades to a
+    /// session-only override, the tool-loop bypass ignores the
+    /// table, and the `/api/tool-permissions*` routes mount empty.
+    /// Mirrors the `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS` env var;
+    /// env wins when both are set. Defaults to `true`.
+    pub allow_permanent_tool_permissions: Option<bool>,
     /// Maximum number of tool-call rounds a single user turn may
     /// trigger before the proxy bails out and surfaces an error
     /// bubble. Mirrors the `LLM_MAX_TOOL_ROUNDS` env var; env wins
@@ -1316,6 +1326,9 @@ fn merge_toml_llm(
             allow_user_shortcut_language: l
                 .allow_user_shortcut_language
                 .or(e.allow_user_shortcut_language),
+            allow_permanent_tool_permissions: l
+                .allow_permanent_tool_permissions
+                .or(e.allow_permanent_tool_permissions),
             llm_max_tool_rounds: l.llm_max_tool_rounds.or(e.llm_max_tool_rounds),
             tool_debug_log_path: l
                 .tool_debug_log_path

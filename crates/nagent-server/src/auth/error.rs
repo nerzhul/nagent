@@ -44,6 +44,11 @@ pub enum AuthError {
     /// 404.
     #[error("not found")]
     NotFound,
+    /// An upstream dependency failed (e.g. a configured LLM provider's
+    /// `/v1/models` answered non-2xx). Maps to 502; the payload string
+    /// is caller-safe by construction (status only, never credentials).
+    #[error("upstream error: {0}")]
+    BadGateway(String),
     /// Underlying database error.
     #[error("database error: {0}")]
     Database(nagent_db::Error),
@@ -195,8 +200,8 @@ impl From<nagent_db::Error> for AuthError {
 
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
-        use axum::http::header::HeaderValue;
         use axum::Json;
+        use axum::http::header::HeaderValue;
         let (status, body) = match &self {
             AuthError::InvalidCredentials => (StatusCode::UNAUTHORIZED, self.to_string()),
             AuthError::Forbidden => (StatusCode::FORBIDDEN, self.to_string()),
@@ -234,6 +239,16 @@ impl IntoResponse for AuthError {
             }
             AuthError::Conflict(_) => (StatusCode::CONFLICT, self.to_string()),
             AuthError::NotFound => (StatusCode::NOT_FOUND, self.to_string()),
+            // 502 is a server-error status, which the tail of this impl
+            // would render as plain text; return early so the client
+            // always gets the JSON `{"error": …}` shape the UI parses.
+            AuthError::BadGateway(_) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({ "error": self.to_string() })),
+                )
+                    .into_response();
+            }
             AuthError::Database(e) => {
                 // Avoid leaking DB internals (table names, SQL
                 // fragments) over the wire; log full detail and

@@ -1,7 +1,8 @@
 // Quick verification of `normalizeMathDelimiters` against real inputs.
 // Loaded via `deno run --allow-read scripts/verify-math-normalize.ts`.
-// The regex source is copied verbatim from chat.js so a failure here
-// points at the regex logic itself, not at a port.
+// The regex source is copied verbatim from vue-components.js
+// (normalizeMathDelimiters) so a failure here points at the regex
+// logic itself, not at a port.
 
 function normalizeMathDelimiters(text: string): string {
   const LATEX_CMD = /\\[a-zA-Z]+/;

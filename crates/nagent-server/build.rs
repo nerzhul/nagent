@@ -109,7 +109,9 @@ fn main() {
     if profile != "release" {
         let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR set by cargo"));
         write_version(&out_dir.join(OUT_FILE), "dev");
-        println!("cargo:warning=nagent-server frontend hash: dev (assets served from disk in {profile} builds)");
+        println!(
+            "cargo:warning=nagent-server frontend hash: dev (assets served from disk in {profile} builds)"
+        );
         return;
     }
 
@@ -196,10 +198,10 @@ fn write_version(path: &Path, hash: &str) {
     // rewrite bumps the mtime even when the bytes are identical, which
     // would rerun this script on the next build and dirty the git tree
     // for no reason.
-    if let Ok(existing) = fs::read_to_string(path) {
-        if existing == hash {
-            return;
-        }
+    if let Ok(existing) = fs::read_to_string(path)
+        && existing == hash
+    {
+        return;
     }
     let mut f = fs::File::create(path)
         .unwrap_or_else(|e| panic!("failed to create {}: {e}", path.display()));

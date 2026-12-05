@@ -31,12 +31,12 @@ const LIST_ID = "chat-integrations-list";
 // Discussion view's Advanced disclosure. The chat drawer
 // stays for the chat-coupled "I can ask the model about X"
 // hint; the Settings tab is the setup entry point.
+import { useApi } from "/static/vue-support.js";
+
 const SETTINGS_LIST_ID = "settings-integrations-list";
 const SETTINGS_SECTION_ID = "settings-integrations";
 
-function csrfHeaders() {
-  return window.nagentAuth?.csrfHeaders?.() || undefined;
-}
+const api = useApi();
 
 function isAuthed() {
   return !!window.nagentAuth?.getUser?.();
@@ -49,11 +49,13 @@ function setSectionVisible(visible) {
 }
 
 async function fetchIntegrations() {
-  const resp = await fetch("/api/integrations", { credentials: "same-origin" });
-  if (resp.status === 401) return null;
-  if (!resp.ok) throw new Error(`integrations list returned ${resp.status}`);
-  const body = await resp.json();
-  return body.data || [];
+  try {
+    const body = await api.get("/api/integrations");
+    return body.data || [];
+  } catch (e) {
+    if (e.status === 401) return null;
+    throw e;
+  }
 }
 
 // Fetch a single integration summary, including the decrypted
@@ -67,13 +69,12 @@ async function fetchIntegrations() {
 // back to `null` so the caller can show a clean "service no
 // longer available" message instead of a raw HTTP error.
 async function fetchIntegration(id) {
-  const resp = await fetch(
-    `/api/integrations/${encodeURIComponent(id)}`,
-    { credentials: "same-origin" },
-  );
-  if (resp.status === 404) return null;
-  if (!resp.ok) throw new Error(`integration ${id} returned ${resp.status}`);
-  return resp.json();
+  try {
+    return await api.get(`/api/integrations/${encodeURIComponent(id)}`);
+  } catch (e) {
+    if (e.status === 404) return null;
+    throw e;
+  }
 }
 
 // The chat drawer list (`#chat-integrations-list`) is rendered by the
@@ -154,9 +155,7 @@ const SHORTCUT_OAUTH_DISCONNECT = "/api/auth/login/shortcut/disconnect";
 // rarely).
 async function shortcutOauthEnabled() {
   try {
-    const resp = await fetch("/api/features", { credentials: "same-origin" });
-    if (!resp.ok) return false;
-    const body = await resp.json();
+    const body = await api.get("/api/features");
     return !!body?.shortcut_oauth;
   } catch {
     return false;
@@ -192,12 +191,7 @@ async function attachShortcutOauthButtons(form, actions, svc) {
     disconnect.addEventListener("click", async () => {
       disconnect.disabled = true;
       try {
-        const resp = await fetch(SHORTCUT_OAUTH_DISCONNECT, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { ...(csrfHeaders() || {}) },
-        });
-        if (!resp.ok && resp.status !== 204) throw new Error(`HTTP ${resp.status}`);
+        await api.post(SHORTCUT_OAUTH_DISCONNECT);
         document.dispatchEvent(
           new CustomEvent("integrationsupdated", { detail: { service: "shortcut" } }),
         );
@@ -373,32 +367,16 @@ function attachShortcutGroupSelect(form) {
     try {
       let loaded = null;
       try {
-        const resp = await fetch("/api/integrations/shortcut/teams", {
-          credentials: "same-origin",
-        });
-        if (resp.ok) {
-          const body = await resp.json();
-          loaded = (body && body.data && body.data.teams) || [];
-        }
+        const body = await api.get("/api/integrations/shortcut/teams").catch(() => null);
+        loaded = (body && body.data && body.data.teams) || [];
       } catch {
         // fall through to the typed-token probe
       }
       if (!loaded || !loaded.length) {
         const token = getTypedToken();
         if (token) {
-          const resp = await fetch("/api/integrations/shortcut/probe-teams", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              "content-type": "application/json",
-              ...(csrfHeaders() || {}),
-            },
-            body: JSON.stringify({ api_token: token }),
-          });
-          if (resp.ok) {
-            const body = await resp.json();
-            loaded = (body && body.teams) || [];
-          }
+          const body = await api.post("/api/integrations/shortcut/probe-teams", { api_token: token }).catch(() => null);
+          loaded = (body && body.teams) || [];
         }
       }
       groups = loaded || [];
@@ -541,32 +519,16 @@ function attachShortcutWorkflowSelect(form) {
     try {
       let loaded = null;
       try {
-        const resp = await fetch("/api/integrations/shortcut/workflows", {
-          credentials: "same-origin",
-        });
-        if (resp.ok) {
-          const body = await resp.json();
-          loaded = (body && body.data && body.data.workflows) || [];
-        }
+        const body = await api.get("/api/integrations/shortcut/workflows").catch(() => null);
+        loaded = (body && body.data && body.data.workflows) || [];
       } catch {
         // fall through to the typed-token probe
       }
       if (!loaded || !loaded.length) {
         const token = getTypedToken();
         if (token) {
-          const resp = await fetch("/api/integrations/shortcut/probe-workflows", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              "content-type": "application/json",
-              ...(csrfHeaders() || {}),
-            },
-            body: JSON.stringify({ api_token: token }),
-          });
-          if (resp.ok) {
-            const body = await resp.json();
-            loaded = (body && body.workflows) || [];
-          }
+          const body = await api.post("/api/integrations/shortcut/probe-workflows", { api_token: token }).catch(() => null);
+          loaded = (body && body.workflows) || [];
         }
       }
       workflows = loaded || [];
@@ -734,32 +696,16 @@ function attachShortcutWorkflowStateSelect(form) {
     try {
       let loaded = null;
       try {
-        const resp = await fetch("/api/integrations/shortcut/workflows", {
-          credentials: "same-origin",
-        });
-        if (resp.ok) {
-          const body = await resp.json();
-          loaded = (body && body.data && body.data.states) || [];
-        }
+        const body = await api.get("/api/integrations/shortcut/workflows").catch(() => null);
+        loaded = (body && body.data && body.data.states) || [];
       } catch {
         // fall through to the typed-token probe
       }
       if (!loaded || !loaded.length) {
         const token = getTypedToken();
         if (token) {
-          const resp = await fetch("/api/integrations/shortcut/probe-workflows", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              "content-type": "application/json",
-              ...(csrfHeaders() || {}),
-            },
-            body: JSON.stringify({ api_token: token }),
-          });
-          if (resp.ok) {
-            const body = await resp.json();
-            loaded = (body && body.states) || [];
-          }
+          const body = await api.post("/api/integrations/shortcut/probe-workflows", { api_token: token }).catch(() => null);
+          loaded = (body && body.states) || [];
         }
       }
       states = loaded || [];
@@ -797,39 +743,16 @@ function attachShortcutTemplatesEditor(form) {
   field.replaceWith(ta);
 }
 
+// The probe handler never returns 401 — auth rejections from
+// CalDAV are mapped to 502 with the upstream body verbatim. useApi
+// surfaces the JSON `error` field on any non-2xx, and never includes
+// the request payload (which carries the password) in the error.
 async function probeCalendars(principalUrl, username, password) {
-  const resp = await fetch(PROBE_PATH, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "content-type": "application/json",
-      ...(csrfHeaders() || {}),
-    },
-    body: JSON.stringify({
-      principal_url: principalUrl,
-      username,
-      password,
-    }),
+  const body = await api.post(PROBE_PATH, {
+    principal_url: principalUrl,
+    username,
+    password,
   });
-  // The probe handler never returns 401 — auth rejections from
-  // CalDAV are mapped to 502 with the upstream body verbatim. So
-  // any non-2xx is an error path; we surface the JSON `error`
-  // field when present, the raw text otherwise.
-  if (!resp.ok) {
-    let msg = `HTTP ${resp.status}`;
-    try {
-      const body = await resp.json();
-      if (body && typeof body.error === "string") msg = body.error;
-    } catch {
-      try {
-        msg = `${msg}: ${await resp.text()}`;
-      } catch {
-        /* fall through */
-      }
-    }
-    throw new Error(msg);
-  }
-  const body = await resp.json();
   return Array.isArray(body?.data) ? body.data : [];
 }
 
@@ -962,31 +885,11 @@ function attachCalDavDiscover(form, modal) {
 // follow-up; the same code path lights up automatically
 // when the real probe lands.
 // ---------------------------------------------------------------------------
+// Probe POSTs carry credentials in the payload; the shared useApi
+// error path only ever surfaces the server's `error` field or the
+// HTTP status — never the request body (AGENTS.md §6).
 async function probeEmail(path, payload) {
-  const resp = await fetch(path, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "content-type": "application/json",
-      ...(csrfHeaders() || {}),
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!resp.ok) {
-    let msg = `HTTP ${resp.status}`;
-    try {
-      const body = await resp.json();
-      if (body && typeof body.error === "string") msg = body.error;
-    } catch {
-      try {
-        msg = `${msg}: ${await resp.text()}`;
-      } catch {
-        /* fall through */
-      }
-    }
-    throw new Error(msg);
-  }
-  return await resp.json();
+  return await api.post(path, payload);
 }
 
 // Plan 1791566269874 — IMAP / SMTP probe affordance. The
@@ -1229,31 +1132,10 @@ function renderProbeMailboxList(container, mailboxes) {
   container.appendChild(list);
 }
 
+// The PAT travels in the request body only; useApi's error path
+// surfaces just the server `error` field or the HTTP status.
 async function probeGithub(personalAccessToken) {
-  const resp = await fetch(PROBE_PATH_GITHUB, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "content-type": "application/json",
-      ...(csrfHeaders() || {}),
-    },
-    body: JSON.stringify({ personal_access_token: personalAccessToken }),
-  });
-  if (!resp.ok) {
-    let msg = `HTTP ${resp.status}`;
-    try {
-      const body = await resp.json();
-      if (body && typeof body.error === "string") msg = body.error;
-    } catch {
-      try {
-        msg = `${msg}: ${await resp.text()}`;
-      } catch {
-        /* fall through */
-      }
-    }
-    throw new Error(msg);
-  }
-  return await resp.json();
+  return await api.post(PROBE_PATH_GITHUB, { personal_access_token: personalAccessToken });
 }
 
 // Plan 1795686864347 — the GitHub `dashboard_repos` field is managed
@@ -1338,32 +1220,11 @@ function renderOrgCheckboxes(container, available, selected, onChange) {
   emit();
 }
 
+// Object-body convention: useApi serializes `body` and sets the JSON
+// content type itself. Errors surface the server `error` field or the
+// HTTP status, never the request payload (which may carry a token).
 async function githubAccountsApi(path, options) {
-  const resp = await fetch(path, {
-    credentials: "same-origin",
-    ...options,
-    headers: {
-      ...(options && options.body ? { "content-type": "application/json" } : {}),
-      ...(csrfHeaders() || {}),
-      ...((options && options.headers) || {}),
-    },
-  });
-  if (!resp.ok) {
-    let msg = `HTTP ${resp.status}`;
-    try {
-      const body = await resp.json();
-      if (body && typeof body.error === "string") msg = body.error;
-    } catch {
-      try {
-        msg = `${msg}: ${await resp.text()}`;
-      } catch {
-        /* fall through */
-      }
-    }
-    throw new Error(msg);
-  }
-  if (resp.status === 204) return null;
-  return await resp.json();
+  return await api.request(path, options);
 }
 
 async function fetchGithubAccounts() {
@@ -1477,7 +1338,7 @@ function attachGithubAccountsSection(form, actions, _svc) {
     try {
       const body = await githubAccountsApi(GITHUB_PROBE_ORGS_PATH, {
         method: "POST",
-        body: JSON.stringify({ token }),
+        body: { token },
       });
       addOrgsAvailable = (body.orgs || []).map((o) => o.login).filter(Boolean);
       addOrgsSelected.clear();
@@ -1618,7 +1479,7 @@ function attachGithubAccountsSection(form, actions, _svc) {
             try {
               await githubAccountsApi(GITHUB_ACCOUNTS_PATH, {
                 method: "POST",
-                body: JSON.stringify({ name: acc.name, orgs: picked }),
+                body: { name: acc.name, orgs: picked },
               });
               acc.orgs = picked;
               setStatus(`Saved orgs for \`${acc.name}\`.`, "ok");
@@ -1672,7 +1533,7 @@ function attachGithubAccountsSection(form, actions, _svc) {
             try {
               await githubAccountsApi(GITHUB_ACCOUNTS_PATH, {
                 method: "POST",
-                body: JSON.stringify({ name: acc.name, token: editToken.value }),
+                body: { name: acc.name, token: editToken.value },
               });
               editToken.value = "";
               setStatus(`Updated token for \`${acc.name}\`.`, "ok");
@@ -1737,7 +1598,7 @@ function attachGithubAccountsSection(form, actions, _svc) {
       if (addOrgsAvailable.length) body.orgs = [...addOrgsSelected];
       await githubAccountsApi(GITHUB_ACCOUNTS_PATH, {
         method: "POST",
-        body: JSON.stringify(body),
+        body,
       });
       nameInput.value = "";
       tokenInput.value = "";
@@ -1757,35 +1618,15 @@ function attachGithubAccountsSection(form, actions, _svc) {
   renderAccounts();
 }
 
+// Tokens travel in the request body only; useApi's error path surfaces
+// just the server `error` field or the HTTP status, never the payload.
 async function probeShortcut(apiToken, username, accessToken) {
-  const resp = await fetch(PROBE_PATH_SHORTCUT, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "content-type": "application/json",
-      ...(csrfHeaders() || {}),
-    },
-    body: JSON.stringify(
-      accessToken
-        ? { access_token: accessToken, username: username || undefined }
-        : { api_token: apiToken, username: username || undefined },
-    ),
-  });
-  if (!resp.ok) {
-    let msg = `HTTP ${resp.status}`;
-    try {
-      const body = await resp.json();
-      if (body && typeof body.error === "string") msg = body.error;
-    } catch {
-      try {
-        msg = `${msg}: ${await resp.text()}`;
-      } catch {
-        /* fall through */
-      }
-    }
-    throw new Error(msg);
-  }
-  return await resp.json();
+  return await api.post(
+    PROBE_PATH_SHORTCUT,
+    accessToken
+      ? { access_token: accessToken, username: username || undefined }
+      : { api_token: apiToken, username: username || undefined },
+  );
 }
 
 // Wires the "Test connection" button for the Shortcut editor and
@@ -1875,11 +1716,8 @@ async function loadShortcutIdentity(form, actions, svc, probe) {
   if (!svc.configured || !probe) return;
   const usernameField = form.querySelector('[data-key="username"]');
   try {
-    const resp = await fetch("/api/integrations/shortcut/me", {
-      credentials: "same-origin",
-    });
-    if (!resp.ok) return; // not configured / token rejected — stay quiet
-    const body = await resp.json();
+    const body = await api.get("/api/integrations/shortcut/me").catch(() => null);
+    if (!body) return; // not configured / token rejected — stay quiet
     const mention = body?.data?.mention_name;
     if (!mention) return;
     const name = body.data.name ? ` — ${body.data.name}` : "";
@@ -2175,37 +2013,11 @@ if (!window.__nagentIntegrationEditorEventsWired) {
 }
 
 async function putCredentials(serviceId, fields) {
-  const resp = await fetch(
-    `/api/integrations/${encodeURIComponent(serviceId)}/credentials`,
-    {
-      method: "PUT",
-      credentials: "same-origin",
-      headers: {
-        "content-type": "application/json",
-        ...(csrfHeaders() || {}),
-      },
-      body: JSON.stringify({ fields }),
-    },
-  );
-  if (!resp.ok) {
-    const text = await resp.text();
-    throw new Error(`HTTP ${resp.status}: ${text}`);
-  }
+  await api.put(`/api/integrations/${encodeURIComponent(serviceId)}/credentials`, { fields });
 }
 
 async function deleteCredentials(serviceId) {
-  const resp = await fetch(
-    `/api/integrations/${encodeURIComponent(serviceId)}/credentials`,
-    {
-      method: "DELETE",
-      credentials: "same-origin",
-      headers: { ...(csrfHeaders() || {}) },
-    },
-  );
-  if (!resp.ok) {
-    const text = await resp.text();
-    throw new Error(`HTTP ${resp.status}: ${text}`);
-  }
+  await api.del(`/api/integrations/${encodeURIComponent(serviceId)}/credentials`);
 }
 
 function bindOpenRefresh() {

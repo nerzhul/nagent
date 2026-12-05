@@ -55,7 +55,7 @@ use sha2::{Digest, Sha256};
 
 use nagent_support::egress::{EgressClient, EgressConfig, EgressError};
 
-use crate::cache_store::{global_cache_store, CacheStoreKey, CacheStoreRow, GithubCacheStore};
+use crate::cache_store::{CacheStoreKey, CacheStoreRow, GithubCacheStore, global_cache_store};
 use crate::{GithubConfig, GithubError};
 
 /// GitHub API version header value pinned by the client.
@@ -433,13 +433,13 @@ impl GithubClient {
             .get("x-ratelimit-reset")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<i64>().ok());
-        if let (Some(remaining), Some(reset)) = (remaining, reset) {
-            if let Ok(mut g) = self.rate_limits.lock() {
-                g.insert(
-                    (user_id, account.to_string()),
-                    RateLimitState { remaining, reset },
-                );
-            }
+        if let (Some(remaining), Some(reset)) = (remaining, reset)
+            && let Ok(mut g) = self.rate_limits.lock()
+        {
+            g.insert(
+                (user_id, account.to_string()),
+                RateLimitState { remaining, reset },
+            );
         }
     }
 
@@ -1123,20 +1123,19 @@ pub async fn list_prs_for_repo(
         "state": q.state,
         "per_page": per_page,
     });
-    if !q.refresh {
-        if let Some(cached) = client
+    if !q.refresh
+        && let Some(cached) = client
             .cache_get_tiered(user_id, account, API_LIST_PRS_TOOL, &args)
             .await
-        {
-            tracing::info!(
-                user_id = %user_id,
-                repo = args["repo"].as_str().unwrap_or(""),
-                cache = "hit",
-                "api_list_prs served from cache"
-            );
-            return serde_json::from_str(&cached)
-                .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
-        }
+    {
+        tracing::info!(
+            user_id = %user_id,
+            repo = args["repo"].as_str().unwrap_or(""),
+            cache = "hit",
+            "api_list_prs served from cache"
+        );
+        return serde_json::from_str(&cached)
+            .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
     }
     let query = vec![
         ("state".to_string(), q.state.to_string()),
@@ -1225,15 +1224,14 @@ pub async fn get_pr_detail(q: &PrQuery<'_>) -> Result<Value, GithubError> {
         "repo": q.full_name(),
         "number": number,
     });
-    if !refresh {
-        if let Some(cached) = client
+    if !refresh
+        && let Some(cached) = client
             .cache_get_tiered(user_id, account, API_PR_DETAIL_TOOL, &args)
             .await
-        {
-            tracing::debug!(user_id = %user_id, "github api cache hit");
-            return serde_json::from_str(&cached)
-                .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
-        }
+    {
+        tracing::debug!(user_id = %user_id, "github api cache hit");
+        return serde_json::from_str(&cached)
+            .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
     }
     let raw = client
         .get_tracked(
@@ -1287,15 +1285,14 @@ pub async fn list_pr_issue_comments(q: &PrQuery<'_>) -> Result<Vec<Value>, Githu
         "repo": q.full_name(),
         "number": number,
     });
-    if !refresh {
-        if let Some(cached) = client
+    if !refresh
+        && let Some(cached) = client
             .cache_get_tiered(user_id, account, API_PR_COMMENTS_TOOL, &args)
             .await
-        {
-            tracing::debug!(user_id = %user_id, "github api cache hit");
-            return serde_json::from_str(&cached)
-                .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
-        }
+    {
+        tracing::debug!(user_id = %user_id, "github api cache hit");
+        return serde_json::from_str(&cached)
+            .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
     }
     let raw = client
         .get_tracked(
@@ -1362,13 +1359,13 @@ pub async fn pr_ci_status(q: &PrQuery<'_>) -> Result<Value, GithubError> {
         refresh,
     )
     .await?;
-    if let Some(html) = detail.get("html_url").and_then(|u| u.as_str()) {
-        if let Some(obj) = ci.as_object_mut() {
-            obj.insert(
-                "url".into(),
-                serde_json::Value::String(format!("{html}/checks")),
-            );
-        }
+    if let Some(html) = detail.get("html_url").and_then(|u| u.as_str())
+        && let Some(obj) = ci.as_object_mut()
+    {
+        obj.insert(
+            "url".into(),
+            serde_json::Value::String(format!("{html}/checks")),
+        );
     }
     Ok(ci)
 }
@@ -1488,14 +1485,14 @@ pub async fn list_owners(
         owners.push(serde_json::json!({"login": login, "via": "self"}));
     }
     for o in orgs_raw.as_array().cloned().unwrap_or_default() {
-        if let Some(l) = o.get("login").and_then(|v| v.as_str()) {
-            if seen.insert(l.to_string()) {
-                owners.push(serde_json::json!({
-                    "login": l,
-                    "avatar_url": o.get("avatar_url"),
-                    "via": "org",
-                }));
-            }
+        if let Some(l) = o.get("login").and_then(|v| v.as_str())
+            && seen.insert(l.to_string())
+        {
+            owners.push(serde_json::json!({
+                "login": l,
+                "avatar_url": o.get("avatar_url"),
+                "via": "org",
+            }));
         }
     }
     // Owners that only appear through accessible repos (private org
@@ -1506,14 +1503,13 @@ pub async fn list_owners(
             .get("owner")
             .and_then(|o| o.get("login"))
             .and_then(|v| v.as_str())
+            && seen.insert(l.to_string())
         {
-            if seen.insert(l.to_string()) {
-                owners.push(serde_json::json!({
-                    "login": l,
-                    "avatar_url": repo.get("owner").and_then(|o| o.get("avatar_url")),
-                    "via": "repo",
-                }));
-            }
+            owners.push(serde_json::json!({
+                "login": l,
+                "avatar_url": repo.get("owner").and_then(|o| o.get("avatar_url")),
+                "via": "repo",
+            }));
         }
     }
     let out = serde_json::json!({
@@ -1687,15 +1683,14 @@ pub async fn ci_status(
     refresh: bool,
 ) -> Result<Value, GithubError> {
     let args = serde_json::json!({ "repo": repo, "sha": sha });
-    if !refresh {
-        if let Some(cached) = client
+    if !refresh
+        && let Some(cached) = client
             .cache_get_tiered(user_id, account, API_CI_TOOL, &args)
             .await
-        {
-            tracing::debug!(user_id = %user_id, "github api cache hit");
-            return serde_json::from_str(&cached)
-                .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
-        }
+    {
+        tracing::debug!(user_id = %user_id, "github api cache hit");
+        return serde_json::from_str(&cached)
+            .map_err(|e| GithubError::Transport(format!("github cache decode: {e}")));
     }
     let Some((owner, name)) = valid_repo_full_name(repo) else {
         return Err(GithubError::InvalidArguments(format!(
@@ -2022,13 +2017,13 @@ pub async fn list_dashboard_prs(
                                 serde_json::json!({ "state": "unknown", "detail": "unavailable" })
                             }
                         };
-                    if !html.is_empty() {
-                        if let Some(obj) = ci.as_object_mut() {
-                            obj.insert(
-                                "url".into(),
-                                serde_json::Value::String(format!("{html}/checks")),
-                            );
-                        }
+                    if !html.is_empty()
+                        && let Some(obj) = ci.as_object_mut()
+                    {
+                        obj.insert(
+                            "url".into(),
+                            serde_json::Value::String(format!("{html}/checks")),
+                        );
                     }
                     (i, ci)
                 }
@@ -2117,15 +2112,15 @@ pub async fn resolve_repo_account(
             }),
         };
     }
-    if let Some(map) = persisted {
-        if let Some(name) = map.get(repo) {
-            client.repo_account_put(user_id, repo, Some(name.clone()));
-            return find_account(accounts, name).map_err(|_| {
-                GithubError::InvalidArguments(format!(
-                    "repo `{repo}` is mapped to account `{name}` which no longer exists"
-                ))
-            });
-        }
+    if let Some(map) = persisted
+        && let Some(name) = map.get(repo)
+    {
+        client.repo_account_put(user_id, repo, Some(name.clone()));
+        return find_account(accounts, name).map_err(|_| {
+            GithubError::InvalidArguments(format!(
+                "repo `{repo}` is mapped to account `{name}` which no longer exists"
+            ))
+        });
     }
     let Some((owner, name)) = valid_repo_full_name(repo) else {
         return Err(GithubError::InvalidArguments(format!(
@@ -2169,12 +2164,11 @@ pub async fn resolve_repo_account(
     // invisible → the 404 listing the account names wins; when no
     // account 404'd (e.g. every token revoked) the credential error
     // is the useful signal.
-    if !saw_404 {
-        if let Some(i) = first_other {
-            if let Some((_, Err(e))) = probe_results.into_iter().find(|(idx, _)| *idx == i) {
-                return Err(e);
-            }
-        }
+    if !saw_404
+        && let Some(i) = first_other
+        && let Some((_, Err(e))) = probe_results.into_iter().find(|(idx, _)| *idx == i)
+    {
+        return Err(e);
     }
     Err(GithubError::Upstream {
         status: 404,
@@ -2458,13 +2452,13 @@ pub async fn list_dashboard_prs_multi(
                                 serde_json::json!({ "state": "unknown", "detail": "unavailable" })
                             }
                         };
-                    if !html.is_empty() {
-                        if let Some(obj) = ci.as_object_mut() {
-                            obj.insert(
-                                "url".into(),
-                                serde_json::Value::String(format!("{html}/checks")),
-                            );
-                        }
+                    if !html.is_empty()
+                        && let Some(obj) = ci.as_object_mut()
+                    {
+                        obj.insert(
+                            "url".into(),
+                            serde_json::Value::String(format!("{html}/checks")),
+                        );
                     }
                     (i, ci)
                 }
@@ -2754,8 +2748,10 @@ mod tests {
         client.repo_account_put(user, "octo/gone", None);
         assert_eq!(client.repo_account_get(user, "octo/gone"), Some(None));
         // Another user / repo misses.
-        assert!(client
-            .repo_account_get(uuid::Uuid::new_v4(), "octo/hello")
-            .is_none());
+        assert!(
+            client
+                .repo_account_get(uuid::Uuid::new_v4(), "octo/hello")
+                .is_none()
+        );
     }
 }

@@ -25,6 +25,6 @@ pub use backend::{BackendInfo, WhisperBackend};
 pub use job::{InferRequest, InferResponse, InferenceJob};
 pub use mock::MockBackend;
 pub use worker::{
-    default_worker_count, shard_for, InferenceWorker, PoolDispatch, PoolHandle, PoolSendError,
-    WorkerHandle, WorkerPool,
+    InferenceWorker, PoolDispatch, PoolHandle, PoolSendError, WorkerHandle, WorkerPool,
+    default_worker_count, shard_for,
 };

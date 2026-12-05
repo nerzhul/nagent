@@ -11,7 +11,7 @@
 //! any user that has not connected X via `/settings/integrations`.
 
 use crate::config::file::TomlXOAuthConfig;
-use crate::config::{env_opt, resolve_csv, resolve_opt_string, resolve_primitive, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_csv, resolve_opt_string, resolve_primitive};
 
 /// X OAuth 2.0 PKCE client config.
 #[derive(Debug, Clone)]

@@ -9,12 +9,12 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use super::sandbox::{glob_match, is_binary_path, MAX_LIST_DEPTH};
-use super::{confirm_reason, ensure_enabled, ok, parse_common, roots_description, LocalFs};
-use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
+use super::sandbox::{MAX_LIST_DEPTH, glob_match, is_binary_path};
+use super::{LocalFs, confirm_reason, ensure_enabled, ok, parse_common, roots_description};
 use crate::LocalFsAgentConfig;
+use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
 /// `local_list_files` agent. Holds the shared sandbox + caps.
 #[derive(Clone)]

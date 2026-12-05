@@ -19,7 +19,7 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::config::DateTimeAgentConfig;

@@ -14,11 +14,11 @@ use chrono::{DateTime, Duration, Utc};
 use oauth2::basic::BasicClient;
 use oauth2::{AuthType, AuthUrl, ClientId, ClientSecret, RefreshToken, TokenResponse, TokenUrl};
 use secrecy::ExposeSecret;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
+use crate::XTimelineAgentConfig;
 use crate::agents::{Agent, AgentError, UserContext};
 use crate::egress::EgressClient;
-use crate::XTimelineAgentConfig;
 
 #[derive(Clone)]
 pub struct XTimelineAgent {
@@ -350,7 +350,7 @@ impl Agent for XTimelineAgent {
             other => {
                 return Err(AgentError::InvalidArguments(format!(
                     "unknown mode `{other}`"
-                )))
+                )));
             }
         };
         let url = format!(
@@ -506,10 +506,10 @@ fn project_timeline(parsed: &Value, viewer_handle: &str, req: &ParsedArgs) -> Ve
     };
     let author_display_name = |id: &str| -> Option<String> {
         for u in &users {
-            if u.get("id").and_then(|v| v.as_str()) == Some(id) {
-                if let Some(name) = u.get("name").and_then(|v| v.as_str()) {
-                    return Some(name.to_string());
-                }
+            if u.get("id").and_then(|v| v.as_str()) == Some(id)
+                && let Some(name) = u.get("name").and_then(|v| v.as_str())
+            {
+                return Some(name.to_string());
             }
         }
         None
@@ -574,12 +574,12 @@ fn project_timeline(parsed: &Value, viewer_handle: &str, req: &ParsedArgs) -> Ve
             }
         }
         // Apply `since_hours` server-side.
-        if let Some(hrs) = req.since_hours {
-            if let Ok(dt) = DateTime::parse_from_rfc3339(created) {
-                let age = now - dt.with_timezone(&Utc);
-                if age > Duration::hours(hrs as i64) {
-                    continue;
-                }
+        if let Some(hrs) = req.since_hours
+            && let Ok(dt) = DateTime::parse_from_rfc3339(created)
+        {
+            let age = now - dt.with_timezone(&Utc);
+            if age > Duration::hours(hrs as i64) {
+                continue;
             }
         }
         out.push(json!({
@@ -616,10 +616,10 @@ fn collect_shared_links(posts: &[Value]) -> Vec<String> {
     for p in posts {
         if let Some(arr) = p.get("urls").and_then(|v| v.as_array()) {
             for u in arr {
-                if let Some(s) = u.as_str() {
-                    if seen.insert(s.to_string()) {
-                        out.push(s.to_string());
-                    }
+                if let Some(s) = u.as_str()
+                    && seen.insert(s.to_string())
+                {
+                    out.push(s.to_string());
                 }
             }
         }

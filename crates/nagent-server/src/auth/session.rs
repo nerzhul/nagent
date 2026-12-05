@@ -28,10 +28,10 @@
 // (session row type, token mint/hash, AuthUser identity, …);
 // this module only hosts the HTTP-layer helpers (cookie / bearer
 // parsing, CSRF check, Set-Cookie builder).
-pub use nagent_db::types::{decode_session_token, new_csrf_token, new_session_token, sha256_of};
 pub use nagent_db::AuthUser;
+pub use nagent_db::types::{decode_session_token, new_csrf_token, new_session_token, sha256_of};
 pub use nagent_db::{
-    SessionRecord, SessionSource, SessionTokenHash, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
+    SESSION_HASH_BYTES, SESSION_TOKEN_BYTES, SessionRecord, SessionSource, SessionTokenHash,
 };
 
 /// Outcome of [`extract_session_token`]. The token (when present)
@@ -70,44 +70,42 @@ pub fn extract_session_token(
     // may carry several cookies (CSRF cookie + the session cookie
     // + analytics cookies on the same domain) and we only care
     // about the one with our name.
-    if let Some(raw) = headers.get(axum::http::header::COOKIE) {
-        if let Ok(s) = raw.to_str() {
-            for c in s.split(';') {
-                let c = c.trim();
-                if let Some(rest) = c
-                    .strip_prefix(cookie_name)
-                    .and_then(|s| s.strip_prefix('='))
-                {
-                    let candidate = rest.trim();
-                    // Reject anything that isn't base64url-no-pad of
-                    // the right length — refuses UUID-format cookies
-                    // still in flight from the pre-#7 deployment as
-                    // well as arbitrary junk.
-                    if decode_session_token(candidate).is_some() {
-                        return Some(ExtractedSession {
-                            token: candidate.to_string(),
-                            source: SessionSource::Cookie,
-                        });
-                    }
+    if let Some(raw) = headers.get(axum::http::header::COOKIE)
+        && let Ok(s) = raw.to_str()
+    {
+        for c in s.split(';') {
+            let c = c.trim();
+            if let Some(rest) = c
+                .strip_prefix(cookie_name)
+                .and_then(|s| s.strip_prefix('='))
+            {
+                let candidate = rest.trim();
+                // Reject anything that isn't base64url-no-pad of
+                // the right length — refuses UUID-format cookies
+                // still in flight from the pre-#7 deployment as
+                // well as arbitrary junk.
+                if decode_session_token(candidate).is_some() {
+                    return Some(ExtractedSession {
+                        token: candidate.to_string(),
+                        source: SessionSource::Cookie,
+                    });
                 }
             }
         }
     }
     // 2. Bearer path.
-    if let Some(raw) = headers.get(axum::http::header::AUTHORIZATION) {
-        if let Ok(s) = raw.to_str() {
-            if let Some(rest) = s
-                .strip_prefix("Bearer ")
-                .or_else(|| s.strip_prefix("bearer "))
-            {
-                let candidate = rest.trim();
-                if decode_session_token(candidate).is_some() {
-                    return Some(ExtractedSession {
-                        token: candidate.to_string(),
-                        source: SessionSource::Bearer,
-                    });
-                }
-            }
+    if let Some(raw) = headers.get(axum::http::header::AUTHORIZATION)
+        && let Ok(s) = raw.to_str()
+        && let Some(rest) = s
+            .strip_prefix("Bearer ")
+            .or_else(|| s.strip_prefix("bearer "))
+    {
+        let candidate = rest.trim();
+        if decode_session_token(candidate).is_some() {
+            return Some(ExtractedSession {
+                token: candidate.to_string(),
+                source: SessionSource::Bearer,
+            });
         }
     }
     None

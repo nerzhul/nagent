@@ -56,13 +56,13 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tracing::warn;
 
-use crate::config::Config;
 use crate::AppState;
+use crate::config::Config;
 
 /// Outcome of an [`evaluate`] call. The middleware surfaces
 /// rejections as [`StatusCode::FORBIDDEN`] (Origin mismatch on a
@@ -434,8 +434,7 @@ fn misdirected_host_response() -> Response {
 /// Canonical form of an Origin / host string for comparison:
 /// trimmed, lowercased, no trailing slash.
 fn normalise_origin(raw: &str) -> String {
-    let trimmed = raw.trim().trim_end_matches('/').to_ascii_lowercase();
-    trimmed
+    raw.trim().trim_end_matches('/').to_ascii_lowercase()
 }
 
 /// Extract the host (host + port) from a normalised `scheme://host[:port]`

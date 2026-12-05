@@ -7,7 +7,7 @@
 //! and `!` / `-` negation (e.g. `!is:archived`).
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
 use super::{confirm_reason, parse_limit, parse_required_str, project_story, run};

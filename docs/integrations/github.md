@@ -534,4 +534,6 @@ allowlist = ["ghes.example.com"]
 - **Confirmation** — every tool is read-only but still hits a
   third-party with the user's credentials, so every call fires
   the inline approval card (strict per-call; the session-wide
-  "Toujours pour cette session" override is allowed).
+  "Toujours pour cette session" override is allowed, and the
+  persisted "Toujours autoriser" grant is revocable in
+  Settings → Tools).

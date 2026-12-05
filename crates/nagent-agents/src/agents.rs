@@ -638,6 +638,18 @@ pub trait Agent: Send + Sync {
         true
     }
 
+    /// Whether the **permanent** override (the per-user
+    /// `tool_permissions` row persisted by the "Toujours autoriser"
+    /// button, plan 1796470390095) is allowed to skip the inline
+    /// approval card for this tool across all future sessions.
+    /// Default = `true`. `SendAgent` and destructive MCP tools
+    /// override to `false` so they stay pinned to always-ask —
+    /// the server's `force_allow` short-circuit honours this flag
+    /// before consulting the persisted grant set.
+    fn allow_permanent_override(&self) -> bool {
+        true
+    }
+
     /// Whether this agent's output is untrusted (default `true`).
     /// The LLM tool loop uses this to decide whether the agent's
     /// returned JSON should be wrapped in an untrusted-input fence

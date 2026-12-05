@@ -35,25 +35,25 @@
 
 use std::sync::Arc;
 
+use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::Extension;
 use secrecy::ExposeSecret;
 use serde::Deserialize;
 
-use nagent_agents::agents::mcp::{build_http_client, McpEndpoint};
 use nagent_agents::McpAgentConfig;
+use nagent_agents::agents::mcp::{McpEndpoint, build_http_client};
 use nagent_db::NewAuthEvent;
 
+use crate::AppState;
 use crate::auth::error::AuthError;
 use crate::auth::session::AuthUser;
 use crate::credentials::crypto::encrypt as vault_encrypt;
 use crate::credentials::key::CredentialsKey;
-use crate::mcp::{register_with_endpoint, McpState};
-use crate::oauth::pkce::PkcePair;
+use crate::mcp::{McpState, register_with_endpoint};
 use crate::oauth::StateStore;
-use crate::AppState;
+use crate::oauth::pkce::PkcePair;
 
 /// Callback path registered at the AS during dynamic client
 /// registration. The server name travels in the `state`, not in the
@@ -133,10 +133,11 @@ fn callback_url(public_url: &str) -> String {
 fn effective_public_url(configured: &str, headers: &HeaderMap) -> Result<String, AuthError> {
     let trimmed = configured.trim();
     if !trimmed.is_empty() {
-        if let Ok(u) = reqwest::Url::parse(trimmed) {
-            if matches!(u.scheme(), "http" | "https") && u.host_str().is_some() {
-                return Ok(trimmed.trim_end_matches('/').to_string());
-            }
+        if let Ok(u) = reqwest::Url::parse(trimmed)
+            && matches!(u.scheme(), "http" | "https")
+            && u.host_str().is_some()
+        {
+            return Ok(trimmed.trim_end_matches('/').to_string());
         }
         tracing::warn!(
             configured = %trimmed,
@@ -436,10 +437,10 @@ async fn dynamic_client_register(
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
     });
-    if let Some(s) = scope {
-        if !s.is_empty() {
-            body["scope"] = serde_json::Value::String(s.to_string());
-        }
+    if let Some(s) = scope
+        && !s.is_empty()
+    {
+        body["scope"] = serde_json::Value::String(s.to_string());
     }
     let resp = http
         .post(registration_endpoint)
@@ -494,10 +495,10 @@ fn build_authorize_url(
         q.append_pair("code_challenge", code_challenge);
         q.append_pair("code_challenge_method", "S256");
         q.append_pair("resource", resource);
-        if let Some(s) = scope {
-            if !s.is_empty() {
-                q.append_pair("scope", s);
-            }
+        if let Some(s) = scope
+            && !s.is_empty()
+        {
+            q.append_pair("scope", s);
         }
     }
     Ok(u.to_string())
@@ -614,10 +615,10 @@ pub async fn start_handler(
     // too — the resource's PRM document vouched for it during
     // discovery.
     let mut as_extra = vec![resource_host.clone()];
-    if let Ok(u) = reqwest::Url::parse(&discovered.as_url) {
-        if let Some(h) = u.host_str() {
-            as_extra.push(h.to_string());
-        }
+    if let Ok(u) = reqwest::Url::parse(&discovered.as_url)
+        && let Some(h) = u.host_str()
+    {
+        as_extra.push(h.to_string());
     }
     let mut as_allowlist = oauth.cfg.allowlist.clone();
     as_allowlist.extend(as_extra.iter().cloned());
@@ -1184,10 +1185,10 @@ mod tests {
                             return;
                         }
                         buf.extend_from_slice(&tmp[..n]);
-                        if header_end.is_none() {
-                            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                                header_end = Some(pos + 4);
-                            }
+                        if header_end.is_none()
+                            && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            header_end = Some(pos + 4);
                         }
                         if let Some(h) = header_end {
                             let headers = String::from_utf8_lossy(&buf[..h]).to_string();

@@ -4,9 +4,9 @@
 //! capped at `[agents.github].max_diff_bytes`.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use super::client::{truncate, GithubClient};
+use super::client::{GithubClient, truncate};
 use super::{
     account_prop, confirm_reason_for, parse_account_arg, parse_number, parse_repo,
     resolve_repo_account, run_text,

@@ -342,8 +342,8 @@ mod tests {
     use super::*;
     use crate::backend::{BackendError, WhisperBackend};
     use crate::job::{InferRequest, InferResponse};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::sync::oneshot;
     use uuid::Uuid;
 

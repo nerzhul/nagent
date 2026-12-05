@@ -20,13 +20,13 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use stt_core::{InferRequest, InferenceJob};
-use stt_proto::{decode_frame, encode_frame, BackendInfo, ErrorMessage, Payload};
+use stt_proto::{BackendInfo, ErrorMessage, Payload, decode_frame, encode_frame};
 
 // Static asset serving is handled by `crate::http::static_assets::serve`
 // (plan R8a: zero-copy + ETag + Cache-Control + If-None-Match -> 304).
 use crate::rate_limit::RateLimitError;
 use crate::stt::result_router::send_to_session;
-use crate::stt::session::{register, unregister, OutboundMessage};
+use crate::stt::session::{OutboundMessage, register, unregister};
 use crate::stt::validation::FrameError;
 use crate::stt::ws_concurrency::AdmitDecision;
 use crate::version::VersionInfo;
@@ -322,15 +322,14 @@ pub async fn ws_connection(
                                 code: 1,
                                 message: format!("{e}"),
                             });
-                            if let Ok(bytes) = encode_frame(&err_payload) {
-                                if ws_tx.send(Message::Binary(bytes)).await.is_err() {
+                            if let Ok(bytes) = encode_frame(&err_payload)
+                                && ws_tx.send(Message::Binary(bytes)).await.is_err() {
                                     warn!(
                                         event = "ws.frame.send_failed",
                                         session_id = %session_id,
                                         "ws send error frame failed"
                                     );
                                 }
-                            }
                         }
                     }
                     Some(Ok(Message::Close(reason))) => {

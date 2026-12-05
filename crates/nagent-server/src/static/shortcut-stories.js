@@ -22,17 +22,9 @@
   const els = {
     list: document.getElementById("stories-list"),
     overlay: document.getElementById("stories-overlay"),
-    detail: document.getElementById("stories-detail"),
-    close: document.getElementById("stories-close"),
-    status: document.getElementById("stories-status"),
     search: document.getElementById("stories-search"),
     includeDone: document.getElementById("stories-include-done"),
     refresh: document.getElementById("stories-refresh"),
-    detailTitle: document.getElementById("stories-detail-title"),
-    detailMeta: document.getElementById("stories-detail-meta"),
-    detailLabels: document.getElementById("stories-detail-labels"),
-    detailBody: document.getElementById("stories-detail-body"),
-    commentsList: document.getElementById("stories-comments-list"),
   };
 
   // True when the tab is visible; drives whether we fetch at all.
@@ -41,24 +33,18 @@
   // Refresh button re-runs the same search.
   let currentQuery = "";
 
-  // Same pipeline as every other markdown surface: the shared
-  // window.nagentMarkdown.markdownToHtml (vue-components.js) - marked
-  // (gfm + breaks) -> DOMPurify. Story descriptions and comments are
-  // untrusted upstream content, so they only ever reach the DOM through
-  // this sanitized path.
-  function renderMarkdown(text) {
-    return window.nagentMarkdown?.markdownToHtml(text) ?? String(text || "");
-  }
+  // One shared status composable (re-queries #stories-status by id on
+  // every write, so it survives shell re-clones).
+  const status = window.nagentUi.useStatus("stories-status", { mode: "data" });
 
   function setStatus(message, state) {
-    if (!els.status) return;
-    els.status.textContent = message || "";
-    els.status.dataset.state = state || "";
+    status.set(message || "", state || "");
   }
 
   // Network guard for every dashboard call: a 20 s timeout plus an
   // optional caller AbortSignal (superseded loads are cancelled), so
-  // a hung upstream can never wedge the view.
+  // a hung upstream can never wedge the view. The fetch mechanics come
+  // from the shared window.nagentApi (vue-support.js).
   const FETCH_TIMEOUT_MS = 20_000;
 
   async function apiFetch(path, signal) {
@@ -70,20 +56,7 @@
       else signal.addEventListener("abort", onAbort, { once: true });
     }
     try {
-      const resp = await fetch(path, { credentials: "same-origin", signal: ctrl.signal });
-      if (!resp.ok) {
-        let msg = `HTTP ${resp.status}`;
-        try {
-          const body = await resp.json();
-          if (body && typeof body.error === "string") msg = body.error;
-        } catch {
-          /* keep the status */
-        }
-        const err = new Error(msg);
-        err.status = resp.status;
-        throw err;
-      }
-      return resp.json();
+      return await window.nagentApi.get(path, { signal: ctrl.signal });
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener("abort", onAbort);
@@ -115,112 +88,11 @@
 
   // --- List ---------------------------------------------------------------
 
-  function fmtDate(iso) {
-    if (!iso) return "";
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString();
-  }
-
-  // `app_url` comes from the upstream Shortcut API (untrusted), so it
-  // is only turned into a link after a strict parse: https only.
-  // The URL is assigned via `a.href =` (never innerHTML), and the
-  // link always opens in a new tab with noopener.
-  function safeAppUrl(url) {
-    if (typeof url !== "string" || !url) return null;
-    try {
-      const u = new URL(url);
-      if (u.protocol !== "https:") return null;
-      return u.href;
-    } catch {
-      return null;
-    }
-  }
-
-  function appLink(url, className, text) {
-    const href = safeAppUrl(url);
-    if (!href) return null;
-    const a = document.createElement("a");
-    a.className = className;
-    a.href = href;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    a.textContent = text;
-    return a;
-  }
-
-  // Icon-only variant for the list rows: a quiet "↗" ghost icon at
-  // the right edge of the row (tooltip on hover/focus), instead of
-  // a bordered text button next to the row.
-  function appIconLink(url) {
-    const a = appLink(url, "stories-item-ext", "↗");
-    if (!a) return null;
-    a.setAttribute("aria-label", "Open in Shortcut");
-    a.title = "Open in Shortcut";
-    return a;
-  }
-
-  function labelBadge(label) {
-    const span = document.createElement("span");
-    span.className = "stories-label";
-    span.textContent = label && label.name ? label.name : String(label);
-    if (label && label.color) {
-      span.style.borderColor = label.color;
-    }
-    return span;
-  }
-
+  // The list itself is rendered by the Vue mount (stories-view.js);
+  // this module only feeds it data.
   function renderList(data) {
     const stories = (data && data.stories) || [];
-    if (window.__nagentStories) {
-      window.__nagentStories.setStories(stories);
-      return;
-    }
-    if (!els.list) return;
-    els.list.replaceChildren();
-    if (!stories.length) {
-      const li = document.createElement("li");
-      li.className = "stories-empty";
-      li.textContent = "No stories match this query.";
-      els.list.appendChild(li);
-      return;
-    }
-    for (const s of stories) {
-      const li = document.createElement("li");
-      li.className = "stories-item-row";
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "stories-item";
-      item.dataset.storyId = String(s.id);
-
-      const title = document.createElement("span");
-      title.className = "stories-item-title";
-      title.textContent = s.name || `(story #${s.id})`;
-
-      const meta = document.createElement("span");
-      meta.className = "stories-item-meta";
-      const bits = [];
-      if (s.story_type) bits.push(s.story_type);
-      if (s.estimate != null) bits.push(`est. ${s.estimate}`);
-      const when = fmtDate(s.updated_at);
-      if (when) bits.push(when);
-      meta.textContent = bits.join(" · ");
-
-      const labels = document.createElement("span");
-      labels.className = "stories-item-labels";
-      // List endpoint projects labels as plain names.
-      for (const name of s.labels || []) {
-        labels.appendChild(labelBadge({ name }));
-      }
-
-      item.append(title, meta, labels);
-      item.addEventListener("click", () => openStory(s.id));
-      li.appendChild(item);
-      // Quiet external-link icon on each row — a real link to the
-      // story's app_url, separate from the overlay-opening button.
-      const ext = appIconLink(s.app_url);
-      if (ext) li.appendChild(ext);
-      els.list.appendChild(li);
-    }
+    if (window.__nagentStories) window.__nagentStories.setStories(stories);
   }
 
   // SWR + single-flight: a reload (tab re-entry, search keystroke,
@@ -249,18 +121,8 @@
     currentQuery = query || "";
     const hadList = !!lastData;
     setStatus(hadList ? "Refreshing…" : "Loading…", "pending");
-    if (!hadList) {
-      // First load only: show a placeholder row instead of a blank
-      // list.
-      if (window.__nagentStories) {
-        window.__nagentStories.setListState("loading");
-      } else if (els.list) {
-        els.list.replaceChildren();
-        const li = document.createElement("li");
-        li.className = "stories-empty";
-        li.textContent = "Loading…";
-        els.list.appendChild(li);
-      }
+    if (!hadList && window.__nagentStories) {
+      window.__nagentStories.setListState("loading");
     }
     const promise = (async () => {
       try {
@@ -311,63 +173,11 @@
     if (els.overlay) els.overlay.hidden = false;
   }
 
+  // The detail card is rendered by the Vue mount (stories-detail-view.js);
+  // markdown bodies only reach the DOM through the sanitized Markdown
+  // component (DOMPurify) on that side.
   function renderDetail(data) {
-    const story = (data && data.story) || {};
-    els.detailTitle.textContent = story.name || `Story #${story.id}`;
-    const bits = [];
-    if (story.story_type) bits.push(story.story_type);
-    if (story.estimate != null) bits.push(`estimate ${story.estimate}`);
-    const when = fmtDate(story.updated_at);
-    if (when) bits.push(`updated ${when}`);
-    // Meta line + clickable "Open in Shortcut" link in the overlay
-    // header (the app_url is validated https-only before it becomes
-    // an href).
-    els.detailMeta.replaceChildren();
-    if (bits.length) els.detailMeta.appendChild(document.createTextNode(bits.join(" · ")));
-    const link = appLink(story.app_url, "stories-detail-link", "Open in Shortcut ↗");
-    if (link) {
-      if (bits.length) els.detailMeta.appendChild(document.createTextNode(" · "));
-      els.detailMeta.appendChild(link);
-    }
-
-    els.detailLabels.replaceChildren();
-    for (const label of story.labels || []) {
-      els.detailLabels.appendChild(labelBadge(label));
-    }
-
-    // Description rendered as sanitized markdown — the only place
-    // untrusted upstream HTML is allowed into the DOM.
-    els.detailBody.innerHTML = renderMarkdown(story.description || "");
-    for (const a of els.detailBody.querySelectorAll("a[href]")) {
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-    }
-
-    els.commentsList.replaceChildren();
-    const comments = (data && data.comments) || [];
-    if (!comments.length) {
-      const li = document.createElement("li");
-      li.className = "stories-comment-empty";
-      li.textContent = "No comments yet.";
-      els.commentsList.appendChild(li);
-      return;
-    }
-    for (const c of comments) {
-      const li = document.createElement("li");
-      li.className = "stories-comment";
-      const head = document.createElement("div");
-      head.className = "stories-comment-head";
-      head.textContent = fmtDate(c.created_at) || "comment";
-      const body = document.createElement("div");
-      body.className = "stories-comment-body";
-      body.innerHTML = renderMarkdown(c.text || "");
-      for (const a of body.querySelectorAll("a[href]")) {
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-      }
-      li.append(head, body);
-      els.commentsList.appendChild(li);
-    }
+    if (window.__nagentStoryDetail) window.__nagentStoryDetail.setDetail(data);
   }
 
   async function openStory(id) {
@@ -402,9 +212,6 @@
 
     if (els.refresh) {
       els.refresh.addEventListener("click", () => loadList(currentQuery));
-    }
-    if (els.close) {
-      els.close.addEventListener("click", closeOverlay);
     }
     if (els.overlay) {
       // Click on the backdrop (not on the card) closes the overlay.
@@ -446,6 +253,9 @@
       const id = e.detail?.id;
       if (id != null) openStory(id);
     });
+    // The close button lives inside the Vue mount (stories-detail-view.js),
+    // so it reaches us through a document event.
+    document.addEventListener("nagent:stories-close", () => closeOverlay());
   }
 
   if (document.readyState === "loading") {

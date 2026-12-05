@@ -37,15 +37,16 @@ pub fn placeholders(template: &str) -> Vec<String> {
     let bytes = template.as_bytes();
     let mut i = 0;
     while i + 1 < bytes.len() {
-        if bytes[i] == b'{' && bytes[i + 1] == b'{' {
-            if let Some(close) = template[i + 2..].find("}}") {
-                let name = template[i + 2..i + 2 + close].trim();
-                if !name.is_empty() && !out.iter().any(|p| p == name) {
-                    out.push(name.to_string());
-                }
-                i += 2 + close + 2;
-                continue;
+        if bytes[i] == b'{'
+            && bytes[i + 1] == b'{'
+            && let Some(close) = template[i + 2..].find("}}")
+        {
+            let name = template[i + 2..i + 2 + close].trim();
+            if !name.is_empty() && !out.iter().any(|p| p == name) {
+                out.push(name.to_string());
             }
+            i += 2 + close + 2;
+            continue;
         }
         i += 1;
     }

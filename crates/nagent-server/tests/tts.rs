@@ -14,10 +14,10 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use nagent_server::http::build_router;
 use nagent_server::testing::app_state;
-use nagent_server::{tts, AppState};
+use nagent_server::{AppState, tts};
 use tokio::net::TcpListener;
 
 fn make_state(tts_engine: Option<Arc<tts::TtsEngine>>) -> Arc<AppState> {

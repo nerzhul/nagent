@@ -6,7 +6,7 @@
 //! `username` credential.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
 use super::{confirm_reason, find_member, mention_name_of, name_of_member, run};
@@ -106,8 +106,8 @@ impl Agent for MeAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::{ConfirmationDecision, UserContext};
     use crate::ServiceRegistry;
+    use crate::agents::{ConfirmationDecision, UserContext};
     use std::sync::Arc;
 
     #[test]

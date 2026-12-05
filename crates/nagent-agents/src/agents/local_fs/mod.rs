@@ -48,10 +48,10 @@ pub use list_files::ListFilesAgent;
 pub use read_file::ReadFileAgent;
 pub use sandbox::FsSandbox;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::agents::{AgentError, ConfirmationDecision};
 use crate::LocalFsAgentConfig;
+use crate::agents::{AgentError, ConfirmationDecision};
 
 /// Shared argument parsing for both tools: the required `root`
 /// string and the optional `path` / `glob` strings.

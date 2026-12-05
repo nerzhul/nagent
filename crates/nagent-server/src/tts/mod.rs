@@ -18,4 +18,4 @@ pub mod routes;
 pub use nagent_tts::{
     MockSynthesizer, SynthOutput, Synthesizer, TtsEngine, TtsError, TtsSettings, VoiceMeta,
 };
-pub use routes::{audio_speech, audio_voices, SpeechRequest, VoiceMetaJson, VoicesResponse};
+pub use routes::{SpeechRequest, VoiceMetaJson, VoicesResponse, audio_speech, audio_voices};

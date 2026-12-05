@@ -224,7 +224,7 @@ pub struct DocumentSummary {
 /// changes if we ever switch to native `Uuid`).
 pub type UuidLike = uuid::Uuid;
 
-pub use storage::{path_for_uuid, DiskLayout, DEFAULT_EXTENSION};
+pub use storage::{DEFAULT_EXTENSION, DiskLayout, path_for_uuid};
 
 /// Re-export so the integration tests can wire the agent without
 /// reaching into the `agent` submodule.

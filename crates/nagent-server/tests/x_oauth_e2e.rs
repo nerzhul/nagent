@@ -29,9 +29,9 @@
 
 use std::sync::Arc;
 
-use nagent_agents::agents::{x_timeline::XTimelineAgent, AGENT_DESCRIPTORS};
 use nagent_agents::Agent;
 use nagent_agents::AgentConfigs;
+use nagent_agents::agents::{AGENT_DESCRIPTORS, x_timeline::XTimelineAgent};
 use nagent_agents::{ServiceRegistry, UserContext};
 
 use nagent_db::NewAuthEvent;

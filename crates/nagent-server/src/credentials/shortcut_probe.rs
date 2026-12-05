@@ -44,19 +44,19 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use nagent_agents::egress::{host_matches_allowlist, EgressClient, EgressConfig, EgressError};
+use nagent_agents::egress::{EgressClient, EgressConfig, EgressError, host_matches_allowlist};
 
-use crate::auth::error::AuthError;
 use crate::auth::AuthUser;
+use crate::auth::error::AuthError;
 use crate::config::agents::ShortcutConfig;
-use crate::probe::{write_probe_audit, ProbeConfig, ProbeOutcome, ProbeState};
+use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
 
 /// Request body for the Shortcut probe. Accepts either auth mode:
 /// a classic `api_token` (sent as `Shortcut-Token`) or an OAuth

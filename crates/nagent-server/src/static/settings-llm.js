@@ -1,5 +1,5 @@
 import { reactive, computed, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
-import { mountApp } from "/static/vue-support.js";
+import { mountApp, useApi } from "/static/vue-support.js";
 import { Field } from "/static/vue-components.js";
 import {
   currentFlags,
@@ -121,25 +121,13 @@ const EDITABLE_BASE_URL_KINDS = ["ollama", "openai_compatible"];
 
 const FEATURED_KINDS = ["openai", "anthropic", "mistral"];
 
-function csrfHeaders() {
-  return window.nagentAuth?.csrfHeaders?.() || undefined;
-}
+const apiClient = useApi();
 
-async function api(method, uri, body) {
-  const resp = await fetch(uri, {
-    method,
-    credentials: "same-origin",
-    headers: { ...(csrfHeaders() || {}), ...(body ? { "Content-Type": "application/json" } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (resp.status === 204) return null;
-  const text = await resp.text();
-  const json = text ? JSON.parse(text) : null;
-  if (!resp.ok) {
-    const msg = json && typeof json === "string" ? json : (json?.error || resp.statusText);
-    throw new Error(msg || `HTTP ${resp.status}`);
-  }
-  return json;
+// Object-body convention: useApi serializes `body`, sets the JSON content
+// type, adds the CSRF header on mutating verbs, and surfaces the server
+// `error` field in the thrown message.
+function api(method, uri, body) {
+  return apiClient.request(uri, { method, body });
 }
 
 const state = reactive({
@@ -348,7 +336,7 @@ function applyKindDefaults() {
   if (EDITABLE_BASE_URL_KINDS.includes(kind)) {
     state.baseUrlReadOnly = false;
     state.baseUrlDisabled = false;
-    if (!state.form.base_url) state.form.base_url = known ? known.base_url : "";
+    state.form.base_url = "";
     state.baseUrlPlaceholder = kind === "ollama" ? "http://localhost:11434" : "https://your-endpoint/v1";
   } else {
     state.baseUrlReadOnly = true;
@@ -580,7 +568,10 @@ const ProvidersLists = {
 const ProviderForm = {
   setup() {
     return {
-      form: state.form,
+      form: computed({
+        get: () => state.form,
+        set: (v) => { state.form = v; },
+      }),
       formHidden: computed(() => state.formHidden),
       nameDisabled: computed(() => state.nameDisabled),
       kindDisabled: computed(() => state.kindDisabled),

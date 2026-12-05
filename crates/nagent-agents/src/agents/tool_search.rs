@@ -25,11 +25,11 @@
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::config::ToolSearchAgentConfig;
-use crate::tools_router::{ToolsRouter, SEARCH_TOOLS_NAME};
+use crate::tools_router::{SEARCH_TOOLS_NAME, ToolsRouter};
 
 /// Stable wire name for the meta-tool. Re-exported so other
 /// crates reach the agent's file via the `SEARCH_TOOLS_NAME`
@@ -274,8 +274,8 @@ fn parse_args(args: &Value, default_top_k: usize) -> Result<ParsedArgs, AgentErr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::{AgentRegistry, UserContext};
     use crate::ServiceRegistry;
+    use crate::agents::{AgentRegistry, UserContext};
     use serde_json::json;
 
     fn ctx() -> UserContext {

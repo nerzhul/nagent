@@ -9,7 +9,7 @@
 //! fence.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::load_templates;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
@@ -93,8 +93,8 @@ impl Agent for ListTemplatesAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::{Agent, SecretSource};
     use crate::ServiceRegistry;
+    use crate::agents::{Agent, SecretSource};
     use std::sync::Arc;
 
     const TEMPLATES_JSON: &str = concat!(

@@ -55,7 +55,7 @@
 
 use async_trait::async_trait;
 use chrono::{NaiveDate, Utc};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, UserContext};
 use crate::config::WeatherAgentConfig;
@@ -620,10 +620,12 @@ mod tests {
         assert_eq!(agent.name(), "get_weather");
         let schema = agent.parameters_schema();
         assert_eq!(schema["type"], "object");
-        assert!(schema["required"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("location")));
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("location"))
+        );
         assert_eq!(schema["properties"]["days"]["maximum"], 14);
         let date = &schema["properties"]["date"];
         assert_eq!(date["type"], "string");

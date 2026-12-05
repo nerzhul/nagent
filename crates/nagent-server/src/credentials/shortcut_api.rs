@@ -59,10 +59,10 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -71,8 +71,8 @@ use nagent_db::NewAuthEvent;
 use nagent_shortcut::{ShortcutAuth, ShortcutClient, ShortcutError};
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::auth::error::AuthError;
 use crate::auth::AuthUser;
+use crate::auth::error::AuthError;
 use crate::credentials::crypto::decrypt_row;
 use crate::credentials::key::CredentialsKey;
 use crate::probe::ProbeOutcome;
@@ -193,10 +193,10 @@ async fn vault_field(
 // cold error path.
 #[allow(clippy::result_large_err)]
 async fn vault_auth(state: &ShortcutApiState, user_id: Uuid) -> Result<ShortcutAuth, Response> {
-    if let Some(access) = vault_field(state, user_id, "access_token").await? {
-        if !access.expose_secret().trim().is_empty() {
-            return Ok(ShortcutAuth::Bearer(access));
-        }
+    if let Some(access) = vault_field(state, user_id, "access_token").await?
+        && !access.expose_secret().trim().is_empty()
+    {
+        return Ok(ShortcutAuth::Bearer(access));
     }
     let api_token = vault_field(state, user_id, "api_token")
         .await?
@@ -248,10 +248,9 @@ async fn vault_auth_optional(
     if let Some(access) = vault_field(state, user_id, "access_token")
         .await
         .map_err(Box::new)?
+        && !access.expose_secret().trim().is_empty()
     {
-        if !access.expose_secret().trim().is_empty() {
-            return Ok(Some(ShortcutAuth::Bearer(access)));
-        }
+        return Ok(Some(ShortcutAuth::Bearer(access)));
     }
     match vault_field(state, user_id, "api_token")
         .await
@@ -387,82 +386,81 @@ pub async fn defaults(
         },
         None => Value::Null,
     };
-    if workflow_state.is_null() {
-        if let Some(wf) = workflow
+    if workflow_state.is_null()
+        && let Some(wf) = workflow
             .as_object()
             .and_then(|w| w.get("id"))
             .and_then(|v| v.as_u64())
+    {
+        match cached_raw_get(
+            &state.client,
+            &auth,
+            user.id,
+            DEFAULTS_WORKFLOWS_CACHE_TOOL,
+            "/workflows",
+        )
+        .await
         {
-            match cached_raw_get(
-                &state.client,
-                &auth,
-                user.id,
-                DEFAULTS_WORKFLOWS_CACHE_TOOL,
-                "/workflows",
-            )
-            .await
-            {
-                Ok(raw) => {
-                    if let Some(s) = nagent_shortcut::first_unstarted_state(&raw, wf) {
-                        workflow_state = serde_json::json!({
-                            "id": s.id, "name": s.name, "category": s.category,
-                        });
-                    }
+            Ok(raw) => {
+                if let Some(s) = nagent_shortcut::first_unstarted_state(&raw, wf) {
+                    workflow_state = serde_json::json!({
+                        "id": s.id, "name": s.name, "category": s.category,
+                    });
                 }
-                Err(ShortcutError::Unauthorized(msg)) => {
-                    write_api_audit(
-                        &state.store,
-                        user.id,
-                        "defaults",
-                        ProbeOutcome::AuthRejected,
-                    );
-                    return Ok(map_shortcut_error(ShortcutError::Unauthorized(msg)));
-                }
-                Err(e) => {
-                    tracing::warn!(user = %user.id, error = %e, "shortcut defaults: /workflows fetch failed; workflow_state left null");
-                    warnings.push("could not fetch /workflows to derive the default state".into());
-                }
+            }
+            Err(ShortcutError::Unauthorized(msg)) => {
+                write_api_audit(
+                    &state.store,
+                    user.id,
+                    "defaults",
+                    ProbeOutcome::AuthRejected,
+                );
+                return Ok(map_shortcut_error(ShortcutError::Unauthorized(msg)));
+            }
+            Err(e) => {
+                tracing::warn!(user = %user.id, error = %e, "shortcut defaults: /workflows fetch failed; workflow_state left null");
+                warnings.push("could not fetch /workflows to derive the default state".into());
             }
         }
     }
 
     // owner ← saved username matched against GET /members.
     let mut owner = Value::Null;
-    if let Some(username) = vault_field_opt(&state, user.id, "username").await {
-        if !username.trim().is_empty() {
-            match cached_raw_get(
-                &state.client,
-                &auth,
-                user.id,
-                DEFAULTS_MEMBERS_CACHE_TOOL,
-                "/members",
-            )
-            .await
-            {
-                Ok(raw) => {
-                    if let Some(o) = nagent_shortcut::resolve_owner(&raw, &username) {
-                        owner = serde_json::json!({
-                            "id": o.id, "mention_name": o.mention_name, "name": o.name,
-                        });
-                    } else {
-                        warnings.push(format!(
-                            "no Shortcut member matches the saved `username` `{username}`"
-                        ));
-                    }
+    if let Some(username) = vault_field_opt(&state, user.id, "username").await
+        && !username.trim().is_empty()
+    {
+        match cached_raw_get(
+            &state.client,
+            &auth,
+            user.id,
+            DEFAULTS_MEMBERS_CACHE_TOOL,
+            "/members",
+        )
+        .await
+        {
+            Ok(raw) => {
+                if let Some(o) = nagent_shortcut::resolve_owner(&raw, &username) {
+                    owner = serde_json::json!({
+                        "id": o.id, "mention_name": o.mention_name, "name": o.name,
+                    });
+                } else {
+                    warnings.push(format!(
+                        "no Shortcut member matches the saved `username` `{username}`"
+                    ));
                 }
-                Err(ShortcutError::Unauthorized(msg)) => {
-                    write_api_audit(
-                        &state.store,
-                        user.id,
-                        "defaults",
-                        ProbeOutcome::AuthRejected,
-                    );
-                    return Ok(map_shortcut_error(ShortcutError::Unauthorized(msg)));
-                }
-                Err(e) => {
-                    tracing::warn!(user = %user.id, error = %e, "shortcut defaults: /members fetch failed; owner left null");
-                    warnings.push("could not fetch /members to resolve the owner".into());
-                }
+            }
+            Err(ShortcutError::Unauthorized(msg)) => {
+                write_api_audit(
+                    &state.store,
+                    user.id,
+                    "defaults",
+                    ProbeOutcome::AuthRejected,
+                );
+                return Ok(map_shortcut_error(ShortcutError::Unauthorized(msg)));
+            }
+            Err(e) => {
+                tracing::warn!(user = %user.id, error = %e, "shortcut defaults: /members fetch failed; owner left null");
+                warnings.push("could not fetch /members to resolve the owner".into());
             }
         }
     }

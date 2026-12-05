@@ -313,8 +313,8 @@ struct Harness {
 /// / probe-repo routers mounted, the loopback fixture as
 /// `[agents.github].base_url`, and `max_accounts` configurable.
 async fn boot(fx: &Fixture, max_accounts: usize, seed_vault: bool) -> Harness {
-    use nagent_agents::github_service::GITHUB_SERVICE;
     use nagent_agents::ServiceRegistry;
+    use nagent_agents::github_service::GITHUB_SERVICE;
     use nagent_server::credentials::{CredentialResolver, CredentialsKey};
 
     let auth_store = temp_store().await;

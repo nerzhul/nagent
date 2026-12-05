@@ -4,7 +4,7 @@
 //! search is rejected before any network call.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::GithubClient;
 use super::{account_prop, confirm_reason_for, parse_account_arg, parse_limit, run, run_all};

@@ -246,12 +246,12 @@ impl DocumentSource for StoreDocumentSource {
         // the encrypted per-page store. `pages_dir = NULL` (a
         // pre-migration row) falls through to the legacy
         // re-extraction path below.
-        if row.mime == crate::documents::extract::PDF_MIME {
-            if let Some(pages_dir) = row.pages_dir.as_ref() {
-                return self
-                    .read_pdf_pages(&row, pages_dir, request.page_range)
-                    .await;
-            }
+        if row.mime == crate::documents::extract::PDF_MIME
+            && let Some(pages_dir) = row.pages_dir.as_ref()
+        {
+            return self
+                .read_pdf_pages(&row, pages_dir, request.page_range)
+                .await;
         }
 
         // Legacy path: re-parse the original file from disk on

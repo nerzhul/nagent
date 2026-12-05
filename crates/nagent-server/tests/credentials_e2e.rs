@@ -18,9 +18,9 @@ async fn connect_db(cfg: &nagent_server::config::AuthConfig) -> nagent_db::Db {
 }
 
 use nagent_server::credentials::{
+    CredentialResolver,
     crypto::{decrypt, encrypt},
     key::CredentialsKey,
-    CredentialResolver,
 };
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -154,13 +154,15 @@ async fn upsert_delete_round_trip() {
         .await
         .expect("delete");
     assert_eq!(cleared, 1);
-    assert!(store
-        .admin()
-        .credentials
-        .list_field_keys(user_id, "test_svc")
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        store
+            .admin()
+            .credentials
+            .list_field_keys(user_id, "test_svc")
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -272,8 +274,8 @@ async fn http_list_integrations_empty_registry_returns_empty_data() {
 #[tokio::test]
 async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
     use nagent_agents::{
-        FieldDef, FieldKind, ServiceDef, ServiceRegistry, ECHO_ON_EDIT_NON_PASSWORD,
-        ECHO_ON_EDIT_PASSWORD,
+        ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, FieldDef, FieldKind, ServiceDef,
+        ServiceRegistry,
     };
     use nagent_server::credentials::CredentialResolver;
     use std::time::Duration;
@@ -545,8 +547,8 @@ async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
 #[tokio::test]
 async fn http_get_integration_respects_echo_on_edit_opt_out() {
     use nagent_agents::{
-        FieldDef, FieldKind, ServiceDef, ServiceRegistry, ECHO_ON_EDIT_NON_PASSWORD,
-        ECHO_ON_EDIT_PASSWORD,
+        ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, FieldDef, FieldKind, ServiceDef,
+        ServiceRegistry,
     };
     use nagent_server::credentials::CredentialResolver;
     use std::time::Duration;
@@ -744,8 +746,8 @@ async fn http_get_integration_respects_echo_on_edit_opt_out() {
 #[tokio::test]
 async fn http_partial_put_preserves_unspecified_fields() {
     use nagent_agents::{
-        FieldDef, FieldKind, ServiceDef, ServiceRegistry, ECHO_ON_EDIT_NON_PASSWORD,
-        ECHO_ON_EDIT_PASSWORD,
+        ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, FieldDef, FieldKind, ServiceDef,
+        ServiceRegistry,
     };
     use nagent_server::credentials::CredentialResolver;
     use secrecy::ExposeSecret;

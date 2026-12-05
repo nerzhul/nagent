@@ -5,7 +5,7 @@
 //! the filter is applied on the returned `state` field).
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
 use super::{confirm_reason, label_names, parse_enum, parse_limit, run};

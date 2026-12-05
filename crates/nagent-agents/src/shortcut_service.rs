@@ -64,8 +64,8 @@
 //! feature as the chat agents.
 
 use crate::services::{
-    FieldDef, FieldKind, ServiceDef, ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD,
-    LANGUAGE_OPTIONS,
+    ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, FieldDef, FieldKind, LANGUAGE_OPTIONS,
+    ServiceDef,
 };
 
 /// `shortcut` integration entry in the per-user service catalogue.

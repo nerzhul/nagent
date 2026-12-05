@@ -3,7 +3,7 @@
 //! fans out across every configured account (plan 1795793328177).
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::accounts;
 use super::client::GithubClient;
@@ -204,8 +204,8 @@ impl MeAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::{ConfirmationDecision, UserContext};
     use crate::ServiceRegistry;
+    use crate::agents::{ConfirmationDecision, UserContext};
     use std::sync::Arc;
 
     #[test]

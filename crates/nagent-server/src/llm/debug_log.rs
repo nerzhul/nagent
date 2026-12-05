@@ -30,7 +30,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 /// Marker written in place of any sensitive field value.
 pub const REDACTED: &str = "<redacted>";
@@ -141,10 +141,10 @@ impl ToolDebugLog {
     /// the per-string truncation cap (already clamped by the config
     /// layer).
     pub fn new(path: &Path, max_field_bytes: u32) -> std::io::Result<Self> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
         }
         #[cfg(unix)]
         let file = {
@@ -298,10 +298,12 @@ mod tests {
         assert!(line["ts"].as_str().unwrap().ends_with('Z'));
         // Redaction + truncation applied to the extra payload.
         assert_eq!(line["payload"]["access_token"], REDACTED);
-        assert!(line["payload"]["body"]
-            .as_str()
-            .unwrap()
-            .ends_with("…[truncated]"));
+        assert!(
+            line["payload"]["body"]
+                .as_str()
+                .unwrap()
+                .ends_with("…[truncated]")
+        );
         // Unix mode 0600 on the created file.
         #[cfg(unix)]
         {

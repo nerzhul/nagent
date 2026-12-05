@@ -21,20 +21,20 @@
 
 use std::net::SocketAddr;
 
-use axum::extract::{ConnectInfo, State};
-use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
 use axum::Json;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use secrecy::ExposeSecret;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::auth::error::{require_admin_store_from_auth, require_auth_store_from_auth, AuthError};
+use crate::auth::AuthUser;
+use crate::auth::error::{AuthError, require_admin_store_from_auth, require_auth_store_from_auth};
 use crate::auth::login_rate_limit::LoginRateLimitDecision;
 use crate::auth::middleware::check_csrf;
 use crate::auth::password::verify_password_bounded;
 use crate::auth::session;
-use crate::auth::AuthUser;
 
 /// `GET /api/me` — returns the [`AuthUser`] resolved by the
 /// `RequireAuth` middleware.
@@ -433,11 +433,11 @@ mod tests {
     //! directly (mirroring what `logout_handler` does) rather than
     //! calling the handler itself, so there is nothing from the
     //! outer module to import.
+    use axum::Router;
     use axum::body::Body;
     use axum::http::{Request as HttpRequest, StatusCode};
     use axum::middleware::from_fn_with_state;
     use axum::routing::get;
-    use axum::Router;
     use tower::ServiceExt;
 
     async fn temp_store() -> (nagent_db::Db, std::sync::Arc<crate::config::Config>) {

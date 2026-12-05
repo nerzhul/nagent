@@ -63,12 +63,12 @@ pub async fn extract_pdf_bounded(
         Ok(Err(RunError::Closed)) => {
             return Err(ExtractionError::ParseFailed(
                 "pdf semaphore closed during boot shutdown".into(),
-            ))
+            ));
         }
         Ok(Err(RunError::Join(e))) => {
             return Err(ExtractionError::ParseFailed(format!(
                 "pdf extract task panicked: {e}"
-            )))
+            )));
         }
         Err(_elapsed) => return Err(ExtractionError::Timeout(timeout)),
     };

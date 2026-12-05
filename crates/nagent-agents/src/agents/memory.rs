@@ -23,7 +23,7 @@
 
 use async_trait::async_trait;
 use secrecy::ExposeSecret;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::config::MemoryAgentConfig;
@@ -657,10 +657,10 @@ fn parse_recall_args(args: &Value) -> Result<RecallArgs, AgentError> {
         .get("limit")
         .and_then(|v| v.as_u64())
         .map(|v| v as usize);
-    if let Some(l) = limit {
-        if l == 0 {
-            return Err(AgentError::InvalidArguments("`limit` must be >= 1".into()));
-        }
+    if let Some(l) = limit
+        && l == 0
+    {
+        return Err(AgentError::InvalidArguments("`limit` must be >= 1".into()));
     }
     Ok(RecallArgs {
         subject,
@@ -683,10 +683,10 @@ fn parse_list_args(args: &Value) -> Result<ListArgs, AgentError> {
         .get("limit")
         .and_then(|v| v.as_u64())
         .map(|v| v as usize);
-    if let Some(l) = limit {
-        if l == 0 {
-            return Err(AgentError::InvalidArguments("`limit` must be >= 1".into()));
-        }
+    if let Some(l) = limit
+        && l == 0
+    {
+        return Err(AgentError::InvalidArguments("`limit` must be >= 1".into()));
     }
     Ok(ListArgs { limit })
 }

@@ -50,22 +50,22 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use nagent_github::{GithubClient, GithubError};
 
-use crate::auth::error::AuthError;
 use crate::auth::AuthUser;
+use crate::auth::error::AuthError;
 use crate::config::agents::GithubConfig;
 use crate::credentials::crypto::decrypt_row;
 use crate::credentials::key::CredentialsKey;
-use crate::probe::{write_probe_audit, ProbeConfig, ProbeOutcome, ProbeState};
+use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
 
 /// Newtype wrapper exposing the audit kind prefix
 /// `github_probe_repo` for the repo probe (the token probe uses
@@ -366,12 +366,10 @@ pub async fn probe_repo(
     // No account could read it: 404 when at least one answered 404
     // (genuinely invisible), else the first credential error (e.g.
     // every token revoked → 401).
-    if !saw_404 {
-        if let Some(e) = first_auth_err {
-            let (outcome, resp) = probe_err_to_response(&e);
-            write_probe_audit(&state.probe, user.id, &host, outcome);
-            return Ok(resp);
-        }
+    if !saw_404 && let Some(e) = first_auth_err {
+        let (outcome, resp) = probe_err_to_response(&e);
+        write_probe_audit(&state.probe, user.id, &host, outcome);
+        return Ok(resp);
     }
     write_probe_audit(&state.probe, user.id, &host, ProbeOutcome::UpstreamError);
     Ok(error_response(

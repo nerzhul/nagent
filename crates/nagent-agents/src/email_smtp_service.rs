@@ -16,7 +16,7 @@
 //! `echo_on_edit = false`.
 
 use crate::services::{
-    FieldDef, FieldKind, SelectOption, ServiceDef, ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD,
+    ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, FieldDef, FieldKind, SelectOption, ServiceDef,
 };
 
 /// Closed enumeration of SMTP `tls_mode` values. Mirrors the

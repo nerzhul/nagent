@@ -47,7 +47,7 @@
 //! Works without making the user memorise the ticker convention.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, UserContext};
 use crate::config::StockAgentConfig;
@@ -681,10 +681,12 @@ mod tests {
         assert_eq!(agent.name(), "get_stock_quote");
         let schema = agent.parameters_schema();
         assert_eq!(schema["type"], "object");
-        assert!(schema["required"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("ticker")));
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("ticker"))
+        );
     }
 
     #[test]

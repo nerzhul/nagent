@@ -15,11 +15,11 @@ use nagent_blueprints::{
     LlmRequest, Node, NodeCategory, NodeDescriptor, NodeOutput, RunCtx, Runtime, RuntimeError,
 };
 use secrecy::{ExposeSecret, SecretString};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::credentials::crypto::decrypt_row;
 use crate::credentials::CredentialsKey;
+use crate::credentials::crypto::decrypt_row;
 use crate::state::{AuthState, LlmState};
 
 pub struct ServerRuntime {
@@ -110,10 +110,9 @@ async fn shortcut_auth(
 ) -> Result<nagent_shortcut::ShortcutAuth, RuntimeError> {
     if let Some(access) =
         vault_field(&rt.store, &rt.key, user_id, "shortcut", "access_token").await?
+        && !access.expose_secret().trim().is_empty()
     {
-        if !access.expose_secret().trim().is_empty() {
-            return Ok(nagent_shortcut::ShortcutAuth::Bearer(access));
-        }
+        return Ok(nagent_shortcut::ShortcutAuth::Bearer(access));
     }
     let api_token = vault_field(&rt.store, &rt.key, user_id, "shortcut", "api_token")
         .await?
@@ -544,10 +543,10 @@ impl Runtime for ServerRuntime {
 
 fn build_messages(req: &LlmRequest) -> Value {
     let mut messages = Vec::new();
-    if let Some(system) = &req.system {
-        if !system.trim().is_empty() {
-            messages.push(json!({ "role": "system", "content": system }));
-        }
+    if let Some(system) = &req.system
+        && !system.trim().is_empty()
+    {
+        messages.push(json!({ "role": "system", "content": system }));
     }
     messages.push(json!({ "role": "user", "content": req.user }));
     Value::Array(messages)

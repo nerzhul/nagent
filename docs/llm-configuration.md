@@ -212,6 +212,22 @@ failures never break a chat turn (they degrade to a `tracing` warn).
 - Env vars: `LLM_TOOL_DEBUG_LOG_PATH`, `LLM_TOOL_DEBUG_MAX_FIELD_BYTES`
 - Defaults: `None` (off) / `4096`; the cap is clamped to `256..=1048576`
 
+### `allow_permanent_tool_permissions`
+
+Operator kill-switch for the per-user **permanent** tool grants
+(plan 1796470390095): the "Toujours autoriser" button on the chat
+approval card, the `[APPROVE_PERMANENT:tool_name]` sentinel, the
+`tool_permissions` DB table, and the `/api/tool-permissions*` routes
+(Settings → Tools tab). When `false`, the button is hidden, the
+sentinel degrades to a session-only override, the tool-loop bypass
+ignores the persisted rows, and the management routes mount empty
+(404). Pinned always-ask tools (`email_send`, destructive MCP tools)
+are unaffected — they never accept a permanent grant anyway.
+Default `true`.
+
+- TOML key: `[llm].allow_permanent_tool_permissions`
+- Env var: `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS`
+
 ## Upstream-side knob: `ollama_num_ctx` (the actual lever for long thinking)
 
 `ollama_num_ctx` (forwarded to the upstream as `options.num_ctx`)

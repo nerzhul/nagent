@@ -33,7 +33,7 @@
 //! same `x-agent` cargo feature as the chat agent.
 
 use crate::services::{
-    FieldDef, FieldKind, ServiceDef, ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD,
+    ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, FieldDef, FieldKind, ServiceDef,
 };
 
 /// `x_account` integration entry in the per-user service catalogue.

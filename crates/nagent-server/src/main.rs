@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use clap::Parser;
 use nagent_server::cli::{self, Cli};
 use nagent_server::http::build_router;
-use nagent_server::{app::build_app, Config};
+use nagent_server::{Config, app::build_app};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]

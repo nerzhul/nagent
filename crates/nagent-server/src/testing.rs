@@ -37,8 +37,8 @@
 //! feature is added to the dev profile through `cargo test` (and
 //! through every integration test that depends on it).
 
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use stt_core::{MockBackend, PoolDispatch, WhisperBackend};
@@ -506,6 +506,7 @@ fn default_test_config() -> Config {
             allow_user_reply_language: true,
             allow_user_memory: true,
             allow_user_shortcut_language: true,
+            allow_permanent_tool_permissions: true,
             llm_max_tool_rounds: 4,
             llm_max_auto_continues: 0,
             ollama_num_predict: None,

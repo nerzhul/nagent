@@ -14,7 +14,7 @@
 //!    `proxy::chat_completions` (round 0) and `tool_loop::run_tool_loop`
 //!    (round 1+) can never drift apart.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::config::{LlmConfig, LlmProvider};
 
@@ -135,10 +135,8 @@ fn sanitize_messages(body: &mut Value) {
             }
             None => false,
         };
-        if strip_empty {
-            if let Some(obj) = arr[i].as_object_mut() {
-                obj.remove("tool_calls");
-            }
+        if strip_empty && let Some(obj) = arr[i].as_object_mut() {
+            obj.remove("tool_calls");
         }
     }
     // Pass 2: drop empty assistants and orphan tool messages.

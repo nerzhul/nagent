@@ -37,22 +37,22 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use nagent_agents::egress::host_matches_allowlist;
 use nagent_agents::egress::EgressClient;
 use nagent_agents::egress::EgressConfig;
+use nagent_agents::egress::host_matches_allowlist;
 
-use crate::auth::error::AuthError;
 use crate::auth::AuthUser;
+use crate::auth::error::AuthError;
 use crate::config::agents::CalDavConfig;
-use crate::probe::{write_probe_audit, ProbeConfig, ProbeOutcome, ProbeState};
+use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
 
 /// Request body shape.
 #[derive(Debug, Deserialize)]

@@ -8,7 +8,7 @@
 //! surfaces configuration mistakes at boot time.
 
 use crate::config::file::TomlBlueprintsConfig;
-use crate::config::{env_opt, resolve_primitive, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_primitive};
 
 /// Configuration for the blueprint pipeline subsystem.
 #[derive(Debug, Clone)]

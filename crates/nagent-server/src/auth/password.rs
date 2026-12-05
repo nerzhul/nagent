@@ -7,22 +7,22 @@
 //! opaque here — we always go through the [`AuthStore`] enum so
 //! the same code path runs against both engines.
 
+use argon2::Argon2;
 use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
-use argon2::Argon2;
+use axum::Json;
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use crate::auth::error::{require_admin_store_from_auth, AuthError};
+use crate::auth::AuthUser;
+use crate::auth::error::{AuthError, require_admin_store_from_auth};
 use crate::auth::login_rate_limit::LoginRateLimitDecision;
 use crate::auth::session;
 use crate::auth::session::SessionSource;
-use crate::auth::AuthUser;
 
 /// Hash a password with argon2id on the bounded blocking pool
 /// (plan R1a). Returns the encoded `phc-string` (includes the

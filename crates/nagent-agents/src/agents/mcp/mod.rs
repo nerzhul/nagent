@@ -45,9 +45,9 @@ pub mod agent;
 pub mod client;
 pub mod oauth;
 
-pub use agent::{sanitize_slug, McpEndpoint, McpToolAgent};
-pub use client::{build_http_client, McpClient, McpClientCache, McpConnectParams, McpToolSpec};
-pub use oauth::{refresh_oauth_tokens, token_expires_within, RefreshedOAuthTokens};
+pub use agent::{McpEndpoint, McpToolAgent, sanitize_slug};
+pub use client::{McpClient, McpClientCache, McpConnectParams, McpToolSpec, build_http_client};
+pub use oauth::{RefreshedOAuthTokens, refresh_oauth_tokens, token_expires_within};
 
 use std::sync::Arc;
 

@@ -17,7 +17,7 @@
 
 use axum::http::{HeaderName, HeaderValue};
 use futures_util::Stream;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::config::{LlmConfig, LlmProvider};
 use crate::llm::sse::UpstreamByteStream;
@@ -59,10 +59,10 @@ pub(crate) fn auth_headers(cfg: &LlmConfig) -> Vec<(HeaderName, HeaderValue)> {
     match wire_format(cfg) {
         WireFormat::Anthropic => {
             let mut out = Vec::new();
-            if let Some(key) = cfg.api_key.as_deref() {
-                if let Ok(v) = HeaderValue::from_str(key) {
-                    out.push((HeaderName::from_static("x-api-key"), v));
-                }
+            if let Some(key) = cfg.api_key.as_deref()
+                && let Ok(v) = HeaderValue::from_str(key)
+            {
+                out.push((HeaderName::from_static("x-api-key"), v));
             }
             out.push((
                 HeaderName::from_static("anthropic-version"),
@@ -131,10 +131,10 @@ pub(crate) fn to_anthropic_body(body: &Value) -> Value {
             }
             "assistant" => {
                 let mut blocks: Vec<Value> = Vec::new();
-                if let Some(text) = content_text(&m) {
-                    if !text.is_empty() {
-                        blocks.push(json!({ "type": "text", "text": text }));
-                    }
+                if let Some(text) = content_text(&m)
+                    && !text.is_empty()
+                {
+                    blocks.push(json!({ "type": "text", "text": text }));
                 }
                 if let Some(calls) = m.get("tool_calls").and_then(|t| t.as_array()) {
                     for call in calls {
@@ -311,22 +311,22 @@ impl AnthropicTranslator {
         };
         match event.as_str() {
             "content_block_start" => {
-                if let Some(block) = v.get("content_block") {
-                    if block.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
-                        self.pending_tool = Some((
-                            block
-                                .get("id")
-                                .and_then(|i| i.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            block
-                                .get("name")
-                                .and_then(|i| i.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            String::new(),
-                        ));
-                    }
+                if let Some(block) = v.get("content_block")
+                    && block.get("type").and_then(|t| t.as_str()) == Some("tool_use")
+                {
+                    self.pending_tool = Some((
+                        block
+                            .get("id")
+                            .and_then(|i| i.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        block
+                            .get("name")
+                            .and_then(|i| i.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        String::new(),
+                    ));
                 }
                 String::new()
             }
@@ -463,12 +463,16 @@ mod tests {
         assert_eq!(request_url(&c), "https://api.anthropic.com/v1/messages");
         let headers = auth_headers(&c);
         assert!(headers.iter().any(|(n, _)| n.as_str() == "x-api-key"));
-        assert!(headers
-            .iter()
-            .any(|(n, _)| n.as_str() == "anthropic-version"));
-        assert!(!headers
-            .iter()
-            .any(|(n, _)| *n == axum::http::header::AUTHORIZATION));
+        assert!(
+            headers
+                .iter()
+                .any(|(n, _)| n.as_str() == "anthropic-version")
+        );
+        assert!(
+            !headers
+                .iter()
+                .any(|(n, _)| *n == axum::http::header::AUTHORIZATION)
+        );
     }
 
     #[test]

@@ -22,6 +22,7 @@
 
 import { AudioCapture } from "/static/audio.js";
 import { preselectFromBrowser } from "/static/lang-preselect.js";
+import { lsRef } from "/static/vue-support.js";
 
 // `build.rs` substitutes the literal string in the assignment below
 // with the 16-char frontend hash computed at compile time. The
@@ -31,7 +32,7 @@ import { preselectFromBrowser } from "/static/lang-preselect.js";
 // lifetime of the loaded bundle; a reload that picks up a new build
 // picks up a new value. See `maybeShowUpdateBanner` for the
 // comparison logic.
-const __nagentSelfFrontendVersion = "24b3ccf063a76443";
+const __nagentSelfFrontendVersion = "7b2e66f90b7fa9fd";
 
 // ---- DOM --------------------------------------------------------------------
 
@@ -45,7 +46,6 @@ const downloadMenu = $("download-menu");
 const clearBtn    = $("clear-btn");
 const statusEl    = $("status");
 const backendEl   = $("backend-info");
-const listEl      = $("transcript-list");
 const scopeCanvas = $("voice-graph-transcript-canvas");
 const scopeLevel  = $("voice-graph-transcript-level");
 const backendVersionEl    = $("backend-version");
@@ -70,33 +70,8 @@ function appendLine(text, lang, latencyMs, segments) {
     typeof latencyMs === "number" && Number.isFinite(latencyMs) && latencyMs >= 0
       ? formatLatency(latencyMs)
       : null;
-  if (window.__nagentTranscript) {
-    window.__nagentTranscript.push({ text, lang, ts, latencyLabel });
-  } else {
-    const empty = listEl.querySelector(".empty-state");
-    if (empty) empty.remove();
-    const li = document.createElement("li");
-    if (lang) {
-      const langSpan = document.createElement("span");
-      langSpan.className = "lang";
-      langSpan.textContent = `[${lang}]`;
-      li.appendChild(langSpan);
-    }
-    const tsSpan = document.createElement("span");
-    tsSpan.className = "ts";
-    tsSpan.textContent = ts;
-    li.appendChild(tsSpan);
-    if (latencyLabel) {
-      const latSpan = document.createElement("span");
-      latSpan.className = "latency";
-      latSpan.title = "Audio → FinalTranscript round-trip latency";
-      latSpan.textContent = latencyLabel;
-      li.appendChild(latSpan);
-    }
-    li.appendChild(document.createTextNode(text));
-    listEl.appendChild(li);
-    listEl.scrollTop = listEl.scrollHeight;
-  }
+  // The list itself is rendered by the Vue mount (transcript-view.js).
+  window.__nagentTranscript?.push({ text, lang, ts, latencyLabel });
   downloadBtn.disabled = false;
   downloadBtn.hidden = false;
   if (downloadMenu) downloadMenu.removeAttribute("disabled");
@@ -140,31 +115,17 @@ async function clearTranscript() {
   if (!(await window.nagentConfirm("Clear the transcript?"))) return;
   transcript.length = 0;
   cumulativeOffsetMs = 0;
-  if (window.__nagentTranscript) window.__nagentTranscript.clear();
-  else listEl.innerHTML = "";
+  window.__nagentTranscript?.clear();
   downloadBtn.disabled = true;
   downloadBtn.hidden = true;
   if (downloadMenu) downloadMenu.setAttribute("disabled", "");
   clearBtn.disabled = true;
-  emptyState();
 }
 
 function formatLatency(ms) {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   return `${(ms / 1000).toFixed(1)}s`;
 }
-
-function emptyState() {
-  if (window.__nagentTranscript) return;
-  if (transcript.length === 0) {
-    const li = document.createElement("li");
-    li.className = "empty-state";
-    li.textContent = "No transcript yet. Click Record to start.";
-    listEl.appendChild(li);
-  }
-}
-
-emptyState();
 
 // ---- Locale-aware defaults --------------------------------------------------
 
@@ -174,20 +135,14 @@ preselectFromBrowser(langSelect);
 
 // ---- Toolbar wiring ---------------------------------------------------------
 
-// Restore the inactivity-watchdog toggle from `localStorage` so the
-// preference survives reloads; persist on every change.
+// Inactivity-watchdog toggle, persisted through the shared lsRef
+// (raw "true"/"false" string key, same on-disk format as before).
 const INACTIVITY_PREF_KEY = "nagent.audio.inactivityEnabled";
-(function initInactivityPref() {
-  try {
-    const stored = localStorage.getItem(INACTIVITY_PREF_KEY);
-    if (stored === "false") inactivityCk.checked = false;
-    else if (stored === "true") inactivityCk.checked = true;
-  } catch (_e) { /* localStorage may be unavailable; default to checked */ }
-  inactivityCk.addEventListener("change", () => {
-    try { localStorage.setItem(INACTIVITY_PREF_KEY, inactivityCk.checked ? "true" : "false"); }
-    catch (_e) {}
-  });
-})();
+const inactivityPref = lsRef(INACTIVITY_PREF_KEY, "true");
+inactivityCk.checked = inactivityPref.value !== "false";
+inactivityCk.addEventListener("change", () => {
+  inactivityPref.value = inactivityCk.checked ? "true" : "false";
+});
 
 clearBtn.addEventListener("click", clearTranscript);
 
@@ -286,9 +241,7 @@ async function fetchServerVersion() {
 function maybeShowUpdateBanner(serverFrontend) {
   if (typeof serverFrontend !== "string" || !serverFrontend) return;
   const show = __nagentSelfFrontendVersion !== serverFrontend;
-  if (window.__nagentTranscript) window.__nagentTranscript.setBanner(show);
-  else if (show) updateBanner?.removeAttribute("hidden");
-  else updateBanner?.setAttribute("hidden", "");
+  window.__nagentTranscript?.setBanner(show);
 }
 
 if (updateBannerReload) {

@@ -11,7 +11,7 @@ use crate::config::auth::AuthConfig;
 use crate::config::blueprints::BlueprintsConfig;
 use crate::config::chat::ChatConfig;
 use crate::config::documents::DocumentsConfig;
-use crate::config::file::{merge_toml_configs, TomlConfig};
+use crate::config::file::{TomlConfig, merge_toml_configs};
 use crate::config::limits::LimitsConfig;
 use crate::config::llm::LlmConfig;
 use crate::config::ratelimit::RateLimitConfig;

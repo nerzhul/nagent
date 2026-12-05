@@ -57,7 +57,9 @@ pub enum ValidationError {
         port: String,
         accepted: String,
     },
-    #[error("edge `{edge}`: input port `{port}` of node `{node}` already has an incoming edge (v1: one edge per input port)")]
+    #[error(
+        "edge `{edge}`: input port `{port}` of node `{node}` already has an incoming edge (v1: one edge per input port)"
+    )]
     PortTaken {
         edge: String,
         port: String,
@@ -67,7 +69,9 @@ pub enum ValidationError {
     Cycle(String),
     #[error("node `{0}` of type `{1}` is not terminal but has outgoing edges")]
     OutputNotTerminal(String, String),
-    #[error("llm.prompt node `{0}` template uses placeholder `{{{{{1}}}}}` but port `{1}` has no incoming edge")]
+    #[error(
+        "llm.prompt node `{0}` template uses placeholder `{{{{{1}}}}}` but port `{1}` has no incoming edge"
+    )]
     MissingPortEdge(String, String),
     #[error("llm.prompt node `{0}` has a template with placeholders but no incoming edges")]
     LlmWithoutInputs(String),
@@ -245,29 +249,30 @@ fn validate_node_config(
             if template.len() > limits.max_template_bytes {
                 return Err(bad("`template` exceeds max_template_bytes"));
             }
-            if let Some(t) = cfg.get("temperature").and_then(Value::as_f64) {
-                if !(0.0..=2.0).contains(&t) {
-                    return Err(bad("`temperature` must be within 0.0..=2.0"));
-                }
+            if let Some(t) = cfg.get("temperature").and_then(Value::as_f64)
+                && !(0.0..=2.0).contains(&t)
+            {
+                return Err(bad("`temperature` must be within 0.0..=2.0"));
             }
-            if let Some(m) = cfg.get("max_tokens").and_then(Value::as_u64) {
-                if m == 0 || m > 128 * 1024 {
-                    return Err(bad("`max_tokens` must be within 1..=131072"));
-                }
+            if let Some(m) = cfg.get("max_tokens").and_then(Value::as_u64)
+                && (m == 0 || m > 128 * 1024)
+            {
+                return Err(bad("`max_tokens` must be within 1..=131072"));
             }
-            if let Some(on_error) = cfg.get("on_error").and_then(Value::as_str) {
-                if on_error != "stop" && on_error != "skip" {
-                    return Err(bad("`on_error` must be `stop` or `skip`"));
-                }
+            if let Some(on_error) = cfg.get("on_error").and_then(Value::as_str)
+                && on_error != "stop"
+                && on_error != "skip"
+            {
+                return Err(bad("`on_error` must be `stop` or `skip`"));
             }
         }
         NodeCategory::Output => {
-            if n.type_ == "output.text" {
-                if let Some(f) = cfg.get("format").and_then(Value::as_str) {
-                    if f != "text" && f != "markdown" {
-                        return Err(bad("`format` must be `text` or `markdown`"));
-                    }
-                }
+            if n.type_ == "output.text"
+                && let Some(f) = cfg.get("format").and_then(Value::as_str)
+                && f != "text"
+                && f != "markdown"
+            {
+                return Err(bad("`format` must be `text` or `markdown`"));
             }
         }
     }

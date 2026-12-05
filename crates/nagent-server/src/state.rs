@@ -27,8 +27,8 @@
 //! └── config:       Arc<Config>
 //! ```
 
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use axum::extract::FromRef;
 use stt_core::{PoolDispatch, WhisperBackend};

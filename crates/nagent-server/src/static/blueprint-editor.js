@@ -39,49 +39,20 @@
 
   const SVGNS = "http://www.w3.org/2000/svg";
 
-  function csrfHeaders() {
-    return window.nagentAuth?.csrfHeaders?.() || {};
+  // JSON calls go through the shared window.nagentApi (vue-support.js),
+  // which adds the CSRF header on mutating verbs and serializes object
+  // bodies itself; callers pass plain objects.
+  function apiFetch(path, options) {
+    return window.nagentApi.request(path, options);
   }
 
-  async function apiFetch(path, options) {
-    const resp = await fetch(path, {
-      credentials: "same-origin",
-      ...(options || {}),
-      headers: { ...(csrfHeaders() || {}), ...((options || {}).headers || {}) },
-    });
-    if (!resp.ok) {
-      let msg = `HTTP ${resp.status}`;
-      try {
-        const body = await resp.json();
-        if (body && typeof body.error === "string") msg = body.error;
-      } catch (_e) { /* keep the status */ }
-      const err = new Error(msg);
-      err.status = resp.status;
-      throw err;
-    }
-    if (resp.status === 204) return null;
-    const text = await resp.text();
-    return text ? JSON.parse(text) : null;
-  }
-
+  // Status + title are rendered by the Vue mount (blueprint-editor-view.js).
   function setStatus(message, state) {
-    const hook = window.__nagentBpEditorView;
-    if (hook) {
-      hook.setStatus(message || "", state || "");
-      return;
-    }
-    if (!els.status) return;
-    els.status.textContent = message || "";
-    els.status.dataset.state = state || "";
+    window.__nagentBpEditorView?.setStatus(message || "", state || "");
   }
 
   function setTitle(t) {
-    const hook = window.__nagentBpEditorView;
-    if (hook) {
-      hook.setTitle(t);
-      return;
-    }
-    if (els.title) els.title.textContent = t;
+    window.__nagentBpEditorView?.setTitle(t);
   }
 
   function svgEl(tag, attrs, parent) {
@@ -807,8 +778,7 @@
     try {
       const updated = await apiFetch(`${BASE_PATH}/${encodeURIComponent(bp.name)}`, {
         method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: bp.name, description: bp.description || "", graph: serializeGraph() }),
+        body: { name: bp.name, description: bp.description || "", graph: serializeGraph() },
       });
       bp = updated;
       markClean();
@@ -831,8 +801,7 @@
     try {
       const created = await apiFetch(`${BASE_PATH}/${encodeURIComponent(bp.name)}/duplicate`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: name.trim().toLowerCase() }),
+        body: { name: name.trim().toLowerCase() },
       });
       document.dispatchEvent(new CustomEvent("blueprints-changed"));
       setStatus(`Duplicated to ${created.name}.`, "ok");

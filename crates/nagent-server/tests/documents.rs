@@ -440,10 +440,12 @@ async fn read_document_other_session_scope_is_unknown() {
         .await
         .expect("session A must see its own doc");
     let parsed: serde_json::Value = serde_json::from_str(&ok).unwrap();
-    assert!(parsed["data"]["text"]
-        .as_str()
-        .unwrap()
-        .contains("scoped to A"));
+    assert!(
+        parsed["data"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("scoped to A")
+    );
     let _ = std::fs::remove_dir_all(&cache_dir);
 }
 
@@ -890,10 +892,12 @@ async fn read_document_blocks_cross_user_reads() {
         .await
         .expect("user A must read its own doc");
     let parsed: serde_json::Value = serde_json::from_str(&ok).unwrap();
-    assert!(parsed["data"]["text"]
-        .as_str()
-        .unwrap()
-        .contains("user A secret"));
+    assert!(
+        parsed["data"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("user A secret")
+    );
     let _ = std::fs::remove_dir_all(&cache_dir);
 }
 

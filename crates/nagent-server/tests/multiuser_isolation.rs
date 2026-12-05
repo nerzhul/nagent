@@ -22,7 +22,7 @@ use nagent_server::http::build_router;
 use nagent_server::stt::session::SessionMap;
 use nagent_server::testing::app_state;
 use stt_proto::{
-    decode_frame, encode, AudioFrame, Config, FinalTranscript, Payload, StartSession, Tag,
+    AudioFrame, Config, FinalTranscript, Payload, StartSession, Tag, decode_frame, encode,
 };
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;

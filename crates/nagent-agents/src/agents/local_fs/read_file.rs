@@ -13,12 +13,12 @@ use std::io::Read;
 use std::path::Path;
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::sandbox::is_binary_path;
-use super::{confirm_reason, ensure_enabled, ok, parse_common, roots_description, LocalFs};
-use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
+use super::{LocalFs, confirm_reason, ensure_enabled, ok, parse_common, roots_description};
 use crate::LocalFsAgentConfig;
+use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
 /// `local_read_file` agent. Holds the shared sandbox + caps.
 #[derive(Clone)]

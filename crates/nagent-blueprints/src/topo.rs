@@ -32,7 +32,7 @@ pub fn topo_order(graph: &Graph) -> Result<Vec<String>, String> {
         .collect();
     let mut ready: BTreeSet<(usize, &str)> = indegree
         .iter()
-        .filter(|(_, &d)| d == 0)
+        .filter(|&(_, &d)| d == 0)
         .map(|(&id, _)| (index_of[id], id))
         .collect();
     let mut order: Vec<String> = Vec::with_capacity(graph.nodes.len());
@@ -56,7 +56,7 @@ pub fn topo_order(graph: &Graph) -> Result<Vec<String>, String> {
     if order.len() != graph.nodes.len() {
         let cycle: Vec<String> = indegree
             .iter()
-            .filter(|(_, &d)| d > 0)
+            .filter(|&(_, &d)| d > 0)
             .map(|(&id, _)| id.to_string())
             .collect();
         return Err(cycle.join(", "));

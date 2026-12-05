@@ -156,15 +156,15 @@ fn ensure_sqlite_parent_dir(url: &str) -> Result<(), anyhow::Error> {
         return Ok(());
     }
     let p = std::path::Path::new(path);
-    if let Some(parent) = p.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                anyhow::anyhow!(
-                    "failed to create sqlite parent dir {}: {e}",
-                    parent.display()
-                )
-            })?;
-        }
+    if let Some(parent) = p.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            anyhow::anyhow!(
+                "failed to create sqlite parent dir {}: {e}",
+                parent.display()
+            )
+        })?;
     }
     Ok(())
 }

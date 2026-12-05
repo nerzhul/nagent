@@ -12,7 +12,7 @@
 //! the demo / mock builds; production deployments are expected to
 //! override it via env or TOML.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Prefix that the browser-prepended location block always carries.
 ///
@@ -594,10 +594,12 @@ mod tests {
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[0]["content"], "admin prompt");
         assert_eq!(messages[1]["role"], "system");
-        assert!(messages[1]["content"]
-            .as_str()
-            .unwrap()
-            .starts_with(USER_REPLY_LANGUAGE_MARKER));
+        assert!(
+            messages[1]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(USER_REPLY_LANGUAGE_MARKER)
+        );
         assert_eq!(messages[2]["role"], "user");
         assert_eq!(messages[2]["content"], "hi");
     }
@@ -624,10 +626,12 @@ mod tests {
         inject_reply_language_block(&mut body, &block());
         let messages = body["messages"].as_array().expect("array");
         assert_eq!(messages.len(), 1);
-        assert!(messages[0]["content"]
-            .as_str()
-            .unwrap()
-            .starts_with(USER_REPLY_LANGUAGE_MARKER));
+        assert!(
+            messages[0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(USER_REPLY_LANGUAGE_MARKER)
+        );
     }
 
     #[test]
@@ -687,8 +691,7 @@ mod tests {
             "DEFAULT_SYSTEM_PROMPT must mention the '{USER_LOCATION_MARKER}' marker so the system knows it can rely on the block for location-relative queries."
         );
         assert!(
-            prompt.contains("location=\"lat,lon\"")
-                && prompt.contains("get_weather"),
+            prompt.contains("location=\"lat,lon\"") && prompt.contains("get_weather"),
             "DEFAULT_SYSTEM_PROMPT must instruct the model to pass raw lat,lon to get_weather (the agent already accepts that form)."
         );
         assert!(
@@ -885,10 +888,12 @@ mod tests {
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[0]["content"], "admin prompt");
         assert_eq!(messages[1]["role"], "system");
-        assert!(messages[1]["content"]
-            .as_str()
-            .unwrap()
-            .starts_with(USER_SHORTCUT_LANGUAGE_MARKER));
+        assert!(
+            messages[1]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(USER_SHORTCUT_LANGUAGE_MARKER)
+        );
         assert_eq!(messages[2]["role"], "user");
     }
 
@@ -908,10 +913,12 @@ mod tests {
         inject_shortcut_language_block(&mut body, &block);
         let messages = body["messages"].as_array().expect("array");
         assert_eq!(messages.len(), 1);
-        assert!(messages[0]["content"]
-            .as_str()
-            .unwrap()
-            .starts_with(USER_SHORTCUT_LANGUAGE_MARKER));
+        assert!(
+            messages[0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(USER_SHORTCUT_LANGUAGE_MARKER)
+        );
     }
 
     #[test]

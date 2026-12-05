@@ -17,14 +17,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::{header, Request as HttpRequest, StatusCode};
+use axum::http::{Request as HttpRequest, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
 use nagent_server::config::{LimitsConfig, LlmConfig, LlmProvider, RateLimitConfig};
 use nagent_server::http::build_router;
 use nagent_server::llm::LlmClient;
 use nagent_server::rate_limit::{RateLimitPolicy, RateLimiter};
 use nagent_server::testing::app_state;
-use stt_proto::{decode_frame, encode, error_code, AudioFrame, Config, Payload, StartSession, Tag};
+use stt_proto::{AudioFrame, Config, Payload, StartSession, Tag, decode_frame, encode, error_code};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::Message;
@@ -100,6 +100,7 @@ async fn start_test_server_with_overrides(
         allow_user_reply_language: true,
         allow_user_memory: true,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 4,
         llm_max_auto_continues: 0,
         ollama_num_predict: None,

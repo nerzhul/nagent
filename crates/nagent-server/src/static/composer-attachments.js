@@ -29,6 +29,7 @@ import {
 } from "/static/documents.js";
 import * as Documents from "/static/documents.js";
 import { getServerSessionId } from "/static/chat.js";
+import { showToast } from "/static/vue-support.js";
 
 // `feature()` reads the page-level registry `chat.js` populates
 // from `/api/features`. We prefer the function-form reader
@@ -74,18 +75,7 @@ function guessMime(name) {
   return "text/plain";
 }
 
-function showToast(message, level) {
-  if (typeof window.showToast === "function") {
-    window.showToast(message, level);
-    return;
-  }
-  // Fallback: console-only when the page-level toast helper
-  // isn't on `window` (e.g. unit tests that exercise the module
-  // in isolation). The Documents panel provides a richer toast
-  // for the sidebar path.
-  if (level === "error") console.warn("[attachments]", message);
-  else console.info("[attachments]", message);
-}
+
 
 function resolveTray() {
   // Re-resolve the tray element from the DOM on every read so a

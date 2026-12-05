@@ -4,7 +4,7 @@
 //! values returned by the story tools.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::ShortcutClient;
 use super::{confirm_reason, run};

@@ -29,10 +29,10 @@ use nagent_db::{LlmProviderRow, NewLlmProvider};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::AppState;
 use crate::auth::error::AuthError;
 use crate::auth::middleware::check_csrf;
 use crate::auth::session::AuthUser;
-use crate::AppState;
 
 /// The reserved provider id of the instance-wide default configured
 /// through `[llm]` / `LLM_*`. User-registered providers may not use
@@ -197,17 +197,16 @@ async fn internal_to_json(state: &Arc<AppState>, user_id: uuid::Uuid) -> Provide
     };
     let mut visible_models = cfg_visible;
     let mut enabled = state.llm.is_some();
-    if let Some(auth) = state.auth.as_ref() {
-        if let Ok(Some(ov)) = auth
+    if let Some(auth) = state.auth.as_ref()
+        && let Ok(Some(ov)) = auth
             .store
             .for_user(user_id)
             .llm_internal_override()
             .get()
             .await
-        {
-            visible_models = ov.visible_models;
-            enabled = enabled && ov.enabled;
-        }
+    {
+        visible_models = ov.visible_models;
+        enabled = enabled && ov.enabled;
     }
     ProviderJson {
         id: INTERNAL_PROVIDER_ID.to_string(),
@@ -558,7 +557,10 @@ async fn update_internal(
 
 /// `GET /api/llm/providers/internal/models` — upstream model ids of
 /// the internal provider, used by the settings edit dialog to build
-/// the `visible_models` checkbox list.
+/// the `visible_models` checkbox list. Unlike the page-load surfaces,
+/// an upstream failure maps to 502 instead of a silent
+/// `[default_model]` fallback, so a broken internal provider is
+/// visible in the settings UI.
 pub async fn list_internal_models(
     State(state): State<Arc<AppState>>,
     AxumExtension(_user): AxumExtension<AuthUser>,
@@ -569,14 +571,21 @@ pub async fn list_internal_models(
     let cfg = llm.client.cfg();
     let auth = crate::llm::anthropic::auth_headers(cfg);
     let models =
-        crate::llm::proxy::fetch_models_for(&llm.client.http, &cfg.base_url, &auth, "").await;
+        match crate::llm::proxy::fetch_models_for_strict(&llm.client.http, &cfg.base_url, &auth)
+            .await
+        {
+            Ok(models) => models,
+            Err(e) => return Err(AuthError::BadGateway(e)),
+        };
     Ok(Json(json!({ "models": models })))
 }
 
 /// `GET /api/llm/providers/:name/models` — upstream model ids of a
 /// saved user provider, decrypted server-side from the vault (the
 /// settings edit dialog calls this so "List models" works without
-/// re-entering the key, which is never sent to the browser).
+/// re-entering the key, which is never sent to the browser). An
+/// upstream failure maps to 502 — the settings UI must show the real
+/// error, not a single-model fallback that hides a bad URL or key.
 pub async fn list_provider_models(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
@@ -628,13 +637,12 @@ pub async fn list_provider_models(
             .into_iter()
             .collect::<Vec<_>>(),
     };
-    let models = crate::llm::proxy::fetch_models_for(
-        &http,
-        &row.base_url,
-        &auth_headers,
-        &row.default_model,
-    )
-    .await;
+    let models =
+        match crate::llm::proxy::fetch_models_for_strict(&http, &row.base_url, &auth_headers).await
+        {
+            Ok(models) => models,
+            Err(e) => return Err(AuthError::BadGateway(e)),
+        };
     Ok(Json(json!({ "models": models })))
 }
 
@@ -696,7 +704,8 @@ pub async fn delete_provider(
 /// list for a not-yet-saved provider (the settings "List models"
 /// button). Body-supplied credentials drive the call only and are
 /// never persisted or returned; the response carries model ids only
-/// (AGENTS.md §6).
+/// (AGENTS.md §6). An upstream failure maps to 502 with the upstream
+/// status — never a silent one-model fallback.
 #[derive(Debug, Deserialize)]
 pub struct ProbeModelsBody {
     pub kind: String,
@@ -741,7 +750,11 @@ pub async fn probe_models(
         Some(llm) => llm.client.http.clone(),
         None => reqwest::Client::new(),
     };
-    let models = crate::llm::proxy::fetch_models_for(&http, &tmp.base_url, &auth, "").await;
+    let models = match crate::llm::proxy::fetch_models_for_strict(&http, &tmp.base_url, &auth).await
+    {
+        Ok(models) => models,
+        Err(e) => return Err(AuthError::BadGateway(e)),
+    };
     Ok(Json(json!({ "models": models })))
 }
 

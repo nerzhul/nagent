@@ -187,9 +187,9 @@ fn user_context_user_id_is_scoped_per_request() {
 /// legitimate ones (list / get / create / update / delete).
 #[test]
 fn agent_registry_contains_exactly_five_caldav_tools() {
+    use nagent_agents::AgentRegistry;
     use nagent_agents::config::AgentConfigs;
     use nagent_agents::egress::EgressPool;
-    use nagent_agents::AgentRegistry;
     let registry = AgentRegistry::from_config(&AgentConfigs::default(), true, &EgressPool::new());
     let names: Vec<String> = registry
         .iter()

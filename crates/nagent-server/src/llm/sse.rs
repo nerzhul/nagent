@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Per-round inner state for the upstream→client loop.
 ///
@@ -175,12 +175,11 @@ pub(crate) async fn drain_upstream_round(
                 }
                 // `finish_reason` lives on the choice (not the delta)
                 // because it describes the round, not the token.
-                if finish_reason.is_none() {
-                    if let Some(fr) = choice.get("finish_reason").and_then(|v| v.as_str()) {
-                        if !fr.is_empty() {
-                            finish_reason = Some(fr.to_string());
-                        }
-                    }
+                if finish_reason.is_none()
+                    && let Some(fr) = choice.get("finish_reason").and_then(|v| v.as_str())
+                    && !fr.is_empty()
+                {
+                    finish_reason = Some(fr.to_string());
                 }
             }
         }

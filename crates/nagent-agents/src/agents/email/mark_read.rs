@@ -2,12 +2,12 @@
 //! single message. Plan 1791566269874 Phase 4.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
+use crate::EmailAgentConfig;
 use crate::agents::email::{EmailImap, ImapConnectConfig};
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::egress::host_matches_allowlist;
-use crate::EmailAgentConfig;
 
 use super::list_inbox::build_imap_config;
 

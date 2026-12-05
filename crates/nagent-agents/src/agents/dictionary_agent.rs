@@ -42,7 +42,7 @@
 //! behind a CDN and typically returns in well under a second.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, UserContext};
 use crate::config::DictionaryAgentConfig;
@@ -496,10 +496,12 @@ mod tests {
         assert_eq!(agent.name(), "dictionary");
         let schema = agent.parameters_schema();
         assert_eq!(schema["type"], "object");
-        assert!(schema["required"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("word")));
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("word"))
+        );
         assert_eq!(schema["properties"]["word"]["maxLength"], 100);
     }
 

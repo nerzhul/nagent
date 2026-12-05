@@ -10,13 +10,13 @@
 
 use std::sync::Arc;
 
-use nagent_agents::agents::{DecryptedMemory, MemoryMeta, MemorySource, MemoryWriteRequest};
 use nagent_agents::AgentError;
+use nagent_agents::agents::{DecryptedMemory, MemoryMeta, MemorySource, MemoryWriteRequest};
 use nagent_db::{Db, Error as DbError, NewAuthEvent, NewMemoryRequest};
 use secrecy::ExposeSecret;
 use uuid::Uuid;
 
-use crate::credentials::crypto::{decrypt, encrypt, CryptoError, EncryptedSecret};
+use crate::credentials::crypto::{CryptoError, EncryptedSecret, decrypt, encrypt};
 use crate::credentials::key::CredentialsKey;
 
 /// Adapter over [`nagent_db::memories::Memories`] that owns the

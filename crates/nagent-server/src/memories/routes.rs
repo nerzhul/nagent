@@ -29,10 +29,10 @@ use uuid::Uuid;
 
 use std::sync::Arc;
 
+use crate::AppState;
 use crate::auth::error::AuthError;
 use crate::auth::middleware::check_csrf;
 use crate::auth::session::AuthUser;
-use crate::AppState;
 
 /// `GET /api/memories` — list the authenticated user's metadata
 /// rows, newest first.

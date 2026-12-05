@@ -23,7 +23,7 @@
 //! `nagent-agents`' shortcut client).
 
 use crate::config::file::TomlShortcutOAuthConfig;
-use crate::config::{env_opt, resolve_csv, resolve_opt_string, resolve_primitive, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_csv, resolve_opt_string, resolve_primitive};
 
 /// Default Shortcut OAuth authorize endpoint (agent-app install).
 pub const DEFAULT_AUTHORIZE_URL: &str = "https://app.shortcut.com/oauth/authorize";

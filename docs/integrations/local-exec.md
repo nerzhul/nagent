@@ -18,7 +18,9 @@ arguments. `argv[0]` must be a bare program name (no `/`) present in
 `[agents.local_exec].allowed_commands`.
 
 Every call triggers the inline approval card (it executes code on
-the server); the "Toujours pour cette session" override applies. Tool
+the server); the "Toujours pour cette session" override applies,
+and so does the persisted "Toujours autoriser" grant (revocable in
+Settings → Tools). Tool
 output is wrapped in the untrusted-input fence, because command
 output from a cloned repo can carry prompt-injection content.
 

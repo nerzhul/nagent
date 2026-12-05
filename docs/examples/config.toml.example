@@ -102,6 +102,7 @@
 # system_prompt = "You are a strict, concise assistant."   # mirrors LLM_SYSTEM_PROMPT
 # allow_user_location = true                      # mirrors LLM_ALLOW_USER_LOCATION; strip the browser-injected location block when false
 # allow_user_timezone = true                      # mirrors LLM_ALLOW_USER_TIMEZONE; strip the browser-injected timezone block when false (independent of allow_user_location)
+# allow_permanent_tool_permissions = true         # mirrors LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS; when false, the "Toujours autoriser" approval-card button is hidden, permanent grants are not persisted, and /api/tool-permissions* mount empty
 
 # ---------------------------------------------------------------------------
 # Chat UI

@@ -21,9 +21,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nagent_server::config::{AuthBackendKind, AuthConfig, AuthDbConfig};
+use nagent_server::credentials::CredentialResolver;
 use nagent_server::credentials::crypto::encrypt;
 use nagent_server::credentials::key::CredentialsKey;
-use nagent_server::credentials::CredentialResolver;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 

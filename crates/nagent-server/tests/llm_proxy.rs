@@ -14,9 +14,9 @@
 use std::sync::{Arc, Once};
 use std::time::Duration;
 
-use axum::http::{header, HeaderValue, StatusCode};
-use axum::routing::{get, post};
 use axum::Router;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::routing::{get, post};
 use nagent_server::config::{LlmConfig, LlmProvider};
 use nagent_server::http::build_router;
 use nagent_server::llm::LlmClient;
@@ -118,6 +118,7 @@ async fn start_test_server_with_llm_and_system_prompt(
         allow_user_reply_language: true,
         allow_user_memory: true,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 4,
         llm_max_auto_continues: 0,
         ollama_num_predict: None,
@@ -578,6 +579,7 @@ async fn start_test_server_with_llm_ollama_predict(
         allow_user_reply_language: true,
         allow_user_memory: true,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 4,
         llm_max_auto_continues: 0,
         ollama_num_predict,
@@ -637,6 +639,7 @@ async fn start_test_server_with_llm_ollama_ctx(
         allow_user_reply_language: true,
         allow_user_memory: true,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 4,
         llm_max_auto_continues: 0,
         ollama_num_predict: None,
@@ -838,6 +841,7 @@ async fn start_test_server_with_llm_auth(
         allow_user_reply_language: true,
         allow_user_memory: true,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 4,
         llm_max_auto_continues: 0,
         ollama_num_predict: None,
@@ -1289,6 +1293,7 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
         allow_user_reply_language: true,
         allow_user_memory: true,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 8,
         llm_max_auto_continues: 3,
         ollama_num_predict: None,
@@ -1486,6 +1491,7 @@ async fn start_test_server_with_llm_and_agents(upstream_url: String) -> String {
         allow_user_reply_language: true,
         allow_user_memory: true,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 4,
         llm_max_auto_continues: 0,
         ollama_num_predict: None,
@@ -1684,6 +1690,7 @@ fn provider_test_cfg(upstream_url: String, provider: LlmProvider) -> LlmConfig {
         allow_user_reply_language: true,
         allow_user_memory: true,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 4,
         llm_max_auto_continues: 0,
         ollama_num_predict: None,

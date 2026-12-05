@@ -66,6 +66,7 @@ pub mod pool;
 pub mod preferences;
 pub mod sessions;
 pub mod tasks;
+pub mod tool_permissions;
 pub mod types;
 pub mod users;
 
@@ -84,9 +85,9 @@ pub use types::{
     AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow, GithubCacheRow,
     LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
     NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
-    NewMemoryRequest, NewPasskeyRecord, NewTask, PasskeyRecord, SessionRecord, SessionSource,
-    SessionTokenHash, TaskRow, UserCredentialRow, UserPreferences, SESSION_HASH_BYTES,
-    SESSION_TOKEN_BYTES,
+    NewMemoryRequest, NewPasskeyRecord, NewTask, PasskeyRecord, SESSION_HASH_BYTES,
+    SESSION_TOKEN_BYTES, SessionRecord, SessionSource, SessionTokenHash, TaskRow,
+    ToolPermissionRow, UserCredentialRow, UserPreferences,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -498,6 +499,14 @@ impl UserDb {
     pub fn llm_internal_override(&self) -> llm_internal_override::ScopedLlmInternalOverride {
         llm_internal_override::LlmInternalOverrideStore::new(&self.inner.pool)
             .for_user(self.user_id)
+    }
+
+    /// Scoped permanent tool permissions (plan 1796470390095):
+    /// `list` / `has` / `grant` / `revoke` filter by `user_id`
+    /// automatically, so a route handler cannot read or mutate
+    /// another user's grants.
+    pub fn tool_permissions(&self) -> tool_permissions::ScopedToolPermissions {
+        tool_permissions::ToolPermissions::new(&self.inner.pool).for_user(self.user_id)
     }
 }
 

@@ -8,7 +8,7 @@
 //! name.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::accounts;
 use super::client::GithubClient;
@@ -93,8 +93,8 @@ impl Agent for ListAccountsAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::{ConfirmationDecision, SecretSource};
     use crate::ServiceRegistry;
+    use crate::agents::{ConfirmationDecision, SecretSource};
     use secrecy::SecretString;
     use std::sync::Arc;
 

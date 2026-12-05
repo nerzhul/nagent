@@ -558,9 +558,9 @@ async fn boot_app(
     shortcut_fx: Option<&Fixture>,
     seed_vault: bool,
 ) -> (axum::Router, String, Arc<nagent_server::AppState>) {
+    use nagent_agents::ServiceRegistry;
     use nagent_agents::github_service::GITHUB_SERVICE;
     use nagent_agents::shortcut_service::SHORTCUT_SERVICE;
-    use nagent_agents::ServiceRegistry;
     use nagent_server::credentials::{CredentialResolver, CredentialsKey};
 
     let auth_store = temp_store().await;
@@ -861,11 +861,13 @@ async fn prs_list_aggregates_filters_and_isolates_repo_errors() {
     let data = &body["data"];
     assert_eq!(data["filter"], "octo/hello");
     assert_eq!(data["count"], 1);
-    assert!(data["prs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|p| p["repo"] == "octo/hello"));
+    assert!(
+        data["prs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["repo"] == "octo/hello")
+    );
 
     // ?repo= on an unconfigured repo → 400.
     let resp = get(
@@ -900,11 +902,13 @@ async fn prs_enrich_attaches_cached_ci_status() {
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
-    assert!(body["data"]["prs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|p| p.get("ci").is_none()));
+    assert!(
+        body["data"]["prs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("ci").is_none())
+    );
 
     // With ?enrich=true each returned row carries a ci object:
     // world#3 → pending (status-API fallback), hello#9 → failure,
@@ -931,10 +935,12 @@ async fn prs_enrich_attaches_cached_ci_status() {
     assert_eq!(ci_of(9)["state"], "failure");
     assert!(ci_of(9)["detail"].as_str().unwrap().contains("1 failure"));
     assert_eq!(ci_of(7)["state"], "success");
-    assert!(ci_of(7)["url"]
-        .as_str()
-        .unwrap()
-        .ends_with("/pull/7/checks"));
+    assert!(
+        ci_of(7)["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/pull/7/checks")
+    );
 
     // CI lookups are cached per (repo, sha): a second enriched call
     // must not re-hit the check-runs endpoints.
@@ -1000,11 +1006,13 @@ async fn prs_refresh_bypasses_cache_and_open_list_drops_merged() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
     assert_eq!(body["data"]["count"], 3, "refresh must bypass the cache");
-    assert!(body["data"]["prs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|p| p["number"] == 11));
+    assert!(
+        body["data"]["prs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["number"] == 11)
+    );
 
     // The next plain call sees the refreshed cache (write-through).
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
@@ -1221,10 +1229,11 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
             && l.contains("page=1")
             && !l.contains("type=")
     }));
-    assert!(!fx
-        .requests()
-        .iter()
-        .any(|(l, _)| l.starts_with("GET /orgs/")));
+    assert!(
+        !fx.requests()
+            .iter()
+            .any(|(l, _)| l.starts_with("GET /orgs/"))
+    );
 
     // Private outside-collaborator repo of another org is listed.
     let resp = get(
@@ -1433,10 +1442,11 @@ async fn dashboard_responses_never_carry_the_token() {
     }
     // The fixture DID receive the bearer on the API calls (auth was
     // actually attempted) — redaction is about the response path.
-    assert!(fx
-        .requests()
-        .iter()
-        .any(|(_, auth)| auth == &format!("Bearer {TEST_TOKEN}")));
+    assert!(
+        fx.requests()
+            .iter()
+            .any(|(_, auth)| auth == &format!("Bearer {TEST_TOKEN}"))
+    );
 }
 
 #[tokio::test]

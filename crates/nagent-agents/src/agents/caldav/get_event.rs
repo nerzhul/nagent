@@ -6,15 +6,15 @@
 //! per-user vault under the `caldav` service id.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use url::Url;
 
+use crate::CalDavAgentConfig;
 use crate::agents::caldav::{
-    build_calendar_query_body, build_egress, extract_events_from_multistatus, parse_vevent,
-    BasicAuth, CalDavClient,
+    BasicAuth, CalDavClient, build_calendar_query_body, build_egress,
+    extract_events_from_multistatus, parse_vevent,
 };
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
-use crate::CalDavAgentConfig;
 
 #[derive(Clone)]
 pub struct GetEventAgent {

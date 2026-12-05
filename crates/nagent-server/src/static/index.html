@@ -1143,13 +1143,13 @@
                   <span class="llm-provider-scope llm-provider-scope--user">{{ p.kind }}</span>
                 </div>
                 <div class="settings-integration-actions">
-                  <span class="settings-integration-status is-configured">{{ customStatus(p) }}</span>
                   <button type="button" class="ghost" :data-llm-provider-edit="p.id"
                           @click="onEdit(p.id)">Edit</button>
                   <button type="button" class="ghost danger" :data-llm-provider-delete="p.id"
                           @click="onDelete(p.id)">Delete</button>
                 </div>
               </div>
+              <p class="llm-provider-meta">{{ customStatus(p) }}</p>
             </li>
           </template>
         </ul>
@@ -1383,6 +1383,31 @@
       </ul>
       <p id="mcp-list-status" class="mcp-list-status" role="alert" hidden></p>
     </section>
+
+    <section class="settings-section" id="settings-tools" data-section-page="tools" hidden
+             role="tabpanel" aria-labelledby="settings-tools-title">
+      <h3 id="settings-tools-title" class="settings-section-title">
+        Tools
+      </h3>
+      <p class="settings-section-help">
+        Tools you permanently allowed from the chat approval card
+        ("Toujours autoriser"). They run without asking again, in every
+        chat and across restarts. Revoke one to bring the approval card
+        back for it.
+      </p>
+      <ul id="settings-tools-list" class="settings-integrations-list tools-permissions-list">
+        <li v-if="banner" class="settings-integrations-banner">{{ banner }}</li>
+        <li v-else-if="!authed" class="settings-integrations-empty">Sign in to manage permanently allowed tools.</li>
+        <li v-else-if="rows === null" class="settings-integrations-empty">Loading…</li>
+        <li v-else-if="!rows.length" class="settings-integrations-empty">No tool is permanently allowed yet.</li>
+        <li v-for="row in rows" :key="row.tool_name" class="tools-permission-row">
+          <code class="tools-permission-name">{{ row.tool_name }}</code>
+          <span class="tools-permission-date">{{ formatDate(row.created_at) }}</span>
+          <button type="button" class="ghost danger" :disabled="busy === row.tool_name"
+                  @click="revoke(row.tool_name)">Revoke</button>
+        </li>
+      </ul>
+    </section>
       </div>
     </div>
   </main>
@@ -1436,16 +1461,30 @@
       <article id="stories-detail" class="stories-detail stories-overlay-card"
                role="dialog" aria-modal="true" aria-labelledby="stories-detail-title">
         <button id="stories-close" type="button" class="stories-overlay-close"
-                aria-label="Close">×</button>
+                aria-label="Close" @click="onClose">×</button>
         <header class="stories-detail-header">
-          <h3 id="stories-detail-title"></h3>
-          <span id="stories-detail-meta" class="stories-detail-meta"></span>
+          <h3 id="stories-detail-title">{{ title }}</h3>
+          <span id="stories-detail-meta" class="stories-detail-meta">
+            <template v-if="metaBits.length">{{ metaBits.join(" · ") }}</template>
+            <template v-if="appUrl"><template v-if="metaBits.length"> · </template><a :href="appUrl" target="_blank" rel="noopener noreferrer" class="stories-detail-link">Open in Shortcut ↗</a></template>
+          </span>
         </header>
-        <div id="stories-detail-labels" class="stories-detail-labels"></div>
-        <div id="stories-detail-body" class="stories-detail-body markdown-body"></div>
+        <div id="stories-detail-labels" class="stories-detail-labels">
+          <span v-for="(l, i) in labels" :key="i" class="stories-label"
+                :style="l && l.color ? { borderColor: l.color } : null">{{ labelName(l) }}</span>
+        </div>
+        <div id="stories-detail-body" class="stories-detail-body markdown-body">
+          <Markdown :source="description" />
+        </div>
         <section class="stories-comments">
           <h4>Comments</h4>
-          <ul id="stories-comments-list" class="stories-comments-list"></ul>
+          <ul id="stories-comments-list" class="stories-comments-list">
+            <li v-if="!comments.length" class="stories-comment-empty">No comments yet.</li>
+            <li v-for="(c, i) in comments" :key="i" class="stories-comment">
+              <div class="stories-comment-head">{{ c.date || "comment" }}</div>
+              <div class="stories-comment-body"><Markdown :source="c.text" /></div>
+            </li>
+          </ul>
         </section>
       </article>
     </div>
@@ -1613,6 +1652,7 @@
   <script type="module" src="/static/blueprint-run-view.js"></script>
   <script src="/static/blueprint-run.js" defer></script>
   <script type="module" src="/static/stories-view.js"></script>
+  <script type="module" src="/static/stories-detail-view.js"></script>
   <script src="/static/shortcut-stories.js" defer></script>
   <script type="module" src="/static/github-prs-view.js"></script>
   <script src="/static/github-prs.js" defer></script>
@@ -1626,6 +1666,7 @@
   <script type="module" src="/static/tasks-view.js"></script>
   <script type="module" src="/static/blueprints-view.js"></script>
   <script type="module" src="/static/settings-privacy.js"></script>
+  <script type="module" src="/static/settings-tools.js"></script>
   <script type="module" src="/static/chat.js"></script>
   <script type="module" src="/static/app.js"></script>
 
@@ -1715,6 +1756,7 @@
     </div>
   </div>
   <script type="module" src="/static/vue-components.js"></script>
+  <script type="module" src="/static/gh-repo-picker.js"></script>
   <script type="module" src="/static/integrations-editor-view.js"></script>
   <script type="module" src="/static/login-view.js"></script>
   <script type="module" src="/static/auth.js"></script>

@@ -45,7 +45,7 @@ use lopdf::{Document, Error as LopdfError};
 use serde::{Deserialize, Serialize};
 
 use crate::credentials::crypto::{
-    decrypt as decrypt_secret, encrypt as encrypt_secret, CryptoError,
+    CryptoError, decrypt as decrypt_secret, encrypt as encrypt_secret,
 };
 use crate::credentials::key::CredentialsKey;
 use secrecy::ExposeSecret;
@@ -422,7 +422,7 @@ fn read_encrypted_file(path: &Path) -> Result<SealedFile, PagesError> {
             return Err(PagesError::Io {
                 path: path.to_path_buf(),
                 source: e,
-            })
+            });
         }
     };
     if bytes.len() < 12 {

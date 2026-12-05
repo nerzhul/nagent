@@ -901,7 +901,8 @@ three buttons.
   the user's latest message through
   `parse_decision_prefix` BEFORE the upstream round begins. On a
   recognised sentinel (`[APPROVE:tool_call_id]`,
-  `[APPROVE_ALWAYS:tool_name]`, `[DENY:tool_call_id]`), the
+  `[APPROVE_ALWAYS:tool_name]`, `[APPROVE_PERMANENT:tool_name]`,
+  `[DENY:tool_call_id]`), the
   route drives the matching action:
   - `Approve`: pop the pending entry, invoke the agent directly
     with `force_allow` semantics (no `requires_confirmation`
@@ -911,6 +912,19 @@ three buttons.
   - `ApproveAlways`: insert `tool_name` into the session's
     override set; if a pending entry exists for that name, drive
     it as `Approve`; otherwise let the LLM ack on the next round.
+  - `ApprovePermanent` (plan 1796470390095): like `ApproveAlways`
+    for the current session, plus a persistent per-user row in the
+    `tool_permissions` table (migration `0022`) when the tool is
+    registered, the operator kill-switch
+    `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS` is on, and the agent has
+    not opted out via `Agent::allow_permanent_override()`
+    (`email_send` and destructive MCP tools opt out). Audit row
+    `tool_permission_grant` (target = tool name). The tool loop
+    loads the caller's grants once per chat request, so revocation
+    from Settings → Tools (`DELETE /api/tool-permissions/:tool_name`,
+    audit `tool_permission_revoke`) takes effect on the next
+    request. A forged or stale sentinel degrades to the session-only
+    override — it can never elevate a pinned or unknown tool.
   - `Deny`: drop the pending entry and emit a synthetic
     `tool_result { ok=false, content="Utilisateur refusé" }`; the
     LLM picks the denial up as a normal tool error and writes a
@@ -921,9 +935,10 @@ three buttons.
   again`) so the LLM can re-prompt.
 - **Persistence**: `PermissionStore` is in-memory only and is
   cleared on session mint. A server restart drops both pending
-  entries and overrides, matching the LLM-mediated path's own
-  lack of state. A future plan can persist the override set to
-  `nagent_db` if needed.
+  entries and session overrides, matching the LLM-mediated path's
+  own lack of state. The **permanent** grants (plan 1796470390095)
+  are the exception: they live in `nagent_db` (`tool_permissions`)
+  and survive restarts.
 
 #### 3.4.2 Per-call strict, user-only authority (plan 1791834996882)
 

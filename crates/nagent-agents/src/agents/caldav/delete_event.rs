@@ -8,12 +8,12 @@
 //! 1791834996882).
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use url::Url;
 
-use crate::agents::caldav::{build_egress, resolve_event_href, BasicAuth, CalDavClient};
-use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::CalDavAgentConfig;
+use crate::agents::caldav::{BasicAuth, CalDavClient, build_egress, resolve_event_href};
+use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
 #[derive(Clone)]
 pub struct DeleteEventAgent {
@@ -124,7 +124,7 @@ impl Agent for DeleteEventAgent {
                 return Err(AgentError::AgentFailed(format!(
                     "no event with uid `{}` in the configured calendar",
                     req.uid
-                )))
+                )));
             }
             Err(other) => return Err(other),
         }

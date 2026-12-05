@@ -44,7 +44,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::egress::host_matches_allowlist;
@@ -207,23 +207,23 @@ impl Agent for WebFetchAgent {
             Err(EgressError::Scheme(s)) => {
                 return Err(AgentError::InvalidArguments(format!(
                     "unsupported scheme `{s}` (only http and https are accepted)"
-                )))
+                )));
             }
             Err(EgressError::NoHost) => {
-                return Err(AgentError::InvalidArguments("url has no host".into()))
+                return Err(AgentError::InvalidArguments("url has no host".into()));
             }
             Err(EgressError::NotInAllowlist { host: h }) => {
                 return Err(AgentError::SandboxDenied(format!(
                     "host `{h}` is not in WEB_FETCH_ALLOWLIST"
-                )))
+                )));
             }
             Err(EgressError::DisallowedAddress { host: h, addr }) => {
                 return Err(AgentError::SandboxDenied(format!(
                     "host `{h}` resolves to a disallowed address ({addr})"
-                )))
+                )));
             }
             Err(EgressError::Dns(msg)) => {
-                return Err(AgentError::AgentFailed(format!("dns resolve: {msg}")))
+                return Err(AgentError::AgentFailed(format!("dns resolve: {msg}")));
             }
             Err(other) => return Err(AgentError::AgentFailed(other.to_string())),
         }
@@ -278,12 +278,12 @@ impl Agent for WebFetchAgent {
                     budget = next;
                 }
                 Err(EgressError::Upstream { status, body }) => {
-                    return Err(AgentError::Upstream { status, body })
+                    return Err(AgentError::Upstream { status, body });
                 }
                 Err(EgressError::Transport(msg)) => {
                     return Err(AgentError::AgentFailed(format!(
                         "connect/read failed: {msg}"
-                    )))
+                    )));
                 }
                 Err(other) => return Err(AgentError::AgentFailed(other.to_string())),
             }
@@ -509,13 +509,13 @@ fn extract_html_text(html: &str) -> (String, String) {
             "a" => {
                 // Pull `href="..."` and append as " (URL)" so the LLM
                 // keeps the link.
-                if let Some(href) = attr_value(raw, "href") {
-                    if !href.is_empty() {
-                        out.push('(');
-                        out.push_str(href);
-                        out.push(')');
-                        last_was_space = false;
-                    }
+                if let Some(href) = attr_value(raw, "href")
+                    && !href.is_empty()
+                {
+                    out.push('(');
+                    out.push_str(href);
+                    out.push(')');
+                    last_was_space = false;
                 }
             }
             _ => {}

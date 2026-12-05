@@ -5,6 +5,9 @@
   const STORIES_PATH = "/api/integrations/shortcut/stories";
   const FETCH_TIMEOUT_MS = 20_000;
 
+  // Delegates to the shared `useApi` (window.nagentApi, set by
+  // vue-support.js); only the 20 s timeout + caller-signal plumbing
+  // stays local.
   async function apiFetch(path, signal) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
@@ -14,22 +17,7 @@
       else signal.addEventListener("abort", onAbort, { once: true });
     }
     try {
-      const resp = await fetch(path, { credentials: "same-origin", signal: ctrl.signal });
-      if (!resp.ok) {
-        let msg = `HTTP ${resp.status}`;
-        try {
-          const body = await resp.json();
-          if (body && typeof body.error === "string") msg = body.error;
-        } catch {
-          /* keep the status */
-        }
-        const err = new Error(msg);
-        err.status = resp.status;
-        throw err;
-      }
-      if (resp.status === 204) return null;
-      const text = await resp.text();
-      return text ? JSON.parse(text) : null;
+      return await window.nagentApi.get(path, { signal: ctrl.signal });
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener("abort", onAbort);

@@ -23,12 +23,12 @@ async fn connect_db(cfg: &nagent_server::config::AuthConfig) -> nagent_db::Db {
     nagent_db::Db::connect(&opts).await.expect("store connects")
 }
 
+use nagent_server::AppState;
 use nagent_server::config::{
     AuthBackendKind, AuthConfig, AuthDbConfig, LlmAuthMode, LlmConfig, LlmProvider,
 };
 use nagent_server::http::build_router;
 use nagent_server::testing::app_state;
-use nagent_server::AppState;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -302,6 +302,7 @@ fn _suppress_unused_warnings() {
         allow_user_reply_language: true,
         allow_user_memory: false,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 4,
         llm_max_auto_continues: 0,
         ollama_num_predict: None,

@@ -11,8 +11,8 @@
 
 use std::sync::Arc;
 
-use argon2::password_hash::{rand_core::OsRng, PasswordHasher, SaltString};
 use argon2::Argon2;
+use argon2::password_hash::{PasswordHasher, SaltString, rand_core::OsRng};
 use nagent_server::chat::messages::{ChatMessages, MessageError, NewMessage};
 use nagent_server::config::{AuthConfig, AuthDbConfig};
 use uuid::Uuid;

@@ -36,10 +36,10 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -47,9 +47,9 @@ use uuid::Uuid;
 use nagent_db::NewAuthEvent;
 use nagent_github::{GithubClient, GithubError};
 
+use crate::auth::AuthUser;
 use crate::auth::error::AuthError;
 use crate::auth::middleware::check_csrf;
-use crate::auth::AuthUser;
 use crate::credentials::crypto::{decrypt_row, encrypt};
 use crate::credentials::key::CredentialsKey;
 use crate::probe::ProbeOutcome;

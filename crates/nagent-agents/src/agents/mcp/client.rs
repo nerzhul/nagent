@@ -24,18 +24,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dashmap::DashMap;
+use rmcp::RoleClient;
 use rmcp::model::{CallToolRequestParams, ClientInfo};
 use rmcp::service::{RunningService, ServiceExt};
 use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
-use rmcp::RoleClient;
 use secrecy::ExposeSecret;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
 use nagent_support::egress::{
-    host_matches_allowlist, is_addr_allowed, EgressClient, EgressConfig, EgressError, MAX_REDIRECTS,
+    EgressClient, EgressConfig, EgressError, MAX_REDIRECTS, host_matches_allowlist, is_addr_allowed,
 };
 use nagent_support::ttl_map::TtlMap;
 
@@ -159,10 +159,10 @@ pub fn build_http_client(
                 return attempt.follow();
             }
             // IP literal: apply the blocklist synchronously.
-            if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-                if is_addr_allowed(ip, allow_public) {
-                    return attempt.follow();
-                }
+            if let Ok(ip) = host.parse::<std::net::IpAddr>()
+                && is_addr_allowed(ip, allow_public)
+            {
+                return attempt.follow();
             }
             attempt.error("mcp: redirect target host is not allowed by the egress policy")
         }))
@@ -516,10 +516,10 @@ mod tests {
                             return;
                         }
                         buf.extend_from_slice(&tmp[..n]);
-                        if header_end.is_none() {
-                            if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
-                                header_end = Some(pos + 4);
-                            }
+                        if header_end.is_none()
+                            && let Some(pos) = find_subslice(&buf, b"\r\n\r\n")
+                        {
+                            header_end = Some(pos + 4);
                         }
                         if let Some(h) = header_end {
                             let headers = String::from_utf8_lossy(&buf[..h]).to_string();

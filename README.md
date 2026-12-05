@@ -20,7 +20,8 @@ no audio or transcript can ever leak across sessions.
 
 ## Prerequisites
 
-- Rust stable (1.94+).
+- Rust 1.100+ (the workspace uses edition 2024; the pinned toolchain matches
+  the `rust:1.100-bookworm` builder image in the Dockerfile and CI).
 - For GPU builds: a working Vulkan, CUDA, or ROCm/HIP toolchain on the host.
   Without one, whisper.cpp falls back to CPU.
 - A ggml-format Whisper model, e.g. `ggml-base.bin` from
@@ -122,7 +123,7 @@ set available; disable any of them by editing the target's
 | ---------- | --------- | ----------------------- | -------------------------------------------------------------------- |
 | `BACKEND`  | `vulkan`  | `cpu`, `vulkan`, `cuda`, `hipblas` | Translated to the matching Cargo feature pair at build time. |
 
-The CUDA and HIP backends are **not** installed in the `rust:1.94-bookworm`
+The CUDA and HIP backends are **not** installed in the `rust:1.100-bookworm`
 base image; supply them via an extended base image if you pick those
 backends. The Vulkan loader (`libvulkan1`) is installed automatically in the
 runtime stage when `BACKEND=vulkan`. The builder stage installs

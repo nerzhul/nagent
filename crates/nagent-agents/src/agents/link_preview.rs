@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::web_fetch::web_egress_config;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
@@ -214,12 +214,12 @@ impl Agent for LinkPreviewAgent {
                 )));
             }
             Err(EgressError::Upstream { status, body }) => {
-                return Err(AgentError::Upstream { status, body })
+                return Err(AgentError::Upstream { status, body });
             }
             Err(EgressError::Transport(msg)) => {
                 return Err(AgentError::AgentFailed(format!(
                     "connect/read failed: {msg}"
-                )))
+                )));
             }
             Err(other) => return Err(AgentError::AgentFailed(other.to_string())),
         };

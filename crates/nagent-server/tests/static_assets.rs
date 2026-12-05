@@ -2236,7 +2236,9 @@ async fn mode_js_defaults_to_welcome_and_mirrors_hash() {
         "mode.js no longer defaults to the welcome mode — fresh profiles would not land on the welcome panel."
     );
     assert!(
-        body.contains("\"welcome\"") && body.contains("mode-welcome-btn") && body.contains("view-welcome"),
+        body.contains("\"welcome\"")
+            && body.contains("mode-welcome-btn")
+            && body.contains("view-welcome"),
         "mode.js lost the welcome entry in VALID_MODES/PAIRS — the Welcome tab cannot be activated."
     );
     assert!(
@@ -2280,7 +2282,9 @@ async fn welcome_js_fetches_pr_and_story_counts_with_limit_1() {
         "welcome.js no longer fetches the story count via `/api/integrations/shortcut/stories?limit=1` — the stories widget would have no data source."
     );
     assert!(
-        body.contains("__nagentWelcome") && body.contains("prsEnabled") && body.contains("storiesEnabled"),
+        body.contains("__nagentWelcome")
+            && body.contains("prsEnabled")
+            && body.contains("storiesEnabled"),
         "welcome.js lost the Vue hook or the show_dashboard gating — widgets would render even when the PRs/Stories tabs are disabled."
     );
 }
@@ -2298,7 +2302,9 @@ async fn welcome_view_and_css_carry_widget_contract() {
         .await
         .unwrap();
     assert!(
-        js.contains("__nagentWelcome") && js.contains("#welcome-widgets") && js.contains("nagent:welcome-view-ready"),
+        js.contains("__nagentWelcome")
+            && js.contains("#welcome-widgets")
+            && js.contains("nagent:welcome-view-ready"),
         "welcome-view.js lost the hook, the mount point or the ready event — welcome.js could not push widget state into the grid."
     );
     let css = reqwest::get(format!("{base}/static/style.css"))

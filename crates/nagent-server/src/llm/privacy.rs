@@ -424,10 +424,12 @@ mod tests {
             1,
             "timezone strip must NOT touch the location marker block"
         );
-        assert!(messages[0]["content"]
-            .as_str()
-            .unwrap()
-            .starts_with(USER_LOCATION_MARKER));
+        assert!(
+            messages[0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(USER_LOCATION_MARKER)
+        );
     }
 
     fn body_with_reply_language_marker() -> Value {
@@ -545,9 +547,11 @@ mod tests {
             .collect();
         assert!(contents.iter().any(|c| c.starts_with(USER_LOCATION_MARKER)));
         assert!(contents.iter().any(|c| c.starts_with(USER_TIMEZONE_MARKER)));
-        assert!(!contents
-            .iter()
-            .any(|c| c.starts_with(USER_REPLY_LANGUAGE_MARKER)));
+        assert!(
+            !contents
+                .iter()
+                .any(|c| c.starts_with(USER_REPLY_LANGUAGE_MARKER))
+        );
     }
 
     fn body_with_shortcut_language_marker() -> Value {
@@ -654,12 +658,16 @@ mod tests {
             .iter()
             .map(|m| m["content"].as_str().expect("content is string"))
             .collect();
-        assert!(contents
-            .iter()
-            .any(|c| c.starts_with(USER_REPLY_LANGUAGE_MARKER)));
+        assert!(
+            contents
+                .iter()
+                .any(|c| c.starts_with(USER_REPLY_LANGUAGE_MARKER))
+        );
         assert!(contents.iter().any(|c| c.starts_with(USER_MEMORIES_MARKER)));
-        assert!(!contents
-            .iter()
-            .any(|c| c.starts_with(USER_SHORTCUT_LANGUAGE_MARKER)));
+        assert!(
+            !contents
+                .iter()
+                .any(|c| c.starts_with(USER_SHORTCUT_LANGUAGE_MARKER))
+        );
     }
 }

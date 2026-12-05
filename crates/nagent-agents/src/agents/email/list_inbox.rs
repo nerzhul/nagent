@@ -7,13 +7,13 @@
 //! layer (Phase 3 follow-up to plan 1791566269874).
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::EmailAgentConfig;
 use crate::agents::email::{EmailImap, ImapConnectConfig, ImapTlsMode};
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::egress::host_matches_allowlist;
-use crate::EmailAgentConfig;
 
 /// `email_list_inbox` agent. Read-only; the LLM-facing JSON
 /// surfaces a list of `EmailSummary` rows capped at

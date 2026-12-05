@@ -16,12 +16,12 @@
 //! time) — the LLM never picks the sender.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
+use crate::EmailAgentConfig;
 use crate::agents::email::{EmailSmtp, OutgoingMessage, SmtpConnectConfig, SmtpTlsMode};
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::egress::host_matches_allowlist;
-use crate::EmailAgentConfig;
 
 #[derive(Clone)]
 pub struct SendAgent {
@@ -148,6 +148,13 @@ impl Agent for SendAgent {
         // tool loop's `force_allow` check honours this flag
         // before consulting the per-session override set
         // (plan 1791834996882).
+        false
+    }
+
+    fn allow_permanent_override(&self) -> bool {
+        // Same always-ask pin for the persisted "Toujours
+        // autoriser" grant (plan 1796470390095): sending a real
+        // email must never be skippable across sessions.
         false
     }
 
@@ -299,11 +306,12 @@ async fn effective_recipient_allowlist(ctx: &UserContext, cfg: &EmailAgentConfig
     // Default: only the user's own from_address. Read it from
     // the per-user vault (the SMTP probe validates it at save
     // time; see `email_allowed_from` migration).
-    if let Ok(Some(from)) = ctx.secret("email_smtp", "from_address").await {
-        use secrecy::ExposeSecret;
-        vec![from.expose_secret().to_string()]
-    } else {
-        Vec::new()
+    match ctx.secret("email_smtp", "from_address").await {
+        Ok(Some(from)) => {
+            use secrecy::ExposeSecret;
+            vec![from.expose_secret().to_string()]
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -407,6 +415,10 @@ mod tests {
         assert!(
             !agent.allow_session_override(),
             "email_send must opt out of the session-override bypass"
+        );
+        assert!(
+            !agent.allow_permanent_override(),
+            "email_send must opt out of the permanent-override bypass"
         );
     }
 

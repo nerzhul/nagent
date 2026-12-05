@@ -5,7 +5,7 @@
 //! missing fields degrade to `null` / empty arrays so a
 //! GitHub-side schema change can never panic the server.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::client::truncate;
 
@@ -280,15 +280,16 @@ pub fn extract_shortcut_story_ids(text: &str) -> Vec<u64> {
                 while j < b.len() && b[j] != b'/' && b[j] != b'?' && b[j] != b'#' {
                     j += 1;
                 }
-                if j > ws_start && j + 7 <= b.len() && b[j..j + 7].eq_ignore_ascii_case(b"/story/")
+                if j > ws_start
+                    && j + 7 <= b.len()
+                    && b[j..j + 7].eq_ignore_ascii_case(b"/story/")
+                    && let Some((id, end)) = parse_id_run(b, j + 7)
                 {
-                    if let Some((id, end)) = parse_id_run(b, j + 7) {
-                        if !ids.contains(&id) {
-                            ids.push(id);
-                        }
-                        i = end;
-                        continue;
+                    if !ids.contains(&id) {
+                        ids.push(id);
                     }
+                    i = end;
+                    continue;
                 }
             }
             i += HOST.len();
@@ -317,14 +318,13 @@ pub fn extract_shortcut_story_ids(text: &str) -> Vec<u64> {
             && (c == b'c' || c == b'C')
             && i + 2 < b.len()
             && (b[i + 1] == b'h' || b[i + 1] == b'H')
+            && let Some((id, end)) = parse_id_run(b, i + 2)
         {
-            if let Some((id, end)) = parse_id_run(b, i + 2) {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-                i = end;
-                continue;
+            if !ids.contains(&id) {
+                ids.push(id);
             }
+            i = end;
+            continue;
         }
         i += 1;
     }

@@ -1,32 +1,13 @@
 import { reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
-import { mountApp } from "/static/vue-support.js";
+import { mountApp, useApi } from "/static/vue-support.js";
 
 const LIST_PATH = "/api/blueprints";
 
-function csrfHeaders() {
-  return window.nagentAuth?.csrfHeaders?.() || {};
-}
+const api = useApi();
 
-async function apiFetch(path, options) {
-  const resp = await fetch(path, {
-    credentials: "same-origin",
-    ...(options || {}),
-    headers: { ...(csrfHeaders() || {}), ...((options || {}).headers || {}) },
-  });
-  if (!resp.ok) {
-    let msg = `HTTP ${resp.status}`;
-    try {
-      const body = await resp.json();
-      if (body && typeof body.error === "string") msg = body.error;
-    } catch (_e) { /* keep the status */ }
-    const err = new Error(msg);
-    err.status = resp.status;
-    throw err;
-  }
-  if (resp.status === 204) return null;
-  const text = await resp.text();
-  return text ? JSON.parse(text) : null;
-}
+// Object-body convention: useApi serializes `body` and sets the JSON
+// content type itself; callers pass plain objects.
+const apiFetch = (path, options) => api.request(path, options);
 
 const BlueprintsView = {
   setup() {
@@ -67,7 +48,7 @@ const BlueprintsView = {
       if (!tabVisible && !force) return;
       setStatus("Loading…", "loading");
       try {
-        const body = await apiFetch(LIST_PATH);
+        const body = await api.get(LIST_PATH);
         blueprints.value = (body && body.data) || [];
         setStatus("", "");
         renderSelect();
@@ -94,10 +75,10 @@ const BlueprintsView = {
       const name = (newForm.name || "").trim().toLowerCase();
       const description = (newForm.description || "").trim();
       try {
-        const created = await apiFetch(LIST_PATH, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name, description, graph: { version: 1, nodes: [], edges: [] } }),
+        const created = await api.post(LIST_PATH, {
+          name,
+          description,
+          graph: { version: 1, nodes: [], edges: [] },
         });
         closeNewDialog();
         await loadList(true);
@@ -115,7 +96,7 @@ const BlueprintsView = {
       const ok = await window.nagentConfirm(`Delete the blueprint ${bp.name}? Tasks referencing it keep their name but will fail to resolve.`, { confirmLabel: "Delete" });
       if (!ok) return;
       try {
-        await apiFetch(`${LIST_PATH}/${encodeURIComponent(bp.name)}`, { method: "DELETE" });
+        await api.del(`${LIST_PATH}/${encodeURIComponent(bp.name)}`);
         await loadList(true);
         document.dispatchEvent(new CustomEvent("blueprints-changed"));
         setStatus(`Deleted ${bp.name}.`, "ok");
@@ -145,7 +126,7 @@ const BlueprintsView = {
       let bp = blueprints.value.find((b) => b.name === name);
       if (!bp) {
         try {
-          bp = await apiFetch(`${LIST_PATH}/${encodeURIComponent(name)}`);
+          bp = await api.get(`${LIST_PATH}/${encodeURIComponent(name)}`);
         } catch (err) {
           setStatus(`Could not open ${name}: ${err.message}`, "error");
           return;
@@ -177,7 +158,7 @@ const BlueprintsView = {
     if (tabVisible && !currentName) loadList(true);
 
     globalThis.__nagentBlueprints = {
-      list: () => apiFetch(LIST_PATH).then((body) => (body && body.data) || []),
+      list: () => api.get(LIST_PATH).then((body) => (body && body.data) || []),
       refresh: loadList,
       openEditor,
       openRun,

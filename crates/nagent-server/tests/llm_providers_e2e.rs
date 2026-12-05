@@ -331,22 +331,24 @@ async fn llm_providers_crud_vault_and_isolation() {
     assert_eq!(body["id"], "perso");
     assert_eq!(body["visible_models"], "[\"gpt-4o\"]");
     assert_eq!(body["has_api_key"], true, "rename must carry the vault key");
-    assert!(h
-        .store
-        .for_user(user_a)
-        .credentials()
-        .fetch("llm_provider_perso", "api_key")
-        .await
-        .expect("vault fetch")
-        .is_some());
-    assert!(h
-        .store
-        .for_user(user_a)
-        .credentials()
-        .fetch("llm_provider_perso-openai", "api_key")
-        .await
-        .expect("vault fetch")
-        .is_none());
+    assert!(
+        h.store
+            .for_user(user_a)
+            .credentials()
+            .fetch("llm_provider_perso", "api_key")
+            .await
+            .expect("vault fetch")
+            .is_some()
+    );
+    assert!(
+        h.store
+            .for_user(user_a)
+            .credentials()
+            .fetch("llm_provider_perso-openai", "api_key")
+            .await
+            .expect("vault fetch")
+            .is_none()
+    );
 
     // Patch on internal → 400.
     let (status, _) = call(
@@ -369,14 +371,15 @@ async fn llm_providers_crud_vault_and_isolation() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(h
-        .store
-        .for_user(user_a)
-        .credentials()
-        .fetch("llm_provider_perso", "api_key")
-        .await
-        .expect("vault fetch")
-        .is_none());
+    assert!(
+        h.store
+            .for_user(user_a)
+            .credentials()
+            .fetch("llm_provider_perso", "api_key")
+            .await
+            .expect("vault fetch")
+            .is_none()
+    );
 
     // Delete again → 404.
     let (status, _) = call(
@@ -452,7 +455,7 @@ async fn resolve_upstream_routes_to_user_provider() {
     use nagent_server::config::{LlmConfig, LlmProvider};
     use nagent_server::llm::client::LlmClient;
     use nagent_server::llm::providers::INTERNAL_PROVIDER_ID;
-    use nagent_server::llm::resolve::{resolve_upstream, LLM_PROVIDER_HEADER};
+    use nagent_server::llm::resolve::{LLM_PROVIDER_HEADER, resolve_upstream};
 
     let store = temp_store("llm_resolve_e2e").await;
     let user_a = store
@@ -664,7 +667,7 @@ async fn internal_override_edit_disable_and_enforce() {
 
     use nagent_server::config::{LlmConfig, LlmProvider};
     use nagent_server::llm::client::LlmClient;
-    use nagent_server::llm::resolve::{resolve_upstream, LLM_PROVIDER_HEADER};
+    use nagent_server::llm::resolve::{LLM_PROVIDER_HEADER, resolve_upstream};
 
     let store = temp_store("llm_internal_ov_e2e").await;
     let user_a = store
@@ -866,7 +869,7 @@ async fn llm_disabled_keeps_user_providers_alive() {
 
     use nagent_server::config::{LlmConfig, LlmProvider};
     use nagent_server::llm::client::LlmClient;
-    use nagent_server::llm::resolve::{resolve_upstream, LLM_PROVIDER_HEADER};
+    use nagent_server::llm::resolve::{LLM_PROVIDER_HEADER, resolve_upstream};
 
     let store = temp_store("llm_disabled_e2e").await;
     let user_a = store
@@ -975,4 +978,138 @@ async fn llm_disabled_keeps_user_providers_alive() {
     .expect("user provider resolves with llm.enabled=false");
     assert_eq!(r.provider_id, "perso");
     assert_eq!(r.cfg.base_url, "https://api.openai.com/v1");
+}
+
+/// Spawn a mock upstream that answers `GET /v1/models` with a fixed
+/// status + JSON body. Returns the bare base url (`http://127.0.0.1:port`).
+async fn spawn_models_upstream(status: StatusCode, body: &'static str) -> String {
+    let app = axum::Router::new().route(
+        "/v1/models",
+        axum::routing::get(move || async move {
+            (
+                status,
+                [(
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderValue::from_static("application/json"),
+                )],
+                body,
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
+/// The settings "List models" endpoints must surface upstream failures
+/// as 502 instead of collapsing to a one-entry fallback list: with a
+/// bad URL or API key the old behaviour answered `{"models":[""]}` and
+/// the UI reported "1 models loaded." (plan vue3-ui-adoption, bug
+/// report 2026-12-05: Ollama URL answered 401, UI still showed 1 model).
+#[tokio::test]
+async fn probe_and_list_models_surface_upstream_failure() {
+    let h = boot().await;
+
+    // Upstream answers 401 → probe-models returns 502 carrying the
+    // upstream status, and never echoes the api key.
+    let upstream_401 =
+        spawn_models_upstream(StatusCode::UNAUTHORIZED, r#"{"error":"bad key"}"#).await;
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/llm/providers/probe-models",
+        Some(serde_json::json!({
+            "kind": "openai_compatible",
+            "base_url": upstream_401,
+            "api_key": "sk-test-secret-123",
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let msg = body["error"].as_str().unwrap_or("");
+    assert!(
+        msg.contains("401"),
+        "error must carry the upstream status, got: {msg}"
+    );
+    assert!(
+        !body.to_string().contains("sk-test-secret-123"),
+        "the api key must never appear in the error body"
+    );
+
+    // Unreachable upstream → 502 as well, not a fallback list.
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/llm/providers/probe-models",
+        Some(serde_json::json!({
+            "kind": "ollama",
+            "base_url": "http://127.0.0.1:1",
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(body["error"].as_str().is_some());
+
+    // Healthy upstream → the real model list, verbatim.
+    let upstream_ok = spawn_models_upstream(
+        StatusCode::OK,
+        r#"{"object":"list","data":[{"id":"llama3.1"},{"id":"qwen3"}]}"#,
+    )
+    .await;
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/llm/providers/probe-models",
+        Some(serde_json::json!({
+            "kind": "ollama",
+            "base_url": upstream_ok,
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["models"], serde_json::json!(["llama3.1", "qwen3"]));
+
+    // Same contract for a saved provider: GET .../providers/:name/models
+    // 502s when its upstream is down, instead of returning
+    // [default_model].
+    let mut p = provider_body("perso-ollama");
+    p["kind"] = serde_json::json!("ollama");
+    p["base_url"] = serde_json::json!(upstream_401);
+    p["default_model"] = serde_json::json!("llama3.1");
+    let (status, _) = call(&h, "POST", "/api/llm/providers", Some(p), Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/llm/providers/perso-ollama/models",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(body["error"].as_str().unwrap_or("").contains("401"));
+
+    // And the happy path for a saved provider returns the upstream list.
+    let mut p = provider_body("perso-ok");
+    p["kind"] = serde_json::json!("ollama");
+    p["base_url"] = serde_json::json!(upstream_ok);
+    p["default_model"] = serde_json::json!("llama3.1");
+    let (status, _) = call(&h, "POST", "/api/llm/providers", Some(p), Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/llm/providers/perso-ok/models",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["models"], serde_json::json!(["llama3.1", "qwen3"]));
 }

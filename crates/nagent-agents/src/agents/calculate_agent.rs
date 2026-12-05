@@ -39,7 +39,7 @@
 //! LLM arithmetic instead.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
@@ -249,10 +249,12 @@ mod tests {
         assert_eq!(agent.name(), "calculate");
         let schema = agent.parameters_schema();
         assert_eq!(schema["type"], "object");
-        assert!(schema["required"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("expression")));
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("expression"))
+        );
         assert_eq!(schema["properties"]["expression"]["maxLength"], 256);
     }
 

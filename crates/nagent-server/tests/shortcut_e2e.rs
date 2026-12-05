@@ -333,9 +333,9 @@ fn route(path: &str) -> (u16, &'static str, String) {
 
 #[test]
 fn agent_registry_contains_exactly_thirteen_shortcut_tools() {
+    use nagent_agents::AgentRegistry;
     use nagent_agents::config::AgentConfigs;
     use nagent_agents::egress::EgressPool;
-    use nagent_agents::AgentRegistry;
     let registry = AgentRegistry::from_config(&AgentConfigs::default(), true, &EgressPool::new());
     let names: Vec<String> = registry
         .iter()
@@ -491,9 +491,9 @@ fn shortcut_service_def_shape() {
 fn descriptor_build_matches_ids() {
     // Mirrors the agents-crate invariant at the server boundary:
     // every shortcut descriptor builds an agent with a matching name.
+    use nagent_agents::AgentRegistry;
     use nagent_agents::config::AgentConfigs;
     use nagent_agents::egress::EgressPool;
-    use nagent_agents::AgentRegistry;
     let registry = AgentRegistry::from_config(&AgentConfigs::default(), true, &EgressPool::new());
     for tool in SHORTCUT_TOOLS {
         let agent = registry
@@ -521,8 +521,8 @@ fn descriptor_build_matches_ids() {
 /// PUT → probe → invoke → list flow over HTTP.
 #[tokio::test]
 async fn put_probe_invoke_list_flow_against_loopback() {
-    use nagent_agents::shortcut_service::SHORTCUT_SERVICE;
     use nagent_agents::ServiceRegistry;
+    use nagent_agents::shortcut_service::SHORTCUT_SERVICE;
     use nagent_server::credentials::{CredentialResolver, CredentialsKey};
 
     let fx = Fixture::start().await;
@@ -808,8 +808,8 @@ async fn put_probe_invoke_list_flow_against_loopback() {
 /// and never leaks the token in the error body.
 #[tokio::test]
 async fn probe_is_fail_closed_and_redacted() {
-    use nagent_agents::shortcut_service::SHORTCUT_SERVICE;
     use nagent_agents::ServiceRegistry;
+    use nagent_agents::shortcut_service::SHORTCUT_SERVICE;
     use nagent_server::credentials::{CredentialResolver, CredentialsKey};
 
     let auth_store = temp_store().await;
@@ -921,8 +921,8 @@ async fn boot_dashboard_app_with_seed(
     fx: &Fixture,
     seed_fields: serde_json::Value,
 ) -> (axum::Router, String, Arc<nagent_server::AppState>) {
-    use nagent_agents::shortcut_service::SHORTCUT_SERVICE;
     use nagent_agents::ServiceRegistry;
+    use nagent_agents::shortcut_service::SHORTCUT_SERVICE;
     use nagent_server::credentials::{CredentialResolver, CredentialsKey};
 
     let auth_store = temp_store().await;
@@ -1120,7 +1120,7 @@ async fn stories_dashboard_endpoints_against_loopback() {
     let fx = Fixture::start().await;
     let (app, bearer, _state) = boot_dashboard_app(&fx).await;
     macro_rules! get {
-        ($uri:expr) => {
+        ($uri:expr_2021) => {
             get(app.clone(), &bearer, $uri).await
         };
     }

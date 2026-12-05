@@ -18,10 +18,10 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request as HttpRequest, StatusCode};
 
+use nagent_server::AppState;
 use nagent_server::config::{AuthBackendKind, AuthConfig, AuthDbConfig, LlmConfig, LlmProvider};
 use nagent_server::http::build_router;
 use nagent_server::testing::app_state;
-use nagent_server::AppState;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -373,8 +373,8 @@ async fn features_anonymous_returns_401_when_auth_enabled() {
 /// on the Ollama host sees it in the dropdown immediately.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn features_llm_models_reflects_upstream_list() {
-    use axum::routing::get;
     use axum::Router;
+    use axum::routing::get;
 
     // Mock upstream that serves a deterministic three-model list.
     // Returning the OpenAI-compatible `{ object: "list", data: [...] }`
@@ -436,6 +436,7 @@ async fn features_llm_models_reflects_upstream_list() {
         allow_user_reply_language: true,
         allow_user_memory: true,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 4,
         llm_max_auto_continues: 0,
         ollama_num_predict: None,
@@ -546,6 +547,7 @@ async fn features_llm_models_falls_back_when_upstream_unreachable() {
         allow_user_reply_language: true,
         allow_user_memory: true,
         allow_user_shortcut_language: true,
+        allow_permanent_tool_permissions: true,
         llm_max_tool_rounds: 4,
         llm_max_auto_continues: 0,
         ollama_num_predict: None,

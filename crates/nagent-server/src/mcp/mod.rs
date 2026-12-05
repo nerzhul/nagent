@@ -27,8 +27,8 @@ use std::sync::Arc;
 
 use dashmap::DashMap;
 use nagent_agents::agents::mcp::{
-    mcp_server_source, set_mcp_server_source, McpClientCache, McpEndpoint, McpServerSource,
-    McpToolAgent, McpToolSpec,
+    McpClientCache, McpEndpoint, McpServerSource, McpToolAgent, McpToolSpec, mcp_server_source,
+    set_mcp_server_source,
 };
 use nagent_agents::tools_router::ToolsRouter;
 use nagent_agents::{Agent, AgentError, AgentRegistry, McpAgentConfig, McpAuthKind, McpUserServer};
@@ -306,12 +306,11 @@ async fn resolve_registration_token(
         Some(v) => nagent_agents::agents::mcp::token_expires_within(v.expose_secret(), 60),
         None => false,
     };
-    if expired {
-        if let Some(t) =
+    if expired
+        && let Some(t) =
             refresh_oauth_access_token(store, key, user_id, &row.name, &row.url, cfg).await?
-        {
-            return Ok(Some(t));
-        }
+    {
+        return Ok(Some(t));
     }
     Ok(token)
 }
@@ -456,10 +455,10 @@ pub async fn ensure_user_servers_registered(
             continue;
         }
         let cooldown_key = (user_id, row.name.clone());
-        if let Some(last) = state.retry_cooldown.get(&cooldown_key) {
-            if last.elapsed() < LAZY_RETRY_COOLDOWN {
-                continue;
-            }
+        if let Some(last) = state.retry_cooldown.get(&cooldown_key)
+            && last.elapsed() < LAZY_RETRY_COOLDOWN
+        {
+            continue;
         }
         let server_name = row.name.clone();
         state

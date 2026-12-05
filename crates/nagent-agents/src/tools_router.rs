@@ -379,7 +379,7 @@ mod tests {
     use super::*;
     use crate::agents::{Agent, AgentError, AgentRegistry, UserContext};
     use async_trait::async_trait;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     /// Stub agent for tests. The `name()` becomes the lookup
     /// key; everything else is read-only.
@@ -479,8 +479,7 @@ mod tests {
     fn x_timeline() -> StubAgent {
         StubAgent {
             name: "x_timeline",
-            description:
-                "Read the X (Twitter) home timeline of the user's connected X account via \
+            description: "Read the X (Twitter) home timeline of the user's connected X account via \
                           the v2 API. Returns ~20 most recent posts, pre-sorted newest-first.",
             keywords: &["twitter", "tweets", "x_account"],
         }
@@ -488,8 +487,7 @@ mod tests {
     fn caldav_list_events() -> StubAgent {
         StubAgent {
             name: "caldav_list_events",
-            description:
-                "List events from the user's CalDAV calendar in a time range. Returns JSON \
+            description: "List events from the user's CalDAV calendar in a time range. Returns JSON \
                           with `events[]` (uid, summary, start, end, description, location, rrule).",
             keywords: &["calendar", "events", "agenda"],
         }

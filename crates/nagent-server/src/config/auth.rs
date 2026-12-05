@@ -10,7 +10,7 @@
 //! knobs.
 
 use crate::config::file::TomlAuthConfig;
-use crate::config::{env_opt, resolve_csv, resolve_opt_string, resolve_primitive, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_csv, resolve_opt_string, resolve_primitive};
 
 /// Authentication & user-identity subsystem .
 #[derive(Debug, Clone)]
@@ -489,15 +489,15 @@ fn resolve_db_url(
     backend: &str,
     read: impl Fn(&str) -> Option<String>,
 ) -> String {
-    if let Some(url) = explicit {
-        if !url.is_empty() {
-            return url;
-        }
+    if let Some(url) = explicit
+        && !url.is_empty()
+    {
+        return url;
     }
-    if backend == "postgres" {
-        if let Some(url) = postgres_url_from_pg_env(&read) {
-            return url;
-        }
+    if backend == "postgres"
+        && let Some(url) = postgres_url_from_pg_env(&read)
+    {
+        return url;
     }
     String::new()
 }

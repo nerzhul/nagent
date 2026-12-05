@@ -7,12 +7,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::model::{Graph, NodeCategory};
-use crate::render::{render_template, PortValue};
+use crate::render::{PortValue, render_template};
 use crate::runtime::{LlmRequest, NodeOutput, RunCtx, RunEvent, RunResult, Runtime, RuntimeError};
-use crate::validate::{validate_graph, ValidationError, ValidationLimits};
+use crate::validate::{ValidationError, ValidationLimits, validate_graph};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -392,7 +392,9 @@ mod tests {
             .collect();
         assert_eq!(
             kinds,
-            vec!["started", "output", "started", "output", "started", "output", "finished"]
+            vec![
+                "started", "output", "started", "output", "started", "output", "finished"
+            ]
         );
     }
 
@@ -457,9 +459,11 @@ mod tests {
             .unwrap();
         assert!(result.warnings.iter().any(|w| w.contains("llm")));
         assert_eq!(result.outputs["out"].text, "");
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, RunEvent::NodeSkipped { .. })));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, RunEvent::NodeSkipped { .. }))
+        );
     }
 
     #[tokio::test]

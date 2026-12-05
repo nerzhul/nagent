@@ -37,11 +37,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::{header, HeaderValue, StatusCode};
-use axum::routing::{get, post};
 use axum::Router;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::routing::{get, post};
 // stt_core is no longer imported here — the phase-5.B test
 // builder creates the backend + worker pool internally.
+use nagent_agents::DictionaryAgentConfig;
+use nagent_agents::ServiceRegistry;
+use nagent_agents::WikipediaAgentConfig;
 #[cfg(feature = "calculate-agent")]
 use nagent_agents::agents::calculate_agent::CalculateAgent;
 #[cfg(feature = "datetime-agent")]
@@ -58,9 +61,6 @@ use nagent_agents::agents::weather_agent::WeatherAgent;
 use nagent_agents::agents::web_fetch::WebFetchAgent;
 #[cfg(feature = "wikipedia-agent")]
 use nagent_agents::agents::wikipedia_agent::WikipediaAgent;
-use nagent_agents::DictionaryAgentConfig;
-use nagent_agents::ServiceRegistry;
-use nagent_agents::WikipediaAgentConfig;
 use nagent_server::agents::UserContext;
 use nagent_server::agents::{Agent, AgentRegistry};
 use nagent_server::config::{
@@ -257,6 +257,7 @@ fn make_server_cfg(upstream_url: String) -> ServerConfig {
             allow_user_reply_language: true,
             allow_user_memory: true,
             allow_user_shortcut_language: true,
+            allow_permanent_tool_permissions: true,
             llm_max_tool_rounds: 4,
             llm_max_auto_continues: 0,
             ollama_num_predict: None,
@@ -978,10 +979,12 @@ async fn stock_agent_parses_csv_with_loopback_fixture() {
     let agent = agents.get("get_stock_quote").unwrap();
     assert_eq!(agent.name(), "get_stock_quote");
     let schema = agent.parameters_schema();
-    assert!(schema["required"]
-        .as_array()
-        .unwrap()
-        .contains(&serde_json::json!("ticker")));
+    assert!(
+        schema["required"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("ticker"))
+    );
 }
 
 #[cfg(feature = "stock-agent")]

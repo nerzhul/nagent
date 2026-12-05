@@ -692,11 +692,13 @@ mod documents {
             .unwrap();
         let other_docs = db.for_user(other).documents();
         assert_eq!(other_docs.count_for_session(session).await.unwrap(), 0);
-        assert!(other_docs
-            .get_for_session(id, session)
-            .await
-            .expect("get")
-            .is_none());
+        assert!(
+            other_docs
+                .get_for_session(id, session)
+                .await
+                .expect("get")
+                .is_none()
+        );
         // Delete by the original user returns the disk path.
         let path = docs.delete(id, session).await.expect("delete");
         assert_eq!(path.expect("path").to_string_lossy(), "/tmp/test.txt");
@@ -804,11 +806,12 @@ mod documents {
 
         // Unknown filename in the right session returns None
         // (the caller converts that to InvalidArguments).
-        assert!(docs
-            .find_by_original_name(session, "nope.pdf")
-            .await
-            .expect("lookup")
-            .is_none());
+        assert!(
+            docs.find_by_original_name(session, "nope.pdf")
+                .await
+                .expect("lookup")
+                .is_none()
+        );
     }
 
     #[cfg(feature = "db-sqlite")]
@@ -908,19 +911,23 @@ mod credentials {
             .await
             .unwrap();
         let other_creds = db.for_user(other).credentials();
-        assert!(other_creds
-            .fetch("github", "only")
-            .await
-            .expect("fetch")
-            .is_none());
+        assert!(
+            other_creds
+                .fetch("github", "only")
+                .await
+                .expect("fetch")
+                .is_none()
+        );
         // delete_service clears the row.
         let deleted = creds.delete_service("github").await.expect("delete");
         assert_eq!(deleted, 1);
-        assert!(creds
-            .fetch("github", "only")
-            .await
-            .expect("fetch")
-            .is_none());
+        assert!(
+            creds
+                .fetch("github", "only")
+                .await
+                .expect("fetch")
+                .is_none()
+        );
     }
 
     #[cfg(feature = "db-sqlite")]
@@ -1504,11 +1511,13 @@ mod github_cache {
         let cache = &db.admin().github_cache;
 
         // Miss on an empty table.
-        assert!(cache
-            .get(alice, "default", "github_me", "h1")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            cache
+                .get(alice, "default", "github_me", "h1")
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         cache
             .put(&entry(alice, "default", "github_me", "h1", "{\"ok\":true}"))
@@ -1563,16 +1572,20 @@ mod github_cache {
                 .payload,
             "{\"ok\":4}"
         );
-        assert!(cache
-            .get(bob, "work", "github_me", "h1")
-            .await
-            .unwrap()
-            .is_none());
-        assert!(cache
-            .get(alice, "default", "github_list_repos", "h1")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            cache
+                .get(bob, "work", "github_me", "h1")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            cache
+                .get(alice, "default", "github_list_repos", "h1")
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         // touch refreshes fetched_at/expires_at without rewriting
         // the payload; touching a missing key is a no-op (0 rows).
@@ -1611,16 +1624,20 @@ mod github_cache {
         cache.put(&expired).await.unwrap();
         let removed = cache.delete_expired(chrono::Utc::now()).await.unwrap();
         assert_eq!(removed, 1);
-        assert!(cache
-            .get(alice, "default", "github_list_repos", "h9")
-            .await
-            .unwrap()
-            .is_none());
-        assert!(cache
-            .get(alice, "default", "github_me", "h1")
-            .await
-            .unwrap()
-            .is_some());
+        assert!(
+            cache
+                .get(alice, "default", "github_list_repos", "h9")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            cache
+                .get(alice, "default", "github_me", "h1")
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 }
 
@@ -1678,13 +1695,14 @@ mod mcp_servers {
         );
 
         // Cross-user invisibility: bob cannot see or delete alice's row.
-        assert!(db
-            .for_user(bob)
-            .mcp_servers()
-            .get("sandbox")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            db.for_user(bob)
+                .mcp_servers()
+                .get("sandbox")
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             db.for_user(bob)
                 .mcp_servers()
@@ -1722,13 +1740,14 @@ mod mcp_servers {
                 .unwrap(),
             1
         );
-        assert!(db
-            .for_user(alice)
-            .mcp_servers()
-            .list()
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            db.for_user(alice)
+                .mcp_servers()
+                .list()
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[cfg(feature = "db-sqlite")]
@@ -1783,13 +1802,14 @@ mod mcp_servers {
         );
 
         // Cross-user invisibility: bob cannot see or delete alice's row.
-        assert!(db
-            .for_user(bob)
-            .llm_providers()
-            .get("perso-openai")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            db.for_user(bob)
+                .llm_providers()
+                .get("perso-openai")
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             db.for_user(bob)
                 .llm_providers()
@@ -1823,13 +1843,14 @@ mod mcp_servers {
                 .unwrap(),
             1
         );
-        assert!(db
-            .for_user(alice)
-            .llm_providers()
-            .list()
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            db.for_user(alice)
+                .llm_providers()
+                .list()
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[cfg(feature = "db-sqlite")]
@@ -1931,13 +1952,14 @@ mod blueprints {
         assert_eq!(got.id, created.id);
 
         // Cross-user: invisible (None), not an error.
-        assert!(db
-            .for_user(bob)
-            .blueprints()
-            .get("pr-review")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            db.for_user(bob)
+                .blueprints()
+                .get("pr-review")
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         let updated = db
             .for_user(alice)
@@ -2091,13 +2113,14 @@ mod blueprints {
             .delete("pipe")
             .await
             .unwrap();
-        assert!(db
-            .for_user(alice)
-            .tasks()
-            .get("review")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            db.for_user(alice)
+                .tasks()
+                .get("review")
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -2169,5 +2192,133 @@ mod blueprints {
             .await
             .unwrap();
         assert_eq!(changed, 0);
+    }
+}
+
+// ---- tool_permissions (plan 1796470390095) -------------------------------
+
+#[cfg(test)]
+mod tool_permissions {
+    use super::*;
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn grant_is_idempotent_and_scoped_per_user() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice-tp@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bob = db
+            .admin()
+            .users
+            .create("bob-tp@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+
+        // First grant inserts, second is a no-op returning false.
+        assert!(
+            db.for_user(alice)
+                .tool_permissions()
+                .grant("caldav_create_event")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !db.for_user(alice)
+                .tool_permissions()
+                .grant("caldav_create_event")
+                .await
+                .unwrap()
+        );
+        assert!(
+            db.for_user(alice)
+                .tool_permissions()
+                .grant("web_fetch")
+                .await
+                .unwrap()
+        );
+
+        assert!(
+            db.for_user(alice)
+                .tool_permissions()
+                .has("caldav_create_event")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !db.for_user(alice)
+                .tool_permissions()
+                .has("email_send")
+                .await
+                .unwrap()
+        );
+
+        // Cross-user invisibility: bob neither sees nor can revoke
+        // alice's rows.
+        assert!(
+            !db.for_user(bob)
+                .tool_permissions()
+                .has("caldav_create_event")
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            db.for_user(bob)
+                .tool_permissions()
+                .revoke("caldav_create_event")
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(
+            db.for_user(alice)
+                .tool_permissions()
+                .list()
+                .await
+                .unwrap()
+                .iter()
+                .any(|r| r.tool_name == "caldav_create_event")
+        );
+
+        // List is scoped and carries the row shape.
+        let rows = db.for_user(alice).tool_permissions().list().await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| !r.id.is_nil()));
+        assert!(
+            db.for_user(bob)
+                .tool_permissions()
+                .list()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Revoke removes exactly the caller's row.
+        assert_eq!(
+            db.for_user(alice)
+                .tool_permissions()
+                .revoke("web_fetch")
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.for_user(alice)
+                .tool_permissions()
+                .revoke("web_fetch")
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(
+            !db.for_user(alice)
+                .tool_permissions()
+                .has("web_fetch")
+                .await
+                .unwrap()
+        );
     }
 }

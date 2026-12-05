@@ -64,7 +64,7 @@
 //! log aggregator.
 
 use axum::extract::{ConnectInfo, Request};
-use axum::http::{header, HeaderValue};
+use axum::http::{HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use std::net::SocketAddr;
@@ -271,7 +271,7 @@ pub async fn access_log_middleware(req: Request, next: Next) -> Response {
     // so spaces and embedded quotes in `path` (rare) and
     // `user_agent` (always) are properly quoted in the line.
     macro_rules! access_log {
-        ($lvl:expr) => {
+        ($lvl:expr_2021) => {
             tracing::event!(
                 $lvl,
                 event = "http.access",

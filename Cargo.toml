@@ -15,13 +15,15 @@ members = [
 
 [workspace.package]
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 # SPDX-License-Identifier: LicenseRef-OpenCore-Source-Available-1.0
 # See the LICENSE file at the root of the repository for the full terms.
 license = "LicenseRef-OpenCore-Source-Available-1.0"
-# MSRV is 1.94 (pinned by the `rust:1.94-bookworm` builder image in the
-# Dockerfile); declared there rather than via `workspace.package` so
-# cargo does not warn about an unused workspace field.
+# MSRV is 1.100 (pinned by the `rust:1.100-bookworm` builder image in the
+# Dockerfile and by the CI toolchain); declared there rather than via
+# `workspace.package` so cargo does not warn about an unused workspace field.
+# Edition 2024 needs Rust 1.85+, and `sqlx` 0.9 needs 1.94+, so 1.100 is the
+# binding constraint for this workspace.
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

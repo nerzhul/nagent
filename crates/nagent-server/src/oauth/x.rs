@@ -26,8 +26,8 @@ use serde::Deserialize;
 
 use crate::credentials::crypto::encrypt as vault_encrypt;
 use crate::credentials::key::CredentialsKey;
-use crate::oauth::refresh::{RefreshTokenClient, RefreshTokenError, TokenSet};
 use crate::oauth::StateStore;
+use crate::oauth::refresh::{RefreshTokenClient, RefreshTokenError, TokenSet};
 
 use nagent_db::NewAuthEvent;
 

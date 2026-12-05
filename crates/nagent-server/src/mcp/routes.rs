@@ -32,18 +32,18 @@ use axum::routing::{get, post};
 use axum::{Extension as AxumExtension, Json, Router};
 use nagent_db::{NewAuthEvent, NewMcpServer};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use nagent_agents::agents::mcp::McpEndpoint;
 use nagent_agents::egress::{EgressClient, EgressConfig, EgressError};
 use secrecy::ExposeSecret;
 
+use crate::AppState;
 use crate::auth::error::AuthError;
 use crate::auth::middleware::check_csrf;
 use crate::auth::session::AuthUser;
 use crate::config::agents::is_valid_mcp_server_name;
-use crate::mcp::{register_user_server, unregister_user_server, McpState};
-use crate::AppState;
+use crate::mcp::{McpState, register_user_server, unregister_user_server};
 
 /// Max length of a server URL accepted on the wire.
 const MAX_URL_BYTES: usize = nagent_db::mcp_servers::MAX_MCP_URL_BYTES;
@@ -168,15 +168,15 @@ fn validate_body(
         other => {
             return Err(AuthError::BadRequest(format!(
                 "`auth` must be \"none\", \"bearer\" or \"oauth\", got {other:?}"
-            )))
+            )));
         }
     };
-    if let Some(t) = &body.token {
-        if t.trim().is_empty() || t.len() > 4096 {
-            return Err(AuthError::BadRequest(
-                "`token` must be 1-4096 bytes when present".into(),
-            ));
-        }
+    if let Some(t) = &body.token
+        && (t.trim().is_empty() || t.len() > 4096)
+    {
+        return Err(AuthError::BadRequest(
+            "`token` must be 1-4096 bytes when present".into(),
+        ));
     }
     if body.tool_allowlist.len() > 256 {
         return Err(AuthError::BadRequest(
@@ -514,27 +514,27 @@ pub async fn update_server(
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
     // Rename: move the vault token to the new service name.
-    if updated.name != old_name {
-        if let Ok(Some(old_tok)) = saved_token(&state, user.id, &old_name).await {
-            let sealed = crate::credentials::crypto::encrypt(
-                auth.credentials_key
-                    .as_ref()
-                    .ok_or(AuthError::Internal("no credentials key".into()))?,
-                old_tok.expose_secret(),
+    if updated.name != old_name
+        && let Ok(Some(old_tok)) = saved_token(&state, user.id, &old_name).await
+    {
+        let sealed = crate::credentials::crypto::encrypt(
+            auth.credentials_key
+                .as_ref()
+                .ok_or(AuthError::Internal("no credentials key".into()))?,
+            old_tok.expose_secret(),
+        )
+        .map_err(|e| AuthError::Internal(format!("re-encrypt mcp token: {e}")))?;
+        let new_service = format!("mcp_{}", updated.name);
+        auth.store
+            .for_user(user.id)
+            .credentials()
+            .upsert(
+                &new_service,
+                &[("access_token".to_string(), sealed.nonce, sealed.ciphertext)],
             )
-            .map_err(|e| AuthError::Internal(format!("re-encrypt mcp token: {e}")))?;
-            let new_service = format!("mcp_{}", updated.name);
-            auth.store
-                .for_user(user.id)
-                .credentials()
-                .upsert(
-                    &new_service,
-                    &[("access_token".to_string(), sealed.nonce, sealed.ciphertext)],
-                )
-                .await
-                .map_err(AuthError::from)?;
-            drop_token(&state, user.id, &old_name).await?;
-        }
+            .await
+            .map_err(AuthError::from)?;
+        drop_token(&state, user.id, &old_name).await?;
     }
     if token.is_some() {
         store_token(&state, user.id, &updated.name, token.as_deref()).await?;

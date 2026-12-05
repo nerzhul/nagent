@@ -15,9 +15,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
-use axum::Router;
 
 use crate::AppState;
 
@@ -328,6 +328,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(shortcut_probe_workflows_routes)
             .merge(shortcut_api_routes)
             .merge(mount_memories(state.clone()))
+            .merge(mount_tool_permissions(state.clone()))
             .merge(mount_blueprints(state.clone()))
             .merge(mount_llm_providers())
             .layer(auth_layer);
@@ -514,6 +515,17 @@ fn mount_tts(state: Arc<AppState>) -> Router<Arc<AppState>> {
 /// state.config.auth.enabled { ... }` block.
 fn mount_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::memories::routes::build_memories_router(state)
+}
+
+/// Permanent tool permissions — `GET /api/tool-permissions` and
+/// `DELETE /api/tool-permissions/:tool_name` (plan 1796470390095).
+/// Same mounting contract as `mount_memories`: only fires inside the
+/// `auth.enabled` block, so the protected subtree's `RequireAuth` +
+/// CSRF middleware applies automatically. Mounts nothing when the
+/// operator kill-switch `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS=false`
+/// is set.
+fn mount_tool_permissions(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    crate::tool_permissions::routes::build_tool_permissions_router(state)
 }
 
 /// Blueprints + tasks — `/api/blueprints*`, `/api/tasks*` (plan

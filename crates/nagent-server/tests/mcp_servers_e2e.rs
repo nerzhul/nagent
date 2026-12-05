@@ -547,10 +547,10 @@ async fn spawn_mock_mcp() -> std::net::SocketAddr {
                         return;
                     }
                     buf.extend_from_slice(&tmp[..n]);
-                    if header_end.is_none() {
-                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            header_end = Some(pos + 4);
-                        }
+                    if header_end.is_none()
+                        && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
                     }
                     if let Some(h) = header_end {
                         let headers = String::from_utf8_lossy(&buf[..h]).to_string();

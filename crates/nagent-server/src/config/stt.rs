@@ -30,7 +30,7 @@
 use std::path::PathBuf;
 
 use crate::config::file::TomlSttConfig;
-use crate::config::{env_opt, resolve_primitive, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_primitive};
 
 /// Runtime configuration of the WebSocket STT pipeline.
 #[derive(Debug, Clone)]

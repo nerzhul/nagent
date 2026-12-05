@@ -27,7 +27,7 @@
 //! `echo_on_edit: true` so the form re-fills cleanly on a typo fix.
 
 use crate::services::{
-    FieldDef, FieldKind, SelectOption, ServiceDef, ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD,
+    ECHO_ON_EDIT_NON_PASSWORD, ECHO_ON_EDIT_PASSWORD, FieldDef, FieldKind, SelectOption, ServiceDef,
 };
 
 /// Closed enumeration of IMAP `tls_mode` values. The user

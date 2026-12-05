@@ -6,7 +6,7 @@
 //! dependency on `nagent_db` or the on-disk storage layout.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agents::{Agent, AgentError, DocumentShape, DocumentSource, PageRange, UserContext};
 
@@ -196,7 +196,9 @@ impl Agent for ReadDocumentAgent {
                            marker regardless of page_range"
                     )
                 } else {
-                    json!("make additional read_document calls with different page_range arguments to read further sections")
+                    json!(
+                        "make additional read_document calls with different page_range arguments to read further sections"
+                    )
                 };
                 data.insert("hint".into(), hint);
             }
@@ -410,7 +412,7 @@ fn parse_page_range(raw: &str, max_pages: u32) -> Result<PageRange, AgentError> 
         _ => {
             return Err(AgentError::InvalidArguments(format!(
                 "invalid page_range `{raw}`; expected `N` or `N-M` (1-indexed)"
-            )))
+            )));
         }
     };
     let span = end - start + 1;

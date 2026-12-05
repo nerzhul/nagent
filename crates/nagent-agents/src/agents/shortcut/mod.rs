@@ -70,8 +70,8 @@ pub(crate) use nagent_shortcut::{
 
 use serde_json::Value;
 
-use crate::agents::{AgentError, ConfirmationDecision, UserContext};
 use crate::ShortcutAgentConfig;
+use crate::agents::{AgentError, ConfirmationDecision, UserContext};
 
 /// Run one tool end-to-end: cache lookup → authenticated GET →
 /// projection → JSON encode → cache store. `project` receives
@@ -368,13 +368,15 @@ mod tests {
             .unwrap(),
             "done"
         );
-        assert!(parse_enum(
-            &json!({"state": "merged"}),
-            "state",
-            &["unstarted", "started", "done"],
-            "all"
-        )
-        .is_err());
+        assert!(
+            parse_enum(
+                &json!({"state": "merged"}),
+                "state",
+                &["unstarted", "started", "done"],
+                "all"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -443,22 +445,30 @@ mod tests {
 
     #[tokio::test]
     async fn load_language_absent_blank_or_auto_is_none() {
-        assert!(load_language(&ctx_with_language(""))
-            .await
-            .unwrap()
-            .is_none());
-        assert!(load_language(&ctx_with_language("   "))
-            .await
-            .unwrap()
-            .is_none());
-        assert!(load_language(&ctx_with_language("auto"))
-            .await
-            .unwrap()
-            .is_none());
-        assert!(load_language(&ctx_with_language("Auto"))
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            load_language(&ctx_with_language(""))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            load_language(&ctx_with_language("   "))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            load_language(&ctx_with_language("auto"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            load_language(&ctx_with_language("Auto"))
+                .await
+                .unwrap()
+                .is_none()
+        );
         // A truly absent vault row (CredentialsMissing) → None, not an error.
         struct NoRows;
         #[async_trait::async_trait]
@@ -506,8 +516,8 @@ mod tests {
 #[cfg(test)]
 mod loopback {
     use super::*;
-    use crate::agents::{Agent, SecretSource, UserContext};
     use crate::ServiceRegistry;
+    use crate::agents::{Agent, SecretSource, UserContext};
     use serde_json::json;
     use std::net::SocketAddr;
     use std::sync::{Arc, Mutex};
@@ -1148,10 +1158,12 @@ mod loopback {
         let parsed: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed["ok"], true);
         assert_eq!(parsed["data"]["story"]["id"], 101);
-        assert!(parsed["data"]["description"]
-            .as_str()
-            .unwrap()
-            .ends_with("…[truncated]"));
+        assert!(
+            parsed["data"]["description"]
+                .as_str()
+                .unwrap()
+                .ends_with("…[truncated]")
+        );
         assert_eq!(parsed["data"]["comments"][0]["text"], "looks good");
         // Two upstream calls: the story + its comments.
         assert_eq!(fx.requests().len(), 2);
@@ -1285,10 +1297,12 @@ mod loopback {
             "12345678-9012-3456-7890-123456789012"
         );
         assert_eq!(payload["workflow_state_id"], 500000002);
-        assert!(v["data"]["publish_hint"]
-            .as_str()
-            .unwrap()
-            .contains("preview=false"));
+        assert!(
+            v["data"]["publish_hint"]
+                .as_str()
+                .unwrap()
+                .contains("preview=false")
+        );
 
         // The resolution reads happened, but NO write reached upstream.
         let reqs = fx.requests();
@@ -1628,13 +1642,17 @@ mod loopback {
     }
 
     fn set_oauth_env(token_url: &str) {
-        std::env::set_var("SHORTCUT_OAUTH_CLIENT_ID", "test-client-id");
-        std::env::set_var("SHORTCUT_OAUTH_TOKEN_URL", token_url);
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("SHORTCUT_OAUTH_CLIENT_ID", "test-client-id") };
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("SHORTCUT_OAUTH_TOKEN_URL", token_url) };
     }
 
     fn clear_oauth_env() {
-        std::env::remove_var("SHORTCUT_OAUTH_CLIENT_ID");
-        std::env::remove_var("SHORTCUT_OAUTH_TOKEN_URL");
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::remove_var("SHORTCUT_OAUTH_CLIENT_ID") };
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::remove_var("SHORTCUT_OAUTH_TOKEN_URL") };
     }
 
     #[tokio::test]

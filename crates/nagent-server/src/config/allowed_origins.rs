@@ -8,7 +8,7 @@
 //! derivation rules.
 
 use crate::config::file::TomlAllowedOriginsConfig;
-use crate::config::{env_opt, resolve_csv, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_csv};
 
 /// `[server].allowed_origins` knobs.
 #[derive(Debug, Clone, Default)]

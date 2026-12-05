@@ -1,7 +1,7 @@
 //! `github_get_repo` — `GET /repos/{owner}/{repo}`.
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::GithubClient;
 use super::{

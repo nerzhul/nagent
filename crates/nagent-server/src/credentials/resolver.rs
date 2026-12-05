@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use crate::credentials::crypto::{decrypt, decrypt_row, encrypt, CryptoError, EncryptedSecret};
+use crate::credentials::crypto::{CryptoError, EncryptedSecret, decrypt, decrypt_row, encrypt};
 use crate::credentials::key::CredentialsKey;
 use nagent_agents::{AgentError, SecretSink};
 use nagent_db::NewAuthEvent;

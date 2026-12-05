@@ -54,10 +54,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 
-use super::local_fs::{ensure_enabled, roots_description, FsSandbox};
+use super::local_fs::{FsSandbox, ensure_enabled, roots_description};
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::{LocalExecAgentConfig, LocalFsAgentConfig};
 
@@ -781,10 +781,12 @@ mod tests {
         assert_eq!(v["ok"], true);
         assert_eq!(v["data"]["exit_code"], 0);
         assert_eq!(v["data"]["timed_out"], false);
-        assert!(v["data"]["stdout"]
-            .as_str()
-            .unwrap()
-            .contains("hello-from-exec"));
+        assert!(
+            v["data"]["stdout"]
+                .as_str()
+                .unwrap()
+                .contains("hello-from-exec")
+        );
         assert_eq!(v["data"]["command"], "printf hello-from-exec");
     }
 
@@ -804,10 +806,12 @@ mod tests {
         let v: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["ok"], true);
         assert_ne!(v["data"]["exit_code"], 0);
-        assert!(v["data"]["stderr"]
-            .as_str()
-            .unwrap()
-            .contains("no-such-file"));
+        assert!(
+            v["data"]["stderr"]
+                .as_str()
+                .unwrap()
+                .contains("no-such-file")
+        );
     }
 
     #[tokio::test]

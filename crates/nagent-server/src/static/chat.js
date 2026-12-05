@@ -94,6 +94,12 @@ import {
   saveToServer as savePreferencesToServer,
   defaults as preferenceDefaults,
 } from "/static/preferences.js";
+import {
+  markdownToHtml,
+  decorateSafeLinks,
+  renderMathInDom,
+} from "/static/vue-components.js";
+import { safeHttpsUrl } from "/static/vue-support.js";
 
 // ---- Chat session id (server-minted) ---------------------------------------
 //
@@ -114,7 +120,7 @@ async function ensureServerSessionId() {
   if (serverSessionPromise) return serverSessionPromise;
   serverSessionPromise = (async () => {
     try {
-      const rawCached = localStorage.getItem(SERVER_SESSION_STORAGE_KEY);
+      const rawCached = lsGet(SERVER_SESSION_STORAGE_KEY);
       if (rawCached) serverSessionId = rawCached;
       if (serverSessionId) return serverSessionId;
       const resp = await fetch("/v1/chat/session", {
@@ -148,7 +154,7 @@ async function ensureServerSessionId() {
       }
       serverSessionId = body.id;
       try {
-        localStorage.setItem(SERVER_SESSION_STORAGE_KEY, serverSessionId);
+        lsSet(SERVER_SESSION_STORAGE_KEY, serverSessionId);
       } catch (e) {
         // localStorage can throw under quota pressure; the
         // session id is still cached in-memory for this page
@@ -168,11 +174,7 @@ async function ensureServerSessionId() {
 
 async function refreshServerSessionId() {
   serverSessionId = "";
-  try {
-    localStorage.removeItem(SERVER_SESSION_STORAGE_KEY);
-  } catch (e) {
-    /* ignore */
-  }
+  lsRemove(SERVER_SESSION_STORAGE_KEY);
   return ensureServerSessionId();
 }
 
@@ -212,131 +214,6 @@ export {
 // `nagent.chat.history`. `migrateLegacy()` wraps that list into a
 // single session on first boot and removes the old key, so a reload
 // from an older build keeps the user's conversation.
-
-// ---- Markdown rendering ----------------------------------------------------
-//
-// The LLM replies arrive as a token stream, but the user expects nicely
-// formatted output (lists, code blocks, bold, etc.) by the time the
-// reply is done. We parse the accumulated text with `marked` and
-// sanitize the resulting HTML with `DOMPurify` before assigning it to
-// the bubble's `innerHTML`. Both libraries are vendored under
-// `static/vendor/` and exposed as globals by index.html, so we use the
-// globals directly instead of importing (they ship as classic scripts,
-// not ES modules).
-//
-// Streaming UX: re-parsing and re-sanitizing the full accumulated text
-// on every token would be wasteful and could cause visible flicker if
-// partial markdown is re-rendered into slightly different shapes. We
-// coalesce updates via `requestAnimationFrame` so each animation frame
-// sees at most one render, and we schedule the next frame lazily —
-// tokens arriving faster than 60 fps only produce one render per frame
-// anyway.
-//
-// User bubbles and error bubbles stay as plain `textContent`: we never
-// render user input as markdown (to avoid confusing the user about what
-// is "trusted"), and error messages are developer-facing text that
-// shouldn't be parsed as markdown.
-
-// Probe the vendor scripts once at module load. They are classic
-// `<script>` tags in `<head>` that run before any `<body>` content, so
-// this check is normally true — but a partial deploy / CDN failure /
-// strict CSP could leave them undefined. `renderMarkdown` then degrades
-// to a manually-escaped plain-text render instead of crashing the
-// chat on the first reply.
-const MARKDOWN_AVAILABLE =
-  typeof window.marked?.parse === "function"
-  && typeof window.DOMPurify?.sanitize === "function";
-
-// KaTeX auto-render is loaded as a `defer` script in `<head>`. The
-// `renderMathInElement` helper walks a DOM subtree and rewrites every
-// `$...$`, `$$...$$`, `\(...\)`, `\[...\]` block into a KaTeX span.
-// We probe at module load the same way we do for marked/DOMPurify —
-// when the math bundle fails to load (or while it is still in flight
-// on a slow connection), the markdown source falls through verbatim
-// instead of throwing.
-const KATEX_AVAILABLE =
-  typeof window.renderMathInElement === "function";
-
-// Delimiters matched by `renderMathInElement`. We keep the default
-// set: `$$…$$` and `\[…\]` for display math, `$…$` and `\(…\)` for
-// inline. `left: true` lets `\left( … \right)` auto-size braces.
-const KATEX_RENDER_OPTIONS = {
-  delimiters: [
-    { left: "$$", right: "$$", display: true },
-    { left: "$",  right: "$",  display: false },
-    { left: "\\(", right: "\\)", display: false },
-    { left: "\\[", right: "\\]", display: true },
-  ],
-  throwOnError: false, // bad LaTeX renders as red source, doesn't break the bubble
-};
-
-// Minimal HTML escaper used only when the vendor libraries fail to
-// load. We intentionally never interpolate user-controlled strings
-// into the DOM via `innerHTML` outside of `renderMarkdown`, so this
-// only ever sees the LLM's own output — but escaping it anyway keeps
-// the degraded path safe by construction.
-function escapeHtml(text) {
-  return String(text)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-// `\[ \]` → `\[\]` shorthand used by `normalizeMathDelimiters` below.
-// Kept in one place so both regexes stay in sync if we ever extend
-// the rule.
-const LATEX_CMD = /\\[a-zA-Z]+/;
-
-// Rewrite `[ ... ]` blocks that contain LaTeX commands into `\[...\]`,
-// the delimiter KaTeX's auto-render recognizes for display math.
-//
-// The chat model sometimes wraps display math in single brackets
-// (probably confusing the LaTeX bracket pair `\[...\]` with markdown
-// link syntax `[text](url)`) and produces output like:
-//
-//     [
-//     \text{foo} = \frac{a}{b}
-//     ]
-//
-// Marked has no math support, so it leaves the brackets in place —
-// KaTeX then has nothing to match against and the LaTeX source
-// renders as plain text. This pre-pass detects `[ ... ]` whose inner
-// content contains at least one `\command` and rewrites it to
-// `\[...\]`. The check on the inner content keeps real markdown links
-// like `[label](url)` untouched (their inner content has no
-// backslash) and avoids eating arbitrary bracketed prose.
-function normalizeMathDelimiters(text) {
-  // Both regexes below include a `(?!\s*\()` lookahead on the closing
-  // `]` so we don't eat the bracket pair of a real markdown link like
-  // `[\frac{a}{b}](https://example.com)` — the lookahead sees the `(`
-  // right after the `]` and refuses to rewrite.
-  //
-  // The single-line regex also carries a `(?<!\\)` lookbehind so it
-  // does not re-process the output of the multi-line regex (the
-  // multi-line pass leaves `\[...\]` blocks behind; the lookbehind
-  // sees the leading `\` and skips them).
-  //
-  // Multi-line: `[\n ... \n]` (with optional surrounding whitespace)
-  // — the format the LLM in this thread actually emits.
-  text = text.replace(
-    /\[\s*\n([\s\S]*?)\n\s*\](?!\s*\()/g,
-    (m, inner) => {
-      if (!LATEX_CMD.test(inner)) return m;
-      return `\\[\n${inner}\n\\]`;
-    },
-  );
-  // Single-line: `[\frac{a}{b}]` — defensive, in case a future model
-  // drops the newlines. Only matches when the inner starts with a
-  // backslash command so plain markdown links `[label](url)` are left
-  // alone (their inner never starts with `\`). The lookbehind skips
-  // blocks already wrapped by the multi-line pass above.
-  text = text.replace(/(?<!\\)\[(\s*\\[a-zA-Z][\s\S]*?)\](?!\s*\()/g, (m, inner) =>
-    `\\[${inner}\\]`,
-  );
-  return text;
-}
 
 // ---- Weather widget helpers ------------------------------------------------
 //
@@ -496,68 +373,6 @@ function detectWeatherMode(data) {
   return "forecast";
 }
 
-function renderMarkdown(text) {
-  if (!text) return "";
-  if (!MARKDOWN_AVAILABLE) {
-    // Vendor scripts failed to load (404, blocked, parse error). Fall
-    // back to a manually-escaped, plain-text render rather than
-    // throwing on the first reply. The user still sees the reply, just
-    // without markdown formatting. Math normalization still runs so a
-    // future vendor reload benefits from a clean source — the result
-    // is just plain text but consistent.
-    const normalized = normalizeMathDelimiters(text);
-    return escapeHtml(normalized).replace(/\n/g, "<br>");
-  }
-  // Rewrite `[ ... ]`-wrapped LaTeX into `\[...\]` so KaTeX has
-  // delimiters to match. See `normalizeMathDelimiters` for the
-  // exact rules. The marked call below runs after this rewrite.
-  const normalized = normalizeMathDelimiters(text);
-  // marked.parse returns an HTML string when called with a string input.
-  // `breaks: true` makes single newlines become `<br>` (LLMs often
-  // break lines without blank lines). `gfm: true` (default) enables
-  // GitHub-flavored features: tables, task lists, fenced code blocks.
-  const raw = window.marked.parse(normalized, { breaks: true, gfm: true });
-  return window.DOMPurify.sanitize(raw, {
-    // Anchor tags get forced-open in a new tab so a chat reply can't
-    // navigate the nagent UI away. DOMPurify honors `ADD_ATTR` for the
-    // `target` and `rel` we add below; everything else stays at the
-    // default-deny baseline.
-    ADD_ATTR: ["target", "rel"],
-  });
-}
-
-// Patch every <a> inside the bubble so it opens in a new tab with
-// `rel="noopener noreferrer"`. We do this after DOMPurify because
-// DOMPurify would strip `target`/`rel` from otherwise unsafe URLs —
-// the post-pass keeps the sanitization guarantee but adds safe-link
-// behavior for the ones DOMPurify kept.
-function decorateSafeLinks(root) {
-  const links = root.querySelectorAll("a[href]");
-  for (const a of links) {
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-  }
-}
-
-// Run KaTeX's auto-render over the bubble to convert `$…$`, `$$…$$`,
-// `\(…\)`, `\[…\]` blocks into rendered math. KaTeX edits the DOM
-// in-place (replacing the source text with a `<span class="katex">`)
-// so we don't need to track the previous render — calling it again
-// on the same subtree is a no-op because the math delimiters are
-// gone after the first pass.
-function renderMath(root) {
-  if (!KATEX_AVAILABLE) return;
-  try {
-    window.renderMathInElement(root, KATEX_RENDER_OPTIONS);
-  } catch (e) {
-    // `throwOnError: false` already swallows LaTeX syntax errors, so
-    // anything that lands here is a real bug in our call (or in the
-    // library). Log it once and keep the bubble functional rather
-    // than tearing down the stream on a transient failure.
-    console.warn("KaTeX render failed:", e);
-  }
-}
-
 const HLJS_AVAILABLE = typeof window.hljs?.highlightElement === "function";
 
 function decorateCodeBlocks(root) {
@@ -635,10 +450,10 @@ function applyMarkdown(bubbleEl, text) {
   // re-render that wiped innerHTML. Stored on the element
   // itself (not a child) so the cache survives the reset.
   bubbleEl._rawText = text;
-  bubbleEl.innerHTML = renderMarkdown(text);
+  bubbleEl.innerHTML = markdownToHtml(text);
   decorateSafeLinks(bubbleEl);
   decorateCodeBlocks(bubbleEl);
-  renderMath(bubbleEl);
+  renderMathInDom(bubbleEl);
   // `innerHTML = ...` above wiped every child including the
   // per-bubble replay / copy / edit / regenerate buttons.
   // Re-attach the ones that were already mounted (the
@@ -974,9 +789,7 @@ function ensureForkButton(bubbleEl) {
 
 function adoptServerSessionId(id) {
   serverSessionId = id;
-  try {
-    localStorage.setItem(SERVER_SESSION_STORAGE_KEY, id);
-  } catch (_e) {}
+  lsSet(SERVER_SESSION_STORAGE_KEY, id);
 }
 
 async function forkFromBubble(bubbleEl) {
@@ -1638,7 +1451,6 @@ const systemEl     = lazyEl("chat-system");
 const tempEl       = lazyEl("chat-temperature");
 const statusEl     = lazyEl("chat-status");
 const disabledNoticeEl = lazyEl("chat-disabled-notice");
-const sessionsListEl = lazyEl("chat-sessions");
 const agentsBannerEl = $("chat-agents-banner");
 const agentsBannerNamesEl = $("chat-agents-banner-names");
 // Geolocation UI handles. The initial opt-in lives in the form footer;
@@ -2152,6 +1964,14 @@ function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, args })
   always.addEventListener("click", () => {
     sendPermissionDecision(toolCallId, toolName, "always");
   });
+  const forever = document.createElement("button");
+  forever.type = "button";
+  forever.className = "chat-approval-card__button chat-approval-card__button--forever";
+  forever.textContent = "✓ Toujours autoriser";
+  if (prompt && prompt.permanent_allowed === false) forever.hidden = true;
+  forever.addEventListener("click", () => {
+    sendPermissionDecision(toolCallId, toolName, "permanent");
+  });
   const deny = document.createElement("button");
   deny.type = "button";
   deny.className = "chat-approval-card__button chat-approval-card__button--deny";
@@ -2163,6 +1983,7 @@ function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, args })
   });
   buttons.appendChild(allow);
   buttons.appendChild(always);
+  buttons.appendChild(forever);
   buttons.appendChild(deny);
   card.appendChild(buttons);
   // Post-decision summary line (hidden until the card flips to
@@ -2213,6 +2034,9 @@ function setApprovalCardState(toolCallId, kind, toolName, reason = null) {
   } else if (kind === "always") {
     result.classList.add("chat-approval-card__result--always");
     result.textContent = `✓ Toujours autoriser \`${toolName}\` pour cette session`;
+  } else if (kind === "permanent") {
+    result.classList.add("chat-approval-card__result--forever");
+    result.textContent = "✓ Toujours autorisé `" + toolName + "` — révocable dans Réglages → Outils";
   } else if (kind === "deny") {
     result.classList.add("chat-approval-card__result--deny");
     if (reason) {
@@ -3175,6 +2999,7 @@ function sendPermissionDecision(toolCallId, toolName, kind, reason = null) {
   let sentinel;
   if (kind === "allow") sentinel = `[APPROVE:${toolCallId}]`;
   else if (kind === "always") sentinel = `[APPROVE_ALWAYS:${toolName}]`;
+  else if (kind === "permanent") sentinel = `[APPROVE_PERMANENT:${toolName}]`;
   else if (kind === "deny") {
     const cleanReason = reason ? sanitizeDenyReason(reason) : "";
     sentinel = cleanReason
@@ -3191,9 +3016,11 @@ function sendPermissionDecision(toolCallId, toolName, kind, reason = null) {
   );
   if (entry) {
     entry.dataset.decision = kind === "allow" ? "allow"
-      : kind === "always" ? "always" : "deny";
+      : kind === "always" ? "always"
+      : kind === "permanent" ? "permanent" : "deny";
     entry.dataset.state = kind === "deny" ? "denied"
-      : kind === "always" ? "approved-always" : "approved";
+      : kind === "always" ? "approved-always"
+      : kind === "permanent" ? "approved-permanent" : "approved";
   }
   // Flip the inline approval card to its decided state so the
   // user sees an immediate visual confirmation. The card's
@@ -5091,7 +4918,9 @@ function safeHostOf(url) {
 
 function renderLinkPreviewCard(bubbleEl, preview) {
   if (!preview || bubbleEl.querySelector(":scope > .link-preview-card")) return;
-  const url = preview.final_url || preview.url;
+  // The preview URL comes from the server-side fetcher (untrusted):
+  // only an https URL may become an href.
+  const url = safeHttpsUrl(preview.final_url || preview.url);
   if (!url) return;
   const card = document.createElement("a");
   card.className = "link-preview-card";
@@ -5759,6 +5588,9 @@ function lsGet(key) {
 function lsSet(key, value) {
   try { localStorage.setItem(key, value); } catch (_) { /* ignored */ }
 }
+function lsRemove(key) {
+  try { localStorage.removeItem(key); } catch (_) { /* ignored */ }
+}
 function lsGetBool(key, fallback) {
   const v = lsGet(key);
   if (v === null) return fallback;
@@ -6282,57 +6114,11 @@ function newSession() {
   inputEl.focus();
 }
 
+// The sidebar list is rendered by the Vue mount (chat-sessions-view.js);
+// the delete-confirm flow lives in wireSessionListEvents' event handler.
 function renderSessionList() {
-  if (!sessionsListEl) return;
   const sessions = sortedSessions(loadSessions());
-  if (window.__nagentSessionList) {
-    window.__nagentSessionList.setSessions(sessions, currentSessionId);
-    return;
-  }
-  sessionsListEl.innerHTML = "";
-  for (const s of sessions) {
-    const li = document.createElement("li");
-    li.className = "chat-session-item";
-    li.dataset.sessionId = s.id;
-    if (s.id === currentSessionId) {
-      li.classList.add("chat-session-item--active");
-      li.setAttribute("aria-current", "true");
-    }
-    const titleBtn = document.createElement("button");
-    titleBtn.type = "button";
-    titleBtn.className = "chat-session-title";
-    titleBtn.textContent = s.title || DEFAULT_TITLE;
-    titleBtn.title = s.title || DEFAULT_TITLE;
-    titleBtn.addEventListener("click", () => switchToSession(s.id));
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "chat-session-delete";
-    delBtn.setAttribute("aria-label", `Delete session “${s.title || DEFAULT_TITLE}”`);
-    delBtn.title = "Delete session";
-    delBtn.textContent = "×";
-    delBtn.addEventListener("click", async (ev) => {
-      ev.stopPropagation();
-      if (!(await window.nagentConfirm(`Delete “${s.title || DEFAULT_TITLE}”?`))) return;
-      const wasActive = s.id === currentSessionId;
-      deleteSession(s.id);
-      // Pick a replacement for the active session if we just deleted
-      // it. Otherwise the next mutation would auto-create a new one
-      // and the user would see a surprising empty entry appear.
-      if (wasActive) {
-        const remaining = sortedSessions(loadSessions());
-        if (remaining.length > 0) {
-          switchToSession(remaining[0].id);
-        } else {
-          newSession();
-        }
-      } else {
-        renderSessionList();
-      }
-    });
-    li.appendChild(titleBtn);
-    li.appendChild(delBtn);
-    sessionsListEl.appendChild(li);
-  }
+  window.__nagentSessionList?.setSessions(sessions, currentSessionId);
 }
 
 // ---- Wire up the sidebar --------------------------------------------------
@@ -6919,7 +6705,7 @@ function renderStoryPreviewCard(container, data) {
   if (payload.description) {
     const desc = document.createElement("div");
     desc.className = "story-preview-desc markdown-body";
-    desc.innerHTML = renderMarkdown(String(payload.description));
+    desc.innerHTML = markdownToHtml(String(payload.description));
     card.appendChild(desc);
   }
 

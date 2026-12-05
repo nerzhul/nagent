@@ -29,7 +29,7 @@ use std::sync::Arc;
 use nagent_db::NewAuthEvent;
 use nagent_server::config::ShortcutOAuthConfig;
 use nagent_server::oauth::shortcut::{
-    build_authorize_url, build_state, parse_token_response, OAUTH_FIELD_KEYS,
+    OAUTH_FIELD_KEYS, build_authorize_url, build_state, parse_token_response,
 };
 
 #[test]
@@ -215,12 +215,13 @@ fn shortcut_oauth_env_overrides_toml() {
     // Set the env var, parse with an empty overlay, unset again.
     // Tests in this binary run multi-threaded, so guard with a
     // lock shared by the env-touching tests in this file.
+    // SAFETY: all env access in this test is serialized through ENV_LOCK.
     let _g = ENV_LOCK.lock().unwrap();
-    std::env::set_var("SHORTCUT_OAUTH_CLIENT_ID", "env-client");
-    std::env::set_var("SHORTCUT_OAUTH_ENABLED", "true");
+    unsafe { std::env::set_var("SHORTCUT_OAUTH_CLIENT_ID", "env-client") };
+    unsafe { std::env::set_var("SHORTCUT_OAUTH_ENABLED", "true") };
     let cfg = ShortcutOAuthConfig::from_env_with_toml(None).expect("parse");
-    std::env::remove_var("SHORTCUT_OAUTH_CLIENT_ID");
-    std::env::remove_var("SHORTCUT_OAUTH_ENABLED");
+    unsafe { std::env::remove_var("SHORTCUT_OAUTH_CLIENT_ID") };
+    unsafe { std::env::remove_var("SHORTCUT_OAUTH_ENABLED") };
     assert!(cfg.enabled);
     assert_eq!(cfg.client_id, "env-client");
     // Untouched knobs keep their documented defaults.

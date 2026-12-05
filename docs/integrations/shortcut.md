@@ -56,7 +56,8 @@ The user asks e.g. *"crée une story raccourci bug : crash au login
 sur mobile"* and the LLM calls it with the resolved arguments; the
 inline approval card fires on every call and the session-wide
 "Toujours pour cette session" override is allowed (same posture as
-`caldav_create_event`).
+`caldav_create_event`); the persisted "Toujours autoriser" grant
+works too and is revocable in Settings → Tools.
 
 ```
 args: {

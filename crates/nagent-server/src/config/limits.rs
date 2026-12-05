@@ -7,7 +7,7 @@
 //! the transport guardrails.
 
 use crate::config::file::TomlLimitsConfig;
-use crate::config::{env_opt, resolve_primitive, ConfigError};
+use crate::config::{ConfigError, env_opt, resolve_primitive};
 
 /// Limits applied to inbound WebSocket frames and the HTTP transport.
 #[derive(Debug, Clone)]

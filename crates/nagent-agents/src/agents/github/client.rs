@@ -32,13 +32,13 @@
 use secrecy::SecretString;
 use serde_json::Value;
 
-use crate::agents::{AgentError, UserContext};
 use crate::GithubAgentConfig;
+use crate::agents::{AgentError, UserContext};
 
 // Re-exported so `super::client::truncate` / `build_url` /
 // `redact_authorization` keep resolving at their old paths.
 pub use nagent_github::{
-    build_url, redact_authorization, truncate, GITHUB_API_VERSION, MAX_RAW_RESPONSE_BYTES,
+    GITHUB_API_VERSION, MAX_RAW_RESPONSE_BYTES, build_url, redact_authorization, truncate,
 };
 
 /// Wrapper around [`nagent_github::GithubClient`] that resolves

@@ -64,10 +64,10 @@ pub async fn refresh_oauth_tokens(
     cfg: &McpAgentConfig,
 ) -> Result<RefreshedOAuthTokens, AgentError> {
     let mut allowlist = cfg.allowlist.clone();
-    if let Ok(u) = reqwest::Url::parse(server_url) {
-        if let Some(host) = u.host_str() {
-            allowlist.push(host.to_string());
-        }
+    if let Ok(u) = reqwest::Url::parse(server_url)
+        && let Some(host) = u.host_str()
+    {
+        allowlist.push(host.to_string());
     }
     let egress = nagent_support::egress::EgressClient::from_shared_client(
         reqwest::Client::new(),

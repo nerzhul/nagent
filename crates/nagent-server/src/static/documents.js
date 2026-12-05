@@ -29,6 +29,9 @@
 // that 404s on the first request.
 
 import { getServerSessionId, refreshServerSessionId } from "/static/chat.js";
+import { useApi, showToast } from "/static/vue-support.js";
+
+const api = useApi();
 
 const DOCUMENTS_PATH = "/v1/documents";
 const CHAT_SESSION_HEADER = "x-chat-session-id";
@@ -295,23 +298,15 @@ export async function refresh() {
     return;
   }
   try {
-    const resp = await fetch(DOCUMENTS_PATH, {
-      headers: { [CHAT_SESSION_HEADER]: sid },
-      cache: "no-store",
-    });
-    if (resp.status === 403 || resp.status === 503) {
+    const body = await api.get(DOCUMENTS_PATH, { headers: { [CHAT_SESSION_HEADER]: sid } });
+    const docs = Array.isArray(body?.data) ? body.data : [];
+    renderList(docs);
+  } catch (e) {
+    if (e.status === 403 || e.status === 503) {
       // SEV 2 fix: binding lost — re-mint and retry once.
       await refreshServerSessionId();
       return refresh();
     }
-    if (!resp.ok) {
-      renderEmpty("List failed (server error).");
-      return;
-    }
-    const body = await resp.json();
-    const docs = Array.isArray(body?.data) ? body.data : [];
-    renderList(docs);
-  } catch (e) {
     console.warn("documents list failed:", e);
     renderEmpty("List failed (network error).");
   }
@@ -366,26 +361,23 @@ export async function uploadFileInBackground(file, { sessionId } = {}) {
   if (!sid) throw new Error("No chat session bound");
   const form = new FormData();
   form.append("file", file, file.name);
-  const headers = {
-    [CHAT_SESSION_HEADER]: sid,
-    ...(window.nagentAuth?.csrfHeaders?.() ?? {}),
-  };
-  const doFetch = () => fetch(DOCUMENTS_PATH, {
-    method: "POST",
-    headers,
-    body: form,
-  });
-  let resp = await doFetch();
-  if (resp.status === 403 || resp.status === 503) {
+  // FormData passes through useApi untouched (no JSON content type);
+  // the CSRF header is added automatically for POST.
+  const doFetch = () => api.post(DOCUMENTS_PATH, form, { headers: { [CHAT_SESSION_HEADER]: sid } });
+  try {
+    return await doFetch();
+  } catch (e) {
+    if (e.status !== 403 && e.status !== 503) {
+      throw new Error(friendlyUploadError(e, e.text));
+    }
     // SEV 2 fix: binding lost — re-mint and retry once.
     await refreshServerSessionId();
-    resp = await doFetch();
+    try {
+      return await doFetch();
+    } catch (e2) {
+      throw new Error(friendlyUploadError(e2, e2.text));
+    }
   }
-  if (!resp.ok) {
-    const text = await resp.text().catch(() => "");
-    throw new Error(friendlyUploadError(resp, text));
-  }
-  return await resp.json();
 }
 
 /// Translate an upload failure into a message the user can act
@@ -425,137 +417,29 @@ async function deleteDoc(id) {
   const sid = await getServerSessionId();
   if (!sid) return;
   try {
-    const resp = await fetch(`${DOCUMENTS_PATH}/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-      headers: {
-        [CHAT_SESSION_HEADER]: sid,
-        // The DELETE route is a state-changing request and is
-        // gated by `check_csrf` in `auth/middleware.rs:107-125`.
-        // The browser SPA must carry the per-session token;
-        // bearer-auth callers are unaffected (the spread below
-        // is a no-op when `csrfHeaders()` returns `undefined`).
-        // Without this header, every DELETE 403s on a session
-        // authenticated via cookie and the UI's retry loop
-        // spams the route.
-        ...(window.nagentAuth?.csrfHeaders?.() ?? {}),
-      },
+    // DELETE is mutating: useApi adds the CSRF header automatically.
+    await api.del(`${DOCUMENTS_PATH}/${encodeURIComponent(id)}`, {
+      headers: { [CHAT_SESSION_HEADER]: sid },
     });
-    if (resp.status === 403 || resp.status === 503) {
+  } catch (e) {
+    if (e.status === 403 || e.status === 503) {
       await refreshServerSessionId();
       return deleteDoc(id);
     }
-    if (!resp.ok && resp.status !== 204) {
-      showToast(`Delete failed: ${resp.status}`, "error");
-      return;
-    }
-    // Drop the row from the DOM.
-    if (window.__nagentDocuments) {
-      window.__nagentDocuments.removeAnimated(id);
-    } else {
-      const row = document.getElementById("documents-list")?.querySelector(
-        `[data-doc-id="${CSS.escape(id)}"]`,
-      );
-      if (row) {
-        row.classList.add("is-removing");
-        setTimeout(() => row.remove(), 150);
-      }
-      refreshEmpty();
-    }
-  } catch (e) {
-    showToast(`Delete failed: ${e.message}`, "error");
+    showToast(`Delete failed: ${e.status}`, "error");
+    return;
   }
+  window.__nagentDocuments?.removeAnimated(id);
 }
 
 function renderList(docs) {
-  if (window.__nagentDocuments) {
-    window.__nagentDocuments.setDocs(docs);
-    return;
-  }
-  const list = document.getElementById("documents-list");
-  if (!list) return;
-  list.innerHTML = "";
-  for (const doc of docs) {
-    list.appendChild(buildRow(doc));
-  }
-  refreshEmpty();
+  window.__nagentDocuments?.setDocs(docs);
 }
 
 function prependRow(doc) {
-  if (window.__nagentDocuments) {
-    window.__nagentDocuments.prepend(doc);
-    return;
-  }
-  const list = document.getElementById("documents-list");
-  if (!list) return;
-  // If we were in the empty state, clear it.
-  const empty = document.getElementById("documents-empty");
-  empty?.remove();
-  list.prepend(buildRow(doc));
-  refreshEmpty();
+  window.__nagentDocuments?.prepend(doc);
 }
 
-function buildRow(doc) {
-  const li = document.createElement("li");
-  li.className = "documents-item";
-  li.dataset.docId = doc.id;
-
-  // Filename with a middle-ellipsis so the extension is
-  // always visible on long names. The full name stays in the
-  // `title` attribute for hover, and the underlying text node
-  // is also the original `doc.name` so screen-readers and
-  // copy-paste see the real filename.
-  const name = document.createElement("span");
-  name.className = "documents-item-name";
-  name.textContent = doc.name;
-  name.title = doc.name;
-
-  const badge = document.createElement("span");
-  badge.className = `documents-item-mime documents-item-mime--${(doc.mime || "").split("/").pop() || "bin"}`;
-  badge.textContent = badgeFromMime(doc.mime);
-
-  const meta = document.createElement("span");
-  meta.className = "documents-item-meta";
-  const sizeStr = formatSize(doc.size_bytes);
-  if (doc.page_count) {
-    meta.textContent = `${sizeStr} · ${doc.page_count} pages`;
-  } else {
-    meta.textContent = sizeStr;
-  }
-
-  const del = document.createElement("button");
-  del.type = "button";
-  del.className = "documents-item-delete";
-  del.setAttribute("aria-label", `Delete document ${doc.name}`);
-  del.title = "Delete";
-  del.textContent = "×";
-  del.addEventListener("click", async () => {
-    if (!(await window.nagentConfirm(`Delete “${doc.name}”?`))) return;
-    deleteDoc(doc.id);
-  });
-
-  li.appendChild(name);
-  li.appendChild(badge);
-  li.appendChild(meta);
-  li.appendChild(del);
-  // After the row is in the DOM, swap the visible label for a
-  // middle-ellipsised variant if the layout container is too
-  // narrow to fit the full name + extension. The visible
-  // string becomes "head…tail" with the tail still ending in
-  // the original extension; the underlying textContent +
-  // `title` attribute stay as the real `doc.name` so a
-  // full-string copy (right-click → "Copy" in DevTools) still
-  // resolves to the original.
-  requestAnimationFrame(() => truncateNameIfOverflowing(name));
-  return li;
-}
-
-/// Replace the visible text of `.documents-item-name` with a
-/// middle-ellipsised variant when its scrollWidth exceeds the
-/// available clientWidth. The extension (everything after the
-/// last `.` in the basename) is preserved at the tail. No-op
-/// when the name fits; the underlying `textContent` keeps the
-/// original filename so DevTools copy / screen-reader / title
-/// hover are unaffected.
 export function truncateNameIfOverflowing(nameEl) {
   if (!nameEl || !nameEl.isConnected) return;
   const full = nameEl.textContent;
@@ -581,71 +465,20 @@ export function truncateNameIfOverflowing(nameEl) {
 }
 
 function renderEmpty(message) {
-  if (window.__nagentDocuments) {
-    window.__nagentDocuments.setDocs([], message || "Drag a PDF or text file here, or paste one.");
-    return;
-  }
-  const list = document.getElementById("documents-list");
-  if (!list) return;
-  list.innerHTML = "";
-  renderEmptyHint(message || "Drag a PDF or text file here, or paste one.");
+  window.__nagentDocuments?.setDocs([], message || "Drag a PDF or text file here, or paste one.");
 }
 
-function renderEmptyHint(text) {
-  const empty = document.getElementById("documents-empty");
-  const list = document.getElementById("documents-list");
-  if (!empty) return;
-  empty.textContent = text;
-  if (!empty.isConnected) {
-    list?.after(empty);
-  }
-}
-
-function refreshEmpty() {
-  if (window.__nagentDocuments) return;
-  const list = document.getElementById("documents-list");
-  const empty = document.getElementById("documents-empty");
-  if (!list || !empty) return;
-  const hasRows = list.children.length > 0;
-  if (hasRows) {
-    empty.remove();
-  } else if (!empty.isConnected) {
-    list.after(empty);
-  }
-}
-
-function badgeFromMime(mime) {
+export function badgeFromMime(mime) {
   if (!mime) return "?";
   if (mime === "text/plain") return "TXT";
   if (mime === "application/pdf") return "PDF";
   return mime.split("/").pop().toUpperCase();
 }
 
-function formatSize(bytes) {
+export function formatSize(bytes) {
   const n = Number(bytes) || 0;
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function showToast(message, level) {
-  // Minimal toast: log to console for now. A proper toast system
-  // is out of scope for v1 (the chat-sessions sidebar already
-  // owns a transient message area that could be reused in a
-  // follow-up PR).
-  if (level === "error") {
-    console.warn("[documents]", message);
-  } else {
-    console.info("[documents]", message);
-  }
-  // Best-effort: also surface in the chat-status pill (when it
-  // exists) so the user actually sees the message.
-  const status = document.getElementById("chat-status");
-  if (status && level === "error") {
-    const prev = status.textContent;
-    status.textContent = message;
-    setTimeout(() => {
-      if (status.textContent === message) status.textContent = prev;
-    }, 4000);
-  }
-}

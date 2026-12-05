@@ -3,7 +3,7 @@
 //! with a `truncated` flag (upstream truncation is surfaced too).
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::client::GithubClient;
 use super::{

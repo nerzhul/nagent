@@ -1,25 +1,15 @@
 import { ref, watch, onMounted, onUpdated } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
-import { truncateNameIfOverflowing } from "/static/documents.js";
+import {
+  truncateNameIfOverflowing,
+  badgeFromMime,
+  formatSize,
+} from "/static/documents.js";
 
 const DEFAULT_EMPTY = "Drag a PDF or text file here, or paste one.";
 
-function badgeFromMime(mime) {
-  if (!mime) return "?";
-  if (mime === "text/plain") return "TXT";
-  if (mime === "application/pdf") return "PDF";
-  return mime.split("/").pop().toUpperCase();
-}
-
 function mimeSuffix(mime) {
   return (mime || "").split("/").pop() || "bin";
-}
-
-function formatSize(bytes) {
-  const n = Number(bytes) || 0;
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function metaText(doc) {

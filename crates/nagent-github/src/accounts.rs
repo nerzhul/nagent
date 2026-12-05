@@ -30,7 +30,7 @@
 //! error.
 
 use secrecy::{ExposeSecret, SecretString};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::GithubError;
 
@@ -311,10 +311,10 @@ pub fn merge_owners(payloads: Vec<Value>) -> Value {
             .cloned()
             .unwrap_or_default()
         {
-            if let Some(login) = o.get("login").and_then(|v| v.as_str()) {
-                if seen.insert(login.to_string()) {
-                    owners.push(o);
-                }
+            if let Some(login) = o.get("login").and_then(|v| v.as_str())
+                && seen.insert(login.to_string())
+            {
+                owners.push(o);
             }
         }
     }
@@ -334,10 +334,10 @@ pub fn merge_owner_repos(payloads: Vec<Value>, owner: &str) -> Value {
             .cloned()
             .unwrap_or_default()
         {
-            if let Some(name) = r.get("full_name").and_then(|v| v.as_str()) {
-                if seen.insert(name.to_string()) {
-                    repos.push(r);
-                }
+            if let Some(name) = r.get("full_name").and_then(|v| v.as_str())
+                && seen.insert(name.to_string())
+            {
+                repos.push(r);
             }
         }
     }
@@ -506,7 +506,9 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("reserved"));
         // duplicate names
-        let one = format!("[{{\"name\": \"a\", \"token\": \"{TOK_A}\"}}, {{\"name\": \"a\", \"token\": \"{TOK_B}\"}}]");
+        let one = format!(
+            "[{{\"name\": \"a\", \"token\": \"{TOK_A}\"}}, {{\"name\": \"a\", \"token\": \"{TOK_B}\"}}]"
+        );
         let err = parse_accounts(&one, 8).unwrap_err();
         assert!(err.to_string().contains("duplicated"));
         assert!(!err.to_string().contains(TOK_A) && !err.to_string().contains(TOK_B));

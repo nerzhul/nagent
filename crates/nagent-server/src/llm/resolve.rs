@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::config::{LlmConfig, LlmProvider};
 use crate::llm::client::LlmError;
-use crate::llm::providers::{vault_service, INTERNAL_PROVIDER_ID};
+use crate::llm::providers::{INTERNAL_PROVIDER_ID, vault_service};
 use crate::state::{AuthState, LlmState};
 
 /// Header carrying the explicit provider id for one request.
@@ -161,7 +161,7 @@ pub async fn resolve_upstream(
         _ => {
             return Err(LlmError::BadRequest(format!(
                 "provider `{provider_id}` requires authentication"
-            )))
+            )));
         }
     };
     let row = auth
@@ -203,7 +203,7 @@ pub async fn resolve_upstream(
             Err(e) => {
                 return Err(LlmError::BadRequest(format!(
                     "llm provider credential read failed: {e}"
-                )))
+                )));
             }
         },
         None => None,
