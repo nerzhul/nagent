@@ -1493,6 +1493,28 @@ async fn vue_mounted_reply_language_select_skips_combo() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_combo_button_label_tracks_selection() {
+    // Regression: the combo button label is a computed that read only
+    // `select.value` — a non-reactive DOM property — so it evaluated
+    // once at mount and the button stayed "(no models)" forever even
+    // after picking a model (the dropdown highlight worked because it
+    // uses the reactive `selected` ref). The label must read through
+    // `selected.value`.
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/chat-model-combo.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    assert!(
+        js.contains("selected.value || select.value"),
+        "chat-model-combo.js button label must be computed from the reactive `selected` ref (with the raw select value as fallback), not from `select.value` alone — the latter is not reactive and the button never updated."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn index_html_mounts_shortcuts_modal() {
     // The `?` help modal lives at the bottom of `index.html`. It must
     // be present, hidden by default (`hidden` attribute), and expose

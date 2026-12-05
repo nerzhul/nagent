@@ -4900,8 +4900,22 @@ kbd {
  * shows only the active `.settings-section`. mode.js wires the
  * sub-nav state via `data-section` ↔ `data-section-page`.
  */
+/* The Settings view is exactly one viewport tall (border-box, so the
+ * `.view` padding is included) and never grows the page: the pane is
+ * the scroll region. Without the fixed height, `.settings-shell`'s
+ * min-height + header + `.view` padding summed to ~100vh + 18px and
+ * produced a slight page scrollbar even when everything was visible. */
+#view-settings {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .settings-header {
   margin: 0.25rem 0 1rem;
+  flex: 0 0 auto;
 }
 
 .settings-header h2 {
@@ -4910,15 +4924,16 @@ kbd {
 
 /* 2-column shell: rail on the left, pane on the right. On narrow
  * viewports the rail collapses to icons-only (kept above the pane
- * via `flex-wrap`). Min-height guarantees the shell fills the
- * viewport below the header so the pane becomes the scroll region
- * instead of the whole page jumping on section switch. */
+ * via `flex-wrap`). The shell fills the remaining viewport below the
+ * header so the pane becomes the scroll region instead of the whole
+ * page jumping on section switch. */
 .settings-shell {
   display: flex;
   flex-wrap: wrap;
   gap: 1rem;
   align-items: flex-start;
-  min-height: calc(100vh - 8rem);
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 /* Left rail. Mirrors llama.cpp's compact "icon + label" tabs:
@@ -4990,6 +5005,9 @@ kbd {
 .settings-pane {
   flex: 1 1 320px;
   min-width: 0;
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -5139,9 +5157,18 @@ kbd {
  * layout also trims the icon-only fallback to keep the rail from
  * wrapping on small phones. */
 @media (max-width: 720px) {
+  #view-settings {
+    height: auto;
+    overflow: visible;
+  }
   .settings-shell {
     flex-direction: column;
     min-height: 0;
+    flex: 0 0 auto;
+  }
+  .settings-pane {
+    align-self: auto;
+    overflow: visible;
   }
   .settings-nav {
     flex: 0 0 auto;

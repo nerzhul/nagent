@@ -33,10 +33,17 @@ const ModelCombo = {
     const dropdown = ref(null);
     const filter = ref(null);
 
+    // `select.value` is a plain DOM property, not a reactive dep — a
+    // computed reading only it would evaluate once and never again
+    // (the button stayed "(no models)" while the dropdown highlight,
+    // driven by the `selected` ref, updated fine). Read through
+    // `selected`, which `sync()` / `pick()` keep in step with the
+    // select, and fall back to the raw select value.
     const label = computed(() => {
-      if (!select.value) return "(no models)";
-      const opt = Array.from(select.options).find((o) => o.value === select.value);
-      return opt ? opt.textContent : select.value;
+      const v = selected.value || select.value;
+      if (!v) return "(no models)";
+      const opt = Array.from(select.options).find((o) => o.value === v);
+      return opt ? opt.textContent : v;
     });
 
     const filteredGroups = computed(() => {
