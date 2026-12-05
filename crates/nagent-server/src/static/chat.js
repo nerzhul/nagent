@@ -151,6 +151,12 @@ import {
 } from "/static/chat/slash.js";
 
 initSlashCommands({ sendTyped });
+import { lazyEl } from "/static/chat/dom.js";
+import {
+  syncModelButton,
+  wireModelCombo,
+  modelOptionsEl,
+} from "/static/chat/model-combo.js";
 
 // ---- Session storage -------------------------------------------------------
 //
@@ -976,111 +982,6 @@ function scheduleMarkdownRender(bubbleEl, getText) {
 }
 
 const $ = (id) => document.getElementById(id);
-// The chat UI lives inside `<template id="app-shell-template">`
-// and only enters the DOM after `auth.js` mounts the shell
-// (typically after a `/api/me` probe). A plain module-level
-// `document.getElementById` returns `null` for that reason — so
-// every access site that does `formEl.hidden = true` would
-// crash on the pre-mount null. We solve this with a `Proxy`
-// that re-queries the DOM on every property access; reads + writes
-// both forward to the live element (which may still be null, in
-// which case they no-op or return undefined). This keeps every
-// existing call site (`formEl.addEventListener`,
-// `stopBtn.hidden = false`, `inputEl.focus()`, …) unchanged.
-function lazyEl(id) {
-  // Pre-mount stub. Built fresh per access so the iterable
-  // markers (`Symbol.iterator`, `Symbol.toPrimitive`, …) point at
-  // the proxy itself, not at a shared frozen object that some
-  // other pre-mount code might mutate.
-  const iterator = function* () {};
-  // Single canonical "pre-mount DOM stub" used as the value for
-  // every property access. The same stub object backs:
-  // - `messagesEl.children`            → iterable (empty)
-  // - `messagesEl.querySelectorAll(…)` → iterable (empty)
-  // - `messagesEl.querySelector(…)`    → itself (callers usually
-  //                                     check for null; the stub
-  //                                     is truthy so `if (el)`
-  //                                     branches still take the
-  //                                     "exists" path)
-  // - `messagesEl.appendChild(…)`      → no-op (function call)
-  // - `messagesEl.innerHTML = ""`      → setter no-op
-  // - `messagesEl.value`               → empty string
-  // - `messagesEl.focus()`             → no-op
-  //
-  // The get trap returns `makeStub()` for ANY property so chained
-  // access (`messagesEl.children.querySelectorAll(...)`) terminates
-  // in the same iterable stub — `[...stub]` and
-  // `for (const x of stub)` both yield zero iterations.
-  const makeStub = () => {
-    const stub = function () {};
-    return new Proxy(stub, {
-      get(_t, prop) {
-        if (prop === Symbol.iterator) return iterator;
-        if (prop === "length") return 0;
-        if (prop === "value"
-            || prop === "innerHTML"
-            || prop === "textContent"
-            || prop === "outerHTML") return "";
-        return makeStub();
-      },
-      has(_t, prop) {
-        return prop === Symbol.iterator
-          || prop === "length"
-          || prop === "value"
-          || prop === "innerHTML"
-          || prop === "textContent";
-      },
-      set() { return true; },
-      // Calling the stub as a function (`messagesEl.querySelectorAll(".x")`,
-      // `messagesEl.appendChild(node)`, `messagesEl.focus()`, …) must
-      // return an iterable stub, NOT `undefined`, so that the caller
-      // can spread / chain without throwing. Returning the stub
-      // itself makes every chain terminate in the same iterable
-      // no-op. Bind to a fresh `this` so callers that read the
-      // returned object's properties still see the stub markers.
-      apply() { return makeStub(); },
-      // `Symbol.iterator` is set via the `get` trap above; the
-      // constructor trap (`construct`) is needed so `new
-      // messagesEl.SomeCtor()` (rare, but a few libs do this on
-      // collections) also returns an iterable stub instead of
-      // throwing "is not a constructor".
-      construct() { return makeStub(); },
-    });
-  };
-  return new Proxy(
-    { _id: id },
-    {
-      get(_t, prop) {
-        if (prop === "_id") return id;
-        const el = document.getElementById(id);
-        if (el == null) {
-          // Pre-mount access (e.g. an event fires while the chat UI
-          // is still inside `<template id="app-shell-template">`).
-          // Returns a safe stub so chained property reads terminate
-          // without throwing; the real render runs after
-          // `app-shell-mounted`. Callers that need guaranteed
-          // mount-time wiring should attach their listeners inside
-          // an `app-shell-mounted` handler — see
-          // `wireFormOnce` / `wireLocationControlsOnce` /
-          // `wireChatSidebarOnce`.
-          return makeStub();
-        }
-        const v = el[prop];
-        return typeof v === "function" ? v.bind(el) : v;
-      },
-      set(_t, prop, value) {
-        const el = document.getElementById(id);
-        if (el == null) return true;
-        el[prop] = value;
-        return true;
-      },
-      has(_t, prop) {
-        const el = document.getElementById(id);
-        return el != null && prop in el;
-      },
-    },
-  );
-}
 const messagesEl   = lazyEl("chat-messages");
 const formEl       = lazyEl("chat-form");
 const inputEl      = lazyEl("chat-input");
@@ -1088,81 +989,6 @@ const sendBtn      = lazyEl("chat-send");
 const stopBtn      = lazyEl("chat-stop");
 const clearBtn     = lazyEl("chat-clear");
 const modelEl      = lazyEl("chat-model");
-const modelBtnEl   = lazyEl("chat-model-btn");
-const modelDropdownEl = lazyEl("chat-model-dropdown");
-const modelFilterEl = lazyEl("chat-model-filter");
-const modelOptionsEl = lazyEl("chat-model-options");
-let _modelComboWired = false;
-function modelLabelFor(fullId) {
-  const opt = Array.from(modelEl.options).find((o) => o.value === fullId);
-  return opt ? opt.textContent : fullId;
-}
-function syncModelButton() {
-  if (window.__nagentModelCombo) {
-    window.__nagentModelCombo.sync();
-    return;
-  }
-  if (modelBtnEl) modelBtnEl.textContent = modelEl.value ? modelLabelFor(modelEl.value) : "(no models)";
-}
-function closeModelDropdown() {
-  if (window.__nagentModelCombo) {
-    window.__nagentModelCombo.close();
-    return;
-  }
-  if (modelDropdownEl) modelDropdownEl.hidden = true;
-  if (modelBtnEl) modelBtnEl.setAttribute("aria-expanded", "false");
-}
-function filterModelOptions() {
-  const q = (modelFilterEl?.value || "").trim().toLowerCase();
-  if (!modelOptionsEl) return;
-  for (const item of Array.from(modelOptionsEl.querySelectorAll("li.chat-model-option"))) {
-    const hay = `${item.textContent} ${item.dataset.provider || ""} ${item.dataset.providerLabel || ""}`.toLowerCase();
-    item.hidden = q !== "" && !hay.includes(q);
-  }
-  for (const gh of Array.from(modelOptionsEl.querySelectorAll("li.chat-model-group"))) {
-    const groupItems = Array.from(modelOptionsEl.querySelectorAll(`li.chat-model-option[data-group="${gh.dataset.group}"]`));
-    gh.hidden = groupItems.every((i) => i.hidden);
-  }
-}
-function selectModel(fullId) {
-  modelEl.value = fullId;
-  saveSelectedModel(fullId);
-  syncModelButton();
-  closeModelDropdown();
-  modelEl.dispatchEvent(new Event("change"));
-}
-function wireModelCombo() {
-  if (window.__nagentModelCombo || _modelComboWired || !modelBtnEl || !modelDropdownEl) return;
-  _modelComboWired = true;
-  modelBtnEl.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    const open = modelDropdownEl.hidden;
-    modelDropdownEl.hidden = !open;
-    modelBtnEl.setAttribute("aria-expanded", String(open));
-    if (open && modelFilterEl) {
-      modelFilterEl.value = "";
-      filterModelOptions();
-      modelFilterEl.focus();
-    }
-  });
-  document.addEventListener("click", (ev) => {
-    if (!modelDropdownEl.hidden && !modelDropdownEl.contains(ev.target) && ev.target !== modelBtnEl) {
-      closeModelDropdown();
-    }
-  });
-  if (modelFilterEl) modelFilterEl.addEventListener("input", filterModelOptions);
-  if (modelOptionsEl) {
-    modelOptionsEl.addEventListener("click", (ev) => {
-      const item = ev.target?.closest?.("li.chat-model-option");
-      if (item && item.dataset.fullId) selectModel(item.dataset.fullId);
-    });
-  }
-}
-// `systemEl.value` is an *extension* appended after the server's
-// default system prompt (env `LLM_SYSTEM_PROMPT` / TOML
-// `[llm].system_prompt`); the proxy prepends the admin's prompt as
-// `messages[0]`, our value goes second so the admin's intent stays
-// authoritative.
 const systemEl     = lazyEl("chat-system");
 const tempEl       = lazyEl("chat-temperature");
 const disabledNoticeEl = lazyEl("chat-disabled-notice");
