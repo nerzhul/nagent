@@ -2021,28 +2021,41 @@ mod loopback {
         assert_eq!(parsed["data"]["account"], "client-a");
         assert_eq!(parsed["data"]["full_name"], "org-x/secret");
         // Second call must hit the resolution cache: no new
-        // /repos/org-x/secret probe from the default account.
-        let before = fx
-            .requests()
-            .iter()
-            .filter(|(p, _)| p.starts_with("GET /repos/org-x/secret"))
-            .count();
+        // /repos/org-x/secret request at all.
+        let count_repo_hits = |fx: &MultiFixture| {
+            fx.requests()
+                .iter()
+                .filter(|(p, _)| p.starts_with("GET /repos/org-x/secret"))
+                .count()
+        };
+        let before = count_repo_hits(&fx);
         let out2 = agent
             .invoke(&ctx, json!({"repo": "org-x/secret"}))
             .await
             .unwrap();
-        let after = fx
-            .requests()
-            .iter()
-            .filter(|(p, _)| p.starts_with("GET /repos/org-x/secret"))
-            .count();
-        // default 404 + client-a 200 (resolution) + client-a 200 (the
-        // tool's own fetch) = 3; the second invoke is fully cached.
-        assert_eq!(before, 3, "default 404 + client-a resolution + tool fetch");
+        let after = count_repo_hits(&fx);
+        // The cold-cache probe fans out to every account in parallel:
+        // default 404 + client-a 200 + client-bad 401 (resolution) +
+        // client-a 200 (the tool's own fetch) = 4; the second invoke
+        // is fully cached.
+        assert_eq!(before, 4, "parallel probe of all 3 accounts + tool fetch");
         assert_eq!(
-            after, 3,
+            after, 4,
             "resolution + response cached; second call adds nothing"
         );
+        // Each probe carried its own account's token: the default
+        // account probed once (404), client-a twice (probe 200 + the
+        // tool's fetch), client-bad once (401).
+        let all_requests = fx.requests();
+        let auths: Vec<&str> = all_requests
+            .iter()
+            .filter(|(p, _)| p.starts_with("GET /repos/org-x/secret"))
+            .map(|(_, a)| a.as_str())
+            .collect();
+        let count_auth = |needle: String| auths.iter().filter(|a| **a == needle).count();
+        assert_eq!(count_auth(format!("Bearer {TEST_TOKEN}")), 1);
+        assert_eq!(count_auth(format!("Bearer {TOKEN_A}")), 2);
+        assert_eq!(count_auth(format!("Bearer {TOKEN_BAD}")), 1);
         let parsed2: Value = serde_json::from_str(&out2).unwrap();
         assert_eq!(parsed2["data"]["account"], "client-a");
         assert!(!out.contains(TOKEN_A) && !out.contains(TEST_TOKEN));

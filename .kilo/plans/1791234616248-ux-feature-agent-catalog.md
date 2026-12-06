@@ -5,6 +5,13 @@ The proposal covers both **frontend features** (UI-only) and **new chat
 agents** that the LLM can call on the user's behalf. Items that landed
 are removed from this document.
 
+Status: re-audited 2026-12-06 against HEAD `deb7ce4`. Landed since the
+last pass and removed here: **A5** light theme (`theme.js`
+light/dark/auto + sidebar theme toggle, `be3f6d8`) and **C1**
+permanent tool permissions (migration `0022_tool_permissions`,
+`1f7a66a`; own plan `1796470390095` dropped). All remaining items were
+re-verified against the tree and are still open.
+
 ## 0. Scope and methodology
 
 - **Audience**: the end user sitting in front of the browser — the
@@ -31,7 +38,7 @@ Existing reference points:
 - `chat.js` (~2,800 lines), `app.js`, `audio.js`, `tts.js`,
   `geolocation.js`, `auth.js`, `chat-sessions.js` (localStorage).
 - Out-of-scope list (`docs/ui_features.md` §9): no streaming
-  partials, no system-prompt presets, no light theme, no cross-device
+  partials, no system-prompt presets, no cross-device
   session sync.
 
 ## A. End-user UX gaps (UI / frontend-only)
@@ -72,19 +79,6 @@ Existing reference points:
   non-matching ones dim (no destruction of the DOM tree — important
   for re-streaming). Buttons for next / previous match.
 - **UX gap**: 3. **Effort**: S. **Dependencies**: none.
-
-### A5. Light theme switcher
-
-- **Problem**: `docs/ui_features.md` §7.4: dark theme only. Bright
-  rooms make the UI hard to read.
-- **Proposal**: a theme pill in the header (sun/moon icon),
-  preference persisted to `user_preferences.theme` (new column) so
-  the auth path stays canonical. CSS exposes `--bg-light` /
-  `--bg-dark` token pairs; `prefers-color-scheme` auto-selects on
-  first visit (no flicker via `data-theme` set in `<head>` before
-  paint).
-- **UX gap**: 3. **Effort**: S. **Dependencies**: a new
-  `user_preferences.theme` column + migration `0009`.
 
 ### A6. Pinned / starred messages
 
@@ -207,18 +201,6 @@ Existing reference points:
 
 ## C. Cross-cutting UX improvements
 
-### C1. Per-session tool approval persistence
-
-- **Problem**: today the `PermissionStore` override set is in-memory
-  and dies on server restart (`docs/architecture.md` §3.4.1). The
-  user who clicks "Always allow `web_fetch` to wikipedia.org" loses
-  the preference on every reboot.
-- **Proposal**: persist `(user_id, chat_session_id, tool_name,
-  pattern)` overrides to `nagent-db`. UI exposes a clearable list
-  in Settings → Integrations → "Always-allow rules".
-- **UX gap**: 3. **Effort**: M. **Dependencies**: `nagent-db`
-  migration `0011_permission_overrides.sql`.
-
 ### C2. Voice command grammar
 
 - **Problem**: there's no way to say "new chat" or "stop" while the
@@ -266,7 +248,7 @@ Existing reference points:
 - **UX gap**: 2. **Effort**: M. **Dependencies**: extend
   `parse_decision_prefix`.
 
-## Suggested top 5 quick wins (UX gap ≥ 4, Effort ≤ S/M)
+## Suggested quick wins (UX gap ≥ 4, Effort ≤ S/M)
 
 If the user wants a "where do we start" list:
 
@@ -274,9 +256,7 @@ If the user wants a "where do we start" list:
    `PartialTranscript` is already on the wire, just unused.
 2. **B1 — Reminders** — fills the canonical voice-assistant
    expectation; WebSocket plumbing already exists.
-3. **A5 — Light theme** — accessibility win, low risk, follows the
-   existing `user_preferences` pattern.
-4. **B6 — Timers** — 30-line agent + WebSocket reuse; rides on
+3. **B6 — Timers** — 30-line agent + WebSocket reuse; rides on
    the same notification path as B1.
 
 ## Open questions
