@@ -45,7 +45,7 @@ jobs:
       # workspace check.
       - name: Install voice backend build deps
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends \
-          libclang-dev cmake make espeak-ng libsonic-dev libpcaudio-dev libssl-dev pkg-config
+          libclang-21-dev cmake make espeak-ng libsonic-dev libpcaudio-dev libssl-dev pkg-config
 
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
@@ -113,18 +113,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-  # The two runtime images build in PARALLEL jobs (one runner each).
-  # Images are built but NOT pushed — `--load` exports them to the
-  # local Docker daemon so Syft can read the layers directly. Since
-  # the voice split (plan 1791998742957) the server image carries no
-  # voice code; the STT/TTS binaries live in the voice image built
-  # from Dockerfile.voice, which always compiles the whisper + Piper
-  # backends (their system build deps are installed inside the image
-  # build, so the runners themselves need nothing).
-  # NOTE: `docker/buildx-action` no longer exists upstream (the repo
-  # returns 404), so drive the builder created by
-  # `docker/setup-buildx-action` directly with the buildx CLI.
-  image-sbom-server:
+  image-sbom:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -137,6 +126,18 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
+      # Build the runtime images but DO NOT push them — the build
+      # cache is enough for Syft to inspect the resulting images.
+      # `--load` exports them to the local Docker daemon so Syft can
+      # read layers directly. Since the voice split (plan 1791998742957)
+      # the server image carries no voice code; the STT/TTS binaries live
+      # in the voice image built from Dockerfile.voice, which always
+      # compiles the whisper + Piper backends (their system build deps
+      # are installed inside the image build, so the runner itself
+      # needs nothing).
+      # NOTE: `docker/buildx-action` no longer exists upstream (the repo
+      # returns 404), so drive the builder created by
+      # `docker/setup-buildx-action` directly with the buildx CLI.
       - name: Build main server image (voice-less, all agents, no push)
         run: |
           docker buildx build \
@@ -147,6 +148,18 @@ jobs:
             --cache-to type=gha,mode=max \
             --load \
             --tag nagent/nagent-server:sbom \
+            .
+
+      - name: Build voice service image (cpu backend, no push)
+        run: |
+          docker buildx build \
+            --builder "${{ steps.buildx.outputs.name }}" \
+            --file Dockerfile.voice \
+            --build-arg BACKEND=cpu \
+            --cache-from type=gha \
+            --cache-to type=gha,mode=max \
+            --load \
+            --tag nagent/nagent-voice-service:sbom \
             .
 
       - name: Install Syft
@@ -160,49 +173,10 @@ jobs:
       - name: Upload Syft SBOM
         uses: actions/upload-artifact@v7
         with:
-          name: sbom-syft-server
+          name: sbom-syft
           path: syft-sbom.cdx.json
           retention-days: 30
           if-no-files-found: error
-
-      # Validate the headless image path: the server image is voice-less
-      # by construction (plain `docker build --build-arg AGENTS=all`).
-      # Build only, no push, no SBOM.
-      - name: Build headless main server image (no push)
-        run: |
-          docker buildx build \
-            --builder "${{ steps.buildx.outputs.name }}" \
-            --file Dockerfile \
-            --build-arg AGENTS=all \
-            --cache-from type=gha \
-            --cache-to type=gha,mode=max \
-            --tag nagent/nagent-server:headless-ci \
-            .
-
-  image-sbom-voice:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build voice service image (cpu backend, no push)
-        run: |
-          docker buildx build \
-            --builder "${{ steps.buildx.outputs.name }}" \
-            --file Dockerfile.voice \
-            --build-arg BACKEND=cpu \
-            --cache-from type=gha \
-            --cache-to type=gha,mode=max \
-            --load \
-            --tag nagent/nagent-voice-service:sbom \
-            .
 
       - name: Install Syft (voice service image)
         uses: anchore/sbom-action@v0
@@ -219,6 +193,20 @@ jobs:
           path: syft-sbom-voice.cdx.json
           retention-days: 30
           if-no-files-found: error
+
+      # Validate the headless image path: the server image is voice-less
+      # by construction (plain `docker build --build-arg AGENTS=all`).
+      # Build only, no push, no SBOM.
+      - name: Build headless main server image (no push)
+        run: |
+          docker buildx build \
+            --builder "${{ steps.buildx.outputs.name }}" \
+            --file Dockerfile \
+            --build-arg AGENTS=all \
+            --cache-from type=gha \
+            --cache-to type=gha,mode=max \
+            --tag nagent/nagent-server:headless-ci \
+            .
 
   kustomize:
     runs-on: ubuntu-latest
