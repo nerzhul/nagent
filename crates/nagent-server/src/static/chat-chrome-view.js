@@ -1,4 +1,4 @@
-import { reactive, computed, watch, getCurrentInstance } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { reactive, computed, watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
 const chromeState = reactive({
@@ -22,9 +22,9 @@ window.__nagentChatChrome = {
 
 const ChatStatus = {
   setup() {
-    const host = getCurrentInstance().proxy.$el;
     watch(() => chromeState.statusClass, (cls) => {
-      host.className = cls || "status idle";
+      const host = document.getElementById("chat-status");
+      if (host) host.className = cls || "status idle";
     }, { immediate: true });
     return { statusText: computed(() => chromeState.statusText) };
   },
@@ -33,9 +33,9 @@ const ChatStatus = {
 
 const AgentsBanner = {
   setup() {
-    const host = getCurrentInstance().proxy.$el;
     watch(() => chromeState.agentsVisible, (v) => {
-      host.hidden = !v;
+      const host = document.getElementById("chat-agents-banner");
+      if (host) host.hidden = !v;
     }, { immediate: true });
     return { agentsNames: computed(() => chromeState.agentsNames) };
   },

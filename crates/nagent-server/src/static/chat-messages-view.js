@@ -28,6 +28,7 @@ function bubbleClass(m) {
 }
 
 const MessagesView = {
+  components: { Markdown },
   setup() {
     const viewMessages = computed(() => store.chat.messages.filter((m) => {
       if (m.role === "tool") return false;

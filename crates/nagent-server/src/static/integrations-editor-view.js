@@ -1,14 +1,14 @@
-import { reactive, ref, nextTick, getCurrentInstance } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { reactive, ref, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
 const ProbeResults = {
-  setup() {
+  props: ["hostEl"],
+  setup(props) {
     const items = ref([]);
     const emptyText = ref("");
     const pickHandler = ref(null);
-    const host = getCurrentInstance().proxy.$el;
     if (!window.__nagentProbeResults) window.__nagentProbeResults = new WeakMap();
-    window.__nagentProbeResults.set(host, {
+    window.__nagentProbeResults.set(props.hostEl, {
       set(data) {
         items.value = Array.isArray(data && data.items) ? data.items : [];
         emptyText.value = (data && data.emptyText) || "";
@@ -33,7 +33,7 @@ const ProbeResults = {
 };
 
 export function mountProbeResults(el) {
-  return mountApp(el, ProbeResults);
+  return mountApp(el, ProbeResults, { hostEl: el });
 }
 
 function inputType(kind) {

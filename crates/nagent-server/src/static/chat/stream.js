@@ -284,6 +284,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
             if (!assistantEl.querySelector(".chat-message__reasoning")) {
               const details = document.createElement("details");
               details.className = "chat-message__reasoning";
+              details.open = true;
               const summary = document.createElement("summary");
               summary.textContent = "Reasoning";
               details.appendChild(summary);
