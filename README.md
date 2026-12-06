@@ -880,13 +880,15 @@ Render any overlay locally with `make kustomize-build-<name>` (see `make help`).
 Normal CI (`ci.yml`) is single-arch (linux/amd64 on ubuntu-latest runners)
 and never pushes an image. Pushing happens only in
 `.github/workflows/release.yml`, triggered by a version tag
-(`git tag vX.Y.Z && git push origin vX.Y.Z`): it builds the generic headless
-image for `linux/amd64,linux/arm64` — arm64 under
-QEMU emulation — and pushes `nagent/nagent-server:latest` plus
+(`git tag vX.Y.Z && git push origin vX.Y.Z`): two parallel matrix legs
+build for `linux/amd64,linux/arm64` — arm64 under
+QEMU emulation — and push `nagent/nagent-server:latest` plus
 `:latest-<tag>`, and the voice image (`Dockerfile.voice` with
 `BACKEND=cpu`) as `nagent/nagent-voice-service:latest` plus
 `:latest-<tag>`. It requires the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`
-repository secrets.
+repository secrets. In `ci.yml` the two images are likewise built (no push,
+Syft SBOM per image) by the parallel jobs `image-sbom-server` and
+`image-sbom-voice`.
 
 Every local `cargo build` / `test` / `clippy` run from this repository treats
 warnings as errors: `.cargo/config.toml` sets `[build] rustflags = ["-D",

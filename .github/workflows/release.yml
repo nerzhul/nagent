@@ -10,13 +10,15 @@ name: release
 #     (Dockerfile, AGENTS=all compiles every chat agent; the LLM provider
 #     is runtime config, not a build variant).
 #   - nagent/nagent-voice-service — the standalone STT/TTS process
-#     (Dockerfile.voice, VOICE_BACKEND=cpu). The whisper + Piper backends
+#     (Dockerfile.voice, BACKEND=cpu). The whisper + Piper backends
 #     are always compiled in — there is no mock build variant anymore;
 #     GPU variants (BACKEND=vulkan/cuda/hipblas) are built per deployment
 #     from Dockerfile.voice, and TTS on/off is runtime config
 #     (VOICE_TTS_ENABLED).
-# arm64 is built under QEMU emulation; note the voice image compiles
-# whisper.cpp through cmake on both platforms, so the arm64 leg is slow.
+# The two images are built and pushed by two PARALLEL matrix legs (one
+# runner each) — the voice leg compiles whisper.cpp through cmake on
+# both platforms and is the slow one.
+# arm64 is built under QEMU emulation.
 # No registry/GHA cache on purpose: a shared cache across two platforms
 # in one job would poison itself.
 #
@@ -26,11 +28,6 @@ on:
     tags: ["v*"]
 
 env:
-  REGISTRY_IMAGE: nagent/nagent-server
-  VOICE_REGISTRY_IMAGE: nagent/nagent-voice-service
-  # Image knobs.
-  AGENTS: all
-  VOICE_BACKEND: cpu
   PLATFORMS: linux/amd64,linux/arm64
 
 jobs:
@@ -38,6 +35,17 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      # One leg per image; a failing leg must not cancel the other.
+      fail-fast: false
+      matrix:
+        include:
+          - image: nagent/nagent-server
+            dockerfile: Dockerfile
+            build_args: AGENTS=all
+          - image: nagent/nagent-voice-service
+            dockerfile: Dockerfile.voice
+            build_args: BACKEND=cpu
     steps:
       - uses: actions/checkout@v7
 
@@ -53,31 +61,18 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push multi-arch main server image
+      - name: Build and push multi-arch image (${{ matrix.image }})
         run: |
           docker buildx build \
             --builder "${{ steps.buildx.outputs.name }}" \
             --platform "${{ env.PLATFORMS }}" \
-            --file Dockerfile \
-            --build-arg AGENTS="${{ env.AGENTS }}" \
+            --file "${{ matrix.dockerfile }}" \
+            --build-arg "${{ matrix.build_args }}" \
             --push \
-            --tag "${{ env.REGISTRY_IMAGE }}:latest" \
-            --tag "${{ env.REGISTRY_IMAGE }}:latest-${GITHUB_REF_NAME}" \
+            --tag "${{ matrix.image }}:latest" \
+            --tag "${{ matrix.image }}:latest-${GITHUB_REF_NAME}" \
             .
 
-      - name: Build and push multi-arch voice service image
+      - name: Inspect the pushed manifest
         run: |
-          docker buildx build \
-            --builder "${{ steps.buildx.outputs.name }}" \
-            --platform "${{ env.PLATFORMS }}" \
-            --file Dockerfile.voice \
-            --build-arg BACKEND="${{ env.VOICE_BACKEND }}" \
-            --push \
-            --tag "${{ env.VOICE_REGISTRY_IMAGE }}:latest" \
-            --tag "${{ env.VOICE_REGISTRY_IMAGE }}:latest-${GITHUB_REF_NAME}" \
-            .
-
-      - name: Inspect the pushed manifests
-        run: |
-          docker buildx imagetools inspect "${{ env.REGISTRY_IMAGE }}:latest-${GITHUB_REF_NAME}"
-          docker buildx imagetools inspect "${{ env.VOICE_REGISTRY_IMAGE }}:latest-${GITHUB_REF_NAME}"
+          docker buildx imagetools inspect "${{ matrix.image }}:latest-${GITHUB_REF_NAME}"
