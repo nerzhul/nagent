@@ -287,10 +287,6 @@ pub struct PiperSynthesizer {
     /// lazy [`PiperSynthesizer::load_voice`] can rebuild the full
     /// `<voice>.onnx.json` path for piper-rs.
     model_dir: PathBuf,
-    /// One slot per voice id. The `Mutex` covers the lazy-load
-    /// + mutable-`&mut self` inference path (piper-rs's
-    /// `Piper::create` needs `&mut self`); entries are inserted on
-    /// first use and stay for the lifetime of the engine.
     models: Mutex<HashMap<String, piper_rs::Piper>>,
 }
 
