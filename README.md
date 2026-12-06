@@ -24,7 +24,8 @@ no audio or transcript can ever leak across sessions.
 ## Prerequisites
 
 - Rust 1.100+ (the workspace uses edition 2024; the pinned toolchain matches
-  the `rust:1.100-bookworm` builder image in the Dockerfile and CI).
+  the `rust:1.100-bookworm` builder image of the main `Dockerfile` and CI —
+  the voice image uses `rust:1.100-trixie`, see "Dockerfile build arguments").
 - For GPU voice builds: a working Vulkan, CUDA, or ROCm/HIP toolchain on the
   host. Without one, whisper.cpp falls back to CPU.
 - A ggml-format Whisper model, e.g. `ggml-base.bin` from
@@ -152,9 +153,13 @@ voice-less by construction. `Dockerfile.voice` (voice service) takes:
 | ---------- | --------- | ----------------------- | -------------------------------------------------------------------- |
 | `BACKEND`  | `cpu`     | `cpu`, `vulkan`, `cuda`, `hipblas` | Selects the GPU cargo feature (`whisper-rs-*`) at build time. The whisper-rs CPU backend and the Piper TTS engine are **always** compiled — there is no mock build variant; use `VOICE_STT_BACKEND=mock` / `VOICE_TTS_ENABLED=false` at runtime for a no-model smoke run. |
 
-The CUDA and HIP toolchains are **not** installed in the `rust:1.100-bookworm`
-base image; supply them via an extended base image if you pick those
-backends. The Vulkan loader (`libvulkan1`) is installed automatically in the
+The voice builder and runtime stages use Debian **trixie** (`rust:1.100-trixie`
+/ `debian:trixie-slim`), not bookworm: the prebuilt onnxruntime binary that
+`ort-sys` downloads is compiled against glibc ≥ 2.38, and linking it on
+bookworm (glibc 2.36) fails with undefined `__isoc23_strtol`/`__isoc23_strtoll`/
+`__isoc23_strtoull` symbols. The CUDA and HIP toolchains are **not** installed
+in the `rust:1.100-trixie` base image; supply them via an extended base image
+if you pick those backends. The Vulkan loader (`libvulkan1`) is installed automatically in the
 runtime stage when `BACKEND=vulkan`. The builder stage always installs
 `cmake` + `make` (whisper.cpp is compiled through cmake), `libclang-dev`
 (bindgen — the base image no longer ships libclang), `espeak-ng` +

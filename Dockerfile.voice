@@ -19,8 +19,8 @@
 #                    For a no-model smoke run, use the same image with
 #                    VOICE_STT_BACKEND=mock VOICE_TTS_ENABLED=false at
 #                    runtime — there is no separate mock image.
-# Stage 2 (runtime): minimal debian-slim with the binary, running as a
-#                    non-root user.
+# Stage 2 (runtime): minimal debian trixie-slim with the binary, running as
+#                    a non-root user.
 #
 # Build (default = CPU):
 #   docker build -f Dockerfile.voice -t nagent/nagent-voice-service .
@@ -40,7 +40,11 @@
 # 1.100 is the workspace toolchain/MSRV, pinned here and in CI
 # (.github/workflows/ci.yml). Edition 2024 needs Rust 1.85+ and `sqlx` 0.9
 # declares `rust-version = "1.94.0"`, so 1.100 is the binding constraint.
-FROM rust:1.100-bookworm AS builder
+# The base is Debian TRIXIE (glibc >= 2.38), not bookworm: ort-sys downloads
+# a prebuilt onnxruntime release binary compiled against glibc >= 2.38, and
+# linking it on bookworm (glibc 2.36) fails with undefined __isoc23_strtol /
+# __isoc23_strtoll / __isoc23_strtoull symbols.
+FROM rust:1.100-trixie AS builder
 
 ARG BACKEND=cpu
 
@@ -103,7 +107,9 @@ RUN case "$BACKEND" in \
     fi
 
 # ---- Runtime --------------------------------------------------------------
-FROM debian:bookworm-slim AS runtime
+# trixie-slim as well: the binary carries the statically linked onnxruntime
+# objects and needs the same glibc >= 2.38 as the builder.
+FROM debian:trixie-slim AS runtime
 
 ARG BACKEND=cpu
 
