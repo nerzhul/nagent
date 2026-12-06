@@ -57,7 +57,11 @@ function closeDenyReasonPopover() {
   document
     .querySelectorAll(".chat-approval-card__deny-popover")
     .forEach((el) => {
-      if (typeof el._cleanup === "function") el._cleanup();
+      // Only the legacy imperatively-created popover carries `_cleanup`;
+      // the ApprovalCard's own popover is vdom-owned (Teleport) and must
+      // not be removed from under Vue.
+      if (typeof el._cleanup !== "function") return;
+      el._cleanup();
       el.remove();
     });
 }
@@ -895,20 +899,10 @@ export function applyRoundPaused(evt) {
     ensureReplayButton(assistantEl);
   }
   setStreamState(null);
-  const userBubbles = messagesEl().querySelectorAll(
-    ".chat-message.chat-user:not(.chat-message--error)",
-  );
-  const latest = userBubbles[userBubbles.length - 1];
-  if (latest) {
-    latest.classList.add("chat-message--paused");
-    // Drop any prior pill — only one pause per user turn.
-    latest.querySelectorAll(".chat-message-paused-pill").forEach((p) => p.remove());
-    const pill = document.createElement("span");
-    pill.className = "chat-message-paused-pill";
-    pill.textContent = "⏸ En attente d'autorisation";
-    pill.title = (evt && evt.reason) || "En attente d'autorisation";
-    latest.appendChild(pill);
-  }
+  // The paused pill and the `--paused` class on the last user bubble are
+  // rendered by the vdom (chat-messages-view.js) from `store.chat.paused`
+  // — never add/remove them imperatively here: the bubbles are Vue-owned
+  // and detaching a vdom node crashes the next patch.
 }
 
 export function clearRoundPaused() {
@@ -916,10 +910,6 @@ export function clearRoundPaused() {
   delete root.dataset.paused;
   store.chat.paused = false;
   store.chat.pauseReason = "";
-  messagesEl().querySelectorAll(".chat-message--paused").forEach((el) => {
-    el.classList.remove("chat-message--paused");
-  });
-  messagesEl().querySelectorAll(".chat-message-paused-pill").forEach((p) => p.remove());
   // Symmetric with `applyRoundPaused`: strip the per-bubble loader
   // and the `--streaming` class so a stale "..." never lingers
   // after the user resolves the pause (whether by clicking a

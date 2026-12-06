@@ -263,7 +263,8 @@ const MessagesView = {
     };
   },
   template: `
-    <div v-for="m in viewMessages" :key="m.id" :class="bubbleClass(m)"
+    <div v-for="m in viewMessages" :key="m.id"
+         :class="[bubbleClass(m), m.role === 'user' && isLastUser(m) && store.chat.paused ? 'chat-message--paused' : '']"
          :data-session-id="m.sessionId || null"
          :data-message-id="m.id"
          :data-version="m.version != null ? String(m.version) : null"

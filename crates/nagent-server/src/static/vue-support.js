@@ -50,12 +50,24 @@ export function useStatus(elOrId, { mode = "class", initial = "", initialState =
   return { text, state, set };
 }
 
+const mountedByKey = new Map();
+
 export function mountApp(selector, rootComponent, props = {}) {
   const el = typeof selector === "string" ? document.querySelector(selector) : selector;
   if (!el) return null;
   if (el.__vue_app__) return el.__vue_app__;
+  // When auth.js re-clones the app shell (logout/login), the mount points
+  // are fresh elements: the previous app on the old (now detached) element
+  // must be unmounted, otherwise it keeps reacting to shared stores and
+  // patches stale vnodes (null component / null parent crashes).
+  const key = typeof selector === "string" ? selector : (el.id ? "#" + el.id : null);
+  if (key) {
+    const prev = mountedByKey.get(key);
+    if (prev && prev.el !== el) prev.app.unmount();
+  }
   const app = createApp(rootComponent, props);
   app.mount(el);
+  if (key) mountedByKey.set(key, { el, app });
   return app;
 }
 

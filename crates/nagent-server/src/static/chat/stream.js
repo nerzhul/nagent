@@ -102,6 +102,10 @@ export function resetTurnQueue() {
 // ---- Streaming reply ---------------------------------------------------------
 
 export async function streamReply(sessionId, userText, opts = {}) {
+  // A queued turn (approval sentinel, edit-regenerate) can start after
+  // the user switched to another session — never stream into a pane
+  // that no longer shows this session.
+  if (sessionId !== activeSessionId()) return;
   const serverSid = await getServerSessionId();
   // Build the request from the captured history (the user turn was
   // already appended by `submitUserTurn`, so the last entry IS the

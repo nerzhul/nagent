@@ -4,6 +4,7 @@ import {
   mintMessageId,
   pushViewMessage,
   loadSessionIntoStore,
+  reloadActiveSessionIntoStore,
   findViewMessage,
   setStreaming,
   bumpRev,
@@ -287,8 +288,14 @@ export async function commitEditById(messageId, newText) {
     h[idx].version = updated.version;
     const truncated = h.slice(0, idx + 1);
     saveHistory(sessionId, truncated);
-    renderHistory(sessionId);
-    enqueueTurn(() => streamReply(sessionId, trimmed));
+    // The await above can resolve after the user switched to another
+    // session — only re-render / re-queue when this session is still
+    // the one on screen, otherwise the old session's bubbles would
+    // bleed into the new chat's pane.
+    if (store.chat.sessionId === sessionId) {
+      reloadActiveSessionIntoStore(sessionId);
+      enqueueTurn(() => streamReply(sessionId, trimmed));
+    }
   } catch (e) {
     if (e && e.status === 409) {
       rec.editError = "This message changed on the server — reload to see the latest.";
@@ -639,8 +646,15 @@ async function pickModelAndRetry(buttonEl, sessionId, requestedModelId) {
   const bubble = buttonEl.closest(".chat-message");
   if (bubble && bubble === window.__nagentChatMessages?.streamEl?.()) {
     setStreaming(null);
-  } else if (bubble && bubble.parentElement === document.getElementById("chat-messages")) {
-    bubble.remove();
+  } else if (bubble) {
+    // Committed bubbles are vdom-owned — never remove() them (detaching a
+    // Vue node crashes the next patch); splice the record from the store.
+    const mid = bubble.getAttribute("data-message-id");
+    const rec = mid ? findViewMessage(mid) : null;
+    if (rec) {
+      const idx = store.chat.messages.indexOf(rec);
+      if (idx !== -1) store.chat.messages.splice(idx, 1);
+    }
   }
   await streamReply(sessionId, userText);
 }
