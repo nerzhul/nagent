@@ -14,14 +14,41 @@ import { useLocalStorage } from "/static/vue-support.js";
 //   existing `nagent.sidebar.collapsed` key ("1"/"0" raw format kept
 //   so mode.js's clone-time reader stays compatible);
 // - versions: backend/frontend version strings for the sidebar footer;
-// - features: last `/api/features` payload (6c chrome reads it).
+// - features: last `/api/features` payload (6c chrome reads it);
+// - chat: the Discussion messages list (6c-2). `messages` is the
+//   source of truth for the keyed `v-for` in `chat-messages-view.js`;
+//   `streaming` holds the in-flight assistant reply (the imperative
+//   island); `rev` is bumped whenever the list is reloaded wholesale
+//   (session switch / history re-render) so the view re-syncs the
+//   imperative bubble decorations.
 export const store = reactive({
   auth: { user: null, probed: false },
   sidebar: { collapsed: false, loggingOut: false },
   versions: { backend: "…", frontend: "…" },
   features: null,
   ui: { theme: "auto", badges: { prs: 0, stories: 0 } },
+  chat: {
+    sessionId: "",
+    messages: [],
+    streaming: null,
+    rev: 0,
+  },
 });
+
+// Non-reactive runtime handles shared by the chat modules. These live
+// outside `reactive()` on purpose: `inflight.controller` is an
+// AbortController whose methods require the real receiver (a Proxy
+// around it throws "Illegal invocation"), and the turn queue is a
+// plain Promise chain. `deps` is the runtime wiring table the modules
+// fill through their `init*` functions (same pattern as
+// `initSlashCommands`) so cross-module calls never need circular
+// imports — every lookup happens at call time.
+export const chatRuntime = {
+  inflight: null,
+  currentSessionId: "",
+  turnQueue: Promise.resolve(),
+  deps: {},
+};
 
 const collapsedRaw = useLocalStorage("nagent.sidebar.collapsed", "0");
 store.sidebar.collapsed = collapsedRaw.value === "1";

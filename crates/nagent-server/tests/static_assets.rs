@@ -220,6 +220,16 @@ async fn chat_module_cores_are_served_with_js_mime() {
         "/static/settings-io-core.js",
         "/static/chat-sessions.js",
         "/static/chat-export.js",
+        // 6c-2 module split: the messages view + the chat/ clusters are
+        // statically imported by chat.js, so a 404 on any of them breaks
+        // the whole chat module graph.
+        "/static/chat-messages-view.js",
+        "/static/chat/messages.js",
+        "/static/chat/render.js",
+        "/static/chat/stream.js",
+        "/static/chat/tools.js",
+        "/static/chat/sessions.js",
+        "/static/chat/location.js",
     ] {
         let resp = reqwest::get(format!("{base}{path}")).await.unwrap();
         assert_eq!(
@@ -346,21 +356,33 @@ async fn katex_stylesheet_and_fonts_are_served() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn chat_js_carries_math_bracket_normalizer() {
+    // Since the 6c-0/6c-2 module split the chat markdown pipeline lives
+    // in vue-components.js (`normalizeMathDelimiters` + `markdownToHtml`,
+    // consumed by the `Markdown` component and by chat/render.js's
+    // `applyMarkdown`) — the guards below search that module plus the
+    // chat render cluster.
     let base = serve_once().await;
-    let body = reqwest::get(format!("{base}/static/chat.js"))
+    let components = reqwest::get(format!("{base}/static/vue-components.js"))
         .await
         .unwrap()
         .text()
         .await
         .unwrap();
+    let render = reqwest::get(format!("{base}/static/chat/render.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let body = format!("{components}\n{render}");
 
-    // The chat JS must define `normalizeMathDelimiters`. Without it,
-    // an LLM that wraps math in `[ ... ]` (its own LaTeX-flavoured
-    // bracket pair) leaves the source verbatim on screen because
-    // marked has no math support and KaTeX has no delimiters to match.
+    // The chat markdown pipeline must define `normalizeMathDelimiters`.
+    // Without it, an LLM that wraps math in `[ ... ]` (its own
+    // LaTeX-flavoured bracket pair) leaves the source verbatim on screen
+    // because marked has no math support and KaTeX has no delimiters.
     assert!(
         body.contains("function normalizeMathDelimiters"),
-        "chat.js no longer defines normalizeMathDelimiters — bracket-wrapped math will render as raw LaTeX source again"
+        "vue-components.js no longer defines normalizeMathDelimiters — bracket-wrapped math will render as raw LaTeX source again"
     );
 
     // Both regex passes must guard against eating the inner of a real
@@ -370,22 +392,28 @@ async fn chat_js_carries_math_bracket_normalizer() {
     // double-applies and the output ends up with stray `\\` prefixes.
     assert!(
         body.contains("(?<!\\\\)\\[(\\s*\\\\[a-zA-Z]"),
-        "chat.js is missing the negative lookbehind on the single-line math regex — already-converted blocks will be re-processed and produce stray backslashes"
+        "vue-components.js is missing the negative lookbehind on the single-line math regex — already-converted blocks will be re-processed and produce stray backslashes"
     );
     assert!(
         body.matches(r"(?!\s*\()").count() >= 2,
-        r"chat.js no longer carries the (?!\s*\() link-protection lookahead on both math regex passes"
+        r"vue-components.js no longer carries the (?!\s*\() link-protection lookahead on both math regex passes"
     );
 
-    // Guard against the duplicate-declaration footgun this commit
-    // fixes: a sloppy `Edit` of the markdown layer had left two
-    // `function renderMarkdown` declarations in the file, which the
-    // browser then surfaces as `Uncaught SyntaxError: redeclaration
-    // of function renderMarkdown` and the chat dies on first reply.
-    let render_md_count = body.matches("function renderMarkdown(").count();
+    // The chat render path must actually run the pipeline: chat/render.js
+    // feeds every markdown render through `markdownToHtml`.
+    assert!(
+        render.contains("markdownToHtml("),
+        "chat/render.js no longer routes markdown rendering through `markdownToHtml` — the DOMPurify + math-delimiter pipeline is bypassed."
+    );
+
+    // Guard against the duplicate-declaration footgun: a sloppy edit of
+    // the markdown layer once left two pipeline declarations in one
+    // file, which the browser surfaces as `Uncaught SyntaxError:
+    // redeclaration` and kills the chat on first reply.
+    let render_md_count = body.matches("function markdownToHtml(").count();
     assert_eq!(
         render_md_count, 1,
-        "chat.js declares `function renderMarkdown` {render_md_count} times (expected 1). Duplicate declarations make the chat fail with `Uncaught SyntaxError: redeclaration of function renderMarkdown` on first reply."
+        "chat markdown pipeline declares `function markdownToHtml` {render_md_count} times (expected 1). Duplicate declarations make the chat fail with `Uncaught SyntaxError: redeclaration of function markdownToHtml` on first reply."
     );
 }
 
@@ -528,9 +556,9 @@ async fn chat_js_aborts_inflight_reply_on_mode_toggle() {
     // teardown shape as `switchToSession` / `newSession` / `clearChat`.
     assert!(
         body.contains("e?.detail?.mode === \"discussion\"")
-            && body.contains("if (inflight) inflight.controller.abort()")
+            && body.contains("inf.controller.abort()")
             && body.contains("resetTurnQueue()"),
-        "chat.js modechange handler does not call both `inflight.controller.abort()` and `resetTurnQueue()`, or it does not guard against firing when switching back to Discussion. Without both calls the in-flight reply or the queued turns survive a mode switch."
+        "chat.js modechange handler does not call both an abort on the in-flight controller and `resetTurnQueue()`, or it does not guard against firing when switching back to Discussion. Without both calls the in-flight reply or the queued turns survive a mode switch."
     );
 }
 
@@ -543,9 +571,10 @@ async fn chat_js_parses_tool_call_and_tool_result_sse_events() {
     // assistant bubble stays on its initial loader spinner.
     //
     // This is a substring-level guard against the SSE-routing code
-    // disappearing from a refactor.
+    // disappearing from a refactor. Since the 6c-2 split the SSE loop
+    // lives in chat/stream.js.
     let base = serve_once().await;
-    let body = reqwest::get(format!("{base}/static/chat.js"))
+    let body = reqwest::get(format!("{base}/static/chat/stream.js"))
         .await
         .unwrap()
         .text()
@@ -554,15 +583,15 @@ async fn chat_js_parses_tool_call_and_tool_result_sse_events() {
 
     assert!(
         body.contains("currentEventName === \"tool_call\""),
-        "chat.js no longer routes `event: tool_call` to the tool-bubble renderer. Tool calls from the LLM proxy will never render."
+        "chat/stream.js no longer routes `event: tool_call` to the tool-bubble renderer. Tool calls from the LLM proxy will never render."
     );
     assert!(
         body.contains("currentEventName === \"tool_result\""),
-        "chat.js no longer routes `event: tool_result` to resolveToolBubble. Tool results stay invisible and the spinner never clears."
+        "chat/stream.js no longer routes `event: tool_result` to resolveToolBubble. Tool results stay invisible and the spinner never clears."
     );
     assert!(
         body.contains("appendToolBubble(") && body.contains("resolveToolBubble("),
-        "chat.js is missing appendToolBubble/resolveToolBubble — the tool-bubble DOM contract is broken."
+        "chat/stream.js is missing the appendToolBubble/resolveToolBubble dispatch — the tool-bubble DOM contract is broken."
     );
     // The named-event paths must call JSON.parse on a *trimmed*
     // payload. The server emits single-line `data:` so any
@@ -572,7 +601,7 @@ async fn chat_js_parses_tool_call_and_tool_result_sse_events() {
     // branches is what we guard here.
     assert!(
         body.contains("JSON.parse(dataPayload.trim())"),
-        "chat.js does not trim `dataPayload` before JSON.parse on the named-event branches (tool_call / tool_result / error). Trailing whitespace from multi-line accumulation would throw JSON.parse and silently drop the event — exactly the bug that left tool bubbles stuck on the spinner."
+        "chat/stream.js does not trim `dataPayload` before JSON.parse on the named-event branches (tool_call / tool_result / error). Trailing whitespace from multi-line accumulation would throw JSON.parse and silently drop the event — exactly the bug that left tool bubbles stuck on the spinner."
     );
 }
 
@@ -591,17 +620,26 @@ async fn chat_js_render_history_avoids_duplicate_tool_bubble_after_refresh() {
     // The fix gates the second `appendToolBubble` call on a
     // `querySelector` for an existing matching `<details>`. We assert
     // the source still carries the guard so a future refactor that
-    // re-merges the two branches trips this test.
+    // re-merges the two branches trips this test. Since the 6c-2 split
+    // the rehydration pass is `syncMessagesDom` in chat/render.js and
+    // `resolveToolBubble` lives in chat/tools.js.
     let base = serve_once().await;
-    let body = reqwest::get(format!("{base}/static/chat.js"))
+    let render = reqwest::get(format!("{base}/static/chat/render.js"))
         .await
         .unwrap()
         .text()
         .await
         .unwrap();
+    let tools = reqwest::get(format!("{base}/static/chat/tools.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let body = format!("{render}\n{tools}");
     assert!(
         body.contains("data-tool-id=\"${CSS.escape(id)}\""),
-        "chat.js `renderHistory` lost the existing-`<details>` lookup used to deduplicate tool bubbles on refresh. Without it each tool call renders twice and one of them stays stuck on the 'running…' indicator."
+        "chat/render.js `syncMessagesDom` lost the existing-`<details>` lookup used to deduplicate tool bubbles on refresh. Without it each tool call renders twice and one of them stays stuck on the 'running…' indicator."
     );
     // The persisted `role: \"tool\"` entry must carry the
     // server-curated `summary` so the rehydrated pill text matches
@@ -609,7 +647,7 @@ async fn chat_js_render_history_avoids_duplicate_tool_bubble_after_refresh() {
     // ≤ 117 chars + \"…\" recomputed from `content`).
     assert!(
         body.contains("summary: summary || \"\""),
-        "chat.js `resolveToolBubble` no longer persists the server-curated `summary` on the `role: \"tool\"` history entry. A page refresh now shows a longer (and visually divergent) tool pill than the user saw live."
+        "chat/tools.js `resolveToolBubble` no longer persists the server-curated `summary` on the `role: \"tool\"` history entry. A page refresh now shows a longer (and visually divergent) tool pill than the user saw live."
     );
 }
 
@@ -661,25 +699,29 @@ async fn chat_js_renders_weather_widget_for_get_weather() {
     // helper function, the detection branch, and the icon map entry
     // all have to be present together for the widget to render.
     let base = serve_once().await;
-    let body = reqwest::get(format!("{base}/static/chat.js"))
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    // 6c-0 split: pure helpers moved to /static/chat/text.js — the
-    // substring guards below search the concatenation of both modules.
-    let text_mod = reqwest::get(format!("{base}/static/chat/text.js"))
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    let body = format!("{body}\n{text_mod}");
+    // 6c-2 split: the widget + tool-result wiring live in
+    // /static/chat/tools.js, the stream-end deferral in
+    // /static/chat/stream.js, pure helpers in /static/chat/text.js —
+    // the substring guards below search the concatenation.
+    let mut body = String::new();
+    for path in [
+        "/static/chat/tools.js",
+        "/static/chat/stream.js",
+        "/static/chat/text.js",
+    ] {
+        let mod_src = reqwest::get(format!("{base}{path}"))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        body.push_str(&mod_src);
+        body.push('\n');
+    }
 
     assert!(
         body.contains("function renderWeatherWidget("),
-        "chat.js is missing `renderWeatherWidget(...)`. The get_weather tool will fall back to the summary-only tool bubble and the structured card never renders."
+        "chat/tools.js is missing `renderWeatherWidget(...)`. The get_weather tool will fall back to the summary-only tool bubble and the structured card never renders."
     );
     assert!(
         body.contains("function conditionEmoji("),
@@ -687,11 +729,11 @@ async fn chat_js_renders_weather_widget_for_get_weather() {
     );
     assert!(
         body.contains("name === \"get_weather\""),
-        "chat.js no longer keys the weather widget path on `name === \"get_weather\"`. The widget will not render (or will render for every tool)."
+        "chat/tools.js no longer keys the weather widget path on `name === \"get_weather\"`. The widget will not render (or will render for every tool)."
     );
     assert!(
         body.contains("renderWeatherWidget(div,"),
-        "chat.js does not call `renderWeatherWidget(div, ...)` from inside the `name === \"get_weather\"` branch. The card is wired but never attached."
+        "chat/tools.js does not call `renderWeatherWidget(div, ...)` from inside the `name === \"get_weather\"` branch. The card is wired but never attached."
     );
     assert!(
         body.contains("get_weather: \""),
@@ -705,23 +747,23 @@ async fn chat_js_renders_weather_widget_for_get_weather() {
     // streamReply must all be present together.
     assert!(
         body.contains("function finalizeAssistantForToolResult("),
-        "chat.js is missing `finalizeAssistantForToolResult(...)`. The assistant prose bubble stays full-length after a successful get_weather and the widget loses visibility behind it."
+        "chat/tools.js is missing `finalizeAssistantForToolResult(...)`. The assistant prose bubble stays full-length after a successful get_weather and the widget loses visibility behind it."
     );
     assert!(
         body.contains("function setAssistantToolPending("),
-        "chat.js is missing `setAssistantToolPending(...)`. The 'let me check…' LLM preamble bleeds through during the tool run; the widget should be the visual focus."
+        "chat/tools.js is missing `setAssistantToolPending(...)`. The 'let me check…' LLM preamble bleeds through during the tool run; the widget should be the visual focus."
     );
     assert!(
-        body.contains("inflight.weatherFinalizeEl"),
-        "chat.js no longer defers weather finalization to stream end. Mid-stream judging of the LLM's prose would clobber tokens still being written after the tool result."
+        body.contains("weatherFinalizeEl"),
+        "chat modules no longer defer weather finalization to stream end (chat/stream.js `finally` + chat/tools.js `resolveToolBubble`). Mid-stream judging of the LLM's prose would clobber tokens still being written after the tool result."
     );
     assert!(
         body.contains("chat-message--weather-replaced"),
-        "chat.js no longer marks the finalized assistant bubble with `chat-message--weather-replaced`. The CSS rule in style.css loses its target and the bubble re-renders the prose."
+        "chat/tools.js no longer marks the finalized assistant bubble with `chat-message--weather-replaced`. The CSS rule in style.css loses its target and the bubble re-renders the prose."
     );
     assert!(
         body.contains("chat-message--tool-pending"),
-        "chat.js no longer marks the assistant bubble with `chat-message--tool-pending` while the tool runs. The 'Préparation…' placeholder no longer hides the streaming prose."
+        "chat/tools.js no longer marks the assistant bubble with `chat-message--tool-pending` while the tool runs. The 'Préparation…' placeholder no longer hides the streaming prose."
     );
 }
 
@@ -737,19 +779,28 @@ async fn chat_js_places_weather_card_outside_the_tool_trace() {
     // card is a direct child of the bubble, not inside any container
     // that `applyMarkdown` re-mounts).
     let base = serve_once().await;
-    let body = reqwest::get(format!("{base}/static/chat.js"))
+    // 6c-2 split: renderWeatherWidget lives in chat/tools.js, the
+    // applyMarkdown re-mount in chat/render.js.
+    let tools = reqwest::get(format!("{base}/static/chat/tools.js"))
         .await
         .unwrap()
         .text()
         .await
         .unwrap();
+    let render = reqwest::get(format!("{base}/static/chat/render.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let body = format!("{tools}\n{render}");
 
     // The renderWeatherWidget function must find the enclosing tool
     // trace <details> via .closest() and insert the card as a sibling
     // of it — not as a child via `parentEl.insertAdjacentElement`.
     assert!(
         body.contains("parentEl.closest(\"details.chat-message__tool-usage\")"),
-        "chat.js `renderWeatherWidget` no longer looks up the enclosing tool trace <details> via .closest(). Per docs/ui_features.md §4.6.3 the weather card must live as a sibling of the <details> so collapsing the tool summary doesn't hide the answer."
+        "chat/tools.js `renderWeatherWidget` no longer looks up the enclosing tool trace <details> via .closest(). Per docs/ui_features.md §4.6.3 the weather card must live as a sibling of the <details> so collapsing the tool summary doesn't hide the answer."
     );
 
     // The card must NOT be inserted via `parentEl.insertAdjacentElement`,
@@ -761,7 +812,7 @@ async fn chat_js_places_weather_card_outside_the_tool_trace() {
     let adjacent_after = body.matches("parentEl.insertAdjacentElement").count();
     assert!(
         adjacent_after <= 1,
-        "chat.js calls `parentEl.insertAdjacentElement` {adjacent_after} times — once would still put the weather card inside the <details>, which collapses it with the tool summary."
+        "chat modules call `parentEl.insertAdjacentElement` {adjacent_after} times — once would still put the weather card inside the <details>, which collapses it with the tool summary."
     );
 
     // The `_weatherCards` tracking array is the contract that lets
@@ -769,7 +820,7 @@ async fn chat_js_places_weather_card_outside_the_tool_trace() {
     // Both the render path and the re-mount path must reference it.
     assert!(
         body.contains("_weatherCards"),
-        "chat.js no longer tracks weather cards in `assistantEl._weatherCards`. Without it, `applyMarkdown`'s per-tick `innerHTML = \"\"` reset silently drops the card between streaming ticks."
+        "chat modules no longer track weather cards in `assistantEl._weatherCards`. Without it, `applyMarkdown`'s per-tick `innerHTML = \"\"` reset silently drops the card between streaming ticks."
     );
 
     // `applyMarkdown` must re-insert the tracked cards alongside
@@ -778,7 +829,7 @@ async fn chat_js_places_weather_card_outside_the_tool_trace() {
     // on every delta.
     assert!(
         body.contains("bubbleEl._weatherCards"),
-        "chat.js `applyMarkdown` does not re-insert tracked weather cards after its `innerHTML = \"\"` reset. Without this, the card disappears between streaming ticks and only reappears once streaming stops."
+        "chat/render.js `applyMarkdown` does not re-insert tracked weather cards after its `innerHTML = \"\"` reset. Without this, the card disappears between streaming ticks and only reappears once streaming stops."
     );
 }
 
@@ -981,7 +1032,9 @@ async fn css_carries_tools_footer_rules() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn chat_js_remounts_tools_footer_after_apply_markdown_wipe() {
     let base = serve_once().await;
-    let body = reqwest::get(format!("{base}/static/chat.js"))
+    // 6c-2 split: applyMarkdown lives in chat/render.js (the tools
+    // footer itself is built by chat/tools.js).
+    let body = reqwest::get(format!("{base}/static/chat/render.js"))
         .await
         .unwrap()
         .text()
@@ -992,7 +1045,7 @@ async fn chat_js_remounts_tools_footer_after_apply_markdown_wipe() {
     // so applyMarkdown can re-insert it after every wipe.
     assert!(
         body.contains("_toolsFooterEl"),
-        "chat.js no longer tracks the tools footer on `bubbleEl._toolsFooterEl`. `applyMarkdown`'s per-tick `innerHTML = \"\"` reset wipes the footer (and its per-tool entries) along with the prose, leaving the user with no UI affordance for the tools that ran."
+        "chat/render.js no longer tracks the tools footer on `bubbleEl._toolsFooterEl`. `applyMarkdown`'s per-tick `innerHTML = \"\"` reset wipes the footer (and its per-tool entries) along with the prose, leaving the user with no UI affordance for the tools that ran."
     );
 
     // The re-mount block must NOT be guarded by `isConnected`. After
@@ -1028,7 +1081,7 @@ async fn chat_js_remounts_tools_footer_after_apply_markdown_wipe() {
     }
     assert!(
         apply_markdown_re_mounts_footer,
-        "chat.js `applyMarkdown` re-mount of `_toolsFooterEl` is either missing, guarded by `_toolsFooterEl.isConnected` (which is `false` right after the innerHTML wipe), or uses `appendChild` without `insertBefore`. The footer must be re-mounted unconditionally after the per-tick `innerHTML = \"\"` so the user can see the tools that ran — see the bug report from the user where only the final assistant text was visible."
+        "chat/render.js `applyMarkdown` re-mount of `_toolsFooterEl` is either missing, guarded by `_toolsFooterEl.isConnected` (which is `false` right after the innerHTML wipe), or uses `appendChild` without `insertBefore`. The footer must be re-mounted unconditionally after the per-tick `innerHTML = \"\"` so the user can see the tools that ran — see the bug report from the user where only the final assistant text was visible."
     );
 }
 
@@ -1236,64 +1289,143 @@ async fn app_and_chat_point_at_per_mode_voice_graph_ids() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn chat_js_preserves_inline_voice_graph_across_history_rehydrate() {
     // The Discussion-mode voice oscilloscope (docs/ui_features.md
-    // §4.10) lives as a direct child of `#chat-messages`. The
-    // `renderHistory` function wipes the conversation with
-    // `messagesEl.innerHTML = ""` before re-rendering each history
-    // message — without a preservation step, that reset orphans the
-    // voice-graph element and the `AudioCapture`'s `graphEl`
-    // reference silently dangles. Clicking Record then toggles
-    // `is-hidden` on a detached node and the recording UI never
-    // appears.
+    // §4.10) lives as a direct child of `#chat-messages`. Since 6c-2
+    // `#chat-messages` is a Vue mount (chat-messages-view.js): mounting
+    // replaces the container's innerHTML, so without a preservation
+    // step that reset orphans the voice-graph element and the
+    // `AudioCapture`'s `graphEl` reference silently dangles. Clicking
+    // Record then toggles `is-hidden` on a detached node and the
+    // recording UI never appears.
     //
-    // The fix is a two-part contract in chat.js:
-    //   1. `renderHistory` saves the inline voice-graph element
-    //      *before* the wipe and re-appends it *after* the bubbles.
-    //   2. `appendBubble` (and `appendError`) call
-    //      `ensureInlineVoiceGraphAtEnd` after `messagesEl.appendChild`
-    //      so the voice-graph stays the last child of the
-    //      conversation across subsequent turns — the CSS uses
-    //      `position: sticky; bottom: 0` to pin it to the bottom of
-    //      the scroll container, and sticky only matches the bottom
-    //      of the viewport when the element really is the last DOM
-    //      child.
-    //
-    // A regression in either half makes the voice-graph disappear
-    // the moment the page loads, and a stale-browser-cache issue
-    // would look identical from the user's side.
+    // The contract now lives in the view module:
+    //   1. `mountMessagesView` captures the `.voice-graph--inline`
+    //      element *before* `mountApp` and re-appends it right after.
+    //   2. A watcher on the store re-pins it as the last child after
+    //      every render, so `position: sticky; bottom: 0` keeps
+    //      matching the bottom of the scroll container across turns.
+    // `ensureInlineVoiceGraphAtEnd` (chat/render.js) remains as the
+    // imperative fallback for appends outside the v-for.
     let base = serve_once().await;
-    let chat = reqwest::get(format!("{base}/static/chat.js"))
+    let view = reqwest::get(format!("{base}/static/chat-messages-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let render = reqwest::get(format!("{base}/static/chat/render.js"))
         .await
         .unwrap()
         .text()
         .await
         .unwrap();
 
-    // The fix in `renderHistory`: save the inline voice-graph before
-    // `messagesEl.innerHTML = ""` and re-append it after.
     assert!(
-        chat.contains("messagesEl.querySelector(\".voice-graph--inline\")"),
-        "chat.js `renderHistory` does not look up the inline voice-graph before its `messagesEl.innerHTML = \"\"` reset, so the wipe orphans the AudioCapture's `graphEl` reference. Per docs/ui_features.md §4.10 the discussion voice-graph must survive history rehydration; without this guard, clicking Record in Discussion mode shows no waveform."
+        view.contains("savedVoiceGraph = el.querySelector(\".voice-graph--inline\")"),
+        "chat-messages-view.js does not capture the inline voice-graph before mounting on `#chat-messages`, so the mount's innerHTML replacement orphans the AudioCapture's `graphEl` reference. Per docs/ui_features.md §4.10 the discussion voice-graph must survive the mount; without this guard, clicking Record in Discussion mode shows no waveform."
     );
-    // The re-append step: the saved reference is moved back into
-    // `#chat-messages` after the bubbles are rendered.
     assert!(
-        chat.contains("messagesEl.appendChild(inlineVoiceGraph)"),
-        "chat.js `renderHistory` does not re-append the saved inline voice-graph after rehydrating bubbles. Without this, `#chat-messages` ends up without the voice-graph on every session switch / boot, and the recording UI never appears."
+        view.contains("appendChild(savedVoiceGraph)"),
+        "chat-messages-view.js does not re-append the captured inline voice-graph after mount / after renders. Without this, `#chat-messages` ends up without the voice-graph on every session switch / boot, and the recording UI never appears."
+    );
+    assert!(
+        render.contains("function ensureInlineVoiceGraphAtEnd("),
+        "chat/render.js is missing `ensureInlineVoiceGraphAtEnd()`. The inline voice-graph must be re-pinnable to the last child of `#chat-messages` so the CSS `position: sticky; bottom: 0` continues to match the bottom of the chat-messages scroll container."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_messages_view_mounts_keyed_list_with_streaming_island() {
+    // 6c-2 contract: `#chat-messages` is a keyed `v-for` over
+    // `store.chat.messages` (source of truth in store.js), bubble
+    // content goes through the DOMPurify-backed `Markdown` component,
+    // and the streaming assistant reply is an imperative island
+    // (`store.chat.streaming` + `ref="streamEl"`) exposed via
+    // `window.__nagentChatMessages` so per-token writes never re-patch
+    // the list. The view's script tag must precede chat.js so the mount
+    // runs before chat.js's `app-shell-mounted` listeners (the audio
+    // capture then grabs the Vue-rendered voice-graph element).
+    let base = serve_once().await;
+    let view = reqwest::get(format!("{base}/static/chat-messages-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        view.contains("v-for=\"m in viewMessages\"") && view.contains(":key=\"m.id\""),
+        "chat-messages-view.js lost the keyed `v-for` over the store messages — the 6c-2 list contract is broken."
+    );
+    assert!(
+        view.contains("store.chat.streaming")
+            && view.contains("ref=\"streamEl\"")
+            && view.contains("window.__nagentChatMessages"),
+        "chat-messages-view.js lost the streaming island (`store.chat.streaming` + `ref=\"streamEl\"`) or the `__nagentChatMessages` hook."
+    );
+    assert!(
+        view.contains("<Markdown"),
+        "chat-messages-view.js no longer renders assistant bubbles through the `Markdown` component (DOMPurify) — raw text would bypass sanitization or HTML would reach the DOM unsanitized."
     );
 
-    // The fix in `appendBubble` (and `appendError`): a helper
-    // re-pins the inline voice-graph to the end of the conversation
-    // every time a new bubble is appended, so `position: sticky;
-    // bottom: 0` keeps matching the bottom of the viewport across
-    // turns.
+    let store = reqwest::get(format!("{base}/static/store.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
     assert!(
-        chat.contains("function ensureInlineVoiceGraphAtEnd("),
-        "chat.js is missing `ensureInlineVoiceGraphAtEnd()`. The inline voice-graph must be re-pinned to the last child of `#chat-messages` after every `messagesEl.appendChild` so the CSS `position: sticky; bottom: 0` continues to match the bottom of the chat-messages scroll container."
+        store.contains("messages: []")
+            && store.contains("streaming: null")
+            && store.contains("chatRuntime"),
+        "store.js lost the `chat` slice (messages / streaming) or the non-reactive `chatRuntime` handle table."
     );
+
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let view_pos = html
+        .find("/static/chat-messages-view.js")
+        .expect("index.html does not reference chat-messages-view.js");
+    let chat_pos = html
+        .find("/static/chat.js\"")
+        .expect("index.html does not reference chat.js");
     assert!(
-        chat.contains("ensureInlineVoiceGraphAtEnd()"),
-        "chat.js does not call `ensureInlineVoiceGraphAtEnd()` anywhere. Without this, every new bubble pushes the inline voice-graph above the bottom of the conversation and sticky positioning stops matching the viewport bottom."
+        view_pos < chat_pos,
+        "index.html loads chat-messages-view.js AFTER chat.js — the messages mount must run first on `app-shell-mounted` so chat.js's audio init resolves the Vue-rendered voice-graph element."
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v_html_only_inside_safe_html_markdown_components() {
+    // Invariant S1: `v-html` may only appear inside the `SafeHtml` /
+    // `Markdown` components in vue-components.js (the DOMPurify choke
+    // point). Any other first-party file carrying `v-html` would feed
+    // unsanitized HTML to the DOM.
+    let base = serve_once().await;
+    for path in [
+        "/static/chat-messages-view.js",
+        "/static/chat.js",
+        "/static/chat/render.js",
+        "/static/chat/stream.js",
+        "/static/chat/tools.js",
+        "/static/chat/sessions.js",
+        "/static/chat/location.js",
+        "/static/chat/messages.js",
+        "/static/store.js",
+    ] {
+        let body = reqwest::get(format!("{base}{path}"))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            !body.contains("v-html"),
+            "{path} carries a `v-html` directive — S1 violation: only vue-components.js (SafeHtml/Markdown, DOMPurify) may use v-html."
+        );
+    }
 }
 
 // ---- Transcript export (P0 — Export SRT / VTT / JSON) -----------------------
@@ -2127,12 +2259,24 @@ async fn chat_js_wire_once_guards_survive_shell_reclones() {
     // document-level listeners (guarded on window) kept working. The
     // guard must be an expando on the element itself.
     let base = serve_once().await;
-    let js = reqwest::get(format!("{base}/static/chat.js"))
+    // 6c-2 split: the form guard stays in chat.js, the sidebar guard
+    // moved to chat/sessions.js, the location guard to chat/location.js.
+    let mut js = reqwest::get(format!("{base}/static/chat.js"))
         .await
         .unwrap()
         .text()
         .await
         .unwrap();
+    for path in ["/static/chat/sessions.js", "/static/chat/location.js"] {
+        let extra = reqwest::get(format!("{base}{path}"))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        js.push('\n');
+        js.push_str(&extra);
+    }
 
     for flag in [
         "let _formWired",
@@ -2141,7 +2285,7 @@ async fn chat_js_wire_once_guards_survive_shell_reclones() {
     ] {
         assert!(
             !js.contains(flag),
-            "chat.js still declares the module-level guard `{flag}` — module scripts run once per page load, so the flag blocks re-wiring after a shell re-clone. Guard on the element expando instead."
+            "chat modules still declare the module-level guard `{flag}` — module scripts run once per page load, so the flag blocks re-wiring after a shell re-clone. Guard on the element expando instead."
         );
     }
     for expando in [
@@ -2151,7 +2295,7 @@ async fn chat_js_wire_once_guards_survive_shell_reclones() {
     ] {
         assert!(
             js.contains(expando),
-            "chat.js is missing the element-expando guard `{expando}` — without it the wire-once functions cannot tell a fresh (re-cloned) element from an already-wired one."
+            "chat modules are missing the element-expando guard `{expando}` — without it the wire-once functions cannot tell a fresh (re-cloned) element from an already-wired one."
         );
     }
 }
