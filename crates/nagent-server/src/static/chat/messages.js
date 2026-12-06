@@ -1,6 +1,6 @@
 import { store, chatRuntime } from "/static/store.js";
 import { loadHistory, saveHistory } from "/static/chat-sessions.js";
-import { lazyEl } from "/static/chat/dom.js";
+import { $ } from "/static/chat/dom.js";
 
 // Bridge between the reactive `store.chat.messages` list (rendered by
 // the keyed `v-for` in `chat-messages-view.js`) and the localStorage
@@ -9,7 +9,7 @@ import { lazyEl } from "/static/chat/dom.js";
 // mutation path writes both (history for reloads, store for the
 // vdom).
 
-export const messagesEl = lazyEl("chat-messages");
+export const messagesEl = () => $("chat-messages");
 
 export function mintMessageId() {
   return (typeof crypto !== "undefined" && crypto.randomUUID)
@@ -51,8 +51,39 @@ export function loadSessionIntoStore(sessionId) {
   if (mintedAny) saveHistory(sessionId, history);
   store.chat.streaming = null;
   store.chat.sessionId = sessionId;
+  store.chat.paused = false;
+  store.chat.pauseReason = "";
   const merged = [];
   for (const m of history) {
+    if (m.role === "tool") {
+      // Tool-result rows ride on the preceding assistant tool-round
+      // record as `tool_results[tool_call_id]`; the keyed v-for never
+      // renders them directly (the view filters `role: "tool"` out).
+      const tcId = m.tool_call_id || "";
+      for (let i = merged.length - 1; i >= 0; i -= 1) {
+        const prev = merged[i];
+        if (prev.role === "tool") continue;
+        if (prev.role === "assistant" && Array.isArray(prev.tool_calls)) {
+          if (!prev.tool_results) prev.tool_results = {};
+          prev.tool_results[tcId] = {
+            name: m.name || "",
+            ok: m.needs_approval !== true,
+            summary: m.summary || "",
+            content: m.content || "",
+            needs_approval: m.needs_approval === true,
+            prompt: m.prompt || null,
+            decision: m.decision || null,
+          };
+          if (m.needs_approval === true) {
+            prev.paused = true;
+            store.chat.paused = true;
+            store.chat.pauseReason = m.content || "";
+          }
+        }
+        break;
+      }
+      continue;
+    }
     const row = { ...m, sessionId };
     const isToolRound = m.role === "assistant"
       && !(m.content || "").trim()
@@ -123,6 +154,13 @@ export function reloadActiveSessionIntoStore(sessionId) {
 
 export function findViewMessage(messageId) {
   return store.chat.messages.find((m) => m.id === messageId) || null;
+}
+
+export function findViewMessageByToolCall(toolCallId) {
+  if (!toolCallId) return null;
+  return store.chat.messages.find(
+    (m) => Array.isArray(m.tool_calls) && m.tool_calls.some((tc) => tc && tc.id === toolCallId),
+  ) || null;
 }
 
 export function setStreaming(record) {

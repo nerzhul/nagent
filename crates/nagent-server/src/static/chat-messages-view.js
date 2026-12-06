@@ -1,24 +1,44 @@
-import { computed, watch, nextTick, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
-import { mountApp } from "/static/vue-support.js";
+import { computed, watch, nextTick, ref, onMounted, onBeforeUnmount } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { mountApp, safeHttpsUrl } from "/static/vue-support.js";
 import { store } from "/static/store.js";
-import { Markdown } from "/static/vue-components.js";
+import {
+  Markdown,
+  ReasoningDetails,
+  ToolsFooter,
+  ApprovalCard,
+  MessageActions,
+  EditMessageForm,
+  LinkPreviewCard,
+  AttachmentsTray,
+} from "/static/vue-components.js";
+import {
+  describeTool,
+  parseWeatherPayload,
+  buildWeatherCard,
+} from "/static/chat/tools.js";
+import { renderStoryPreviewCard } from "/static/chat/slash.js";
+import { toolIcon, truncateSummary, detectWeatherMode } from "/static/chat/text.js";
 
-// 6c-2: `#chat-messages` is a keyed `v-for` over `store.chat.messages`.
-// The mount root keeps its id / class / aria-live (mountApp replaces
-// only the innerHTML); the inline voice-graph section is captured
-// before mount and re-appended after every render so it stays the
-// last child (its AudioCapture reference survives). The streaming
-// assistant reply is a separate imperative island (`store.chat.streaming`
-// + `ref="streamEl"`): per-token writes go to that element only, and
-// the final render swaps it for a committed bubble through the vdom
-// once. Bubble decorations (action buttons, tool entries, approval
-// cards, widgets) stay imperative for 6c-3 — after every render the
-// view calls `window.__nagentChatMessages.onSync`, which the render
-// module wires to its idempotent DOM-sync pass.
+// 6c-3: `#chat-messages` is a keyed `v-for` over `store.chat.messages`
+// where each committed bubble is composed of sub-components from
+// `vue-components.js` (Markdown content, ReasoningDetails, ToolsFooter,
+// ApprovalCard, widget cards, MessageActions, EditMessageForm). Actions
+// are a single delegated click listener on the host (data-action) that
+// re-dispatches document CustomEvents handled once by chat.js /
+// chat/tools.js — no per-bubble addEventListener. The streaming reply
+// stays an imperative island (`store.chat.streaming` + `ref="streamEl"`):
+// per-token writes go to that element only, and the final render swaps
+// it for a committed bubble through the vdom once. The inline
+// voice-graph section is captured before mount and re-appended after
+// every render so it stays the last child (its AudioCapture reference
+// survives).
 
 let hostEl = null;
 let savedVoiceGraph = null;
 const streamEl = ref(null);
+const copiedId = ref("");
+const copiedOk = ref("");
+let copiedTimer = null;
 
 function bubbleClass(m) {
   const cls = ["chat-message", `chat-${m.role}`];
@@ -27,8 +47,152 @@ function bubbleClass(m) {
   return cls.join(" ");
 }
 
+function toolEntries(m) {
+  const calls = Array.isArray(m.tool_calls) ? m.tool_calls : [];
+  const results = m.tool_results || {};
+  return calls.map((tc) => {
+    const id = tc.id || "";
+    const name = tc.function?.name || "tool";
+    let args = {};
+    try { args = JSON.parse(tc.function?.arguments || "{}"); } catch (_e) { args = {}; }
+    const r = results[id] || null;
+    const decision = (r && r.decision) || null;
+    let state = "pending";
+    let status = "⏳";
+    if (r) {
+      if (r.needs_approval && !decision) status = "⚠ Autorisation requise";
+      else if (r.ok) status = `✓ ${truncateSummary(r.summary)}`;
+      else status = `⚠ ${truncateSummary(r.summary)}`;
+      if (r.needs_approval && !decision) state = "needs-approval";
+      else if (decision === "deny") state = "denied";
+      else if (decision === "always") state = "approved-always";
+      else if (decision === "permanent") state = "approved-permanent";
+      else state = r.ok ? "approved" : "errored";
+    }
+    return {
+      id,
+      name,
+      args,
+      state,
+      status,
+      caption: describeTool(name, args, r ? r.summary : undefined),
+      result: r ? String(r.content ?? "") : "…",
+      icon: toolIcon(name),
+      needsApproval: !!(r && r.needs_approval),
+      decision,
+      prompt: (r && r.prompt) || null,
+    };
+  });
+}
+
+function decisionResult(name, kind) {
+  if (kind === "allow") return { text: "✓ Action autorisée", cls: "chat-approval-card__result--allow" };
+  if (kind === "always") return { text: `✓ Toujours autoriser \`${name}\` pour cette session`, cls: "chat-approval-card__result--always" };
+  if (kind === "permanent") return { text: `✓ Toujours autorisé \`${name}\` — révocable dans Réglages → Outils`, cls: "chat-approval-card__result--forever" };
+  return { text: "✕ Action refusée", cls: "chat-approval-card__result--deny" };
+}
+
+function approvalCards(m) {
+  return toolEntries(m)
+    .filter((e) => e.needsApproval)
+    .map((e) => {
+      const decided = e.decision ? decisionResult(e.name, e.decision) : null;
+      return {
+        toolCallId: e.id,
+        toolName: e.name,
+        prompt: e.prompt,
+        args: e.args,
+        state: decided ? "decided" : "pending",
+        resultText: decided ? decided.text : "",
+        resultClass: decided ? decided.cls : "",
+      };
+    });
+}
+
+function weatherWidgets(m) {
+  const out = [];
+  for (const e of toolEntries(m)) {
+    if (e.name === "get_weather" && e.state === "approved") {
+      const data = parseWeatherPayload(e.result);
+      if (data) out.push({ data, mode: detectWeatherMode(data) });
+    }
+  }
+  return out;
+}
+
+function storyPreviews(m) {
+  const out = [];
+  for (const e of toolEntries(m)) {
+    if (e.name === "shortcut_create_story" && e.state === "approved") {
+      try {
+        const parsed = JSON.parse(e.result);
+        if (parsed && parsed.data && parsed.data.preview === true) out.push(parsed.data);
+      } catch (_e) { /* not a story payload */ }
+    }
+  }
+  return out;
+}
+
+const WeatherCard = {
+  props: {
+    data: { type: Object, required: true },
+    mode: { type: String, default: "current" },
+  },
+  mounted() {
+    const card = buildWeatherCard(this.data, this.mode);
+    if (card) this.$el.appendChild(card);
+  },
+  template: `<div class="chat-weather-card-host"></div>`,
+};
+
+const StoryPreviewCard = {
+  props: {
+    data: { type: Object, required: true },
+  },
+  mounted() {
+    renderStoryPreviewCard(this.$el, this.data);
+  },
+  template: `<div class="story-preview-host"></div>`,
+};
+
+function onHostClick(e) {
+  const btn = e.target.closest("[data-action]");
+  if (!btn) return;
+  const bubble = btn.closest(".chat-message");
+  const messageId = bubble ? bubble.getAttribute("data-message-id") : null;
+  if (!messageId) return;
+  e.stopPropagation();
+  document.dispatchEvent(new CustomEvent("nagent:message-action", {
+    detail: { action: btn.dataset.action, messageId },
+  }));
+}
+
+function onCopied(e) {
+  const { messageId, ok } = e.detail || {};
+  if (!messageId) return;
+  copiedId.value = messageId;
+  copiedOk.value = ok ? "ok" : "fail";
+  if (copiedTimer) clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => {
+    copiedId.value = "";
+    copiedOk.value = "";
+    copiedTimer = null;
+  }, 1400);
+}
+
 const MessagesView = {
-  components: { Markdown },
+  components: {
+    Markdown,
+    ReasoningDetails,
+    ToolsFooter,
+    ApprovalCard,
+    MessageActions,
+    EditMessageForm,
+    LinkPreviewCard,
+    AttachmentsTray,
+    WeatherCard,
+    StoryPreviewCard,
+  },
   setup() {
     const viewMessages = computed(() => store.chat.messages.filter((m) => {
       if (m.role === "tool") return false;
@@ -38,6 +202,20 @@ const MessagesView = {
       return true;
     }));
     const streaming = computed(() => store.chat.streaming);
+    const lastAssistantId = computed(() => {
+      for (let i = viewMessages.value.length - 1; i >= 0; i -= 1) {
+        if (viewMessages.value[i].role === "assistant") return viewMessages.value[i].id;
+      }
+      return null;
+    });
+    const lastUserId = computed(() => {
+      for (let i = viewMessages.value.length - 1; i >= 0; i -= 1) {
+        if (viewMessages.value[i].role === "user") return viewMessages.value[i].id;
+      }
+      return null;
+    });
+    const isLastUser = (m) => m.id === lastUserId.value;
+    const pauseTitle = () => store.chat.pauseReason || "En attente d'autorisation";
     watch(
       () => [store.chat.rev, store.chat.messages.length, store.chat.streaming],
       () => {
@@ -46,12 +224,43 @@ const MessagesView = {
             hostEl.appendChild(savedVoiceGraph);
           }
           if (hostEl) hostEl.scrollTop = hostEl.scrollHeight;
-          window.__nagentChatMessages?.onSync?.();
         });
       },
       { deep: false },
     );
-    return { viewMessages, streaming, bubbleClass, streamEl };
+    watch(
+      () => store.chat.paused,
+      (v) => {
+        const root = document.getElementById("chat-root");
+        if (!root) return;
+        if (v) root.dataset.paused = "true";
+        else delete root.dataset.paused;
+      },
+      { immediate: true },
+    );
+    onMounted(() => {
+      document.addEventListener("nagent:message-copied", onCopied);
+    });
+    onBeforeUnmount(() => {
+      document.removeEventListener("nagent:message-copied", onCopied);
+    });
+    return {
+      viewMessages,
+      streaming,
+      bubbleClass,
+      streamEl,
+      store,
+      safeHttpsUrl,
+      copiedId,
+      copiedOk,
+      toolEntries,
+      approvalCards,
+      weatherWidgets,
+      storyPreviews,
+      isLastUser,
+      lastAssistantId,
+      pauseTitle,
+    };
   },
   template: `
     <div v-for="m in viewMessages" :key="m.id" :class="bubbleClass(m)"
@@ -59,9 +268,30 @@ const MessagesView = {
          :data-message-id="m.id"
          :data-version="m.version != null ? String(m.version) : null"
          :data-model="m.role === 'assistant' && m.model ? m.model : null">
-      <div v-if="m.editing" class="chat-message__edit-host"></div>
-      <Markdown v-else-if="m.role === 'assistant'" :source="m.content || ''" />
-      <template v-else>{{ m.content }}</template>
+      <EditMessageForm v-if="m.editing" :message-id="m.id" :initial="m.content || ''" :error="m.editError || ''" />
+      <template v-else>
+        <ReasoningDetails v-if="m.role === 'assistant' && m.reasoning" :text="m.reasoning" />
+        <Markdown v-if="m.role === 'assistant'" :source="m.content || ''" />
+        <template v-else>{{ m.content }}</template>
+        <AttachmentsTray v-if="m.attachments?.length" :attachments="m.attachments" />
+        <span v-if="m.role === 'user' && isLastUser(m) && store.chat.paused"
+              class="chat-message-paused-pill"
+              :title="pauseTitle()">⏸ En attente d'autorisation</span>
+        <LinkPreviewCard v-if="m.role === 'user' && m.linkPreview"
+                         :preview="m.linkPreview"
+                         :url="safeHttpsUrl(m.linkPreview.final_url || m.linkPreview.url) || ''" />
+        <template v-if="m.role === 'assistant'">
+          <ToolsFooter v-if="toolEntries(m).length > 0" :entries="toolEntries(m)" />
+          <ApprovalCard v-for="c in approvalCards(m)" :key="c.toolCallId" v-bind="c" />
+          <WeatherCard v-for="(w, i) in weatherWidgets(m)" :key="'w' + i" :data="w.data" :mode="w.mode" />
+          <StoryPreviewCard v-for="(s, i) in storyPreviews(m)" :key="'s' + i" :data="s" />
+        </template>
+        <MessageActions :role="m.role" :message-id="m.id"
+                        :can-regenerate="m.id === lastAssistantId && !streaming"
+                        :replay-visible="store.chat.replayVisible !== false"
+                        :replaying="store.chat.replaying === m.id"
+                        :copied="copiedId === m.id ? copiedOk : ''" />
+      </template>
     </div>
     <div v-if="streaming" :key="streaming.id" ref="streamEl"
          class="chat-message chat-assistant chat-message--markdown chat-message--streaming"
@@ -73,7 +303,6 @@ const MessagesView = {
 window.__nagentChatMessages = {
   streamEl: () => streamEl.value,
   host: () => hostEl,
-  onSync: null,
 };
 
 function mountMessagesView() {
@@ -81,6 +310,10 @@ function mountMessagesView() {
   if (!el || el.__vue_app__) return;
   savedVoiceGraph = el.querySelector(".voice-graph--inline");
   hostEl = el;
+  if (!hostEl.__nagentClickWired) {
+    hostEl.__nagentClickWired = true;
+    hostEl.addEventListener("click", onHostClick);
+  }
   mountApp(el, MessagesView);
   if (savedVoiceGraph && !savedVoiceGraph.isConnected) el.appendChild(savedVoiceGraph);
 }

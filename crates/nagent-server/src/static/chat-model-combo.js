@@ -121,5 +121,12 @@ function mountModelCombo() {
   mountApp("#chat-model-combo", ModelCombo, { select });
 }
 
+// 6c-5: the Vue combo is the only model picker — the legacy
+// chat/model-combo.js fallback is deleted. Callers (chat.js loadModels,
+// chat/render.js model-not-found swap) go through here.
+export function syncModelButton() {
+  window.__nagentModelCombo?.sync();
+}
+
 window.addEventListener("app-shell-mounted", mountModelCombo);
 mountModelCombo();

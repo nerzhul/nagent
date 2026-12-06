@@ -1,5 +1,5 @@
-import { chatRuntime } from "/static/store.js";
-import { messagesEl } from "/static/chat/messages.js";
+import { store, chatRuntime } from "/static/store.js";
+import { messagesEl, findViewMessageByToolCall, bumpRev } from "/static/chat/messages.js";
 import { loadHistory, saveHistory } from "/static/chat-sessions.js";
 import {
   conditionEmoji,
@@ -30,8 +30,26 @@ const enqueueTurn = (...a) => chatRuntime.deps.enqueueTurn(...a);
 const streamReply = (...a) => chatRuntime.deps.streamReply(...a);
 const activeSessionId = () => chatRuntime.deps.activeSessionId();
 const ensureReplayButton = (...a) => chatRuntime.deps.ensureReplayButton(...a);
-const refreshRegenerateButtonVisibility = (...a) => chatRuntime.deps.refreshRegenerateButtonVisibility(...a);
 function inflight() { return chatRuntime.inflight; }
+
+// 6c-3: the committed-bubble approval card dispatches this event; one
+// listener here routes it to the decision path (which updates the
+// history row AND the live store record so the view re-renders).
+if (!document.__nagentToolDecisionWired) {
+  document.__nagentToolDecisionWired = true;
+  document.addEventListener("nagent:tool-decision", (e) => {
+    const { toolCallId, toolName, kind, reason } = e.detail || {};
+    if (toolCallId && kind) sendPermissionDecision(toolCallId, toolName || "", kind, reason || null);
+  });
+}
+
+function syncToolResultToRecord(toolCallId, patch) {
+  const rec = findViewMessageByToolCall(toolCallId);
+  if (!rec) return;
+  if (!rec.tool_results) rec.tool_results = {};
+  rec.tool_results[toolCallId] = { ...(rec.tool_results[toolCallId] || {}), ...patch };
+  bumpRev();
+}
 
 let denyPopoverSeq = 0;
 
@@ -243,7 +261,7 @@ export function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, 
 
 export function setApprovalCardState(toolCallId, kind, toolName, reason = null) {
   closeDenyReasonPopover();
-  const card = messagesEl.querySelector(
+  const card = messagesEl().querySelector(
     `.chat-approval-card[data-tool-id="${CSS.escape(toolCallId)}"]`,
   );
   if (!card) return;
@@ -474,7 +492,7 @@ export function appendToolBubble(
       assistantEl.appendChild(entry);
     }
   } else {
-    messagesEl.appendChild(entry);
+    messagesEl().appendChild(entry);
   }
   entry._resultPre = resultPre;
   entry._captionEl = captionEl;
@@ -493,7 +511,7 @@ export function appendToolBubble(
   if (assistantEl) {
     assistantEl._toolUsageEls.push(entry);
   }
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+  messagesEl().scrollTop = messagesEl().scrollHeight;
   updateToolsSummaryLabel(footer);
 
   const inf = inflight();
@@ -536,7 +554,7 @@ export function resolveToolBubble(
   { id, name, ok, summary, content, needs_approval, prompt, decision = null },
 ) {
   const entries = id
-    ? messagesEl.querySelectorAll(
+    ? messagesEl().querySelectorAll(
         `details.chat-message__tool-entry[data-tool-id="${CSS.escape(id)}"], ` +
         `details.chat-message__tool-usage[data-tool-id="${CSS.escape(id)}"]`,
       )
@@ -607,7 +625,7 @@ export function resolveToolBubble(
         }
       }
     }
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    messagesEl().scrollTop = messagesEl().scrollHeight;
 
     if (ok && name === "get_weather") {
       try {
@@ -647,6 +665,15 @@ export function resolveToolBubble(
     const footer = entry?.closest(".chat-message__tools-summary");
     updateToolsSummaryLabel(footer);
   }
+  syncToolResultToRecord(id, {
+    name: name || "",
+    ok: ok === true,
+    summary: summary || "",
+    content: content == null ? "" : String(content),
+    needs_approval: needs_approval === true,
+    prompt: needs_approval ? prompt || null : null,
+    decision: (entries[0] && entries[0].dataset.decision) || decision || undefined,
+  });
   if (sessionId) {
     const h = loadHistory(sessionId);
     const row = {
@@ -715,7 +742,7 @@ export function sendPermissionDecision(toolCallId, toolName, kind, reason = null
   // `tool_result` event can preserve the decision label instead of
   // flipping the entry to "errored" when the synthetic deny result
   // arrives with `ok=false`.
-  const entry = messagesEl.querySelector(
+  const entry = messagesEl().querySelector(
     `.chat-message__tool-entry[data-tool-id="${CSS.escape(toolCallId)}"], ` +
     `.chat-message__tool-usage[data-tool-id="${CSS.escape(toolCallId)}"]`,
   );
@@ -762,6 +789,7 @@ export function sendPermissionDecision(toolCallId, toolName, kind, reason = null
     }
   }
   if (decided) saveHistory(sid, h);
+  syncToolResultToRecord(toolCallId, { needs_approval: false, decision: kind });
   enqueueTurn(() => streamReply(sid, sentinel));
 }
 
@@ -827,6 +855,8 @@ export function openApprovalModal(prompt, toolCallId, toolName) {
 export function applyRoundPaused(evt) {
   const root = document.getElementById("chat-root") || document.body;
   root.dataset.paused = "true";
+  store.chat.paused = true;
+  store.chat.pauseReason = (evt && evt.reason) || "";
   // The server pauses on the FIRST gated call and silently drops the
   // other tool_calls of the round (tool_loop.rs "dropped silently").
   // Those entries would stay `data-state="pending"` forever, keeping
@@ -834,7 +864,7 @@ export function applyRoundPaused(evt) {
   // the user decides — mark them cancelled and refresh the count.
   // The gated entry itself is already "needs-approval" (its
   // tool_result frame arrived just before this one) and is skipped.
-  const streamingAssistant = messagesEl.querySelector(
+  const streamingAssistant = messagesEl().querySelector(
     ".chat-message.chat-assistant.chat-message--streaming",
   );
   if (streamingAssistant) {
@@ -856,17 +886,16 @@ export function applyRoundPaused(evt) {
   // `--streaming` class (so the replay / regenerate buttons
   // re-attach naturally when the next round lands), and clear
   // the streaming pill so the status row falls back to idle.
-  const assistantEl = messagesEl.querySelector(
+  const assistantEl = messagesEl().querySelector(
     ".chat-message.chat-assistant.chat-message--streaming",
   );
   if (assistantEl) {
     assistantEl.querySelectorAll(".chat-loader").forEach((l) => l.remove());
     assistantEl.classList.remove("chat-message--streaming");
     ensureReplayButton(assistantEl);
-    refreshRegenerateButtonVisibility();
   }
   setStreamState(null);
-  const userBubbles = messagesEl.querySelectorAll(
+  const userBubbles = messagesEl().querySelectorAll(
     ".chat-message.chat-user:not(.chat-message--error)",
   );
   const latest = userBubbles[userBubbles.length - 1];
@@ -885,10 +914,12 @@ export function applyRoundPaused(evt) {
 export function clearRoundPaused() {
   const root = document.getElementById("chat-root") || document.body;
   delete root.dataset.paused;
-  messagesEl.querySelectorAll(".chat-message--paused").forEach((el) => {
+  store.chat.paused = false;
+  store.chat.pauseReason = "";
+  messagesEl().querySelectorAll(".chat-message--paused").forEach((el) => {
     el.classList.remove("chat-message--paused");
   });
-  messagesEl.querySelectorAll(".chat-message-paused-pill").forEach((p) => p.remove());
+  messagesEl().querySelectorAll(".chat-message-paused-pill").forEach((p) => p.remove());
   // Symmetric with `applyRoundPaused`: strip the per-bubble loader
   // and the `--streaming` class so a stale "..." never lingers
   // after the user resolves the pause (whether by clicking a
@@ -897,44 +928,18 @@ export function clearRoundPaused() {
   // writes a short acknowledgment) or re-enters the streaming
   // path (if the decision approves and the tool runs), and both
   // paths expect a clean bubble.
-  const assistantEl = messagesEl.querySelector(
+  const assistantEl = messagesEl().querySelector(
     ".chat-message.chat-assistant.chat-message--streaming",
   );
   if (assistantEl) {
     assistantEl.querySelectorAll(".chat-loader").forEach((l) => l.remove());
     assistantEl.classList.remove("chat-message--streaming");
     ensureReplayButton(assistantEl);
-    refreshRegenerateButtonVisibility();
-  }
-}
-
-export function rehydratePausedState(history) {
-  if (!Array.isArray(history) || history.length === 0) return;
-  // Walk from the tail — the first row that is either a tool
-  // with `needs_approval: true`, an assistant final-answer, or a
-  // user message decides the round state. Everything before is
-  // historical.
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const msg = history[i];
-    if (!msg) continue;
-    if (msg.role === "tool" && msg.needs_approval === true) {
-      applyRoundPaused({
-        id: msg.tool_call_id || "",
-        name: msg.name || "",
-        reason: msg.content || "",
-      });
-      return;
-    }
-    if (msg.role === "user" || msg.role === "assistant") {
-      // The session ended cleanly on the last assistant or user
-      // turn; nothing to re-pause.
-      return;
-    }
   }
 }
 
 export function renderWeatherWidget(parentEl, data, mode) {
-  if (!parentEl || !messagesEl.contains(parentEl)) return null;
+  if (!parentEl || !messagesEl().contains(parentEl)) return null;
   // Walk up to the enclosing tool `<details>` so the card can be
   // inserted as a SIBLING of the trace, not as a child. The
   // selector is intentionally broad (entry, legacy tool-usage, and
@@ -960,6 +965,36 @@ export function renderWeatherWidget(parentEl, data, mode) {
   // tool-bubble div, so we look it up by tracked reference instead.
   const tracked = (assistantEl._weatherCards || []).find((c) => c && c.isConnected);
   if (tracked) tracked.remove();
+  const card = buildWeatherCard(data, mode);
+  if (!card) return null;
+  // Insert as a sibling of the tool trace <details>, before the
+  // replay button so the visual flow reads: [prose/hint] → [tool
+  // trace] → [weather card] → [🔊]. The card stays visible when the
+  // tool trace is collapsed because it sits OUTSIDE the `<details>`.
+  // Fall back to a plain appendChild if the replay button isn't
+  // mounted yet (e.g. when called from a rehydration pass before
+  // `ensureReplayButton` has run on a freshly-rehydrated bubble).
+  const replayBtn = assistantEl.querySelector(".chat-message-replay");
+  if (replayBtn) {
+    assistantEl.insertBefore(card, replayBtn);
+  } else {
+    assistantEl.appendChild(card);
+  }
+  // Track the card so `applyMarkdown`'s `innerHTML = ""` reset can
+  // re-mount it after every streaming tick. The array grows with
+  // each new tool call that has a widget; multiple cards in a
+  // single assistant bubble (e.g. weather + calculate) stay in the
+  // order they were rendered.
+  if (!assistantEl._weatherCards) assistantEl._weatherCards = [];
+  assistantEl._weatherCards.push(card);
+  messagesEl().scrollTop = messagesEl().scrollHeight;
+  return card;
+}
+
+// Builds the weather card element (6c-3: also mounted by the
+// `WeatherCard` component in chat-messages-view.js for committed
+// bubbles — single source of truth for the markup).
+export function buildWeatherCard(data, mode) {
   const location = data?.location || {};
   const current = data?.current || null;
   const days = pickWeatherDays(data, mode);
@@ -1094,27 +1129,6 @@ export function renderWeatherWidget(parentEl, data, mode) {
     card.appendChild(strip);
   }
 
-  // Insert as a sibling of the tool trace <details>, before the
-  // replay button so the visual flow reads: [prose/hint] → [tool
-  // trace] → [weather card] → [🔊]. The card stays visible when the
-  // tool trace is collapsed because it sits OUTSIDE the `<details>`.
-  // Fall back to a plain appendChild if the replay button isn't
-  // mounted yet (e.g. when called from a rehydration pass before
-  // `ensureReplayButton` has run on a freshly-rehydrated bubble).
-  const replayBtn = assistantEl.querySelector(".chat-message-replay");
-  if (replayBtn) {
-    assistantEl.insertBefore(card, replayBtn);
-  } else {
-    assistantEl.appendChild(card);
-  }
-  // Track the card so `applyMarkdown`'s `innerHTML = ""` reset can
-  // re-mount it after every streaming tick. The array grows with
-  // each new tool call that has a widget; multiple cards in a
-  // single assistant bubble (e.g. weather + calculate) stay in the
-  // order they were rendered.
-  if (!assistantEl._weatherCards) assistantEl._weatherCards = [];
-  assistantEl._weatherCards.push(card);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
   return card;
 }
 
@@ -1194,7 +1208,7 @@ export function finalizeAssistantForToolResult(toolBubble, assistantEl) {
   // line is kept so the user sees a real acknowledgment.
   const isShort = text.length > 0 && text.length <= 120 && !text.includes("\n");
   if (isShort) {
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    messagesEl().scrollTop = messagesEl().scrollHeight;
     return;
   }
   assistantEl.classList.add("chat-message--weather-replaced");
@@ -1236,7 +1250,7 @@ export function finalizeAssistantForToolResult(toolBubble, assistantEl) {
   } else {
     assistantEl.appendChild(hint);
   }
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+  messagesEl().scrollTop = messagesEl().scrollHeight;
 }
 
 export function parseWeatherPayload(content) {

@@ -1,4 +1,4 @@
-import { chatRuntime } from "/static/store.js";
+import { store, chatRuntime } from "/static/store.js";
 import {
   scrollMessagesToBottom,
   setStreaming,
@@ -7,7 +7,7 @@ import {
   findViewMessage,
   bumpRev,
 } from "/static/chat/messages.js";
-import { lazyEl } from "/static/chat/dom.js";
+import { $ } from "/static/chat/dom.js";
 import {
   loadHistory,
   loadSessions,
@@ -54,12 +54,10 @@ const getOrCreateTtsPlayer = () => chatRuntime.deps.getOrCreateTtsPlayer();
 
 function inflight() { return chatRuntime.inflight; }
 
-const inputEl = lazyEl("chat-input");
-const sendBtn = lazyEl("chat-send");
-const stopBtn = lazyEl("chat-stop");
-const modelEl = lazyEl("chat-model");
-const systemEl = lazyEl("chat-system");
-const tempEl = lazyEl("chat-temperature");
+const inputEl = () => $("chat-input");
+const modelEl = () => $("chat-model");
+const systemEl = () => $("chat-system");
+const tempEl = () => $("chat-temperature");
 
 // ---- Status pill -----------------------------------------------------------
 
@@ -67,7 +65,8 @@ let lastAudioStatus = { text: "idle", cls: "idle" };
 let lastStreamState = null; // null when no reply in flight, else { text, cls }
 export function renderStatus() {
   const { text, cls } = lastStreamState ?? lastAudioStatus;
-  window.__nagentChatChrome?.setStatus(text, "status " + cls);
+  store.chat.statusText = text;
+  store.chat.statusClass = "status " + cls;
 }
 export function setAudioStatus(text, cls) {
   lastAudioStatus = { text, cls };
@@ -79,16 +78,10 @@ export function setStreamState(state) {
 }
 
 export function setStreamingUi(streaming) {
-  if (streaming) {
-    sendBtn.hidden = true;
-    stopBtn.hidden = false;
-    inputEl.disabled = true;
-  } else {
-    sendBtn.hidden = false;
-    stopBtn.hidden = true;
-    inputEl.disabled = false;
-    inputEl.focus();
-  }
+  // 6c-4: the composer view binds send/stop visibility and the input
+  // disabled state from this event; the DOM toggles here would fight
+  // the vdom bindings on the Vue-rendered buttons.
+  if (!streaming) inputEl().focus();
   window.dispatchEvent(new CustomEvent("chat-stream-state", {
     detail: { streaming: streaming === true },
   }));
@@ -120,7 +113,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
   if (!tailIsUserTurn && userText == null) return; // nothing to reply to
   const earlier = tailIsUserTurn ? history.slice(0, -1) : history;
 
-  const model = modelEl.value || undefined;
+  const model = modelEl().value || undefined;
   // Park the in-flight assistant reply in the imperative island: the
   // view renders an empty streaming bubble and exposes it through
   // `window.__nagentChatMessages.streamEl()`; per-token markdown writes
@@ -150,8 +143,8 @@ export async function streamReply(sessionId, userText, opts = {}) {
   if (tts && ttsSettings.stopOnSend) tts.stopAll();
 
   const messages = [
-    ...(systemEl.value.trim()
-      ? [{ role: "system", content: systemEl.value.trim() }]
+    ...(systemEl().value.trim()
+      ? [{ role: "system", content: systemEl().value.trim() }]
       : []),
     ...toWireMessages(earlier),
     { role: "user", content: userText != null ? userText : last.content },
@@ -170,7 +163,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
     messages.unshift({ role: "system", content: opts.attachmentsHint });
   }
   const body = { messages, stream: true };
-  const temperature = parseFloat(tempEl.value);
+  const temperature = parseFloat(tempEl().value);
   if (Number.isFinite(temperature)) body.temperature = temperature;
   if (model) body.model = model;
 

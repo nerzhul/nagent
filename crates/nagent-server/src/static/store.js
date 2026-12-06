@@ -32,6 +32,14 @@ export const store = reactive({
     messages: [],
     streaming: null,
     rev: 0,
+    paused: false,
+    pauseReason: "",
+    replaying: null,
+    replayVisible: true,
+    statusText: "idle",
+    statusClass: "status idle",
+    agentsVisible: false,
+    agentsNames: "",
   },
 });
 

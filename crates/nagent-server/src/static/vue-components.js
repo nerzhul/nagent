@@ -7,6 +7,7 @@ import {
   onMounted,
   onUnmounted,
 } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { safeHostOf } from "/static/chat/text.js";
 
 // Shared `<dialog>`-based modal: slots title/body/actions, `open`
 // prop drives showModal()/close(), backdrop click and Esc emit
@@ -173,6 +174,355 @@ export const Markdown = {
     },
   },
   template: `<component :is="tag" v-html="html"></component>`,
+};
+
+// ---- Chat bubble sub-components (6c-3) --------------------------------------
+// Presentational components rendered by chat-messages-view.js for
+// committed bubbles. Actions leave the component as document-level
+// CustomEvents (`nagent:message-action`, `nagent:message-edit`,
+// `nagent:message-edit-cancel`, `nagent:tool-decision`) that
+// chat/render.js and chat/tools.js handle exactly once — no per-bubble
+// listeners. The streaming island stays imperative (6c-2 design).
+
+export const ReasoningDetails = {
+  props: {
+    text: { type: String, default: "" },
+  },
+  template: `
+    <details class="chat-message__reasoning">
+      <summary>Reasoning</summary>
+      <pre class="chat-message__reasoning-body">{{ text }}</pre>
+    </details>`,
+};
+
+export const ToolEntry = {
+  props: {
+    entry: { type: Object, required: true },
+  },
+  computed: {
+    argsJson() {
+      return JSON.stringify(this.entry.args ?? {}, null, 2);
+    },
+  },
+  template: `
+    <details class="chat-message__tool-entry chat-message__tool-usage"
+             :data-tool-id="entry.id" :data-state="entry.state">
+      <summary>
+        <span class="chat-tool-icon">{{ entry.icon }}</span>
+        <span class="chat-tool-name">{{ entry.name }}</span>
+        <span class="chat-tool-status">{{ entry.status }}</span>
+        <span class="chat-tool-caption">{{ entry.caption }}</span>
+      </summary>
+      <div class="chat-tool-body">
+        <details class="chat-tool-args"><summary>Arguments</summary><pre>{{ argsJson }}</pre></details>
+        <details class="chat-tool-result"><summary>Résultat</summary><pre>{{ entry.result }}</pre></details>
+      </div>
+    </details>`,
+};
+
+export const ToolsFooter = {
+  components: { ToolEntry },
+  props: {
+    entries: { type: Array, default: () => [] },
+  },
+  computed: {
+    label() {
+      const c = this.entries.length;
+      return c <= 1 ? "1 outil utilisé" : `${c} outils utilisés`;
+    },
+    status() {
+      const pending = this.entries.filter(
+        (e) => e.state === "needs-approval" || e.state === "pending",
+      ).length;
+      if (pending > 0) return `· ${pending} en attente d'autorisation`;
+      return this.entries.length > 0 ? "✓" : "…";
+    },
+  },
+  template: `
+    <details class="chat-message__tools-summary">
+      <summary>
+        <span class="chat-message__tools-icon">🛠</span>
+        <span class="chat-message__tools-label">{{ label }}</span>
+        <span class="chat-message__tools-status">{{ status }}</span>
+      </summary>
+      <div class="chat-message__tools-list">
+        <ToolEntry v-for="e in entries" :key="e.id" :entry="e" />
+      </div>
+    </details>`,
+};
+
+export const ApprovalCard = {
+  props: {
+    toolCallId: { type: String, required: true },
+    toolName: { type: String, default: "" },
+    prompt: { type: Object, default: null },
+    args: { type: Object, default: null },
+    state: { type: String, default: "pending" },
+    resultText: { type: String, default: "" },
+    resultClass: { type: String, default: "" },
+  },
+  data() {
+    return { denyOpen: false, denyChoice: "", denyReason: "", popStyle: {} };
+  },
+  computed: {
+    danger() {
+      return (this.prompt && this.prompt.danger) || "low";
+    },
+    icon() {
+      return this.danger === "high" ? "⛔" : this.danger === "medium" ? "⚠️" : "🔐";
+    },
+    title() {
+      return (this.prompt && this.prompt.title) || "Autorisation requise";
+    },
+    hasArgs() {
+      return !!this.args && Object.keys(this.args).length > 0;
+    },
+    argsJson() {
+      return JSON.stringify(this.args ?? {}, null, 2);
+    },
+    permanentAllowed() {
+      return !(this.prompt && this.prompt.permanent_allowed === false);
+    },
+    choices() {
+      return ["Données sensibles", "Mauvais moment", "Demander autrement"];
+    },
+  },
+  methods: {
+    decide(kind, reason = null) {
+      document.dispatchEvent(new CustomEvent("nagent:tool-decision", {
+        detail: {
+          toolCallId: this.toolCallId,
+          toolName: this.toolName,
+          kind,
+          reason,
+        },
+      }));
+    },
+    openDeny(ev) {
+      const r = ev.currentTarget.getBoundingClientRect();
+      this.popStyle = {
+        position: "fixed",
+        left: `${Math.max(0, r.left)}px`,
+        top: `${r.bottom + 4}px`,
+      };
+      this.denyOpen = true;
+    },
+    confirmDeny() {
+      const free = this.denyReason.trim();
+      let reason = "";
+      if (this.denyChoice && free) reason = `${this.denyChoice} — ${free}`;
+      else if (this.denyChoice) reason = this.denyChoice;
+      else if (free) reason = free;
+      this.denyOpen = false;
+      this.denyChoice = "";
+      this.denyReason = "";
+      this.decide("deny", reason || null);
+    },
+    cancelDeny() {
+      this.denyOpen = false;
+    },
+  },
+  template: `
+    <div class="chat-approval-card" :data-tool-id="toolCallId" :data-state="state" :data-danger="danger">
+      <div class="chat-approval-card__header">
+        <span class="chat-approval-card__icon">{{ icon }}</span>
+        <span class="chat-approval-card__title">{{ title }}</span>
+        <code class="chat-approval-card__tool">{{ toolName }}</code>
+      </div>
+      <p v-if="prompt && prompt.body" class="chat-approval-card__body">{{ prompt.body }}</p>
+      <details v-if="hasArgs" class="chat-approval-card__args">
+        <summary>Arguments</summary>
+        <pre class="chat-approval-card__args-pre">{{ argsJson }}</pre>
+      </details>
+      <div class="chat-approval-card__buttons">
+        <button type="button" class="chat-approval-card__button chat-approval-card__button--allow" data-tool-action="allow" @click="decide('allow')">✓ Autoriser</button>
+        <button type="button" class="chat-approval-card__button chat-approval-card__button--always" data-tool-action="always" @click="decide('always')">✓ Toujours pour cette session</button>
+        <button v-if="permanentAllowed" type="button" class="chat-approval-card__button chat-approval-card__button--forever" data-tool-action="permanent" @click="decide('permanent')">✓ Toujours autoriser</button>
+        <button type="button" class="chat-approval-card__button chat-approval-card__button--deny" data-tool-action="deny" @click="openDeny">✕ Refuser</button>
+      </div>
+      <span class="chat-approval-card__result" :class="resultClass">{{ resultText }}</span>
+      <Teleport to="body">
+        <div v-if="denyOpen" class="chat-approval-card__deny-popover" :style="popStyle">
+          <label v-for="c in choices" :key="c" class="chat-approval-card__deny-option">
+            <input type="radio" name="deny-reason" :value="c" v-model="denyChoice" />
+            <span>{{ c }}</span>
+          </label>
+          <input type="text" class="chat-approval-card__deny-input" maxlength="500"
+                 placeholder="Précision facultative…" v-model="denyReason" />
+          <div class="chat-approval-card__deny-actions">
+            <button type="button" class="chat-approval-card__button chat-approval-card__button--deny" @click="confirmDeny">Confirmer le refus</button>
+            <button type="button" class="chat-approval-card__button" @click="cancelDeny">Annuler</button>
+          </div>
+        </div>
+      </Teleport>
+    </div>`,
+};
+
+export const MessageActions = {
+  props: {
+    role: { type: String, required: true },
+    messageId: { type: String, required: true },
+    canRegenerate: { type: Boolean, default: false },
+    replayVisible: { type: Boolean, default: true },
+    replaying: { type: Boolean, default: false },
+    copied: { type: String, default: "" },
+  },
+  computed: {
+    copyClass() {
+      if (this.copied === "ok") return "chat-message-copy--flash-ok";
+      if (this.copied === "fail") return "chat-message-copy--flash-fail";
+      return "";
+    },
+    copyLabel() {
+      if (this.copied === "ok") return "Copied";
+      if (this.copied === "fail") return "Copy failed";
+      return this.role === "assistant" ? "Copy as Markdown" : "Copy message text";
+    },
+  },
+  methods: {
+    act(action) {
+      document.dispatchEvent(new CustomEvent("nagent:message-action", {
+        detail: { action, messageId: this.messageId },
+      }));
+    },
+  },
+  template: `
+    <button v-if="role === 'assistant' && replayVisible" type="button"
+            class="chat-message-replay" :class="{ 'chat-message-replay--playing': replaying }"
+            data-action="replay"
+            :aria-label="replaying ? 'Stop replay' : 'Replay this message aloud'"
+            :title="replaying ? 'Stop replay' : 'Replay this message aloud'"
+            @click.stop="act('replay')">
+      <svg class="chat-message-replay-icon-idle" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77 0-4.28-2.99-7.86-7-8.77z" fill="currentColor"/>
+      </svg>
+      <svg class="chat-message-replay-icon-playing" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>
+      </svg>
+    </button>
+    <button type="button" class="chat-message-copy" :class="copyClass" data-action="copy"
+            :aria-label="copyLabel" :title="copyLabel" @click.stop="act('copy')">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path d="M19 2h-4.18C14.4.84 13.3 0 12 0s-2.4.84-2.82 2H5C3.9 2 3 2.9 3 4v16c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 18H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V10h10v2z" fill="currentColor"/>
+      </svg>
+    </button>
+    <button v-if="role === 'user'" type="button" class="chat-message-edit-pencil" data-action="edit"
+            aria-label="Edit this message" title="Edit this message" @click.stop="act('edit')">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34a.9959.9959 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/>
+      </svg>
+    </button>
+    <button v-if="role === 'assistant' && canRegenerate" type="button" class="chat-message-regenerate"
+            data-action="regenerate" aria-label="Regenerate the last reply"
+            title="Regenerate the last reply" @click.stop="act('regenerate')">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" fill="currentColor"/>
+      </svg>
+    </button>
+    <button v-if="role === 'assistant'" type="button" class="chat-message-fork" data-action="fork"
+            aria-label="Fork the conversation from this message" title="Fork from here" @click.stop="act('fork')">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round">
+        <line x1="6" y1="3" x2="6" y2="15"/>
+        <circle cx="18" cy="6" r="3"/>
+        <circle cx="6" cy="18" r="3"/>
+        <path d="M18 9a9 9 0 0 1-9 9"/>
+      </svg>
+    </button>`,
+};
+
+export const EditMessageForm = {
+  props: {
+    messageId: { type: String, required: true },
+    initial: { type: String, default: "" },
+    error: { type: String, default: "" },
+  },
+  data() {
+    return { text: this.initial };
+  },
+  computed: {
+    canSave() {
+      return this.text.trim().length > 0;
+    },
+    rows() {
+      return Math.min(8, Math.max(1, this.text.split("\n").length));
+    },
+  },
+  methods: {
+    save() {
+      if (!this.canSave) return;
+      document.dispatchEvent(new CustomEvent("nagent:message-edit", {
+        detail: { messageId: this.messageId, text: this.text },
+      }));
+    },
+    cancel() {
+      document.dispatchEvent(new CustomEvent("nagent:message-edit-cancel", {
+        detail: { messageId: this.messageId },
+      }));
+    },
+    onKey(e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.cancel();
+      } else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        this.save();
+      }
+    },
+    autosize() {
+      const ta = this.$refs.ta;
+      if (!ta) return;
+      ta.style.height = "auto";
+      ta.style.height = `${Math.min(ta.scrollHeight, 320)}px`;
+    },
+  },
+  mounted() {
+    this.$refs.ta?.focus();
+    this.autosize();
+  },
+  template: `
+    <form class="chat-message-edit-form" @submit.prevent="save">
+      <textarea ref="ta" v-model="text" :rows="rows" aria-label="Edited message"
+                @keydown="onKey" @input="autosize"></textarea>
+      <span class="chat-message-edit-form-hint" aria-hidden="true">Enter to save · Shift+Enter for newline · Esc to cancel</span>
+      <p v-if="error" class="chat-message-edit-error">{{ error }}</p>
+      <div class="chat-message-edit-form-actions">
+        <button type="button" class="chat-message-edit-btn" @click="cancel">Cancel</button>
+        <button type="submit" class="chat-message-edit-btn chat-message-edit-btn--primary" :disabled="!canSave">Save &amp; resubmit</button>
+      </div>
+    </form>`,
+};
+
+export const LinkPreviewCard = {
+  props: {
+    preview: { type: Object, required: true },
+    url: { type: String, default: "" },
+  },
+  computed: {
+    site() {
+      return this.preview.site_name || safeHostOf(this.url) || "";
+    },
+    title() {
+      return this.preview.title || this.url;
+    },
+  },
+  template: `
+    <a class="link-preview-card" :href="url || null" target="_blank" rel="noopener noreferrer">
+      <span class="link-preview-site">{{ site }}</span>
+      <span class="link-preview-title">{{ title }}</span>
+      <span v-if="preview.description" class="link-preview-desc">{{ preview.description }}</span>
+    </a>`,
+};
+
+export const AttachmentsTray = {
+  props: {
+    attachments: { type: Array, default: () => [] },
+  },
+  mounted() {
+    window.__nagentAttachments?.renderChips(this.$el, this.attachments);
+  },
+  template: `<ul class="chat-message-attachments"></ul>`,
 };
 
 // Shared `<details class="download-menu">` dropdown: options as v-for,

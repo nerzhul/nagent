@@ -1,6 +1,7 @@
 import { $ } from "/static/chat/dom.js";
 import { getReplyLanguage } from "/static/preferences.js";
 import { feature } from "/static/chat/features.js";
+import { store } from "/static/store.js";
 
 export const TTS_LS_ENABLED = "nagent.chat.ttsEnabled";
 export const TTS_LS_VOICE_EN = "nagent.chat.tts.voiceEn";
@@ -57,7 +58,11 @@ export function refreshReplayButtonVisibility() {
   // `/api/features` is authoritative: when it reports `tts: true` the
   // TTS controls are shown. If the voice service is actually down, the
   // request fails at use time and the error is surfaced there.
+  // 6c-3: committed bubbles render the replay button from the
+  // `store.chat.replayVisible` flag (chat-messages-view.js); the DOM
+  // sweep below still covers the imperative streaming island.
   const available = feature("tts");
+  store.chat.replayVisible = available;
   document.querySelectorAll(".chat-message-replay").forEach((btn) => {
     btn.hidden = !available;
   });

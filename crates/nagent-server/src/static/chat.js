@@ -28,8 +28,9 @@
 import { AudioCapture } from "/static/audio.js";
 import { NagentTts } from "/static/tts.js";
 import * as Documents from "/static/documents.js";
-import { chatRuntime } from "/static/store.js";
-import { $, lazyEl } from "/static/chat/dom.js";
+import { store, chatRuntime } from "/static/store.js";
+import { findViewMessage } from "/static/chat/messages.js";
+import { $ } from "/static/chat/dom.js";
 import {
   migrateLegacy,
   loadSelectedModel,
@@ -41,7 +42,6 @@ import {
 } from "/static/chat/session-export.js";
 import {
   initSlashCommands,
-  wireSlashCommands,
 } from "/static/chat/slash.js";
 import {
   TTS_LS_ENABLED,
@@ -57,9 +57,7 @@ import {
 } from "/static/chat/tts.js";
 import {
   syncModelButton,
-  wireModelCombo,
-  modelOptionsEl,
-} from "/static/chat/model-combo.js";
+} from "/static/chat-model-combo.js";
 import {
   nagentFeatures,
   feature,
@@ -78,16 +76,19 @@ import {
   renderModelNotFoundIfApplicable,
   maybeFetchLinkPreview,
   ensureReplayButton,
-  refreshRegenerateButtonVisibility,
   renderHistory,
-  syncMessagesDom,
+  copyMessageById,
+  startEditById,
+  cancelEditById,
+  commitEditById,
+  regenerateLastAssistant,
+  forkFromMessage,
 } from "/static/chat/render.js";
 import {
   appendToolBubble,
   resolveToolBubble,
   applyRoundPaused,
   clearRoundPaused,
-  rehydratePausedState,
   setAssistantToolPending,
   finalizeAssistantForToolResult,
 } from "/static/chat/tools.js";
@@ -147,12 +148,10 @@ Object.assign(chatRuntime.deps, {
   renderModelNotFoundIfApplicable,
   maybeFetchLinkPreview,
   ensureReplayButton,
-  refreshRegenerateButtonVisibility,
   appendToolBubble,
   resolveToolBubble,
   applyRoundPaused,
   clearRoundPaused,
-  rehydratePausedState,
   setAssistantToolPending,
   finalizeAssistantForToolResult,
   streamReply,
@@ -172,15 +171,44 @@ Object.assign(chatRuntime.deps, {
   getAudioCapture: () => audioCapture,
   getOrCreateTtsPlayer: () => getOrCreateTtsPlayer(),
 });
-// The messages view (chat-messages-view.js) calls this after every
-// render so the imperative bubble decorations re-attach.
-if (window.__nagentChatMessages) {
-  window.__nagentChatMessages.onSync = () => syncMessagesDom();
+// 6c-3: bubble actions arrive as document CustomEvents dispatched by
+// the messages view's single delegated click listener; route them once.
+function wireMessageActionsOnce() {
+  if (document.__nagentMessageActionsWired) return;
+  document.__nagentMessageActionsWired = true;
+  document.addEventListener("nagent:message-action", async (e) => {
+    const { action, messageId } = e.detail || {};
+    if (!messageId) return;
+    if (action === "copy") {
+      const ok = await copyMessageById(messageId);
+      document.dispatchEvent(new CustomEvent("nagent:message-copied", {
+        detail: { messageId, ok },
+      }));
+    } else if (action === "edit") {
+      startEditById(messageId);
+    } else if (action === "regenerate") {
+      regenerateLastAssistant();
+    } else if (action === "fork") {
+      forkFromMessage(messageId);
+    } else if (action === "replay") {
+      replayMessageById(messageId);
+    }
+  });
+  document.addEventListener("nagent:message-edit", (e) => {
+    const { messageId, text } = e.detail || {};
+    if (messageId) commitEditById(messageId, text);
+  });
+  document.addEventListener("nagent:message-edit-cancel", (e) => {
+    const { messageId } = e.detail || {};
+    if (messageId) cancelEditById(messageId);
+  });
 }
+window.addEventListener("app-shell-mounted", wireMessageActionsOnce);
+wireMessageActionsOnce();
 
-const formEl       = lazyEl("chat-form");
-const modelEl      = lazyEl("chat-model");
-const disabledNoticeEl = lazyEl("chat-disabled-notice");
+const formEl       = () => $("chat-form");
+const modelEl      = () => $("chat-model");
+const disabledNoticeEl = () => $("chat-disabled-notice");
 
 let _modelChangeWired = false;
 let modelsLoaded = false;
@@ -191,14 +219,17 @@ async function loadAgentsBanner() {
   try {
     const r = await fetch("/v1/agents", { cache: "no-store" });
     if (!r.ok) {
-      window.__nagentChatChrome?.setAgents([]);
+      store.chat.agentsNames = "";
+      store.chat.agentsVisible = false;
       return;
     }
     const body = await r.json();
     const agents = Array.isArray(body?.data) ? body.data : [];
-    window.__nagentChatChrome?.setAgents(agents.map((a) => a.name));
+    store.chat.agentsNames = agents.map((a) => a.name).join(", ");
+    store.chat.agentsVisible = agents.length > 0;
   } catch {
-    window.__nagentChatChrome?.setAgents([]);
+    store.chat.agentsNames = "";
+    store.chat.agentsVisible = false;
   }
 }
 
@@ -215,20 +246,21 @@ function loadModels() {
   const inDiscussionView = chatHeaderEl !== null;
   const llmOn = chatAvailable();
   if (!llmOn) {
-    disabledNoticeEl.hidden = false;
-    formEl.hidden = true;
+    disabledNoticeEl().hidden = false;
+    formEl().hidden = true;
     if (inDiscussionView) {
       chatHeaderEl.hidden = true;
       chatAudioEl.hidden = true;
       voiceGraphEl.hidden = true;
       chatAdvancedEl.hidden = true;
     }
-    window.__nagentChatChrome?.setStatus("disabled", "status idle");
+    store.chat.statusText = "disabled";
+    store.chat.statusClass = "status idle";
     modelsLoaded = true;
     return;
   }
-  disabledNoticeEl.hidden = true;
-  formEl.hidden = false;
+  disabledNoticeEl().hidden = true;
+  formEl().hidden = false;
   if (inDiscussionView) {
     chatHeaderEl.hidden = false;
     chatAudioEl.hidden = false;
@@ -247,68 +279,42 @@ function loadModels() {
         models: (Array.isArray(nagentFeatures.llm_models) ? nagentFeatures.llm_models : [])
           .map((id) => ({ id, full_id: `internal/${id}` })),
       }];
-  modelEl.innerHTML = "";
-  const useCombo = !!window.__nagentModelCombo;
-  if (modelOptionsEl && !useCombo) modelOptionsEl.innerHTML = "";
+  // 6c-5: the Vue combo (chat-model-combo.js) is the single picker; the
+  // hidden `<select>` only carries the option list the combo reads its
+  // labels from.
+  modelEl().innerHTML = "";
   const flat = [];
   if (groups.every((g) => !Array.isArray(g.models) || g.models.length === 0)) {
     const opt = document.createElement("option");
     opt.value = "";
     opt.textContent = "(no models)";
-    modelEl.appendChild(opt);
-    if (useCombo) window.__nagentModelCombo.setGroups([]);
+    modelEl().appendChild(opt);
+    window.__nagentModelCombo?.setGroups([]);
     modelsLoaded = true;
     syncModelButton();
     return;
   }
   for (const g of groups) {
-    const groupKey = g.provider || "internal";
-    if (modelOptionsEl && !useCombo) {
-      const gh = document.createElement("li");
-      gh.className = `chat-model-group chat-model-group--${g.scope}`;
-      gh.dataset.group = groupKey;
-      gh.textContent = g.label || groupKey;
-      modelOptionsEl.appendChild(gh);
-    }
     for (const m of g.models || []) {
       const fullId = m.full_id || m.id || "";
       const opt = document.createElement("option");
       opt.value = fullId;
       opt.textContent = m.id || "(unnamed)";
-      modelEl.appendChild(opt);
+      modelEl().appendChild(opt);
       flat.push(fullId);
-      if (modelOptionsEl && !useCombo) {
-        const item = document.createElement("li");
-        item.className = "chat-model-option";
-        item.dataset.fullId = fullId;
-        item.dataset.group = groupKey;
-        item.dataset.provider = groupKey;
-        item.dataset.providerLabel = g.label || "";
-        item.setAttribute("role", "option");
-        item.textContent = m.id || "(unnamed)";
-        modelOptionsEl.appendChild(item);
-      }
     }
   }
-  wireModelCombo();
   const saved = loadSelectedModel();
   if (saved && flat.includes(saved)) {
-    modelEl.value = saved;
+    modelEl().value = saved;
   }
-  if (useCombo) {
-    window.__nagentModelCombo.setGroups(groups);
-    window.__nagentModelCombo.sync();
-  }
+  window.__nagentModelCombo?.setGroups(groups);
+  window.__nagentModelCombo?.sync();
   syncModelButton();
-  if (modelOptionsEl && !useCombo) {
-    for (const item of Array.from(modelOptionsEl.querySelectorAll("li.chat-model-option"))) {
-      item.classList.toggle("chat-model-option--selected", item.dataset.fullId === modelEl.value);
-    }
-  }
-  if (!_modelChangeWired && modelEl.addEventListener) {
+  if (!_modelChangeWired && modelEl().addEventListener) {
     _modelChangeWired = true;
-    modelEl.addEventListener("change", () => {
-      saveSelectedModel(modelEl.value);
+    modelEl().addEventListener("change", () => {
+      saveSelectedModel(modelEl().value);
     });
   }
   modelsLoaded = true;
@@ -316,49 +322,24 @@ function loadModels() {
 
 // ---- Wire up the form -------------------------------------------------------
 //
-// `formEl`, `stopBtn`, etc. are `lazyEl` Proxies — every access
-// (read OR write) re-queries the DOM. Pre-mount accesses no-op, so the
-// crash that surfaced when the shell moved into `app-shell-mounted`
-// is gone: auth.js dispatches that event after cloning the template
-// into `#app-root` and every later access sees the live element.
+// `formEl` & co. are accessor functions — every access (read OR write)
+// re-queries the DOM, so once auth.js clones the template into
+// `#app-root` on `app-shell-mounted`, every later access sees the live
+// element.
 
 function wireFormOnce() {
   const form = document.getElementById("chat-form");
   if (!form || form.__nagentWired) return;
   form.__nagentWired = true;
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    sendTyped();
+  // 6c-4: the composer is a Vue mount (chat-composer-view.js) — submit,
+  // Enter/Escape keys, slash menu and stop are handled there and arrive
+  // here as document CustomEvents.
+  document.addEventListener("nagent:composer-send", (e) => {
+    sendTyped(String(e.detail?.text ?? ""));
   });
-  const stopBtnEl = document.getElementById("chat-stop");
+  document.addEventListener("nagent:composer-stop", () => stop());
   const clearBtnEl = document.getElementById("chat-clear");
-  const inputElEl = document.getElementById("chat-input");
-  if (stopBtnEl) stopBtnEl.addEventListener("click", () => stop());
   if (clearBtnEl) clearBtnEl.addEventListener("click", () => clearChat());
-  if (inputElEl) {
-    wireSlashCommands(inputElEl);
-    inputElEl.addEventListener("keydown", (e) => {
-      // Keyboard model:
-      //   Enter           -> send
-      //   Ctrl/Cmd+Enter  -> newline (fall through to textarea default)
-      //   Shift+Enter     -> newline (fall through to textarea default)
-      //   Escape          -> stop an in-flight reply
-      //
-      // We only `preventDefault` on plain Enter so the newline insertion
-      // path stays the browser's default. The `isComposing` guard avoids
-      // hijacking Enter while an IME is open — pressing Enter to confirm
-      // a CJK candidate must not send the half-typed composition.
-      if (e.key === "Enter"
-          && !e.shiftKey && !e.ctrlKey && !e.metaKey
-          && !e.isComposing) {
-        e.preventDefault();
-        sendTyped();
-      } else if (e.key === "Escape" && chatRuntime.inflight) {
-        e.preventDefault();
-        stop();
-      }
-    });
-  }
   const exportMenu = document.getElementById("chat-export-menu");
   if (exportMenu) {
     exportMenu.addEventListener("click", (e) => {
@@ -545,6 +526,44 @@ async function replayMessage(div, btn) {
   }
 }
 
+// 6c-3: record-driven replay for committed bubbles (the view's
+// MessageActions dispatches `nagent:message-action` with action=replay).
+// Playing state lives in `store.chat.replaying` so the button re-renders.
+async function replayMessageById(messageId) {
+  const rec = findViewMessage(messageId);
+  if (!rec) return;
+  const check = $("chat-tts-check");
+  if (check && !check.checked) {
+    check.checked = true;
+    check.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  const raw = (rec.content || "").trim();
+  if (!raw) return;
+  const text = sanitizeForTts(raw);
+  if (!text.trim()) return;
+  if (store.chat.replaying === messageId) {
+    _ttsPlayer?.stopAll();
+    return;
+  }
+  _ttsPlayer?.stopAll();
+  await new Promise((r) => setTimeout(r, 0));
+  _ttsPlayer = getOrCreateTtsPlayer();
+  store.chat.replaying = messageId;
+  try {
+    await _ttsPlayer.speak(text, {
+      voice: resolveTtsVoice(),
+      speed: getTtsSettings().speed,
+      onEnd: () => {
+        if (store.chat.replaying === messageId) store.chat.replaying = null;
+      },
+    });
+  } catch (e) {
+    if (store.chat.replaying === messageId) store.chat.replaying = null;
+    appendError(`TTS replay failed: ${e?.message || e}`);
+  }
+  if (store.chat.replaying === messageId) store.chat.replaying = null;
+}
+
 function applyReplayPlayingState(btn) {
   btn.classList.add("chat-message-replay--playing");
   btn.setAttribute("aria-label", "Stop replay");
@@ -699,11 +718,11 @@ document.addEventListener("modechange", (e) => {
 
 globalThis.__nagentChat = {
   prefill(text) {
+    document.dispatchEvent(new CustomEvent("nagent:composer-set-text", {
+      detail: { text: String(text) },
+    }));
     const input = document.getElementById("chat-input");
-    if (input) {
-      input.value = text;
-      input.focus();
-    }
+    if (input) input.focus();
   },
   send(text) {
     sendTyped(String(text));

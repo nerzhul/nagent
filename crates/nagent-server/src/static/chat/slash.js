@@ -1,15 +1,18 @@
+import { reactive } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { currentSlashToken } from "/static/chat/text.js";
 import { markdownToHtml } from "/static/vue-components.js";
+
+// Slash-command menu for the composer (6c-4): the menu itself is a
+// `v-for` component in chat-composer-view.js; this module owns the
+// reactive state + the input matching logic. `applySlashMatch` writes
+// the textarea value directly and re-syncs the composer's v-model via
+// a `nagent:composer-set-text` event.
 
 let sendTypedFn = () => {};
 export function initSlashCommands(deps) {
   sendTypedFn = deps.sendTyped;
 }
 
-let slashMenuEl = null;
-let slashMatches = [];
-let slashActiveIndex = -1;
-let slashTokenStart = -1;
 let tasksCache = null;
 
 export async function fetchTasks(force) {
@@ -31,64 +34,34 @@ document.addEventListener("tasks-changed", () => {
   fetchTasks(true);
 });
 
-export function closeSlashMenu() {
-  if (slashMenuEl) {
-    slashMenuEl.remove();
-    slashMenuEl = null;
-  }
-  slashMatches = [];
-  slashActiveIndex = -1;
-  slashTokenStart = -1;
-}
+export const slashState = reactive({
+  open: false,
+  matches: [],
+  activeIndex: 0,
+  tokenStart: -1,
+});
 
-export function renderSlashMenu(input, token, start) {
-  const all = tasksCache || [];
-  slashMatches = all.filter((p) => p.name.startsWith(token));
-  slashTokenStart = start;
-  if (slashMatches.length === 0) {
-    closeSlashMenu();
-    return;
-  }
-  if (!slashMenuEl) {
-    slashMenuEl = document.createElement("ul");
-    slashMenuEl.className = "slash-menu";
-    slashMenuEl.setAttribute("role", "listbox");
-    document.body.appendChild(slashMenuEl);
-  }
-  slashMenuEl.textContent = "";
-  slashActiveIndex = 0;
-  slashMatches.forEach((p, i) => {
-    const li = document.createElement("li");
-    li.setAttribute("role", "option");
-    li.dataset.index = String(i);
-    const cmd = document.createElement("code");
-    cmd.textContent = `/${p.name}`;
-    const desc = document.createElement("span");
-    desc.textContent = p.blueprint ? `runs blueprint ${p.blueprint}` : "";
-    li.appendChild(cmd);
-    li.appendChild(desc);
-    if (i === slashActiveIndex) li.setAttribute("aria-selected", "true");
-    li.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      applySlashMatch(p);
-    });
-    slashMenuEl.appendChild(li);
-  });
-  const rect = input.getBoundingClientRect();
-  slashMenuEl.style.left = `${rect.left}px`;
-  slashMenuEl.style.top = `${rect.bottom + 4}px`;
+export function closeSlashMenu() {
+  slashState.open = false;
+  slashState.matches = [];
+  slashState.activeIndex = -1;
+  slashState.tokenStart = -1;
 }
 
 export function applySlashMatch(p) {
   const input = document.getElementById("chat-input");
-  if (!input || slashTokenStart < 0) {
+  if (!input || slashState.tokenStart < 0) {
     closeSlashMenu();
     return;
   }
   const value = input.value;
-  const before = value.slice(0, slashTokenStart);
-  const after = value.slice(slashTokenStart).replace(/^\/[a-z0-9-_]*/, "");
-  input.value = before + after;
+  const before = value.slice(0, slashState.tokenStart);
+  const after = value.slice(slashState.tokenStart).replace(/^\/[a-z0-9-_]*/, "");
+  const next = before + after;
+  input.value = next;
+  document.dispatchEvent(new CustomEvent("nagent:composer-set-text", {
+    detail: { text: next },
+  }));
   closeSlashMenu();
   input.focus();
   if (p.blueprint && window.__nagentBlueprints?.openRun) {
@@ -96,41 +69,44 @@ export function applySlashMatch(p) {
   }
 }
 
-export function wireSlashCommands(input) {
-  input.addEventListener("keydown", (e) => {
-    if (!slashMenuEl || slashMatches.length === 0) return;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      slashActiveIndex = (slashActiveIndex + (e.key === "ArrowDown" ? 1 : -1) + slashMatches.length) % slashMatches.length;
-      for (const li of slashMenuEl.querySelectorAll("li")) {
-        li.setAttribute("aria-selected", String(Number(li.dataset.index) === slashActiveIndex));
-      }
-    } else if (e.key === "Enter" || e.key === "Tab") {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      applySlashMatch(slashMatches[slashActiveIndex]);
-    } else if (e.key === "Escape") {
-      e.stopImmediatePropagation();
-      closeSlashMenu();
+export function updateSlash(input) {
+  const token = currentSlashToken(input);
+  if (!token) {
+    closeSlashMenu();
+    return;
+  }
+  fetchTasks(false).then(() => {
+    if (currentSlashToken(input)?.token === token.token) {
+      const all = tasksCache || [];
+      slashState.matches = all.filter((p) => p.name.startsWith(token.token));
+      slashState.tokenStart = token.start;
+      slashState.activeIndex = 0;
+      slashState.open = slashState.matches.length > 0;
     }
   });
-  input.addEventListener("input", () => {
-    const token = currentSlashToken(input);
-    if (!token) {
-      closeSlashMenu();
-      return;
-    }
-    fetchTasks(false).then(() => {
-      if (currentSlashToken(input)?.token === token.token) {
-        renderSlashMenu(input, token.token, token.start);
-      }
-    });
-  });
-  input.addEventListener("blur", () => {
-    setTimeout(closeSlashMenu, 150);
-  });
-  document.addEventListener("modechange", closeSlashMenu);
+}
+
+// Returns true when the key was consumed by the menu.
+export function slashKeydown(e) {
+  if (!slashState.open || slashState.matches.length === 0) return false;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    slashState.activeIndex = (slashState.activeIndex + (e.key === "ArrowDown" ? 1 : -1) + slashState.matches.length) % slashState.matches.length;
+    return true;
+  }
+  if (e.key === "Enter" || e.key === "Tab") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    applySlashMatch(slashState.matches[slashState.activeIndex]);
+    return true;
+  }
+  if (e.key === "Escape") {
+    e.stopImmediatePropagation();
+    closeSlashMenu();
+    return true;
+  }
+  return false;
 }
 
 export function renderStoryPreviewCard(container, data) {
@@ -204,6 +180,9 @@ export function renderStoryPreviewCard(container, data) {
     const input = document.getElementById("chat-input");
     if (input) {
       input.value = `Refine the pending story preview "${name}": `;
+      document.dispatchEvent(new CustomEvent("nagent:composer-set-text", {
+        detail: { text: input.value },
+      }));
       input.focus();
     }
   });

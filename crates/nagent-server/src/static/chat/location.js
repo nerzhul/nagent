@@ -1,4 +1,4 @@
-import { $ , lazyEl } from "/static/chat/dom.js";
+import { $ } from "/static/chat/dom.js";
 import { lsGet, lsSet } from "/static/chat/prefs.js";
 import {
   clearCachedLocation,
@@ -33,20 +33,18 @@ import { preselectFromBrowser } from "/static/lang-preselect.js";
 // deps table). No imports from the other chat clusters — this module
 // is a leaf.
 
-const locationShareBtn  = lazyEl("chat-location-share");
-const locationPill      = lazyEl("chat-location-pill");
-const locationPillText  = lazyEl("chat-location-pill-text");
-const locationAdvBox    = lazyEl("chat-location-advanced");
-const locationToggleEl  = lazyEl("chat-location-toggle");
-const locationRefresh   = lazyEl("chat-location-refresh");
-const locationForget    = lazyEl("chat-location-forget");
-const locationStatusEl  = lazyEl("chat-location-status");
-const timezoneToggleEl  = lazyEl("chat-timezone-toggle");
-const timezoneStatusEl  = lazyEl("chat-timezone-status");
-const memoryToggleEl = lazyEl("chat-memory-toggle");
-const memoryListEl   = lazyEl("chat-memory-list");
-const systemEl = lazyEl("chat-system");
-const tempEl = lazyEl("chat-temperature");
+const locationShareBtn  = () => $("chat-location-share");
+const locationPill      = () => $("chat-location-pill");
+const locationPillText  = () => $("chat-location-pill-text");
+const locationAdvBox    = () => $("chat-location-advanced");
+const locationToggleEl  = () => $("chat-location-toggle");
+const locationStatusEl  = () => $("chat-location-status");
+const timezoneToggleEl  = () => $("chat-timezone-toggle");
+const timezoneStatusEl  = () => $("chat-timezone-status");
+const memoryToggleEl = () => $("chat-memory-toggle");
+const memoryListEl   = () => $("chat-memory-list");
+const systemEl = () => $("chat-system");
+const tempEl = () => $("chat-temperature");
 
 export function maybeBuildLocationBlock() {
   if (!loadLocationEnabled()) return null;
@@ -79,23 +77,23 @@ export function maybeBuildTimezoneBlock() {
 }
 
 export function renderTimezoneUi() {
-  if (timezoneToggleEl) {
-    timezoneToggleEl.checked = loadTimezoneEnabled();
+  if (timezoneToggleEl()) {
+    timezoneToggleEl().checked = loadTimezoneEnabled();
   }
-  if (timezoneStatusEl) {
+  if (timezoneStatusEl()) {
     const tz = detectBrowserTimezone();
     if (tz) {
-      timezoneStatusEl.textContent = `Detected: ${tz}`;
+      timezoneStatusEl().textContent = `Detected: ${tz}`;
     } else {
-      timezoneStatusEl.textContent =
+      timezoneStatusEl().textContent =
         "Browser did not disclose a timezone — toggle has no effect.";
     }
   }
 }
 
 export function renderMemoryUi() {
-  if (memoryToggleEl) {
-    memoryToggleEl.checked = !!getMemoryEnabled();
+  if (memoryToggleEl()) {
+    memoryToggleEl().checked = !!getMemoryEnabled();
   }
 }
 
@@ -103,7 +101,7 @@ export function handleTimezoneToggleChange() {
   const flags = acquireCurrentPreferenceFlags();
   savePreferencesToServer(
     flags.location,
-    !!timezoneToggleEl?.checked,
+    !!timezoneToggleEl()?.checked,
     flags.reply_language,
     flags.additional_instructions,
     flags.temperature,
@@ -119,13 +117,13 @@ export function handleMemoryToggleChange() {
     flags.reply_language,
     flags.additional_instructions,
     flags.temperature,
-    !!memoryToggleEl?.checked,
+    !!memoryToggleEl()?.checked,
   );
   refreshMemoryList();
 }
 
 export async function refreshMemoryList() {
-  if (!memoryListEl) return;
+  if (!memoryListEl()) return;
   try {
     const resp = await fetch("/api/memories", {
       credentials: "same-origin",
@@ -136,21 +134,21 @@ export async function refreshMemoryList() {
       if (resp.status !== 401 && resp.status !== 404) {
         console.warn("memories fetch failed:", resp.status);
       }
-      memoryListEl.innerHTML = "";
+      memoryListEl().innerHTML = "";
       const li = document.createElement("li");
       li.className = "chat-memory-list-empty";
       li.textContent = "Memory subsystem disabled or unavailable.";
-      memoryListEl.appendChild(li);
+      memoryListEl().appendChild(li);
       return;
     }
     const body = await resp.json();
     const rows = Array.isArray(body?.data) ? body.data : [];
-    memoryListEl.innerHTML = "";
+    memoryListEl().innerHTML = "";
     if (rows.length === 0) {
       const li = document.createElement("li");
       li.className = "chat-memory-list-empty";
       li.textContent = "No stored memories yet — the LLM will offer to remember durable facts as you share them.";
-      memoryListEl.appendChild(li);
+      memoryListEl().appendChild(li);
       return;
     }
     for (const r of rows) {
@@ -198,7 +196,7 @@ export async function refreshMemoryList() {
         }
       });
       li.appendChild(forget);
-      memoryListEl.appendChild(li);
+      memoryListEl().appendChild(li);
     }
   } catch (e) {
     console.warn("memories fetch error:", e);
@@ -211,41 +209,41 @@ export function renderLocationUi() {
   const inSecureContext = (typeof window !== "undefined"
     && window.isSecureContext !== false);
 
-  if (locationShareBtn) {
+  if (locationShareBtn()) {
     if (!inSecureContext) {
-      locationShareBtn.hidden = true;
-      locationShareBtn.title =
+      locationShareBtn().hidden = true;
+      locationShareBtn().title =
         "Geolocation requires HTTPS or localhost";
     } else if (cached) {
-      locationShareBtn.hidden = true;
+      locationShareBtn().hidden = true;
     } else {
-      locationShareBtn.hidden = false;
-      locationShareBtn.title =
+      locationShareBtn().hidden = false;
+      locationShareBtn().title =
         "Share your approximate location with the LLM";
     }
   }
 
   const hasLoc = !!cached;
-  if (locationPill) locationPill.hidden = !hasLoc;
-  if (locationAdvBox) locationAdvBox.hidden = !hasLoc;
+  if (locationPill()) locationPill().hidden = !hasLoc;
+  if (locationAdvBox()) locationAdvBox().hidden = !hasLoc;
 
   if (hasLoc) {
     const acc = Math.max(0, Math.round(cached.accuracy));
     const ageText = formatRelativeTime(Date.now() - cached.timestamp);
-    if (locationPillText) {
-      locationPillText.textContent = `±${acc} m · ${ageText} ago`;
+    if (locationPillText()) {
+      locationPillText().textContent = `±${acc} m · ${ageText} ago`;
     }
-    if (locationStatusEl) {
+    if (locationStatusEl()) {
       const captured = new Date(cached.timestamp)
         .toISOString().replace(/\.\d{3}Z$/, "Z");
-      locationStatusEl.textContent =
+      locationStatusEl().textContent =
         `Last updated: ${captured} · ±${acc} m · ${ageText} ago`;
     }
   }
 
-  if (locationToggleEl) {
-    locationToggleEl.checked = enabled;
-    locationToggleEl.disabled = !hasLoc;
+  if (locationToggleEl()) {
+    locationToggleEl().checked = enabled;
+    locationToggleEl().disabled = !hasLoc;
   }
 }
 
@@ -266,8 +264,8 @@ export async function handleShareLocationClick() {
     if (code === 1) msg = "Permission denied";
     else if (code === 2) msg = "Position unavailable";
     else if (code === 3) msg = "Geolocation timed out";
-    if (locationStatusEl) {
-      locationStatusEl.textContent = `Could not share location: ${msg}`;
+    if (locationStatusEl()) {
+      locationStatusEl().textContent = `Could not share location: ${msg}`;
     }
   }
 }
@@ -275,7 +273,7 @@ export async function handleShareLocationClick() {
 export function handleLocationToggleChange() {
   const flags = acquireCurrentPreferenceFlags();
   savePreferencesToServer(
-    !!locationToggleEl?.checked,
+    !!locationToggleEl()?.checked,
     flags.timezone,
     flags.reply_language,
     flags.additional_instructions,
@@ -295,11 +293,11 @@ export async function handleLocationRefreshClick() {
       flags.additional_instructions, flags.temperature,
       flags.memory_enabled,
     );
-    if (locationToggleEl) locationToggleEl.checked = true;
+    if (locationToggleEl()) locationToggleEl().checked = true;
     renderLocationUi();
   } catch (err) {
-    if (locationStatusEl) {
-      locationStatusEl.textContent =
+    if (locationStatusEl()) {
+      locationStatusEl().textContent =
         `Refresh failed: ${err?.message || err}`;
     }
   }
@@ -313,7 +311,7 @@ export function handleLocationForgetClick() {
     flags.additional_instructions, flags.temperature,
     flags.memory_enabled,
   );
-  if (locationToggleEl) locationToggleEl.checked = false;
+  if (locationToggleEl()) locationToggleEl().checked = false;
   renderLocationUi();
 }
 
@@ -360,7 +358,7 @@ export function handleReplyLanguageChange() {
 
 export function handleSystemInput() {
   const flags = acquireCurrentPreferenceFlags();
-  const next = (systemEl?.value ?? "").trim();
+  const next = (systemEl()?.value ?? "").trim();
   savePreferencesToServer(
     flags.location,
     flags.timezone,
@@ -373,7 +371,7 @@ export function handleSystemInput() {
 
 export function handleTemperatureInput() {
   const flags = acquireCurrentPreferenceFlags();
-  const raw = tempEl?.value ?? "";
+  const raw = tempEl()?.value ?? "";
   const n = Number.parseFloat(raw);
   const next = (raw.trim() !== "" && Number.isFinite(n)) ? n : null;
   savePreferencesToServer(
@@ -388,8 +386,8 @@ export function handleTemperatureInput() {
 
 export function handleLlmResetClick() {
   const { system, temperature } = preferenceDefaults();
-  if (systemEl) systemEl.value = system;
-  if (tempEl) tempEl.value = String(temperature);
+  if (systemEl()) systemEl().value = system;
+  if (tempEl()) tempEl().value = String(temperature);
   const flags = acquireCurrentPreferenceFlags();
   savePreferencesToServer(
     flags.location,
@@ -417,11 +415,11 @@ export function renderLlmSettingsUi() {
     window.__nagentLlmDefaults.hydrate(sys || "", temp);
     return;
   }
-  if (systemEl) {
-    if (sys && !systemEl.value) systemEl.value = sys;
+  if (systemEl()) {
+    if (sys && !systemEl().value) systemEl().value = sys;
   }
-  if (tempEl) {
-    if (temp !== null && !tempEl.value) tempEl.value = String(temp);
+  if (tempEl()) {
+    if (temp !== null && !tempEl().value) tempEl().value = String(temp);
   }
 }
 

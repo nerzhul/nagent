@@ -1,5 +1,5 @@
 import { chatRuntime } from "/static/store.js";
-import { lazyEl } from "/static/chat/dom.js";
+import { $ } from "/static/chat/dom.js";
 import * as Documents from "/static/documents.js";
 import {
   DEFAULT_TITLE,
@@ -19,7 +19,7 @@ import { resetTurnQueue } from "/static/chat/stream.js";
 // calls (`renderHistory`) go through `chatRuntime.deps`.
 
 const renderHistory = (...a) => chatRuntime.deps.renderHistory(...a);
-const inputEl = lazyEl("chat-input");
+const inputEl = () => $("chat-input");
 
 function inflight() { return chatRuntime.inflight; }
 
@@ -74,7 +74,7 @@ export function switchToSession(id) {
   renderHistory(id);
   renderSessionList();
   Documents.setSessionId(id);
-  inputEl.focus();
+  inputEl().focus();
 }
 
 export function newSession() {
@@ -92,7 +92,7 @@ export function newSession() {
   // New session = empty document list. `setSessionId` triggers
   // a refresh in `documents.js`.
   Documents.setSessionId(session.id);
-  inputEl.focus();
+  inputEl().focus();
 }
 
 // The sidebar list is rendered by the Vue mount (chat-sessions-view.js);
