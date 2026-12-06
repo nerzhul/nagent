@@ -1,29 +1,31 @@
 # Base configuration shared by EVERY overlay (dev / prod /
-# prod-gpu-nvidia / mistral). Mistral is the LLM for the whole setup:
+# prod-gpu-nvidia). Mistral is the LLM for the whole setup:
 # the hosted Mistral API, mistral-large-latest, bearer auth on /v1/*.
 # Authentication is mandatory on postgres, all chat agents are on, the
-# documents cache is on, TTS is off (no Piper voices for now). STT stays
-# on here (Whisper model on the stt-model PVC) — the mistral overlay is
-# the only one that turns it off.
+# documents cache is on. The voice pipeline (STT/TTS) lives in
+# nagent-voice-service (plan 1791998742957): this server only needs
+# [voice.external] — VOICE_EXTERNAL_URL below plus
+# VOICE_EXTERNAL_SHARED_SECRET from the nagent-voice-secrets Secret.
+# All STT/TTS knobs belong to the nagent-voice-config ConfigMap now.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: nagent-server-config
+  labels:
+    app.kubernetes.io/name: nagent-server
+    app.kubernetes.io/component: config
 data:
   BIND_ADDR: "0.0.0.0:8080"
-  RUST_LOG: "info,nagent_server=debug,stt_core=debug"
-  # STT (Whisper) — inert when STT_ENABLED=false (mistral overlay).
-  WHISPER_MODEL_PATH: "/models/ggml-base.bin"
-  MAX_QUEUE: "32"
-  INFER_TIMEOUT_MS: "30000"
-  SESSION_IDLE_TIMEOUT_MS: "30000"
+  RUST_LOG: "info,nagent_server=debug"
+  # Voice split (plan 1791998742957) — REQUIRED, boot fails without it.
+  VOICE_EXTERNAL_URL: "http://nagent-voice-service:8081"
+  VOICE_EXTERNAL_TOKEN_AUDIENCE: "nagent-voice"
+  VOICE_EXTERNAL_ISSUER: "nagent-server"
   # LLM proxy — Mistral for all overlays.
   LLM_ENABLED: "true"
   LLM_PROVIDER: "mistral"
   LLM_MODEL: "mistral-large-latest"
   LLM_AUTH_MODE: "bearer"
-  # TTS off everywhere for now (no Piper voices deployed).
-  TTS_ENABLED: "false"
   # All chat agents.
   AGENTS_ENABLED: "true"
   # Documents (read_document agent) on the nagent-docs-cache PVC.

@@ -15,33 +15,54 @@ no audio or transcript can ever leak across sessions.
 - `crates/stt-proto` — wire types and `postcard` codec for the WS protocol.
 - `crates/stt-core` — `WhisperBackend` trait, `whisper-rs` implementation,
   inference worker and queue.
-- `crates/nagent-server` — `axum` server, WebSocket handler, session map,
-  embedded static frontend.
+- `crates/nagent-tts` — Piper TTS engine (`TtsSettings` projection + mock).
+- `crates/nagent-server` — `axum` HTTP server (web UI, LLM proxy, agents,
+  auth, documents), embedded static frontend. Voice-less by construction.
+- `crates/nagent-voice-service` — the standalone STT (Whisper WebSocket
+  `/ws`) + TTS (`/v1/audio/*`) binary (plan 1791998742957).
 
 ## Prerequisites
 
 - Rust 1.100+ (the workspace uses edition 2024; the pinned toolchain matches
   the `rust:1.100-bookworm` builder image in the Dockerfile and CI).
-- For GPU builds: a working Vulkan, CUDA, or ROCm/HIP toolchain on the host.
-  Without one, whisper.cpp falls back to CPU.
+- For GPU voice builds: a working Vulkan, CUDA, or ROCm/HIP toolchain on the
+  host. Without one, whisper.cpp falls back to CPU.
 - A ggml-format Whisper model, e.g. `ggml-base.bin` from
-  <https://huggingface.co/ggerganov/whisper.cpp>.
+  <https://huggingface.co/ggerganov/whisper.cpp> (consumed by the **voice
+  service**, not by `nagent-server`).
 
 ## Quick start (local CPU)
 
+The deployment is split into two processes (plan 1791998742957): the main
+server on `:8080` and the voice service on `:8081`. They share one HMAC
+secret (`VOICE_EXTERNAL_SHARED_SECRET` on the server, `VOICE_AUTH_SHARED_SECRET`
+on the voice service):
+
 ```
 make build
-WHISPER_MODEL_PATH=/path/to/ggml-base.bin make run
+openssl rand -hex 32 > /tmp/voice-secret
+export VOICE_EXTERNAL_URL=http://127.0.0.1:8081 \
+       VOICE_EXTERNAL_SHARED_SECRET=$(cat /tmp/voice-secret)
+make voice-run-mock &        # mock STT at runtime — no model needed
+make run                     # main server on :8080
 ```
 
 Then open <http://localhost:8080> in a recent Chrome / Edge / Firefox.
+For real speech recognition, run `make voice-run` instead of
+`voice-run-mock` with `VOICE_STT_WHISPER_MODEL_PATH=/path/to/ggml-base.bin`.
+Note: the voice service always compiles the real whisper + Piper backends,
+so building it needs the system dev packages (`libclang-dev`, `cmake`,
+`espeak-ng`, `libsonic-dev`, `libpcaudio-dev`, `libssl-dev`) even for a
+mock smoke run.
 
 ## Docker (GPU)
 
 ```
-make docker-build
-WHISPER_MODEL_PATH=/models/ggml-base.bin make docker-run-gpu-vulkan
+make docker-build                 # nagent/nagent-server (voice-less)
+make docker-build-voice-vulkan    # nagent/nagent-voice-service (Vulkan + TTS)
+VOICE_AUTH_SHARED_SECRET=$(cat /tmp/voice-secret) make docker-run-voice
 ```
+See `deploy/docker-compose.yml` for a full split stack.
 
 ## Kubernetes
 
@@ -63,13 +84,19 @@ and `.env` files still override any TOML values.
 
 ### Cargo features
 
-`nagent-server` exposes several features; `stt-core` exposes four. They are combined
-through the `make` targets and the Dockerfile `BACKEND` arg.
+`nagent-server` exposes the agent features. `nagent-voice-service` has **no
+on/off voice features**: the whisper-rs STT backend and the Piper TTS engine
+are always compiled in, and enable/disable is pure runtime config
+(`[stt].enabled` / `stt.backend`, `[tts].enabled` in `voice.toml`, or the
+`VOICE_STT_*` / `VOICE_TTS_*` env vars). The only cargo features left on the
+voice service are the `whisper-rs-*` GPU backend variants, forwarded to
+`stt-core`. The features are combined through the `make` targets and the
+Dockerfile build args (`Dockerfile` for the server, `Dockerfile.voice` for
+the voice service).
 
-| Feature                         | Effect                                                                                   |
-| ------------------------------- | ---------------------------------------------------------------------------------------- |
-| `real-backend`                  | Use the `whisper-rs` backend. Without it the server falls back to the in-process mock.   |
-| `web-agent`                     | Register the server-side `web_fetch` chat agent.                                         |
+| Feature                         | Crate | Effect                                                                          |
+| ------------------------------- | ----- | ------------------------------------------------------------------------------- |
+| `web-agent`                     | `nagent-server` | Register the server-side `web_fetch` chat agent.                                         |
 | `datetime-agent`                | Register the `get_datetime` chat agent (pulls `chrono` + `chrono-tz`).                   |
 | `weather-agent`                 | Register the `get_weather` chat agent (WeatherAPI.com, free API key required).            |
 | `stock-agent`                   | Register the `get_stock_quote` chat agent (Stooq CSV, no API key).                       |
@@ -84,22 +111,21 @@ through the `make` targets and the Dockerfile `BACKEND` arg.
 | `shortcut-agent`                | **Default OFF** (not part of `all-agents`; opt-in only). Register the thirteen `shortcut_*` chat agents (twelve read-only + the `shortcut_create_story` write) — the MCP server (`mcp-agent`) is the default Shortcut surface in chat. Implies `shortcut-api`. Per-user OAuth token (preferred) or API token in the credentials vault. See `docs/integrations/shortcut.md`. |
 | `local-fs-agent`                | Register the two read-only local-filesystem agents (`local_list_files`, `local_read_file`), sandboxed to `[agents.local_fs].allowed_roots` (empty = feature disabled). See `docs/integrations/local-fs.md`. |
 | `local-exec-agent`              | **Default OFF** (not part of `all-agents`). Register the `local_exec` agent: run one allowlisted command (argv array, no shell; `git` read-only verbs only) with cwd inside `[agents.local_fs].allowed_roots`, scrubbed child environment, per-call timeout and output caps. See `docs/integrations/local-exec.md`. |
-| `mcp-agent`                     | Register the `mcp_<server>_<tool>` agents: remote MCP servers (streamable HTTP, via the official `rmcp` SDK) projected into the agent registry. Operator-level servers from `[agents.mcp].servers[]` at boot, plus per-user registration via `/v1/mcp/servers*` (row in `mcp_servers`, bearer token in the credentials vault). See `docs/integrations/mcp.md`. |
-| `stt-core/whisper-rs-backend`   | Pulls in `whisper-rs` (CPU). Always required, even when a GPU backend is also selected.  |
-| `stt-core/whisper-rs-vulkan`    | Enable the Vulkan GPU backend (needs `libvulkan-dev` at build time).                     |
-| `stt-core/whisper-rs-cuda`      | Enable the CUDA GPU backend (needs CUDA toolkit at build time).                          |
-| `stt-core/whisper-rs-hipblas`   | Enable the ROCm/HIP GPU backend (needs ROCm toolchain at build time).                   |
+| `mcp-agent`                     | `nagent-server` | Register the `mcp_<server>_<tool>` agents: remote MCP servers (streamable HTTP, via the official `rmcp` SDK) projected into the agent registry. Operator-level servers from `[agents.mcp].servers[]` at boot, plus per-user registration via `/v1/mcp/servers*` (row in `mcp_servers`, bearer token in the credentials vault). See `docs/integrations/mcp.md`. |
+| `whisper-rs-vulkan`             | `nagent-voice-service` | Enable the Vulkan GPU backend (needs `libvulkan-dev` at build time). The CPU whisper-rs backend is always compiled. |
+| `whisper-rs-cuda`               | `nagent-voice-service` | Enable the CUDA GPU backend (needs CUDA toolkit at build time).            |
+| `whisper-rs-hipblas`            | `nagent-voice-service` | Enable the ROCm/HIP GPU backend (needs ROCm toolchain at build time).       |
 
 > **Important:** the `nagent-server/...` prefix you may see in older
 > docs, release notes, or local branches is a **silent no-op** when the
 > server itself is the build target (`-p nagent-server`). Cargo
 > ignores it without a warning, so the binary ships with `default`
-> features only and the runtime logs e.g. `backend ready backend=mock`
-> or `agent registry empty (no agents compiled in)` — even though the
-> Makefile/Dockerfile *appears* to enable everything. Address the
-> server's own features by bare name (`real-backend`, `web-agent`,
-> `tts`, …) and keep the `stt-core/...` prefix for the GPU features
-> (they live on a dependency).
+> features only and the runtime logs e.g.
+> `agent registry empty (no agents compiled in)` — even though the
+> Makefile/Dockerfile *appears* to enable everything. Address each
+> crate's own features with `-p <crate> --features …` and bare names
+> (`web-agent`, …); the voice GPU features are named `whisper-rs-*` on
+> `nagent-voice-service` and forward to `stt-core/whisper-rs-*`.
 
 The three GPU features are mutually exclusive — enabling more than one
 wastes build time and can fight over system libraries. The
@@ -119,46 +145,52 @@ set available; disable any of them by editing the target's
 
 ### Dockerfile build arguments
 
+`Dockerfile` (main server) takes no build args — the server binary is
+voice-less by construction. `Dockerfile.voice` (voice service) takes:
+
 | Arg        | Default   | Values                  | Notes                                                                |
 | ---------- | --------- | ----------------------- | -------------------------------------------------------------------- |
-| `BACKEND`  | `vulkan`  | `cpu`, `vulkan`, `cuda`, `hipblas` | Translated to the matching Cargo feature pair at build time. |
+| `BACKEND`  | `cpu`     | `cpu`, `vulkan`, `cuda`, `hipblas` | Selects the GPU cargo feature (`whisper-rs-*`) at build time. The whisper-rs CPU backend and the Piper TTS engine are **always** compiled — there is no mock build variant; use `VOICE_STT_BACKEND=mock` / `VOICE_TTS_ENABLED=false` at runtime for a no-model smoke run. |
 
-The CUDA and HIP backends are **not** installed in the `rust:1.100-bookworm`
+The CUDA and HIP toolchains are **not** installed in the `rust:1.100-bookworm`
 base image; supply them via an extended base image if you pick those
 backends. The Vulkan loader (`libvulkan1`) is installed automatically in the
-runtime stage when `BACKEND=vulkan`. The builder stage installs
-`cmake` + `make` (whisper.cpp is compiled through cmake for every backend),
-`libclang-dev` (bindgen, every backend — the base image no longer ships
-libclang), and adds the `rustfmt` rustup component, which bindgen uses to
-format the generated bindings when present.
+runtime stage when `BACKEND=vulkan`. The builder stage always installs
+`cmake` + `make` (whisper.cpp is compiled through cmake), `libclang-dev`
+(bindgen — the base image no longer ships libclang), `espeak-ng` +
+`libsonic-dev` + `libpcaudio-dev` (Piper TTS), and adds the `rustfmt`
+rustup component, which bindgen uses to format the generated bindings.
 
 ### Environment variables
 
-All variables are read by `Config::from_env()` in
-`crates/nagent-server/src/config.rs`. `WHISPER_MODEL_PATH` is the
-only one without a default — it is required only when the STT
-subsystem is on (`STT_ENABLED=true`, the default). A deployment
-that disables STT can leave it unset.
+Server variables are read by `Config::from_env()` in
+`crates/nagent-server/src/config.rs`; voice-service variables
+(`VOICE_*`) are read by `crates/nagent-voice-service/src/config.rs` —
+see [`docs/examples/voice-service.toml.example`](docs/examples/voice-service.toml.example)
+for the full `VOICE_*` list. Since the voice split (plan 1791998742957)
+the old voice env names (`WHISPER_MODEL_PATH`, `STT_ENABLED`, `TTS_*`,
+`MAX_AUDIO_FRAME_*`, `WS_MAX_*`, `STT_RATE_PER_MIN`, …) no longer exist on
+`nagent-server` — the server requires the `VOICE_EXTERNAL_*` group instead
+(fail-closed at boot), and everything voice-related lives on the voice
+service under `VOICE_*`.
 
 | Variable                     | Default                                       | Section        | Meaning                                                                                                       |
 | ---------------------------- | --------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------- |
 | `BIND_ADDR`                  | `0.0.0.0:8080`                                | Core           | Socket address the HTTP server binds to.                                                                      |
-| `WHISPER_MODEL_PATH`         | _(required when `STT_ENABLED=true`)_          | STT pipeline   | Path to the ggml-format Whisper model. Mirrors `[stt].whisper_model_path`. Ignored when the STT subsystem is off (`STT_ENABLED=false`), so a headless deployment that never speaks to Whisper doesn't have to provide a model. |
-| `MAX_QUEUE`                  | `32`                                          | Core           | Capacity of the global inference queue (one per session).                                                     |
-| `INFERENCE_WORKERS`          | _(backend-derived)_                           | Core           | Number of parallel inference workers (sticky per-session dispatch). Default is taken from the loaded model's size on GPU builds, or 1 on CPU. |
-| `SESSION_IDLE_TIMEOUT_MS`    | `30000`                                       | Core           | Watchdog threshold — sessions idle for this long are dropped.                                                |
-| `INFER_TIMEOUT_MS`           | `30000`                                       | Core           | Per-inference timeout for a single Whisper call.                                                              |
-| `MAX_AUDIO_FRAME_SAMPLES`    | `480000` (30 s × 16 kHz)                      | WS frame limits| Maximum PCM Float32 samples accepted in one `AudioFrame`.                                                     |
-| `REQUIRED_SAMPLE_RATE`       | `16000`                                       | WS frame limits| Sample rate the server accepts; any other value is rejected with `INVALID_FRAME`.                             |
-| `MAX_LANGUAGE_HINT_BYTES`    | `16`                                          | WS frame limits| Maximum length of the ISO 639-1 language hint.                                                                |
-| `REQUEST_TIMEOUT_MS`         | `30000`                                       | HTTP guardrails| Per-request timeout (`tower_http::timeout::TimeoutLayer`) applied to every non-streaming `/v1/*` and `/api/*` route. SSE (`/v1/chat/completions`) and the WebSocket upgrade stay exempt. Floored at 1 s. |
+| `VOICE_EXTERNAL_URL`         | _(required)_                                  | Voice split    | Base URL of `nagent-voice-service`. Mirrors `[voice.external].url`. Boot fails without the section.         |
+| `VOICE_EXTERNAL_SHARED_SECRET` | _(required, ≥ 32 chars)_                    | Voice split    | HMAC secret signing the browser JWTs; MUST equal the voice service's `VOICE_AUTH_SHARED_SECRET`. Generate with `openssl rand -hex 32`. Never logged. Mirrors `[voice.external].shared_secret`. |
+| `VOICE_EXTERNAL_WS_URL`      | derived from `VOICE_EXTERNAL_URL`             | Voice split    | WS URL handed to the browser (`http→ws`, `https→wss`, `+/ws`). Mirrors `[voice.external].ws_url`.             |
+| `VOICE_EXTERNAL_HTTP_URL`    | derived from `VOICE_EXTERNAL_URL`             | Voice split    | HTTP base URL handed to the browser. Mirrors `[voice.external].http_url`.                                     |
+| `VOICE_EXTERNAL_TOKEN_AUDIENCE` | `nagent-voice`                            | Voice split    | JWT `aud` claim.                                                                                              |
+| `VOICE_EXTERNAL_TOKEN_TTL_SECONDS` | `86400`                                | Voice split    | JWT lifetime in seconds.                                                                                      |
+| `VOICE_EXTERNAL_ISSUER`      | `nagent-server`                               | Voice split    | JWT `iss` claim.                                                                                              |
+| `REQUEST_TIMEOUT_MS`         | `30000`                                       | HTTP guardrails| Per-request timeout (`tower_http::timeout::TimeoutLayer`) applied to every non-streaming `/v1/*` and `/api/*` route. SSE (`/v1/chat/completions`) stays exempt. Floored at 1 s. |
 | `BODY_LIMIT_BYTES`           | `2097152` (2 MiB)                             | HTTP guardrails| Maximum size of a single HTTP request body, applied via `axum::extract::DefaultBodyLimit` to the whole `/v1/*` and `/api/*` subtree. Oversized uploads are rejected with `413 Payload Too Large` (or a transport-level abort) before they reach a handler. Floored at 1 KiB. |
-| `WS_MAX_CONCURRENT`          | `1024`                                        | HTTP guardrails| Global cap on concurrent WebSocket sessions on `/ws`. Reached upgrades are rejected with `503 Service Unavailable` + `Retry-After: 1` instead of being silently dropped. |
-| `WS_MAX_PER_IP`              | `16`                                          | HTTP guardrails| Per-source-IP cap on concurrent WebSocket sessions. Reached upgrades are rejected with `503` + `Retry-After: 1`. |
 | `NAGENT_ALLOWED_ORIGINS`     | _(empty → derived from `BIND_ADDR`)_          | Origin/Host guard| Comma-separated list of `Origin` allow-list entries (`scheme://host[:port]`). Empty by default — the allow-list is derived from `[server].bind_addr` (loopback names plus the bind host). Mirrors `[server].allowed_origins].origins` in TOML. |
-| `STT_RATE_PER_MIN`           | `120`                                         | Rate limits    | Inbound STT WS frames allowed per source IP per minute (loopback bypasses).                                   |
-| `STT_ENABLED`                | `true`                                        | STT pipeline   | Master switch for the WebSocket STT pipeline. When `false` the `/ws` upgrade route is not registered, the whisper backend is not built, and the frontend hides every STT control (mic button, language picker, voice oscilloscope, in both Transcript and Discussion modes). Mirrors `[stt].enabled` in TOML. |
 | `LLM_RATE_PER_MIN`           | `30`                                          | Rate limits    | Inbound LLM HTTP requests allowed per source IP per minute (`/v1/chat/completions`, `/v1/models`).           |
+| `LLM_ENABLED`                | `false`                                       | LLM proxy      | Master switch for the `internal` provider only. When `false` requests resolving to `internal` are rejected, but the `/v1/*` routes stay registered and per-user providers keep working. Use `CHAT_ENABLED` to disable the chat UI entirely. |
+| `CHAT_ENABLED`               | `true`                                        | Chat UI        | Master switch for the Discussion-mode chat. When `false` the frontend hides the chat tab and shows the disabled notice. The chat is also greyed out whenever no LLM provider is available. Mirrors `[chat].enabled` in TOML. |
+| `VOICE_*` (voice service)    | see example file                              | Voice service  | `VOICE_BIND_ADDR`, `VOICE_AUTH_*`, `VOICE_STT_*`, `VOICE_TTS_*`, `VOICE_SERVER_*` — consumed by `nagent-voice-service`, NOT by `nagent-server`. Migration mapping for the old server-side names: `WHISPER_MODEL_PATH` → `VOICE_STT_WHISPER_MODEL_PATH`, `STT_ENABLED` → `VOICE_STT_ENABLED`, `TTS_*` → `VOICE_TTS_*`, `MAX_AUDIO_FRAME_*`/`WS_MAX_*` → `VOICE_SERVER_LIMITS_*`, `STT_RATE_PER_MIN` → `VOICE_SERVER_RATE_LIMITS_STT_PER_MIN`. |
 | `LLM_ENABLED`                | `false`                                       | LLM proxy      | Master switch for the `internal` provider only. When `false` requests resolving to `internal` are rejected, but the `/v1/*` routes stay registered and per-user providers keep working. Use `CHAT_ENABLED` to disable the chat UI entirely. |
 | `CHAT_ENABLED`               | `true`                                        | Chat UI        | Master switch for the Discussion-mode chat. When `false` the frontend hides the chat tab and shows the disabled notice. The chat is also greyed out whenever no LLM provider is available. Mirrors `[chat].enabled` in TOML. |
 | `LLM_PROVIDER`               | `ollama`                                      | LLM proxy      | Upstream provider family of the `internal` provider: `ollama` (default), `mistral`, `anthropic`, or `openai-compatible`. Strict parse — a typo is a boot error. Selects the `base_url` / `default_model` / `api_key` defaults and the request-body adaptation. Users can add their own providers at runtime via `POST /api/llm/providers` (see below). See `docs/llm-configuration.md` §Providers. |
@@ -328,23 +360,21 @@ nagent-server --config /etc/nagent/config.toml
 ```
 
 Server knobs live under `[server]`; the two grouped sub-tables are
-`[server.limits]` for inbound WS frame limits and `[server.rate_limits]`
-for per-source-IP rate limits:
+`[server.limits]` for HTTP transport guardrails and
+`[server.rate_limits]` for the per-source-IP LLM bucket. All voice
+knobs (WS frame limits, WS concurrency, STT bucket, `[stt]`, `[tts]`)
+live only in the voice service's own `voice.toml` — they no longer exist
+on `nagent-server` at all (unknown TOML keys are rejected at boot):
 
 | TOML key                          | Equivalent env var          | Notes                                          |
 | --------------------------------- | --------------------------- | ---------------------------------------------- |
 | `[server].bind_addr`              | `BIND_ADDR`                 |                                                |
-| `[server].max_queue`              | `MAX_QUEUE`                 |                                                |
-| `[server].inference_workers`      | `INFERENCE_WORKERS`         | Stick to backend-derived default unless overridden. |
-| `[server].session_idle_timeout_ms`| `SESSION_IDLE_TIMEOUT_MS`   |                                                |
-| `[server].infer_timeout_ms`       | `INFER_TIMEOUT_MS`          |                                                |
-| `[server.limits].*`               | `MAX_*`, `REQUIRED_*`, `REQUEST_TIMEOUT_MS`, `BODY_LIMIT_BYTES`, `WS_MAX_*` | WebSocket frame knobs + HTTP transport guardrails (S-1). |
+| `[server.limits].request_timeout_ms`, `[server.limits].body_limit_bytes` | `REQUEST_TIMEOUT_MS`, `BODY_LIMIT_BYTES` | HTTP transport guardrails (S-1) on this server. |
 | `[server.allowed_origins].*`      | `NAGENT_ALLOWED_ORIGINS`    | `Origin` / `Host` allow-list (plan S-2). Empty = derived from `bind_addr`. |
-| `[server.rate_limits].*`          | `STT_RATE_PER_MIN`, `LLM_*` | Per-IP buckets.                                |
+| `[server.rate_limits].llm_per_min` | `LLM_RATE_PER_MIN`          | Per-IP LLM bucket on this server. |
 | `[server.trusted_proxies].*`      | `NAGENT_TRUSTED_PROXIES*`   | Reverse-proxy CIDR list (see "Trusted proxies" below). |
 | `[llm].*`                         | `LLM_*`, `OLLAMA_*`         | OpenAI-compatible proxy.                       |
-| `[stt].enabled`                   | `STT_ENABLED`               | Runtime master switch for the WebSocket STT pipeline. When `false` the `/ws` route is not registered and the frontend hides every STT control. Defaults to `true` (preserves the historical "STT is always wired" behaviour). |
-| `[stt].whisper_model_path`        | `WHISPER_MODEL_PATH`        | Path to the ggml-format Whisper model. Required when `[stt].enabled = true`; ignored when off. |
+| `[voice.external].*`              | `VOICE_EXTERNAL_*`          | **REQUIRED** — where the external voice service lives and the HMAC secret that signs the browser JWTs (plan 1791998742957). Boot fails without it. See `docs/examples/config.toml.example`. |
 | `[auth].*`                        | `NAGENT_AUTH_*`             | Multi-user authentication (see "Authentication" below). `[auth.db]` selects sqlite vs postgres at runtime. |
 | `[auth.credentials].key`          | _(none)_                    | AES-256-GCM encryption key for the per-user credentials vault, in plaintext inside the TOML file (64 hex chars / 32 bytes). REQUIRED when `auth.enabled = true` AND at least one agent is registered; the server refuses to boot otherwise. See "Per-user credentials" below for the key-generation recipe and the secret-handling caveat. |
 
@@ -358,17 +388,16 @@ agent registry.
 ```toml
 [server]
 bind_addr = "0.0.0.0:8080"
-max_queue = 32
 
-[stt]
-whisper_model_path = "/models/ggml-base.bin"
+[voice.external]                 # REQUIRED (plan 1791998742957)
+url = "http://127.0.0.1:8081"
+shared_secret = "…64 hex chars from `openssl rand -hex 32`…"
 
 [server.limits]
-max_audio_frame_samples = 480_000
-required_sample_rate = 16_000
+request_timeout_ms = 30_000
+body_limit_bytes = 2_097_152
 
 [server.rate_limits]
-stt_per_min = 120
 llm_per_min = 30
 
 [server.trusted_proxies]
@@ -394,6 +423,27 @@ timeout_ms = 8_000
 base_url = "https://api.weatherapi.com"
 ```
 
+The voice service's own config (`voice.toml`, see
+[`docs/examples/voice-service.toml.example`](docs/examples/voice-service.toml.example))
+carries the model paths and engine knobs:
+
+```toml
+bind_addr = "0.0.0.0:8081"
+
+[auth]
+shared_secret = "…SAME value as [voice.external].shared_secret…"
+allowed_origins = ["http://localhost:8080"]
+
+[stt]
+enabled = true
+backend = "whisper"                  # "whisper" (default) | "mock"
+whisper_model_path = "/models/ggml-base.bin"
+
+[tts]
+enabled = false
+model_dir = "/models/piper"
+```
+
 Unknown sub-tables under `[agents]` (e.g. `[agents.web_fetxh]`) are
 rejected at load time. The five daily tools take small overrides
 (`unit_convert`, `wikipedia`, `dictionary`); `get_datetime`,
@@ -401,7 +451,7 @@ rejected at load time. The five daily tools take small overrides
 
 ### Trusted proxies (security plan #5)
 
-When the server sits behind a reverse proxy (ingress-nginx, Caddy,
+When the server sits behind a reverse proxy (Traefik, Caddy,
 an AWS ALB, a Cloudflare tunnel, …) every TCP connection peers
 from the proxy's IP — putting every client in the same
 `[server.rate_limits]` bucket. Configure
@@ -786,19 +836,27 @@ The `0002_credentials.sql` migration adds:
 ### Kubernetes overlays
 
 `deploy/k8s/` ships one base manifest and four overlays. Pick exactly one
-overlay per cluster.
+overlay per cluster. The `prod` overlay exposes the two services through
+the Gateway API, so the cluster needs **Traefik with the Kubernetes
+Gateway provider enabled** (`providers.kubernetesGateway.enabled=true`,
+GatewayClass `traefik`) and **cert-manager** with a `ClusterIssuer`
+named `letsencrypt-prod`; the `Gateway` terminates TLS on both hosts and
+the two `HTTPRoute`s route to the Services. WebSockets (`/ws`) work
+through Traefik with no extra configuration.
 
 | Overlay                                | What it adds                                                                                                  |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `deploy/k8s/base`                      | Shared baseline for **all** overlays: Mistral LLM (`mistral-large-latest`, bearer on `/v1/*`), mandatory postgres auth, all agents, docs cache, TTS off, secrets wiring, plus the Whisper/STT plumbing (model PVC + downloader Job + `/models` mount). |
-| `deploy/k8s/overlays/dev`              | Namespaced service patch for local development (no ingress).                                                  |
-| `deploy/k8s/overlays/prod`             | `stt` namespace, 2 replicas, image pinned to `v0.1.0`, ingress, prod-sized resources, `RUST_LOG` toned down.   |
-| `deploy/k8s/overlays/prod-gpu-nvidia`  | Inherits everything from `prod`, adds only the NVIDIA GPU request + toleration (no duplication).              |
+| `deploy/k8s/base`                      | Shared baseline for **all** overlays: Mistral LLM (`mistral-large-latest`, bearer on `/v1/*`), mandatory postgres auth, all agents, docs cache, secrets wiring, plus the voice split (plan 1791998742957): a `nagent-voice-service` Deployment + Service + NetworkPolicy, its own ConfigMap (`nagent-voice-config`, `VOICE_*` non-secret keys), the model PVC + downloader Job (mounted by the **voice** service only), and `VOICE_EXTERNAL_URL` + `VOICE_EXTERNAL_SHARED_SECRET` (from the `nagent-voice-secrets` Secret, see `base/secret-voice.example.yaml`) on the main server. |
+| `deploy/k8s/overlays/dev`              | Namespaced service patch for local development (no Gateway/HTTPRoute).                                         |
+| `deploy/k8s/overlays/prod`             | `stt` namespace, 2 replicas (both Deployments), images pinned to `v0.1.0`, a Traefik `Gateway` (cert-manager TLS on `stt.example.com` + `voice.stt.example.com`) with one `HTTPRoute` per service — the voice route exposes `/ws`, `/v1/audio/`, `/healthz` — prod-sized resources, `RUST_LOG` toned down. |
+| `deploy/k8s/overlays/prod-gpu-nvidia`  | Inherits everything from `prod`, adds only the NVIDIA GPU request + toleration on the **voice-service** Deployment (no duplication). |
 | `deploy/k8s/overlays/dev`, `prod`, `prod-gpu-nvidia` | Environment overlays on top of the base. |
 
-Every overlay expects the two Secrets (`nagent-secrets`, `nagent-config`)
-to exist in its namespace — the base Deployment wires them via `envFrom`
-+ a `/etc/nagent/config.toml` mount.
+Every overlay expects the Secrets (`nagent-secrets`, `nagent-config`, and
+`nagent-voice-secrets` — see `deploy/k8s/base/secret-voice.example.yaml` for
+the voice-split HMAC secret shared by both Deployments) to exist in its
+namespace — the base Deployments wire them via `envFrom` / `env` + a
+`/etc/nagent/config.toml` mount.
 
 Render any overlay locally with `make kustomize-build-<name>` (see `make help`).
 
@@ -810,12 +868,12 @@ Render any overlay locally with `make kustomize-build-<name>` (see `make help`).
 
 - `make build` / `make debug` — release / debug build of the workspace.
 - In debug builds (`make debug` / `cargo run`), assets under `crates/nagent-server/src/static/` are read from disk at request time (rust-embed default in debug): edit a frontend file and just reload the page — no recompile, no restart. Release builds embed the assets into the binary as before.
-- `make run` — CPU Whisper backend (real).
-- `make run-mock` — in-process mock backend, no model needed (CI / tests).
-- `make run-vulkan` / `make run-cuda` / `make run-hipblas` — GPU backends.
-- `make run-llm` — CPU backend + LLM proxy enabled (`LLM_ENABLED=true`).
-- `make docker-build[-<backend>]` and `make docker-run[-gpu-*]` — image and container entry points per backend.
-- `make kustomize-build-{base,dev,prod}` / `make apply-prod` — Kubernetes workflow.
+- `make run` — the main server (`nagent-server`, voice-less; needs `[voice.external]`).
+- `make voice-run` — the voice service (real CPU Whisper backend + Piper TTS, always compiled).
+- `make voice-run-mock` — same binary, but with `VOICE_STT_BACKEND=mock VOICE_TTS_ENABLED=false` at runtime — no model needed (smoke tests).
+- `make voice-run-vulkan` / `voice-run-cuda` / `voice-run-hipblas` — GPU backends on the voice service.
+- `make docker-build` + `make docker-build-voice[-vulkan|-cuda|-hipblas]` — the two images; `make docker-run-voice` runs the voice container.
+- `make kustomize-build-{base,dev,prod}` / `make apply-prod` — Kubernetes workflow (the base now includes the voice service).
 
 ### Releasing images (multi-arch)
 
@@ -823,9 +881,10 @@ Normal CI (`ci.yml`) is single-arch (linux/amd64 on ubuntu-latest runners)
 and never pushes an image. Pushing happens only in
 `.github/workflows/release.yml`, triggered by a version tag
 (`git tag vX.Y.Z && git push origin vX.Y.Z`): it builds the generic headless
-image (`BACKEND=mock AGENTS=all` — the LLM provider is runtime config, not a
-build variant) for `linux/amd64,linux/arm64` — arm64 under
+image for `linux/amd64,linux/arm64` — arm64 under
 QEMU emulation — and pushes `nagent/nagent-server:latest` plus
+`:latest-<tag>`, and the voice image (`Dockerfile.voice` with
+`BACKEND=cpu`) as `nagent/nagent-voice-service:latest` plus
 `:latest-<tag>`. It requires the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`
 repository secrets.
 
@@ -843,9 +902,12 @@ make clippy
 make test
 ```
 
-The multiuser isolation test (Phase 6) lives in
-`crates/nagent-server/tests/multiuser_isolation.rs` and uses a mock backend so
-it runs without any GPU.
+The WS session-isolation test (Phase 6) lives in
+`crates/nagent-voice-service/tests/integration.rs` and selects the mock STT
+backend + mock synthesizer at runtime (`stt.backend = "mock"`), so it runs
+without a model file or a GPU (building the voice service still needs the
+system dev packages listed above); the main server's voice-token contract is
+covered by `crates/nagent-server/tests/voice_token.rs`.
 
 ## Supply chain hygiene (S2a)
 
@@ -904,12 +966,13 @@ chat UI entirely regardless of providers.
    ollama pull llama3.1
    ```
 
-2. Start `nagent-server` with the proxy enabled:
+2. Start `nagent-server` with the proxy enabled (plus the voice service,
+   see Quick start):
 
    ```
-   make run-llm
+   make run
    # equivalent to: LLM_ENABLED=true cargo run -p nagent-server --release \
-   #     --features real-backend,web-agent,stt-core/whisper-rs-backend
+   #     --features all-agents
    ```
 
 3. Open <http://localhost:8080>, click **Discussion**, type a message.
@@ -919,7 +982,7 @@ provider and its key (the server fails closed at boot if a hosted
 provider's key is missing):
 
 ```
-LLM_ENABLED=true LLM_PROVIDER=mistral MISTRAL_API_KEY=sk-… make run-llm
+LLM_ENABLED=true LLM_PROVIDER=mistral MISTRAL_API_KEY=sk-… make run
 ```
 
 Users can also register their own providers at runtime (Settings → LLM →
@@ -966,12 +1029,11 @@ LLM-specific knobs are:
 
 ### Agents (`web_fetch`)
 
-All `make run*` targets (`run`, `run-vulkan`, `run-hipblas`, `run-cuda`,
-`run-mock`, `run-llm`) compile the server with the `web-agent` cargo
-feature, so the LLM can call a server-side `web_fetch` agent that
+The `make run` target compiles the server with `all-agents` (including
+`web-agent`), so the LLM can call a server-side `web_fetch` agent that
 fetches an HTTP(S) URL and feeds the cleaned text back into the model
 as a `role: "tool"` message whenever the LLM proxy is also enabled
-(`LLM_ENABLED=true`, which only `make run-llm` does by default). Two
+(`LLM_ENABLED=true`). Two
 bubbles appear inline under the assistant message while the agent
 runs:
 
@@ -1236,8 +1298,8 @@ tool when it needs a specific file's text.
 ### Cargo feature
 
 ```sh
-make run-llm        # documents module is compiled in
-DOCS_ENABLED=false make run-llm   # runtime gate to disable routes
+make run            # documents module is compiled in
+DOCS_ENABLED=false make run       # runtime gate to disable routes
 ```
 
 ### Configuration
@@ -1442,18 +1504,22 @@ Cookie: nagent_session=<id>
 The same endpoint also drives the Discussion-mode tab
 (`features.llm` — hidden when the LLM proxy is off), the STT
 mic button + voice oscilloscope in both modes (`features.stt` —
-hidden when `STT_ENABLED=false`), the TTS settings drawer
-(`features.tts` — hidden when `TTS_ENABLED=false` or the `tts`
-cargo feature is off), and any other gated control. Operators
-flip a flag, rebuild (or just restart) the server, refresh the
+hidden when `[voice.external]` is not configured), the TTS settings
+drawer (`features.tts` — same condition), and any other gated
+control. `features.voice_embedded` is always `false` (plan
+1791998742957: there is no embedded voice mode). Operators
+flip a flag, restart the server, refresh the
 browser; the UI hides the section that no longer has a backend.
 
 ## Text-to-Speech (Piper, local)
 
 The Discussion view can read the LLM's replies aloud in the browser
 default-output voice using a fully local [Piper](https://github.com/rhasspy/piper)
-ONNX model. Synthesis runs on the server (CPU, no GPU required); the
-browser just plays the resulting WAV through Web Audio.
+ONNX model. Since the voice split (plan 1791998742957) synthesis runs in the
+**standalone `nagent-voice-service` process** (CPU, no GPU required), not in
+`nagent-server`; the browser POSTs to the voice service's
+`/v1/audio/speech` with the JWT from `GET /api/voice/token` and just plays
+the resulting WAV through Web Audio.
 
 ### Prerequisites
 
@@ -1483,8 +1549,8 @@ sudo dnf install espeak-ng libsonic libpcaudio
 > libpcaudio for audio output. `piper-rs` 0.2's build script bundles
 > espeak-ng + libsonic via CMake but has packaging bugs where it
 > forgets to relay the `-lsonic` and `-lpcaudio` link directives
-> to Cargo. `nagent-server`'s own build script (`build.rs`)
-> re-injects both directives whenever the `tts` cargo feature is
+> to Cargo. `nagent-voice-service`'s own build script (`build.rs`)
+> re-injects both directives whenever its `tts` cargo feature is
 > enabled, so the link step resolves against the system
 > `libsonic.so` / `libpcaudio.so` you just installed. If you want
 > fully static links (no runtime deps on either), set
@@ -1493,9 +1559,9 @@ sudo dnf install espeak-ng libsonic libpcaudio
 
 ### Download voices
 
-The engine discovers voices from `TTS_MODEL_DIR` (default
-`./models/piper`). Each voice is a `<id>.onnx` + `<id>.onnx.json` pair.
-The two voices used by default are:
+The engine discovers voices from the voice service's `[tts].model_dir`
+(default `/models/piper`; env `VOICE_TTS_MODEL_DIR`). Each voice is a
+`<id>.onnx` + `<id>.onnx.json` pair. The two voices used by default are:
 
 - `en_US-lessac-medium` — natural-sounding US English female
 - `fr_FR-upmc-medium` — natural-sounding French (UPMC/LIMSI)
@@ -1510,30 +1576,32 @@ Fetch the official Piper voice set with:
 
 Or browse the full catalogue at
 [huggingface.co/rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main)
-and drop the matching files into `TTS_MODEL_DIR` directly.
+and drop the matching files into the voice service's `model_dir` directly.
 
 ### Configuration
 
-`[tts]` TOML section, or matching env vars:
+`[tts]` TOML section of the **voice service** (`voice.toml`), or matching
+`VOICE_TTS_*` env vars (see
+[`docs/examples/voice-service.toml.example`](docs/examples/voice-service.toml.example)):
 
 | Key | Env var | Default | Purpose |
 |---|---|---|---|
-| `enabled` | `TTS_ENABLED` | `false` | Master switch. When off, `/v1/audio/*` routes are not registered and the discussion UI hides the "Read response aloud" checkbox. |
-| `model_dir` | `TTS_MODEL_DIR` | `./models/piper` | Directory holding `<voice>.onnx` + `<voice>.onnx.json` files. |
-| `voice_en` | `TTS_VOICE_EN` | `en_US-lessac-medium` | English voice used when the request's `lang` is non-French. |
-| `voice_fr` | `TTS_VOICE_FR` | `fr_FR-upmc-medium` | French voice used when the request's `lang` starts with `fr`. |
-| `default_lang` | `TTS_DEFAULT_LANG` | `en` | Language hint when the client doesn't send one. |
-| `length_scale` | `TTS_LENGTH_SCALE` | `1.0` | Piper `length_scale`; `>1.0` = slower, `<1.0` = faster. Per-request `speed` overrides this. |
-| `noise_scale` | `TTS_NOISE_SCALE` | `0.667` | Piper upstream default; controls audio variability. |
-| `noise_w` | `TTS_NOISE_W` | `0.8` | Piper upstream default; controls phoneme variability. |
-| `max_input_chars` | `TTS_MAX_INPUT_CHARS` | `2000` | Hard cap on a single `/v1/audio/speech` request body. |
+| `enabled` | `VOICE_TTS_ENABLED` | `false` | Master switch. When off, `/v1/audio/*` routes are not registered and the discussion UI hides the "Read response aloud" checkbox. |
+| `model_dir` | `VOICE_TTS_MODEL_DIR` | `/models/piper` | Directory holding `<voice>.onnx` + `<voice>.onnx.json` files. |
+| `voice_en` | `VOICE_TTS_VOICE_EN` | `en_US-lessac-medium` | English voice used when the request's `lang` is non-French. |
+| `voice_fr` | `VOICE_TTS_VOICE_FR` | `fr_FR-upmc-medium` | French voice used when the request's `lang` starts with `fr`. |
+| `default_lang` | `VOICE_TTS_DEFAULT_LANG` | `en` | Language hint when the client doesn't send one. |
+| `length_scale` | `VOICE_TTS_LENGTH_SCALE` | `1.0` | Piper `length_scale`; `>1.0` = slower, `<1.0` = faster. Per-request `speed` overrides this. |
+| `noise_scale` | `VOICE_TTS_NOISE_SCALE` | `0.667` | Piper upstream default; controls audio variability. |
+| `noise_w` | `VOICE_TTS_NOISE_W` | `0.8` | Piper upstream default; controls phoneme variability. |
+| `max_input_chars` | `VOICE_TTS_MAX_INPUT_CHARS` | `2000` | Hard cap on a single `/v1/audio/speech` request body. |
 
-Example TOML block (mirrors `docs/examples/config.toml.example`):
+Example TOML block (mirrors `docs/examples/voice-service.toml.example`):
 
 ```toml
 [tts]
 enabled = true
-model_dir = "./models/piper"
+model_dir = "/models/piper"
 voice_en = "en_US-lessac-medium"
 voice_fr = "fr_FR-upmc-medium"
 default_lang = "en"
@@ -1541,7 +1609,7 @@ length_scale = 1.0
 max_input_chars = 2000
 ```
 
-### HTTP endpoints
+### HTTP endpoints (on the voice service, `Authorization: Bearer <jwt>`)
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -1551,9 +1619,10 @@ max_input_chars = 2000
 Errors are surfaced as plain-text HTTP responses:
 
 - `400` — empty input or input over `max_input_chars`.
+- `401` — missing / invalid / expired JWT.
 - `404` — unknown voice id.
-- `429` — per-IP LLM/TTS rate limit (`LLM_RATE_PER_MIN`).
-- `503` — TTS disabled on the server, or no voices installed.
+- `429` — per-IP STT/TTS rate limit (`[server.rate_limits].stt_per_min` on the voice service).
+- `503` — TTS disabled on the voice service, or no voices installed.
 
 ### Voice attribution & license
 
@@ -1572,48 +1641,41 @@ commercial product without picking a voice with a permissive
 license.** The Chromium `Orca` offline voices bundled with modern Linux
 desktops are MIT-licensed and a drop-in alternative if you need a
 permissive-license TTS path; the engine abstraction in
-`crates/nagent-server/src/tts.rs` (`Synthesizer` trait) is the seam where
+`crates/nagent-tts` (`Synthesizer` trait) is the seam where
 such a backend would slot in.
 
 ### Build & runtime impact
 
-`piper-rs` is gated behind the `nagent-server/tts` cargo feature. Every
-`make run*` target enables it (`run`, `run-vulkan`, `run-hipblas`,
-`run-cuda`, `run-mock`, `run-llm`, `run-tts`) so operators never have
-to think about the feature flag — TTS is part of the standard
-delivery. Without `--features nagent-server/tts` the binary compiles
-without `piper-rs`, `ort`, or the espeak-ng FFI crate, so a
-downstream consumer who wants to slim their binary can opt out
-manually with `cargo build -p nagent-server`.
+The Piper engine (`piper-rs`, `ort`, the espeak-ng FFI crate) is **always
+compiled** into `nagent-voice-service` — there is no `tts` cargo feature
+anymore. Building the voice service therefore always requires the system
+dev packages: `libclang-dev`, `cmake`, `make`, `espeak-ng`,
+`libsonic-dev`, `libpcaudio-dev`, `libssl-dev`, `pkg-config`.
 
-The runtime surface follows `TTS_ENABLED`: when `false`, the
-`/v1/audio/*` routes are not registered and the discussion UI hides
-the "Read aloud" checkbox. The Cargo feature only controls
-the *binary's* ability to serve TTS; the runtime knob controls
-*whether it does*.
+The runtime surface follows `VOICE_TTS_ENABLED`: when `false`, the
+`/v1/audio/*` routes are not registered on the voice service and the
+discussion UI hides the "Read aloud" checkbox (the UI trusts
+`/api/features` — no probe of the voice service; if it is down, the
+error surfaces on the actual request).
 
-## Speech-to-Text (Whisper, WebSocket) runtime kill switch
+## Speech-to-Text (Whisper, WebSocket)
 
-The STT pipeline has the same shape as the TTS one above: a
-compile-time backend choice (mock vs `whisper-rs` + the GPU
-flavour) and a runtime master switch. The runtime switch lives in
-`[stt].enabled` (TOML) or `STT_ENABLED` (env); when `false`:
-
-- the `/ws` WebSocket upgrade route is not registered (the URL
-  simply 404s);
-- the whisper backend is not built, so a slim deployment
-  without a Whisper model file can still boot;
-- the frontend reads `stt: false` from `/api/features` and hides
-  every STT control — the Transcript Record button + language
-  picker + voice oscilloscope, and the Discussion mic button +
-  language picker + inline voice widget.
-
-Defaults to `true` so the historical "STT is always wired"
-behaviour holds; operators opt out by setting `[stt].enabled =
-false` in TOML or `STT_ENABLED=false` in the environment. The
-`Ctrl+Shift+R` (Transcript) and `Ctrl+Shift+D` (Discussion)
-shortcuts are gated the same way and become no-ops when STT is
-off.
+The STT pipeline lives in `nagent-voice-service` (plan 1791998742957):
+the browser opens `GET /ws?token=<jwt>` **against the voice service**
+(not against `nagent-server`) and streams `AudioFrame`s; the service
+runs the whisper backend (CPU `whisper-rs` by default, or a GPU flavour
+chosen at build time via the `whisper-rs-*` cargo features) and answers
+with `PartialTranscript` / `FinalTranscript` frames. The whisper backend
+is **always compiled**; `[stt].backend = "mock"` (`VOICE_STT_BACKEND=mock`)
+selects the in-process mock at runtime for smoke runs without a model.
+The runtime switch is `[stt].enabled` / `VOICE_STT_ENABLED` in
+`voice.toml`; when `false` the `/ws` route is not registered and the
+frontend reads `stt: false` from `/api/features` (which simply mirrors
+whether `[voice.external]` is configured on the main server) and
+hides every STT control — the Transcript Record button + language
+picker + voice oscilloscope, and the Discussion mic button +
+language picker + inline voice widget. The `Ctrl+Shift+R` (Transcript)
+and `Ctrl+Shift+D` (Discussion) shortcuts are gated the same way.
 
 ### Browser-side playback model
 
@@ -1659,13 +1721,15 @@ the doubled form would be.
 the *binary's* ability to serve TTS; the runtime knob controls
 *whether it does*.
 
-`piper-rs` depends on `ort` (ONNX Runtime) and `espeak-ng`. Building
-from source therefore requires `libclang` + `espeak-ng` development
-headers + `libssl-dev` (apt: `apt install libclang-dev libespeak-ng-dev
-libssl-dev`). CI / tests do **not** require Piper voices — the HTTP
-integration tests inject a mock synthesizer that produces a sine
-wave, so the test harness never touches `espeak-ng` or loads an
-`.onnx` file.
+`piper-rs` depends on `ort` (ONNX Runtime) and `espeak-ng`, and the
+whisper backend on `whisper.cpp` — all always compiled into the voice
+service. Building it therefore requires the system dev packages
+(apt: `apt install libclang-dev cmake make libespeak-ng-dev libsonic-dev
+libpcaudio-dev libssl-dev pkg-config`); CI installs them before any
+cargo command. Tests do **not** require Piper voices or a whisper model —
+the HTTP integration tests inject a mock synthesizer and select the mock
+STT backend (`stt.backend = "mock"`) at runtime, so the test harness
+never touches `espeak-ng` at runtime or loads an `.onnx` / `.bin` file.
 
 At runtime, `espeak-ng` needs its phoneme + voice tables under an
 `espeak-ng-data/` directory. `main.rs` auto-detects this directory

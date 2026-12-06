@@ -7,7 +7,7 @@ resources:
   - ../../base
 
 # Patch the service to NodePort so the dev cluster can reach the server
-# without an Ingress.
+# without a Gateway/HTTPRoute.
 patches:
   - path: service-patch.yaml
     target:
@@ -24,4 +24,9 @@ configMapGenerator:
   - name: nagent-server-config
     behavior: merge
     literals:
-      - RUST_LOG=debug,nagent_server=trace,stt_core=trace
+      - RUST_LOG=debug,nagent_server=trace
+  - name: nagent-voice-config
+    behavior: merge
+    literals:
+      - RUST_LOG=debug,nagent_voice_service=trace,stt_core=trace
+      - VOICE_AUTH_ALLOWED_ORIGINS=http://localhost:30080,http://localhost:8080

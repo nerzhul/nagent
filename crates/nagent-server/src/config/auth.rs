@@ -739,9 +739,6 @@ mod tests {
     fn minimal_auth_toml() -> TomlConfig {
         toml::from_str(
             r#"
-                [stt]
-                whisper_model_path = "/tmp/m.bin"
-
                 [auth]
                 enabled = true
                 backends = ["local"]
@@ -886,9 +883,6 @@ mod tests {
     fn auth_enabled_without_backends_is_rejected() {
         let toml: TomlConfig = toml::from_str(
             r#"
-                [stt]
-                whisper_model_path = "/tmp/m.bin"
-
                 [auth]
                 enabled = true
             "#,
@@ -910,9 +904,6 @@ mod tests {
     fn auth_enabled_without_db_backend_is_rejected() {
         let toml: TomlConfig = toml::from_str(
             r#"
-                [stt]
-                whisper_model_path = "/tmp/m.bin"
-
                 [auth]
                 enabled = true
                 backends = ["local"]
@@ -936,9 +927,6 @@ mod tests {
     fn auth_oidc_enabled_without_issuer_is_rejected() {
         let toml: TomlConfig = toml::from_str(
             r#"
-                [stt]
-                whisper_model_path = "/tmp/m.bin"
-
                 [auth]
                 enabled = true
                 backends = ["oidc"]
@@ -969,9 +957,6 @@ mod tests {
     fn auth_passkey_enabled_without_rp_id_is_rejected() {
         let toml: TomlConfig = toml::from_str(
             r#"
-                [stt]
-                whisper_model_path = "/tmp/m.bin"
-
                 [auth]
                 enabled = true
                 backends = ["passkey"]
@@ -1001,13 +986,8 @@ mod tests {
     #[test]
     fn auth_defaults_disabled_when_no_toml() {
         // No [auth] section at all → enabled=false, no backends.
-        // We need to provide a TOML with a `whisper_model_path` so
-        // the no-auth code path doesn't trip on the model-path
-        // required knob (which is unrelated to the test).
         let toml: TomlConfig = toml::from_str(
             r#"
-                [stt]
-                whisper_model_path = "/tmp/m.bin"
             "#,
         )
         .unwrap();

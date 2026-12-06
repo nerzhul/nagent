@@ -21,20 +21,10 @@
 //!    the same disk file (`/static/version.txt` and `/api/version`'s
 //!    `frontend`), so the banner never fired.
 //!
-//! 3. Re-emit `cargo:rustc-link-lib` directives for `sonic` and
-//!    `pcaudio` whenever the `tts` cargo feature is enabled. This
-//!    works around two upstream packaging bugs in `espeak-rs-sys`
-//!    0.2.0 (auto-detected but never relayed by its build script):
-//!    - espeak-ng's `wavegen.o` references `sonicCreateStream` etc.
-//!      (libsonic) but the link directive is dropped.
-//!    - espeak-ng's `speech.c` references `audio_object_open` etc.
-//!      (libpcaudio) -- same.
-//!
-//!    All three libs ship as system packages on every distro we care
-//!    about. Linking dynamically is preferred for the smaller binary.
-//!
-//! Without the `tts` feature, only responsibilities 1 + 2 run -- the
-//! linker directives are gated behind `#[cfg(feature = "tts")]`.
+//! 3. (Removed with the voice split, plan 1791998742957: the `sonic` /
+//!    `pcaudio` link directives for the espeak-rs-sys 0.2.0 packaging
+//!    bug moved to `nagent-voice-service/build.rs`, gated on ITS
+//!    `tts` feature — this crate no longer links the TTS engine.)
 
 use std::fs;
 use std::io::Write;
@@ -70,21 +60,6 @@ const APP_JS: &str = "app.js";
 const APP_JS_PLACEHOLDER: &str = "__NAGENT_FRONTEND_VERSION_AT_BUILD_TIME__";
 
 fn main() {
-    // Re-emit linker directives for the TTS audio backend libs when
-    // the `tts` cargo feature is on. See module-level docs for why.
-    println!("cargo:rerun-if-env-changed=SONIC_LINK_KIND");
-    println!("cargo:rerun-if-env-changed=PCAUDIO_LINK_KIND");
-    #[cfg(feature = "tts")]
-    {
-        // Default to dynamic linking against the system libs.
-        // Operators who need static links (rare; usually for embedded
-        // deployments) can override with `*_LINK_KIND=static`.
-        let sonic_kind = std::env::var("SONIC_LINK_KIND").unwrap_or_else(|_| "dylib".into());
-        let pcaudio_kind = std::env::var("PCAUDIO_LINK_KIND").unwrap_or_else(|_| "dylib".into());
-        println!("cargo:rustc-link-lib={sonic_kind}=sonic");
-        println!("cargo:rustc-link-lib={pcaudio_kind}=pcaudio");
-    }
-
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let static_dir = manifest_dir.join(STATIC_DIR);
 

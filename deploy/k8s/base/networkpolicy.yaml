@@ -19,12 +19,15 @@
 # need the CNI configured for it.
 #
 # Ingress is left at cluster-default: the Service (ClusterIP) and
-# any Ingress in the prod overlay already front the pod, and a
+# the prod overlay's Gateway/HTTPRoute already front the pod, and a
 # blanket deny here would break the liveness / readiness probes.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: nagent-server
+  labels:
+    app.kubernetes.io/name: nagent-server
+    app.kubernetes.io/component: nagent-server
 spec:
   podSelector:
     matchLabels:

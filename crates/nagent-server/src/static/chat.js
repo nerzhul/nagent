@@ -1682,8 +1682,8 @@ function appendBubble(role, text, {
   // Only on assistant messages (user / error bubbles don't speak).
   // Always visible -- the click handler in `replayMessage`
   // implicitly enables the master `#chat-tts-check` if it's off,
-  // and `probeTtsVoices` already filtered out bubbles on servers
-  // without TTS support (no `GET /v1/audio/voices` response). We
+  // and visibility is gated on `feature("tts")` from /api/features
+  // alone (no UI probe). We
   // use `ensureReplayButton` (rather than building the button
   // inline) so the same helper can re-attach the button after
   // every subsequent `innerHTML =` call on this bubble (live-
@@ -4637,12 +4637,11 @@ function applyFeatureGates() {
   document.body.classList.toggle("stt-disabled", sttOff);
 
   // TTS surface (master "Read aloud" toggle + the per-bubble
-  // replay button 🔊). The per-bubble visibility is
-  // refreshed through `refreshReplayButtonVisibility()` which
-  // already consults `feature("tts")`; here we hide the
-  // static DOM nodes (label, settings drawer, test button)
-  // that ship hidden in the HTML and are unhidden by
-  // `probeTtsVoices` on a 200 from `/v1/audio/voices`.
+  // replay button). `/api/features` is authoritative: `feature("tts")`
+  // alone decides visibility (no UI probe of the voice service). The
+  // per-bubble replay buttons are refreshed through
+  // `refreshReplayButtonVisibility()`; here we toggle the static DOM
+  // nodes (label, settings drawer) that ship hidden in the HTML.
   const ttsOff = !feature("tts");
   const ttsLabel = document.getElementById("chat-tts-label");
   if (ttsLabel) ttsLabel.toggleAttribute("hidden", ttsOff);
@@ -4708,11 +4707,11 @@ rehydrateAfterMount();
 // interpreting Ctrl+D as "bookmark this page", which would steal
 // focus and pop a dialog on some browsers.
 //
-// We also gate on `feature("stt")`: when the server was started
-// with `STT_ENABLED=false` the `/ws` route is not registered, so
-// the AudioCapture instance would fail every connect attempt. The
-// Transcript-mode equivalent (`Ctrl+Shift+R` in `shortcuts.js`)
-// is gated the same way there.
+// We also gate on `feature("stt")`: when the server reports
+// `stt: false` in /api/features the voice service has no `/ws`
+// route, so the AudioCapture instance would fail every connect
+// attempt. The Transcript-mode equivalent (`Ctrl+Shift+R` in
+// `shortcuts.js`) is gated the same way there.
 document.addEventListener("keydown", (e) => {
   if (globalThis.__nagentMode?.current() !== "discussion") return;
   if (!feature("stt")) return;
@@ -4901,8 +4900,8 @@ function wireTtsControls() {
   // Seed from localStorage. We always read the saved value first so
   // the UI is immediately consistent with the user's last choice.
   check.checked = lsGetBool(TTS_LS_ENABLED, false);
-  // Default voices mirror the server defaults so the selectors are
-  // meaningful even before /v1/audio/voices responds.
+  // The selectors ship with the server-default voices in the HTML;
+  // restore the saved choice when it still matches an option.
   if (voiceEnEl && !voiceEnEl.value) voiceEnEl.value = lsGet(TTS_LS_VOICE_EN) || "en_US-lessac-medium";
   if (voiceFrEl && !voiceFrEl.value) voiceFrEl.value = lsGet(TTS_LS_VOICE_FR) || "fr_FR-upmc-medium";
   if (speedEl) {
@@ -4947,9 +4946,9 @@ function wireTtsControls() {
     ensureTtsAudioContext();
     try {
       const tts = getOrCreateTtsPlayer();
-      const resp = await fetch("/v1/audio/speech", {
+      const resp = await fetch(NagentTts.voiceHttpUrl("/v1/audio/speech"), {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...window.nagentAuth?.csrfHeaders() },
+        headers: { "Content-Type": "application/json", ...NagentTts.voiceAuthHeaders(), ...window.nagentAuth?.csrfHeaders() },
         body: JSON.stringify({
           input: "Hello, this is a voice test.",
           voice: resolveTtsVoice(),
@@ -5009,59 +5008,10 @@ function getOrCreateTtsPlayer() {
   return _ttsPlayer;
 }
 
-/**
- * Probe `GET /v1/audio/voices`. On 200, populate the two voice
- * selectors and reveal the `#chat-tts-label` checkbox. On 503 or any
- * error, leave the controls hidden — the server has TTS disabled
- * (or has no voices installed) so the user has nothing to enable.
- */
-async function probeTtsVoices() {
-  try {
-    const resp = await fetch("/v1/audio/voices");
-    if (!resp.ok) return; // server has no TTS or no voices — leave hidden
-    // Server has TTS: surface the per-message replay button on every
-    // existing and future assistant bubble.
-    window.__ttsAvailable = true;
-    refreshReplayButtonVisibility();
-    const body = await resp.json();
-    const label = $("chat-tts-label");
-    if (label) label.hidden = false;
-    const voiceEnEl = $("chat-tts-voice-en");
-    const voiceFrEl = $("chat-tts-voice-fr");
-    if (voiceEnEl) {
-      voiceEnEl.innerHTML = "";
-      for (const v of body.voices || []) {
-        const opt = document.createElement("option");
-        opt.value = v.id;
-        opt.textContent = `${v.id} (${v.language || "?"}, ${v.sample_rate} Hz)`;
-        voiceEnEl.appendChild(opt);
-      }
-      // Restore the saved voice if it still exists; otherwise fall
-      // back to the server-suggested default.
-      const saved = lsGet(TTS_LS_VOICE_EN);
-      const hasSaved = saved && Array.from(voiceEnEl.options).some((o) => o.value === saved);
-      voiceEnEl.value = hasSaved ? saved : (body.default_voice_en || voiceEnEl.value);
-    }
-    if (voiceFrEl) {
-      voiceFrEl.innerHTML = "";
-      for (const v of body.voices || []) {
-        const opt = document.createElement("option");
-        opt.value = v.id;
-        opt.textContent = `${v.id} (${v.language || "?"}, ${v.sample_rate} Hz)`;
-        voiceFrEl.appendChild(opt);
-      }
-      const saved = lsGet(TTS_LS_VOICE_FR);
-      const hasSaved = saved && Array.from(voiceFrEl.options).some((o) => o.value === saved);
-      voiceFrEl.value = hasSaved ? saved : (body.default_voice_fr || voiceFrEl.value);
-    }
-  } catch (_) {
-    // Network error / offline — leave controls hidden.
-  }
-}
-
-// Boot the TTS UI: probe the server, wire DOM, restore persisted
-// settings. Runs once after the AudioCapture is constructed.
-probeTtsVoices();
+// Boot the TTS UI: wire DOM and restore persisted settings. Runs once
+// after the AudioCapture is constructed. No probe of the voice
+// service here — /api/features is authoritative (`feature("tts")`);
+// if the service is down, the error surfaces at request time.
 wireTtsControls();
 
 // Locale-aware defaults: preselect the discussion-mode STT input

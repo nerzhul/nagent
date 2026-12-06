@@ -1,12 +1,11 @@
-# NVIDIA GPU passthrough on top of the prod overlay. Only the GPU-specific
-# bits live here: cpu/memory requests+limits come from prod's
-# resources-patch.yaml (single source), the namespace and everything else
-# from the prod kustomization. Requires the NVIDIA device plugin and nodes
-# labelled `nvidia.com/gpu.present=true`.
+# NVIDIA GPU passthrough on top of the prod overlay. The GPU belongs to the
+# VOICE service now (plan 1791998742957): the main server has no inference
+# workload. Requires the NVIDIA device plugin and nodes labelled
+# `nvidia.com/gpu.present=true`.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: nagent-server
+  name: nagent-voice-service
 spec:
   template:
     spec:
@@ -15,7 +14,7 @@ spec:
           operator: Exists
           effect: NoSchedule
       containers:
-        - name: nagent-server
+        - name: nagent-voice-service
           resources:
             requests:
               nvidia.com/gpu: 1

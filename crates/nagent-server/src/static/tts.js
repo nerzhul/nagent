@@ -25,6 +25,18 @@
 // hold it forever.
 var MAX_BUFFER_CHARS = 500;
 
+function voiceHttpUrl(path) {
+  const vc = window.__voiceConfig;
+  if (vc && vc.httpUrl) return vc.httpUrl.replace(/\/+$/, "") + path;
+  return path;
+}
+
+function voiceAuthHeaders() {
+  const vc = window.__voiceConfig;
+  if (vc && vc.token) return { Authorization: "Bearer " + vc.token };
+  return {};
+}
+
 // Find the earliest flush boundary in `buffer`, in priority order:
 //
 //   1. Sentence terminator `[.!?]+` followed by whitespace -- the
@@ -264,13 +276,15 @@ function phraseForTts(phrase) {
       voice: this._voiceFor(),
       speed: this._settings.speed,
     };
-    fetch(this._settings.endpoint, {
+    fetch(voiceHttpUrl(this._settings.endpoint || '/v1/audio/speech'), {
       method: 'POST',
       // `RequireAuth` rejects every state-changing request that
       // does not carry the per-session CSRF token. `csrfHeaders()`
       // returns `undefined` when the session is gone, which the
-      // spread below silently drops.
-      headers: { 'Content-Type': 'application/json', ...window.nagentAuth?.csrfHeaders() },
+      // spread below silently drops. In external-voice mode the
+      // request goes to the voice service, which authenticates with
+      // the minted JWT instead.
+      headers: { 'Content-Type': 'application/json', ...voiceAuthHeaders(), ...window.nagentAuth?.csrfHeaders() },
       body: JSON.stringify(body),
       signal: ctrl.signal,
     })
@@ -456,13 +470,15 @@ function phraseForTts(phrase) {
           voice: opts.voice || self._settings.voice,
           speed: opts.speed != null ? opts.speed : self._settings.speed,
         };
-        fetch(self._settings.endpoint, {
+        fetch(voiceHttpUrl(self._settings.endpoint || "/v1/audio/speech"), {
           method: "POST",
           // `RequireAuth` rejects every state-changing request that
           // does not carry the per-session CSRF token. `csrfHeaders()`
           // returns `undefined` when the session is gone, which the
-          // spread below silently drops.
-          headers: { "Content-Type": "application/json", ...window.nagentAuth?.csrfHeaders() },
+          // spread below silently drops. In external-voice mode the
+          // request goes to the voice service, which authenticates with
+          // the minted JWT instead.
+          headers: { "Content-Type": "application/json", ...voiceAuthHeaders(), ...window.nagentAuth?.csrfHeaders() },
           body: JSON.stringify(body),
           signal: ctrl.signal,
         })
@@ -539,6 +555,8 @@ function phraseForTts(phrase) {
   // `decodeWav`, `phraseForTts`) for ad-hoc debugging in devtools.
   export const NagentTts = {
     create,
+    voiceHttpUrl,
+    voiceAuthHeaders,
     _splitSentence: splitSentence,
     _decodeWav: decodeWav,
     _phraseForTts: phraseForTts,

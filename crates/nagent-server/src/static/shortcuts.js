@@ -151,10 +151,10 @@
     // Transcript-mode capture from inside a Discussion session).
     //
     // We also gate on `feature("stt")` so the shortcut is a
-    // no-op when the server was started with
-    // `STT_ENABLED=false` — the Record button is hidden in that
-    // case and clicking it (programmatically or otherwise) would
-    // only fail at the WebSocket layer.
+    // no-op when the server reports `stt: false` in /api/features —
+    // the Record button is hidden in that case and clicking it
+    // (programmatically or otherwise) would only fail at the
+    // WebSocket layer.
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey
         && (e.key === "R" || e.key === "r")
         && !isTypingTarget(e.target)) {

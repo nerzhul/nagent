@@ -1,0 +1,18 @@
+# Resource bump for the voice service in prod — it runs the Whisper model
+# in memory, so it needs more than the main server.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nagent-voice-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: nagent-voice-service
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              cpu: "8"
+              memory: 16Gi

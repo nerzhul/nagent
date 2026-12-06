@@ -15,10 +15,10 @@
 //! - [`allowed_origins`] — `[server].allowed_origins` (plan S-2).
 //! - [`ratelimit`] — per-IP rate-limit knobs (`RateLimitConfig`).
 //! - [`trusted_proxies`] — `[server].trusted_proxies` CIDR list.
-//! - [`limits`] — inbound WebSocket frame limits (`LimitsConfig`).
+//! - [`limits`] — HTTP transport guardrails (`LimitsConfig`).
 //! - [`llm`] — `[llm]` section + `LlmAuthMode`.
-//! - [`stt`] — `[stt]` section: master switch for the WS pipeline.
-//! - [`tts`] — `[tts]` section.
+//! - [`voice_external`] — `[voice.external]` section (external voice
+//!   service split, plan 1791998742957).
 //! - [`auth`] — `[auth]` section + per-backend sub-configs.
 //! - [`agents`] — `[agents]` section + per-agent sub-configs.
 //! - [`documents`] — `[documents]` section.
@@ -34,9 +34,8 @@ pub mod llm;
 pub mod ratelimit;
 pub mod server;
 pub mod shortcut_oauth;
-pub mod stt;
 pub mod trusted_proxies;
-pub mod tts;
+pub mod voice_external;
 pub mod x_oauth;
 
 // Re-export the TOML schema module under `crate::config::file` so the
@@ -71,9 +70,8 @@ pub use limits::LimitsConfig;
 pub use llm::{LlmAuthMode, LlmConfig, LlmProvider};
 pub use ratelimit::RateLimitConfig;
 pub use shortcut_oauth::ShortcutOAuthConfig;
-pub use stt::SttConfig;
 pub use trusted_proxies::TrustedProxiesConfig;
-pub use tts::TtsConfig;
+pub use voice_external::{VoiceConfig, VoiceExternalConfig};
 pub use x_oauth::XOAuthConfig;
 
 /// Read an env var and return `None` for both unset and empty values.
@@ -172,29 +170,29 @@ mod tests {
     fn env_var_beats_toml_for_primitives() {
         // env Some, toml Some → env wins
         assert_eq!(
-            resolve_primitive(Some("99"), Some(8usize), 32usize, "MAX_QUEUE").unwrap(),
+            resolve_primitive(Some("99"), Some(8usize), 32usize, "TEST_KNOB").unwrap(),
             99
         );
         // env None, toml Some → toml wins
         assert_eq!(
-            resolve_primitive(None, Some(8usize), 32usize, "MAX_QUEUE").unwrap(),
+            resolve_primitive(None, Some(8usize), 32usize, "TEST_KNOB").unwrap(),
             8
         );
         // env None, toml None → default wins
         assert_eq!(
-            resolve_primitive(None, None::<usize>, 32usize, "MAX_QUEUE").unwrap(),
+            resolve_primitive(None, None::<usize>, 32usize, "TEST_KNOB").unwrap(),
             32
         );
         // env Some, toml None → env wins
         assert_eq!(
-            resolve_primitive(Some("99"), None::<usize>, 32usize, "MAX_QUEUE").unwrap(),
+            resolve_primitive(Some("99"), None::<usize>, 32usize, "TEST_KNOB").unwrap(),
             99
         );
         // Invalid env value is an error, not a silent default.
-        let err = resolve_primitive(Some("not-a-number"), Some(8usize), 32usize, "MAX_QUEUE")
+        let err = resolve_primitive(Some("not-a-number"), Some(8usize), 32usize, "TEST_KNOB")
             .unwrap_err();
         match err {
-            ConfigError::InvalidEnv(k, _) => assert_eq!(k, "MAX_QUEUE"),
+            ConfigError::InvalidEnv(k, _) => assert_eq!(k, "TEST_KNOB"),
             other => panic!("expected InvalidEnv, got {other:?}"),
         }
     }
@@ -296,21 +294,6 @@ mod tests {
         assert_eq!(addr.to_string(), "127.0.0.1:9001");
     }
 
-    #[test]
-    fn model_path_is_required_when_neither_is_set() {
-        // The resolver moved to `config::stt::resolve_model_path`
-        // when `whisper_model_path` joined the `[stt]` section.
-        let err = stt::resolve_model_path(None, None).unwrap_err();
-        assert!(matches!(err, ConfigError::MissingModelPath));
-    }
-
-    #[test]
-    fn model_path_falls_back_to_toml_when_env_unset() {
-        let p =
-            stt::resolve_model_path(None, Some("/from/toml.bin")).expect("toml path must parse");
-        assert_eq!(p, PathBuf::from("/from/toml.bin"));
-    }
-
     /// `Cli::parse` accepts both `--config PATH` and the
     /// `--config=PATH` form so operators don't have to remember which
     /// one the binary supports. Driven via clap's test-friendly
@@ -365,46 +348,9 @@ mod tests {
     }
 
     #[test]
-    fn inference_workers_resolution_precedence() {
-        // TOML-only value is picked up.
-        let toml: file::TomlConfig = toml::from_str(
-            r#"
-                [stt]
-                whisper_model_path = "/tmp/m.bin"
-
-                [server]
-                inference_workers = 4
-            "#,
-        )
-        .unwrap();
-        let cfg = Config::from_env_with_toml(Some(&toml)).expect("config must load");
-        assert_eq!(cfg.inference_workers, Some(4), "TOML value must apply");
-
-        // Invalid TOML value (zero) must be clamped to 1, never panic.
-        let toml: file::TomlConfig = toml::from_str(
-            r#"
-                [stt]
-                whisper_model_path = "/tmp/m.bin"
-
-                [server]
-                inference_workers = 0
-            "#,
-        )
-        .unwrap();
-        let cfg = Config::from_env_with_toml(Some(&toml)).expect("config must load");
-        assert_eq!(cfg.inference_workers, Some(1), "zero must clamp to 1");
-    }
-
-    #[test]
     fn toml_overlay_is_used_when_env_unset() {
         let toml: file::TomlConfig = toml::from_str(
             r#"
-                [server]
-                max_queue = 8
-
-                [stt]
-                whisper_model_path = "/tmp/from-toml.bin"
-
                 [llm]
                 llm_max_tool_rounds = 2
 
@@ -423,12 +369,6 @@ mod tests {
         )
         .unwrap();
         let cfg = Config::from_env_with_toml(Some(&toml)).expect("config must load");
-        assert_eq!(cfg.max_queue, 8, "max_queue from TOML");
-        assert_eq!(
-            cfg.stt.whisper_model_path,
-            PathBuf::from("/tmp/from-toml.bin"),
-            "model path from TOML"
-        );
         assert!(!cfg.agents.enabled, "agents.enabled from TOML");
         assert_eq!(
             cfg.llm.llm_max_tool_rounds, 2,
@@ -465,7 +405,6 @@ mod tests {
             r#"
                 [server]
                 bind_addr = "127.0.0.1:1111"
-                max_queue = 8
 
                 [agents]
                 enabled = true
@@ -479,9 +418,6 @@ mod tests {
         std::fs::write(
             &xdg,
             r#"
-                [server]
-                max_queue = 64
-
                 [agents.web_fetch]
                 allow_public = true
             "#,
@@ -496,8 +432,6 @@ mod tests {
         // bind_addr only in system → kept.
         let server = merged.server.expect("server merged");
         assert_eq!(server.bind_addr.as_deref(), Some("127.0.0.1:1111"));
-        // max_queue in both → xdg (later) wins.
-        assert_eq!(server.max_queue, Some(64));
         // agents.enabled only in system → kept.
         let agents = merged.agents.expect("agents merged");
         assert_eq!(agents.enabled, Some(true));

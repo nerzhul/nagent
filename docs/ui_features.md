@@ -260,9 +260,10 @@ class. `app.js` (Transcript) and `chat.js` (Discussion) each instantiate
 their own `AudioCapture` against their own DOM, sharing only the
 underlying Silero VAD.
 
-When the server reports `features.stt = false` (i.e. it was booted
-with `STT_ENABLED=false` or `[stt].enabled = false`), the
-`applyFeatureGates()` function in `chat.js` hides every STT
+When the server reports `features.stt = false` (i.e. `[voice.external]`
+is absent on `nagent-server`, or `[stt].enabled = false` in the voice
+service's `voice.toml`), the `applyFeatureGates()` function in `chat.js`
+hides every STT
 control up-front: the Transcript Record button, language picker,
 translate-to-EN and auto-stop checkboxes, the transcript voice
 oscilloscope, the Discussion mic button, language picker,
@@ -399,13 +400,13 @@ fronted by a chat sidebar and a chat-main area.
   from the browser locale on first load.
 - `#chat-translate-check`: same semantics as the Transcript checkbox.
 - `#chat-tts-check` / `#chat-tts-label` (hidden when the server reports
-  TTS disabled at boot — `features.tts = false`): toggles read-aloud.
+  `features.tts = false`): toggles read-aloud.
   Created lazily from a user gesture to satisfy the browser's
   autoplay policy. The `applyFeatureGates()` function in
   `chat.js` keeps the label and the `#chat-tts-settings` drawer
-  hidden when the runtime flag is off, so an operator who started
-  the server with `TTS_ENABLED=false` never sees a "Read aloud"
-  surface at all.
+  hidden when the runtime flag is off, so an operator whose voice
+  service runs with `[tts].enabled = false` never sees a
+  "Read aloud" surface at all.
 - `#chat-record-btn`: SVG mic/stop icons. Title says
   `Start voice recording (Ctrl+Shift+D)`.
 - `#chat-backend-info`: backend info chip.
@@ -826,13 +827,13 @@ with a tool that has no widget renderer has no widget inset, and so on.
     weather-replaced state. Tool-pending bubbles hide the button
     structurally (no `.chat-message-replay` is attached to the
     placeholder), not via class.
-  - Net effect: the button is hidden when Piper is unavailable on
-    the server (`__ttsAvailable === false` OR
-    `feature("tts") === false`) or while the current bubble is
-    actively streaming. The runtime `tts` flag is the
-    authoritative source — when the server was started with
-    `TTS_ENABLED=false` the probe is guaranteed to fail and every
-    replay button is hidden up-front.
+  - Net effect: the button is hidden when
+    `feature("tts") === false` or while the current bubble is
+    actively streaming. The runtime `tts` flag from `/api/features`
+    is the authoritative source — there is no UI probe of the voice
+    service; when the voice service has `[tts].enabled = false`
+    (or is down), every replay button is hidden / the request
+    errors surface at click time.
 - **Click semantics** (chat.js:2354-2399, `replayMessage`):
   - Idle → speak the full sanitised bubble text in one HTTP
     round-trip (no per-sentence streaming).

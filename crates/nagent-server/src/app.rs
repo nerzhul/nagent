@@ -1,44 +1,41 @@
 //! `app::build_app` — composition root.
 //!
 //! Owns the boot wiring that used to live inline in `main.rs`:
-//! auth store bootstrap, OIDC + passkey sub-states, the whisper
-//! backend + worker pool, the LLM client, the agent registry,
-//! the TTS engine, the documents store, and the per-IP rate
+//! auth store bootstrap, OIDC + passkey sub-states, the LLM client,
+//! the agent registry, the documents store, and the per-IP rate
 //! limiters. Returns `Arc<AppState>`; `main.rs` calls it after
 //! CLI parsing and feeds the result to `http::build_router`.
+//!
+//! There is no STT/TTS wiring here: the voice pipeline runs only in
+//! the standalone `nagent-voice-service` binary (plan 1791998742957)
+//! and this server just mints the browser JWT (`GET
+//! /api/voice/token`, see `[voice.external]`).
 //!
 //! `build_app` is `pub` so tests can drive the full boot path
 //! (or short-circuit specific subsystems through
 //! [`crate::testing`]).
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
-use stt_core::{WhisperBackend, WorkerPool, default_worker_count};
-use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::auth::login_rate_limit::LoginRateLimiter;
 use crate::config::{AuthBackendKind, Config};
 use crate::credentials::{CredentialResolver, CredentialsKey};
-use crate::http::build_rate_limiters;
+use crate::http::build_llm_rate_limiter;
 use crate::llm::LlmClient;
 use crate::llm::discovered_tools::DiscoveredTools;
 use crate::state::{
-    AppState, AuthState, ChatMessagesState, ChatSessionsState, DocumentsState, LlmState, SttState,
-    TtsState,
+    AppState, AuthState, ChatMessagesState, ChatSessionsState, DocumentsState, LlmState,
 };
-use crate::stt::{result_router, session, watchdog};
-use crate::tts::TtsEngine;
-use crate::{agents, llm, tts};
+use crate::{agents, llm};
 use nagent_agents::{ServiceDef, ServiceRegistry, ToolsRouter};
 
 /// Build the full application state from a resolved `Config`.
 ///
 /// All boot wiring — auth store bootstrap, OIDC + passkey
-/// sub-states, the whisper backend, the worker pool, the LLM
-/// client, the agent registry, the TTS engine, the documents
-/// store, the per-IP rate limiters — happens here in one place
+/// sub-states, the LLM client, the agent registry, the documents
+/// store, the per-IP rate limiter — happens here in one place
 /// so tests can swap pieces in/out through the [`crate::testing`]
 /// builder instead of re-implementing the chain.
 pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
@@ -181,66 +178,15 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         None
     };
 
-    // ---- Backend ---------------------------------------------------------
+    // ---- Voice service split (plan 1791998742957) ----------------------
     //
-    // Built only when `[stt].enabled = true` (the default). When
-    // disabled, the whole pipeline — backend load, worker pool,
-    // session map, result router, watchdog, the `/ws` upgrade
-    // route — is skipped. The frontend reads `stt: false` from
-    // `/api/features` and hides every STT control.
-    if !cfg.stt.enabled {
-        info!("STT pipeline disabled (set STT_ENABLED=true to enable)");
+    // This binary has no in-process STT/TTS pipeline at all: the `/ws`
+    // and `/v1/audio/*` routes are served by the standalone
+    // `nagent-voice-service`, and this server only mints the browser
+    // JWT (`GET /api/voice/token`).
+    if let Some(ext) = cfg.voice.external.as_ref() {
+        info!(url = %ext.url, "external voice service configured ([voice.external])");
     }
-    let stt = if cfg.stt.enabled {
-        let backend: Arc<dyn WhisperBackend> = build_backend(&cfg).await?;
-        let backend_info = backend.info();
-        info!(
-            backend = %backend_info.name,
-            model = %backend_info.model_id,
-            size_bytes = backend_info.model_size_bytes,
-            recommended_workers = backend_info.recommended_workers,
-            "backend ready"
-        );
-
-        // ---- Worker pool sizing ------------------------------------------
-        let worker_count = cfg
-            .inference_workers
-            .unwrap_or_else(|| default_worker_count(&backend_info))
-            .max(1);
-        info!(
-            inference_workers = worker_count,
-            "worker pool sizing decided"
-        );
-
-        let sessions: session::SessionMap = Arc::new(dashmap::DashMap::new());
-        let backend_for_pool = Arc::clone(&backend);
-        let pool = WorkerPool::spawn(worker_count, move || Arc::clone(&backend_for_pool));
-        let job_tx = pool.dispatch();
-
-        let (_resp_tx, resp_rx) = mpsc::channel::<stt_core::InferResponse>(cfg.max_queue);
-        let _router_shutdown = result_router::ResultRouter::spawn(Arc::clone(&sessions), resp_rx);
-
-        let watchdog_sessions = Arc::clone(&sessions);
-        let watchdog_timeout = cfg.session_idle_timeout;
-        tokio::spawn(async move {
-            watchdog::run(watchdog_sessions, watchdog_timeout).await;
-        });
-
-        let (stt_rate_limiter, _) = build_rate_limiters(&cfg);
-        Some(SttState {
-            backend,
-            sessions: Arc::clone(&sessions),
-            job_tx,
-            ready: Arc::new(AtomicBool::new(true)),
-            rate_limiter: stt_rate_limiter,
-            ws_concurrency: crate::stt::ws_concurrency::WsConcurrency::new(
-                cfg.limits.ws_max_concurrent,
-                cfg.limits.ws_max_per_ip,
-            ),
-        })
-    } else {
-        None
-    };
 
     // ---- HTTP router prep ------------------------------------------------
     if !cfg.bind_addr.ip().is_loopback() && cfg.trusted_proxies.cidrs.is_empty() {
@@ -287,7 +233,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         }
         let llm_cfg = Arc::new(cfg.llm.clone());
         let client = LlmClient::new(llm_cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
-        let (_stt_limiter, llm_limiter) = build_rate_limiters(&cfg);
+        let llm_limiter = build_llm_rate_limiter(&cfg);
         // Plan 1796156438437: optional JSONL tool-call debug log.
         // Enabled iff a path is configured; a failure to open the
         // file must never block boot, so it degrades to a `warn!` +
@@ -323,10 +269,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             tool_debug_log,
         })
     };
-    // The STT rate limiter is built inside the `cfg.stt.enabled`
-    // block above. The LLM one is built (and consumed) inside the
-    // LLM block. No top-level wiring needed here.
-
     // ---- Per-user credentials resolver ----------------------------------
     //
     // Required when `auth.enabled` AND at least one agent is
@@ -448,18 +390,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     } else {
         Some(agents)
     };
-
-    // ---- TTS ------------------------------------------------------------
-    setup_espeak_data_dir();
-    // Plan 4.F: the engine itself lives in `nagent-tts`; we project
-    // the server's `TtsConfig` onto its plain `TtsSettings` so the
-    // crate stays decoupled from our config plumbing.
-    let tts = TtsEngine::load(&nagent_tts::TtsSettings::from(&cfg.tts))
-        .await
-        .map_err(|e| anyhow::anyhow!("TTS init failed: {e}"))?
-        .map(|engine| TtsState {
-            engine: Arc::new(engine),
-        });
 
     // ---- ServiceRegistry ------------------------------------------------
     //
@@ -599,9 +529,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         }
     }
 
-    // ---- SttState is built above (inside the `cfg.stt.enabled`
-    //      block) and threaded straight into `AppState` below.
-
     // ---- Blueprints subsystem (plan 1796228370881) -------------------
     //
     // Built after `auth` / `credentials_key` so the runtime can read
@@ -616,14 +543,12 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     );
 
     Ok(Arc::new(AppState {
-        stt,
         llm,
         agents,
         auth,
         documents: documents_state,
         chat_sessions: chat_sessions_state,
         chat_messages: chat_messages_state,
-        tts,
         #[cfg(feature = "mcp-agent")]
         mcp: mcp_state,
         permission_store: crate::llm::permission::PermissionStore::new(),
@@ -631,31 +556,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         blueprints: blueprints_state,
         config: cfg,
     }))
-}
-
-/// Build the backend: real `whisper-rs` when the `real-backend`
-/// feature is enabled, otherwise the in-process mock used by CI /
-/// tests / dev.
-async fn build_backend(cfg: &Config) -> anyhow::Result<Arc<dyn WhisperBackend>> {
-    #[cfg(feature = "real-backend")]
-    {
-        let backend =
-            stt_core::whisper_backend::WhisperRsBackend::load(&cfg.stt.whisper_model_path)
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-        Ok(Arc::new(backend))
-    }
-    #[cfg(not(feature = "real-backend"))]
-    {
-        let model_id = cfg
-            .stt
-            .whisper_model_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("mock-model")
-            .to_string();
-        let backend = stt_core::MockBackend::new(model_id);
-        Ok(Arc::new(backend))
-    }
 }
 
 /// Build the per-user long-term memory source (plan
@@ -691,65 +591,8 @@ fn build_memory_source(
     Some(Arc::new(source))
 }
 
-/// Locate the directory containing the bundled `espeak-ng-data/`
-/// phoneme + voice tables and expose it via the
-/// `PIPER_ESPEAKNG_DATA_DIRECTORY` env var that `espeak-rs` reads
-/// at init time. See the original `main.rs` module for the full
-/// rationale; this is the same logic, factored out so `build_app`
-/// can call it before constructing any `Piper`.
-fn setup_espeak_data_dir() {
-    use std::path::PathBuf;
-
-    let find_data = |parent: &std::path::Path| -> Option<PathBuf> {
-        let direct = parent.join("espeak-ng-data");
-        if direct.is_dir() {
-            return Some(parent.to_path_buf());
-        }
-        let under_share = parent.join("share").join("espeak-ng-data");
-        if under_share.is_dir() {
-            return Some(parent.join("share"));
-        }
-        None
-    };
-
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(target_dir) = exe.parent().and_then(|p| p.parent())
-        && let Ok(rd) = std::fs::read_dir(target_dir.join("build"))
-    {
-        let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = rd
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name().to_string_lossy().to_string();
-                if !name.starts_with("espeak-rs-sys-") {
-                    return None;
-                }
-                let out_share = e.path().join("out").join("share");
-                let modified = e
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-                find_data(&out_share).map(|p| (modified, p))
-            })
-            .collect();
-        candidates.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-        if let Some((_, path)) = candidates.into_iter().next() {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", &path) };
-            return;
-        }
-    }
-
-    for parent in ["/usr/share", "/usr/local/share"] {
-        if let Some(p) = find_data(std::path::Path::new(parent)) {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", &p) };
-            return;
-        }
-    }
-}
-
-// Silences the unused-import lint when the build skips `tts` and
-// `llm` (every binary that compiles `app.rs` has at least one of
-// them; the all-off build is for `cargo check` only).
+// Silences the unused-import lint when the build skips `llm` (every
+// binary that compiles `app.rs` has at least one of them; the all-off
+// build is for `cargo check` only).
 #[allow(dead_code)]
-fn _unused_imports(_: &llm::LlmClient, _: &tts::TtsEngine) {}
+fn _unused_imports(_: &llm::LlmClient) {}

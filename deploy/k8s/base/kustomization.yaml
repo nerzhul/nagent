@@ -7,19 +7,25 @@ resources:
   - serviceaccount.yaml
   - pvc.yaml
   - configmap.yaml
+  - voice-configmap.yaml
   - deployment.yaml
+  - voice-service.yaml
   - service.yaml
   - model-downloader-job.yaml
   - networkpolicy.yaml
 
 labels:
+  # `app.kubernetes.io/name` is set per-resource (nagent-server vs
+  # nagent-voice-service); only the shared pairs go here.
   - includeSelectors: true
     pairs:
-      app.kubernetes.io/name: nagent-server
       app.kubernetes.io/part-of: stt
       app.kubernetes.io/managed-by: kustomize
 
 images:
   - name: nagent/nagent-server
     newName: nagent/nagent-server
+    newTag: latest
+  - name: nagent/nagent-voice-service
+    newName: nagent/nagent-voice-service
     newTag: latest

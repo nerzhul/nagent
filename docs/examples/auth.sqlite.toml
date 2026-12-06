@@ -26,8 +26,15 @@
 [server]
 bind_addr = "127.0.0.1:8080"
 
-[stt]
-whisper_model_path = "/models/ggml-base.bin"
+# ---- Voice split (REQUIRED) ----
+# STT/TTS are served by the standalone nagent-voice-service; this
+# section tells nagent-server where it lives and which HMAC secret
+# signs the browser JWTs. The SAME secret must be configured as
+# [auth].shared_secret in the voice service's voice.toml.
+# Generate with: `openssl rand -hex 32`
+[voice.external]
+url = "http://127.0.0.1:8081"
+shared_secret = "REPLACE_WITH_64_HEX_CHARS"
 
 # ---- Authentication ----
 [auth]

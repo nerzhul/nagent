@@ -68,7 +68,6 @@ use nagent_server::config::{
 };
 use nagent_server::http::build_router;
 use nagent_server::llm::LlmClient;
-use nagent_server::stt::session::SessionMap;
 use nagent_server::{AppState, Config as ServerConfig};
 use tokio::net::TcpListener;
 
@@ -174,13 +173,7 @@ fn make_app_state(
     server_cfg: Arc<ServerConfig>,
     llm_client: Option<LlmClient>,
     agents: Option<AgentRegistry>,
-    _sessions: SessionMap,
 ) -> Arc<AppState> {
-    // The `sessions` argument is kept for backwards compatibility
-    // with existing test bodies; the phase-5.B builder manages its
-    // own session map. Tests that need to assert on session state
-    // reach into the returned `AppState.stt.sessions` instead.
-    let _ = _sessions;
     let mut builder = nagent_server::testing::app_state();
     builder.config = server_cfg;
     if let Some(client) = llm_client {
@@ -233,10 +226,6 @@ async fn start_test_server(state: Arc<AppState>) -> String {
 fn make_server_cfg(upstream_url: String) -> ServerConfig {
     ServerConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
-        max_queue: 32,
-        inference_workers: None,
-        session_idle_timeout: Duration::from_secs(30),
-        infer_timeout: Duration::from_secs(30),
         limits: nagent_server::config::LimitsConfig::default(),
         rate_limit: RateLimitConfig::default(),
         trusted_proxies: nagent_server::config::TrustedProxiesConfig::default(),
@@ -268,17 +257,13 @@ fn make_server_cfg(upstream_url: String) -> ServerConfig {
             tool_debug_max_field_bytes: 4096,
         },
         agents: AgentConfig::default(),
-        stt: nagent_server::config::SttConfig {
-            whisper_model_path: std::path::PathBuf::from("/tmp/fake-model.bin"),
-            ..nagent_server::config::SttConfig::default()
-        },
-        tts: nagent_server::config::TtsConfig::default(),
         auth: nagent_server::config::AuthConfig::default(),
         documents: nagent_server::config::DocumentsConfig::default(),
         blueprints: nagent_server::config::BlueprintsConfig::default(),
         allowed_origins: nagent_server::config::AllowedOriginsConfig::default(),
         x_oauth: nagent_server::config::XOAuthConfig::default(),
         shortcut_oauth: nagent_server::config::ShortcutOAuthConfig::default(),
+        voice: nagent_server::config::VoiceConfig::default(),
     }
 }
 
@@ -288,8 +273,7 @@ fn make_server_cfg(upstream_url: String) -> ServerConfig {
 async fn agents_list_returns_web_fetch_when_feature_enabled() {
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let state = make_app_state(cfg, None, Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::get(format!("{url}/v1/agents")).await.unwrap();
@@ -346,8 +330,7 @@ async fn agents_list_returns_web_fetch_when_feature_enabled() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agents_list_404s_when_disabled() {
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, None, sessions);
+    let state = make_app_state(cfg, None, None);
     let url = start_test_server(state).await;
 
     let resp = reqwest::get(format!("{url}/v1/agents")).await.unwrap();
@@ -365,8 +348,7 @@ async fn agents_list_404s_when_disabled() {
 async fn agent_schema_returns_the_tool_parameters() {
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let state = make_app_state(cfg, None, Some(agents));
     let url = start_test_server(state).await;
 
     #[cfg(feature = "web-agent")]
@@ -504,8 +486,7 @@ async fn web_fetch_adaptive_retry_caps_at_server_limit() {
 async fn web_fetch_invoke_unknown_agent_404s() {
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let state = make_app_state(cfg, None, Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::Client::new()
@@ -523,8 +504,7 @@ async fn web_fetch_invoke_unknown_agent_404s() {
 async fn web_fetch_invoke_invalid_args_400s() {
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let state = make_app_state(cfg, None, Some(agents));
     let url = start_test_server(state).await;
 
     // Missing the required `url` argument.
@@ -624,10 +604,9 @@ async fn tool_loop_dispatches_and_completes() {
     // fails and the proxy emits the tool_call + tool_result events
     // before round 2.
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
     let llm_cfg = Arc::new(cfg.llm.clone());
     let llm_client = LlmClient::new(llm_cfg).unwrap();
-    let state = make_app_state(cfg, Some(llm_client), Some(agents), sessions);
+    let state = make_app_state(cfg, Some(llm_client), Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::Client::new()
@@ -756,10 +735,9 @@ async fn tool_loop_aborts_after_max_rounds() {
     // sandbox instead of pausing the round on an approval card —
     // otherwise the loop never reaches `max_tool_rounds`.
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
     let llm_cfg = Arc::new(cfg.llm.clone());
     let llm_client = LlmClient::new(llm_cfg).unwrap();
-    let state = make_app_state(cfg, Some(llm_client), Some(agents), sessions);
+    let state = make_app_state(cfg, Some(llm_client), Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::Client::new()
@@ -821,8 +799,7 @@ async fn datetime_agent_rejects_unknown_timezone() {
 async fn datetime_agent_invoke_endpoint_returns_400_for_bad_timezone() {
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let state = make_app_state(cfg, None, Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::Client::new()
@@ -1019,8 +996,7 @@ async fn stock_agent_rejects_invalid_ticker() {
 async fn stock_agent_invoke_endpoint_returns_400_for_bad_ticker() {
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let state = make_app_state(cfg, None, Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::Client::new()
@@ -1061,8 +1037,7 @@ async fn calculate_agent_invoke_endpoint_returns_400_for_invalid_chars() {
     // surfaces it as 400.
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let state = make_app_state(cfg, None, Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::Client::new()
@@ -1105,8 +1080,7 @@ async fn unit_convert_agent_rejects_cross_category() {
     // "your args are wrong" vs "the upstream broke".
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let state = make_app_state(cfg, None, Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::Client::new()
@@ -1252,8 +1226,7 @@ async fn wikipedia_agent_sends_descriptive_user_agent() {
 async fn wikipedia_agent_invoke_endpoint_returns_400_for_missing_title() {
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let state = make_app_state(cfg, None, Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::Client::new()
@@ -1352,8 +1325,7 @@ async fn dictionary_agent_parses_entries_fixture() {
 async fn dictionary_agent_invoke_endpoint_returns_400_for_missing_word() {
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-    let state = make_app_state(cfg, None, Some(agents), sessions);
+    let state = make_app_state(cfg, None, Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::Client::new()
@@ -1458,10 +1430,9 @@ async fn tool_loop_auto_continues_after_reasoning_truncation() {
     server_cfg.llm.llm_max_auto_continues = 2;
     let cfg = Arc::new(server_cfg);
     let agents = shared_registry(&cfg.agents);
-    let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
     let llm_cfg = Arc::new(cfg.llm.clone());
     let llm_client = LlmClient::new(llm_cfg).unwrap();
-    let state = make_app_state(cfg, Some(llm_client), Some(agents), sessions);
+    let state = make_app_state(cfg, Some(llm_client), Some(agents));
     let url = start_test_server(state).await;
 
     let resp = reqwest::Client::new()

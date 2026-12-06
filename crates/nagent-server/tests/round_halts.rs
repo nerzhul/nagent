@@ -108,10 +108,6 @@ impl Agent for IdempotentStubAgent {
 fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
     nagent_server::Config {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
-        max_queue: 32,
-        inference_workers: None,
-        session_idle_timeout: Duration::from_secs(30),
-        infer_timeout: Duration::from_secs(30),
         limits: nagent_server::config::LimitsConfig::default(),
         rate_limit: RateLimitConfig::default(),
         trusted_proxies: TrustedProxiesConfig::default(),
@@ -143,17 +139,13 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
             tool_debug_max_field_bytes: 4096,
         },
         agents: AgentConfig::default(),
-        stt: nagent_server::config::SttConfig {
-            whisper_model_path: std::path::PathBuf::from("/tmp/fake-model.bin"),
-            ..nagent_server::config::SttConfig::default()
-        },
-        tts: nagent_server::config::TtsConfig::default(),
         auth: nagent_server::config::AuthConfig::default(),
         documents: nagent_server::config::DocumentsConfig::default(),
         blueprints: nagent_server::config::BlueprintsConfig::default(),
         allowed_origins: nagent_server::config::AllowedOriginsConfig::default(),
         x_oauth: nagent_server::config::XOAuthConfig::default(),
         shortcut_oauth: nagent_server::config::ShortcutOAuthConfig::default(),
+        voice: nagent_server::config::VoiceConfig::default(),
     }
 }
 

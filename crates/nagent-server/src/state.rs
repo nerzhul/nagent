@@ -1,10 +1,10 @@
 //! `state/` — per-subsystem application state.
 //!
-//! `AppState` groups its fields into sub-states (`SttState`,
-//! `LlmState`, `AuthState`, `DocumentsState`, `ChatSessionsState`,
-//! `TtsState`) and exposes an axum [`FromRef<Arc<AppState>>`] impl
-//! for each one. No handler outside `http/` and `app.rs` names
-//! `AppState` — each handler extracts only the sub-state it reads.
+//! `AppState` groups its fields into sub-states (`LlmState`,
+//! `AuthState`, `DocumentsState`, `ChatSessionsState`) and exposes an
+//! axum [`FromRef<Arc<AppState>>`] impl for each one. No handler outside
+//! `http/` and `app.rs` names `AppState` — each handler extracts only
+//! the sub-state it reads.
 //!
 //! `AuthState` carries the narrowed [`AuthConfig`] it needs
 //! (cookie / session / password / passkey knobs) instead of the
@@ -17,21 +17,21 @@
 //!
 //! ```text
 //! AppState
-//! ├── stt:          Option<SttState>    (None when `[stt].enabled = false`)
 //! ├── llm:          Option<LlmState>
 //! ├── agents:       Option<AgentRegistry>
 //! ├── auth:         Option<AuthState>
 //! ├── documents:    Option<DocumentsState>
 //! ├── chat_sessions:Option<ChatSessionsState>
-//! ├── tts:          Option<TtsState>
 //! └── config:       Arc<Config>
 //! ```
+//!
+//! There is no STT/TTS sub-state: the voice pipeline (STT WebSocket +
+//! Piper TTS) runs only in the standalone `nagent-voice-service` binary
+//! (plan 1791998742957) — this crate never compiles it.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use axum::extract::FromRef;
-use stt_core::{PoolDispatch, WhisperBackend};
 use tokio::sync::Semaphore;
 
 use crate::auth::login_rate_limit::LoginRateLimiter;
@@ -41,9 +41,7 @@ use crate::credentials::{CredentialResolver, CredentialsKey};
 use crate::llm::discovered_tools::DiscoveredTools;
 use crate::llm::permission::PermissionStore;
 use crate::rate_limit::RateLimiter;
-use crate::stt::session::SessionMap;
-use crate::stt::ws_concurrency::WsConcurrency;
-use crate::{agents, llm, tts};
+use crate::{agents, llm};
 use nagent_agents::ServiceRegistry;
 use nagent_agents::ToolsRouter;
 
@@ -51,36 +49,6 @@ use nagent_agents::ToolsRouter;
 use crate::oauth::shortcut::ShortcutOAuthState;
 #[cfg(feature = "x-agent")]
 use crate::oauth::x::XOAuthState;
-
-/// STT pipeline sub-state. `Some` when `[stt].enabled = true`
-/// (the default). When `None` the `/ws` WebSocket upgrade
-/// route is not registered and the frontend hides every STT
-/// control on `/api/features` reporting `stt: false`.
-#[derive(Clone)]
-pub struct SttState {
-    pub backend: Arc<dyn WhisperBackend>,
-    pub sessions: SessionMap,
-    pub job_tx: PoolDispatch,
-    pub ready: Arc<AtomicBool>,
-    pub rate_limiter: RateLimiter,
-    /// Global + per-IP WebSocket concurrency counter (plan S-1).
-    /// Lives next to `sessions` because the two are decremented
-    /// together when the per-connection task exits.
-    pub ws_concurrency: WsConcurrency,
-}
-
-impl std::fmt::Debug for SttState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SttState")
-            .field("backend", &"<dyn WhisperBackend>")
-            .field("sessions", &self.sessions)
-            .field("job_tx", &self.job_tx)
-            .field("ready", &self.ready)
-            .field("rate_limiter", &self.rate_limiter)
-            .field("ws_concurrency", &self.ws_concurrency)
-            .finish()
-    }
-}
 
 /// LLM proxy sub-state. `Some` when `LLM_ENABLED=true`.
 #[derive(Clone)]
@@ -251,21 +219,6 @@ pub struct ChatMessagesState {
     pub messages: crate::chat::messages::ChatMessages,
 }
 
-/// TTS sub-state. `Some` when `TTS_ENABLED=true` AND the
-/// `stt-server/tts` cargo feature is on.
-#[derive(Clone)]
-pub struct TtsState {
-    pub engine: Arc<tts::TtsEngine>,
-}
-
-impl std::fmt::Debug for TtsState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TtsState")
-            .field("engine", &"<TtsEngine>")
-            .finish()
-    }
-}
-
 /// Top-level shared application state injected into every axum
 /// handler.
 ///
@@ -276,14 +229,12 @@ impl std::fmt::Debug for TtsState {
 /// decide which routes to mount.
 #[derive(Clone)]
 pub struct AppState {
-    pub stt: Option<SttState>,
     pub llm: Option<LlmState>,
     pub agents: Option<agents::AgentRegistry>,
     pub auth: Option<AuthState>,
     pub documents: Option<DocumentsState>,
     pub chat_sessions: Option<ChatSessionsState>,
     pub chat_messages: Option<ChatMessagesState>,
-    pub tts: Option<TtsState>,
     /// Per-session pending approvals and session-wide tool overrides.
     /// Always present; consulted by the tool loop's confirmation
     /// short-circuit and the chat-completion intercept path.
@@ -322,7 +273,6 @@ impl AppState {
 impl std::fmt::Debug for AppState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AppState")
-            .field("stt", &self.stt)
             .field("llm", &self.llm.as_ref().map(|_| "<LlmState>"))
             .field("agents", &self.agents.as_ref().map(|_| "<AgentRegistry>"))
             .field("auth", &self.auth.as_ref().map(|_| "<AuthState>"))
@@ -338,7 +288,6 @@ impl std::fmt::Debug for AppState {
                 "chat_messages",
                 &self.chat_messages.as_ref().map(|_| "<ChatMessagesState>"),
             )
-            .field("tts", &self.tts.as_ref().map(|_| "<TtsState>"))
             .field("mcp", &self.mcp_dbg())
             .field("permission_store", &self.permission_store)
             .field(
@@ -371,17 +320,9 @@ impl AppState {
 // `Arc<LocalType>` extractors used by handlers
 // (`Arc<Config>`, `Arc<LlmState>`, `Arc<AgentRegistry>`,
 // `Arc<ServiceRegistry>`) live behind local newtype wrappers.
-// The local-only sub-states (`SttState`, `LlmState`, `AuthState`,
-// `DocumentsState`, `ChatSessionsState`, `TtsState`, `AgentRegistry`)
-// have a direct `FromRef` impl because they are themselves local types.
-
-impl FromRef<Arc<AppState>> for SttState {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        state.stt.clone().expect(
-            "SttState handler reached without an SttState on AppState (check [stt].enabled)",
-        )
-    }
-}
+// The local-only sub-states (`LlmState`, `AuthState`, `DocumentsState`,
+// `ChatSessionsState`, `AgentRegistry`) have a direct `FromRef` impl
+// because they are themselves local types.
 
 impl FromRef<Arc<AppState>> for LlmState {
     fn from_ref(state: &Arc<AppState>) -> Self {
@@ -445,15 +386,6 @@ impl FromRef<Arc<AppState>> for ChatMessagesState {
     }
 }
 
-impl FromRef<Arc<AppState>> for TtsState {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        state
-            .tts
-            .clone()
-            .expect("TTS handler reached without a TtsState on AppState")
-    }
-}
-
 impl FromRef<Arc<AppState>> for agents::AgentRegistryNewtype {
     fn from_ref(state: &Arc<AppState>) -> Self {
         agents::AgentRegistryNewtype(
@@ -475,52 +407,6 @@ impl FromRef<Arc<AppState>> for agents::AgentRegistryNewtype {
 // Handlers that need the inner value should call `state.0.clone()` or
 // `&state.0` rather than going through `Arc::clone` directly — both
 // helpers below implement `Deref` for ergonomics.
-
-/// Combined STT + Config extractor for the `/ws` upgrade handler.
-/// Bundles the two sub-states the WS task needs so the handler
-/// signature has a single `State<…>` extractor (axum 0.7 infers
-/// the router's state type from the first `State<T>` it sees).
-///
-/// The `/ws` route is only mounted when `state.stt.is_some()`; this
-/// `FromRef` impl therefore panics with a clear message if it is
-/// ever invoked without an `SttState` on `AppState` — a programmer
-/// error in `http::build_router` (a future contributor wiring the
-/// route up unconditionally).
-pub struct SttWithConfig {
-    pub stt: Arc<SttState>,
-    pub config: Arc<Config>,
-}
-
-impl Clone for SttWithConfig {
-    fn clone(&self) -> Self {
-        Self {
-            stt: Arc::clone(&self.stt),
-            config: Arc::clone(&self.config),
-        }
-    }
-}
-
-impl std::fmt::Debug for SttWithConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SttWithConfig")
-            .field("stt", &self.stt)
-            .field("config", &self.config)
-            .finish()
-    }
-}
-
-impl FromRef<Arc<AppState>> for SttWithConfig {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        Self {
-            stt: Arc::new(
-                state.stt.clone().expect(
-                    "ws route reached without an SttState on AppState (check [stt].enabled)",
-                ),
-            ),
-            config: Arc::clone(&state.config),
-        }
-    }
-}
 
 /// `Arc<LlmState>` wrapper. The LLM proxy handler clones the underlying
 /// state once to hold it in the spawned tool-loop task.

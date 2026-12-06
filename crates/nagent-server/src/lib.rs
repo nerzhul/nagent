@@ -1,6 +1,9 @@
-//! `stt-server` — axum HTTP/WebSocket server for the `nagent`
-//! chat-with-agents stack (STT + LLM proxy + chat agents + TTS +
-//! per-user documents + auth).
+//! `nagent-server` — axum HTTP server for the `nagent`
+//! chat-with-agents stack (LLM proxy, chat agents, per-user documents,
+//! auth). The voice pipeline (STT + TTS) is NOT compiled into this
+//! crate: it runs in the standalone `nagent-voice-service` binary and
+//! the browser reaches it directly with a JWT minted by
+//! `GET /api/voice/token` (plan 1791998742957).
 //!
 //! ## Subsystems
 //!
@@ -32,32 +35,26 @@
 //!   [`llm::sse`](crate::llm::sse) /
 //!   [`llm::privacy`](crate::llm::privacy) /
 //!   [`llm::prompt`](crate::llm::prompt) submodules.
-//! - [`rate_limit`] — per-source-IP token bucket for STT and LLM
+//! - [`rate_limit`] — per-source-IP token bucket for LLM
 //!   traffic (the login-attempt limiter lives at
 //!   [`crate::auth::login_rate_limit`]). The shared sweep-clock /
 //!   TTL-map / bounded-blocking primitives now live in the
 //!   `nagent-support` crate.
-//! - [`state`] — the per-subsystem sub-state groups (`SttState`,
-//!   `LlmState`, `AuthState`, `DocumentsState`, `ChatSessionsState`,
-//!   `TtsState`) and the top-level [`state::AppState`] that composes
-//!   them. Built once per process by [`crate::app::build_app`].
-//! - [`stt`] — WebSocket STT pipeline (per-connection upgrade,
-//!   session map, the `ResultRouter`, the watchdog that drops idle
-//!   sessions).
+//! - [`state`] — the per-subsystem sub-state groups (`LlmState`,
+//!   `AuthState`, `DocumentsState`, `ChatSessionsState`) and the
+//!   top-level [`state::AppState`] that composes them. Built once per
+//!   process by [`crate::app::build_app`].
 //! - [`testing`] — integration-test builder for `AppState`,
 //!   feature-gated behind `test-util` so production binaries do
 //!   not pay the cost.
-//! - [`tts`] — local Piper text-to-speech engine (split into
-//!   [`tts::engine`](crate::tts::engine) + [`tts::routes`](crate::tts::routes)).
 //!
 //! ## Application boot
 //!
 //! [`app::build_app`] does the entire boot wiring (auth store
-//! bootstrap, OIDC/passkey state, backend + worker pool, LLM
-//! client, agent registry, TTS engine, documents store, per-IP
-//! rate limiters) from a single `&Config` and returns an
-//! `Arc<AppState>`. `main.rs` calls it after CLI parsing and
-//! feeds the result to [`http::build_router`].
+//! bootstrap, OIDC/passkey state, LLM client, agent registry,
+//! documents store, per-IP rate limiters) from a single `&Config`
+//! and returns an `Arc<AppState>`. `main.rs` calls it after CLI
+//! parsing and feeds the result to [`http::build_router`].
 
 #![warn(missing_debug_implementations)]
 
@@ -80,11 +77,9 @@ pub mod oauth;
 pub mod probe;
 pub mod rate_limit;
 pub mod state;
-pub mod stt;
 #[cfg(feature = "test-util")]
 pub mod testing;
 pub mod tool_permissions;
-pub mod tts;
 pub mod version;
 
 /// Convenience alias for the per-agent section of `Config`.
@@ -92,7 +87,6 @@ pub type AgentsConfig = config::AgentConfig;
 
 pub use config::Config;
 pub use state::{
-    AppState, AuthState, ChatMessagesState, ChatSessionsState, DocumentsState, LlmState, SttState,
-    TtsState,
+    AppState, AuthState, ChatMessagesState, ChatSessionsState, DocumentsState, LlmState,
 };
 pub use version::VersionInfo;

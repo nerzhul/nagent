@@ -10,8 +10,36 @@ const DEFAULT_FEATURES = Object.freeze({
   agent_names: Object.freeze([]),
   chat_sessions: false,
   tools: Object.freeze([]),
+  voice_embedded: true,
 });
 export let nagentFeatures = { ...DEFAULT_FEATURES };
+window.__voiceConfig = window.__voiceConfig || {};
+export async function refreshVoiceConfig() {
+  try {
+    const resp = await fetch("/api/voice/token", {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!resp.ok) {
+      window.__voiceConfig = {};
+      return;
+    }
+    const body = await resp.json();
+    if (body && body.voice_embedded) {
+      window.__voiceConfig = {};
+    } else {
+      window.__voiceConfig = {
+        wsUrl: body.ws_url || null,
+        httpUrl: body.http_url || null,
+        token: body.token || null,
+        expiresAt: body.expires_at || null,
+      };
+    }
+  } catch (e) {
+    window.__voiceConfig = {};
+  }
+}
 const featureListeners = new Set();
 export function feature(name) {
   return Boolean(nagentFeatures[name]);
@@ -36,6 +64,7 @@ export function emitFeatures() {
   }
 }
 export async function refreshFeatures() {
+  void refreshVoiceConfig();
   try {
     const resp = await fetch("/api/features", {
       credentials: "same-origin",

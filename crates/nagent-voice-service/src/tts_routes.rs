@@ -18,8 +18,8 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::TtsState;
-use crate::tts::{TtsEngine, TtsError, VoiceMeta};
+use crate::state::TtsState;
+use nagent_tts::{TtsEngine, TtsError, VoiceMeta};
 
 /// Request body for `POST /v1/audio/speech`. Mirrors the fields the
 /// browser sends; everything except `input` is optional.

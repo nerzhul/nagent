@@ -25,23 +25,14 @@
 //! ```toml
 //! [server]
 //! bind_addr = "0.0.0.0:8080"
-//! max_queue = 32
-//! session_idle_timeout_ms = 30_000
-//! infer_timeout_ms = 30_000
 //!
-//! # WebSocket frame limits + HTTP transport guardrails (S-1)
+//! # HTTP transport guardrails (S-1)
 //! [server.limits]
-//! max_audio_frame_samples = 480_000
-//! required_sample_rate = 16_000
-//! max_language_hint_bytes = 16
 //! request_timeout_ms = 30_000        # TimeoutLayer on non-streaming routes
 //! body_limit_bytes = 2_097_152       # DefaultBodyLimit on /v1/* and /api/*
-//! ws_max_concurrent = 1024           # global WS upgrade cap
-//! ws_max_per_ip = 16                 # per-IP WS upgrade cap
 //!
-//! # Rate limits (per source IP)
+//! # Rate limit (per source IP, LLM proxy)
 //! [server.rate_limits]
-//! stt_per_min = 120
 //! llm_per_min = 30
 //!
 //! # LLM proxy (Ollama or any OpenAI-compatible upstream)
@@ -59,16 +50,6 @@
 //! enabled = true
 //! llm_max_tool_rounds = 4
 //!
-//! # WebSocket STT pipeline. The heavy STT knobs (model path,
-//! # queue size, idle timeout, …) used to live under `[server]`
-//! # but they belong to the same subsystem as the runtime
-//! # `enabled` master switch, so they now share the `[stt]`
-//! # section. `whisper_model_path` is required when
-//! # `enabled = true` (env: `WHISPER_MODEL_PATH`).
-//! [stt]
-//! enabled = true
-//! whisper_model_path = "/models/ggml-base.bin"
-//!
 //! [agents.web_fetch]
 //! allow_public = false
 //! allowlist = ["example.com", "*.wikipedia.org"]
@@ -79,19 +60,6 @@
 //! api_key = ""
 //! timeout_ms = 8_000
 //! base_url = "https://api.weatherapi.com"
-//!
-//! # Text-to-speech (Piper ONNX, local). See README and
-//! # scripts/download-piper-voices.sh for voice acquisition.
-//! [tts]
-//! enabled = false
-//! model_dir = "./models/piper"
-//! voice_en = "en_US-lessac-medium"
-//! voice_fr = "fr_FR-upmc-medium"
-//! default_lang = "en"
-//! length_scale = 1.0
-//! noise_scale = 0.667
-//! noise_w = 0.8
-//! max_input_chars = 2000
 //!
 //! # Authentication . When `enabled = false` (the default) the
 //! # server keeps the single-user trust boundary: no login
@@ -158,18 +126,9 @@ pub struct TomlConfig {
     /// sub-table per tool (`[agents.web_fetch]`, `[agents.get_weather]`).
     #[serde(default)]
     pub agents: Option<TomlAgentConfig>,
-    /// WebSocket STT pipeline master switch. The heavy STT knobs
-    /// (model path, queue size, idle timeout, …) keep living under
-    /// `[server]`; this section only carries the runtime `enabled`
-    /// flag mirrored by `STT_ENABLED`. See [`crate::config::SttConfig`].
-    #[serde(default)]
-    pub stt: Option<TomlSttConfig>,
     /// Discussion-mode chat master switch. See [`crate::config::ChatConfig`].
     #[serde(default)]
     pub chat: Option<TomlChatConfig>,
-    /// Local Piper TTS engine knobs. See [`crate::config::TtsConfig`].
-    #[serde(default)]
-    pub tts: Option<TomlTtsConfig>,
     /// Authentication & user-identity knobs. See [`TomlAuthConfig`]
     /// and [`crate::config::AuthConfig`]. Compiled only when the
     /// `auth` cargo feature is enabled; the field is gated so a
@@ -202,26 +161,54 @@ pub struct TomlConfig {
     /// section.
     #[serde(default)]
     pub shortcut_oauth: Option<TomlShortcutOAuthConfig>,
+    /// Voice split config (plan 1791998742957). `[voice.external]` is
+    /// REQUIRED at server boot (the voice pipeline is always external);
+    /// always parsed so a typo in the section surfaces at boot.
+    #[serde(default)]
+    pub voice: Option<TomlVoiceConfig>,
 }
 
-/// Server-side knobs grouped under `[server]`.
-///
-/// Includes the bind address, queue sizes, timeouts, and the two
-/// nested sub-tables for inbound WS frame limits
-/// (`[server.limits]`) and per-IP rate limits
-/// (`[server.rate_limits]`). The STT-specific knobs
-/// (`whisper_model_path`, …) live under `[stt]` since they belong
-/// to the same subsystem as the runtime `enabled` master switch.
+/// `[voice]` section. Mirrors [`crate::config::VoiceConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlVoiceConfig {
+    #[serde(default)]
+    pub external: Option<TomlVoiceExternalConfig>,
+}
+
+/// `[voice.external]` section — how the server reaches the standalone
+/// `nagent-voice-service` and mints the JWT the browser presents to
+/// it. Mirrors [`crate::config::VoiceExternalConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlVoiceExternalConfig {
+    /// Base URL of the voice service (`http://host:port`).
+    pub url: Option<String>,
+    /// WebSocket URL handed to the browser. Derived from `url`
+    /// (`http`→`ws`, `https`→`wss`, bare origin gets `/ws`) when
+    /// unset.
+    pub ws_url: Option<String>,
+    /// HTTP base URL handed to the browser. Defaults to `url`.
+    pub http_url: Option<String>,
+    /// HMAC-SHA256 shared secret, identical on both processes
+    /// (`openssl rand -hex 32`). Never logged (AGENTS.md §6).
+    pub shared_secret: Option<String>,
+    /// JWT `aud` claim. Defaults to `nagent-voice`.
+    pub token_audience: Option<String>,
+    /// JWT lifetime in seconds. Defaults to 86400.
+    pub token_ttl_seconds: Option<u64>,
+    /// JWT `iss` claim. Defaults to `nagent-server`.
+    pub issuer: Option<String>,
+}
+
+/// Server-side knobs grouped under `[server]`: the bind address plus
+/// the nested sub-tables for HTTP transport guardrails
+/// (`[server.limits]`), the per-IP LLM rate limit
+/// (`[server.rate_limits]`), trusted proxies and allowed origins.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlServerConfig {
     pub bind_addr: Option<String>,
-    pub max_queue: Option<usize>,
-    pub session_idle_timeout_ms: Option<u64>,
-    pub infer_timeout_ms: Option<u64>,
-    /// Operator override for the inference worker pool size. When unset,
-    /// the server picks a default from the backend's [`stt_core::BackendInfo`].
-    pub inference_workers: Option<usize>,
     #[serde(default)]
     pub limits: Option<TomlLimitsConfig>,
     #[serde(default)]
@@ -794,33 +781,23 @@ pub struct TomlShortcutConfig {
     pub backlog_query: Option<String>,
 }
 
-/// WebSocket frame-limit knobs and HTTP transport guardrails (S-1).
-/// Mirrors [`crate::config::LimitsConfig`].
+/// HTTP transport guardrails (S-1). Mirrors
+/// [`crate::config::LimitsConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlLimitsConfig {
-    pub max_audio_frame_samples: Option<usize>,
-    pub required_sample_rate: Option<u32>,
-    pub max_language_hint_bytes: Option<usize>,
     /// Per-request timeout for non-streaming routes, in milliseconds.
     /// Mirrors `REQUEST_TIMEOUT_MS`; env wins when both are set.
     pub request_timeout_ms: Option<u64>,
     /// Maximum size of a single HTTP request body, in bytes.
     /// Mirrors `BODY_LIMIT_BYTES`; env wins when both are set.
     pub body_limit_bytes: Option<usize>,
-    /// Global cap on concurrent WebSocket sessions attached to
-    /// `/ws`. Mirrors `WS_MAX_CONCURRENT`; env wins when both are set.
-    pub ws_max_concurrent: Option<usize>,
-    /// Per-source-IP cap on concurrent WebSocket sessions.
-    /// Mirrors `WS_MAX_PER_IP`; env wins when both are set.
-    pub ws_max_per_ip: Option<usize>,
 }
 
 /// Per-IP rate-limit knobs. Mirrors [`crate::config::RateLimitConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlRateLimitConfig {
-    pub stt_per_min: Option<u32>,
     pub llm_per_min: Option<u32>,
 }
 
@@ -871,54 +848,11 @@ pub struct TomlTrustedProxiesConfig {
     pub loopback_bypass: Option<bool>,
 }
 
-/// WebSocket STT pipeline knobs. Mirrors
-/// [`crate::config::SttConfig`]. The runtime master switch
-/// (`enabled`, mirrored by `STT_ENABLED`) sits here, alongside
-/// the Whisper model path (mirrored by `WHISPER_MODEL_PATH` for
-/// back-compat with deployments that pre-date the `[stt]`
-/// section). When `enabled = false` the model path is ignored;
-/// when `true` it is required. Always parsed so a build that
-/// drops the STT feature still surfaces typos at boot.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TomlSttConfig {
-    pub enabled: Option<bool>,
-    /// Path to the ggml-format whisper model. Mirrors the
-    /// `WHISPER_MODEL_PATH` env var. Required when
-    /// `enabled = true`; ignored otherwise.
-    pub whisper_model_path: Option<String>,
-}
-
 /// Discussion-mode chat knobs. Mirrors [`crate::config::ChatConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlChatConfig {
     pub enabled: Option<bool>,
-}
-
-/// Piper TTS engine knobs. Mirrors [`crate::config::TtsConfig`].
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TomlTtsConfig {
-    pub enabled: Option<bool>,
-    pub model_dir: Option<String>,
-    pub voice_en: Option<String>,
-    pub voice_fr: Option<String>,
-    pub default_lang: Option<String>,
-    pub length_scale: Option<f32>,
-    pub noise_scale: Option<f32>,
-    pub noise_w: Option<f32>,
-    pub max_input_chars: Option<usize>,
-    /// Max concurrent Piper-rs synthesis calls on the bounded
-    /// blocking pool (plan R4a). `None` = `1` (Piper is single-
-    /// threaded in practice).
-    pub synth_concurrency: Option<usize>,
-    /// Max callers queued waiting for a concurrency permit (plan
-    /// R1a). `None` = unbounded (no queue gate).
-    pub synth_max_queue: Option<usize>,
-    /// Maximum wait time for a concurrency permit, in
-    /// milliseconds (plan R1a). `None` = unbounded.
-    pub synth_queue_timeout_ms: Option<u64>,
 }
 
 /// Authentication & user-identity knobs. Mirrors
@@ -1147,8 +1081,7 @@ pub enum ConfigFileError {
 /// file acts as a per-user override on top of the system defaults.
 ///
 /// Sub-tables (`[server]`, `[server.limits]`, `[server.rate_limits]`,
-/// `[llm]`, `[agents]`, `[agents.web_fetch]`, `[agents.get_weather]`,
-/// `[tts]`)
+/// `[llm]`, `[agents]`, `[agents.web_fetch]`, `[agents.get_weather]`)
 /// are merged recursively with the same semantics — a `Some` inside a
 /// later sub-table overrides only that specific field, leaving sibling
 /// fields from the earlier config untouched.
@@ -1157,9 +1090,7 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         server: merge_toml_server(earlier.server.as_ref(), later.server.as_ref()),
         llm: merge_toml_llm(earlier.llm.as_ref(), later.llm.as_ref()),
         agents: merge_toml_agents(earlier.agents.as_ref(), later.agents.as_ref()),
-        stt: merge_toml_stt(earlier.stt.as_ref(), later.stt.as_ref()),
         chat: merge_toml_chat(earlier.chat.as_ref(), later.chat.as_ref()),
-        tts: merge_toml_tts(earlier.tts.as_ref(), later.tts.as_ref()),
         auth: merge_toml_auth(earlier.auth.as_ref(), later.auth.as_ref()),
         documents: merge_toml_documents(earlier.documents.as_ref(), later.documents.as_ref()),
         blueprints: merge_toml_blueprints(earlier.blueprints.as_ref(), later.blueprints.as_ref()),
@@ -1168,6 +1099,44 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
             earlier.shortcut_oauth.as_ref(),
             later.shortcut_oauth.as_ref(),
         ),
+        voice: merge_toml_voice(earlier.voice.as_ref(), later.voice.as_ref()),
+    }
+}
+
+fn merge_toml_voice(
+    earlier: Option<&TomlVoiceConfig>,
+    later: Option<&TomlVoiceConfig>,
+) -> Option<TomlVoiceConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlVoiceConfig {
+            external: merge_toml_voice_external(e.external.as_ref(), l.external.as_ref()),
+        }),
+    }
+}
+
+fn merge_toml_voice_external(
+    earlier: Option<&TomlVoiceExternalConfig>,
+    later: Option<&TomlVoiceExternalConfig>,
+) -> Option<TomlVoiceExternalConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlVoiceExternalConfig {
+            url: l.url.clone().or_else(|| e.url.clone()),
+            ws_url: l.ws_url.clone().or_else(|| e.ws_url.clone()),
+            http_url: l.http_url.clone().or_else(|| e.http_url.clone()),
+            shared_secret: l.shared_secret.clone().or_else(|| e.shared_secret.clone()),
+            token_audience: l
+                .token_audience
+                .clone()
+                .or_else(|| e.token_audience.clone()),
+            token_ttl_seconds: l.token_ttl_seconds.or(e.token_ttl_seconds),
+            issuer: l.issuer.clone().or_else(|| e.issuer.clone()),
+        }),
     }
 }
 
@@ -1205,10 +1174,6 @@ fn merge_toml_server(
         (None, Some(l)) => Some(l.clone()),
         (Some(e), Some(l)) => Some(TomlServerConfig {
             bind_addr: l.bind_addr.clone().or_else(|| e.bind_addr.clone()),
-            max_queue: l.max_queue.or(e.max_queue),
-            inference_workers: l.inference_workers.or(e.inference_workers),
-            session_idle_timeout_ms: l.session_idle_timeout_ms.or(e.session_idle_timeout_ms),
-            infer_timeout_ms: l.infer_timeout_ms.or(e.infer_timeout_ms),
             limits: merge_toml_limits(e.limits.as_ref(), l.limits.as_ref()),
             rate_limits: merge_toml_rate_limits(e.rate_limits.as_ref(), l.rate_limits.as_ref()),
             trusted_proxies: merge_toml_trusted_proxies(
@@ -1264,13 +1229,8 @@ fn merge_toml_limits(
         (Some(e), None) => Some(e.clone()),
         (None, Some(l)) => Some(l.clone()),
         (Some(e), Some(l)) => Some(TomlLimitsConfig {
-            max_audio_frame_samples: l.max_audio_frame_samples.or(e.max_audio_frame_samples),
-            required_sample_rate: l.required_sample_rate.or(e.required_sample_rate),
-            max_language_hint_bytes: l.max_language_hint_bytes.or(e.max_language_hint_bytes),
             request_timeout_ms: l.request_timeout_ms.or(e.request_timeout_ms),
             body_limit_bytes: l.body_limit_bytes.or(e.body_limit_bytes),
-            ws_max_concurrent: l.ws_max_concurrent.or(e.ws_max_concurrent),
-            ws_max_per_ip: l.ws_max_per_ip.or(e.ws_max_per_ip),
         }),
     }
 }
@@ -1284,7 +1244,6 @@ fn merge_toml_rate_limits(
         (Some(e), None) => Some(e.clone()),
         (None, Some(l)) => Some(l.clone()),
         (Some(e), Some(l)) => Some(TomlRateLimitConfig {
-            stt_per_min: l.stt_per_min.or(e.stt_per_min),
             llm_per_min: l.llm_per_min.or(e.llm_per_min),
         }),
     }
@@ -1725,24 +1684,6 @@ fn merge_toml_shortcut_oauth(
     }
 }
 
-fn merge_toml_stt(
-    earlier: Option<&TomlSttConfig>,
-    later: Option<&TomlSttConfig>,
-) -> Option<TomlSttConfig> {
-    match (earlier, later) {
-        (None, None) => None,
-        (Some(e), None) => Some(e.clone()),
-        (None, Some(l)) => Some(l.clone()),
-        (Some(e), Some(l)) => Some(TomlSttConfig {
-            enabled: l.enabled.or(e.enabled),
-            whisper_model_path: l
-                .whisper_model_path
-                .clone()
-                .or_else(|| e.whisper_model_path.clone()),
-        }),
-    }
-}
-
 fn merge_toml_chat(
     earlier: Option<&TomlChatConfig>,
     later: Option<&TomlChatConfig>,
@@ -1753,31 +1694,6 @@ fn merge_toml_chat(
         (None, Some(l)) => Some(l.clone()),
         (Some(e), Some(l)) => Some(TomlChatConfig {
             enabled: l.enabled.or(e.enabled),
-        }),
-    }
-}
-
-fn merge_toml_tts(
-    earlier: Option<&TomlTtsConfig>,
-    later: Option<&TomlTtsConfig>,
-) -> Option<TomlTtsConfig> {
-    match (earlier, later) {
-        (None, None) => None,
-        (Some(e), None) => Some(e.clone()),
-        (None, Some(l)) => Some(l.clone()),
-        (Some(e), Some(l)) => Some(TomlTtsConfig {
-            enabled: l.enabled.or(e.enabled),
-            model_dir: l.model_dir.clone().or_else(|| e.model_dir.clone()),
-            voice_en: l.voice_en.clone().or_else(|| e.voice_en.clone()),
-            voice_fr: l.voice_fr.clone().or_else(|| e.voice_fr.clone()),
-            default_lang: l.default_lang.clone().or_else(|| e.default_lang.clone()),
-            length_scale: l.length_scale.or(e.length_scale),
-            noise_scale: l.noise_scale.or(e.noise_scale),
-            noise_w: l.noise_w.or(e.noise_w),
-            max_input_chars: l.max_input_chars.or(e.max_input_chars),
-            synth_concurrency: l.synth_concurrency.or(e.synth_concurrency),
-            synth_max_queue: l.synth_max_queue.or(e.synth_max_queue),
-            synth_queue_timeout_ms: l.synth_queue_timeout_ms.or(e.synth_queue_timeout_ms),
         }),
     }
 }
@@ -1903,13 +1819,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shipped_server_example_tomls_parse() {
+        // Guards the documented contract: every server-side example
+        // under docs/examples/ (except the voice service's own
+        // voice-service.toml.example, which has a different schema)
+        // must parse against the server's TomlConfig schema.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&dir).expect("docs/examples must exist") {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+                continue;
+            }
+            if path.file_name().and_then(|n| n.to_str()) == Some("voice-service.toml.example") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            toml::from_str::<TomlConfig>(&text).unwrap_or_else(|e| {
+                panic!("{} must parse against TomlConfig: {e}", path.display())
+            });
+            checked += 1;
+        }
+        assert!(
+            checked >= 3,
+            "expected at least 3 server example TOMLs, got {checked}"
+        );
+    }
+
+    #[test]
     fn empty_toml_is_default() {
         let cfg: TomlConfig = toml::from_str("").unwrap();
         assert!(cfg.server.is_none());
         assert!(cfg.llm.is_none());
         assert!(cfg.agents.is_none());
-        assert!(cfg.stt.is_none());
-        assert!(cfg.tts.is_none());
     }
 
     #[test]
@@ -1917,13 +1859,8 @@ mod tests {
         let text = r#"
             [server]
             bind_addr = "127.0.0.1:9000"
-            max_queue = 16
-
-            [server.limits]
-            max_audio_frame_samples = 100
 
             [server.rate_limits]
-            stt_per_min = 60
             llm_per_min = 10
 
             [llm]
@@ -1935,10 +1872,6 @@ mod tests {
             cors_allow_origins = ["https://example.com"]
             system_prompt = "from-toml"
             llm_max_tool_rounds = 2
-
-            [stt]
-            enabled = true
-            whisper_model_path = "/tmp/ggml-base.bin"
 
             [agents]
             enabled = true
@@ -1953,31 +1886,13 @@ mod tests {
             api_key = "weather-key"
             timeout_ms = 4000
             base_url = "https://api.weatherapi.com"
-
-            [tts]
-            enabled = true
-            model_dir = "/var/lib/nagent/piper"
-            voice_en = "en_US-lessac-medium"
-            length_scale = 1.1
         "#;
         let cfg: TomlConfig = toml::from_str(text).unwrap();
         let server = cfg.server.expect("server section parsed");
         assert_eq!(server.bind_addr.as_deref(), Some("127.0.0.1:9000"));
-        assert_eq!(server.max_queue, Some(16));
-
-        let limits = server.limits.expect("server.limits parsed");
-        assert_eq!(limits.max_audio_frame_samples, Some(100));
 
         let rates = server.rate_limits.expect("server.rate_limits parsed");
-        assert_eq!(rates.stt_per_min, Some(60));
-
-        // The Whisper model path now lives under [stt], not [server].
-        let stt = cfg.stt.expect("stt section parsed");
-        assert_eq!(stt.enabled, Some(true));
-        assert_eq!(
-            stt.whisper_model_path.as_deref(),
-            Some("/tmp/ggml-base.bin")
-        );
+        assert_eq!(rates.llm_per_min, Some(10));
 
         let agents = cfg.agents.expect("agents section parsed");
         assert_eq!(agents.enabled, Some(true));
@@ -1991,77 +1906,6 @@ mod tests {
         let wx = agents.get_weather.expect("agents.get_weather parsed");
         assert_eq!(wx.api_key.as_deref(), Some("weather-key"));
         assert_eq!(wx.timeout_ms, Some(4000));
-
-        let tts = cfg.tts.expect("tts section parsed");
-        assert_eq!(tts.enabled, Some(true));
-        assert_eq!(tts.model_dir.as_deref(), Some("/var/lib/nagent/piper"));
-        assert_eq!(tts.voice_en.as_deref(), Some("en_US-lessac-medium"));
-        assert_eq!(tts.length_scale, Some(1.1));
-    }
-
-    #[test]
-    fn tts_section_merges_with_overrides() {
-        let earlier: TomlConfig = toml::from_str(
-            r#"
-                [tts]
-                enabled = true
-                voice_en = "en_US-amy-low"
-                length_scale = 1.0
-            "#,
-        )
-        .unwrap();
-        let later: TomlConfig = toml::from_str(
-            r#"
-                [tts]
-                length_scale = 1.3
-            "#,
-        )
-        .unwrap();
-        let merged = merge_toml_configs(&earlier, &later);
-        let tts = merged.tts.expect("tts merged");
-        assert_eq!(tts.enabled, Some(true), "kept from earlier");
-        assert_eq!(tts.voice_en.as_deref(), Some("en_US-amy-low"), "kept");
-        assert_eq!(tts.length_scale, Some(1.3), "later wins");
-    }
-
-    #[test]
-    fn stt_merge_layered_configs() {
-        // Earlier sets `enabled = true`, later sets `enabled = false`:
-        // later wins (same per-key merge semantics as every other
-        // section).
-        let earlier: TomlConfig = toml::from_str(
-            r#"
-                [stt]
-                enabled = true
-            "#,
-        )
-        .unwrap();
-        let later: TomlConfig = toml::from_str(
-            r#"
-                [stt]
-                enabled = false
-            "#,
-        )
-        .unwrap();
-        let merged = merge_toml_configs(&earlier, &later);
-        let stt = merged.stt.expect("stt merged");
-        assert_eq!(stt.enabled, Some(false), "later wins");
-
-        // Earlier only → kept.
-        let only_earlier: TomlConfig = toml::from_str(
-            r#"
-                [stt]
-                enabled = false
-            "#,
-        )
-        .unwrap();
-        let merged = merge_toml_configs(&only_earlier, &TomlConfig::default());
-        let stt = merged.stt.expect("stt kept from earlier");
-        assert_eq!(stt.enabled, Some(false));
-
-        // Both None → no stt section in the merged config.
-        let merged = merge_toml_configs(&TomlConfig::default(), &TomlConfig::default());
-        assert!(merged.stt.is_none());
     }
 
     #[test]
@@ -2164,13 +2008,9 @@ mod tests {
             r#"
                 [server]
                 bind_addr = "127.0.0.1:1111"
-                max_queue = 8
 
                 [server.rate_limits]
-                stt_per_min = 60
-
-                [stt]
-                whisper_model_path = "/from/earlier.bin"
+                llm_per_min = 60
 
                 [agents]
                 enabled = true
@@ -2183,14 +2023,8 @@ mod tests {
         .unwrap();
         let later: TomlConfig = toml::from_str(
             r#"
-                [server]
-                max_queue = 99
-
                 [server.rate_limits]
                 llm_per_min = 30
-
-                [stt]
-                whisper_model_path = "/from/later.bin"
 
                 [llm]
                 llm_max_tool_rounds = 7
@@ -2204,14 +2038,8 @@ mod tests {
         // bind_addr only set in earlier → kept.
         let server = merged.server.expect("server section present after merge");
         assert_eq!(server.bind_addr.as_deref(), Some("127.0.0.1:1111"));
-        // max_queue in both → later wins.
-        assert_eq!(server.max_queue, Some(99));
-        // whisper_model_path in both (now under [stt]) → later wins.
-        let stt = merged.stt.expect("stt section present after merge");
-        assert_eq!(stt.whisper_model_path.as_deref(), Some("/from/later.bin"));
-        // stt_per_min only in earlier → kept; llm_per_min only in later → kept.
+        // llm_per_min in both → later wins.
         let rates = server.rate_limits.expect("rate_limits merged");
-        assert_eq!(rates.stt_per_min, Some(60));
         assert_eq!(rates.llm_per_min, Some(30));
 
         let agents = merged.agents.expect("agents section present after merge");
@@ -2236,7 +2064,6 @@ mod tests {
             r#"
                 [server]
                 bind_addr = "127.0.0.1:2222"
-                max_queue = 4
             "#,
         )
         .unwrap();
@@ -2244,7 +2071,6 @@ mod tests {
         let merged = merge_toml_configs(&earlier, &later);
         let server = merged.server.expect("server section present after merge");
         assert_eq!(server.bind_addr.as_deref(), Some("127.0.0.1:2222"));
-        assert_eq!(server.max_queue, Some(4));
     }
 
     #[test]
@@ -2254,14 +2080,12 @@ mod tests {
             r#"
                 [server]
                 bind_addr = "127.0.0.1:3333"
-                max_queue = 64
             "#,
         )
         .unwrap();
         let merged = merge_toml_configs(&earlier, &later);
         let server = merged.server.expect("server section present after merge");
         assert_eq!(server.bind_addr.as_deref(), Some("127.0.0.1:3333"));
-        assert_eq!(server.max_queue, Some(64));
     }
 
     #[test]

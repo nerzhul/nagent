@@ -1,8 +1,9 @@
 //! Server entry point. Owns CLI dispatch, tracing init, config
 //! load, and `axum::serve`. All boot wiring (auth bootstrap,
-//! OIDC/passkey sub-states, whisper backend, worker pool, LLM
-//! client, agent registry, TTS engine, documents store, per-IP
-//! rate limiters) lives in [`app::build_app`].
+//! OIDC/passkey sub-states, LLM client, agent registry, documents
+//! store, per-IP rate limiters) lives in [`app::build_app`]. The
+//! voice pipeline (STT/TTS) is not compiled into this binary — it
+//! runs in `nagent-voice-service` (plan 1791998742957).
 
 use std::net::SocketAddr;
 
@@ -34,11 +35,14 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
     // `info!` so a malformed `--config` exits cleanly without
     // producing a half-initialised log line.
     let cfg = Config::load(cli.config.as_deref()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    // Fail-closed: the voice pipeline is always external (plan
+    // 1791998742957), so the server refuses to boot without a valid
+    // [voice.external] section.
+    cfg.voice.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
     tracing::info!(
         addr = %cfg.bind_addr,
-        stt_enabled = cfg.stt.enabled,
-        model = ?cfg.stt.whisper_model_path,
-        "starting nagent stt-server"
+        voice_external_url = %cfg.voice.external.as_ref().map(|e| e.url.as_str()).unwrap_or("<unset>"),
+        "starting nagent-server (voice served by the external nagent-voice-service)"
     );
 
     let state = build_app(&cfg).await?;
@@ -59,16 +63,10 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
 }
 
 fn init_tracing() {
-    // Default filter demotes the ONNX Runtime allocator chatter
-    // (`ort::logging` emits BFC-arena allocation lines at `info` on
-    // every model load — see the
-    // "Allocated memory at 0x…", "Extending BFCArena", "Extended
-    // allocation by … bytes" lines) down to `debug` so the runtime
-    // log stays usable. Operators who want to see the allocator
-    // accounting can opt back in with `RUST_LOG=ort=debug`. The
-    // `whisper_rs::*` target is treated the same way for symmetry:
-    // whisper-rs emits a per-chunk "mel" trace at info that drowns
-    // out everything else during a long session.
+    // Default filter keeps the runtime log usable. The `ort` /
+    // `whisper_rs` demotions are harmless here (the inference crates
+    // are not linked into this binary anymore) and keep the filter
+    // identical to the voice service's.
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
             "info,nagent_server=debug,stt_core=debug,ort=debug,ort::logging=debug,whisper_rs=debug",

@@ -1,0 +1,27 @@
+# HTTPRoute for the main server in production (plan 1791998742957 —
+# Traefik Gateway API instead of Ingress).
+#
+# The voice routes (/ws, /v1/audio/*) are NOT served by nagent-server
+# anymore — they live on nagent-voice-service and have their own
+# HTTPRoute in httproute-voice.yaml.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nagent-server
+  labels:
+    app.kubernetes.io/name: nagent-server
+    app.kubernetes.io/component: server
+spec:
+  parentRefs:
+    - name: nagent-gateway
+      sectionName: https-stt
+  hostnames:
+    - stt.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: nagent-server
+          port: 8080

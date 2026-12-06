@@ -8,9 +8,12 @@ description = "axum HTTP/WebSocket server for the nagent pipeline."
 build = "build.rs"
 
 [features]
+# No embedded voice mode anymore (plan 1791998742957, amended): this
+# crate never compiles STT/TTS code — the voice pipeline lives only in
+# the standalone `nagent-voice-service` binary and the browser reaches
+# it directly with a JWT minted by `GET /api/voice/token`
+# (see [voice.external]).
 default = []
-# Real whisper-rs backend; off → in-process mock (tests, CI).
-real-backend = ["stt-core/whisper-rs-backend"]
 # Per-agent gates; off → module not compiled, agent not registered.
 # Forwarded 1:1 to `nagent-agents` so the operator toggles the
 # agent on the server crate only.
@@ -87,10 +90,6 @@ all-agents = [
     "tool-search-agent",
     "mcp-agent",
 ]
-# Piper TTS; pulls piper-rs + ort + espeak-ng FFI through
-# `nagent-tts` so the engine can be split into its own
-# inference tier later.
-tts = ["nagent-tts/tts"]
 # Integration-test AppState builder (crate::testing).
 test-util = []
 
@@ -98,15 +97,12 @@ test-util = []
 sha2 = "0.10"
 
 [dependencies]
-stt-proto          = { path = "../stt-proto" }
-stt-core           = { path = "../stt-core" }
 nagent-support     = { path = "../nagent-support" }
 nagent-shortcut    = { path = "../nagent-shortcut" }
 nagent-github      = { path = "../nagent-github" }
 nagent-blueprints  = { path = "../nagent-blueprints" }
 nagent-db          = { path = "../nagent-db" }
 nagent-agents      = { path = "../nagent-agents" }
-nagent-tts         = { path = "../nagent-tts" }
 axum               = { workspace = true }
 tokio              = { workspace = true }
 tower-http         = { workspace = true }
@@ -115,7 +111,6 @@ uuid               = { workspace = true }
 rust-embed         = { workspace = true }
 serde              = { workspace = true }
 serde_json         = "1"
-postcard           = { workspace = true }
 tracing            = { workspace = true }
 tracing-subscriber = { workspace = true }
 dotenvy            = { workspace = true }
@@ -154,9 +149,6 @@ rand = { version = "0.8", default-features = false, features = ["std", "getrando
 hex = "0.4"
 base64 = "0.23"
 sha2 = "0.10"
-# WAV encoder for /v1/audio/speech. Always on so MockSynthesizer
-# works without the `tts` feature.
-hound = "3.5"
 tower = { version = "0.5", features = ["util"] }
 # AES-256-GCM vault; zeroize + secrecy keep plaintext out of Debug/logs.
 aes-gcm = "0.10"
@@ -192,7 +184,7 @@ oauth2 = { version = "5", default-features = false, features = ["reqwest", "rust
 # `shortcut-agent` is deliberately out of `all-agents`; test builds
 # re-enable it explicitly so the shortcut e2e tests keep exercising
 # the opt-in agent.
-nagent-server = { path = ".", features = ["test-util", "all-agents", "shortcut-agent"] }
+nagent-server = { path = ".", default-features = false, features = ["test-util", "all-agents", "shortcut-agent"] }
 nagent-db      = { path = "../nagent-db", features = ["test-util"] }
 tokio = { workspace = true, features = ["full", "test-util"] }
 futures = "0.3"

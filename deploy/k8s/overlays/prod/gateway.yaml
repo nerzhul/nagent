@@ -1,0 +1,69 @@
+# Public entrypoint for production, exposed through Traefik's Gateway
+# API provider (plan 1791998742957 — HTTPRoute, not Ingress).
+#
+# Requires:
+#   - Traefik installed with the Kubernetes Gateway provider enabled
+#     (helm: `providers.kubernetesGateway.enabled=true`); Traefik
+#     registers the GatewayClass `traefik` by default,
+#   - cert-manager with a `ClusterIssuer` named `letsencrypt-prod`.
+#
+# `getUserMedia` requires HTTPS outside of localhost, which is what
+# these TLS listeners provide. HTTP→HTTPS redirection is a Traefik
+# entrypoint concern (e.g. `entryPoints.web.http.redirections`), not a
+# manifest concern.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: nagent-gateway
+  labels:
+    app.kubernetes.io/name: nagent
+    app.kubernetes.io/component: gateway
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: https-stt
+      protocol: HTTPS
+      port: 443
+      hostname: stt.example.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: stt-tls
+    - name: https-voice
+      protocol: HTTPS
+      port: 443
+      hostname: voice.stt.example.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: voice-tls
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: stt-tls
+  labels:
+    app.kubernetes.io/name: nagent
+    app.kubernetes.io/component: tls
+spec:
+  secretName: stt-tls
+  dnsNames:
+    - stt.example.com
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: voice-tls
+  labels:
+    app.kubernetes.io/name: nagent
+    app.kubernetes.io/component: tls
+spec:
+  secretName: voice-tls
+  dnsNames:
+    - voice.stt.example.com
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer

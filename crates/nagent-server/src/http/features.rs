@@ -22,8 +22,9 @@
 //! "llm": true,                // LLM proxy is wired
 //! "llm_models": ["qwen2.5:14b", "llama3.1"], // upstream models (or [default_model] fallback)
 //! "llm_provider": "ollama",   // [llm].provider ("ollama" | "openai-compatible" | "mistral")
-//! "stt": true,                // [stt].enabled = true (WebSocket /ws route is registered)
-//! "tts": true,                // TTS engine wired
+//! "voice_embedded": false,    // always false now: STT/TTS run in nagent-voice-service
+//! "stt": true,                // [voice.external] configured (voice served externally)
+//! "tts": true,                // same as stt (the voice service exposes both)
 //! "agents": true,             // at least one agent registered
 //! "agent_names": ["get_weather", "read_document", ...],
 //! "chat_sessions": true,      // X-Chat-Session-Id binding wired
@@ -45,15 +46,13 @@
 //! already gates every other `/api/*` route. Cookies are
 //! sufficient; CSRF is not checked because this is a `GET`.
 //!
-//! ## Build-time feature gates
+//! ## Voice split (plan 1791998742957)
 //!
-//! Some features are gated at compile time via cargo features
-//! (e.g. `stt-server/tts` enables the Piper TTS engine, individual
-//! `*-agent` features add specific LLM tools). The endpoint
-//! reflects what's *actually* registered at runtime via the
-//! `AgentRegistry` — there's no separate "build features" flag
-//! because a build without the TTS cargo feature simply has no
-//! TTS subsystem on `state.tts`.
+//! `voice_embedded` is always `false`: this binary never compiles the
+//! STT/TTS pipeline — it lives in the standalone `nagent-voice-service`.
+//! `stt` / `tts` therefore report whether the external voice service is
+//! configured (`[voice.external]` present), so the frontend still shows
+//! the mic / TTS controls when the split is deployed.
 
 use std::sync::Arc;
 
@@ -132,19 +131,17 @@ pub struct Features {
     /// the dropdown" for a hosted provider instead of `ollama pull`).
     #[serde(rename = "llm_provider")]
     pub llm_provider: Option<String>,
-    /// STT pipeline is wired (`state.stt.is_some()`, i.e.
-    /// `[stt].enabled = true`). When false the `/ws` upgrade
-    /// route is not registered and the frontend hides every STT
-    /// control (mic button, language picker, voice oscilloscope,
-    /// …) so the user never sees a broken Record button. The
-    /// mock-vs-real backend choice is a separate cargo feature
-    /// (`real-backend` + `stt-core/whisper-rs-*`); this flag is
-    /// the runtime switch on top of that.
+    /// The external voice service is configured
+    /// (`[voice.external]` present): the browser can mint a JWT via
+    /// `GET /api/voice/token` and reach the voice service's `/ws`
+    /// STT pipeline. When false the frontend hides every STT
+    /// control (mic button, language picker, voice oscilloscope, …)
+    /// so the user never sees a broken Record button.
     #[serde(rename = "stt")]
     pub stt_enabled: bool,
-    /// TTS engine is wired (`state.tts.is_some()`). When false
-    /// the TTS settings drawer is hidden and "Read aloud" is a
-    /// no-op.
+    /// Same external voice service exposes the TTS engine
+    /// (`/v1/audio/*`). When false the TTS settings drawer is hidden
+    /// and "Read aloud" is a no-op.
     #[serde(rename = "tts")]
     pub tts_enabled: bool,
     /// At least one LLM agent is registered (i.e. the
@@ -185,6 +182,13 @@ pub struct Features {
     /// back to the classic API-token field.
     #[serde(rename = "shortcut_oauth")]
     pub shortcut_oauth_enabled: bool,
+    /// Always `false` (plan 1791998742957): this binary never embeds
+    /// the voice pipeline — the browser must fetch a JWT from
+    /// `GET /api/voice/token` and talk to the external
+    /// `nagent-voice-service`. Kept in the response so the frontend
+    /// has a single code path.
+    #[serde(rename = "voice_embedded")]
+    pub voice_embedded: bool,
 }
 
 impl Features {
@@ -211,8 +215,13 @@ impl Features {
         let documents_enabled = state.documents.is_some();
         let llm_enabled = state.llm.is_some();
         let chat_enabled = state.config.chat.enabled;
-        let stt_enabled = state.stt.is_some();
-        let tts_enabled = state.tts.is_some();
+        // Plan 1791998742957: the `/ws` and `/v1/audio/*` routes live
+        // on the external voice service, but the UI must still show
+        // the voice controls when `[voice.external]` is configured —
+        // so `stt` / `tts` report the external service's presence.
+        let voice_embedded = false;
+        let stt_enabled = state.config.voice.external.is_some();
+        let tts_enabled = state.config.voice.external.is_some();
         let chat_sessions_enabled = state.chat_sessions.is_some();
         let chat_messages_enabled = state.chat_messages.is_some();
 
@@ -287,6 +296,7 @@ impl Features {
             chat_messages_enabled,
             tools,
             shortcut_oauth_enabled,
+            voice_embedded,
         }
     }
 }

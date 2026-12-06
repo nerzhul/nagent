@@ -254,16 +254,10 @@ pub fn resolve_client_ip(
     peer
 }
 
-/// Shared limiter for the STT pipeline.
-pub type SttRateLimiter = RateLimiter;
 /// Shared limiter for the LLM proxy.
 pub type LlmRateLimiter = RateLimiter;
 
 impl RateLimitPolicy {
-    /// Build a STT pipeline policy from the configured `stt_per_min`.
-    pub fn stt(per_min: u32) -> Self {
-        Self::new(per_min)
-    }
     /// Build an LLM proxy policy from the configured `llm_per_min`.
     pub fn llm(per_min: u32) -> Self {
         Self::new(per_min)

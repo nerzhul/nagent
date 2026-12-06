@@ -1,7 +1,7 @@
 //! Integration-test builder for [`crate::AppState`].
 //!
 //! Single builder replaces hand-built `AppState { ... }` literals
-//! across `crates/stt-server/tests/*.rs`. New fields on any
+//! across `crates/nagent-server/tests/*.rs`. New fields on any
 //! sub-state are picked up automatically; tests that need to set
 //! them explicitly go through the [`AppStateBuilder`] setters.
 //!
@@ -18,12 +18,11 @@
 //! that exercise the routing / feature-discovery / static-assets
 //! paths:
 //!
-//! - mock whisper backend (`MockBackend`);
-//! - ephemeral session map;
-//! - default `Config` (`Config::default()`);
+//! - default `Config` (`default_test_config()`, with a dummy
+//!   `[voice.external]` so feature handlers see voice as configured);
 //! - no auth (`auth = None`);
-//! - no LLM, agents, TTS, documents, chat sessions;
-//! - permissive per-IP rate limiters (the policy default).
+//! - no LLM, agents, documents, chat sessions;
+//! - permissive per-IP rate limiter (the policy default).
 //!
 //! Tests that need to enable a subsystem call the matching
 //! `with_*` setter before `.build()`.
@@ -38,54 +37,35 @@
 //! through every integration test that depends on it).
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
-
-use stt_core::{MockBackend, PoolDispatch, WhisperBackend};
-use tokio::sync::mpsc;
 
 use crate::agents::AgentRegistry;
 use crate::auth::login_rate_limit::LoginRateLimiter;
 use crate::config::{
     AgentConfig, AllowedOriginsConfig, AuthConfig, Config, DocumentsConfig, LimitsConfig,
-    LlmAuthMode, LlmConfig, LlmProvider, RateLimitConfig, SttConfig, TrustedProxiesConfig,
-    TtsConfig,
+    LlmAuthMode, LlmConfig, LlmProvider, RateLimitConfig, TrustedProxiesConfig, VoiceConfig,
+    VoiceExternalConfig,
 };
 use crate::credentials::{CredentialResolver, CredentialsKey};
 use crate::llm::LlmClient;
 use crate::rate_limit::{RateLimitPolicy, RateLimiter};
-use crate::state::{
-    AppState, AuthState, ChatSessionsState, DocumentsState, LlmState, SttState, TtsState,
-};
-use crate::stt::session::SessionMap;
-use crate::stt::ws_concurrency::WsConcurrency;
-use crate::tts::TtsEngine;
+use crate::state::{AppState, AuthState, ChatSessionsState, DocumentsState, LlmState};
 use nagent_agents::ServiceRegistry;
 
 /// Builder for an integration-test [`AppState`].
 ///
 /// Construction is intentionally cheap — the builder holds an
 /// `Arc<Config>` (cheap to clone) and a few `Option`s for the
-/// subsystems that need to be opted in. `build()` allocates the
-/// worker pool internals (a `DashMap`, an `mpsc` channel) but no
-/// real backend is initialised: tests that only inspect the
-/// router shape never pay for whisper-rs.
+/// subsystems that need to be opted in.
 ///
 /// All fields are `pub` so the existing tests that need to
 /// poke at the inner `Config` (e.g. `auth_gating.rs`) can keep
 /// doing so without going through a setter.
-//
-// `Debug` cannot be derived (the `Option<Arc<dyn WhisperBackend>>`
-// carries an opaque backend); the lib's `missing_debug_implementations`
-// lint allows per-field `Debug` overrides via a manual impl below.
 pub struct AppStateBuilder {
     /// Configuration to share with the `AppState`. Mutated by
     /// the `with_*` setters that need to flip a runtime flag
     /// (e.g. `with_auth_enabled`).
     pub config: Arc<Config>,
-    /// Mock backend to clone into `state.stt.backend`. Replace
-    /// with a custom `WhisperBackend` via [`Self::with_backend`].
-    pub backend: Option<Arc<dyn WhisperBackend>>,
     /// Pre-built `LlmClient`. `None` by default; set via
     /// [`Self::with_llm`].
     pub llm: Option<LlmClient>,
@@ -117,33 +97,20 @@ pub struct AppStateBuilder {
     pub documents: Option<crate::documents::DocumentStore>,
     /// Chat session binding handle. `None` by default.
     pub chat_sessions: Option<crate::chat::sessions::ChatSessions>,
-    /// TTS engine. `None` by default; set via [`Self::with_tts`].
-    pub tts: Option<Arc<TtsEngine>>,
-    /// Custom STT rate limiter policy (per-minute cap). Defaults
-    /// to the config default. Tests that exercise the rate
-    /// limiter (e.g. `rate_limit.rs`) override via
-    /// [`Self::with_stt_rate_per_min`].
-    pub stt_rate_per_min: Option<u32>,
-    /// MCP sub-state. `None` by default; set via
-    /// [`Self::with_mcp`] (feature `mcp-agent`).
-    #[cfg(feature = "mcp-agent")]
-    pub mcp: Option<crate::mcp::McpState>,
-    /// When `true` (the default) the builder wires a real
-    /// `SttState` into the resulting `AppState`. Tests that
-    /// exercise the runtime `STT_ENABLED=false` branch set this
-    /// to `false` via [`Self::without_stt`].
-    pub stt_enabled: bool,
     /// Custom LLM rate limiter policy (per-minute cap). Defaults
     /// to the config default. Tests that exercise the rate
     /// limiter override via [`Self::with_llm_rate_per_min`].
     pub llm_rate_per_min: Option<u32>,
+    /// MCP sub-state. `None` by default; set via
+    /// [`Self::with_mcp`] (feature `mcp-agent`).
+    #[cfg(feature = "mcp-agent")]
+    pub mcp: Option<crate::mcp::McpState>,
 }
 
 impl std::fmt::Debug for AppStateBuilder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AppStateBuilder")
             .field("config", &self.config)
-            .field("backend", &self.backend.as_ref().map(|_| "<backend>"))
             .field("llm", &self.llm.as_ref().map(|_| "<LlmClient>"))
             .field("agents", &self.agents.as_ref().map(|_| "<AgentRegistry>"))
             .field(
@@ -172,22 +139,19 @@ impl std::fmt::Debug for AppStateBuilder {
                 "chat_sessions",
                 &self.chat_sessions.as_ref().map(|_| "<ChatSessions>"),
             )
-            .field("tts", &self.tts.as_ref().map(|_| "<TtsEngine>"))
-            .field("stt_rate_per_min", &self.stt_rate_per_min)
             .field("llm_rate_per_min", &self.llm_rate_per_min)
             .finish()
     }
 }
 
 impl AppStateBuilder {
-    /// Default config: in-memory backend, default rate limits,
-    /// auth/credentials/documents/tts off. Suitable for any test
-    /// that exercises the router shape, the static frontend, the
-    /// feature-discovery endpoint, or the WS upgrade.
+    /// Default config: default rate limits, auth/credentials/documents
+    /// off. Suitable for any test that exercises the router shape, the
+    /// static frontend, the feature-discovery endpoint, or the voice
+    /// token endpoint.
     pub fn new() -> Self {
         Self {
             config: Arc::new(default_test_config()),
-            backend: None,
             llm: None,
             agents: None,
             auth_store: None,
@@ -198,10 +162,7 @@ impl AppStateBuilder {
             services: None,
             documents: None,
             chat_sessions: None,
-            tts: None,
-            stt_rate_per_min: None,
             llm_rate_per_min: None,
-            stt_enabled: true,
             #[cfg(feature = "mcp-agent")]
             mcp: None,
         }
@@ -221,12 +182,6 @@ impl AppStateBuilder {
     /// config is already tuned for integration tests.
     pub fn for_tests() -> Self {
         Self::new()
-    }
-
-    /// Use a custom backend (real or mock).
-    pub fn with_backend(mut self, backend: Arc<dyn WhisperBackend>) -> Self {
-        self.backend = Some(backend);
-        self
     }
 
     /// Wire the LLM proxy.
@@ -287,26 +242,6 @@ impl AppStateBuilder {
         self
     }
 
-    /// Wire the TTS engine.
-    pub fn with_tts(mut self, engine: Arc<TtsEngine>) -> Self {
-        self.tts = Some(engine);
-        self
-    }
-
-    /// Override the per-minute STT rate-limit cap.
-    pub fn with_stt_rate_per_min(mut self, per_min: u32) -> Self {
-        self.stt_rate_per_min = Some(per_min);
-        self
-    }
-
-    /// Build an `AppState` with `stt = None` (mirrors
-    /// `STT_ENABLED=false` at boot). The mock whisper backend is
-    /// not constructed in that case.
-    pub fn without_stt(mut self) -> Self {
-        self.stt_enabled = false;
-        self
-    }
-
     /// Override the per-minute LLM rate-limit cap.
     pub fn with_llm_rate_per_min(mut self, per_min: u32) -> Self {
         self.llm_rate_per_min = Some(per_min);
@@ -316,35 +251,9 @@ impl AppStateBuilder {
     /// Build the [`AppState`]. Consumes the builder; call the
     /// `with_*` setters first.
     pub fn build(self) -> Arc<AppState> {
-        let backend = self
-            .backend
-            .unwrap_or_else(|| Arc::new(MockBackend::new("test-model")));
-
-        let sessions: SessionMap = Arc::new(dashmap::DashMap::new());
-        let (job_tx_inner, job_rx) = mpsc::channel::<stt_core::InferenceJob>(16);
-        let job_tx = PoolDispatch::from_single_sender(job_tx_inner);
-        // Spawn a worker so any `InferenceJob` the test sends through
-        // `job_tx` lands on a real consumer (otherwise the channel
-        // hits its cap and `try_send` panics). The worker simply
-        // drives the backend's no-op `enqueue` for the in-process
-        // mock.
-        let worker_backend = Arc::clone(&backend);
-        let _worker = stt_core::InferenceWorker::spawn(worker_backend, job_rx);
-        // Mirror the production wiring — spawn the result router so
-        // the in-process pipeline is end-to-end. Tests that dial
-        // `/ws` need the router consuming `InferResponse`s; without
-        // it the channel fills and blocks the worker.
-        let (_resp_tx, resp_rx) = mpsc::channel::<stt_core::InferResponse>(16);
-        let _result_router =
-            crate::stt::result_router::ResultRouter::spawn(Arc::clone(&sessions), resp_rx);
-
-        let stt_rate = self
-            .stt_rate_per_min
-            .unwrap_or_else(|| self.config.rate_limit.stt_per_min);
         let llm_rate = self
             .llm_rate_per_min
             .unwrap_or_else(|| self.config.rate_limit.llm_per_min);
-        let stt_limiter = RateLimiter::new(RateLimitPolicy::stt(stt_rate));
         let llm_limiter = RateLimiter::new(RateLimitPolicy::llm(llm_rate));
 
         let llm = self.llm.map(|client| LlmState {
@@ -397,23 +306,6 @@ impl AppStateBuilder {
             }),
             _ => None,
         };
-        let tts = self.tts.map(|engine| TtsState { engine });
-
-        let stt = if self.stt_enabled {
-            Some(SttState {
-                backend,
-                sessions,
-                job_tx,
-                ready: Arc::new(AtomicBool::new(true)),
-                rate_limiter: stt_limiter,
-                ws_concurrency: WsConcurrency::new(
-                    self.config.limits.ws_max_concurrent,
-                    self.config.limits.ws_max_per_ip,
-                ),
-            })
-        } else {
-            None
-        };
 
         let blueprints = crate::blueprints::build_blueprints_state(
             &self.config.blueprints,
@@ -424,14 +316,12 @@ impl AppStateBuilder {
         );
 
         Arc::new(AppState {
-            stt,
             llm,
             agents: self.agents,
             auth,
             documents,
             chat_sessions,
             chat_messages,
-            tts,
             permission_store: crate::llm::permission::PermissionStore::new(),
             discovered_tools: crate::llm::discovered_tools::DiscoveredTools::new(),
             blueprints,
@@ -459,8 +349,9 @@ pub fn app_state() -> AppStateBuilder {
 /// care about any specific subsystem:
 /// - `bind_addr = 127.0.0.1:0` (ephemeral port for tests that
 ///   actually bind),
-/// - `whisper_model_path = /tmp/fake-model.bin` (so the no-TOML
-///   config path does not trip on the required model-path knob),
+/// - a dummy `[voice.external]` (the voice pipeline lives in the
+///   external service; tests that exercise `/api/voice/token` need
+///   the section present),
 /// - `allowed_origins` populated with both `127.0.0.1` and
 ///   `localhost` for every realistic port (plan S-2 — the Origin /
 ///   Host guard would otherwise reject the test harness's request
@@ -483,10 +374,6 @@ fn default_test_config() -> Config {
     };
     Config {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
-        max_queue: 32,
-        inference_workers: None,
-        session_idle_timeout: Duration::from_secs(30),
-        infer_timeout: Duration::from_secs(30),
         limits: LimitsConfig::default(),
         rate_limit: RateLimitConfig::default(),
         trusted_proxies: TrustedProxiesConfig::default(),
@@ -518,21 +405,22 @@ fn default_test_config() -> Config {
         },
         chat: crate::config::ChatConfig::default(),
         agents: AgentConfig::default(),
-        stt: SttConfig {
-            // The integration tests don't actually load a
-            // Whisper model; the path just needs to be set so
-            // the `SttConfig::from_env_with_toml` boot check
-            // doesn't trip. `MockBackend` only reads the
-            // file_name() so the value is otherwise inert.
-            whisper_model_path: std::path::PathBuf::from("/tmp/fake-model.bin"),
-            ..SttConfig::default()
-        },
-        tts: TtsConfig::default(),
         auth: AuthConfig::default(),
         documents: DocumentsConfig::default(),
         blueprints: crate::config::BlueprintsConfig::default(),
         allowed_origins,
         x_oauth: crate::config::XOAuthConfig::default(),
         shortcut_oauth: crate::config::ShortcutOAuthConfig::default(),
+        voice: VoiceConfig {
+            external: Some(VoiceExternalConfig {
+                url: "http://127.0.0.1:8081".into(),
+                ws_url: "ws://127.0.0.1:8081/ws".into(),
+                http_url: "http://127.0.0.1:8081".into(),
+                shared_secret: "t".repeat(64),
+                token_audience: "nagent-voice".into(),
+                token_ttl_seconds: 3_600,
+                issuer: "nagent-server".into(),
+            }),
+        },
     }
 }

@@ -2165,6 +2165,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonwebtoken"
+version = "9.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a87cc7a48537badeae96744432de36f4be2b4a34a05a5ef32e9dd8a1c169dde"
+dependencies = [
+ "base64 0.22.1",
+ "js-sys",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kbkdf"
 version = "0.1.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2574,7 +2587,6 @@ dependencies = [
  "futures",
  "futures-util",
  "hex",
- "hound",
  "humantime",
  "ipnet",
  "lopdf",
@@ -2587,10 +2599,8 @@ dependencies = [
  "nagent-server",
  "nagent-shortcut",
  "nagent-support",
- "nagent-tts",
  "oauth2",
  "pdf-extract",
- "postcard",
  "rand 0.8.8",
  "reqwest",
  "rust-embed",
@@ -2598,8 +2608,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "stt-core",
- "stt-proto",
  "thiserror 1.0.69",
  "tokio",
  "tokio-tungstenite",
@@ -2635,12 +2643,16 @@ dependencies = [
 name = "nagent-support"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "bytes",
  "dashmap",
  "futures-util",
  "ipnet",
+ "jsonwebtoken",
  "moka",
  "reqwest",
+ "serde",
+ "serde_json",
  "thiserror 1.0.69",
  "tokio",
  "url",
@@ -2658,6 +2670,34 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "nagent-voice-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "dashmap",
+ "dotenvy",
+ "futures-util",
+ "nagent-support",
+ "nagent-tts",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "stt-core",
+ "stt-proto",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-tungstenite",
+ "toml",
+ "tower",
+ "tower-http 0.5.2",
+ "tracing",
+ "tracing-subscriber",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -2801,7 +2841,7 @@ version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51e219e79014df21a225b1860a479e2dcd7cbd9130f4defd4bd0e191ea31d67d"
 dependencies = [
- "base64 0.21.7",
+ "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
  "http",

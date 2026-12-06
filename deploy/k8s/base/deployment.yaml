@@ -2,6 +2,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: nagent-server
+  labels:
+    app.kubernetes.io/name: nagent-server
+    app.kubernetes.io/component: nagent-server
 spec:
   # Base uses 1 replica; overlays bump this for production.
   replicas: 1
@@ -38,9 +41,9 @@ spec:
             - configMapRef:
                 name: nagent-server-config
             # Credential Secret (MISTRAL_API_KEY, LLM_API_KEY, PG_USERNAME,
-            # PG_PASSWORD, …) required by every overlay — see
-            # overlays/mistral/secret.example.yaml. Non-secret PG coordinates
-            # (PG_HOST/PG_PORT/PG_DATABASE) come from the ConfigMap above.
+            # PG_PASSWORD, …) required by every overlay. Non-secret PG
+            # coordinates (PG_HOST/PG_PORT/PG_DATABASE) come from the
+            # ConfigMap above.
             - secretRef:
                 name: nagent-secrets
           env:
@@ -48,6 +51,13 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            # Voice split (plan 1791998742957): the HMAC secret shared with
+            # nagent-voice-service. Same Secret, same key.
+            - name: VOICE_EXTERNAL_SHARED_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: nagent-voice-secrets
+                  key: shared-secret
           resources:
             requests:
               cpu: 500m
@@ -56,9 +66,6 @@ spec:
               cpu: "2"
               memory: 2Gi
           volumeMounts:
-            - name: model
-              mountPath: /models
-              readOnly: true
             # Documents cache — mounted read-write so the
             # upload handler can write the staged file before
             # the DB insert. The PVC is sized to the operator's
@@ -95,9 +102,8 @@ spec:
               drop:
                 - ALL
       volumes:
-        - name: model
-          persistentVolumeClaim:
-            claimName: stt-model
+        # No /models mount here anymore: the whisper model is consumed by
+        # nagent-voice-service only (plan 1791998742957).
         - name: docs-cache
           persistentVolumeClaim:
             claimName: nagent-docs-cache

@@ -849,6 +849,10 @@ export class AudioCapture {
   }
 
   _wsUrl() {
+    const vc = window.__voiceConfig;
+    if (vc && vc.wsUrl && vc.token) {
+      return `${vc.wsUrl}?token=${encodeURIComponent(vc.token)}`;
+    }
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     return `${proto}//${location.host}/ws`;
   }

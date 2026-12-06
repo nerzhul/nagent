@@ -1,0 +1,145 @@
+# syntax=docker/dockerfile:1.7
+#
+# Multi-stage build for nagent-voice-service — the standalone STT
+# (Whisper WebSocket /ws) + TTS (Piper /v1/audio/*) process of the voice
+# split (plan 1791998742957). Stateless; authenticates browser traffic
+# with the HMAC-SHA256 JWT minted by nagent-server (GET /api/voice/token).
+#
+# Stage 1 (builder): compile the voice service in release mode. The
+#                    whisper-rs STT backend and the Piper TTS engine are
+#                    ALWAYS compiled (no cargo feature to toggle them,
+#                    plan 1791998742957) — enable/disable is runtime
+#                    config (`stt.backend`, `[stt].enabled`,
+#                    `[tts].enabled`). Only the GPU backend variant is a
+#                    build arg, `BACKEND`:
+#                      - `cpu`     : CPU only (default; no GPU libs).
+#                      - `vulkan`  : Vulkan (needs libvulkan-dev).
+#                      - `cuda`    : CUDA   (needs cuda-nvcc + matching libs).
+#                      - `hipblas` : ROCm/HIP (needs ROCm dev libs).
+#                    For a no-model smoke run, use the same image with
+#                    VOICE_STT_BACKEND=mock VOICE_TTS_ENABLED=false at
+#                    runtime — there is no separate mock image.
+# Stage 2 (runtime): minimal debian-slim with the binary, running as a
+#                    non-root user.
+#
+# Build (default = CPU):
+#   docker build -f Dockerfile.voice -t nagent/nagent-voice-service .
+#
+# Build for Vulkan:
+#   docker build -f Dockerfile.voice --build-arg BACKEND=vulkan \
+#     -t nagent/nagent-voice-service:vulkan .
+#
+# Run (mount a config + a model; the [auth].shared_secret must match the
+# main server's [voice.external].shared_secret):
+#   docker run --rm -p 8081:8081 \
+#     -v $PWD/voice.toml:/etc/nagent/voice.toml:ro \
+#     -v $PWD/ggml-base.bin:/models/ggml-base.bin:ro \
+#     nagent/nagent-voice-service
+
+# ---- Builder --------------------------------------------------------------
+# 1.100 is the workspace toolchain/MSRV, pinned here and in CI
+# (.github/workflows/ci.yml). Edition 2024 needs Rust 1.85+ and `sqlx` 0.9
+# declares `rust-version = "1.94.0"`, so 1.100 is the binding constraint.
+FROM rust:1.100-bookworm AS builder
+
+ARG BACKEND=cpu
+
+ENV CARGO_TERM_COLOR=never \
+    CARGO_HOME=/usr/local/cargo \
+    RUST_BACKTRACE=1
+
+# whisper-rs-sys runs bindgen on whisper.cpp, and bindgen pipes the
+# generated bindings through `rustfmt` when the component is installed
+# (without it, every build logs a non-fatal "Failed to run rustfmt"
+# error). The rust base image ships rustup but not the component.
+RUN rustup component add rustfmt
+
+# libclang-dev is required by whisper-rs-sys' bindgen step, cmake + make
+# by its cmake step that compiles whisper.cpp — the whisper backend is
+# always compiled, so these are unconditional. espeak-ng + libsonic-dev +
+# libpcaudio-dev are the Piper TTS engine's build deps (also always
+# compiled). libvulkan-dev only when BACKEND=vulkan. The CUDA/HIP
+# toolchains are not installed in this base image — supply them via an
+# extended base image if you pick those backends.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        cmake \
+        make \
+        libclang-dev \
+        espeak-ng \
+        libsonic-dev \
+        libpcaudio-dev \
+        libssl-dev \
+        pkg-config \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN if [ "$BACKEND" = "vulkan" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends \
+            libvulkan-dev \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+WORKDIR /build
+
+# Cache dependencies separately from sources so a code change does not
+# invalidate the dependency build.
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+
+# Translate the BACKEND arg into the matching GPU cargo feature on
+# nagent-voice-service. The whisper-rs backend and Piper TTS are always
+# compiled — no feature flag for them.
+RUN case "$BACKEND" in \
+        cpu)     GPU_FEATURES="" ;; \
+        vulkan)  GPU_FEATURES="whisper-rs-vulkan" ;; \
+        cuda)    GPU_FEATURES="whisper-rs-cuda" ;; \
+        hipblas) GPU_FEATURES="whisper-rs-hipblas" ;; \
+        *) echo "unknown BACKEND=$BACKEND (expected cpu|vulkan|cuda|hipblas)" && exit 1 ;; \
+    esac && \
+    if [ -n "$GPU_FEATURES" ]; then \
+        cargo build --release --features "$GPU_FEATURES" -p nagent-voice-service; \
+    else \
+        cargo build --release -p nagent-voice-service; \
+    fi
+
+# ---- Runtime --------------------------------------------------------------
+FROM debian:bookworm-slim AS runtime
+
+ARG BACKEND=cpu
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        libstdc++6 \
+        wget \
+        espeak-ng \
+        libsonic0 \
+        libpcaudio0 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --create-home --uid 1000 --shell /usr/sbin/nologin nagent
+
+# Vulkan loader only when built against Vulkan; CUDA / HIP loaders come
+# from the host driver.
+RUN if [ "$BACKEND" = "vulkan" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends \
+            libvulkan1 \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+WORKDIR /app
+COPY --from=builder /build/target/release/nagent-voice-service /usr/local/bin/nagent-voice-service
+
+# Non-secret defaults; the shared secret comes from the environment
+# (VOICE_AUTH_SHARED_SECRET) or the mounted voice.toml.
+ENV VOICE_BIND_ADDR=0.0.0.0:8081 \
+    RUST_LOG=info,nagent_voice_service=info,stt_core=info
+
+EXPOSE 8081
+USER nagent:nagent
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD wget -qO- http://127.0.0.1:8081/healthz || exit 1
+
+# No --config in the entrypoint: the binary auto-discovers
+# $VOICE_SERVICE_CONFIG, /etc/nagent/voice.toml, ./voice.toml, and falls
+# back to pure env (VOICE_*) when none exists.
+ENTRYPOINT ["/usr/local/bin/nagent-voice-service"]

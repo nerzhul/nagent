@@ -1,10 +1,12 @@
 //! `http::llm_guards` — middleware + helpers shared by every
-//! `/v1/*` route (LLM proxy, agents, documents, TTS, chat-session).
+//! `/v1/*` route (LLM proxy, agents, documents, chat-session).
 //!
 //! Two concerns live here:
 //!
-//! - [`build_rate_limiters`] — build the per-IP STT and LLM token
-//!   buckets from the resolved [`crate::config::Config`].
+//! - [`build_llm_rate_limiter`] — build the per-IP LLM token bucket
+//!   from the resolved [`crate::config::Config`]. (The STT bucket
+//!   moved to `nagent-voice-service` with the voice split, plan
+//!   1791998742957.)
 //! - [`llm_rate_limit_middleware`] — the axum middleware that consumes
 //!   one LLM-bucket token per request, keyed by the peer address from
 //!   `ConnectInfo`.
@@ -65,15 +67,13 @@ pub async fn llm_rate_limit_middleware(
     }
 }
 
-/// Build the per-IP rate limiters from the active configuration. Kept
-/// here (rather than next to `Config`) so the wiring stays in one
+/// Build the per-IP LLM rate limiter from the active configuration.
+/// Kept here (rather than next to `Config`) so the wiring stays in one
 /// place — the limiter is built once per process and shared via
-/// [`crate::AppState`].
-pub fn build_rate_limiters(cfg: &Config) -> (RateLimiter, RateLimiter) {
-    (
-        RateLimiter::new(RateLimitPolicy::stt(cfg.rate_limit.stt_per_min)),
-        RateLimiter::new(RateLimitPolicy::llm(cfg.rate_limit.llm_per_min)),
-    )
+/// [`crate::AppState`]. (The STT limiter lives in `nagent-voice-service`
+/// since the voice split, plan 1791998742957.)
+pub fn build_llm_rate_limiter(cfg: &Config) -> RateLimiter {
+    RateLimiter::new(RateLimitPolicy::llm(cfg.rate_limit.llm_per_min))
 }
 
 /// axum middleware that gates `/v1/*` requests behind the

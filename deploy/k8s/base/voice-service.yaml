@@ -1,0 +1,166 @@
+# nagent-voice-service — the standalone STT (Whisper WebSocket /ws) +
+# TTS (Piper /v1/audio/*) process of the voice split (plan 1791998742957).
+# The main nagent-server Deployment has no voice code and reaches this
+# Service directly (VOICE_EXTERNAL_URL=http://nagent-voice-service:8081);
+# the browser talks to it cross-origin with the JWT minted by
+# GET /api/voice/token (prod overlay exposes it via httproute-voice.yaml
+# on the Traefik Gateway).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nagent-voice-service
+  labels:
+    app.kubernetes.io/name: nagent-voice-service
+    app.kubernetes.io/component: voice-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nagent-voice-service
+      app.kubernetes.io/component: voice-service
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nagent-voice-service
+        app.kubernetes.io/component: voice-service
+    spec:
+      serviceAccountName: nagent-server
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nagent-voice-service
+          image: nagent/nagent-voice-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8081
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: nagent-voice-config
+            # VOICE_AUTH_SHARED_SECRET — same value as the main server's
+            # VOICE_EXTERNAL_SHARED_SECRET. Create with:
+            #   kubectl create secret generic nagent-voice-secrets -n stt \
+            #     --from-literal=shared-secret="$(openssl rand -hex 32)"
+            - secretRef:
+                name: nagent-voice-secrets
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+          volumeMounts:
+            - name: model
+              mountPath: /models
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: model
+          persistentVolumeClaim:
+            claimName: stt-model
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nagent-voice-service
+  labels:
+    app.kubernetes.io/name: nagent-voice-service
+    app.kubernetes.io/component: voice-service
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: nagent-voice-service
+    app.kubernetes.io/component: voice-service
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+      protocol: TCP
+---
+# Defence in depth for the voice service: it only accepts voice traffic
+# from in-namespace pods and the Traefik gateway pods (nagent-server
+# never proxies — the browser connects directly) and only needs DNS
+# egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nagent-voice-service
+  labels:
+    app.kubernetes.io/name: nagent-voice-service
+    app.kubernetes.io/component: voice-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: nagent-voice-service
+      app.kubernetes.io/component: voice-service
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Any pod in this namespace (nagent-server pods + the gateway
+    # controller if it lives here).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: stt
+      ports:
+        - protocol: TCP
+          port: 8081
+    # Traefik pods (prod Gateway/HTTPRoute) — typically a `traefik`
+    # namespace labelled app.kubernetes.io/name=traefik.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8081
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

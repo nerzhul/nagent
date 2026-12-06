@@ -11,6 +11,7 @@ members = [
     "crates/nagent-agents",
     "crates/nagent-tts",
     "crates/nagent-server",
+    "crates/nagent-voice-service",
 ]
 
 [workspace.package]
@@ -61,6 +62,12 @@ dotenvy = "0.15"
 toml = "0.8"
 clap = { version = "4", features = ["derive", "wrap_help"] }
 humantime = "2"
+# HS256 JWT codec for the voice-service split (plan 1791998742957).
+# v9 keeps the stable `encode`/`decode`/`Validation` API and uses
+# `ring` — already in the graph via `webauthn-rs` — as its crypto
+# backend. `default-features = false` drops the PEM/ASN.1 parsing we
+# never use (HMAC secret keys only).
+jsonwebtoken = { version = "9", default-features = false }
 
 [profile.release]
 opt-level = 3

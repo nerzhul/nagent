@@ -54,9 +54,10 @@ export function resolveTtsVoice() {
 }
 
 export function refreshReplayButtonVisibility() {
-  const serverTtsOn = feature("tts");
-  const probeOk = window.__ttsAvailable !== false;
-  const available = serverTtsOn && probeOk;
+  // `/api/features` is authoritative: when it reports `tts: true` the
+  // TTS controls are shown. If the voice service is actually down, the
+  // request fails at use time and the error is surfaced there.
+  const available = feature("tts");
   document.querySelectorAll(".chat-message-replay").forEach((btn) => {
     btn.hidden = !available;
   });

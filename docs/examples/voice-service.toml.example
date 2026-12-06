@@ -1,0 +1,107 @@
+# Example configuration file for `nagent-voice-service` — the
+# standalone STT (Whisper) + TTS (Piper) process of the voice split
+# (plan 1791998742957).
+#
+# Load with:
+#     nagent-voice-service --config /path/to/this.toml
+#
+# The service is stateless: no database, no session store. It
+# authenticates browser traffic with the HMAC-SHA256 JWT minted by
+# `nagent-server` (`GET /api/voice/token`) — the `[auth].shared_secret`
+# MUST be the same value as the main server's
+# `[voice.external].shared_secret`. Generate it once with:
+#     openssl rand -hex 32
+#
+# Precedence (highest wins):
+#   1. Environment variable (or `.env` value).
+#   2. The TOML file passed via `--config`.
+#   3. Hardcoded default.
+#
+# All keys are optional except `[auth].shared_secret`; unknown keys
+# are rejected at load time (`deny_unknown_fields`).
+
+# Address the HTTP/WS server binds to.
+# Env: VOICE_BIND_ADDR
+bind_addr = "0.0.0.0:8081"
+
+# ---------------------------------------------------------------------------
+# Auth — JWT verification (plan 1791998742957)
+# ---------------------------------------------------------------------------
+# `/ws` reads the token from the `?token=` query param; `/v1/audio/*`
+# reads `Authorization: Bearer <token>`. Both are HS256 JWTs minted by
+# nagent-server. `allowed_origins` is the CORS allow-list for browser
+# fetches AND the Origin check on the WS upgrade — empty fails closed
+# (no browser origin accepted).
+#
+# Env: VOICE_AUTH_SHARED_SECRET (required), VOICE_AUTH_TOKEN_AUDIENCE,
+# VOICE_AUTH_EXPECTED_ISSUER, VOICE_AUTH_LEEWAY_SECONDS,
+# VOICE_AUTH_ALLOWED_ORIGINS (comma-separated).
+#
+# [auth]
+# shared_secret = "…same 64 hex chars as nagent-server [voice.external].shared_secret…"   # REQUIRED, ≥ 32 chars
+# token_audience = "nagent-voice"       # must match the server's token_audience
+# expected_issuer = "nagent-server"     # must match the server's issuer
+# leeway_seconds = 30                   # clock-skew tolerance for exp/iat
+# allowed_origins = ["http://localhost:8080"]   # CORS + WS Origin allow-list
+
+# ---------------------------------------------------------------------------
+# STT — Whisper speech-to-text over WebSocket /ws
+# ---------------------------------------------------------------------------
+# Env: VOICE_STT_ENABLED, VOICE_STT_WHISPER_MODEL_PATH.
+#
+# [stt]
+# enabled = true
+# The whisper-rs backend is always compiled in; `backend` only picks
+# between the real whisper model and the in-process mock (tests /
+# smoke runs without a model file).
+# backend = "whisper"                            # "whisper" (default) | "mock"
+# whisper_model_path = "/models/ggml-base.bin"   # REQUIRED when enabled = true and backend = "whisper"
+
+# ---------------------------------------------------------------------------
+# TTS — Piper ONNX, local
+# ---------------------------------------------------------------------------
+# All voices are CC-BY-NC-SA — see README "Text-to-Speech (Piper)"
+# for attribution. Download voices with scripts/download-piper-voices.sh.
+# The model_dir must contain one <voice>.onnx + <voice>.onnx.json pair
+# per voice. When `enabled = false` the /v1/audio/* routes are not
+# registered.
+#
+# Env: VOICE_TTS_ENABLED, VOICE_TTS_MODEL_DIR, VOICE_TTS_VOICE_EN,
+# VOICE_TTS_VOICE_FR, VOICE_TTS_DEFAULT_LANG, VOICE_TTS_LENGTH_SCALE,
+# VOICE_TTS_NOISE_SCALE, VOICE_TTS_NOISE_W, VOICE_TTS_MAX_INPUT_CHARS,
+# VOICE_TTS_SYNTH_CONCURRENCY, VOICE_TTS_SYNTH_MAX_QUEUE,
+# VOICE_TTS_SYNTH_QUEUE_TIMEOUT_MS.
+# (Also: VOICE_SERVICE_CONFIG selects the config file path itself.)
+#
+# [tts]
+# enabled = false
+# model_dir = "/models/piper"
+# voice_en = "en_US-lessac-medium"
+# voice_fr = "fr_FR-upmc-medium"
+# default_lang = "en"                         # "en" or "fr"
+# length_scale = 1.0                          # >1.0 = slower, <1.0 = faster
+# noise_scale = 0.667                         # Piper upstream default
+# noise_w = 0.8                               # Piper upstream default
+# max_input_chars = 2000                      # hard cap per /v1/audio/speech body
+# synth_concurrency = 1                       # max concurrent Piper-rs calls
+# synth_max_queue = 0                         # 0 = unbounded queue
+# synth_queue_timeout_ms = 0                  # 0 = unbounded wait
+
+# ---------------------------------------------------------------------------
+# Limits + rate limits (apply to THIS service)
+# ---------------------------------------------------------------------------
+# Env: VOICE_SERVER_LIMITS_MAX_AUDIO_FRAME_SAMPLES,
+# VOICE_SERVER_LIMITS_REQUIRED_SAMPLE_RATE,
+# VOICE_SERVER_LIMITS_MAX_LANGUAGE_HINT_BYTES,
+# VOICE_SERVER_LIMITS_WS_MAX_CONCURRENT, VOICE_SERVER_LIMITS_WS_MAX_PER_IP,
+# VOICE_SERVER_RATE_LIMITS_STT_PER_MIN.
+#
+# [server.limits]
+# max_audio_frame_samples = 480_000           # 30 s × 16 kHz Float32
+# required_sample_rate = 16_000
+# max_language_hint_bytes = 16
+# ws_max_concurrent = 1024                    # global WS upgrade cap
+# ws_max_per_ip = 16                          # per-IP WS upgrade cap
+#
+# [server.rate_limits]
+# stt_per_min = 120                           # per-IP STT bucket

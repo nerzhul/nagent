@@ -14,39 +14,42 @@ reading"); reviewers must update it whenever the breakdown changes
 
 ## Workspace layout
 
-The workspace has eight crates, listed under `Cargo.toml`
+The workspace has ten crates, listed under `Cargo.toml`
 `[workspace.members]` in dependency order:
 
 | Crate | Role | Layer |
 | --- | --- | --- |
 | `crates/stt-proto` | Wire types and `postcard` codec for the WS protocol. | leaf |
 | `crates/stt-core` | `WhisperBackend` trait, `whisper-rs` implementation, inference worker and queue. | infra |
-| `crates/nagent-support` | Shared small types and utilities (TTL-map, bounded-blocking, sweep-clock) **plus the hardened HTTP egress client** (`egress` module: SSRF pre-flight, hostname allow-list, timeouts, body-size budget) shared by every wire client. | infra |
+| `crates/nagent-support` | Shared small types and utilities (TTL-map, bounded-blocking, sweep-clock, the HS256 JWT facade over `jsonwebtoken` used by the voice split) **plus the hardened HTTP egress client** (`egress` module: SSRF pre-flight, hostname allow-list, timeouts, body-size budget) shared by every wire client. | infra |
 | `crates/nagent-shortcut` | Pure Shortcut REST API v3 client (`ShortcutClient`, token as a parameter, response cache, JSON projections). No LLM / agent dependency, so both `nagent-agents` (chat tools) and `nagent-server` (pure-API dashboard endpoints) share it. | domain |
 | `crates/nagent-github` | Pure GitHub REST API client (`GithubClient`, PAT as a parameter, two-tier response cache — in-process L1 + persistent L2 behind the `GithubCacheStore` trait with ETag revalidation and per-account rate-limit tracking — JSON projections + the PR-dashboard aggregation). Same split as `nagent-shortcut`: shared by the `github_*` chat tools and by `nagent-server`'s pure-API PR dashboard endpoints + repo probe. | domain |
 | `crates/nagent-db` | `Db` wrapper around `sqlx::Pool` plus migrations / row types shared by auth, credentials, documents, and the `github_cache` L2 table. | infra |
 | `crates/nagent-blueprints` | Pure blueprint pipeline engine (plan 1796228370881): graph model, validation (DAG/ports/caps), topological execution, `{{port}}` template rendering with the untrusted-input fence. Runtime primitives (LLM, external fetchers) are injected behind its `Runtime` trait; only `nagent-server` depends on it. | domain |
 | `crates/nagent-agents` | Chat-agent subsystem (§2). Pure: no dependency on `nagent-server`, `sqlx`, or `whisper-rs`. Re-exports `nagent_support::egress` as its own `egress` module, `nagent_shortcut::ShortcutConfig` as `ShortcutAgentConfig`, and `nagent_github::GithubConfig` as `GithubAgentConfig`. | domain |
-| `crates/nagent-server` | The `axum` HTTP/WebSocket server (§1, §3). The only binary in the workspace. | transport |
+| `crates/nagent-tts` | Piper TTS engine behind a plain `TtsSettings` projection (plus the mock synthesizer for tests). | infra |
+| `crates/nagent-server` | The `axum` HTTP server (§1, §3). One of the two binaries in the workspace — voice-less by construction since the voice split (plan 1791998742957). | transport |
+| `crates/nagent-voice-service` | The standalone STT (Whisper WebSocket `/ws`) + TTS (`/v1/audio/*`) binary (§1.4). The other binary in the workspace. Stateless; authenticates browser traffic with the HMAC JWT minted by `nagent-server`. | transport |
 
-Dependency direction is strictly top-down: `nagent-server` is the
-only crate that pulls in `nagent-agents` and `nagent-db`. Agents
+Dependency direction is strictly top-down: `nagent-server` and
+`nagent-voice-service` are the only binaries; `nagent-server` pulls
+in `nagent-agents` and `nagent-db`, while `nagent-voice-service`
+pulls in `stt-proto` / `stt-core` / `nagent-tts`. Agents
 reach the credentials and documents subsystems exclusively through the
 `SecretSource` and `DocumentSource` capability traits so the crate
 boundary stays clean (see §2.2).
 
-## 1. API (HTTP / WebSocket transport)
+## 1. API (HTTP transport)
 
 **Files:** `crates/nagent-server/src/http/`,
 `crates/nagent-server/src/app.rs`,
-`crates/nagent-server/src/main.rs`,
-`crates/nagent-server/src/stt/`.
+`crates/nagent-server/src/main.rs`.
 
 The API layer is the `axum::Router` assembled by
 [`http::build_router`](../../crates/nagent-server/src/http/mod.rs)
 from a set of `mount_*` helpers, one per subsystem. The router is
-the composition root for every external surface; nothing else in
-the codebase reaches the network.
+the composition root for every external surface of the main server;
+nothing else in the codebase reaches the network.
 
 ### 1.1 Composition
 
@@ -80,8 +83,7 @@ the codebase reaches the network.
    - `mount_llm_proxy` — `POST /v1/chat/completions`, `GET /v1/models`.
    - `mount_documents` — Discussion-mode document upload/download.
    - `mount_chat_sessions` — `POST /v1/chat/session` (chat-session id mint) plus the `/v1/chat/session/:sid/messages*` family and `POST /v1/chat/session/:sid/fork` (plan C5: conversation forking — mint + bind a new session id and copy the parent's prefix into it).
-   - `mount_tts` — `POST /v1/audio/speech`, `GET /v1/audio/voices`.
-   - `GET /ws` — the STT WebSocket upgrade.
+   - `GET /api/voice/token` — mints the short-lived HS256 JWT the browser presents to the external `nagent-voice-service` (§1.4). Always mounted; 503 if `[voice.external]` is missing (boot already fails in that case).
 3. **Auth subtree** (when `auth.enabled = true`) — login routes
    (`/api/auth/login/*`) merge into `public`; identity routes
    (`/api/me`, `/api/me/preferences`, `POST /api/me/settings/export`
@@ -100,11 +102,13 @@ the codebase reaches the network.
 [`AppState`](../../crates/nagent-server/src/state.rs) is a single
 `Arc`-shared struct built once per process by
 [`app::build_app`](../../crates/nagent-server/src/app.rs). It is
-composed of sub-state groups (`SttState`, `LlmState`, `AuthState`,
-`DocumentsState`, `ChatSessionsState`, `TtsState`, agents,
-services). Every axum handler extracts its sub-state through
+composed of sub-state groups (`LlmState`, `AuthState`,
+`DocumentsState`, `ChatSessionsState`, agents, services). Every axum
+handler extracts its sub-state through
 `FromRef<Arc<AppState>>`, so the whole router keeps the
 `Router<Arc<AppState>>` type without per-handler state plumbing.
+There is no `SttState` / `TtsState` here: the voice pipeline lives
+in `nagent-voice-service` (§1.4).
 
 `AppState` is `Clone`-cheap: every sub-state group is internally an
 `Arc<...>`, and `Arc::clone` is the only work the clone does. That
@@ -118,14 +122,46 @@ The subsystems it stitches together:
 
 | Subsystem | Module | Role |
 | --- | --- | --- |
-| STT | `stt/` | WebSocket upgrade, session map, whisper backend, watchdog. Runtime-gated by `[stt].enabled` / `STT_ENABLED` — when off, the `/ws` route is not registered and `AppState.stt` is `None`. |
 | LLM proxy | `llm/` | Optional OpenAI-compatible proxy to a local LLM or a hosted provider. The `internal` instance provider comes from `[llm].provider` (`ollama` / `mistral` / `anthropic` / `openai-compatible`); per-user providers are managed via `/api/llm/providers` (`llm/providers.rs`, resolved per request by `llm/resolve.rs`). `llm/provider.rs` + `llm/anthropic.rs` adapt the wire format per provider. Hosts the tool loop (§3). |
 | Agents | `agents/` + `nagent-agents` | Chat-agent subsystem (§2). |
 | MCP client | `mcp/` + `nagent-agents/src/agents/mcp/` | Remote MCP servers (streamable HTTP, official `rmcp` SDK) projected into the agent registry as `mcp_<server>_<tool>` agents. Operator-level servers from `[agents.mcp].servers[]` at boot + per-user servers from the `mcp_servers` table (migration `0016`) at request time. Feature `mcp-agent`; when off, `AppState.mcp` is `None` and the `/v1/mcp/servers*` routes are not mounted. |
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |
 | Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `blueprints/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user blueprints / tasks / run history (`blueprints`, `tasks`, `blueprint_runs` tables via migration `0020`, plan 1796228370881; replaced `saved_prompts`). |
-| TTS | `tts/` | Local Piper text-to-speech engine. Runtime-gated by `[tts].enabled` / `TTS_ENABLED`. |
+| Voice token | `http/voice_token.rs` | `GET /api/voice/token` mints the browser JWT for the external voice service (§1.4). `voice_embedded` is always `false` in `/api/features`; `stt` / `tts` report whether `[voice.external]` is configured. |
 | Static frontend | `static/`, `static_assets.rs` | Vendored UI served by the static handler. Release builds embed it into the binary (rust-embed); debug builds read `src/static/` from disk per request, so a front-only edit needs no recompile — just reload the page. |
+
+### 1.4 Voice service (STT + TTS, external process)
+
+Since the voice split (plan 1791998742957) the main server never
+compiles voice code — there is no embedded mode and no cargo feature
+to toggle. `crates/nagent-voice-service` is a second binary that
+serves the exact routes the server used to serve in-process. Its
+whisper-rs STT backend and Piper TTS engine are always compiled in as
+well; on/off is runtime config (`[stt].enabled`, `stt.backend`,
+`[tts].enabled`), and only the `whisper-rs-*` GPU variants are
+build-time cargo features:
+
+- `GET /ws?token=<jwt>` — the STT WebSocket (same `stt-proto` wire as
+  before: `BackendInfo` first frame, `StartSession` / `AudioFrame` /
+  `EndSession` in, `PartialTranscript` / `FinalTranscript` out). The
+  whisper backend, worker pool, session map, result router and
+  watchdog live in its `src/stt/`.
+- `POST /v1/audio/speech`, `GET /v1/audio/voices` — the Piper TTS
+  routes (`src/tts_routes.rs` over `nagent-tts`).
+- `GET /healthz` — liveness probe.
+
+Auth flow: the browser loads the page from `nagent-server` (cookie
+session), calls `GET /api/voice/token`, and the server mints an
+HS256 JWT (`{ iss, aud, sub=session_id, iat, exp }`, signed with
+`[voice.external].shared_secret`, codec in `nagent-support::jwt`
+over `jsonwebtoken`). The frontend stores it in
+`window.__voiceConfig` and the voice service verifies it on every
+request — `?token=` on `/ws`, `Authorization: Bearer` on
+`/v1/audio/*` — against `[auth].shared_secret` in its own
+`voice.toml`, plus an `Origin` check against `[auth].allowed_origins`
+(CORS). The service is stateless (no DB) and listens on `:8081` by
+default. The main server refuses to boot without `[voice.external]`
+(fail-closed).
 
 ## 2. Agents (chat-agent subsystem)
 

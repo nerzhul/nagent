@@ -15,9 +15,20 @@
 #   2. The TOML file(s) above, layered later-overrides-earlier.
 #   3. Hardcoded default baked into the binary.
 #
-# All keys are optional; unknown keys / sub-tables are rejected at load
-# time (`deny_unknown_fields`) so a typo never silently reverts to a
-# default.
+# All keys are optional EXCEPT [voice.external] (see below); unknown
+# keys / sub-tables are rejected at load time (`deny_unknown_fields`)
+# so a typo never silently reverts to a default.
+#
+# Since the voice split (plan 1791998742957) `nagent-server` never
+# compiles the STT/TTS pipeline: it serves the web UI, the LLM proxy
+# and the agents, and the browser reaches the standalone
+# `nagent-voice-service` directly with a JWT minted by
+# `GET /api/voice/token`. The server refuses to boot without
+# `[voice.external]` (see the dedicated section below). All STT/TTS
+# knobs live in the voice service's own `voice.toml`
+# (docs/examples/voice-service.toml.example) — `[stt]` / `[tts]` /
+# audio limits under `[server]` no longer exist here and are rejected
+# as unknown keys at boot.
 
 # ---------------------------------------------------------------------------
 # Server
@@ -25,22 +36,14 @@
 
 # [server]
 # bind_addr = "0.0.0.0:8080"
-# max_queue = 32
-# session_idle_timeout_ms = 30_000
-# infer_timeout_ms = 30_000
 
 # ---------------------------------------------------------------------------
-# WebSocket frame limits + HTTP transport guardrails (plan S-1)
+# HTTP transport guardrails (plan S-1)
 # ---------------------------------------------------------------------------
 
 # [server.limits]
-# max_audio_frame_samples = 480_000        # 30 s × 16 kHz Float32
-# required_sample_rate = 16_000
-# max_language_hint_bytes = 16
 # request_timeout_ms = 30_000              # TimeoutLayer on non-streaming routes
 # body_limit_bytes = 2_097_152             # DefaultBodyLimit on /v1/* and /api/*
-# ws_max_concurrent = 1024                 # global WS upgrade cap
-# ws_max_per_ip = 16                       # per-IP WS upgrade cap
 
 # ---------------------------------------------------------------------------
 # Origin / Host allow-list (plan S-2)
@@ -58,11 +61,10 @@
 # origins = ["https://nagent.example.com"]
 
 # ---------------------------------------------------------------------------
-# Per-source-IP rate limits
+# Per-source-IP rate limit (LLM proxy)
 # ---------------------------------------------------------------------------
 
 # [server.rate_limits]
-# stt_per_min = 120
 # llm_per_min = 30
 
 # ---------------------------------------------------------------------------
@@ -333,52 +335,30 @@
 # timeout_ms = 8_000
 
 # ---------------------------------------------------------------------------
-# Text-to-speech (Piper ONNX, local)
+# Voice split — external voice service (plan 1791998742957) — REQUIRED
 # ---------------------------------------------------------------------------
-# All voices are CC-BY-NC-SA — see README "Text-to-Speech (Piper)" section
-# for attribution. Download voices with scripts/download-piper-voices.sh.
+# nagent-server has no in-process STT/TTS pipeline anymore. The
+# speech-to-text WebSocket (/ws) and the Piper TTS routes (/v1/audio/*)
+# are served by the standalone `nagent-voice-service` binary, and the
+# browser authenticates against it with a short-lived HMAC-SHA256 JWT
+# minted by `GET /api/voice/token` on this server. Boot FAILS without
+# this section (fail-closed).
 #
-# The model_dir must contain one <voice>.onnx + <voice>.onnx.json pair per
-# voice. When `enabled = false` the /v1/audio/* routes are not registered and
-# the discussion-mode "Read response aloud" UI shows no checkbox.
+# Generate the shared secret once and copy the SAME value into the
+# voice service's voice.toml ([auth].shared_secret):
+#     openssl rand -hex 32
 #
-# [tts]
-# enabled = false
-# model_dir = "./models/piper"
-# voice_en = "en_US-lessac-medium"            # English voice id
-# voice_fr = "fr_FR-upmc-medium"              # French voice id
-# default_lang = "en"                         # "en" or "fr" (used when the request omits a lang)
-# length_scale = 1.0                          # >1.0 = slower, <1.0 = faster (overridable per request)
-# noise_scale = 0.667                         # Piper upstream default; controls variability
-# noise_w = 0.8                               # Piper upstream default; controls phoneme variability
-# max_input_chars = 2000                      # hard cap per /v1/audio/speech request body
-# synth_concurrency = 1                       # max concurrent Piper-rs calls on the bounded blocking pool (plan R4a)
-# synth_max_queue = 64                        # max callers queued for a synth permit (plan R1a); 0 = unbounded
-# synth_queue_timeout_ms = 5000               # max wait for a synth permit in ms (plan R1a); 0 = unbounded
-
-# ---------------------------------------------------------------------------
-# WebSocket STT pipeline (Whisper)
-# ---------------------------------------------------------------------------
-# Runtime master switch + the Whisper model path for the speech-to-text
-# pipeline. The model path used to live under `[server]` but it belongs
-# to the same subsystem as the runtime `enabled` switch, so the two now
-# share this section. The env-var name (`WHISPER_MODEL_PATH`) is kept
-# stable for back-compat with deployments that pre-date the move.
+# Env overrides: VOICE_EXTERNAL_URL / _WS_URL / _HTTP_URL /
+# _SHARED_SECRET / _TOKEN_AUDIENCE / _TOKEN_TTL_SECONDS / _ISSUER.
 #
-# When `enabled = false` the `/ws` upgrade route is not registered, the
-# whisper backend is not built, `whisper_model_path` is IGNORED (no
-# model required to boot a server that never speaks to Whisper), and
-# the frontend hides every STT control (mic button, language picker,
-# voice oscilloscope, in both Transcript and Discussion modes). Useful
-# for headless deployments, CI runs, and dev boxes without a microphone
-# device. Mirrors how `[tts].enabled` works on the TTS side.
-#
-# When `enabled = true` (the default) `whisper_model_path` is required
-# (env: `WHISPER_MODEL_PATH`).
-#
-# [stt]
-# enabled = true                              # default: true (preserves historical behaviour)
-# whisper_model_path = "/models/ggml-base.bin"   # required when enabled (env or TOML)
+# [voice.external]
+# url = "http://127.0.0.1:8081"            # base URL of the voice service
+# ws_url = "ws://127.0.0.1:8081/ws"        # default: derived from url (http→ws, https→wss, +/ws)
+# http_url = "http://127.0.0.1:8081"       # default: derived from url
+# shared_secret = "…64 hex chars…"         # REQUIRED, ≥ 32 chars
+# token_audience = "nagent-voice"          # JWT aud claim
+# token_ttl_seconds = 86400                # JWT lifetime (24 h default)
+# issuer = "nagent-server"                 # JWT iss claim
 
 # ---------------------------------------------------------------------------
 # Authentication & user identity (PR1)

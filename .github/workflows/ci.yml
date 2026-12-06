@@ -33,39 +33,43 @@ jobs:
             crates/nagent-agents
             crates/nagent-tts
             crates/nagent-server
+            crates/nagent-voice-service
+
+      # System build deps for the voice backends, which are ALWAYS
+      # compiled into nagent-voice-service (plan 1791998742957 — no
+      # cargo feature toggles them anymore): whisper-rs-sys needs
+      # libclang-dev (bindgen) + cmake/make (whisper.cpp), the Piper
+      # TTS engine needs espeak-ng + libsonic-dev + libpcaudio-dev, and
+      # the TLS stack needs libssl-dev + pkg-config. Must be installed
+      # before ANY cargo command below, including the default-features
+      # workspace check.
+      - name: Install voice backend build deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+          libclang-dev cmake make espeak-ng libsonic-dev libpcaudio-dev libssl-dev pkg-config
 
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
 
       # Default-features check over the whole workspace: a plain
       # `cargo check` must keep compiling, so feature-gated code cannot
-      # drift out of sync with the no-feature build.
+      # drift out of sync with the no-feature build. The workspace
+      # includes nagent-voice-service with the real whisper + Piper
+      # backends compiled in.
       - name: cargo check (default features, whole workspace)
         run: cargo check --workspace --all-targets
 
       # Widest feature set a plain ubuntu-latest runner can compile:
-      # every chat agent plus the CPU whisper backend. Excluded on
-      # purpose: the GPU backends (`whisper-rs-vulkan/cuda/hipblas`,
-      # need Vulkan/CUDA/ROCm toolchains) and `tts` (needs espeak-ng +
-      # libsonic at link time). libclang is required by whisper-rs-sys'
-      # bindgen step.
-      - name: Install libclang (whisper-rs-sys bindgen)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev
-
-      - name: cargo check (all CI-buildable features)
-        run: cargo check --workspace --all-targets --features all-agents,real-backend
-
-      # Feature combo used by the headless image
-      # (`docker build --build-arg BACKEND=mock --build-arg AGENTS=all`):
-      # all agents, no real Whisper backend. Must compile without libclang.
-      - name: cargo check (headless combo, all-agents without real-backend)
+      # every chat agent (`all-agents`). Excluded on purpose: the GPU
+      # backends (`whisper-rs-vulkan/cuda/hipblas`, need
+      # Vulkan/CUDA/ROCm toolchains).
+      - name: cargo check (all-agents)
         run: cargo check --workspace --all-targets --features all-agents
 
       - name: cargo clippy (default features)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: cargo clippy (all CI-buildable features)
-        run: cargo clippy --workspace --all-targets --features all-agents,real-backend -- -D warnings
+      - name: cargo clippy (all-agents)
+        run: cargo clippy --workspace --all-targets --features all-agents -- -D warnings
 
       - name: cargo test (default features)
         run: cargo test --workspace
@@ -122,23 +126,40 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      # Build the runtime image but DO NOT push it — the build
-      # cache is enough for Syft to inspect the resulting image.
-      # `--load` exports it to the local Docker daemon so Syft can
-      # read layers directly.
+      # Build the runtime images but DO NOT push them — the build
+      # cache is enough for Syft to inspect the resulting images.
+      # `--load` exports them to the local Docker daemon so Syft can
+      # read layers directly. Since the voice split (plan 1791998742957)
+      # the server image carries no voice code; the STT/TTS binaries live
+      # in the voice image built from Dockerfile.voice, which always
+      # compiles the whisper + Piper backends (their system build deps
+      # are installed inside the image build, so the runner itself
+      # needs nothing).
       # NOTE: `docker/buildx-action` no longer exists upstream (the repo
       # returns 404), so drive the builder created by
       # `docker/setup-buildx-action` directly with the buildx CLI.
-      - name: Build runtime image (cpu backend, no push)
+      - name: Build main server image (voice-less, all agents, no push)
         run: |
           docker buildx build \
             --builder "${{ steps.buildx.outputs.name }}" \
             --file Dockerfile \
-            --build-arg BACKEND=cpu \
+            --build-arg AGENTS=all \
             --cache-from type=gha \
             --cache-to type=gha,mode=max \
             --load \
             --tag nagent/nagent-server:sbom \
+            .
+
+      - name: Build voice service image (cpu backend, no push)
+        run: |
+          docker buildx build \
+            --builder "${{ steps.buildx.outputs.name }}" \
+            --file Dockerfile.voice \
+            --build-arg BACKEND=cpu \
+            --cache-from type=gha \
+            --cache-to type=gha,mode=max \
+            --load \
+            --tag nagent/nagent-voice-service:sbom \
             .
 
       - name: Install Syft
@@ -157,15 +178,30 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      # Validate the headless image path (BACKEND=mock compiles no
-      # whisper.cpp, so this needs neither libclang nor a GPU toolchain).
+      - name: Install Syft (voice service image)
+        uses: anchore/sbom-action@v0
+        with:
+          format: cyclonedx-json@1.5
+          artifact-name: nagent-voice-service.sbom.cdx.json
+          image: nagent/nagent-voice-service:sbom
+          output-file: syft-sbom-voice.cdx.json
+
+      - name: Upload Syft SBOM (voice service)
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-syft-voice
+          path: syft-sbom-voice.cdx.json
+          retention-days: 30
+          if-no-files-found: error
+
+      # Validate the headless image path: the server image is voice-less
+      # by construction (plain `docker build --build-arg AGENTS=all`).
       # Build only, no push, no SBOM.
-      - name: Build headless image (mock backend, all agents, no push)
+      - name: Build headless main server image (no push)
         run: |
           docker buildx build \
             --builder "${{ steps.buildx.outputs.name }}" \
             --file Dockerfile \
-            --build-arg BACKEND=mock \
             --build-arg AGENTS=all \
             --cache-from type=gha \
             --cache-to type=gha,mode=max \

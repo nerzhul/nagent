@@ -1,17 +1,16 @@
 //! `http::origin_guard` — plan S-2: `Origin` / `Host` validation.
 //!
-//! Browsers do not apply CORS to WebSocket upgrades, so a public
-//! deployment of `nagent-server` is wide-open to cross-site
-//! WebSocket hijacking (CSWSH) and DNS-rebinding when the bind
-//! address is reachable. With `auth.enabled = false` (the default)
-//! this is the cheapest attack: any web page the user visits can
-//! open `ws://localhost:8080/ws` and start streaming audio through
-//! the inference pipeline.
+//! A public deployment of `nagent-server` is exposed to cross-site
+//! request forgery and DNS-rebinding when the bind address is
+//! reachable. (The WebSocket STT pipeline no longer lives in this
+//! binary — plan 1791998742957 moved it to `nagent-voice-service`,
+//! which runs its own Origin check — but the HTTP routes still need
+//! the same guard.)
 //!
 //! ## What this module enforces
 //!
 //! - **`Origin` on state-changing routes**: every `POST` / `PUT` /
-//!   `PATCH` / `DELETE` / WebSocket upgrade must carry an `Origin`
+//!   `PATCH` / `DELETE` must carry an `Origin`
 //!   header that matches the operator-configured allow-list. Same-
 //!   origin requests always pass; cross-origin requests get
 //!   `403 Forbidden` with no body (the planner surfaces "no body"
@@ -22,11 +21,6 @@
 //!   `[server].allowed_origins` operator override. A request with
 //!   a forged `Host` (DNS-rebinding attempt) is rejected with
 //!   `421 Misdirected Request` so the browser can recover.
-//! - **WebSocket upgrades**: subject to the same `Origin` check as
-//!   state-changing routes plus the `Host` check. The check runs
-//!   at the HTTP layer, before `WebSocketUpgrade` consumes the
-//!   request — a rejected upgrade is a plain `403` rather than a
-//!   WS close frame that operators would have to decode.
 //!
 //! ## Defaults
 //!
@@ -56,7 +50,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tracing::warn;
@@ -262,12 +256,6 @@ pub fn evaluate_with(
 /// Wired to the protected subtree in [`crate::http::build_router`]
 /// via [`axum::middleware::from_fn_with_state`]. The state type
 /// matches the rest of the protected subtree (`Arc<AppState>`).
-/// WebSocket upgrades are subject to the Origin check (a WS
-/// handshake is a GET with `Upgrade: websocket`, which is *not*
-/// a state-changing method; the WS branch in
-/// [`crate::stt::ws_handler::ws_upgrade`] calls [`evaluate`]
-/// explicitly so the upgrade is rejected before the handshake
-/// runs).
 pub async fn origin_guard_middleware(
     State(state): State<Arc<AppState>>,
     req: Request,
@@ -319,92 +307,6 @@ pub async fn origin_guard_middleware(
                 "rejected: Host header does not match the allow-list"
             );
             misdirected_host_response()
-        }
-    }
-}
-
-/// Helper used by the WebSocket upgrade handler: the WS branch
-/// needs the same `Origin` / `Host` check without going through the
-/// axum middleware extractor stack. Returns `Ok(())` if the upgrade
-/// is allowed, `Err(response)` otherwise — the caller short-
-/// circuits and returns the response as the HTTP upgrade reply.
-///
-/// `evaluate` classifies a plain GET as exempt from the Origin
-/// check, which is the right behaviour for browser navigation
-/// but the wrong one for CSWSH, where the attacker opens a
-/// WebSocket from a third-party origin. The WS upgrade is
-/// effectively a state-changing operation (it starts an
-/// authenticated audio stream), so this fn flags the request as
-/// state-changing via the explicit `requires_origin = true`
-/// parameter.
-pub fn check_ws_upgrade(
-    headers: &HeaderMap,
-    bind_host: &str,
-    cfg: &Config,
-) -> Result<(), Box<Response>> {
-    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-    // The WS handler already knows the peer IP, so it can
-    // reconstruct the expected host:port. When the operator is
-    // behind a reverse proxy the `Host` header is rewritten to the
-    // public hostname; the `allowed_hosts` derivation in
-    // [`build_allowed_hosts`] mirrors that case.
-    match evaluate_ws_upgrade(Some(bind_host), origin, cfg) {
-        Decision::Allow => Ok(()),
-        Decision::ForbiddenOrigin => Err(Box::new(forbidden_origin_response())),
-        Decision::MisdirectedHost => Err(Box::new(misdirected_host_response())),
-    }
-}
-
-/// Same as [`evaluate`] but with the Origin check always enforced
-/// (a WebSocket upgrade is effectively a state-changing operation
-/// for CSWSH purposes — see [`check_ws_upgrade`]).
-pub fn evaluate_ws_upgrade(host: Option<&str>, origin: Option<&str>, cfg: &Config) -> Decision {
-    let (allowed_origins, _) = build_allowed_origins(cfg);
-    let allowed_hosts = build_allowed_hosts(cfg, &allowed_origins);
-    evaluate_ws_upgrade_with(host, origin, &allowed_origins, &allowed_hosts)
-}
-
-/// Pre-computed allow-lists flavour of [`evaluate_ws_upgrade`].
-pub fn evaluate_ws_upgrade_with(
-    host: Option<&str>,
-    origin: Option<&str>,
-    allowed_origins: &[String],
-    allowed_hosts: &[String],
-) -> Decision {
-    // Host check — same as `evaluate_with`.
-    if let Some(h) = host {
-        let h_norm = h.trim().to_ascii_lowercase();
-        let h_no_port = h_norm.split(':').next().unwrap_or(&h_norm).to_string();
-        let allowed = allowed_hosts.iter().any(|entry| {
-            let entry = entry.to_ascii_lowercase();
-            entry == h_norm
-                || entry.split(':').next().unwrap_or(&entry) == h_no_port
-                || entry == h_no_port
-        });
-        if !allowed {
-            return Decision::MisdirectedHost;
-        }
-    }
-    // Origin check — always required when the request carries
-    // one (a browser always sends Origin on a cross-origin WS
-    // upgrade). When Origin is absent we fall back to the same
-    // rule as state-changing HTTP routes: a missing Origin on a
-    // Host that matches the allow-list is a programmatic client
-    // (curl, the test harness, server-to-server), not a CSWSH
-    // attempt. The browser can never omit Origin on a cross-site
-    // request — it always sends it.
-    match origin {
-        None => match host {
-            Some(_) => Decision::Allow,
-            None => Decision::ForbiddenOrigin,
-        },
-        Some(o) => {
-            let o_norm = normalise_origin(o);
-            if !allowed_origins.iter().any(|entry| entry == &o_norm) {
-                Decision::ForbiddenOrigin
-            } else {
-                Decision::Allow
-            }
         }
     }
 }
@@ -468,36 +370,23 @@ mod tests {
     }
 
     fn minimal_config() -> Config {
-        // `Config::default()` requires a model path; construct the
-        // minimum that satisfies `Config`'s invariants without
-        // pulling in env / TOML parsing.
+        // Construct the minimum `Config` without pulling in env /
+        // TOML parsing.
         Config {
             bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080),
-            max_queue: 32,
-            inference_workers: None,
-            session_idle_timeout: std::time::Duration::from_secs(30),
-            infer_timeout: std::time::Duration::from_secs(30),
             limits: crate::config::LimitsConfig::default(),
             rate_limit: crate::config::RateLimitConfig::default(),
             trusted_proxies: crate::config::TrustedProxiesConfig::default(),
             llm: crate::config::LlmConfig::default(),
             chat: crate::config::ChatConfig::default(),
             agents: crate::config::AgentConfig::default(),
-            stt: crate::config::SttConfig {
-                // The Origin/Host tests don't dial the
-                // WebSocket; the path just needs to be set so
-                // `SttConfig::from_env_with_toml` doesn't
-                // trip. Inert otherwise.
-                whisper_model_path: std::path::PathBuf::from("/tmp/fake.bin"),
-                ..crate::config::SttConfig::default()
-            },
-            tts: crate::config::TtsConfig::default(),
             auth: crate::config::AuthConfig::default(),
             documents: crate::config::DocumentsConfig::default(),
             blueprints: crate::config::BlueprintsConfig::default(),
             allowed_origins: crate::config::AllowedOriginsConfig::default(),
             x_oauth: crate::config::XOAuthConfig::default(),
             shortcut_oauth: crate::config::ShortcutOAuthConfig::default(),
+            voice: crate::config::VoiceConfig::default(),
         }
     }
 

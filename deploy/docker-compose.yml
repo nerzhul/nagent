@@ -1,38 +1,66 @@
-# Local docker-compose for nagent-server.
+# Local docker-compose for the nagent split deployment (plan 1791998742957):
+# nagent-server (web UI + LLM proxy + agents, voice-less) on :8080 and
+# nagent-voice-service (STT WebSocket + TTS) on :8081. The two share one
+# HMAC secret: VOICE_SHARED_SECRET (required) is mapped to
+# VOICE_EXTERNAL_SHARED_SECRET on the server and VOICE_AUTH_SHARED_SECRET
+# on the voice service.
 #
-# Profiles:
-#   - cpu          : no GPU, CPU-only real backend. The image is built with
-#                    `--build-arg BACKEND=cpu`. WHISPER_MODEL_PATH still has
-#                    to point at a real ggml model — there is no mock here.
+# Profiles (pick exactly one):
+#   - cpu          : no GPU, CPU-only whisper backend (BACKEND=cpu). A real
+#                    ggml model is still required.
 #   - gpu-vulkan   : Vulkan GPU passthrough (/dev/dri). BACKEND=vulkan.
 #   - gpu-nvidia   : NVIDIA GPU via nvidia-container-toolkit. BACKEND=cuda.
 #   - gpu-amd      : AMD GPU via /dev/kfd and /dev/dri. BACKEND=hipblas.
 #
-# Usage:
-#   docker compose --profile gpu-vulkan up
+# The whisper backend and Piper TTS are always compiled into the image
+# (no cargo feature / build arg to toggle them); for a no-model smoke run
+# keep the cpu profile and set VOICE_STT_BACKEND=mock VOICE_TTS_ENABLED=false.
 #
-# For the cpu profile no GPU libs are needed at build or run time.
-# For mock-backend iteration without a model, use `make run-mock` instead.
+# Usage:
+#   VOICE_SHARED_SECRET=$(openssl rand -hex 32) \
+#     docker compose --profile cpu up
+
+x-voice-service-base: &voice-service-base
+  image: nagent/nagent-voice-service:dev
+  restart: unless-stopped
+  ports:
+    - "8081:8081"
+  environment:
+    VOICE_BIND_ADDR: 0.0.0.0:8081
+    RUST_LOG: ${RUST_LOG:-info,nagent_voice_service=debug,stt_core=debug}
+    VOICE_AUTH_SHARED_SECRET: ${VOICE_SHARED_SECRET:?set VOICE_SHARED_SECRET (openssl rand -hex 32)}
+    VOICE_AUTH_ALLOWED_ORIGINS: ${VOICE_ALLOWED_ORIGINS:-http://localhost:8080}
+    VOICE_STT_ENABLED: "true"
+    VOICE_STT_WHISPER_MODEL_PATH: /models/ggml-base.bin
+    VOICE_TTS_ENABLED: ${VOICE_TTS_ENABLED:-false}
+    VOICE_TTS_MODEL_DIR: /models/piper
+  volumes:
+    - ${HOST_MODEL_PATH:-./models}:/models:ro
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/healthz"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 30s
 
 services:
   nagent-server:
-    profiles: ["cpu"]
+    profiles: ["cpu", "gpu-vulkan", "gpu-nvidia", "gpu-amd"]
     image: nagent/nagent-server:dev
     build:
       context: .
       dockerfile: Dockerfile
       args:
-        BACKEND: cpu
+        AGENTS: all
     container_name: nagent-server
     restart: unless-stopped
     ports:
       - "8080:8080"
     environment:
       BIND_ADDR: 0.0.0.0:8080
-      WHISPER_MODEL_PATH: ${WHISPER_MODEL_PATH:-/models/ggml-base.bin}
-      RUST_LOG: ${RUST_LOG:-info,nagent_server=debug,stt_core=debug}
-    volumes:
-      - ${HOST_MODEL_PATH:-./models}:/models:ro
+      RUST_LOG: ${RUST_LOG:-info,nagent_server=debug}
+      VOICE_EXTERNAL_URL: http://nagent-voice-service:8081
+      VOICE_EXTERNAL_SHARED_SECRET: ${VOICE_SHARED_SECRET:?set VOICE_SHARED_SECRET (openssl rand -hex 32)}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 30s
@@ -40,70 +68,54 @@ services:
       retries: 3
       start_period: 20s
 
-  nagent-server-vulkan:
-    profiles: ["gpu-vulkan"]
-    image: nagent/nagent-server:dev
+  nagent-voice-service-cpu:
+    <<: *voice-service-base
+    profiles: ["cpu"]
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.voice
+      args:
+        BACKEND: cpu
+    container_name: nagent-voice-service
+
+  nagent-voice-service-vulkan:
+    <<: *voice-service-base
+    profiles: ["gpu-vulkan"]
+    build:
+      context: .
+      dockerfile: Dockerfile.voice
       args:
         BACKEND: vulkan
-    container_name: nagent-server-vulkan
-    restart: unless-stopped
-    ports:
-      - "8080:8080"
-    environment:
-      BIND_ADDR: 0.0.0.0:8080
-      WHISPER_MODEL_PATH: ${WHISPER_MODEL_PATH:-/models/ggml-base.bin}
-      RUST_LOG: ${RUST_LOG:-info,nagent_server=debug,stt_core=debug}
-    volumes:
-      - ${HOST_MODEL_PATH:-./models}:/models:ro
+    container_name: nagent-voice-service
     devices:
       - /dev/dri:/dev/dri
     group_add:
       - video
       - render
 
-  nagent-server-nvidia:
+  nagent-voice-service-nvidia:
+    <<: *voice-service-base
     profiles: ["gpu-nvidia"]
-    image: nagent/nagent-server:dev
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.voice
       args:
         BACKEND: cuda
-    container_name: nagent-server-nvidia
-    restart: unless-stopped
+    container_name: nagent-voice-service
     runtime: nvidia
-    ports:
-      - "8080:8080"
     environment:
-      BIND_ADDR: 0.0.0.0:8080
-      WHISPER_MODEL_PATH: ${WHISPER_MODEL_PATH:-/models/ggml-base.bin}
-      RUST_LOG: ${RUST_LOG:-info,nagent_server=debug,stt_core=debug}
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
-    volumes:
-      - ${HOST_MODEL_PATH:-./models}:/models:ro
 
-  nagent-server-amd:
+  nagent-voice-service-amd:
+    <<: *voice-service-base
     profiles: ["gpu-amd"]
-    image: nagent/nagent-server:dev
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.voice
       args:
         BACKEND: hipblas
-    container_name: nagent-server-amd
-    restart: unless-stopped
-    ports:
-      - "8080:8080"
-    environment:
-      BIND_ADDR: 0.0.0.0:8080
-      WHISPER_MODEL_PATH: ${WHISPER_MODEL_PATH:-/models/ggml-base.bin}
-      RUST_LOG: ${RUST_LOG:-info,nagent_server=debug,stt_core=debug}
-    volumes:
-      - ${HOST_MODEL_PATH:-./models}:/models:ro
+    container_name: nagent-voice-service
     devices:
       - /dev/dri:/dev/dri
       - /dev/kfd:/dev/kfd

@@ -57,7 +57,7 @@ flowchart LR
 
 - **`nagent-server`**: the only component holding database credentials and the vault key; light, no GPU libraries.
 - **`agent-runner`** (package G): the only component allowed to reach arbitrary Internet hosts and parse untrusted documents; no secrets, no DB.
-- **`nagent-inference`** (optional): whisper and piper on GPU nodes, model volume, no DB, no egress. Worth it only when GPU scaling or availability requires it; it needs short-lived signed tokens for `/ws` and `/v1/audio/*` plus inter-tier authentication (mTLS or mesh). `nagent-tts` keeps the option open.
+- **`nagent-inference`** (optional): whisper and piper on GPU nodes, model volume, no DB, no egress. **Implemented as `crates/nagent-voice-service` (plan 1791998742957, done 2026-11-27)** — no longer optional: the split is the only mode, with short-lived HS256 JWTs for `/ws` and `/v1/audio/*` minted by `nagent-server` (`GET /api/voice/token`); mTLS/mesh inter-tier auth is still future work.
 
 Decisions recorded: `auth` and `credentials` stay in the server crate (imported by `http`, `state`, `documents` and every route; revisit once OIDC is implemented). SQL stays per engine inside each repository (no `sqlx::Any`). `nagent-agents` reaches secrets and documents only through traits the server implements.
 

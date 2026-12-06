@@ -5,6 +5,9 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: stt-model
+  labels:
+    app.kubernetes.io/name: nagent-voice-service
+    app.kubernetes.io/component: model
 spec:
   accessModes:
     - ReadWriteOnce
@@ -28,6 +31,9 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: nagent-docs-cache
+  labels:
+    app.kubernetes.io/name: nagent-server
+    app.kubernetes.io/component: docs-cache
 spec:
   accessModes:
     - ReadWriteOnce

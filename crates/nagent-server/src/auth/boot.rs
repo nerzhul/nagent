@@ -321,7 +321,6 @@ pub fn redact_url(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::sync::Arc;
 
     use crate::config::Config;
@@ -335,21 +334,12 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         Config {
             bind_addr: "127.0.0.1:0".parse().unwrap(),
-            max_queue: 1,
-            inference_workers: Some(1),
-            session_idle_timeout: std::time::Duration::from_secs(1),
-            infer_timeout: std::time::Duration::from_secs(1),
             limits: Default::default(),
             rate_limit: Default::default(),
             trusted_proxies: Default::default(),
             llm: Default::default(),
             chat: Default::default(),
             agents: Default::default(),
-            stt: crate::config::SttConfig {
-                whisper_model_path: PathBuf::from("/tmp/m.bin"),
-                ..Default::default()
-            },
-            tts: Default::default(),
             allowed_origins: Default::default(),
             x_oauth: Default::default(),
             shortcut_oauth: Default::default(),
@@ -372,6 +362,7 @@ mod tests {
             },
             documents: Default::default(),
             blueprints: Default::default(),
+            voice: Default::default(),
         }
     }
 

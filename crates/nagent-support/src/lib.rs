@@ -15,9 +15,12 @@
 //! - [`bm25`] — tiny dependency-free BM25 ranker shared by the
 //!   tools router and local document-ranking callers (e.g.
 //!   Shortcut epic auto-classification).
+//! - [`jwt`] — minimal HS256 JWT codec shared by `nagent-server`
+//!   (voice-token minting) and `nagent-voice-service` (verification).
 
 pub mod bm25;
 pub mod cpu;
 pub mod egress;
+pub mod jwt;
 pub mod ratelimit;
 pub mod ttl_map;

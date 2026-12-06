@@ -5,10 +5,14 @@ namespace: stt
 
 resources:
   - ../../base
-  - ingress.yaml
+  - gateway.yaml
+  - httproute-server.yaml
+  - httproute-voice.yaml
 
 replicas:
   - name: nagent-server
+    count: 2
+  - name: nagent-voice-service
     count: 2
 
 # Bump resources in prod and add a tag pinned to the version Kustomize
@@ -17,13 +21,22 @@ images:
   - name: nagent/nagent-server
     newName: nagent/nagent-server
     newTag: v0.1.0
+  - name: nagent/nagent-voice-service
+    newName: nagent/nagent-voice-service
+    newTag: v0.1.0
 
 # Prod configmap: tone down the logs to info.
 configMapGenerator:
   - name: nagent-server-config
     behavior: merge
     literals:
-      - RUST_LOG=info,nagent_server=info,stt_core=info
+      - RUST_LOG=info,nagent_server=info
+  - name: nagent-voice-config
+    behavior: merge
+    literals:
+      - RUST_LOG=info,nagent_voice_service=info,stt_core=info
+      # The browser reaches the voice service on the public voice host.
+      - VOICE_AUTH_ALLOWED_ORIGINS=https://stt.example.com
 
 # Higher pod disruption budget so prod can survive voluntary disruptions.
 patches:
@@ -31,3 +44,7 @@ patches:
     target:
       kind: Deployment
       name: nagent-server
+  - path: voice-resources-patch.yaml
+    target:
+      kind: Deployment
+      name: nagent-voice-service

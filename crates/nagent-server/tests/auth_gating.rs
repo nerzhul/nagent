@@ -5,9 +5,12 @@
 //! (`/`, `/static/*`, `/healthz`, `/api/version`, the auth login
 //! routes). This is the "global portal" promise: a logged-out
 //! browser can fetch the login page and submit credentials, and
-//! nothing else — every functional call (`/ws`, `/v1/*`,
+//! nothing else — every functional call (`/v1/*`,
 //! `/api/me`, `/api/auth/logout`) returns `401` until a valid
-//! session cookie is presented.
+//! session cookie is presented. (The STT `/ws` route no longer
+//! exists in this binary — plan 1791998742957 — but the auth gate
+//! still 401s it before the 404 fallback, which the test below
+//! pins.)
 //!
 //! The test uses the real `AuthStore` against an in-memory sqlite
 //! database (so no port allocation is needed) and exercises the
@@ -33,10 +36,9 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 /// Build a complete in-process `AppState` with `auth.enabled = true`
-/// and an in-memory sqlite auth DB. The STT worker pool is
-/// stubbed — these tests never connect a real WebSocket client
-/// because the point of the test is the HTTP gating, not the
-/// audio pipeline.
+/// and an in-memory sqlite auth DB. These tests never connect a real
+/// WebSocket client because the point of the test is the HTTP
+/// gating, not the (now external) voice pipeline.
 async fn build_state_with_auth() -> Arc<AppState> {
     let auth_cfg = AuthConfig {
         enabled: true,
@@ -163,20 +165,19 @@ async fn public_carve_outs_are_reachable_without_auth() {
 }
 
 #[tokio::test]
-async fn ws_upgrade_is_rejected_for_anonymous_when_auth_enabled() {
+async fn ws_route_is_rejected_for_anonymous_when_auth_enabled() {
     let state = build_state_with_auth().await;
     let app = build_router(state);
 
-    // `/ws` is the STT WebSocket upgrade. Anonymous must NOT
-    // succeed. The middleware returns 401 before the upgrade,
-    // so the response is a plain 401 (not a 101 Switching
-    // Protocols).
+    // `/ws` no longer exists in this binary (the STT pipeline moved
+    // to `nagent-voice-service`, plan 1791998742957), but the
+    // `RequireAuth` layer wraps the whole protected subtree
+    // including the 404 fallback, so an anonymous request still gets
+    // a plain 401 before any routing happens.
     let resp = app
         .oneshot(
             HttpRequest::builder()
                 .uri("/ws")
-                // Required by axum's WebSocketUpgrade extractor
-                // to recognise the request as an upgrade attempt.
                 .header("connection", "Upgrade")
                 .header("upgrade", "websocket")
                 .header("sec-websocket-version", "13")

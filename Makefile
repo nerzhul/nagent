@@ -6,6 +6,8 @@ SHELL := /usr/bin/env bash
 BIN        := nagent-server
 IMAGE_NAME := nagent/nagent-server
 IMAGE      := $(IMAGE_NAME):dev
+VOICE_IMAGE_NAME := nagent/nagent-voice-service
+VOICE_IMAGE      := $(VOICE_IMAGE_NAME):dev
 
 .DEFAULT_GOAL := help
 
@@ -24,39 +26,32 @@ debug: ## cargo build --workspace
 	cargo build --workspace
 
 .PHONY: run
-run: ## Run the server locally with the real Whisper backend on CPU, TTS, and chat agents (requires WHISPER_MODEL_PATH + espeak-ng for TTS).
-	cargo run -p nagent-server --release \
-	    --features real-backend,tts,all-agents,stt-core/whisper-rs-backend
+run: ## Run the main server locally (web UI + LLM proxy + agents; voice comes from the external voice service).
+	cargo run -p nagent-server --release --features all-agents
 
-.PHONY: run-vulkan
-run-vulkan: ## Run with the Vulkan GPU backend, TTS, and chat agents (requires libvulkan-dev + espeak-ng for TTS at build time).
-	cargo run -p nagent-server --release \
-	    --features real-backend,tts,all-agents,stt-core/whisper-rs-vulkan
+.PHONY: voice-run
+voice-run: ## Run the voice service with the real Whisper backend on CPU + Piper TTS (backends are always compiled; needs cmake/libclang + espeak-ng at build time and a whisper model at runtime).
+	cargo run -p nagent-voice-service --release
 
-.PHONY: run-hipblas
-run-hipblas: ## Run with the HIP/ROCm GPU backend, TTS, and chat agents (requires ROCm toolchain + espeak-ng for TTS at build time).
-	cargo run -p nagent-server --release \
-	    --features real-backend,tts,all-agents,stt-core/whisper-rs-hipblas
+.PHONY: voice-run-vulkan
+voice-run-vulkan: ## Voice service with the Vulkan GPU backend (requires libvulkan-dev at build time).
+	cargo run -p nagent-voice-service --release --features whisper-rs-vulkan
 
-.PHONY: run-cuda
-run-cuda: ## Run with the CUDA GPU backend, TTS, and chat agents (requires CUDA toolkit + espeak-ng for TTS at build time).
-	cargo run -p nagent-server --release \
-	    --features real-backend,tts,all-agents,stt-core/whisper-rs-cuda
+.PHONY: voice-run-hipblas
+voice-run-hipblas: ## Voice service with the HIP/ROCm GPU backend (requires ROCm toolchain at build time).
+	cargo run -p nagent-voice-service --release --features whisper-rs-hipblas
 
-.PHONY: run-mock
-run-mock: ## Run the server locally with the in-process mock backend, TTS, and chat agents (no Whisper model needed; espeak-ng still required for TTS).
-	cargo run -p nagent-server --release \
-	    --features tts,all-agents
+.PHONY: voice-run-cuda
+voice-run-cuda: ## Voice service with the CUDA GPU backend (requires CUDA toolkit at build time).
+	cargo run -p nagent-voice-service --release --features whisper-rs-cuda
 
-.PHONY: run-llm
-run-llm: ## Run with the real Whisper backend on CPU, the LLM proxy, TTS, and chat agents (LLM_ENABLED=true, TTS_ENABLED=true).
-	cargo run -p nagent-server --release \
-	    --features real-backend,tts,all-agents,stt-core/whisper-rs-backend
+.PHONY: voice-run-mock
+voice-run-mock: ## Voice service with the mock STT backend and TTS off, selected at runtime (no model needed — backends are always compiled).
+	VOICE_STT_BACKEND=mock VOICE_TTS_ENABLED=false cargo run -p nagent-voice-service --release
 
-.PHONY: run-tts
-run-tts: ## Run with the real Whisper backend on CPU, TTS, and chat agents but no LLM proxy (TTS_ENABLED=true, LLM_ENABLED=false).
-	cargo run -p nagent-server --release \
-	    --features real-backend,tts,all-agents,stt-core/whisper-rs-backend
+.PHONY: voice-build
+voice-build: ## Release-build the voice service (CPU backend + TTS always compiled).
+	cargo build -p nagent-voice-service --release
 
 .PHONY: smoke-llm
 smoke-llm: ## Smoke-test the LLM proxy: POST a single prompt and check the response stream contains `data:`.
@@ -78,8 +73,8 @@ clippy: ## cargo clippy --workspace --all-targets -- -D warnings
 	cargo clippy --workspace --all-targets -- -D warnings
 
 .PHONY: test
-test: ## cargo test --workspace
-	cargo test --workspace --all-features
+test: ## cargo test --workspace (voice backends are always compiled; GPU variants are opt-in features and not part of this run)
+	cargo test --workspace
 
 .PHONY: clean
 clean: ## cargo clean
@@ -88,47 +83,36 @@ clean: ## cargo clean
 # ---- Docker -----------------------------------------------------------------
 
 .PHONY: docker-build
-docker-build: ## Build the Docker image with the CPU backend (override BACKEND=).
-	docker build -f Dockerfile --build-arg BACKEND=cpu -t $(IMAGE) .
+docker-build: ## Build the main-server Docker image (voice-less; pair with docker-build-voice).
+	docker build -f Dockerfile -t $(IMAGE) .
 
-.PHONY: docker-build-vulkan
-docker-build-vulkan: ## Build the Docker image with the Vulkan backend.
-	docker build -f Dockerfile --build-arg BACKEND=vulkan -t $(IMAGE) .
+# Voice service images. BACKEND = cpu|vulkan|cuda|hipblas (the whisper
+# backend and Piper TTS are always compiled — no mock build variant;
+# run with VOICE_STT_BACKEND=mock / VOICE_TTS_ENABLED=false instead).
+.PHONY: docker-build-voice
+docker-build-voice: ## Build the voice-service Docker image with the CPU backend + TTS.
+	docker build -f Dockerfile.voice --build-arg BACKEND=cpu -t $(VOICE_IMAGE) .
 
-.PHONY: docker-build-cuda
-docker-build-cuda: ## Build the Docker image with the CUDA backend.
-	docker build -f Dockerfile --build-arg BACKEND=cuda -t $(IMAGE) .
+.PHONY: docker-build-voice-vulkan
+docker-build-voice-vulkan: ## Voice-service image, Vulkan backend.
+	docker build -f Dockerfile.voice --build-arg BACKEND=vulkan -t $(VOICE_IMAGE) .
 
-.PHONY: docker-build-hipblas
-docker-build-hipblas: ## Build the Docker image with the HIP/ROCm backend.
-	docker build -f Dockerfile --build-arg BACKEND=hipblas -t $(IMAGE) .
+.PHONY: docker-build-voice-cuda
+docker-build-voice-cuda: ## Voice-service image, CUDA backend.
+	docker build -f Dockerfile.voice --build-arg BACKEND=cuda -t $(VOICE_IMAGE) .
 
-# Multi-arch (amd64 + arm64) buildx targets. `--load` cannot be combined
-# with multiple platforms, so `docker-buildx` only builds (CI/release
-# pushes); use `docker-push` to publish. arm64 is emulated via QEMU
-# (`docker run --privileged --rm tonistiigi/binfmt --install all` first).
-PLATFORMS ?= linux/amd64,linux/arm64
+.PHONY: docker-build-voice-hipblas
+docker-build-voice-hipblas: ## Voice-service image, HIP/ROCm backend.
+	docker build -f Dockerfile.voice --build-arg BACKEND=hipblas -t $(VOICE_IMAGE) .
 
-.PHONY: docker-run-cpu
-docker-run-cpu: ## Run on CPU with a model bind-mounted.
-	docker run --rm -p 8080:8080 \
+.PHONY: docker-run-voice
+docker-run-voice: ## Run the voice service on CPU with a model bind-mounted (needs VOICE_AUTH_SHARED_SECRET).
+	docker run --rm -p 8081:8081 \
 	  -v $$(realpath $${WHISPER_MODEL_PATH:-./ggml-base.bin}):/models/ggml-base.bin:ro \
-	  -e WHISPER_MODEL_PATH=/models/ggml-base.bin \
-	  $(IMAGE)
-
-.PHONY: docker-run-gpu-vulkan
-docker-run-gpu-vulkan: ## Run with Vulkan GPU passthrough.
-	docker run --rm -p 8080:8080 --device /dev/dri:/dev/dri \
-	  -v $$(realpath $${WHISPER_MODEL_PATH:-./ggml-base.bin}):/models/ggml-base.bin:ro \
-	  -e WHISPER_MODEL_PATH=/models/ggml-base.bin \
-	  $(IMAGE)
-
-.PHONY: docker-run-gpu-nvidia
-docker-run-gpu-nvidia: ## Run with NVIDIA GPU via nvidia-container-toolkit.
-	docker run --rm -p 8080:8080 --runtime=nvidia --gpus all \
-	  -v $$(realpath $${WHISPER_MODEL_PATH:-./ggml-base.bin}):/models/ggml-base.bin:ro \
-	  -e WHISPER_MODEL_PATH=/models/ggml-base.bin \
-	  $(IMAGE)
+	  -e VOICE_BIND_ADDR=0.0.0.0:8081 \
+	  -e VOICE_STT_WHISPER_MODEL_PATH=/models/ggml-base.bin \
+	  -e VOICE_AUTH_SHARED_SECRET=$${VOICE_AUTH_SHARED_SECRET:?set VOICE_AUTH_SHARED_SECRET} \
+	  $(VOICE_IMAGE)
 
 # ---- Kustomize --------------------------------------------------------------
 
@@ -149,8 +133,12 @@ kustomize-build-dev: ## Render the dev overlay.
 	$(KUSTOMIZE) build $(K8S_DEV)
 
 .PHONY: kustomize-build-prod
-kustomize-build-prod: ## Render the prod overlay.
+kustomize-build-prod: ## Render the prod overlay (includes the voice service + its HTTPRoute on the Traefik Gateway).
 	$(KUSTOMIZE) build $(K8S_PROD)
+
+.PHONY: kustomize-build-voice-split
+kustomize-build-voice-split: ## Render the base with the voice-service split (server + nagent-voice-service).
+	$(KUSTOMIZE) build $(K8S_BASE)
 
 .PHONY: kustomize-dry-prod
 kustomize-dry-prod: ## Server-side dry-run apply of the prod overlay.

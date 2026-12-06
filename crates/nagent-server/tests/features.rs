@@ -31,8 +31,8 @@ async fn connect_db(cfg: &AuthConfig) -> nagent_db::Db {
     nagent_db::Db::connect(&opts).await.expect("store connects")
 }
 
-/// Build a minimal in-process `AppState`. The STT backend is
-/// stubbed; we only exercise HTTP routing here.
+/// Build a minimal in-process `AppState`; we only exercise HTTP
+/// routing here.
 ///
 /// `llm_enabled` turns the LLM proxy on. When true we point the
 /// LLM client at `http://127.0.0.1:1` (nothing listens there) so
@@ -192,10 +192,17 @@ async fn features_returns_all_disabled_when_subsystems_off() {
         serde_json::Value::Null,
         "llm_provider must be null when the LLM proxy is not wired"
     );
-    assert_eq!(body["tts"], false, "tts flag must be false (TTS not wired)");
+    assert_eq!(
+        body["tts"], true,
+        "tts flag must be true (the test config sets [voice.external], so the external voice service is configured)"
+    );
     assert_eq!(
         body["stt"], true,
-        "stt flag must be true (STT is wired by default in the test builder)"
+        "stt flag must be true (the test config sets [voice.external])"
+    );
+    assert_eq!(
+        body["voice_embedded"], false,
+        "voice_embedded is always false: this binary never embeds the voice pipeline"
     );
     assert_eq!(
         body["agents"], false,
@@ -256,22 +263,22 @@ async fn features_reflects_runtime_configuration() {
         serde_json::json!(["llama3.1"]),
         "llm_models must collapse to [default_model] when the upstream fetch fails (offline fallback)"
     );
-    assert_eq!(body["tts"], false);
+    assert_eq!(body["tts"], true);
     assert_eq!(
         body["stt"], true,
-        "stt flag must reflect AppState.stt.is_some()"
+        "stt flag must reflect [voice.external] being configured"
     );
     assert_eq!(body["agents"], false);
     assert_eq!(body["chat_sessions"], true);
 }
 
-/// `STT_ENABLED=false` (mirrored by the test builder's
-/// `without_stt()` setter) drops the `/ws` upgrade route and
-/// reports `stt: false` on `/api/features` so the frontend hides
-/// every STT control. The endpoint must still answer 200 and the
-/// other flags must stay unaffected.
+/// Without `[voice.external]` the `/api/features` flags report
+/// `stt: false` / `tts: false` (no external voice service configured,
+/// and there is no in-process pipeline either — plan 1791998742957),
+/// so the frontend hides every voice control. The endpoint must
+/// still answer 200 and the other flags must stay unaffected.
 #[tokio::test]
-async fn features_stt_disabled_reports_false() {
+async fn features_voice_external_unset_reports_false() {
     let auth_cfg = AuthConfig {
         enabled: true,
         backends: vec![AuthBackendKind::Local],
@@ -292,7 +299,8 @@ async fn features_stt_disabled_reports_false() {
     let auth_store = connect_db(&auth_cfg).await;
     auth_store.migrate().await.expect("migrations must apply");
 
-    let mut builder = app_state().without_stt();
+    let mut builder = app_state();
+    Arc::make_mut(&mut builder.config).voice.external = None;
     Arc::make_mut(&mut builder.config).auth = auth_cfg.clone();
     builder = builder.with_auth(auth_store.clone());
     builder = builder.with_chat_sessions(nagent_server::chat::sessions::ChatSessions::new(
@@ -320,16 +328,18 @@ async fn features_stt_disabled_reports_false() {
     let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
     assert_eq!(
         body["stt"], false,
-        "stt flag must be false when the test builder disables STT"
+        "stt flag must be false when [voice.external] is unset"
     );
+    assert_eq!(body["tts"], false);
+    assert_eq!(body["voice_embedded"], false);
 }
 
-/// Regression: `/healthz` is registered even when STT is off
-/// (headless deployments, `STT_ENABLED=false`) and is the k8s probe
-/// target — it must answer 200, not panic on the missing `SttState`.
+/// Regression: `/healthz` is always registered (there is no
+/// in-process STT pipeline whose readiness it would gate) and is the
+/// k8s probe target — it must answer 200.
 #[tokio::test]
-async fn healthz_returns_200_when_stt_disabled() {
-    let state = app_state().without_stt().build();
+async fn healthz_returns_200() {
+    let state = app_state().build();
     let app = build_router(state);
     let resp = app
         .oneshot(

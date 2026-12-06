@@ -441,10 +441,7 @@ mod tests {
     use tower::ServiceExt;
 
     async fn temp_store() -> (nagent_db::Db, std::sync::Arc<crate::config::Config>) {
-        let toml_text = r#"
-            [stt]
-            whisper_model_path = "/tmp/m.bin"
-        "#;
+        let toml_text = r#""#;
         let toml: crate::config_file::TomlConfig =
             toml::from_str(toml_text).expect("TOML must parse");
         let mut cfg =

@@ -1,0 +1,36 @@
+# Non-secret config for nagent-voice-service (plan 1791998742957).
+# The shared HMAC secret is NOT here — it comes from the
+# `nagent-voice-secrets` Secret (VOICE_AUTH_SHARED_SECRET) and must equal
+# the main server's VOICE_EXTERNAL_SHARED_SECRET (also from
+# nagent-voice-secrets).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nagent-voice-config
+  labels:
+    app.kubernetes.io/name: nagent-voice-service
+    app.kubernetes.io/component: config
+data:
+  VOICE_BIND_ADDR: "0.0.0.0:8081"
+  RUST_LOG: "info,nagent_voice_service=debug,stt_core=debug"
+  # JWT verification policy — must match nagent-server's [voice.external]
+  # token_audience / issuer.
+  VOICE_AUTH_TOKEN_AUDIENCE: "nagent-voice"
+  VOICE_AUTH_EXPECTED_ISSUER: "nagent-server"
+  VOICE_AUTH_LEEWAY_SECONDS: "30"
+  # Browser origins allowed to call the voice service (CORS + WS Origin).
+  # Override per overlay with the public origin of nagent-server.
+  VOICE_AUTH_ALLOWED_ORIGINS: "https://stt.example.com"
+  # STT (Whisper) — model lives on the stt-model PVC at /models.
+  VOICE_STT_ENABLED: "true"
+  VOICE_STT_WHISPER_MODEL_PATH: "/models/ggml-base.bin"
+  # TTS off by default (no Piper voices deployed yet).
+  VOICE_TTS_ENABLED: "false"
+  VOICE_TTS_MODEL_DIR: "/models/piper"
+  # WS frame limits + per-IP STT bucket.
+  VOICE_SERVER_LIMITS_MAX_AUDIO_FRAME_SAMPLES: "480000"
+  VOICE_SERVER_LIMITS_REQUIRED_SAMPLE_RATE: "16000"
+  VOICE_SERVER_LIMITS_MAX_LANGUAGE_HINT_BYTES: "16"
+  VOICE_SERVER_LIMITS_WS_MAX_CONCURRENT: "1024"
+  VOICE_SERVER_LIMITS_WS_MAX_PER_IP: "16"
+  VOICE_SERVER_RATE_LIMITS_STT_PER_MIN: "120"

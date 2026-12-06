@@ -5,12 +5,16 @@
 //! every `/v1/*` route, and the [`build_router`] composition root that
 //! stitches every per-subsystem subtree into a single `axum::Router`.
 //!
-//! Subsystems (STT, LLM proxy, agents, documents, chat-sessions,
-//! TTS, auth, credentials, `/api/features`) each contribute a
-//! `mount_*` helper. [`build_router`] reads top-to-bottom: public
-//! subtree → optional protected subtrees → auth subtree (when
+//! Subsystems (LLM proxy, agents, documents, chat-sessions,
+//! auth, credentials, `/api/features`, `/api/voice/token`) each
+//! contribute a `mount_*` helper. [`build_router`] reads top-to-bottom:
+//! public subtree → optional protected subtrees → auth subtree (when
 //! `auth.enabled = true`) → outermost security-header + access-log
 //! layers.
+//!
+//! There is no STT/TTS subtree: the voice pipeline runs only in the
+//! standalone `nagent-voice-service` binary (plan 1791998742957) —
+//! this server never serves `/ws` or `/v1/audio/*`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,16 +27,18 @@ use crate::AppState;
 
 pub mod features;
 pub mod llm_guards;
+pub mod misc;
 pub mod origin_guard;
 pub mod security_headers;
 pub mod static_assets;
+pub mod voice_token;
 
-// The `build_rate_limiters` / `llm_auth_middleware` /
+// The `build_llm_rate_limiter` / `llm_auth_middleware` /
 // `llm_rate_limit_middleware` helpers live in [`llm_guards`] (the
 // shared envelope around the `/v1/*` subtree) but are re-exported at
 // the `http::` level so `main.rs` does not need to know about the
 // internal split.
-pub use llm_guards::{build_rate_limiters, llm_auth_middleware, llm_rate_limit_middleware};
+pub use llm_guards::{build_llm_rate_limiter, llm_auth_middleware, llm_rate_limit_middleware};
 
 /// Build the axum router around [`AppState`]. Exposed for tests.
 ///
@@ -41,9 +47,9 @@ pub use llm_guards::{build_rate_limiters, llm_auth_middleware, llm_rate_limit_mi
 /// public carve-outs: the index page, `/static/*`, `/healthz`,
 /// `/api/version`, and the auth login routes. The carve-out exists
 /// so the browser can fetch the login page and submit credentials
-/// without already being authenticated. Everything else — STT
-/// WebSocket upgrade, `/v1/chat/completions`, agents, TTS,
-/// `/api/me`, `/api/auth/logout` — requires a valid session cookie
+/// without already being authenticated. Everything else —
+/// `/v1/chat/completions`, agents, `/api/me`, `/api/auth/logout`,
+/// `/api/voice/token` — requires a valid session cookie
 /// (or `Authorization: Bearer <session-id>`).
 ///
 /// When `auth.enabled = false` the router is unchanged: no
@@ -65,9 +71,8 @@ pub use llm_guards::{build_rate_limiters, llm_auth_middleware, llm_rate_limit_mi
 ///   processing).
 /// - `TimeoutLayer::new([server.limits].request_timeout_ms)`
 ///   cancels non-streaming requests that exceed the configured
-///   timeout. The layer is wired through the per-route
-///   `route_class` helper so streaming (`/v1/chat/completions`
-///   SSE) and the WebSocket upgrade stay exempt.
+///   timeout, so streaming (`/v1/chat/completions` SSE) stays
+///   exempt.
 ///
 /// The public subtree (`/`, `/static/*`, `/healthz`,
 /// `/api/version`) is intentionally **not** wrapped — those routes
@@ -77,7 +82,7 @@ pub use llm_guards::{build_rate_limiters, llm_auth_middleware, llm_rate_limit_mi
 /// [`RequireAuth`]: crate::auth::middleware::require_auth_middleware
 pub fn build_router(state: Arc<AppState>) -> Router {
     // Always-on security headers applied to *every* response (static
-    // frontend, health checks, version probe, WS upgrade, LLM proxy,
+    // frontend, health checks, version probe, LLM proxy,
     // auth subtree). Applied as the outermost layer on the merged
     // router so a single header copy runs regardless of which
     // subtree handled the request.
@@ -97,14 +102,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // `/` and `/index.html` both serve the same shell; the
         // explicit alias catches crawlers / link-checkers that
         // probe `/index.html` directly.
-        .route("/", get(crate::stt::ws_handler::index_handler))
-        .route("/index.html", get(crate::stt::ws_handler::index_handler))
-        .route("/healthz", get(crate::stt::ws_handler::healthz))
-        .route("/api/version", get(crate::stt::ws_handler::version_handler))
-        .route(
-            "/static/*path",
-            get(crate::stt::ws_handler::static_path_handler),
-        );
+        .route("/", get(misc::index_handler))
+        .route("/index.html", get(misc::index_handler))
+        .route("/healthz", get(misc::healthz))
+        .route("/api/version", get(misc::version_handler))
+        .route("/static/*path", get(misc::static_path_handler));
 
     // ----- Protected subtree (auth required when enabled) ----------------
     // Each subsystem contributes its own `mount_*` helper that returns
@@ -120,17 +122,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     // than from the first `State<T>` extractor on a fresh `Router`.
     let mut protected: Router<Arc<AppState>> = mount_features(state.clone());
 
-    // The WebSocket `/ws` STT upgrade is only mounted when the
-    // STT subsystem is wired. The operator can flip the runtime
-    // switch via `[stt].enabled = false` or `STT_ENABLED=false`;
-    // the frontend then reads `stt: false` from `/api/features`
-    // and hides every STT control. When STT is off the route is
-    // simply not registered (the URL 404s) — there is no
-    // 503-fallback handler because every consumer is expected to
-    // gate on the feature flag.
-    if state.stt.is_some() {
-        protected = protected.route("/ws", get(crate::stt::ws_handler::ws_upgrade));
-    }
+    // `GET /api/voice/token` — mints the browser JWT for the external
+    // voice service (plan 1791998742957). There is no embedded voice
+    // mode: the main server never serves `/ws` or `/v1/audio/*`, those
+    // routes live in the `nagent-voice-service` binary.
+    protected = protected.merge(voice_token::build_voice_token_router(state.clone()));
 
     if state.agents.is_some() {
         protected = protected.merge(mount_agents(state.clone()));
@@ -155,10 +151,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         protected = protected.merge(mount_chat_sessions(state.clone()));
     }
 
-    if state.tts.is_some() {
-        protected = protected.merge(mount_tts(state.clone()));
-    }
-
     // ----- Plan S-1: HTTP transport guardrails ---------------------------
     //
     // Two `tower-http` layers wrap the protected subtree:
@@ -176,9 +168,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     //   user-friendly message.
     // - `TimeoutLayer::new(request_timeout_ms)` cancels non-streaming
     //   requests that exceed the configured timeout. SSE
-    //   (`/v1/chat/completions`) and the WebSocket upgrade stay
-    //   exempt — the LLM client already bounds the SSE and the WS
-    //   handshake is bounded by axum itself.
+    //   (`/v1/chat/completions`) stays exempt — the LLM client
+    //   already bounds the SSE stream.
     let body_limit_bytes = state.config.limits.body_limit_bytes;
     let request_timeout = Duration::from_millis(state.config.limits.request_timeout_ms);
     let s1_layers = (
@@ -192,11 +183,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     // The middleware validates `Origin` on every state-changing route
     // (POST/PUT/PATCH/DELETE) and `Host` on every request. GET /
     // HEAD / OPTIONS are exempt from the Origin check (the browser
-    // fetches those without an Origin header). The WS upgrade is
-    // mounted on the protected subtree, so it is subject to the
-    // Host check; the WS handler also calls the same policy
-    // directly to surface a missing-Origin case before the
-    // handshake starts.
+    // fetches those without an Origin header).
     let protected = protected.layer(axum::middleware::from_fn_with_state(
         state.clone(),
         origin_guard::origin_guard_middleware,
@@ -365,8 +352,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 // Each helper returns a `Router<Arc<AppState>>` already wrapped in the
 // shared envelope (CORS allow-list, per-IP rate limit, bearer-auth gate)
 // when one applies. The envelope is factored out into
-// [`v1_envelope`] so the five `/v1/*` subtrees (LLM, agents, documents,
-// chat-sessions, TTS) share one CORS / rate-limit / bearer-auth wiring.
+// [`v1_envelope`] so the four `/v1/*` subtrees (LLM, agents, documents,
+// chat-sessions) share one CORS / rate-limit / bearer-auth wiring.
 
 /// Wrap a Router with the shared `/v1/*` envelope: bearer-auth gate
 /// (driven by the operator-configured `[llm]` block), per-IP rate
@@ -496,14 +483,6 @@ fn mount_documents(state: Arc<AppState>) -> Router<Arc<AppState>> {
 fn mount_chat_sessions(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let chat_session_app = crate::documents::routes::build_chat_session_router(state.clone());
     v1_envelope(&state, chat_session_app)
-}
-
-/// TTS routes — `POST /v1/audio/speech` and `GET /v1/audio/voices`.
-fn mount_tts(state: Arc<AppState>) -> Router<Arc<AppState>> {
-    let tts_app = Router::new()
-        .route("/v1/audio/speech", post(crate::tts::audio_speech))
-        .route("/v1/audio/voices", get(crate::tts::audio_voices));
-    v1_envelope(&state, tts_app)
 }
 
 /// Memory audit / forget routes — `GET /api/memories` and

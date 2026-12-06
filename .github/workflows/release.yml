@@ -5,12 +5,20 @@ name: release
 # multi-arch build + push happens ONLY here, on version tags (`git tag
 # vX.Y.Z && git push origin vX.Y.Z`).
 #
-# The released image is the generic headless one (BACKEND=mock compiles
-# no whisper.cpp, AGENTS=all compiles every chat agent; the LLM provider
-# is runtime config, not a build variant). arm64 is built under QEMU
-# emulation; BACKEND=mock keeps that affordable (no whisper.cpp cmake
-# build). No registry/GHA cache on purpose: a shared cache across two
-# platforms in one job would poison itself.
+# Two images are released (voice split, plan 1791998742957):
+#   - nagent/nagent-server        — the voice-less main server
+#     (Dockerfile, AGENTS=all compiles every chat agent; the LLM provider
+#     is runtime config, not a build variant).
+#   - nagent/nagent-voice-service — the standalone STT/TTS process
+#     (Dockerfile.voice, VOICE_BACKEND=cpu). The whisper + Piper backends
+#     are always compiled in — there is no mock build variant anymore;
+#     GPU variants (BACKEND=vulkan/cuda/hipblas) are built per deployment
+#     from Dockerfile.voice, and TTS on/off is runtime config
+#     (VOICE_TTS_ENABLED).
+# arm64 is built under QEMU emulation; note the voice image compiles
+# whisper.cpp through cmake on both platforms, so the arm64 leg is slow.
+# No registry/GHA cache on purpose: a shared cache across two platforms
+# in one job would poison itself.
 #
 # Requires the repository secrets DOCKERHUB_USERNAME / DOCKERHUB_TOKEN.
 on:
@@ -19,9 +27,10 @@ on:
 
 env:
   REGISTRY_IMAGE: nagent/nagent-server
-  # Headless image knobs.
-  BACKEND: mock
+  VOICE_REGISTRY_IMAGE: nagent/nagent-voice-service
+  # Image knobs.
   AGENTS: all
+  VOICE_BACKEND: cpu
   PLATFORMS: linux/amd64,linux/arm64
 
 jobs:
@@ -44,19 +53,31 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push multi-arch headless image
+      - name: Build and push multi-arch main server image
         run: |
           docker buildx build \
             --builder "${{ steps.buildx.outputs.name }}" \
             --platform "${{ env.PLATFORMS }}" \
             --file Dockerfile \
-            --build-arg BACKEND="${{ env.BACKEND }}" \
             --build-arg AGENTS="${{ env.AGENTS }}" \
             --push \
             --tag "${{ env.REGISTRY_IMAGE }}:latest" \
             --tag "${{ env.REGISTRY_IMAGE }}:latest-${GITHUB_REF_NAME}" \
             .
 
-      - name: Inspect the pushed manifest
+      - name: Build and push multi-arch voice service image
+        run: |
+          docker buildx build \
+            --builder "${{ steps.buildx.outputs.name }}" \
+            --platform "${{ env.PLATFORMS }}" \
+            --file Dockerfile.voice \
+            --build-arg BACKEND="${{ env.VOICE_BACKEND }}" \
+            --push \
+            --tag "${{ env.VOICE_REGISTRY_IMAGE }}:latest" \
+            --tag "${{ env.VOICE_REGISTRY_IMAGE }}:latest-${GITHUB_REF_NAME}" \
+            .
+
+      - name: Inspect the pushed manifests
         run: |
           docker buildx imagetools inspect "${{ env.REGISTRY_IMAGE }}:latest-${GITHUB_REF_NAME}"
+          docker buildx imagetools inspect "${{ env.VOICE_REGISTRY_IMAGE }}:latest-${GITHUB_REF_NAME}"

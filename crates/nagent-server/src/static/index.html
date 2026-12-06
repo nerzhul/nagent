@@ -506,19 +506,23 @@
         TTS sub-panel, folded into the main Advanced disclosure
         instead of having its own nested `<details>`. Hidden when
         `#chat-tts-check` is off (chat.js toggles the `[hidden]`
-        attribute). The voice selectors are populated dynamically
-        from `GET /v1/audio/voices` on boot so the user only ever
-        sees voices that are actually installed in `TTS_MODEL_DIR`.
+        attribute). The voice selectors ship with the server-default
+        voices; /api/features decides whether the whole panel is
+        shown, and a down voice service surfaces as a request error.
       -->
       <div id="chat-tts-settings" class="chat-tts-settings" hidden>
         <h4 class="chat-tts-settings-title">Text-to-Speech</h4>
         <label class="chat-tts-voice-label">
           English voice
-          <select id="chat-tts-voice-en"></select>
+          <select id="chat-tts-voice-en">
+            <option value="en_US-lessac-medium">en_US-lessac-medium</option>
+          </select>
         </label>
         <label class="chat-tts-voice-label">
           French voice
-          <select id="chat-tts-voice-fr"></select>
+          <select id="chat-tts-voice-fr">
+            <option value="fr_FR-upmc-medium">fr_FR-upmc-medium</option>
+          </select>
         </label>
         <!--
           Speed slider. Piper `length_scale` is INVERTED from human

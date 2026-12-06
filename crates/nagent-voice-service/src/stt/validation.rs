@@ -14,7 +14,7 @@
 
 use stt_proto::error_code;
 
-use crate::config::LimitsConfig;
+use crate::config::LimitsSection;
 
 /// Closed allow-list of ISO 639-1 (and a few BCP-47) language codes
 /// the server will forward to Whisper. Mirrors the dropdown options in
@@ -57,7 +57,7 @@ impl FrameError {
 
     /// Validate a `StartSession` payload.
     pub fn validate_start(
-        limits: &LimitsConfig,
+        limits: &LimitsSection,
         sample_rate: u32,
         lang_hint: Option<&str>,
     ) -> Result<(), FrameError> {
@@ -84,7 +84,7 @@ impl FrameError {
 
     /// Validate a `Config` payload.
     pub fn validate_config(
-        limits: &LimitsConfig,
+        limits: &LimitsSection,
         language: Option<&str>,
     ) -> Result<(), FrameError> {
         if let Some(lang) = language {
@@ -103,7 +103,7 @@ impl FrameError {
     }
 
     /// Validate an `AudioFrame` payload.
-    pub fn validate_audio(limits: &LimitsConfig, samples: &[f32]) -> Result<(), FrameError> {
+    pub fn validate_audio(limits: &LimitsSection, samples: &[f32]) -> Result<(), FrameError> {
         if samples.len() > limits.max_audio_frame_samples {
             return Err(FrameError::AudioFrameTooLarge {
                 max: limits.max_audio_frame_samples,
@@ -125,8 +125,8 @@ fn is_allowed_lang(lang: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn defaults() -> LimitsConfig {
-        LimitsConfig::default()
+    fn defaults() -> LimitsSection {
+        LimitsSection::default()
     }
 
     #[test]

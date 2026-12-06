@@ -3,7 +3,6 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::config::agents::AgentConfig;
 use crate::config::allowed_origins::AllowedOriginsConfig;
@@ -11,33 +10,21 @@ use crate::config::auth::AuthConfig;
 use crate::config::blueprints::BlueprintsConfig;
 use crate::config::chat::ChatConfig;
 use crate::config::documents::DocumentsConfig;
+use crate::config::env_opt;
 use crate::config::file::{TomlConfig, merge_toml_configs};
 use crate::config::limits::LimitsConfig;
 use crate::config::llm::LlmConfig;
 use crate::config::ratelimit::RateLimitConfig;
 use crate::config::shortcut_oauth::ShortcutOAuthConfig;
-use crate::config::stt::SttConfig;
 use crate::config::trusted_proxies::TrustedProxiesConfig;
-use crate::config::tts::TtsConfig;
+use crate::config::voice_external::VoiceConfig;
 use crate::config::x_oauth::XOAuthConfig;
-use crate::config::{env_opt, resolve_primitive};
 
 /// Runtime configuration of the server.
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Address the HTTP server binds to.
     pub bind_addr: SocketAddr,
-    /// Capacity of the global inference queue.
-    pub max_queue: usize,
-    /// Operator override for the inference worker pool size. `None`
-    /// means "let the server pick a default from the backend's
-    /// [`stt_core::BackendInfo`]" (P0 + P2 of the perf plan).
-    pub inference_workers: Option<usize>,
-    /// Watchdog threshold: a session with no activity for this long is
-    /// dropped.
-    pub session_idle_timeout: Duration,
-    /// Per-inference timeout.
-    pub infer_timeout: Duration,
     /// Optional LLM/Ollama proxy config. When `llm.enabled` is `false`
     /// only the instance-wide `internal` provider is disabled — the
     /// `/v1/*` routes stay registered and per-user providers keep
@@ -55,19 +42,11 @@ pub struct Config {
     /// off (so `curl /v1/agents/web_fetch/invoke` still works for
     /// local testing).
     pub agents: AgentConfig,
-    /// WebSocket STT pipeline master switch. When
-    /// `stt.enabled` is `false` the `/ws` upgrade route is not
-    /// registered, the whisper backend is not built, and the
-    /// `/api/features` JSON exposes `stt: false` so the frontend
-    /// hides every STT control. Mirrors `TTS_ENABLED` on the TTS
-    /// side.
-    pub stt: SttConfig,
-    /// Limits applied to inbound WebSocket frames (defence against
-    /// malicious or buggy clients).
+    /// HTTP transport guardrails (`[server.limits]`: request timeout,
+    /// body limit).
     pub limits: LimitsConfig,
-    /// Per-source-IP rate limits. Applied at the HTTP layer for the
-    /// LLM proxy (`/v1/*`) and at the WebSocket upgrade + per-frame
-    /// layer for the STT pipeline. Loopback IPs always bypass.
+    /// Per-source-IP rate limit for the LLM proxy (`/v1/*`). Loopback
+    /// IPs always bypass.
     pub rate_limit: RateLimitConfig,
     /// Trusted-proxy CIDR list (security plan #5). When non-empty
     /// the rate-limit resolver will honour the `X-Forwarded-For`
@@ -76,13 +55,6 @@ pub struct Config {
     /// opt in via `[server].trusted_proxies.cidr` (or
     /// `NAGENT_TRUSTED_PROXIES`).
     pub trusted_proxies: TrustedProxiesConfig,
-    /// Optional Piper TTS engine. When `tts.enabled` is `false` the
-    /// `/v1/audio/*` routes are not registered and the discussion-mode
-    /// "Read response aloud" UI shows no checkbox. The module is
-    /// compiled unconditionally and runtime-gated by `TTS_ENABLED`
-    /// (mirrors how `[llm]` is treated), so disabling TTS does not
-    /// shrink the binary — it just hides the routes.
-    pub tts: TtsConfig,
     /// Optional authentication & user-identity subsystem . When
     /// `auth.enabled` is `false` the server keeps the single
     /// user trust boundary: no login routes, no `/api/me`, no
@@ -121,6 +93,11 @@ pub struct Config {
     /// `shortcut_oauth.client_id` is non-empty AND the
     /// `shortcut-api` cargo feature is on.
     pub shortcut_oauth: ShortcutOAuthConfig,
+    /// `[voice]` section — external voice-service split (plan
+    /// 1791998742957). `[voice.external]` is REQUIRED: this binary
+    /// serves no voice route itself, so boot fails when the section
+    /// is missing or its `shared_secret` is too short.
+    pub voice: VoiceConfig,
 }
 
 impl Config {
@@ -148,56 +125,16 @@ impl Config {
             env_opt("BIND_ADDR").as_deref(),
             server.and_then(|s| s.bind_addr.as_deref()),
         )?;
-        // `whisper_model_path` now lives under `[stt]`; the
-        // resolver runs inside `SttConfig::from_env_with_toml`
-        // (called further down). The path is only consulted
-        // when `cfg.stt.enabled = true`.
-
-        let max_queue = resolve_primitive(
-            env_opt("MAX_QUEUE").as_deref(),
-            server.and_then(|s| s.max_queue),
-            32,
-            "MAX_QUEUE",
-        )?;
-        let session_idle_timeout = Duration::from_millis(resolve_primitive(
-            env_opt("SESSION_IDLE_TIMEOUT_MS").as_deref(),
-            server.and_then(|s| s.session_idle_timeout_ms),
-            30_000,
-            "SESSION_IDLE_TIMEOUT_MS",
-        )?);
-        let infer_timeout = Duration::from_millis(resolve_primitive(
-            env_opt("INFER_TIMEOUT_MS").as_deref(),
-            server.and_then(|s| s.infer_timeout_ms),
-            30_000,
-            "INFER_TIMEOUT_MS",
-        )?);
-        // `INFERENCE_WORKERS` is an optional override: when the env var
-        // and the TOML key are both unset we keep `None` and let
-        // `main` pick a default from the loaded backend's
-        // `BackendInfo` (P0/P2 of the perf plan). The value is clamped
-        // to at least 1 — `WorkerPool::spawn` panics on 0.
-        let inference_workers = match (
-            env_opt("INFERENCE_WORKERS").as_deref(),
-            server.and_then(|s| s.inference_workers),
-        ) {
-            (Some(v), _) => {
-                Some(resolve_primitive::<usize>(Some(v), None, 1, "INFERENCE_WORKERS")?.max(1))
-            }
-            (None, Some(v)) => Some(v.max(1)),
-            (None, None) => None,
-        };
 
         let limits = LimitsConfig::from_env_with_toml(server.and_then(|s| s.limits.as_ref()))?;
         let llm = LlmConfig::from_env_with_toml(toml.and_then(|t| t.llm.as_ref()))?;
         let agents = AgentConfig::from_env_with_toml(toml.and_then(|t| t.agents.as_ref()))?;
-        let stt = SttConfig::from_env_with_toml(toml.and_then(|t| t.stt.as_ref()))?;
         let chat = ChatConfig::from_env_with_toml(toml.and_then(|t| t.chat.as_ref()))?;
         let rate_limit =
             RateLimitConfig::from_env_with_toml(server.and_then(|s| s.rate_limits.as_ref()))?;
         let trusted_proxies = TrustedProxiesConfig::from_env_with_toml(
             server.and_then(|s| s.trusted_proxies.as_ref()),
         )?;
-        let tts = TtsConfig::from_env_with_toml(toml.and_then(|t| t.tts.as_ref()))?;
         let auth = AuthConfig::from_env_with_toml(toml.and_then(|t| t.auth.as_ref()))?;
         let documents =
             DocumentsConfig::from_env_with_toml(toml.and_then(|t| t.documents.as_ref()))?;
@@ -209,27 +146,26 @@ impl Config {
         let x_oauth = XOAuthConfig::from_env_with_toml(toml.and_then(|t| t.x_oauth.as_ref()))?;
         let shortcut_oauth =
             ShortcutOAuthConfig::from_env_with_toml(toml.and_then(|t| t.shortcut_oauth.as_ref()))?;
+        let voice = VoiceConfig::from_env_with_toml(
+            toml.and_then(|t| t.voice.as_ref())
+                .and_then(|v| v.external.as_ref()),
+        )?;
 
         Ok(Self {
             bind_addr,
-            max_queue,
-            inference_workers,
-            session_idle_timeout,
-            infer_timeout,
             limits,
             rate_limit,
             trusted_proxies,
             llm,
             chat,
             agents,
-            stt,
-            tts,
             auth,
             documents,
             blueprints,
             allowed_origins,
             x_oauth,
             shortcut_oauth,
+            voice,
         })
     }
 
@@ -376,8 +312,6 @@ pub(crate) fn resolve_bind_addr(
 /// and [`Config::load`].
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("WHISPER_MODEL_PATH is required")]
-    MissingModelPath,
     #[error("invalid BIND_ADDR: {0}")]
     InvalidBindAddr(String),
     #[error("invalid env var {0}: {1}")]

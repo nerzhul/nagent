@@ -12,6 +12,9 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: model-downloader
+  labels:
+    app.kubernetes.io/name: nagent-voice-service
+    app.kubernetes.io/component: model-downloader
 spec:
   ttlSecondsAfterFinished: 86400  # keep the Job around for one day for logs
   template:
