@@ -870,6 +870,7 @@ export function syncMessagesDom() {
           content: m.content,
           needs_approval: m.needs_approval === true,
           prompt: m.prompt || null,
+          decision: m.decision || null,
         });
       }
       continue;
@@ -888,11 +889,19 @@ export function syncMessagesDom() {
           let args = {};
           try { args = JSON.parse(tc.function?.arguments || "{}"); }
           catch (_e) { args = {}; }
-          appendToolBubble(
-            null,
-            { id: tc.id, name: tc.function?.name || "tool", args, index: 0 },
-            el,
-          );
+          const tcId = tc.id || "";
+          const existing = tcId
+            ? el.querySelector(
+                `details.chat-message__tool-entry[data-tool-id="${CSS.escape(tcId)}"]`,
+              )
+            : null;
+          if (!existing) {
+            appendToolBubble(
+              null,
+              { id: tc.id, name: tc.function?.name || "tool", args, index: 0 },
+              el,
+            );
+          }
         }
       } else {
         toolAnchorEl = el;

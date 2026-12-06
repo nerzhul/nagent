@@ -97,8 +97,15 @@ export function newSession() {
 
 // The sidebar list is rendered by the Vue mount (chat-sessions-view.js);
 // the delete-confirm flow lives in wireSessionListEvents' event handler.
+// The last render is also stashed on `window.__nagentSessionListSnapshot`
+// so a view that mounts AFTER this call (listener-order race at boot)
+// can still pick up the current list instead of rendering empty.
 export function renderSessionList() {
   const sessions = sortedSessions(loadSessions());
+  window.__nagentSessionListSnapshot = {
+    sessions,
+    active: chatRuntime.currentSessionId,
+  };
   window.__nagentSessionList?.setSessions(sessions, chatRuntime.currentSessionId);
 }
 

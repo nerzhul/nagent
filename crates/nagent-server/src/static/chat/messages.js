@@ -33,6 +33,13 @@ export function scrollMessagesToBottom() {
 // and bumps `rev` so the view re-syncs decorations; also clears any
 // in-flight streaming island (a session switch always tears the
 // stream down first).
+//
+// Consecutive tool rounds of one stream (`assistant` rows with empty
+// content + `tool_calls`, separated only by `role: "tool"` rows) are
+// merged into a single view record: live streaming parks every tool
+// call of the stream in the one island bubble, and rehydrating each
+// history row as its own bubble would split that stack back out at
+// stream end / approval pause.
 export function loadSessionIntoStore(sessionId) {
   let history = loadHistory(sessionId);
   let mintedAny = false;
@@ -44,7 +51,55 @@ export function loadSessionIntoStore(sessionId) {
   if (mintedAny) saveHistory(sessionId, history);
   store.chat.streaming = null;
   store.chat.sessionId = sessionId;
-  store.chat.messages = history.map((m) => ({ ...m, sessionId }));
+  const merged = [];
+  for (const m of history) {
+    const row = { ...m, sessionId };
+    const isToolRound = m.role === "assistant"
+      && !(m.content || "").trim()
+      && Array.isArray(m.tool_calls) && m.tool_calls.length > 0;
+    if (isToolRound) {
+      let target = null;
+      for (let i = merged.length - 1; i >= 0; i -= 1) {
+        const prev = merged[i];
+        if (prev.role === "tool") continue;
+        if (prev.role === "assistant"
+            && !(prev.content || "").trim()
+            && Array.isArray(prev.tool_calls) && prev.tool_calls.length > 0) {
+          target = prev;
+        }
+        break;
+      }
+      if (target) {
+        target.tool_calls = [...target.tool_calls, ...row.tool_calls];
+        continue;
+      }
+      merged.push(row);
+      continue;
+    }
+    if (m.role === "assistant" && (m.content || "").trim()) {
+      let target = null;
+      for (let i = merged.length - 1; i >= 0; i -= 1) {
+        const prev = merged[i];
+        if (prev.role === "tool") continue;
+        if (prev.role === "assistant"
+            && !(prev.content || "").trim()
+            && Array.isArray(prev.tool_calls) && prev.tool_calls.length > 0) {
+          target = prev;
+        }
+        break;
+      }
+      if (target) {
+        target.content = row.content;
+        target.id = row.id ?? target.id;
+        target.model = row.model ?? target.model;
+        target.reasoning = row.reasoning ?? target.reasoning;
+        target.version = row.version ?? target.version;
+        continue;
+      }
+    }
+    merged.push(row);
+  }
+  store.chat.messages = merged;
   store.chat.rev += 1;
 }
 

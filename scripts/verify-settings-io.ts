@@ -6,8 +6,9 @@ import {
   importSummary,
   normalisePreferences,
   parseImportFile,
+  sanitiseBlueprintEntry,
   sanitiseIntegrations,
-  sanitisePromptEntry,
+  sanitiseTaskEntry,
 } from "../crates/nagent-server/src/static/settings-io-core.js";
 
 function assert(cond: unknown, msg = "condition is falsy"): asserts cond {
@@ -51,7 +52,8 @@ Deno.test("export payload carries only allow-listed localStorage keys", () => {
     {
       preferences: { share_location_enabled: true, temperature: 0.3 },
       localStorage: ls as unknown as Storage,
-      prompts: [],
+      blueprints: [],
+      tasks: [],
     },
     new Date("2026-03-01T10:00:00Z"),
   );
@@ -91,16 +93,23 @@ Deno.test("round-trip: export then import reproduces the same state", () => {
         github: { access_token: "ghp_x" },
       },
       localStorage: ls as unknown as Storage,
-      prompts: [
-        { name: "review", description: "PR review", prompt: "Review this diff", variables: ["repo"] },
-        { name: "Bad Name!", prompt: "invalid slug must be dropped" },
-        { name: "empty", prompt: "   " },
+      blueprints: [
+        { name: "review-pr", description: "PR review", graph: { nodes: [], edges: [] } },
+        { name: "Bad Name!", graph: { nodes: [] } },
+        { name: "nograph" },
+      ],
+      tasks: [
+        { name: "nightly", blueprint: "review-pr" },
+        { name: "bad task!", blueprint: "review-pr" },
+        { name: "orphan", blueprint: "Nope!" },
       ],
     },
     new Date("2026-03-01T10:00:00Z"),
   );
-  assertEq(payload.prompts.length, 1);
-  assertEq(payload.prompts[0].name, "review");
+  assertEq(payload.blueprints.length, 1);
+  assertEq(payload.blueprints[0].name, "review-pr");
+  assertEq(payload.tasks.length, 1);
+  assertEq(payload.tasks[0], { name: "nightly", blueprint: "review-pr" });
   // Integrations survive the round-trip (password-gated migration
   // path), invalid service ids are dropped.
   assertEq(payload.integrations, {
@@ -111,7 +120,8 @@ Deno.test("round-trip: export then import reproduces the same state", () => {
   assertEq(parsed.preferences, payload.preferences);
   assertEq(parsed.integrations, payload.integrations);
   assertEq(parsed.localStorage, payload.localStorage);
-  assertEq(parsed.prompts, payload.prompts);
+  assertEq(parsed.blueprints, payload.blueprints);
+  assertEq(parsed.tasks, payload.tasks);
 });
 
 Deno.test("parseImportFile rejects non-export JSON", () => {
@@ -156,15 +166,30 @@ Deno.test("normalisePreferences coerces types", () => {
   assertEq(p.memory_enabled, true);
 });
 
-Deno.test("sanitisePromptEntry enforces the slug contract", () => {
-  assertEq(sanitisePromptEntry({ name: "a", prompt: "p" })?.name, "a");
-  assertEq(sanitisePromptEntry({ name: "-bad", prompt: "p" }), null);
-  assertEq(sanitisePromptEntry({ name: "x".repeat(42), prompt: "p" }), null);
-  assertEq(sanitisePromptEntry({ name: "ok", prompt: "" }), null);
+Deno.test("sanitiseBlueprintEntry enforces the slug and graph contracts", () => {
+  assertEq(sanitiseBlueprintEntry({ name: "a", graph: { nodes: [] } })?.name, "a");
+  assertEq(sanitiseBlueprintEntry({ name: "-bad", graph: {} }), null);
+  assertEq(sanitiseBlueprintEntry({ name: "x".repeat(42), graph: {} }), null);
+  assertEq(sanitiseBlueprintEntry({ name: "ok", graph: null }), null);
+  assertEq(sanitiseBlueprintEntry({ name: "ok", graph: "str" }), null);
+  assertEq(sanitiseBlueprintEntry(null), null);
+  assertEq(sanitiseBlueprintEntry({ name: "big", graph: { pad: "x".repeat(262145) } }), null);
+  const desc = sanitiseBlueprintEntry({
+    name: "ok",
+    graph: {},
+    description: "d".repeat(600),
+  });
+  assertEq(desc?.description.length, 512);
+});
+
+Deno.test("sanitiseTaskEntry enforces the slug contract on name and blueprint", () => {
   assertEq(
-    sanitisePromptEntry({ name: "ok", prompt: "p", variables: ["a", 5, "b-c"] })?.variables,
-    ["a", "b-c"],
+    sanitiseTaskEntry({ name: "nightly", blueprint: "review-pr" }),
+    { name: "nightly", blueprint: "review-pr" },
   );
+  assertEq(sanitiseTaskEntry({ name: "Bad!", blueprint: "review-pr" }), null);
+  assertEq(sanitiseTaskEntry({ name: "ok", blueprint: "-bad" }), null);
+  assertEq(sanitiseTaskEntry(null), null);
 });
 
 Deno.test("importSummary mentions the file and warns about credentials when integrations are present", () => {
@@ -173,12 +198,14 @@ Deno.test("importSummary mentions the file and warns about credentials when inte
     version: EXPORT_VERSION,
     localStorage: { "nagent.chat.system": "x" },
     integrations: { caldav: { password: "s3cret" } },
-    prompts: [{ name: "a", prompt: "p" }],
+    blueprints: [{ name: "a", graph: { nodes: [] } }],
+    tasks: [{ name: "t", blueprint: "a" }],
   }));
   const s = importSummary(parsed, "backup.json");
   assertEq(s.lsCount, 1);
   assertEq(s.integrationCount, 1);
-  assertEq(s.promptCount, 1);
+  assertEq(s.blueprintCount, 1);
+  assertEq(s.taskCount, 1);
   assert(s.text.includes("backup.json"), "summary names the file");
   assert(s.text.includes("clear text"), "summary warns the file carries credentials in clear text");
   assert(s.text.includes("re-encrypted"), "summary says credentials are re-encrypted on import");
@@ -188,7 +215,8 @@ Deno.test("importSummary mentions the file and warns about credentials when inte
       kind: EXPORT_KIND,
       version: EXPORT_VERSION,
       localStorage: {},
-      prompts: [],
+      blueprints: [],
+      tasks: [],
     })),
     "empty.json",
   );

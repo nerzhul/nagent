@@ -29,7 +29,13 @@ function bubbleClass(m) {
 
 const MessagesView = {
   setup() {
-    const viewMessages = computed(() => store.chat.messages.filter((m) => m.role !== "tool"));
+    const viewMessages = computed(() => store.chat.messages.filter((m) => {
+      if (m.role === "tool") return false;
+      if (m.role === "assistant"
+          && !(m.content || "").trim()
+          && !(m.tool_calls && m.tool_calls.length)) return false;
+      return true;
+    }));
     const streaming = computed(() => store.chat.streaming);
     watch(
       () => [store.chat.rev, store.chat.messages.length, store.chat.streaming],

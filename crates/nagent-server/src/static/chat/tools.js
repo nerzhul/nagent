@@ -408,6 +408,12 @@ export function appendToolBubble(
   { id, name, args, index },
   assistantEl,
 ) {
+  if (assistantEl && id) {
+    const existing = assistantEl.querySelector(
+      `details.chat-message__tool-entry[data-tool-id="${CSS.escape(id)}"]`,
+    );
+    if (existing) return existing;
+  }
   const footer = ensureToolsFooter(assistantEl);
   const list = footer ? footer._listEl : null;
   const entry = document.createElement("details");
@@ -527,14 +533,16 @@ export function appendToolBubble(
 
 export function resolveToolBubble(
   sessionId,
-  { id, name, ok, summary, content, needs_approval, prompt },
+  { id, name, ok, summary, content, needs_approval, prompt, decision = null },
 ) {
-  const entry = messagesEl.querySelector(
-    `details.chat-message__tool-entry[data-tool-id="${CSS.escape(id)}"], ` +
-    `details.chat-message__tool-usage[data-tool-id="${CSS.escape(id)}"]`,
-  );
-  const div = entry; // back-compat alias — old code reads "div"
-  if (entry) {
+  const entries = id
+    ? messagesEl.querySelectorAll(
+        `details.chat-message__tool-entry[data-tool-id="${CSS.escape(id)}"], ` +
+        `details.chat-message__tool-usage[data-tool-id="${CSS.escape(id)}"]`,
+      )
+    : [];
+  for (const entry of entries) {
+    const div = entry; // back-compat alias — old code reads "div"
     const statusEl = entry._statusEl || entry.querySelector(".chat-tool-status");
     const captionEl = entry._captionEl || entry.querySelector(".chat-tool-caption");
     const resultPre = entry._resultPre || entry.querySelector(".chat-tool-result pre");
@@ -556,18 +564,20 @@ export function resolveToolBubble(
     // honour that label instead of letting the synthetic
     // `ok=false` deny result flip the entry to "errored". A denied
     // tool is a user choice, not a tool error.
-    const priorDecision = entry.dataset.decision;
-    if (needs_approval) {
+    const priorDecision = entry.dataset.decision || decision;
+    if (needs_approval && !priorDecision) {
       entry.dataset.state = "needs-approval";
     } else if (priorDecision === "deny") {
       entry.dataset.state = "denied";
     } else if (priorDecision === "always") {
       entry.dataset.state = "approved-always";
+    } else if (priorDecision === "permanent") {
+      entry.dataset.state = "approved-permanent";
     } else {
       entry.dataset.state = ok ? "approved" : "errored";
     }
 
-    if (needs_approval && prompt) {
+    if (needs_approval && prompt && !priorDecision) {
       // Render the inline approval card as a direct child of the
       // assistant bubble so the user does not have to expand a
       // collapsed tool trace to see the pending decision. The
@@ -639,7 +649,7 @@ export function resolveToolBubble(
   }
   if (sessionId) {
     const h = loadHistory(sessionId);
-    h.push({
+    const row = {
       role: "tool",
       tool_call_id: id,
       name: name || "",
@@ -647,8 +657,19 @@ export function resolveToolBubble(
       summary: summary || "",
       needs_approval: needs_approval === true,
       prompt: needs_approval ? prompt || null : null,
+      decision: (entries[0] && entries[0].dataset.decision) || decision || undefined,
       ts: Date.now(),
-    });
+    };
+    const idx = id
+      ? h.findIndex((r) => r && r.role === "tool" && r.tool_call_id === id)
+      : -1;
+    if (idx !== -1) {
+      if (row.decision == null) row.decision = h[idx].decision;
+      h[idx] = { ...h[idx], ...row };
+      if (h[idx].decision == null) delete h[idx].decision;
+    } else {
+      h.push(row);
+    }
     saveHistory(sessionId, h);
   }
 }
@@ -731,6 +752,16 @@ export function sendPermissionDecision(toolCallId, toolName, kind, reason = null
   // bubble, which is the only chat-level feedback the user sees.
   const sid = activeSessionId();
   if (!sid) return;
+  const h = loadHistory(sid);
+  let decided = false;
+  for (const row of h) {
+    if (row && row.role === "tool" && row.tool_call_id === toolCallId) {
+      row.needs_approval = false;
+      row.decision = kind;
+      decided = true;
+    }
+  }
+  if (decided) saveHistory(sid, h);
   enqueueTurn(() => streamReply(sid, sentinel));
 }
 

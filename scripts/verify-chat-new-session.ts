@@ -126,8 +126,8 @@ Deno.test("chat.js source: loadModels() is not called at module top level", asyn
      race where the dropdown stays empty until the upstream finishes responding",
   );
   assert(
-    /function loadModels\b[\s\S]*?feature\(\s*"llm"\s*\)/.test(chatSrc),
-    "loadModels() must read feature('llm') to gate the disabled-notice toggle",
+    /function loadModels\b[\s\S]*?chatAvailable\(\)/.test(chatSrc),
+    "loadModels() must gate the disabled-notice toggle on chatAvailable() (chat feature + llm models from /api/features)",
   );
   assert(
     /function loadModels\b[\s\S]*?nagentFeatures\.llm_models/.test(chatSrc),
