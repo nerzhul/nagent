@@ -23,7 +23,7 @@
 # 1.100 is the workspace toolchain/MSRV, pinned here and in CI
 # (.github/workflows/ci.yml). Edition 2024 needs Rust 1.85+ and `sqlx` 0.9
 # declares `rust-version = "1.94.0"`, so 1.100 is the binding constraint.
-FROM rust:1.100-bookworm AS builder
+FROM rust:1.100-trixie AS builder
 
 ARG AGENTS=all
 
