@@ -357,14 +357,23 @@ Implemented by `crates/nagent-server/src/static/app.js`. The DOM lives under
 
 Implemented by `crates/nagent-server/src/static/chat.js` (~2,800 lines).
 The DOM lives under `<main id="view-discussion">`. The mode is
-fronted by a chat sidebar and a chat-main area.
+fronted by a documents panel (`.chat-sidebar`) and a chat-main area.
 
-### 4.1 Sidebar (chat sessions)
+### 4.1 Chat sessions (app sidebar sub-section)
 
+- The session list lives in the app sidebar (`#app-sidebar`), in the
+  `.sidebar-chats` block nested inside `#mode-toggle` right under the
+  Discussion tab, rendered by the `app-sidebar.js` Vue app. A caret
+  on the Discussion tab collapses/expands it (state persisted in
+  `nagent.sidebar.chatsOpen`); the block is always available and
+  hidden only when the sidebar is collapsed to its 56px icon rail.
+  Clicking a session (or New chat) from another mode navigates to
+  Discussion first (`ensureDiscussionMode` in `chat/sessions.js`).
 - `#chat-new-session` button to start a fresh conversation.
 - `#chat-sessions` renders the in-memory session list sorted by
   `updatedAt` desc; each item supports **rename** (inline) and
-  **delete**. Clicking an item switches the active session.
+  **delete** (trash icon revealed on row hover). Clicking an item
+  switches the active session.
 - Persistence is delegated to `chat-sessions.js`:
   - `nagent.chat.sessions` → JSON `[{ id, title, createdAt, updatedAt }]`
   - `nagent.chat.active` → active session id

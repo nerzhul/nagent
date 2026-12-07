@@ -56,8 +56,16 @@ export function deleteSession(id) {
   }
 }
 
+function ensureDiscussionMode() {
+  if (globalThis.__nagentMode?.current?.() === "discussion") return;
+  const router = globalThis.__nagentRouter;
+  if (router && router.go) router.go("discussion", "");
+  else globalThis.__nagentMode?.show?.("discussion");
+}
+
 export function switchToSession(id) {
   if (!id || id === chatRuntime.currentSessionId) return;
+  ensureDiscussionMode();
   // Tear down the current reply (if any) and drop anything queued for
   // the previous session. The `finally` block in `streamReply` writes
   // the abort marker to the *previous* session via the captured
@@ -78,6 +86,7 @@ export function switchToSession(id) {
 }
 
 export function newSession() {
+  ensureDiscussionMode();
   const session = createSessionObj();
   persistNewSession(session);
   // Same teardown as a switch — the user is moving away from whatever
@@ -95,8 +104,9 @@ export function newSession() {
   inputEl().focus();
 }
 
-// The sidebar list is rendered by the Vue mount (chat-sessions-view.js);
-// the delete-confirm flow lives in wireSessionListEvents' event handler.
+// The sidebar list is rendered by the `#app-sidebar` Vue app
+// (app-sidebar.js), which owns `window.__nagentSessionList`; the
+// delete-confirm flow lives in wireSessionListEvents' event handler.
 // The last render is also stashed on `window.__nagentSessionListSnapshot`
 // so a view that mounts AFTER this call (listener-order race at boot)
 // can still pick up the current list instead of rendering empty.
@@ -116,6 +126,10 @@ export function wireChatSidebarOnce() {
   btn.addEventListener("click", newSession);
 }
 window.addEventListener("app-shell-mounted", wireChatSidebarOnce);
+// The `#app-sidebar` Vue mount recreates the sidebar's child nodes, so
+// the fresh `#chat-new-session` button needs its listener re-attached
+// once the Vue app has mounted.
+document.addEventListener("nagent:sidebar-vue-mounted", wireChatSidebarOnce);
 wireChatSidebarOnce();
 
 export function wireSessionListEvents() {

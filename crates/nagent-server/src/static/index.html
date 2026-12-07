@@ -135,7 +135,33 @@
           <path fill="currentColor" d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/>
         </svg>
         <span>Discussion</span>
+        <svg class="mode-caret" :class="{ 'mode-caret--open': chatsOpen }" viewBox="0 0 24 24"
+             width="14" height="14" aria-hidden="true" @click.stop="toggleChats">
+          <path fill="currentColor" d="M10 6 8.6 7.4l4.6 4.6-4.6 4.6L10 18l6-6z"/>
+        </svg>
       </button>
+      <div class="sidebar-chats" v-show="chatsOpen">
+        <button id="chat-new-session" type="button" class="chat-new-session">
+          <span class="chat-new-session-icon" aria-hidden="true">+</span>
+          <span>New chat</span>
+        </button>
+        <ul id="chat-sessions" class="chat-sessions" role="list">
+          <li v-for="s in sessions" :key="s.id" class="chat-session-item"
+              :class="{ 'chat-session-item--active': s.id === activeSessionId }"
+              :data-session-id="s.id"
+              :aria-current="s.id === activeSessionId ? 'true' : null">
+            <button type="button" class="chat-session-title" :title="s.title || 'New chat'"
+                    @click="onSwitch(s)">{{ s.title || "New chat" }}</button>
+            <button type="button" class="chat-session-delete"
+                    :aria-label="'Delete session “' + (s.title || 'New chat') + '”'"
+                    title="Delete session" @click="onDelete(s)">
+              <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                <path fill="currentColor" d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+              </svg>
+            </button>
+          </li>
+        </ul>
+      </div>
       <!-- Stories dashboard tab. Hidden by default; shortcut-stories.js
            unhides it when the Shortcut integration has
            `show_dashboard` checked (GET /api/integrations/shortcut).
@@ -327,32 +353,16 @@
   </main>
 
   <main id="view-discussion" class="view" hidden>
-    <aside class="chat-sidebar" aria-label="Chat sessions">
-      <button id="chat-new-session" type="button" class="chat-new-session">
-        <span class="chat-new-session-icon" aria-hidden="true">+</span>
-        <span>New chat</span>
-      </button>
-      <ul id="chat-sessions" class="chat-sessions" role="list">
-        <li v-for="s in sessions" :key="s.id" class="chat-session-item"
-            :class="{ 'chat-session-item--active': s.id === activeId }"
-            :data-session-id="s.id"
-            :aria-current="s.id === activeId ? 'true' : null">
-          <button type="button" class="chat-session-title" :title="s.title || 'New chat'"
-                  @click="onSwitch(s)">{{ s.title || "New chat" }}</button>
-          <button type="button" class="chat-session-delete"
-                  :aria-label="'Delete session “' + (s.title || 'New chat') + '”'"
-                  title="Delete session" @click="onDelete(s)">×</button>
-        </li>
-      </ul>
+    <aside class="chat-sidebar" aria-label="Chat documents">
       <!--
-        Documents panel. Lives inside the chat sidebar so the
-        Discussion-mode layout stays a 2-column shell (sidebar +
-        chat). The panel itself is a sibling <details> so it
-        collapses by default and does not eat vertical space when
-        the user has not uploaded anything yet. `documents.js`
-        owns the panel behaviour; it is a no-op when the server
-        reports documents disabled (the `<details>` still ships
-        in the template so the build is identical across
+        Documents panel. The chat session list itself moved into
+        `#app-sidebar` (see the `.sidebar-chats` block above); this
+        aside now only hosts the documents panel. The panel is a
+        <details> so it collapses by default and does not eat
+        vertical space when the user has not uploaded anything yet.
+        `documents.js` owns the panel behaviour; it is a no-op when
+        the server reports documents disabled (the `<details>` still
+        ships in the template so the build is identical across
         configurations).
       -->
       <details id="documents-panel" class="documents-panel">
@@ -1736,7 +1746,6 @@
   <script src="/static/welcome.js" defer></script>
   <script type="module" src="/static/chat-composer-view.js"></script>
   <script type="module" src="/static/chat-model-combo.js"></script>
-  <script type="module" src="/static/chat-sessions-view.js"></script>
   <script type="module" src="/static/settings-mcp.js"></script>
   <script type="module" src="/static/settings-integrations.js"></script>
   <script type="module" src="/static/chat-integrations-drawer.js"></script>

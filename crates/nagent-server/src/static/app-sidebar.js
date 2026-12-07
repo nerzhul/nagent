@@ -1,6 +1,7 @@
-import { computed, watch, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
-import { mountApp, useApi } from "/static/vue-support.js";
+import { computed, ref, watch, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { mountApp, useApi, useLocalStorage } from "/static/vue-support.js";
 import { store, refreshAuthFromGlobal, setVersions } from "/static/store.js";
+import { getActiveId, loadSessions, sortedSessions } from "/static/chat-sessions.js";
 
 const AppSidebar = {
   setup() {
@@ -46,6 +47,40 @@ const AppSidebar = {
 
     const api = useApi();
     const badges = computed(() => store.ui.badges);
+
+    const chatsOpenRaw = useLocalStorage("nagent.sidebar.chatsOpen", "1");
+    const chatsOpen = computed({
+      get: () => chatsOpenRaw.value !== "0",
+      set: (v) => {
+        chatsOpenRaw.value = v ? "1" : "0";
+      },
+    });
+
+    function toggleChats() {
+      chatsOpen.value = !chatsOpen.value;
+    }
+
+    const snap = window.__nagentSessionListSnapshot;
+    const sessions = ref(
+      snap && Array.isArray(snap.sessions) ? snap.sessions : sortedSessions(loadSessions()),
+    );
+    const activeSessionId = ref((snap && snap.active) || getActiveId() || "");
+
+    function setSessions(list, active) {
+      sessions.value = Array.isArray(list) ? list : [];
+      activeSessionId.value = active || "";
+    }
+    window.__nagentSessionList = { setSessions };
+
+    function onSwitch(s) {
+      document.dispatchEvent(new CustomEvent("nagent:session-switch", { detail: { id: s.id } }));
+    }
+
+    function onDelete(s) {
+      document.dispatchEvent(
+        new CustomEvent("nagent:session-delete", { detail: { id: s.id, title: s.title || "" } }),
+      );
+    }
 
     function badgeLabel(kind) {
       const n = store.ui.badges[kind] || 0;
@@ -116,6 +151,7 @@ const AppSidebar = {
       applyClass(collapsed.value);
       refreshAuthFromGlobal();
       window.__nagentMode?.rebind?.();
+      document.dispatchEvent(new CustomEvent("nagent:sidebar-vue-mounted"));
       loadBadges();
     });
 
@@ -130,6 +166,12 @@ const AppSidebar = {
     return {
       collapsed,
       toggle,
+      chatsOpen,
+      toggleChats,
+      sessions,
+      activeSessionId,
+      onSwitch,
+      onDelete,
       authVisible,
       authText,
       authTitle,

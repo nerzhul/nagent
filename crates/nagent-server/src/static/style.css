@@ -113,7 +113,7 @@ body {
 
 #app-sidebar {
   flex: 0 0 auto;
-  width: 208px;
+  width: 20em;
   height: 100%;
   padding: 1.25rem 0 0.75rem;
   background: var(--bg-elev);
@@ -270,7 +270,7 @@ body {
 
 #app-sidebar.sidebar-collapsed .sidebar-head h1,
 #app-sidebar.sidebar-collapsed .subtitle,
-#app-sidebar.sidebar-collapsed #mode-toggle button span,
+#app-sidebar.sidebar-collapsed #mode-toggle > button span,
 #app-sidebar.sidebar-collapsed .sidebar-foot .version-line,
 #app-sidebar.sidebar-collapsed .auth-pill-text,
 #app-sidebar.sidebar-collapsed #auth-pill-action {
@@ -308,17 +308,17 @@ h1 {
  * checkbox is on; the `display: inline-flex` below would otherwise
  * beat the user-agent `[hidden]` rule, so re-assert it here (same
  * specificity trap as the `#view-*[hidden]` rule above). */
-#mode-toggle button[hidden] {
+#mode-toggle > button[hidden] {
   display: none;
 }
-#mode-toggle button {
+#mode-toggle > button {
   appearance: none;
   background: transparent;
   border: none;
   color: var(--fg-mute);
   padding: 0.55rem 0.75rem;
   border-radius: 10px;
-  font-size: 0.85rem;
+  font-size: 18px;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
   display: flex;
@@ -329,18 +329,18 @@ h1 {
   white-space: nowrap;
 }
 
-#mode-toggle button span {
+#mode-toggle > button span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-#app-sidebar.sidebar-collapsed #mode-toggle button {
+#app-sidebar.sidebar-collapsed #mode-toggle > button {
   justify-content: center;
   padding: 0.5rem 0;
   gap: 0;
 }
 
-#app-sidebar.sidebar-collapsed #mode-toggle button span {
+#app-sidebar.sidebar-collapsed #mode-toggle > button span {
   display: none;
 }
 
@@ -354,24 +354,66 @@ h1 {
   flex: 0 0 auto;
 }
 
-#mode-toggle button:hover {
+#mode-toggle > button:hover {
   color: var(--fg);
   background: var(--bg-elev-2);
 }
 
-#mode-toggle button[aria-selected="true"] {
+#mode-toggle > button[aria-selected="true"] {
   background: var(--bg-elev-2);
   color: var(--accent);
   font-weight: 600;
 }
 
-#mode-toggle button[aria-selected="true"] .mode-icon {
+#mode-toggle > button[aria-selected="true"] .mode-icon {
   color: var(--accent);
 }
 
-#mode-toggle button[aria-selected="true"]:hover {
+#mode-toggle > button[aria-selected="true"]:hover {
   background: var(--bg-surface);
   color: var(--accent);
+}
+
+.sidebar-chats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 0.35rem 0.75rem;
+  padding: 0.15rem 0 0.15rem 0.7rem;
+  border-left: 1px solid var(--border);
+}
+
+#app-sidebar.sidebar-collapsed .sidebar-chats {
+  display: none;
+}
+
+.mode-caret {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--fg-mute);
+  cursor: pointer;
+  transition: transform 140ms ease;
+}
+
+.mode-caret--open {
+  transform: rotate(90deg);
+}
+
+#app-sidebar.sidebar-collapsed .mode-caret {
+  display: none;
+}
+
+.sidebar-chats .chat-new-session {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-mute);
+  font-weight: 500;
+}
+
+.sidebar-chats .chat-new-session:hover:not(:disabled) {
+  background: var(--bg-elev-2);
+  border-color: transparent;
+  color: var(--fg);
 }
 
 .subtitle {
@@ -710,7 +752,7 @@ select, input[type="checkbox"] {
 }
 
 .voice-graph:not(.voice-graph--inline) {
-  max-width: 920px;
+  max-width: 1104px;
   margin: 0.75rem auto 0;
   border-radius: 10px;
 }
@@ -837,7 +879,7 @@ select, input[type="checkbox"] {
 /* ---- Discussion mode ---------------------------------------------------- */
 
 .view {
-  max-width: 920px;
+  max-width: 1104px;
   margin: 0 auto;
   padding: 1rem 1.5rem 4rem;
 }
@@ -891,14 +933,15 @@ select, input[type="checkbox"] {
   max-width: 1500px;
 }
 
-/* ---- Discussion mode layout: sidebar + main column -----------------------
+/* ---- Discussion mode layout: documents panel + main column ----------------
  *
- * `#view-discussion` is a flex container: a fixed-width sidebar on
- * the left holds the list of saved sessions and the "New chat"
- * button, and `.chat-main` takes the rest of the width. We use flex
- * (not grid) so the sidebar collapses naturally on narrow viewports —
- * the mobile breakpoint at the bottom of this file stacks the two
- * regions vertically and lets the sidebar scroll on its own.
+ * `#view-discussion` is a flex container: a fixed-width panel on
+ * the left holds the documents `<details>`, and `.chat-main` takes
+ * the rest of the width. (The chat session list itself lives in
+ * `#app-sidebar` under `.sidebar-chats`.) We use flex (not grid) so
+ * the panel collapses naturally on narrow viewports — the mobile
+ * breakpoint at the bottom of this file stacks the two regions
+ * vertically and lets the panel scroll on its own.
  */
 #view-discussion {
   display: flex;
@@ -950,21 +993,22 @@ select, input[type="checkbox"] {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 1px;
 }
 
 .chat-session-item {
   display: flex;
-  align-items: stretch;
-  gap: 0.25rem;
-  border: 1px solid transparent;
+  align-items: center;
+  gap: 0.15rem;
   border-radius: 6px;
-  background: var(--bg);
+  background: transparent;
   overflow: hidden;
 }
+.chat-session-item:hover {
+  background: var(--bg-elev-2);
+}
 .chat-session-item--active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .chat-session-title {
@@ -974,37 +1018,47 @@ select, input[type="checkbox"] {
   background: transparent;
   border: 0;
   color: var(--fg);
-  padding: 0.45rem 0.6rem;
-  font-size: 0.88rem;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.84rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
   border-radius: 6px 0 0 6px;
 }
-.chat-session-title:hover {
-  background: var(--bg-elev);
-  color: var(--fg);
-}
 .chat-session-item--active .chat-session-title {
   color: var(--fg);
   font-weight: 600;
+  padding: 10px;
 }
 
 .chat-session-delete {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: 0;
   color: var(--fg-mute);
-  font-size: 1.1rem;
-  line-height: 1;
-  padding: 0 0.55rem;
+  padding: 0.3rem;
+  margin-right: 0.15rem;
   cursor: pointer;
-  border-radius: 0 6px 6px 0;
+  border-radius: 5px;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+}
+.chat-session-item:hover .chat-session-delete,
+.chat-session-delete:focus-visible {
+  opacity: 1;
 }
 .chat-session-delete:hover {
   color: var(--error);
-  background: var(--bg-elev);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+}
+@media (hover: none) {
+  .chat-session-delete {
+    opacity: 0.55;
+  }
 }
 
 .chat-main {
@@ -3286,17 +3340,25 @@ select, input[type="checkbox"] {
   }
   #app-sidebar .sidebar-head { padding: 0; }
   #app-sidebar.sidebar-collapsed .sidebar-head h1,
-  #app-sidebar.sidebar-collapsed #mode-toggle button span {
+  #app-sidebar.sidebar-collapsed #mode-toggle > button span {
     display: revert;
   }
-  #app-sidebar.sidebar-collapsed #mode-toggle button {
+  #app-sidebar.sidebar-collapsed #mode-toggle > button {
     justify-content: flex-start;
     padding: 0.4rem 0.6rem;
     gap: 0.5rem;
   }
   #app-sidebar .subtitle { display: none; }
   #mode-toggle { flex-direction: row; flex: 1 1 auto; }
-  #mode-toggle button { flex: 1 1 0; width: auto; border-radius: 6px; }
+  #mode-toggle > button { flex: 1 1 0; width: auto; border-radius: 6px; }
+  .sidebar-chats {
+    flex: 0 0 100%;
+    max-height: 30vh;
+    overflow-y: auto;
+    margin: 0.25rem 0 0.5rem;
+    padding: 0.15rem 0 0.15rem 0.7rem;
+  }
+  #app-sidebar.sidebar-collapsed .sidebar-chats { display: flex; }
   .sidebar-foot {
     margin: 0;
     padding: 0 0.6rem;
@@ -8469,7 +8531,7 @@ select {
   border-radius: 10px;
 }
 
-#mode-toggle button {
+#mode-toggle > button {
   position: relative;
 }
 
