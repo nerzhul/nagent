@@ -22,7 +22,9 @@ web-agent = []
 read-document-agent = []
 # `base64` is needed by the CalDAV client's Basic-auth header
 # (previously only pulled in transitively via email/github).
-caldav-agent = ["dep:icalendar", "dep:chrono-tz", "dep:rand", "dep:base64"]
+# `icalendar` (parser feature) parses/serialises the VEVENT bodies,
+# `quick-xml` parses the PROPFIND/REPORT multistatus XML.
+caldav-agent = ["dep:icalendar", "dep:quick-xml", "dep:chrono-tz", "dep:rand", "dep:base64"]
 x-agent = ["dep:oauth2"]
 email-agent = ["dep:imap", "dep:imap-proto", "dep:async-smtp", "dep:mailparse", "dep:base64", "dep:rustls", "dep:tokio-rustls", "dep:webpki-roots"]
 # `memory_*` chat tools. The agents only need the existing
@@ -97,8 +99,13 @@ tracing = { workspace = true }
 chrono = { version = "0.4", features = ["clock", "serde"] }
 chrono-tz = { version = "0.10", optional = true, features = ["serde"] }
 meval = { version = "0.2", optional = true }
-# iCalendar (RFC 5545) for VEVENT bodies.
-icalendar = { version = "0.7", optional = true }
+# iCalendar (RFC 5545) for VEVENT bodies. 0.11 exposes a strongly-typed
+# `parser` module (`read_components` / `unfold`) plus a builder for
+# serialisation; the `parser` feature is not in the crate's defaults.
+icalendar = { version = "0.11", optional = true, features = ["parser"] }
+# Streaming XML reader for the CalDAV PROPFIND / REPORT multistatus
+# responses (element matching on the local name only).
+quick-xml = { version = "0.42", optional = true }
 # Random hex suffix for VEVENT UIDs (caldav-agent only).
 rand = { version = "0.8", optional = true, default-features = false, features = ["std", "getrandom", "std_rng"] }
 # Base64 for the HTTP Basic Authorization header.
@@ -134,7 +141,7 @@ rmcp = { version = "=0.15.0", features = ["client", "transport-streamable-http-c
 nagent-agents = { path = ".", features = ["shortcut-agent"] }
 
 [lints.cargo]
-# `icalendar` and `mailparse` are only referenced from the
+# `icalendar`, `quick-xml` and `mailparse` are only referenced from the
 # `caldav-agent` / `email-agent` modules, so a default-features manifest
 # scan reports them as unused; the `dep:…` wiring in those features is the
 # actual usage.

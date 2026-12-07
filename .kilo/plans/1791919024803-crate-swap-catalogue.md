@@ -17,32 +17,20 @@ BSD / Unlicense), verified against crates.io at re-audit time.
 
 ## Re-audit log
 
-- **2026-11-29** — candidates 2 and 5 implemented and removed from
-  this catalogue. `TtlMap` is now a newtype over `moka::sync::Cache`
-  (the wrapper keeps the oldest-first cap policy and the
-  `InsertOutcome` accounting because moka's timer wheel is ~1 s
-  coarse and its `iter()` hides expired entries — sub-second TTL
-  enforcement stays in the wrapper), and `tools_router` delegates
-  scoring to `nagent_support::bm25` (only the `bm25` crate swap
-  itself stays deferred). Remaining candidates renumbered.
-- **2026-11-29 (later)** — the `ipnet` SSRF classifier simplification
-  landed too: `is_addr_allowed` is now a `const BLOCKED_V4/BLOCKED_V6`
-  `&[IpNet]` lookup in `nagent-support/src/egress.rs` (IPv4-mapped
-  IPv6 still defers to the IPv4 policy), the dead
-  `Ipv4AddrLinkbackExt` shim is deleted, and the link-local check now
-  covers the full fe80::/10 as its comment always claimed. Candidate
-  removed, remaining renumbered.
-- **2026-11-28** — full re-audit against HEAD `9108c4f`. All line
-  references, LOC counts, and dependency versions below were re-measured
-  against the current tree; crates.io versions re-checked by web search.
-  Main drift since the first pass: `egress` moved from `nagent-agents`
-  to `nagent-support` (re-exported), the `cookie` crate was removed from
-  the dep tree, the config constructors were renamed to
-  `from_env_with_toml` (14 section files), a shared `nagent-support::bm25`
-  module appeared (duplicating the router's own copy), `nagent-tts`
-  became a ninth crate, the CalDAV module grew an `EventPatch` write
-  path, and `icalendar` reached **0.11** — which resolves the old
-  blocker on candidate 3 (see below).
+- **2026-12-07** — candidates 2 and 3 implemented and removed from
+  this catalogue. `caldav/mod.rs` now parses VEVENT bodies with
+  `icalendar` 0.11 (`parser` feature: `parser::read_components` over
+  the unfolded body; the local `Event` projection, TZID resolution via
+  `chrono-tz`, floating-as-UTC and the `&#13;`/LF artefact handling
+  are unchanged) and serialises them with the crate's builder — only
+  the VCALENDAR envelope stays hand-written because `Calendar`'s
+  `Display` hardcodes `PRODID:ICALENDAR-RS`. The PROPFIND / REPORT
+  multistatus XML is parsed by a single `quick-xml` 0.42 streaming
+  pass (`walk_multistatus`) matching elements on their
+  case-insensitive local name; the hand-rolled substring scanners
+  (`find_open_tag` / `extract_inner` / `find_close_tag_in_lower` / …)
+  are deleted and the outdated `icalendar` 0.7 doc comment is
+  rewritten. Remaining candidates renumbered.
 
 ## Out of scope (verified already-deliberate)
 
@@ -111,60 +99,7 @@ Migration sketch**. LOC counts are non-test lines measured on
   `governor`'s background task in favour of the existing `SweepClock`
   tick so the eviction cadence stays deterministic.
 
-### 2. iCalendar parser (RFC 5545) — `icalendar` ≈ 500 LOC — **unblocked at re-audit**
-- **Where:** `crates/nagent-agents/src/agents/caldav/mod.rs:138-215`
-  (`EventPatch::to_ical`, `ical_escape`) and
-  `crates/nagent-agents/src/agents/caldav/mod.rs:893-1329`
-  (`unfold`, `parse_vevent`, `ical_unescape`, `parse_dt`,
-  `parse_duration`, `split_blocks`, `split_property`,
-  `extract_events_from_multistatus`; tests from 1334, file total
-  2 062).
-- **What:** VCALENDAR/VEVENT unfold + parse + escape/serialise,
-  hand-rolled. The module doc at `caldav/mod.rs:37-43` still justifies
-  rolling it by citing **`icalendar` 0.7** ("hides the property values
-  behind a private field"); the workspace pins `0.7.1` in `Cargo.lock`.
-- **Crate:** `icalendar = "0.11"` — **the open question from the first
-  pass is resolved**: the current line is 0.11 (0.10 / 0.11 published by
-  Pierre Peltier; MIT/Apache), a strongly-typed rewrite exposing
-  `Component`, `Property`, `Event`, and `Calendar` event iterators as
-  public API. The 0.7-era encapsulation complaint no longer applies;
-  the exact parse entry point (`Calendar` parser in 0.11) must be
-  confirmed during implementation, and the doc comment at
-  `caldav/mod.rs:37-43` must be updated in the same commit.
-- **Why:** Once the property accessor is reachable, the entire
-  unfold/parse layer shrinks to typed walks over
-  `calendar.events()`; `EventPatch::to_ical` can use the crate's
-  builder instead of hand-escaping.
-- **LOC saved:** ~500.
-- **Risk:** 0.7 → 0.11 is a breaking rewrite (new `Property`/`Component`
-  types, chrono integration changes); the CalDAV tests at
-  `mod.rs:1334+` (incl. RRULE raw-keep and TZID-drop behaviours at
-  1667-1730) are the regression net. No wire changes.
-- **Migration sketch:** Bump to 0.11, swap the parser loop for
-  `icalendar` iterators, keep `Event` (the local struct at line 102)
-  as the projection target so the agent surface does not change.
-
-### 3. PROPFIND / multistatus XML parser — `quick-xml` ≈ 450 LOC
-- **Where:** `crates/nagent-agents/src/agents/caldav/mod.rs:445-892`
-  (`extract_propfind_responses`, `extract_calendar_home_hrefs`,
-  `is_user_calendar`, `PropfindResponse`, `find_open_tag`,
-  `find_close_tag`, `next_open_tag_at`, `extract_inner`,
-  `find_close_tag_in_lower`, `resolve_href`).
-- **What:** Substring-scanning PROPFIND XML parser — no real
-  namespace handling, dozens of `to_ascii_lowercase()` + manual
-  offset walks.
-- **Crate:** `quick-xml = "0.42"` (latest 0.42.0, published ~4 weeks
-  before the re-audit, MIT) with the `namespaces` feature.
-- **Why:** CalDAV responses carry standard element names
-  (`multistatus`, `response`, `propstat`, `prop`, `calendar-data`,
-  `resourcetype`); a streaming reader collapses the offset arithmetic.
-- **LOC saved:** ~450.
-- **Risk:** CalDAV XML uses 1.0 default namespaces (`DAV:`,
-  `urn:ietf:params:xml:ns:caldav`); `quick-xml`'s namespace resolver
-  handles them natively. No wire changes. Bundle with candidate 3 in
-  one plan to avoid two migrations of the same module.
-
-### 4. Config env > TOML > default precedence — `figment` ≈ 300-500 LOC
+### 2. Config env > TOML > default precedence — `figment` ≈ 300-500 LOC
 - **Where:**
   `crates/nagent-server/src/config/mod.rs:79-160`
   (`env_opt` 79, `resolve_primitive` 89, `resolve_opt_string` 109,
@@ -190,7 +125,7 @@ Migration sketch**. LOC counts are non-test lines measured on
   `deny_unknown_fields` on the TOML schema must be preserved
   (figment has no equivalent — the schema layer stays serde).
 
-### 5. SSE byte-stream parser — `sse-stream` / `eventsource-stream` ≈ 85 LOC
+### 3. SSE byte-stream parser — `sse-stream` / `eventsource-stream` ≈ 85 LOC
 - **Where:** `crates/nagent-server/src/llm/sse.rs:224-309`
   (`SseStream` 224-275, `parse_sse_frame` 277-309; tests from 407,
   file total 521).
@@ -210,7 +145,7 @@ Migration sketch**. LOC counts are non-test lines measured on
 - **Migration sketch:** Borderline; only worth doing if other SSE
   surfaces (real upstream, not just OpenAI) appear.
 
-### 6. Cookie Set-Cookie builder / parser — `cookie` ≈ 40 LOC — **premise changed**
+### 4. Cookie Set-Cookie builder / parser — `cookie` ≈ 40 LOC — **premise changed**
 - **Where:** `crates/nagent-server/src/auth/session.rs:64-158`
   (`extract_session_token` 64, `build_set_cookie` 123,
   `build_clear_cookie` 144; tests from 180, file total 392).
@@ -233,7 +168,7 @@ Migration sketch**. LOC counts are non-test lines measured on
   (`split(';')`) could be replaced in isolation if behaviour parity
   is verified. Deferred.
 
-### 7. PKCE S256 pair — `oauth2` built-in (dep already) ≈ 120 LOC — **new at re-audit**
+### 5. PKCE S256 pair — `oauth2` built-in (dep already) ≈ 120 LOC — **new at re-audit**
 - **Where:** `crates/nagent-server/src/oauth/pkce.rs` (161 LOC;
   hand-rolled `PkcePair` with `VERIFIER_LEN = 64`, base64-url engine,
   SHA-256 challenge); consumers `oauth/mod.rs`, `oauth/shortcut.rs`,
@@ -250,7 +185,7 @@ Migration sketch**. LOC counts are non-test lines measured on
   constructor; swap the type, keep the `PkcePair` newtype as a thin
   alias so call sites do not move.
 
-### 8. OIDC id_token handling — `openidconnect` / `jsonwebtoken` — **security-motivated, new at re-audit**
+### 6. OIDC id_token handling — `openidconnect` / `jsonwebtoken` — **security-motivated, new at re-audit**
 - **Where:** `crates/nagent-server/src/auth/oidc.rs` (152 LOC).
   The module doc (lines 5-6) states the current gap plainly: claims
   (`iss`, `aud`, `exp`, `nonce`) are checked, but the **RS256/PS256
@@ -267,10 +202,9 @@ Migration sketch**. LOC counts are non-test lines measured on
 
 ## Total swing
 
-≈ **2 900 LOC** of hand-rolled code still deletable on top of crates
+≈ **1 950 LOC** of hand-rolled code still deletable on top of crates
 that already exist (several already in the dep tree). Largest
-remaining deltas: rate limiting (~1 100), iCalendar (~500),
-PROPFIND XML (~450), config layer (~300-500).
+remaining deltas: rate limiting (~1 100), config layer (~300-500).
 
 ## Recommended implementation order (remaining)
 
@@ -282,25 +216,17 @@ Based on LOC savings × migration risk, updated at re-audit:
    early-return at the `check` site (confirmed at
    `rate_limit.rs:142-151`), so the adapter shim keeps that guard in
    front of governor and translates `BucketKind` diagnostics.
-3. **`quick-xml` + `icalendar 0.11`** — both CalDAV-shaped; bundle
-   into one plan. The 0.7-era rejection comment at
-   `caldav/mod.rs:37-43` is outdated and must be rewritten in the
-   same commit.
-4. **`figment` config layer** — touches every `from_env_with_toml`
+3. **`figment` config layer** — touches every `from_env_with_toml`
    constructor (14 files); needs a single PR with all section files
    updated together; `config_file.rs` schema stays serde.
-5. **`sse-stream`** — only if another SSE surface appears; defer.
-6. **`cookie`** — defer; would now mean re-adding a removed crate, and
+4. **`sse-stream`** — only if another SSE surface appears; defer.
+5. **`cookie`** — defer; would now mean re-adding a removed crate, and
    the rejection comment at `session.rs:124-127` is current.
-7. **`openidconnect` for OIDC** — separate security track, not a LOC
+6. **`openidconnect` for OIDC** — separate security track, not a LOC
    swap; plan it on its own.
 
 ## Open questions
 
-- **`icalendar`** — RESOLVED at re-audit: current line is 0.11 with a
-  public, strongly-typed API (`Component` / `Property` / `Event`).
-  The implementation plan still has to pin the exact 0.11 parse entry
-  point and port the RRULE/TZID regression tests.
 - **`figment` vs `config`** — still open; both fit (`figment` lighter,
   `config` wider recognition). The implementation plan picks one.
 - **`governor` loopback bypass** — RESOLVED at re-audit: per-IP, not
@@ -327,6 +253,5 @@ include, per AGENTS §5:
   preserve observable behaviour with the same test inputs).
 - All workspace docs (READMEs, AGENTS, config TOML files in
   `examples/`, doc-comments) updated in the same commit — including
-  the now-outdated `icalendar 0.7` comment at
-  `caldav/mod.rs:37-43` and the `cookie`-crate comment at
-  `nagent-server/Cargo.toml:127-128` if candidate 9 is ever picked up.
+  the `cookie`-crate comment at `nagent-server/Cargo.toml:127-128`
+  if the `cookie` candidate is ever picked up.

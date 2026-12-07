@@ -36,15 +36,23 @@
 //!
 //! ## iCalendar parsing
 //!
-//! v1 parses VEVENT bodies with a small, dependency-free
-//! RFC 5545 subset parser (the `icalendar` 0.7 crate hides
-//! the property values behind a private field, so the only
-//! reliable path is to parse the text directly). The subset
-//! covers `UID`, `DTSTART`, `DTEND` / `DURATION`, `SUMMARY`,
-//! `DESCRIPTION`, `LOCATION`, `RRULE`.
+//! VEVENT bodies are parsed with the `icalendar` 0.11 crate
+//! (`parser` feature: `parser::read_components` over the
+//! unfolded body) and serialised with its builder; only the
+//! VCALENDAR envelope is written by hand because the crate's
+//! `Calendar` Display hardcodes its own `PRODID`. The
+//! projection onto the local [`Event`] struct covers `UID`,
+//! `DTSTART`, `DTEND` / `DURATION`, `SUMMARY`, `DESCRIPTION`,
+//! `LOCATION`, `RRULE` (TZID resolved through `chrono-tz`).
+//!
+//! PROPFIND / REPORT multistatus XML is parsed with the
+//! `quick-xml` streaming reader, matching elements on their
+//! local name (namespace prefix stripped, case-insensitive).
 
 use bytes::Bytes;
 use chrono::{DateTime, TimeZone, Utc};
+use quick_xml::Reader;
+use quick_xml::events::Event as XmlEvent;
 use serde::Serialize;
 use url::Url;
 
@@ -183,36 +191,41 @@ impl EventPatch {
     /// a PUT over an existing href must not change the event's
     /// UID, or CalDAV clients treat it as a new event). The
     /// DTSTAMP is always refreshed so servers bump the etag.
+    ///
+    /// The VEVENT is built with the `icalendar` crate (escaping
+    /// and line folding included; `Component::fmt_write` adds a
+    /// fresh DTSTAMP when none is set). Only the VCALENDAR
+    /// envelope is written by hand because the crate's
+    /// `Calendar` Display hardcodes `PRODID:ICALENDAR-RS`.
     pub fn to_ical_with_uid(&self, uid: &str) -> String {
-        let dtstamp = Utc::now().format("%Y%m%dT%H%M%SZ");
-        let dtstart = self.start.format("%Y%m%dT%H%M%SZ");
-        let dtend_line = match self.end {
-            Some(e) => format!("DTEND:{}\r\n", e.format("%Y%m%dT%H%M%SZ")),
-            None => "DURATION:PT1H\r\n".to_string(),
-        };
-        let description = match &self.description {
-            Some(d) if !d.is_empty() => format!("DESCRIPTION:{}\r\n", ical_escape(d)),
-            _ => String::new(),
-        };
-        let location = match &self.location {
-            Some(l) if !l.is_empty() => format!("LOCATION:{}\r\n", ical_escape(l)),
-            _ => String::new(),
-        };
+        use icalendar::Component as _;
+        let mut event = icalendar::Event::new();
+        event.add_property("UID", uid);
+        event.add_property("DTSTART", &self.start.format("%Y%m%dT%H%M%SZ").to_string());
+        match self.end {
+            Some(e) => {
+                event.add_property("DTEND", &e.format("%Y%m%dT%H%M%SZ").to_string());
+            }
+            None => {
+                event.add_property("DURATION", "PT1H");
+            }
+        }
+        // `Property::new` only escapes real newlines; the RFC 5545
+        // TEXT escapes (`\`, `;`, `,`, `\n`) are applied up front.
+        event.add_property("SUMMARY", &ical_escape(&self.summary));
+        if let Some(d) = &self.description
+            && !d.is_empty()
+        {
+            event.add_property("DESCRIPTION", &ical_escape(d));
+        }
+        if let Some(l) = &self.location
+            && !l.is_empty()
+        {
+            event.add_property("LOCATION", &ical_escape(l));
+        }
         format!(
-            "BEGIN:VCALENDAR\r\n\
-             VERSION:2.0\r\n\
-             PRODID:-//nagent//CalDAV//EN\r\n\
-             BEGIN:VEVENT\r\n\
-             UID:{uid}\r\n\
-             DTSTAMP:{dtstamp}\r\n\
-             DTSTART:{dtstart}\r\n\
-             {dtend_line}\
-             SUMMARY:{}\r\n\
-             {description}\
-             {location}\
-             END:VEVENT\r\n\
-             END:VCALENDAR\r\n",
-            ical_escape(&self.summary),
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//nagent//CalDAV//EN\r\n{}END:VCALENDAR\r\n",
+            icalendar::Component::to_string(&event)
         )
     }
 }
@@ -553,13 +566,194 @@ fn truncate_str(s: &str) -> String {
 }
 
 // ===========================================================================
-// XML helpers — small, dependency-free, hand-rolled
+// XML helpers — streaming reader over `quick-xml`
 // ===========================================================================
 //
-// We do not pull in `quick-xml` (the plan explicitly avoids it
-// for this v1 slice). The five element types we care about
-// (`<d:href>`, `<d:displayname>`, `<d:resourcetype>`, `<d:getctag>`,
-// `<D:response>`) are extracted with a single forward scan.
+// PROPFIND / REPORT multistatus bodies are parsed with `quick-xml`.
+// Elements are matched on their **local name** (namespace prefix
+// stripped, case-insensitive), the same permissive contract the old
+// substring scanner had: `<D:response>`, `<d:response>` and
+// `<x:RESPONSE>` all match "response". Parsing never panics — a
+// malformed document yields whatever was collected up to the error.
+
+/// Case-insensitive local-name match (`<D:response>` matches "response").
+fn local_name_is(name: quick_xml::name::QName<'_>, want: &str) -> bool {
+    name.local_name().as_ref().eq_ignore_ascii_case(want)
+}
+
+/// What a captured text run is destined for.
+enum Capture {
+    ResponseHref,
+    DisplayName,
+    Ctag,
+    HomeHref,
+    CalendarData,
+}
+
+/// One `<response>` record collected during a multistatus walk.
+struct ResponseRecord {
+    href: String,
+    href_done: bool,
+    display_name: String,
+    display_done: bool,
+    ctag: Option<String>,
+    ctag_done: bool,
+    resourcetype_names: Vec<String>,
+    resourcetype_done: bool,
+    calendar_data: Option<String>,
+}
+
+impl ResponseRecord {
+    fn new() -> Self {
+        Self {
+            href: String::new(),
+            href_done: false,
+            display_name: String::new(),
+            display_done: false,
+            ctag: None,
+            ctag_done: false,
+            resourcetype_names: Vec::new(),
+            resourcetype_done: false,
+            calendar_data: None,
+        }
+    }
+}
+
+/// Result of one streaming pass over a multistatus body.
+struct MultistatusWalk {
+    responses: Vec<ResponseRecord>,
+    home_hrefs: Vec<String>,
+}
+
+/// Single streaming pass over a `multistatus` body, collecting
+/// per-`<response>` fields, `calendar-home-set` hrefs and
+/// `calendar-data` payloads. All hrefs are resolved against `base`.
+fn walk_multistatus(xml: &str, base: &Url) -> MultistatusWalk {
+    let mut reader = Reader::from_str(xml);
+    // Turn `<x/>` into a Start/End pair so the state machine only
+    // has to handle the two element events.
+    reader.config_mut().expand_empty_elements = true;
+    let mut out = MultistatusWalk {
+        responses: Vec::new(),
+        home_hrefs: Vec::new(),
+    };
+    let mut depth = 0usize;
+    let mut response_depth = 0usize;
+    let mut home_set_depth = 0usize;
+    let mut resourcetype_depth = 0usize;
+    let mut cur = ResponseRecord::new();
+    // (depth of the captured element, target, buffer)
+    let mut capture: Option<(usize, Capture, String)> = None;
+    // Permissive: a malformed document ends the walk and keeps the
+    // partial results collected so far.
+    while let Ok(event) = reader.read_event() {
+        match event {
+            XmlEvent::Start(e) => {
+                depth += 1;
+                let name = e.name();
+                if capture.is_none() {
+                    if local_name_is(name, "response") {
+                        response_depth = depth;
+                        cur = ResponseRecord::new();
+                    } else if local_name_is(name, "calendar-home-set") {
+                        home_set_depth = depth;
+                    } else if home_set_depth > 0 && local_name_is(name, "href") {
+                        capture = Some((depth, Capture::HomeHref, String::new()));
+                    } else if response_depth > 0 {
+                        if !cur.href_done && local_name_is(name, "href") {
+                            capture = Some((depth, Capture::ResponseHref, String::new()));
+                        } else if !cur.display_done && local_name_is(name, "displayname") {
+                            capture = Some((depth, Capture::DisplayName, String::new()));
+                        } else if !cur.ctag_done && local_name_is(name, "getctag") {
+                            capture = Some((depth, Capture::Ctag, String::new()));
+                        } else if cur.calendar_data.is_none()
+                            && local_name_is(name, "calendar-data")
+                        {
+                            capture = Some((depth, Capture::CalendarData, String::new()));
+                        } else if !cur.resourcetype_done && local_name_is(name, "resourcetype") {
+                            resourcetype_depth = depth;
+                            cur.resourcetype_done = true;
+                        }
+                    }
+                }
+                if resourcetype_depth > 0 && depth > resourcetype_depth {
+                    cur.resourcetype_names
+                        .push(name.local_name().as_ref().to_ascii_lowercase());
+                }
+            }
+            XmlEvent::End(e) => {
+                let name = e.name();
+                let finished = match &capture {
+                    Some((cap_depth, _, _)) if *cap_depth == depth => capture.take(),
+                    _ => None,
+                };
+                if let Some((_, target, buf)) = finished {
+                    let text = buf.trim();
+                    match target {
+                        Capture::ResponseHref => {
+                            cur.href = resolve_href(text, base);
+                            cur.href_done = true;
+                        }
+                        Capture::DisplayName => {
+                            cur.display_name = text.to_string();
+                            cur.display_done = true;
+                        }
+                        Capture::Ctag => {
+                            cur.ctag = Some(text.to_string());
+                            cur.ctag_done = true;
+                        }
+                        Capture::HomeHref => {
+                            if !text.is_empty() {
+                                let resolved = resolve_href(text, base);
+                                if !out.home_hrefs.contains(&resolved) {
+                                    out.home_hrefs.push(resolved);
+                                }
+                            }
+                        }
+                        Capture::CalendarData => {
+                            cur.calendar_data = Some(text.to_string());
+                        }
+                    }
+                }
+                if response_depth == depth && local_name_is(name, "response") {
+                    out.responses
+                        .push(std::mem::replace(&mut cur, ResponseRecord::new()));
+                    response_depth = 0;
+                }
+                if home_set_depth == depth && local_name_is(name, "calendar-home-set") {
+                    home_set_depth = 0;
+                }
+                if resourcetype_depth == depth && local_name_is(name, "resourcetype") {
+                    resourcetype_depth = 0;
+                }
+                depth -= 1;
+            }
+            XmlEvent::Text(t) => {
+                if let Some((_, _, buf)) = &mut capture {
+                    buf.push_str(&t.xml10_content());
+                }
+            }
+            XmlEvent::GeneralRef(r) => {
+                if let Some((_, _, buf)) = &mut capture {
+                    buf.push_str(&r.xml10_content());
+                }
+            }
+            XmlEvent::CData(c) => {
+                if let Some((_, _, buf)) = &mut capture {
+                    buf.push_str(&c);
+                }
+            }
+            XmlEvent::Eof => break,
+            _ => {}
+        }
+    }
+    // An unterminated final `<response>` (truncated body) is still
+    // surfaced, matching the old scanner's partial-result contract.
+    if response_depth > 0 {
+        out.responses.push(cur);
+    }
+    out
+}
 
 /// Extract the `<d:displayname>` / `<d:href>` / `<d:getctag>` /
 /// `<d:resourcetype>` content for every `<D:response>` child of
@@ -571,35 +765,16 @@ fn truncate_str(s: &str) -> String {
 /// not panic — it returns the partial list of what was
 /// successfully extracted.
 pub fn extract_propfind_responses(xml: &str, principal: &Url) -> Vec<PropfindResponse> {
-    let lower = xml.to_ascii_lowercase();
-    let mut out = Vec::new();
-    let mut cursor = 0usize;
-    while let Some(rel_start) = find_open_tag(&lower, cursor, "response") {
-        let abs_end = match find_close_tag_in_lower(&lower, rel_start, "response") {
-            Some(end) => end,
-            None => break,
-        };
-        // Slice the original-case XML using the same byte
-        // ranges so the returned text matches the wire case
-        // (`displayname: "Personal"`, not `"personal"`).
-        let href = extract_inner(&xml[rel_start..abs_end], "href")
-            .map(|s| resolve_href(&s, principal))
-            .unwrap_or_default();
-        let display_name =
-            extract_inner(&xml[rel_start..abs_end], "displayname").unwrap_or_default();
-        let ctag = extract_inner(&xml[rel_start..abs_end], "getctag");
-        let resourcetype = extract_inner(&xml[rel_start..abs_end], "resourcetype")
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_default();
-        out.push(PropfindResponse {
-            href,
-            display_name,
-            ctag,
-            is_calendar: is_user_calendar(&resourcetype),
-        });
-        cursor = abs_end;
-    }
-    out
+    walk_multistatus(xml, principal)
+        .responses
+        .into_iter()
+        .map(|r| PropfindResponse {
+            href: r.href,
+            display_name: r.display_name,
+            ctag: r.ctag,
+            is_calendar: is_user_calendar_names(&r.resourcetype_names),
+        })
+        .collect()
 }
 
 /// Extract every `<C:calendar-home-set>` href from a PROPFIND
@@ -617,65 +792,7 @@ pub fn extract_propfind_responses(xml: &str, principal: &Url) -> Vec<PropfindRes
 /// absolute paths starting with `/`, so the resolver just
 /// pins them onto the base URL). Duplicates are removed.
 pub fn extract_calendar_home_hrefs(xml: &str, principal: &Url) -> Vec<String> {
-    let lower = xml.to_ascii_lowercase();
-    let mut out: Vec<String> = Vec::new();
-    let mut cursor = 0usize;
-    while let Some(rel_start) = find_open_tag(&lower, cursor, "calendar-home-set") {
-        let abs_end = match find_close_tag_in_lower(&lower, rel_start, "calendar-home-set") {
-            Some(end) => end,
-            None => break,
-        };
-        // `calendar-home-set` wraps one or more `<D:href>`
-        // children. Walk the inner XML and pull every href.
-        // The depth-aware `find_close_tag_in_lower` is called
-        // on the full lowercased buffer (not on a sub-slice)
-        // so it can locate the matching `</D:href>`; we then
-        // constrain the result to the `calendar-home-set`
-        // range with an `abs_end` cap to avoid picking up an
-        // href that lives outside the property.
-        let mut inner_cursor = rel_start;
-        while let Some(href_open) = find_open_tag(&lower, inner_cursor, "href") {
-            if href_open >= abs_end {
-                break;
-            }
-            // Find the matching `</D:href>` in the whole
-            // buffer; depth-aware so a `<D:href>` inside an
-            // href (unusual but possible) does not derail us.
-            let href_close_lt = match find_close_tag_in_lower(&lower, href_open, "href") {
-                Some(end) => end,
-                None => break,
-            };
-            // `find_close_tag_in_lower` returns the position
-            // of the `<` in `</D:href>`. Walk past `>` to get
-            // the end of the close tag, then `extract_inner`
-            // works on the original-case slice.
-            let lower_bytes = lower.as_bytes();
-            let after_close = lower_bytes[href_close_lt..]
-                .iter()
-                .position(|&b| b == b'>')
-                .map(|p| href_close_lt + p + 1)
-                .unwrap_or(lower.len());
-            // The href inner text lives between the opening
-            // tag's `>` and the closing tag's `<`. We can
-            // locate the opening tag's `>` by finding the
-            // first `>` in `&lower[href_open..]`.
-            let href_open_close = lower_bytes[href_open..]
-                .iter()
-                .position(|&b| b == b'>')
-                .map(|p| href_open + p + 1)
-                .unwrap_or(href_close_lt);
-            let href_text = xml[href_open_close..href_close_lt].trim().to_string();
-            if !href_text.is_empty() {
-                let resolved = resolve_href(&href_text, principal);
-                if !out.contains(&resolved) {
-                    out.push(resolved);
-                }
-            }
-            inner_cursor = after_close;
-        }
-        cursor = abs_end;
-    }
-    out
+    walk_multistatus(xml, principal).home_hrefs
 }
 
 /// Decide whether a `<D:resourcetype>` body identifies a leaf
@@ -683,14 +800,12 @@ pub fn extract_calendar_home_hrefs(xml: &str, principal: &Url) -> Vec<String> {
 /// events against) versus a sibling resource that mentions
 /// "calendar" in another role.
 ///
-/// `resourcetype` is the lowercased inner XML of the
-/// `<D:resourcetype>` element (e.g. `<d:collection/><c:calendar/>`
-/// for a leaf calendar, `<d:collection/><c:calendar/>\
+/// `resourcetype` is the inner XML of the `<D:resourcetype>`
+/// element (e.g. `<d:collection/><c:calendar/>` for a leaf
+/// calendar, `<d:collection/><c:calendar/>\
 /// <nc:calendar-proxy-read/>` for a Nextcloud delegation
-/// proxy). The function is intentionally substring-based —
-/// parsing the XML would mean pulling in a real XML crate,
-/// and the v1 surface area is small enough that an explicit
-/// allow-list / deny-list stays auditable.
+/// proxy). The fragment is parsed with `quick-xml` and the
+/// predicate is applied to the child element local names.
 ///
 /// What counts as a user calendar:
 /// - The `<C:calendar/>` token (with any namespace prefix)
@@ -709,21 +824,40 @@ pub fn extract_calendar_home_hrefs(xml: &str, principal: &Url) -> Vec<String> {
 /// - `<C:schedule-inbox/>` / `<C:schedule-outbox/>` — RFC 6638
 ///   scheduling resources.
 /// - `<C:schedule/>` — the generic scheduling collection.
-fn is_user_calendar(resourcetype: &str) -> bool {
-    if find_open_tag(resourcetype, 0, "calendar").is_none() {
-        return false;
-    }
-    for blocker in [
-        "calendar-collection",
-        "calendar-proxy-",
-        "schedule-inbox",
-        "schedule-outbox",
-    ] {
-        if resourcetype.contains(blocker) {
-            return false;
+pub fn is_user_calendar(resourcetype: &str) -> bool {
+    is_user_calendar_names(&element_local_names(resourcetype))
+}
+
+/// Local names (lowercased) of every element in an XML fragment.
+fn element_local_names(xml: &str) -> Vec<String> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().expand_empty_elements = true;
+    let mut names = Vec::new();
+    while let Ok(event) = reader.read_event() {
+        match event {
+            XmlEvent::Start(e) => {
+                names.push(e.name().local_name().as_ref().to_ascii_lowercase());
+            }
+            XmlEvent::Eof => break,
+            _ => {}
         }
     }
-    !find_open_tag(resourcetype, 0, "schedule").is_some()
+    names
+}
+
+/// The leaf-calendar predicate over resourcetype child element
+/// names. See [`is_user_calendar`] for the rationale.
+fn is_user_calendar_names(names: &[String]) -> bool {
+    if !names.iter().any(|n| n == "calendar") {
+        return false;
+    }
+    !names.iter().any(|n| {
+        n.starts_with("calendar-proxy-")
+            || matches!(
+                n.as_str(),
+                "calendar-collection" | "schedule-inbox" | "schedule-outbox" | "schedule"
+            )
+    })
 }
 
 /// One `<D:response>` from a PROPFIND multistatus body.
@@ -736,231 +870,6 @@ pub struct PropfindResponse {
     /// chat agents can target. See [`is_user_calendar`] for the
     /// exact predicate.
     pub is_calendar: bool,
-}
-
-/// Find the next opening `<…{name}…>` (or `<…{name}>`) tag at or
-/// after `start`. The leading `<` may be followed by a
-/// namespace prefix (`<D:response>`, `<C:calendar>`, …); the
-/// function matches the **local name** only and ignores the
-/// prefix. Case-insensitive.
-fn find_open_tag(xml: &str, start: usize, name: &str) -> Option<usize> {
-    let lower = xml.to_ascii_lowercase();
-    let lower_bytes = lower.as_bytes();
-    let name_bytes = name.as_bytes();
-    let mut i = start;
-    while i < lower_bytes.len() {
-        if lower_bytes[i] == b'<' {
-            // The first character after `<` is the start of
-            // the (possibly namespace-prefixed) tag name.
-            let mut name_start = i + 1;
-            // Skip a namespace prefix (e.g. `<D:response>`).
-            // Walk forward until we either find `:` (and skip
-            // it) or hit a tag-terminator (`>`, space, tab,
-            // newline, CR, `/`).
-            let mut p = name_start;
-            while p < lower_bytes.len()
-                && lower_bytes[p] != b':'
-                && !matches!(lower_bytes[p], b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'/')
-            {
-                p += 1;
-            }
-            if p < lower_bytes.len() && lower_bytes[p] == b':' {
-                name_start = p + 1;
-            }
-            // Compare the local name.
-            if name_start + name_bytes.len() <= lower_bytes.len()
-                && &lower_bytes[name_start..name_start + name_bytes.len()] == name_bytes
-            {
-                let after = lower_bytes
-                    .get(name_start + name_bytes.len())
-                    .copied()
-                    .unwrap_or(b'>');
-                if after == b'>'
-                    || after == b' '
-                    || after == b'\t'
-                    || after == b'\n'
-                    || after == b'\r'
-                    || after == b'/'
-                {
-                    return Some(i);
-                }
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Find the matching `</{name}>` (case-insensitive, prefix-
-/// insensitive) for the open tag at `start`. Greedy: handles
-/// nested `<D:response>…<D:response>…</D:response>…</D:response>`
-/// by scanning depth.
-///
-/// Returns the byte position right BEFORE the matching
-/// `</name>` (the `<` of the close tag).
-#[allow(dead_code)]
-fn find_close_tag(xml: &str, start: usize, name: &str) -> Option<usize> {
-    let lower = xml.to_ascii_lowercase();
-    find_close_tag_in_lower(&lower, start, name)
-}
-
-/// Helper: is `pos` (in `lower`) the position of the local
-/// `name` in a closing tag? `pos` is the position right after
-/// `</` — the function skips a possible namespace prefix
-/// (`D:`, `C:`, `CS:`) before comparing against `name`.
-/// Used by [`find_close_tag`] to disambiguate from
-/// `</calendar>` vs `</calendar-collection>`.
-fn is_close_at(lower: &str, pos: usize, name: &str) -> bool {
-    let bytes = lower.as_bytes();
-    if pos >= bytes.len() {
-        return false;
-    }
-    // Skip a namespace prefix if present.
-    let mut name_start = pos;
-    while name_start < bytes.len() && bytes[name_start] != b':' && bytes[name_start] != b'>' {
-        name_start += 1;
-    }
-    let local_start = if name_start < bytes.len() && bytes[name_start] == b':' {
-        name_start + 1
-    } else {
-        pos
-    };
-    if local_start + name.len() > bytes.len() {
-        return false;
-    }
-    if &lower[local_start..local_start + name.len()] != name {
-        return false;
-    }
-    let after = bytes.get(local_start + name.len()).copied().unwrap_or(b'>');
-    after == b'>'
-}
-
-/// Helper: find the next opening tag with local name `name`
-/// at or after `start` in `lower`. Returns the position of
-/// the `<`. Mirrors [`find_open_tag`] but operates on the
-/// already-lowercased string.
-fn next_open_tag_at(lower: &str, start: usize, name: &str) -> Option<usize> {
-    let lower_bytes = lower.as_bytes();
-    let name_bytes = name.as_bytes();
-    let mut i = start;
-    while i < lower_bytes.len() {
-        if lower_bytes[i] == b'<' {
-            let mut name_start = i + 1;
-            let mut p = name_start;
-            while p < lower_bytes.len()
-                && lower_bytes[p] != b':'
-                && !matches!(lower_bytes[p], b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'/')
-            {
-                p += 1;
-            }
-            if p < lower_bytes.len() && lower_bytes[p] == b':' {
-                name_start = p + 1;
-            }
-            if name_start + name_bytes.len() <= lower_bytes.len()
-                && &lower_bytes[name_start..name_start + name_bytes.len()] == name_bytes
-            {
-                let after = lower_bytes
-                    .get(name_start + name_bytes.len())
-                    .copied()
-                    .unwrap_or(b'>');
-                if after == b'>'
-                    || after == b' '
-                    || after == b'\t'
-                    || after == b'\n'
-                    || after == b'\r'
-                    || after == b'/'
-                {
-                    return Some(i);
-                }
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Pull the textual content of the first `<{name}>…</{name}>`
-/// (with optional namespace prefix) inside `xml`. The match
-/// is non-greedy and case-insensitive.
-///
-/// Returns the content slice in the **original case** (the
-/// byte ranges are computed against the lowercased copy
-/// for tag matching, then applied to `xml` itself so the
-/// returned `String` keeps the wire case).
-fn extract_inner(xml: &str, name: &str) -> Option<String> {
-    let lower = xml.to_ascii_lowercase();
-    let lower_bytes = lower.as_bytes();
-    let open_pos = find_open_tag(&lower, 0, name)?;
-    // Skip past the opening tag's `>` (and any attributes).
-    let after_open = lower_bytes[open_pos..]
-        .iter()
-        .position(|&b| b == b'>')
-        .map(|p| open_pos + p + 1)?;
-    // Find the matching close tag using the depth-aware scan.
-    let end = find_close_tag_in_lower(&lower, open_pos, name)?;
-    Some(xml[after_open..end].trim().to_string())
-}
-
-/// Variant of [`find_close_tag`] that takes an already-
-/// lowercased string. Same depth-aware scan.
-///
-/// Returns the byte position right BEFORE the matching
-/// `</name>` (the `<` of the close tag), so the caller can
-/// slice the content from `after_open` up to but not
-/// including the close tag.
-fn find_close_tag_in_lower(lower: &str, start: usize, name: &str) -> Option<usize> {
-    let lower_bytes = lower.as_bytes();
-    let mut i = lower_bytes[start..]
-        .iter()
-        .position(|&b| b == b'>')
-        .map(|p| start + p + 1)?;
-    let mut depth: usize = 1;
-    while i < lower.len() {
-        let next_lt = lower_bytes[i..]
-            .iter()
-            .position(|&b| b == b'<')
-            .map(|p| i + p)?;
-        if next_lt + 1 >= lower_bytes.len() {
-            return None;
-        }
-        let next_byte = lower_bytes[next_lt + 1];
-        if next_byte == b'/' {
-            let after_slash = next_lt + 2;
-            if is_close_at(lower, after_slash, name) {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(next_lt);
-                }
-            }
-            // Skip past the close tag (its `>`) regardless.
-            let after = lower_bytes[next_lt..]
-                .iter()
-                .position(|&b| b == b'>')
-                .map(|p| next_lt + p + 1)
-                .unwrap_or(lower.len());
-            i = after;
-        } else if next_byte == b'!' || next_byte == b'?' {
-            let after = lower_bytes[next_lt..]
-                .iter()
-                .position(|&b| b == b'>')
-                .map(|p| next_lt + p + 1)
-                .unwrap_or(lower.len());
-            i = after;
-        } else {
-            if let Some(open_pos) = next_open_tag_at(lower, next_lt, name)
-                && open_pos == next_lt
-            {
-                depth += 1;
-            }
-            let after = lower_bytes[next_lt..]
-                .iter()
-                .position(|&b| b == b'>')
-                .map(|p| next_lt + p + 1)
-                .unwrap_or(lower.len());
-            i = after;
-        }
-    }
-    None
 }
 
 /// Resolve a possibly-relative href against the principal URL.
@@ -976,17 +885,17 @@ fn resolve_href(href: &str, principal: &Url) -> String {
 }
 
 // ===========================================================================
-// iCalendar helpers (RFC 5545 subset)
+// iCalendar helpers (RFC 5545 subset via the `icalendar` crate)
 // ===========================================================================
 //
-// We re-implement the small subset of iCalendar parsing the v1
-// agents need instead of reaching for a richer crate. The
-// `icalendar` 0.7 crate's API hides `Property::value` behind a
-// private field, which makes it impossible to read parsed
-// values back out — so a dependency-free scan is the only
-// reliable path. The parser handles the line-folding rules of
-// §3.1 and the parameter syntax of §3.2 well enough for the
-// five properties we care about.
+// The `icalendar` 0.11 `parser` module does the structural
+// parsing (`parser::read_components` over the unfolded body);
+// [`unfold`] below still normalises the line-terminator
+// artefacts real-world servers emit (LF-only endings, `&#13;`
+// entities from XML-wrapped calendar-data). The local [`Event`]
+// projection reads the subset of properties the agents need:
+// `UID`, `DTSTART`, `DTEND` / `DURATION`, `SUMMARY`,
+// `DESCRIPTION`, `LOCATION`, `RRULE`.
 
 /// Unfold a folded iCalendar body per RFC 5545 §3.1.
 ///
@@ -997,27 +906,22 @@ fn resolve_href(href: &str, principal: &Url) -> String {
 /// collapsed so the rest of the parser can treat one logical
 /// line as one entry.
 ///
-/// v1 must also tolerate LF-only input: real-world CalDAV
+/// The body must also tolerate LF-only input: real-world CalDAV
 /// servers (Google Calendar subscription exports, some
 /// Nextcloud / Radicale configurations) emit `\n` instead of
-/// the canonical `\r\n`. Splitting on `\r\n` alone would
-/// leave folded continuations as separate lines, which
-/// `split_blocks` would then feed to `split_property` —
-/// causing a panic when a continuation line has no `:`. We
-/// split on `\n` and strip a trailing `\r` so both line
-/// endings are normalised.
+/// the canonical `\r\n`. We split on `\n` and strip a trailing
+/// `\r` so both line endings are normalised.
 ///
-/// v1 must additionally tolerate the XML-entity-encoded
+/// The body must additionally tolerate the XML-entity-encoded
 /// variants Nextcloud / SabreDAV emit when wrapping
 /// iCalendar content inside `<C:calendar-data>…</C:calendar-data>`:
 /// the LF byte is left as-is, but the CR byte (which is not
 /// normalised by XML 1.0 element-content parsing) is
-/// encoded as `&#13;` / `&#xD;`. Without stripping those
-/// 5- or 6-character suffixes, each line ends with the
-/// literal entity and `split_blocks` parses the line kind
-/// as `VEVENT&#13;` instead of `VEVENT`, so the
-/// `block.kind != "VEVENT"` check downstream filters every
-/// `VEVENT` block out and the agent returns zero events.
+/// encoded as `&#13;` / `&#xD;`. (When the body is extracted
+/// through `quick-xml` those entities are already decoded; the
+/// stripping here covers bodies fed straight to [`parse_vevent`].)
+/// Without it, each line would end with the literal entity and
+/// the `BEGIN:VEVENT&#13;` line would not parse as a component.
 fn unfold(ical: &str) -> String {
     let mut out = String::with_capacity(ical.len());
     for raw_line in ical.split('\n') {
@@ -1061,49 +965,103 @@ fn strip_line_terminator_artifacts(line: &str) -> &str {
 /// client can echo it back to the LLM.
 pub fn parse_vevent(ical: &str, href: &str) -> Result<Event, AgentError> {
     let body = unfold(ical);
-    for block in split_blocks(&body) {
-        if block.kind != "VEVENT" {
-            continue;
-        }
-        let mut uid: Option<String> = None;
-        let mut summary = String::new();
-        let mut dt_start: Option<DateTime<Utc>> = None;
-        let mut dt_end: Option<DateTime<Utc>> = None;
-        let mut duration: Option<chrono::Duration> = None;
-        let mut description: Option<String> = None;
-        let mut location: Option<String> = None;
-        let mut rrule: Option<String> = None;
-        for (name, params, value) in &block.properties {
-            match name.as_str() {
-                "UID" => uid = Some(value.clone()),
-                "SUMMARY" => summary = ical_unescape(value),
-                "DTSTART" => dt_start = parse_dt(value, params),
-                "DTEND" => dt_end = parse_dt(value, params),
-                "DURATION" => duration = parse_duration(value),
-                "DESCRIPTION" => description = Some(ical_unescape(value)),
-                "LOCATION" => location = Some(ical_unescape(value)),
-                "RRULE" => rrule = Some(value.clone()),
-                _ => {}
-            }
-        }
-        let uid = uid.ok_or_else(|| AgentError::AgentFailed("VEVENT missing UID".into()))?;
-        let dt_start =
-            dt_start.ok_or_else(|| AgentError::AgentFailed("VEVENT missing DTSTART".into()))?;
-        let dt_end = dt_end.or_else(|| duration.map(|d| dt_start + d));
-        return Ok(Event {
-            uid,
-            href: href.to_string(),
-            summary,
-            dt_start,
-            dt_end,
-            description,
-            location,
-            rrule,
-        });
+    let components = icalendar::parser::read_components(&body)
+        .map_err(|e| AgentError::AgentFailed(format!("iCalendar parse: {e}")))?;
+    let mut vevents: Vec<&icalendar::parser::Component<'_>> = Vec::new();
+    for comp in &components {
+        collect_vevents(comp, &mut vevents);
     }
-    Err(AgentError::AgentFailed(
-        "iCalendar body did not contain a VEVENT".into(),
-    ))
+    let Some(comp) = vevents.into_iter().next() else {
+        return Err(AgentError::AgentFailed(
+            "iCalendar body did not contain a VEVENT".into(),
+        ));
+    };
+    event_from_component(comp, href)
+}
+
+/// Parse every `VEVENT` in `ical`, skipping the ones missing
+/// `UID` / `DTSTART` (the multistatus extractor has always been
+/// permissive about partial events).
+fn parse_vevents(ical: &str, href: &str) -> Vec<Event> {
+    let body = unfold(ical);
+    let Ok(components) = icalendar::parser::read_components(&body) else {
+        return Vec::new();
+    };
+    let mut vevents: Vec<&icalendar::parser::Component<'_>> = Vec::new();
+    for comp in &components {
+        collect_vevents(comp, &mut vevents);
+    }
+    vevents
+        .into_iter()
+        .filter_map(|c| event_from_component(c, href).ok())
+        .collect()
+}
+
+/// Depth-first walk collecting every `VEVENT` component in
+/// document order (top-level children of the VCALENDAR first).
+fn collect_vevents<'a>(
+    comp: &'a icalendar::parser::Component<'a>,
+    out: &mut Vec<&'a icalendar::parser::Component<'a>>,
+) {
+    if comp.name.as_str().eq_ignore_ascii_case("VEVENT") {
+        out.push(comp);
+    }
+    for child in &comp.components {
+        collect_vevents(child, out);
+    }
+}
+
+/// Last occurrence of property `name` on `comp` (the old line
+/// scanner overwrote on duplicate properties — same semantics).
+fn prop<'a>(
+    comp: &'a icalendar::parser::Component<'a>,
+    name: &str,
+) -> Option<&'a icalendar::parser::Property<'a>> {
+    comp.properties
+        .iter()
+        .rev()
+        .find(|p| p.name.as_str().eq_ignore_ascii_case(name))
+}
+
+/// The `TZID` parameter of a date-time property, if any.
+fn tzid_of<'a>(prop: &'a icalendar::parser::Property<'a>) -> Option<&'a str> {
+    prop.params
+        .iter()
+        .find(|p| p.key.as_str().eq_ignore_ascii_case("TZID"))
+        .and_then(|p| p.val.as_ref())
+        .map(|v| v.as_str())
+}
+
+/// Project a parsed `VEVENT` component onto the local [`Event`].
+fn event_from_component(
+    comp: &icalendar::parser::Component<'_>,
+    href: &str,
+) -> Result<Event, AgentError> {
+    let uid = prop(comp, "UID")
+        .map(|p| p.val.as_str().to_string())
+        .ok_or_else(|| AgentError::AgentFailed("VEVENT missing UID".into()))?;
+    let dt_start = prop(comp, "DTSTART")
+        .and_then(|p| parse_dt(p.val.as_str(), tzid_of(p)))
+        .ok_or_else(|| AgentError::AgentFailed("VEVENT missing DTSTART".into()))?;
+    let dt_end = prop(comp, "DTEND").and_then(|p| parse_dt(p.val.as_str(), tzid_of(p)));
+    let dt_end = dt_end.or_else(|| {
+        prop(comp, "DURATION")
+            .and_then(|p| parse_duration(p.val.as_str()))
+            .map(|d| dt_start + d)
+    });
+    Ok(Event {
+        uid,
+        href: href.to_string(),
+        summary: prop(comp, "SUMMARY")
+            .map(|p| ical_unescape(p.val.as_str()))
+            .unwrap_or_default(),
+        dt_start,
+        dt_end,
+        description: prop(comp, "DESCRIPTION").map(|p| ical_unescape(p.val.as_str())),
+        location: prop(comp, "LOCATION").map(|p| ical_unescape(p.val.as_str())),
+        // Raw RRULE value, surfaced verbatim without expansion.
+        rrule: prop(comp, "RRULE").map(|p| p.val.as_str().to_string()),
+    })
 }
 
 /// Reverse the §3.3.11 escape sequence for TEXT values.
@@ -1134,16 +1092,15 @@ fn ical_unescape(s: &str) -> String {
 ///   `TZID` is logged and ignored (the event is then silently
 ///   dropped by the caller because it has no `dt_start`).
 ///
-/// `params` are the iCalendar property parameters extracted
-/// by [`split_property`] for the property line being parsed
-/// (e.g. `[("TZID", "Europe/Paris")]`). An empty / missing
-/// `TZID` parameter falls through to the bare-`raw` paths.
-fn parse_dt(raw: &str, params: &[(String, String)]) -> Option<DateTime<Utc>> {
+/// `tzid` is the `TZID` parameter of the parsed property
+/// (e.g. `Some("Europe/Paris")`). `None` falls through to the
+/// bare-`raw` paths.
+fn parse_dt(raw: &str, tzid: Option<&str>) -> Option<DateTime<Utc>> {
     // TZID-bound date-time (RFC 5545 §3.2.19 + §3.3.5). The
     // value is a floating local time in the named IANA
     // timezone; we resolve it to UTC via chrono-tz so the
     // LLM-facing JSON exposes a single canonical timestamp.
-    if let Some((_, tzid)) = params.iter().find(|(k, _)| k == "TZID") {
+    if let Some(tzid) = tzid {
         if let Ok(tz) = tzid.parse::<chrono_tz::Tz>() {
             // Floating date-time first (no Z, no offset).
             let formats = ["%Y%m%dT%H%M%S", "%Y%m%dT%H%M"];
@@ -1229,78 +1186,6 @@ fn parse_duration(raw: &str) -> Option<chrono::Duration> {
     Some(chrono::Duration::days(days) + chrono::Duration::seconds(total_secs))
 }
 
-/// One parsed `VCALENDAR` / `VEVENT` block: a header line,
-/// a set of properties, and the next sibling / parent.
-struct Block {
-    kind: String,
-    properties: Vec<IcalProperty>,
-}
-
-/// Single iCalendar property as parsed by [`split_property`].
-type IcalProperty = (String, Vec<(String, String)>, String);
-
-/// Split an unfolded iCalendar body into the immediate
-/// `VEVENT` / `VTODO` / `VCALENDAR` blocks at the same depth
-/// as the outermost `VCALENDAR`.
-fn split_blocks(body: &str) -> Vec<Block> {
-    let mut blocks: Vec<Block> = Vec::new();
-    let mut stack: Vec<Block> = Vec::new();
-    for line in body.lines() {
-        if let Some(kind) = line.strip_prefix("BEGIN:") {
-            stack.push(Block {
-                kind: kind.to_string(),
-                properties: Vec::new(),
-            });
-        } else if let Some(kind) = line.strip_prefix("END:") {
-            if let Some(block) = stack.pop()
-                && block.kind == kind
-            {
-                // Push at the parent's level. We only
-                // surface the top-level VCALENDAR's
-                // children; nested components (VALARM)
-                // are ignored.
-                if stack.len() == 1 {
-                    blocks.push(block);
-                }
-            }
-        } else if let Some(block) = stack.last_mut() {
-            let (name, params, value) = split_property(line);
-            block.properties.push((name, params, value));
-        }
-    }
-    blocks
-}
-
-/// Split a content line into `(name, params, value)`. The
-/// `name` is uppercased; `params` is `[(KEY, VALUE), …]` in
-/// insertion order; `value` is the raw text after the final
-/// `:`. Quoted parameter values are unquoted.
-///
-/// Defensive: a line without `:` (a stray continuation
-/// fragment, a malformed property, or any other edge case the
-/// unfolder did not recognise) yields an empty `name` and an
-/// empty `value` rather than panicking on an out-of-bounds
-/// slice index. The rest of the parser drops empty entries
-/// silently, which matches the documented "permissive"
-/// stance.
-fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
-    let (head, value) = match line.find(':') {
-        Some(c) => (&line[..c], line[c + 1..].to_string()),
-        None => (line, String::new()),
-    };
-    let mut parts = head.split(';');
-    let name = parts.next().unwrap_or("").to_ascii_uppercase();
-    let mut params = Vec::new();
-    for p in parts {
-        if let Some(eq) = p.find('=') {
-            let k = p[..eq].to_ascii_uppercase();
-            let v = p[eq + 1..].trim_matches('"').to_string();
-            params.push((k, v));
-        }
-    }
-    (name, params, value)
-}
-
 // ===========================================================================
 // Wire-format XML builders
 // ===========================================================================
@@ -1374,72 +1259,16 @@ pub fn extract_events_from_multistatus(
     xml: &str,
     calendar_url: &Url,
 ) -> Result<Vec<Event>, AgentError> {
-    let lower = xml.to_ascii_lowercase();
     let mut events = Vec::new();
-    let mut cursor = 0usize;
-    while let Some(rel_start) = find_open_tag(&lower, cursor, "response") {
-        let abs_end = match find_close_tag_in_lower(&lower, rel_start, "response") {
-            Some(end) => end,
-            None => break,
-        };
-        // Tag matching happens on the lowercased buffer (cheap
-        // and case-insensitive), but content extraction must
-        // slice the **original-case** chunk — iCalendar property
-        // names (`BEGIN`, `END`, `UID`, …) and the embedded
-        // event payloads are case-sensitive in `split_blocks`
-        // and `split_property`, so a lowercased iCalendar body
-        // would silently produce zero VEVENT blocks. Slicing
-        // from `xml` with the same byte offsets is safe because
-        // `to_ascii_lowercase` preserves byte length.
-        let chunk = &xml[rel_start..abs_end];
-        let href = extract_inner(chunk, "href")
-            .map(|s| resolve_href(&s, calendar_url))
-            .unwrap_or_default();
-        if let Some(ical) = extract_inner(chunk, "calendar-data") {
-            // The server may return multiple VEVENTs in one
-            // `calendar-data` blob; parse the whole VCALENDAR
-            // and walk the components.
-            for block in split_blocks(&unfold(&ical)) {
-                if block.kind != "VEVENT" {
-                    continue;
-                }
-                let mut uid: Option<String> = None;
-                let mut summary = String::new();
-                let mut dt_start: Option<DateTime<Utc>> = None;
-                let mut dt_end: Option<DateTime<Utc>> = None;
-                let mut duration: Option<chrono::Duration> = None;
-                let mut description: Option<String> = None;
-                let mut location: Option<String> = None;
-                let mut rrule: Option<String> = None;
-                for (name, params, value) in &block.properties {
-                    match name.as_str() {
-                        "UID" => uid = Some(value.clone()),
-                        "SUMMARY" => summary = ical_unescape(value),
-                        "DTSTART" => dt_start = parse_dt(value, params),
-                        "DTEND" => dt_end = parse_dt(value, params),
-                        "DURATION" => duration = parse_duration(value),
-                        "DESCRIPTION" => description = Some(ical_unescape(value)),
-                        "LOCATION" => location = Some(ical_unescape(value)),
-                        "RRULE" => rrule = Some(value.clone()),
-                        _ => {}
-                    }
-                }
-                if let (Some(uid), Some(dt_start)) = (uid, dt_start) {
-                    let dt_end = dt_end.or_else(|| duration.map(|d| dt_start + d));
-                    events.push(Event {
-                        uid,
-                        href: href.clone(),
-                        summary,
-                        dt_start,
-                        dt_end,
-                        description,
-                        location,
-                        rrule,
-                    });
-                }
-            }
+    for record in walk_multistatus(xml, calendar_url).responses {
+        // The server may return multiple VEVENTs in one
+        // `calendar-data` blob (e.g. expanded via `<C:expand>`);
+        // parse the whole VCALENDAR and walk the components.
+        // Events missing UID / DTSTART are skipped, matching the
+        // historical permissive behaviour.
+        if let Some(ical) = record.calendar_data {
+            events.extend(parse_vevents(&ical, &record.href));
         }
-        cursor = abs_end;
     }
     Ok(events)
 }
@@ -1601,11 +1430,26 @@ mod tests {
     }
 
     #[test]
-    fn extract_inner_returns_text() {
-        let xml = r#"<root><a>hello</a><b>world</b></root>"#;
-        assert_eq!(extract_inner(xml, "a").as_deref(), Some("hello"));
-        assert_eq!(extract_inner(xml, "b").as_deref(), Some("world"));
-        assert_eq!(extract_inner(xml, "c"), None);
+    fn extract_propfind_responses_reads_element_text_and_missing_is_empty() {
+        // The first `<displayname>` of a response wins; a response
+        // without one yields an empty string, a missing `<getctag>`
+        // yields `None`.
+        let xml = r#"<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/a/</D:href>
+    <D:propstat><D:prop><D:displayname>hello</D:displayname></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/b/</D:href>
+    <D:propstat><D:prop><D:displayname>world</D:displayname><D:displayname>ignored</D:displayname></D:prop></D:propstat>
+  </D:response>
+</D:multistatus>"#;
+        let principal = Url::parse(PRINCIPAL).unwrap();
+        let responses = extract_propfind_responses(xml, &principal);
+        assert_eq!(responses.len(), 2);
+        assert_eq!(responses[0].display_name, "hello");
+        assert_eq!(responses[0].ctag, None);
+        assert_eq!(responses[1].display_name, "world");
     }
 
     #[test]
@@ -1622,16 +1466,25 @@ mod tests {
     }
 
     #[test]
-    fn extract_inner_handles_namespaced_tags() {
-        let xml = r#"<D:response><D:displayname>Personal</D:displayname></D:response>"#;
-        let got = extract_inner(xml, "displayname");
-        assert_eq!(got.as_deref(), Some("Personal"));
-        let pos = find_open_tag(&xml.to_ascii_lowercase(), 0, "displayname");
-        assert!(pos.is_some());
-        if let Some(p) = pos {
-            let close = find_close_tag_in_lower(&xml.to_ascii_lowercase(), p, "displayname");
-            assert!(close.is_some());
-        }
+    fn extract_propfind_responses_matches_local_name_case_insensitively() {
+        // Neither the namespace prefix nor the local-name casing
+        // may matter: `<X:RESPONSE><X:DISPLAYNAME>` must match
+        // `response` / `displayname`.
+        let xml = r#"<X:MULTISTATUS xmlns:X="DAV:">
+  <X:RESPONSE>
+    <X:HREF>/a/</X:HREF>
+    <X:PROPSTAT><X:PROP><X:DISPLAYNAME>Perso</X:DISPLAYNAME></X:PROP></X:PROPSTAT>
+  </X:RESPONSE>
+</X:MULTISTATUS>"#;
+        let principal = Url::parse(PRINCIPAL).unwrap();
+        let responses = extract_propfind_responses(xml, &principal);
+        assert_eq!(responses.len(), 1);
+        assert_eq!(responses[0].display_name, "Perso");
+        assert!(
+            responses[0].href.ends_with("/a/"),
+            "href: {}",
+            responses[0].href
+        );
     }
 
     #[test]
@@ -1866,10 +1719,8 @@ mod tests {
     /// configurations) emit `\n` instead of the canonical
     /// `\r\n` line terminator. The unfolder must still collapse
     /// folded continuations — without the fix, the LF-only
-    /// input flowed straight into `split_blocks`, which
-    /// dispatched a continuation line starting with a single
-    /// space to `split_property`; that line had no `:`, so the
-    /// slice index panicked at runtime.
+    /// input left continuation lines separate, and a line with
+    /// no `:` panicked the old line scanner at runtime.
     #[test]
     fn parse_vevent_handles_lf_only_line_endings_with_folded_continuation() {
         let ical = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:lf-1\nDTSTAMP:20260101T120000Z\nDTSTART:20260201T140000Z\nSUMMARY:long\n  title continues here\nEND:VEVENT\nEND:VCALENDAR\n";
@@ -1884,11 +1735,10 @@ mod tests {
     /// element-content parsing does not normalise bare CR).
     /// Each physical line of the iCalendar body therefore
     /// ends with the literal 5-character string `&#13;`. The
-    /// pre-fix `unfold` only stripped a trailing `\r`, so
-    /// `split_blocks` saw `BEGIN:VEVENT&#13;`, parsed the
-    /// block kind as `VEVENT&#13;`, and the
-    /// `block.kind != "VEVENT"` check downstream filtered
-    /// every event out (`vevent_blocks=0` in production logs).
+    /// pre-fix `unfold` only stripped a trailing `\r`, so the
+    /// `BEGIN:VEVENT&#13;` line did not parse as a component
+    /// and every event was filtered out (`vevent_blocks=0`
+    /// in production logs).
     #[test]
     fn parse_vevent_strips_xml_cr_entity_after_each_line() {
         // The exact shape Nextcloud 33 emits: every iCalendar
@@ -1915,8 +1765,8 @@ mod tests {
     /// a `DESCRIPTION` whose value is a long URL that RFC 5545
     /// §3.1 folds across two LF-terminated lines. The
     /// continuation line (" b.fr/...") carries no `:`, so
-    /// before the fix the parser panicked inside
-    /// `split_property` (`byte index N is out of bounds`).
+    /// before the fix the parser panicked on the out-of-bounds
+    /// slice index.
     /// The fix merges the continuation back into the value so
     /// the property is recovered as one string.
     #[test]
@@ -1946,32 +1796,18 @@ mod tests {
         );
     }
 
-    /// Defensive guard for `split_property`: a line with no
-    /// `:` (a stray continuation fragment that survived the
-    /// unfolder, a malformed property, or any other edge
-    /// case) must not panic on `line[colon + 1..]`. The
-    /// function degrades gracefully — the line is treated as
-    /// a pseudo-property with an empty value, which the
-    /// downstream `match name.as_str()` drops because the
-    /// name does not match any known iCalendar property.
+    /// Defensive guard: a content line with no `:` (a stray
+    /// continuation fragment, a malformed property, or any other
+    /// edge case) must not panic — the `icalendar` parser rejects
+    /// the body and `parse_vevent` surfaces a clean error.
     #[test]
-    fn split_property_does_not_panic_on_lines_without_colon() {
-        // No `:` at all — the regression path that used to
-        // panic with `byte index N is out of bounds`. The
-        // defensive branch uppercases the whole line as a
-        // pseudo-name and yields an empty value, which the
-        // caller then ignores.
-        let (name, _params, value) = split_property("orphan continuation line");
-        assert_eq!(name, "ORPHAN CONTINUATION LINE");
-        assert_eq!(value, "");
-        // Empty line: head is empty, value is empty.
-        let (name, _params, value) = split_property("");
-        assert_eq!(name, "");
-        assert_eq!(value, "");
-        // A line that is only whitespace is also benign.
-        let (name, _params, value) = split_property("   ");
-        assert_eq!(name, "   ");
-        assert_eq!(value, "");
+    fn parse_vevent_malformed_line_is_error_not_panic() {
+        let ical = "BEGIN:VCALENDAR\nBEGIN:VEVENT\norphan continuation line\nUID:x\nDTSTAMP:20260101T120000Z\nDTSTART:20260201T140000Z\nEND:VEVENT\nEND:VCALENDAR\n";
+        let result = parse_vevent(ical, "x");
+        assert!(
+            result.is_err(),
+            "malformed body must be an error, got: {result:?}"
+        );
     }
 
     #[test]
@@ -1986,8 +1822,8 @@ mod tests {
     /// one `VEVENT` per `<D:response>`, with the iCalendar
     /// payload extracted **case-preserved**. The earlier
     /// implementation sliced the lowercased XML chunk, which
-    /// silently produced an empty list because `split_blocks`
-    /// matches `BEGIN:` / `END:` case-sensitively.
+    /// silently produced an empty list because the iCalendar
+    /// parser matches `BEGIN:` / `END:` case-sensitively.
     #[test]
     fn extract_events_from_multistatus_parses_nextcloud_response() {
         let xml = r#"<?xml version="1.0" encoding="utf-8" ?>
