@@ -525,14 +525,16 @@ pub struct TomlMcpServer {
     pub enabled: Option<bool>,
 }
 
-/// Knobs for the `local_list_files` / `local_read_file` agents
-/// (plan 1795894436141 residual §2) — read-only local-FS tools
-/// sandboxed to `allowed_roots`. Mirrors
+/// Knobs for the `local_fs` agent family (plan 1795894436141
+/// residual §2): the read-only `local_list_files` /
+/// `local_read_file` tools plus the `local_write_file` /
+/// `local_edit_file` write tools (behind the `local-write-agent`
+/// cargo feature) — all sandboxed to `allowed_roots`. Mirrors
 /// [`crate::config::agents::LocalFsConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlLocalFsConfig {
-    /// Absolute paths the tools may read under. Empty = feature
+    /// Absolute paths the tools may access under. Empty = feature
     /// disabled. Env `LOCAL_FS_ALLOWED_ROOTS` (comma-separated).
     pub allowed_roots: Option<Vec<String>>,
     /// Cap on a single file's returned content (bytes). Env
@@ -546,6 +548,10 @@ pub struct TomlLocalFsConfig {
     /// Follow symlinks whose target stays inside the root. Env
     /// `LOCAL_FS_FOLLOW_SYMLINKS`.
     pub follow_symlinks: Option<bool>,
+    /// Cap on the content bytes one `local_write_file` call may
+    /// write / one `local_edit_file` call may rewrite. Env
+    /// `LOCAL_FS_MAX_WRITE_BYTES`.
+    pub max_write_bytes: Option<usize>,
 }
 
 /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1) —
@@ -1477,6 +1483,7 @@ fn merge_toml_local_fs(
             max_total_bytes: l.max_total_bytes.or(e.max_total_bytes),
             max_files: l.max_files.or(e.max_files),
             follow_symlinks: l.follow_symlinks.or(e.follow_symlinks),
+            max_write_bytes: l.max_write_bytes.or(e.max_write_bytes),
         }),
     }
 }

@@ -8,18 +8,29 @@ allowed roots).
 
 ## Wire surface
 
-| Tool | Kind | Confirmation | Args |
-| --- | --- | --- | --- |
-| `local_list_files` | read | confirm (inline card) | `root`, `glob?` |
-| `local_read_file` | read | confirm (inline card) | `root`, `path` |
+| Tool | Kind | Confirmation | Args | Feature |
+| --- | --- | --- | --- | --- |
+| `local_list_files` | read | confirm (inline card) | `root`, `glob?` | `local-fs-agent` |
+| `local_read_file` | read | confirm (inline card) | `root`, `path` | `local-fs-agent` |
+| `local_write_file` | write | confirm (inline card, content preview) | `root`, `path`, `content`, `overwrite?` | `local-write-agent` (default OFF) |
+| `local_edit_file` | write | confirm (inline card, old/new preview) | `root`, `path`, `old_string`, `new_string`, `replace_all?` | `local-write-agent` (default OFF) |
 
-Both tools are **read-only**: they only `read_dir` / `metadata` /
-`open`+`read`. There is deliberately no shell, no write, no delete.
+The read tools only `read_dir` / `metadata` / `open`+`read`. The
+write tools (`local-write-agent` cargo feature, **not** part of
+`all-agents` — operator opt-in like `local-exec-agent`) add
+`write`+`rename` through the same sandbox; there is no shell and
+no delete. Writes are atomic (temp file in the same directory +
+`rename`, preserving the original permissions on overwrite), capped
+at `max_write_bytes`, refused on binary extensions, and
+`local_write_file` only replaces an existing file when
+`overwrite: true` is passed explicitly.
 
-Every call triggers the inline approval card (it reads the user's
-disk); the "Toujours pour cette session" override applies. Tool
-output is wrapped in the untrusted-input fence, because a file in
-a cloned repo can carry prompt-injection content.
+Every call triggers the inline approval card (it touches the user's
+disk); the session-wide override applies. Read output is wrapped in
+the untrusted-input fence, because a file in a cloned repo can carry
+prompt-injection content. Write results are metadata-only envelopes
+(path, sizes, replacement count — never file contents) and are not
+fenced.
 
 ## The sandbox (security model)
 
@@ -40,6 +51,13 @@ The tools can **never read outside the configured roots**:
    pointing to `/etc` — is refused with `SandboxDenied`, even when
    `follow_symlinks = true`.
 
+Write targets that do not exist yet go through
+`FsSandbox::resolve_new_target` instead: the canonical check anchors
+on the deepest *existing* ancestor (so new nested paths work), the
+anchor must stay inside the root, and the final component must never
+be a symlink — a write never goes through a symlink, even one
+pointing inside the root.
+
 Error strings never contain file contents — only the caller-supplied
 path and metadata (sizes). Binary extensions (images, archives,
 `.so`, `.exe`, databases, …) are on a skip list: listings count
@@ -56,6 +74,7 @@ max_file_bytes  = 262_144     # 256 KiB cap on one file's content
 max_total_bytes = 2_097_152   # 2 MiB cap per call
 max_files       = 500         # cap on one listing's entries
 follow_symlinks = false       # refuse any symlinked path component
+max_write_bytes = 262_144     # 256 KiB cap on one write/edit (local-write-agent)
 ```
 
 Env equivalents (`env > TOML > default`):
@@ -67,9 +86,12 @@ Env equivalents (`env > TOML > default`):
 | `agents.local_fs.max_total_bytes` | `LOCAL_FS_MAX_TOTAL_BYTES` |
 | `agents.local_fs.max_files`   | `LOCAL_FS_MAX_FILES`     |
 | `agents.local_fs.follow_symlinks` | `LOCAL_FS_FOLLOW_SYMLINKS` |
+| `agents.local_fs.max_write_bytes` | `LOCAL_FS_MAX_WRITE_BYTES` |
 
-The agents are compiled in with the `local-fs-agent` cargo feature
-(part of `all-agents`) and are only registered when
+The read tools are compiled in with the `local-fs-agent` cargo
+feature (part of `all-agents`); the write tools need the
+`local-write-agent` feature on top (default OFF — not part of
+`all-agents`). All of them are only registered when
 `allowed_roots` is non-empty — an empty list disables the feature
 (the descriptor table refuses to register the tools, so the LLM
 never sees them).
@@ -87,6 +109,14 @@ never sees them).
   `size_bytes` / `returned_bytes` / `truncated` in the envelope. A
   file over the cap is an error naming only its size — never its
   contents.
+- **Writing** — `local_write_file` creates the file (parent
+  directories included) or refuses an existing one unless
+  `overwrite: true`; the content is capped at `max_write_bytes` and
+  the write is atomic. `local_edit_file` requires `old_string` to
+  occur in the file — uniquely, unless `replace_all: true` — and
+  aborts before writing if the result would exceed
+  `max_write_bytes`. Both return `{path, size_bytes, …}` envelopes
+  with no content.
 - The `root` argument shown to the LLM in the tool schema is the
   list of canonical allowed roots, so the model knows what exists
   without a discovery call.

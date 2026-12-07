@@ -144,6 +144,78 @@ impl FsSandbox {
         Ok(canonical)
     }
 
+    /// Resolve `path_arg` for a WRITE (the target may not exist yet):
+    /// same lexical validation as [`Self::resolve_target`], but the
+    /// canonicalisation anchors on the deepest EXISTING ancestor
+    /// (so new nested paths work), the anchor must stay inside
+    /// `root`, and the final component must not be a symlink — a
+    /// write never goes through a symlink, even one pointing inside
+    /// the root. The returned path is guaranteed to be inside `root`.
+    pub fn resolve_new_target(&self, root: &Path, path_arg: &str) -> Result<PathBuf, AgentError> {
+        validate_relative_path(path_arg)?;
+        let joined = root.join(path_arg);
+        if !self.follow_symlinks {
+            // Refuses any EXISTING symlinked component (the walk
+            // stops at the first vanished component).
+            refuse_symlink_components(root, &joined)?;
+        }
+        // Anchor on the deepest existing ancestor.
+        let mut existing = joined.clone();
+        let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+        loop {
+            match existing.canonicalize() {
+                Ok(canonical) => {
+                    if !canonical.starts_with(root) {
+                        tracing::warn!(
+                            root = %root.display(),
+                            path = path_arg,
+                            canonical = %canonical.display(),
+                            "local-fs: refusing write whose existing ancestor escapes the allowed root"
+                        );
+                        return Err(AgentError::SandboxDenied(format!(
+                            "`{path_arg}` resolves outside the allowed root"
+                        )));
+                    }
+                    let mut target = canonical;
+                    for comp in suffix.iter().rev() {
+                        target.push(comp);
+                    }
+                    // The final component, when it already exists,
+                    // must not be a symlink.
+                    if let Ok(meta) = std::fs::symlink_metadata(&target)
+                        && meta.file_type().is_symlink()
+                    {
+                        return Err(AgentError::SandboxDenied(format!(
+                            "`{path_arg}` is a symlink; refusing to write through it"
+                        )));
+                    }
+                    if !target.starts_with(root) {
+                        return Err(AgentError::SandboxDenied(format!(
+                            "`{path_arg}` resolves outside the allowed root"
+                        )));
+                    }
+                    return Ok(target);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => match existing.file_name() {
+                    Some(name) => {
+                        suffix.push(name.to_os_string());
+                        existing.pop();
+                    }
+                    None => {
+                        return Err(AgentError::InvalidArguments(format!(
+                            "cannot resolve `{path_arg}` under the allowed root"
+                        )));
+                    }
+                },
+                Err(e) => {
+                    return Err(AgentError::AgentFailed(format!(
+                        "cannot resolve `{path_arg}`: {e}"
+                    )));
+                }
+            }
+        }
+    }
+
     /// Resolve `path_arg` (relative to the canonical `root`) to a
     /// canonical path guaranteed to stay inside `root`. See the
     /// module docs for the four layers.
@@ -357,5 +429,106 @@ mod tests {
         assert!(is_binary_path(Path::new("db.sqlite3")));
         assert!(!is_binary_path(Path::new("src/main.rs")));
         assert!(!is_binary_path(Path::new("README")));
+    }
+
+    struct NewTargetFixture {
+        tmp: std::path::PathBuf,
+        root: std::path::PathBuf,
+    }
+
+    fn new_target_fixture() -> NewTargetFixture {
+        let tmp = std::env::temp_dir().join(format!("nagent-sandbox-new-{}", uuid::Uuid::new_v4()));
+        let root = tmp.join("root");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::create_dir_all(tmp.join("outside")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("src", root.join("link_inside")).unwrap();
+            std::os::unix::fs::symlink(tmp.join("outside"), root.join("link_escape")).unwrap();
+        }
+        NewTargetFixture { tmp, root }
+    }
+
+    impl Drop for NewTargetFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.tmp);
+        }
+    }
+
+    fn sandbox_for(root: &Path) -> FsSandbox {
+        FsSandbox::new(&crate::LocalFsAgentConfig {
+            allowed_roots: vec![root.to_path_buf()],
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn new_target_allows_existing_and_nested_new_paths() {
+        let fx = new_target_fixture();
+        let sb = sandbox_for(&fx.root);
+        let root = fx.root.canonicalize().unwrap();
+        let t = sb.resolve_new_target(&root, "src/new.rs").unwrap();
+        assert!(t.starts_with(&root));
+        assert!(t.ends_with("src/new.rs"));
+        // Nested new path: parent does not exist yet.
+        let t = sb.resolve_new_target(&root, "a/b/c.txt").unwrap();
+        assert!(t.starts_with(&root));
+        assert!(t.ends_with("a/b/c.txt"));
+        // Existing file resolves to itself.
+        let t = sb.resolve_new_target(&root, "src/main.rs").unwrap();
+        assert!(t.ends_with("src/main.rs"));
+    }
+
+    #[test]
+    fn new_target_rejects_traversal_and_absolute() {
+        let fx = new_target_fixture();
+        let sb = sandbox_for(&fx.root);
+        let root = fx.root.canonicalize().unwrap();
+        for bad in [
+            "../outside/evil.txt",
+            "src/../../outside/x",
+            "/abs/path",
+            "",
+        ] {
+            assert!(
+                sb.resolve_new_target(&root, bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_target_refuses_symlink_final_component_and_escape() {
+        let fx = new_target_fixture();
+        let sb = sandbox_for(&fx.root);
+        let root = fx.root.canonicalize().unwrap();
+        // link_escape is a symlink to outside: refused as a component.
+        let err = sb
+            .resolve_new_target(&root, "link_escape/evil.txt")
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+        // Writing THROUGH an existing inside symlink is refused too.
+        let err = sb
+            .resolve_new_target(&root, "link_inside/evil.txt")
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+        // With follow_symlinks = true, an escape is still refused by
+        // the canonical confinement of the anchor.
+        let sb_follow = FsSandbox::new(&crate::LocalFsAgentConfig {
+            allowed_roots: vec![fx.root.clone()],
+            follow_symlinks: true,
+            ..Default::default()
+        });
+        let err = sb_follow
+            .resolve_new_target(&root, "link_escape/evil.txt")
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+        // A plain new file under an inside symlink resolves inside.
+        let t = sb_follow
+            .resolve_new_target(&root, "link_inside/new.rs")
+            .unwrap();
+        assert!(t.starts_with(&root), "resolved to {}", t.display());
     }
 }

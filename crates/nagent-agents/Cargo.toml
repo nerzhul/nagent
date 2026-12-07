@@ -49,6 +49,13 @@ local-fs-agent = []
 # Deliberately NOT in `all-agents`: default OFF, operator opt-in
 # (plan 1796022909851 gap G1).
 local-exec-agent = ["local-fs-agent"]
+# `local_write_file` / `local_edit_file` — sandboxed WRITE tools
+# over the same FsSandbox (atomic write, byte cap, per-call
+# confirmation). Implies `local-fs-agent` for the shared sandbox.
+# Deliberately NOT in `all-agents`: default OFF, operator opt-in
+# (roadmap P0-4 — writes are destructive, so they ship behind an
+# explicit feature like `local-exec-agent`).
+local-write-agent = ["local-fs-agent"]
 all-agents = [
     "datetime-agent",
     "weather-agent",

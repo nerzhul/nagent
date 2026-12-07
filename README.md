@@ -287,11 +287,12 @@ service under `VOICE_*`.
 | `SHORTCUT_OAUTH_TOKEN_URL`     | `https://app.shortcut.com/oauth/token`        | `shortcut_*`   | OAuth token endpoint (code exchange + refresh; read by the chat agents too).                      |
 | `SHORTCUT_OAUTH_API_BASE_URL`  | `https://api.app.shortcut.com/api/v3`         | `shortcut_*`   | REST API base used to validate the fresh token at callback time.                                   |
 | `SHORTCUT_OAUTH_TIMEOUT_MS`    | `8000`                                        | `shortcut_*`   | Per-request timeout in milliseconds for the token exchange + validation calls.                     |
-| `LOCAL_FS_ALLOWED_ROOTS`     | _(empty → feature disabled)_                  | `local_*`      | Comma-separated absolute paths the `local_list_files` / `local_read_file` tools may read under. Empty disables the tools. |
+| `LOCAL_FS_ALLOWED_ROOTS`     | _(empty → feature disabled)_                  | `local_*`      | Comma-separated absolute paths the `local_*` tools may access under. Empty disables the tools.        |
 | `LOCAL_FS_MAX_FILE_BYTES`    | `262144` (256 KiB)                            | `local_read_file` | Cap on one file's returned content (bytes).                                                                 |
 | `LOCAL_FS_MAX_TOTAL_BYTES`   | `2097152` (2 MiB)                             | `local_*`      | Cap on the total content bytes one call may return.                                                     |
 | `LOCAL_FS_MAX_FILES`         | `500`                                         | `local_list_files` | Cap on the entries one listing returns (`truncated` flag when hit).                                   |
 | `LOCAL_FS_FOLLOW_SYMLINKS`   | `false`                                       | `local_*`      | Follow symlinks whose target stays inside the allowed root. `false` refuses any symlinked path component. |
+| `LOCAL_FS_MAX_WRITE_BYTES`   | `262144` (256 KiB)                            | `local_write_file`, `local_edit_file` | Cap on the content bytes one write call may write / one edit may rewrite. Only with the `local-write-agent` cargo feature. |
 | `LOCAL_EXEC_ALLOWED_COMMANDS` | `cargo,make,git,rg,tail`                    | `local_exec`   | Comma-separated bare program names the `local_exec` tool may run (no paths, no shell; `git` restricted to read-only verbs). Only with the `local-exec-agent` cargo feature. |
 | `LOCAL_EXEC_TIMEOUT_MS`      | `60000`                                       | `local_exec`   | Per-call timeout in milliseconds; the child process is killed on expiry. |
 | `LOCAL_EXEC_MAX_OUTPUT_BYTES` | `65536` (64 KiB)                             | `local_exec`   | Cap on captured stdout bytes AND on stderr bytes per call (each capped separately). |

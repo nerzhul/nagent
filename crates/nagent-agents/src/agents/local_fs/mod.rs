@@ -1,13 +1,20 @@
-//! `local_fs` agent family (plan 1795894436141 residual §2) — two
-//! **read-only** chat tools over the server's local filesystem:
+//! `local_fs` agent family (plan 1795894436141 residual §2, plus
+//! the P0-4 write tools) — chat tools over the server's local
+//! filesystem:
 //!
-//! | Tool | Purpose |
-//! | --- | --- |
-//! | `local_list_files` | Recursively list files under an allowed root (optional glob filter), capped. |
-//! | `local_read_file` | Read one text file under an allowed root, byte-capped. |
+//! | Tool | Purpose | Feature |
+//! | --- | --- | --- |
+//! | `local_list_files` | Recursively list files under an allowed root (optional glob filter), capped. | `local-fs-agent` |
+//! | `local_read_file` | Read one text file under an allowed root, byte-capped. | `local-fs-agent` |
+//! | `local_write_file` | Create / overwrite one text file under an allowed root, byte-capped, atomic write. | `local-write-agent` |
+//! | `local_edit_file` | Exact string replacement in one existing text file, byte-capped, atomic write. | `local-write-agent` |
 //!
-//! There is deliberately **no shell, no write, no delete** — the
-//! tools only `read_dir` / `metadata` / `open`+`read`.
+//! The read tools only `read_dir` / `metadata` / `open`+`read`. The
+//! write tools (default OFF — the `local-write-agent` cargo feature
+//! is not part of `all-agents`, operator opt-in like
+//! `local-exec-agent`) add `write`+`rename` through the same
+//! sandbox, always behind per-call confirmation; there is no
+//! shell and no delete.
 //!
 //! ## Sandbox (the security model)
 //!
@@ -17,36 +24,48 @@
 //! validated lexically (no `..`, no absolute paths), checked for
 //! symlink components (refused unless `follow_symlinks = true`), and
 //! finally canonicalised and required to stay inside the canonical
-//! root. A path that escapes the root at any layer is refused with
-//! [`AgentError::SandboxDenied`] — the tool can never read outside
-//! the configured sandbox, even via `../` traversal or a symlink
-//! planted inside the root. An empty `allowed_roots` disables the
-//! feature entirely (the descriptor table refuses to register the
-//! agents).
+//! root. Writes to a not-yet-existing target go through
+//! [`sandbox::FsSandbox::resolve_new_target`], which anchors the
+//! canonical check on the deepest existing ancestor and never lets
+//! the final component be a symlink. A path that escapes the root
+//! at any layer is refused with [`AgentError::SandboxDenied`] —
+//! the tools can never touch anything outside the configured
+//! sandbox, even via `../` traversal or a symlink planted inside
+//! the root. An empty `allowed_roots` disables the feature
+//! entirely (the descriptor table refuses to register the agents).
 //!
 //! ## Caps
 //!
 //! `max_file_bytes` per file read, `max_total_bytes` per call,
-//! `max_files` per listing, plus a hard recursion depth
-//! ([`sandbox::MAX_LIST_DEPTH`]). Extensions on the binary skip list
-//! ([`sandbox::BINARY_EXTENSIONS`]) are never returned as content.
+//! `max_files` per listing, `max_write_bytes` per write/edit, plus
+//! a hard recursion depth ([`sandbox::MAX_LIST_DEPTH`]). Extensions
+//! on the binary skip list ([`sandbox::BINARY_EXTENSIONS`]) are
+//! never returned as content nor written/edited.
 //!
 //! ## Confirmation posture
 //!
-//! Both tools read the user's disk, so every call surfaces the
-//! inline approval card (strict per-call; the session-wide
-//! "Toujours pour cette session" override applies). Output is
-//! treated as untrusted (a file in a cloned repo can carry prompt
-//! injection), so the tool loop wraps the result in the
-//! untrusted-input fence.
+//! Every tool touches the user's disk, so every call surfaces the
+//! inline approval card (strict per-call; the session-wide override
+//! applies). Read output is treated as untrusted (a file in a
+//! cloned repo can carry prompt injection), so the tool loop wraps
+//! read results in the untrusted-input fence; write results are
+//! metadata-only envelopes and are not fenced.
 
+#[cfg(feature = "local-write-agent")]
+pub mod edit_file;
 pub mod list_files;
 pub mod read_file;
 pub mod sandbox;
+#[cfg(feature = "local-write-agent")]
+pub mod write_file;
 
+#[cfg(feature = "local-write-agent")]
+pub use edit_file::EditFileAgent;
 pub use list_files::ListFilesAgent;
 pub use read_file::ReadFileAgent;
 pub use sandbox::FsSandbox;
+#[cfg(feature = "local-write-agent")]
+pub use write_file::WriteFileAgent;
 
 use serde_json::{Value, json};
 
@@ -121,6 +140,70 @@ pub(crate) fn confirm_reason(tool: &str, root: &str, path: Option<&str>) -> Conf
              you will see its result then."
         ),
     }
+}
+
+/// Confirmation reason shared by the write tools — names the tool,
+/// the root, the path and a caller-capped content preview so the
+/// approval card shows exactly what will be written. Never
+/// contains anything read back from disk.
+#[cfg(feature = "local-write-agent")]
+pub(crate) fn confirm_write_reason(
+    tool: &str,
+    root: &str,
+    path: &str,
+    preview: &str,
+) -> ConfirmationDecision {
+    ConfirmationDecision::NeedsConfirmation {
+        reason: format!(
+            "`{tool}` writes to the server's local filesystem (`{path}` under `{root}`) \
+             with this content: {preview}. The user must explicitly confirm in chat \
+             before this call runs. Wait for the user to click \"Allow\" in the chat \
+             UI; the tool will execute on their next message and you will see its \
+             result then."
+        ),
+    }
+}
+
+/// Atomic file write: write to a uniquely-named temp file in the
+/// SAME directory (so `rename` stays on the same filesystem), then
+/// `rename` over the target. A crash mid-write leaves either the
+/// old file or the new one, never a truncated mix. When
+/// `preserve_permissions` is set and the target already exists, the
+/// target's permissions are copied to the temp file first so an
+/// overwrite (e.g. `local_edit_file`) does not drop the executable
+/// bit. On any error the temp file is removed best-effort.
+#[cfg(feature = "local-write-agent")]
+pub(crate) fn atomic_write(
+    target: &std::path::Path,
+    content: &[u8],
+    preserve_permissions: bool,
+) -> Result<(), AgentError> {
+    let file_name = target.file_name().ok_or_else(|| {
+        AgentError::AgentFailed(format!(
+            "cannot write `{}`: not a file path",
+            target.display()
+        ))
+    })?;
+    let tmp = target.with_file_name(format!(
+        ".{}.nagent-tmp-{}",
+        file_name.to_string_lossy(),
+        uuid::Uuid::new_v4()
+    ));
+    let result = (|| -> std::io::Result<()> {
+        std::fs::write(&tmp, content)?;
+        if preserve_permissions && let Ok(meta) = std::fs::metadata(target) {
+            let _ = std::fs::set_permissions(&tmp, meta.permissions());
+        }
+        std::fs::rename(&tmp, target)
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(AgentError::AgentFailed(format!(
+            "cannot write `{}`: {e}",
+            target.display()
+        )));
+    }
+    Ok(())
 }
 
 /// The LLM-facing description of the configured roots, embedded in
@@ -578,5 +661,516 @@ mod tests {
         }
         // Session override stays allowed (default true).
         assert!(agent.allow_session_override());
+    }
+
+    #[cfg(feature = "local-write-agent")]
+    mod write {
+        use super::*;
+
+        #[tokio::test]
+        async fn write_creates_new_file_and_nested_parents() {
+            let fx = fixture();
+            let agent = WriteFileAgent::from_config(cfg_for(&fx.root));
+            let out = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "src/nested/deep/new.rs",
+                        "content": "pub fn new() {}\n"
+                    }),
+                )
+                .await
+                .unwrap();
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["ok"], true);
+            assert_eq!(v["data"]["created"], true);
+            assert_eq!(v["data"]["overwritten"], false);
+            assert_eq!(v["data"]["size_bytes"], 16);
+            assert_eq!(
+                std::fs::read_to_string(fx.root.join("src/nested/deep/new.rs")).unwrap(),
+                "pub fn new() {}\n"
+            );
+        }
+
+        #[tokio::test]
+        async fn write_refuses_existing_without_overwrite_then_allows() {
+            let fx = fixture();
+            let agent = WriteFileAgent::from_config(cfg_for(&fx.root));
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "src/main.rs",
+                        "content": "evil\n"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::InvalidArguments(_)),
+                "got {err:?}"
+            );
+            assert!(!err.to_string().contains("fn main"));
+            // Unchanged on disk.
+            assert!(
+                std::fs::read_to_string(fx.root.join("src/main.rs"))
+                    .unwrap()
+                    .contains("fn main")
+            );
+            // With overwrite: true it replaces.
+            let out = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "src/main.rs",
+                        "content": "replaced\n",
+                        "overwrite": true
+                    }),
+                )
+                .await
+                .unwrap();
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["data"]["overwritten"], true);
+            assert_eq!(
+                std::fs::read_to_string(fx.root.join("src/main.rs")).unwrap(),
+                "replaced\n"
+            );
+        }
+
+        #[tokio::test]
+        async fn write_rejects_traversal_absolute_binary_and_dir() {
+            let fx = fixture();
+            let agent = WriteFileAgent::from_config(cfg_for(&fx.root));
+            for bad in ["../outside/evil.txt", "src/../../outside/x", "/abs/x", ""] {
+                let err = agent
+                    .invoke(
+                        &ctx(),
+                        json!({
+                            "root": fx.root.to_string_lossy(),
+                            "path": bad,
+                            "content": "x"
+                        }),
+                    )
+                    .await
+                    .unwrap_err();
+                assert!(
+                    matches!(err, AgentError::InvalidArguments(_)),
+                    "expected InvalidArguments for {bad:?}, got {err:?}"
+                );
+            }
+            // Binary extension refused.
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "bin/new.exe",
+                        "content": "x"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+            // Existing directory refused even with overwrite.
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "src",
+                        "content": "x",
+                        "overwrite": true
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::InvalidArguments(_)),
+                "got {err:?}"
+            );
+            // Nothing escaped the root.
+            assert_eq!(
+                std::fs::read_to_string(fx.tmp.path().join("outside/evil.txt")).unwrap(),
+                "TOP SECRET OUTSIDE\n"
+            );
+        }
+
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn write_never_goes_through_a_symlink() {
+            let fx = fixture();
+            let agent = WriteFileAgent::from_config(cfg_for(&fx.root));
+            for bad in ["link_escape/evil.txt", "link_inside/new.rs"] {
+                let err = agent
+                    .invoke(
+                        &ctx(),
+                        json!({
+                            "root": fx.root.to_string_lossy(),
+                            "path": bad,
+                            "content": "x",
+                            "overwrite": true
+                        }),
+                    )
+                    .await
+                    .unwrap_err();
+                assert!(
+                    matches!(err, AgentError::SandboxDenied(_)),
+                    "expected SandboxDenied for {bad:?}, got {err:?}"
+                );
+            }
+            assert_eq!(
+                std::fs::read_to_string(fx.tmp.path().join("outside/evil.txt")).unwrap(),
+                "TOP SECRET OUTSIDE\n",
+                "outside file must be untouched"
+            );
+            assert!(!fx.root.join("src/new.rs").exists());
+        }
+
+        #[tokio::test]
+        async fn write_over_cap_errors_without_leaking_content() {
+            let fx = fixture();
+            let mut cfg = cfg_for(&fx.root);
+            cfg.max_write_bytes = 8;
+            let agent = WriteFileAgent::from_config(cfg);
+            let secret = "SUPERSECRET-PAYLOAD";
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "new.txt",
+                        "content": secret
+                    }),
+                )
+                .await
+                .unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("19 bytes"), "size metadata is safe: {msg}");
+            assert!(
+                !msg.contains(secret),
+                "content must never appear in an error: {msg}"
+            );
+            assert!(!fx.root.join("new.txt").exists());
+        }
+
+        #[tokio::test]
+        async fn write_requires_confirmation_with_capped_preview() {
+            let fx = fixture();
+            let agent = WriteFileAgent::from_config(cfg_for(&fx.root));
+            let decision = agent.requires_confirmation(
+                &ctx(),
+                &json!({
+                    "root": fx.root.to_string_lossy(),
+                    "path": "src/new.rs",
+                    "content": "abc"
+                }),
+            );
+            match decision {
+                ConfirmationDecision::NeedsConfirmation { reason } => {
+                    assert!(reason.contains("local_write_file"));
+                    assert!(reason.contains("src/new.rs"));
+                    assert!(reason.contains("abc"));
+                }
+                other => panic!("expected NeedsConfirmation, got {other:?}"),
+            }
+            // Write output is a metadata-only envelope: not fenced.
+            assert!(!agent.untrusted_output());
+        }
+    }
+
+    #[cfg(feature = "local-write-agent")]
+    mod edit {
+        use super::*;
+
+        #[tokio::test]
+        async fn edit_replaces_single_occurrence() {
+            let fx = fixture();
+            let agent = EditFileAgent::from_config(cfg_for(&fx.root));
+            let out = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "src/main.rs",
+                        "old_string": "hello",
+                        "new_string": "goodbye"
+                    }),
+                )
+                .await
+                .unwrap();
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["data"]["replacements"], 1);
+            assert_eq!(v["data"]["size_before"], 33);
+            let on_disk = std::fs::read_to_string(fx.root.join("src/main.rs")).unwrap();
+            assert!(on_disk.contains("goodbye"));
+            assert!(!on_disk.contains("hello"));
+        }
+
+        #[tokio::test]
+        async fn edit_multiple_occurrences_needs_replace_all() {
+            let fx = fixture();
+            std::fs::write(fx.root.join("multi.txt"), "ab ab ab\n").unwrap();
+            let agent = EditFileAgent::from_config(cfg_for(&fx.root));
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "multi.txt",
+                        "old_string": "ab",
+                        "new_string": "X"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::InvalidArguments(_)),
+                "got {err:?}"
+            );
+            assert!(
+                err.to_string().contains("3 times"),
+                "count is safe metadata"
+            );
+            assert!(!err.to_string().contains("ab ab ab"), "no content echo");
+            // Unchanged on disk.
+            assert_eq!(
+                std::fs::read_to_string(fx.root.join("multi.txt")).unwrap(),
+                "ab ab ab\n"
+            );
+            // replace_all works.
+            let out = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "multi.txt",
+                        "old_string": "ab",
+                        "new_string": "X",
+                        "replace_all": true
+                    }),
+                )
+                .await
+                .unwrap();
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["data"]["replacements"], 3);
+            assert_eq!(
+                std::fs::read_to_string(fx.root.join("multi.txt")).unwrap(),
+                "X X X\n"
+            );
+        }
+
+        #[tokio::test]
+        async fn edit_old_string_not_found_and_missing_file() {
+            let fx = fixture();
+            let agent = EditFileAgent::from_config(cfg_for(&fx.root));
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "src/main.rs",
+                        "old_string": "no-such-text",
+                        "new_string": "x"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::InvalidArguments(_)),
+                "got {err:?}"
+            );
+            assert!(
+                !err.to_string().contains("println"),
+                "no file content in errors: {err}"
+            );
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "nope.rs",
+                        "old_string": "a",
+                        "new_string": "b"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::InvalidArguments(_)),
+                "got {err:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn edit_rejects_traversal_binary_dir_and_empty_old_string() {
+            let fx = fixture();
+            let agent = EditFileAgent::from_config(cfg_for(&fx.root));
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "../outside/evil.txt",
+                        "old_string": "a",
+                        "new_string": "b"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::InvalidArguments(_)),
+                "got {err:?}"
+            );
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "bin/app.exe",
+                        "old_string": "a",
+                        "new_string": "b"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "src",
+                        "old_string": "a",
+                        "new_string": "b"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::InvalidArguments(_)),
+                "got {err:?}"
+            );
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "src/main.rs",
+                        "old_string": "",
+                        "new_string": "b"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::InvalidArguments(_)),
+                "got {err:?}"
+            );
+        }
+
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn edit_refuses_symlink_escape_and_preserves_exec_bit() {
+            let fx = fixture();
+            let agent = EditFileAgent::from_config(cfg_for(&fx.root));
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "link_escape/evil.txt",
+                        "old_string": "TOP",
+                        "new_string": "X"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+            assert!(
+                std::fs::read_to_string(fx.tmp.path().join("outside/evil.txt"))
+                    .unwrap()
+                    .contains("TOP SECRET OUTSIDE"),
+                "outside file untouched"
+            );
+            // Executable bit survives an edit.
+            use std::os::unix::fs::PermissionsExt;
+            let script = fx.root.join("run.sh");
+            std::fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "run.sh",
+                        "old_string": "hi",
+                        "new_string": "bye"
+                    }),
+                )
+                .await
+                .unwrap();
+            let mode = std::fs::metadata(&script).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755, "permissions preserved");
+            assert!(std::fs::read_to_string(&script).unwrap().contains("bye"));
+        }
+
+        #[tokio::test]
+        async fn edit_over_write_cap_aborts_before_writing() {
+            let fx = fixture();
+            let mut cfg = cfg_for(&fx.root);
+            cfg.max_write_bytes = 10;
+            let agent = EditFileAgent::from_config(cfg);
+            let before = std::fs::read_to_string(fx.root.join("README.md")).unwrap();
+            let err = agent
+                .invoke(
+                    &ctx(),
+                    json!({
+                        "root": fx.root.to_string_lossy(),
+                        "path": "README.md",
+                        "old_string": "demo",
+                        "new_string": "a-much-longer-replacement"
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::InvalidArguments(_)),
+                "got {err:?}"
+            );
+            assert!(err.to_string().contains("bytes"), "sizes only: {err}");
+            assert_eq!(
+                std::fs::read_to_string(fx.root.join("README.md")).unwrap(),
+                before,
+                "file must be unchanged after an aborted edit"
+            );
+        }
+
+        #[tokio::test]
+        async fn edit_requires_confirmation_and_output_is_not_untrusted() {
+            let fx = fixture();
+            let agent = EditFileAgent::from_config(cfg_for(&fx.root));
+            let decision = agent.requires_confirmation(
+                &ctx(),
+                &json!({
+                    "root": fx.root.to_string_lossy(),
+                    "path": "src/main.rs",
+                    "old_string": "hello",
+                    "new_string": "bye"
+                }),
+            );
+            match decision {
+                ConfirmationDecision::NeedsConfirmation { reason } => {
+                    assert!(reason.contains("local_edit_file"));
+                    assert!(reason.contains("src/main.rs"));
+                    assert!(reason.contains("hello"));
+                    assert!(reason.contains("bye"));
+                }
+                other => panic!("expected NeedsConfirmation, got {other:?}"),
+            }
+            assert!(!agent.untrusted_output());
+        }
     }
 }

@@ -196,17 +196,18 @@ impl Default for ReadDocumentAgentConfig {
 }
 
 /// Knobs for the `local_fs` agent family (plan 1795894436141
-/// residual §2): `local_list_files` / `local_read_file`, two
-/// **read-only** tools over the server's local filesystem.
+/// residual §2): `local_list_files` / `local_read_file` (read-only)
+/// plus, behind the `local-write-agent` feature,
+/// `local_write_file` / `local_edit_file` (sandboxed writes).
 ///
 /// The sandbox is fail-closed: `allowed_roots` empty means the
 /// feature is disabled (the descriptor table refuses to register
 /// the agents), and every path is canonicalised and checked
-/// against the canonical roots before any read, so neither `..`
+/// against the canonical roots before any access, so neither `..`
 /// traversal nor symlink escapes can leave the sandbox.
 #[derive(Debug, Clone)]
 pub struct LocalFsAgentConfig {
-    /// Absolute paths the tools may read under. Canonicalised at
+    /// Absolute paths the tools may access under. Canonicalised at
     /// agent construction; a root that does not exist is dropped
     /// with a warning. Empty = feature disabled.
     pub allowed_roots: Vec<std::path::PathBuf>,
@@ -225,6 +226,10 @@ pub struct LocalFsAgentConfig {
     /// target must still be inside the canonical root (escape is
     /// refused either way).
     pub follow_symlinks: bool,
+    /// Hard cap on the content bytes one `local_write_file` call
+    /// may write, and on the size of a file `local_edit_file` may
+    /// read + rewrite. Default 256 KiB.
+    pub max_write_bytes: usize,
 }
 
 impl Default for LocalFsAgentConfig {
@@ -235,6 +240,7 @@ impl Default for LocalFsAgentConfig {
             max_total_bytes: 2 * 1024 * 1024,
             max_files: 500,
             follow_symlinks: false,
+            max_write_bytes: 256 * 1024,
         }
     }
 }

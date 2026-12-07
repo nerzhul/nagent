@@ -379,8 +379,12 @@ The `local_fs` plugin (plan 1795894436141 residual §2) ships two
 **read-only** LLM tools — `local_list_files(root, glob?)` and
 `local_read_file(root, path)` — so the model can analyse a local
 checkout on the server's disk without uploading files through the
-Documents flow. No shell, no writes: only `read_dir` / `metadata` /
-`open`+`read`. The sandbox lives in
+Documents flow. Behind the opt-in `local-write-agent` cargo feature
+(roadmap P0-4, default OFF like `local-exec-agent`) it also ships
+`local_write_file(root, path, content, overwrite?)` and
+`local_edit_file(root, path, old_string, new_string, replace_all?)`,
+which add atomic `write`+`rename` through the same sandbox — still
+no shell, no delete. The sandbox lives in
 `crates/nagent-agents/src/agents/local_fs/sandbox.rs` and is
 fail-closed: `allowed_roots` empty = feature disabled (the
 descriptor table refuses to register the agents); the `root`
@@ -389,12 +393,16 @@ argument is validated lexically (no `..`, no absolute paths), checked
 for symlink components (`follow_symlinks = false` by default), and
 finally canonicalised and required to stay inside the canonical root
 — so neither traversal nor a symlink planted inside the root can
-escape the sandbox. Caps: `max_file_bytes` per file,
-`max_total_bytes` per call, `max_files` per listing, a depth-16 walk
-cap, and a binary-extension skip list. Every call surfaces the
-inline approval card (session override allowed); output is
-untrusted (fence-wrapped). Config `[agents.local_fs]` +
-`LOCAL_FS_*` env vars. See `docs/integrations/local-fs.md`.
+escape the sandbox. Write targets that do not exist yet anchor the
+canonical check on the deepest existing ancestor
+(`resolve_new_target`) and never write through a symlink final
+component. Caps: `max_file_bytes` per file, `max_total_bytes` per
+call, `max_files` per listing, `max_write_bytes` per write/edit, a
+depth-16 walk cap, and a binary-extension skip list. Every call
+surfaces the inline approval card (session override allowed); read
+output is untrusted (fence-wrapped), write results are metadata-only
+envelopes. Config `[agents.local_fs]` + `LOCAL_FS_*` env vars. See
+`docs/integrations/local-fs.md`.
 
 The `local_exec` agent (plan 1796022909851 gap G1) complements it
 with **one allowlisted command per call**: `local_exec(root, argv,
@@ -452,6 +460,8 @@ prefilled with the task's params; no prompt is ever
 executed server-side implicitly.
 | `local_list_files` | `local-fs-agent` | Read-only recursive listing of one `[agents.local_fs].allowed_roots` root (optional glob, `max_files` cap, binary skip list). Sandboxed: canonicalised paths must stay inside the canonical root. Confirm-on-read (reads the user's disk). Plan 1795894436141 residual §2. |
 | `local_read_file` | `local-fs-agent` | Read-only read of one text file under an allowed root, capped at `min(max_file_bytes, max_total_bytes)`. Same sandbox; `..` traversal and symlink escapes refused. Confirm-on-read. Plan 1795894436141 residual §2. |
+| `local_write_file` | `local-write-agent` (default OFF) | Create/overwrite one text file under an allowed root (`overwrite: true` required for existing files); atomic temp-file+`rename` write preserving permissions; `max_write_bytes` cap; binary extensions refused; writes never go through a symlink. Confirm-per-call with content preview. Roadmap P0-4. |
+| `local_edit_file` | `local-write-agent` (default OFF) | Exact `old_string` → `new_string` replacement in one existing file under an allowed root; unique occurrence required unless `replace_all: true`; aborts before writing if the result exceeds `max_write_bytes`; atomic write. Same sandbox as reads. Confirm-per-call. Roadmap P0-4. |
 | `local_exec` | `local-exec-agent` (default OFF) | Run one allowlisted command (argv array, no shell) with cwd inside the `allowed_roots` sandbox; `git` read-only verbs only; scrubbed child env; per-call timeout + output caps; redacted command rendering (AGENTS.md §6). Confirm-per-call. Plan 1796022909851 gap G1. |
 | `config_doc` | `web-agent` (same as `web_fetch`) | Returns the LLM-facing description of the per-user service catalogue. |
 

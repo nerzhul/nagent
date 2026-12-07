@@ -2001,6 +2001,40 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
             )))
         },
     },
+    // Roadmap P0-4: the sandboxed WRITE tools `local_write_file` /
+    // `local_edit_file`, reusing the same FsSandbox confinement as
+    // the read tools (writes to new targets go through
+    // `FsSandbox::resolve_new_target`). Gated on the
+    // `local-write-agent` feature (NOT part of `all-agents`:
+    // default OFF, operator opt-in like `local-exec-agent`) AND on
+    // a non-empty `allowed_roots`, same fail-closed posture. Writes
+    // always require per-call confirmation.
+    #[cfg(feature = "local-write-agent")]
+    AgentDescriptor {
+        id: "local_write_file",
+        feature: "local-write-agent",
+        build: |cfgs, _pool| {
+            if cfgs.local_fs.allowed_roots.is_empty() {
+                return Err("local-fs disabled: [agents.local_fs].allowed_roots is empty".into());
+            }
+            Ok(Box::new(local_fs::WriteFileAgent::from_config(
+                cfgs.local_fs.clone(),
+            )))
+        },
+    },
+    #[cfg(feature = "local-write-agent")]
+    AgentDescriptor {
+        id: "local_edit_file",
+        feature: "local-write-agent",
+        build: |cfgs, _pool| {
+            if cfgs.local_fs.allowed_roots.is_empty() {
+                return Err("local-fs disabled: [agents.local_fs].allowed_roots is empty".into());
+            }
+            Ok(Box::new(local_fs::EditFileAgent::from_config(
+                cfgs.local_fs.clone(),
+            )))
+        },
+    },
     // Plan 1796022909851 gap G1: `local_exec` — run ONE allowlisted
     // command (argv array, no shell) inside the same `allowed_roots`
     // sandbox. Gated on the `local-exec-agent` feature (NOT part of

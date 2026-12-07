@@ -55,6 +55,10 @@ local-fs-agent = ["nagent-agents/local-fs-agent"]
 # same `allowed_roots` sandbox (plan 1796022909851 gap G1).
 # Deliberately NOT in `all-agents`: default OFF, operator opt-in.
 local-exec-agent = ["nagent-agents/local-exec-agent", "local-fs-agent"]
+# `local_write_file` / `local_edit_file` — sandboxed write tools over
+# the same `allowed_roots` sandbox (roadmap P0-4). Deliberately NOT
+# in `all-agents`: default OFF, operator opt-in like local-exec.
+local-write-agent = ["nagent-agents/local-write-agent", "local-fs-agent"]
 # `mcp_*` tools — remote MCP servers (streamable HTTP) projected into
 # the agent registry; operator-level `[agents.mcp].servers[]` at boot
 # plus per-user registration via `/v1/mcp/servers` (plan 1796030114001).

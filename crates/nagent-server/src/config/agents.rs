@@ -1032,17 +1032,20 @@ impl GithubConfig {
     }
 }
 
-/// Knobs for the `local_list_files` / `local_read_file` agents
-/// (plan 1795894436141 residual §2) — read-only local-filesystem
-/// tools sandboxed to `allowed_roots`.
+/// Knobs for the `local_fs` agent family (plan 1795894436141
+/// residual §2): the read-only `local_list_files` /
+/// `local_read_file` tools plus, behind the `local-write-agent`
+/// cargo feature, the sandboxed `local_write_file` /
+/// `local_edit_file` write tools — all confined to
+/// `allowed_roots`.
 ///
 /// The sandbox is fail-closed: an empty `allowed_roots` disables
 /// the feature (the descriptor table refuses to register the
 /// agents), and every path is canonicalised and confined to a
-/// canonical root before any read.
+/// canonical root before any access.
 #[derive(Debug, Clone)]
 pub struct LocalFsConfig {
-    /// Absolute paths the local-fs tools may read under. Empty =
+    /// Absolute paths the local-fs tools may access under. Empty =
     /// feature disabled. TOML `[agents.local_fs].allowed_roots`,
     /// env `LOCAL_FS_ALLOWED_ROOTS` (comma-separated).
     pub allowed_roots: Vec<std::path::PathBuf>,
@@ -1059,6 +1062,11 @@ pub struct LocalFsConfig {
     /// `false` (default) any symlinked path component is refused.
     /// Env `LOCAL_FS_FOLLOW_SYMLINKS`.
     pub follow_symlinks: bool,
+    /// Hard cap on the content bytes one `local_write_file` call
+    /// may write, and on the size of a file `local_edit_file` may
+    /// read + rewrite. Env `LOCAL_FS_MAX_WRITE_BYTES`.
+    /// Default 256 KiB.
+    pub max_write_bytes: usize,
 }
 
 impl Default for LocalFsConfig {
@@ -1069,6 +1077,7 @@ impl Default for LocalFsConfig {
             max_total_bytes: 2 * 1024 * 1024,
             max_files: 500,
             follow_symlinks: false,
+            max_write_bytes: 256 * 1024,
         }
     }
 }
@@ -1112,6 +1121,12 @@ impl LocalFsConfig {
                 toml.follow_symlinks,
                 defaults.follow_symlinks,
                 "LOCAL_FS_FOLLOW_SYMLINKS",
+            )?,
+            max_write_bytes: resolve_primitive(
+                env_opt("LOCAL_FS_MAX_WRITE_BYTES").as_deref(),
+                toml.max_write_bytes,
+                defaults.max_write_bytes,
+                "LOCAL_FS_MAX_WRITE_BYTES",
             )?,
         })
     }
@@ -1590,6 +1605,7 @@ mod local_fs_config_tests {
         assert_eq!(cfg.max_total_bytes, 2 * 1024 * 1024);
         assert_eq!(cfg.max_files, 500);
         assert!(!cfg.follow_symlinks);
+        assert_eq!(cfg.max_write_bytes, 256 * 1024);
     }
 
     #[test]
@@ -1600,6 +1616,7 @@ mod local_fs_config_tests {
             max_total_bytes: Some(4_096),
             max_files: Some(50),
             follow_symlinks: Some(true),
+            max_write_bytes: Some(8_192),
         };
         let cfg = LocalFsConfig::from_env_with_toml(Some(&toml)).expect("parses");
         assert_eq!(
@@ -1613,6 +1630,7 @@ mod local_fs_config_tests {
         assert_eq!(cfg.max_total_bytes, 4_096);
         assert_eq!(cfg.max_files, 50);
         assert!(cfg.follow_symlinks);
+        assert_eq!(cfg.max_write_bytes, 8_192);
     }
 
     #[test]

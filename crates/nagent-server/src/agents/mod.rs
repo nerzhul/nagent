@@ -984,6 +984,7 @@ impl From<crate::config::agents::LocalFsConfig> for nagent_agents::LocalFsAgentC
             max_total_bytes: c.max_total_bytes,
             max_files: c.max_files,
             follow_symlinks: c.follow_symlinks,
+            max_write_bytes: c.max_write_bytes,
         }
     }
 }

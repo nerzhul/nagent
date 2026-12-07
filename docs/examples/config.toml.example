@@ -269,6 +269,9 @@
 # max_total_bytes = 2_097_152              # 2 MiB cap per call
 # max_files = 500                          # cap on one listing's entries
 # follow_symlinks = false                  # refuse any symlinked path component
+# max_write_bytes = 262_144                # 256 KiB cap per write/edit; env: LOCAL_FS_MAX_WRITE_BYTES
+#                                          # (used by local_write_file / local_edit_file, which need
+#                                          # the `local-write-agent` cargo feature — default OFF)
 
 # `local_exec` agent — run ONE allowlisted command (argv array, NO
 # shell) with cwd inside [agents.local_fs].allowed_roots. The agent

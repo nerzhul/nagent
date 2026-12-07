@@ -1,6 +1,7 @@
 # Example `[agents.local_fs]` section (plan 1795894436141 residual
-# §2) — the read-only local-filesystem tools `local_list_files` /
-# `local_read_file`.
+# §2) — the read-only tools `local_list_files` / `local_read_file`
+# plus, with the `local-write-agent` cargo feature (default OFF),
+# the sandboxed write tools `local_write_file` / `local_edit_file`.
 #
 # Copy into your main config file under `[agents.local_fs]` (or point
 # the server at this file with `--config examples/local-fs.toml` for
@@ -26,6 +27,10 @@ max_files = 500
 # symlinks are followed but the canonicalised target must still be
 # inside the canonical root (escapes are refused either way).
 follow_symlinks = false
+# Hard cap on the content bytes one `local_write_file` call may
+# write / one `local_edit_file` call may rewrite (needs the
+# `local-write-agent` cargo feature).
+max_write_bytes = 262_144       # 256 KiB
 
 # Env equivalents (env > TOML > default):
 #   LOCAL_FS_ALLOWED_ROOTS     (comma-separated absolute paths)
@@ -33,3 +38,4 @@ follow_symlinks = false
 #   LOCAL_FS_MAX_TOTAL_BYTES
 #   LOCAL_FS_MAX_FILES
 #   LOCAL_FS_FOLLOW_SYMLINKS
+#   LOCAL_FS_MAX_WRITE_BYTES

@@ -75,14 +75,17 @@ fn every_descriptor_builds_an_agent_with_matching_id() {
 /// The local-fs descriptors must refuse to register when
 /// `allowed_roots` is empty (feature disabled) — the build
 /// closure returns `Err` and the registry skips the agents
-/// with a warning instead of exposing disk-reading tools.
+/// with a warning instead of exposing disk-accessing tools.
+/// Covers the `local-write-agent` descriptors too (that feature
+/// implies `local-fs-agent`, so this test compiles whenever the
+/// write tools are compiled in).
 #[cfg(feature = "local-fs-agent")]
 #[test]
 fn local_fs_descriptors_refuse_empty_allowed_roots() {
     let cfgs = AgentConfigs::default();
     let pool = EgressPool::new();
     for d in AGENT_DESCRIPTORS {
-        if d.feature == "local-fs-agent" {
+        if d.feature == "local-fs-agent" || d.feature == "local-write-agent" {
             assert!(
                 (d.build)(&cfgs, &pool).is_err(),
                 "descriptor {} must refuse an empty allowed_roots",
