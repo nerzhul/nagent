@@ -32,7 +32,7 @@ import { lsRef } from "/static/vue-support.js";
 // lifetime of the loaded bundle; a reload that picks up a new build
 // picks up a new value. See `maybeShowUpdateBanner` for the
 // comparison logic.
-const __nagentSelfFrontendVersion = "74ed19130b26e519";
+const __nagentSelfFrontendVersion = "2791d75d7406f734";
 
 // ---- DOM --------------------------------------------------------------------
 

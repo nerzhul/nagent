@@ -223,7 +223,12 @@ instance's vault on import.
 ## v1 limits (non-goals)
 
 No tool-output nodes (`tool.<agent>` with the approval pause — planned
-for v2), no cycles or loops, no scheduled runs, no cross-user sharing,
+for v2), no cycles or loops, no cross-user sharing,
 no code-exec nodes, no fan-in join node (several named ports can feed
 one prompt template), one edge per input port, and no token streaming
 inside a prompt node (the run view shows the node result when done).
+
+Cron-scheduled runs of **tasks** live in the scheduler subsystem, not
+here — see [`docs/scheduler.md`](scheduler.md). A schedule binds to a
+task (which carries its `params`), and the run rows it produces carry
+`source = "schedule"` in the shared `blueprint_runs` history.

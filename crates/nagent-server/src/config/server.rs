@@ -15,6 +15,7 @@ use crate::config::file::{TomlConfig, merge_toml_configs};
 use crate::config::limits::LimitsConfig;
 use crate::config::llm::LlmConfig;
 use crate::config::ratelimit::RateLimitConfig;
+use crate::config::scheduler::SchedulerConfig;
 use crate::config::shortcut_oauth::ShortcutOAuthConfig;
 use crate::config::trusted_proxies::TrustedProxiesConfig;
 use crate::config::voice_external::VoiceConfig;
@@ -73,6 +74,11 @@ pub struct Config {
     /// switch + the per-knob limits; controls whether the
     /// `/api/blueprints*` and `/api/tasks*` routes are mounted.
     pub blueprints: BlueprintsConfig,
+    /// Cron scheduler over tasks (plan 1796658886857 Axis 3). Master
+    /// switch + supervisor knobs; controls whether the schedule routes
+    /// are mounted and the boot supervisor is spawned. Requires
+    /// `blueprints` to be on (schedules run tasks).
+    pub scheduler: SchedulerConfig,
     /// `[server].allowed_origins` — operator-supplied allow-list
     /// for the `Origin` / `Host` header checks (plan S-2). When
     /// empty, the allow-list is derived from `bind_addr` so the
@@ -140,6 +146,8 @@ impl Config {
             DocumentsConfig::from_env_with_toml(toml.and_then(|t| t.documents.as_ref()))?;
         let blueprints =
             BlueprintsConfig::from_env_with_toml(toml.and_then(|t| t.blueprints.as_ref()))?;
+        let scheduler =
+            SchedulerConfig::from_env_with_toml(toml.and_then(|t| t.scheduler.as_ref()))?;
         let allowed_origins = AllowedOriginsConfig::from_env_with_toml(
             server.and_then(|s| s.allowed_origins.as_ref()),
         )?;
@@ -162,6 +170,7 @@ impl Config {
             auth,
             documents,
             blueprints,
+            scheduler,
             allowed_origins,
             x_oauth,
             shortcut_oauth,

@@ -338,6 +338,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(mount_memories(state.clone()))
             .merge(mount_tool_permissions(state.clone()))
             .merge(mount_blueprints(state.clone()))
+            .merge(mount_scheduler(state.clone()))
             .merge(mount_llm_providers())
             .layer(auth_layer);
         // Layer order is applied bottom-up; the LAST `.layer()`
@@ -538,6 +539,20 @@ fn mount_blueprints(state: Arc<AppState>) -> Router<Arc<AppState>> {
         return Router::new();
     }
     crate::blueprints::routes::build_blueprints_router(state)
+}
+
+/// Cron scheduler over tasks — `/api/schedules`,
+/// `/api/tasks/:name/schedule*` (plan 1796658886857 Axis 3). Same
+/// mounting contract as `mount_blueprints`: only fires inside the
+/// `auth.enabled` block, so the protected subtree's `RequireAuth` +
+/// CSRF middleware applies automatically. Mounts nothing when
+/// `[scheduler].enabled = false` or blueprints are off (no
+/// `SchedulerState`).
+fn mount_scheduler(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    if state.scheduler.is_none() {
+        return Router::new();
+    }
+    crate::scheduler::routes::build_scheduler_router(state)
 }
 
 /// Per-user LLM provider registry — `GET/POST /api/llm/providers`,

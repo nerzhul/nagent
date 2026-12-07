@@ -40,6 +40,12 @@ const TasksView = {
     let editingName = null;
     let editingParams = null;
     let paramExtractors = new Map();
+    const schedules = ref([]);
+    const schedOpen = ref(false);
+    const schedTask = ref(null);
+    const schedExisting = ref(null);
+    const schedError = ref("");
+    const schedForm = reactive({ cron: "", enabled: true, autonomy: "l2", report: "chat_session" });
 
     function setStatus(message, state) {
       statusText.value = message || "";
@@ -54,16 +60,109 @@ const TasksView = {
       if (!tabVisible.value && !force) return;
       setStatus("Loading…", "loading");
       try {
-        const [tasksBody, bpBody] = await Promise.all([
+        const [tasksBody, bpBody, schedBody] = await Promise.all([
           api.get(LIST_PATH),
           api.get(BLUEPRINTS_PATH).catch(() => ({ data: [] })),
+          api.get("/api/schedules").catch(() => ({ data: [] })),
         ]);
         tasks.value = (tasksBody && tasksBody.data) || [];
         blueprints.value = (bpBody && bpBody.data) || [];
+        schedules.value = (schedBody && schedBody.data) || [];
         setStatus("", "");
         loadRuns();
       } catch (err) {
         setStatus(`Could not load tasks: ${err.message}`, "error");
+      }
+    }
+
+    function schedFor(t) {
+      if (!t) return null;
+      return schedules.value.find((s) => s.task === t.name) || null;
+    }
+
+    async function openSchedule(t) {
+      schedTask.value = t;
+      schedExisting.value = null;
+      schedError.value = "";
+      schedForm.cron = "";
+      schedForm.enabled = true;
+      schedForm.autonomy = "l2";
+      schedForm.report = "chat_session";
+      schedOpen.value = true;
+      try {
+        const s = await api.get(`${LIST_PATH}/${encodeURIComponent(t.name)}/schedule`);
+        schedExisting.value = s && typeof s === "object" ? s : null;
+        if (schedExisting.value) {
+          schedForm.cron = schedExisting.value.cron || "";
+          schedForm.enabled = schedExisting.value.enabled !== false;
+          schedForm.autonomy = schedExisting.value.autonomy || "l2";
+          schedForm.report = schedExisting.value.report || "chat_session";
+        }
+      } catch (err) {
+        if (err.status !== 404) {
+          schedError.value = `Could not load schedule: ${err.data?.error || err.message}`;
+        }
+      }
+    }
+
+    function closeSchedule() {
+      schedOpen.value = false;
+      schedTask.value = null;
+      schedExisting.value = null;
+      schedError.value = "";
+    }
+
+    async function saveSchedule() {
+      if (!schedTask.value) return;
+      schedError.value = "";
+      const cron = (schedForm.cron || "").trim();
+      if (!cron) {
+        schedError.value = "Enter a cron expression, e.g. 0 9 * * *";
+        return;
+      }
+      try {
+        await api.put(`${LIST_PATH}/${encodeURIComponent(schedTask.value.name)}/schedule`, {
+          cron,
+          enabled: !!schedForm.enabled,
+          autonomy: schedForm.autonomy,
+          report: schedForm.report,
+        });
+        const name = schedTask.value.name;
+        closeSchedule();
+        await loadAll(true);
+        setStatus(`Schedule saved for /${name}.`, "ok");
+      } catch (err) {
+        schedError.value = err.data?.error || err.message;
+      }
+    }
+
+    async function deleteSchedule() {
+      if (!schedTask.value) return;
+      const name = schedTask.value.name;
+      const ok = await window.nagentConfirm(`Remove the schedule of /${name}? Runs already made are kept.`, { confirmLabel: "Remove" });
+      if (!ok) return;
+      schedError.value = "";
+      try {
+        await api.del(`${LIST_PATH}/${encodeURIComponent(name)}/schedule`);
+        closeSchedule();
+        await loadAll(true);
+        setStatus(`Schedule removed from /${name}.`, "ok");
+      } catch (err) {
+        schedError.value = err.data?.error || err.message;
+      }
+    }
+
+    async function runScheduleNow() {
+      if (!schedTask.value) return;
+      schedError.value = "";
+      try {
+        const body = await api.post(`${LIST_PATH}/${encodeURIComponent(schedTask.value.name)}/schedule/run-now`, {});
+        setStatus(`Run started for /${schedTask.value.name} (id ${body?.run_id || "?"}).`, "ok");
+        setTimeout(() => loadRuns(), 1500);
+      } catch (err) {
+        schedError.value = err.status === 429
+          ? "Background run slots are busy — retry in a few seconds."
+          : err.data?.error || err.message;
       }
     }
 
@@ -402,7 +501,10 @@ const TasksView = {
     }
 
     document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && sandboxOpen.value) closeSandbox();
+      if (ev.key === "Escape") {
+        if (sandboxOpen.value) closeSandbox();
+        else if (schedOpen.value) closeSchedule();
+      }
     });
 
     document.addEventListener("modechange", (e) => {
@@ -428,6 +530,8 @@ const TasksView = {
       runs, runsError, activeRun,
       expandedRunId, runDetail, runDetailError, runDetailLoading, runOutputs,
       sandboxOpen, sandboxTitle, sandboxError, paramsHidden, fParams, sandbox,
+      schedOpen, schedTask, schedExisting, schedError, schedForm, schedFor,
+      openSchedule, closeSchedule, saveSchedule, deleteSchedule, runScheduleNow,
       loadAll, loadRuns, isInvalid, descFor, runTask, editBlueprint, openSandbox, closeSandbox,
       onBlueprintChange, saveTask, deleteTask, toggleRun, openActiveInEditor, dismissActiveRun, fmtRunDate,
     };

@@ -18,9 +18,12 @@
 //!   Shortcut epic auto-classification).
 //! - [`jwt`] — minimal HS256 JWT codec shared by `nagent-server`
 //!   (voice-token minting) and `nagent-voice-service` (verification).
+//! - [`cron`] — 5-field cron parser used by the scheduler subsystem to
+//!   derive a schedule's next run time.
 
 pub mod bm25;
 pub mod cpu;
+pub mod cron;
 pub mod egress;
 pub mod jwt;
 pub mod ratelimit;

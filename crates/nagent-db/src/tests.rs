@@ -2011,6 +2011,8 @@ mod blueprints {
             .start_run(NewBlueprintRun {
                 blueprint_id: bp.id,
                 inputs: "{}".to_string(),
+                source: "manual".to_string(),
+                schedule_id: None,
             })
             .await
             .unwrap();
@@ -2042,6 +2044,8 @@ mod blueprints {
                 .start_run(NewBlueprintRun {
                     blueprint_id: bp.id,
                     inputs: "{}".to_string(),
+                    source: "manual".to_string(),
+                    schedule_id: None,
                 })
                 .await
                 .unwrap();

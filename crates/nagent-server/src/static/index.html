@@ -744,10 +744,13 @@
             <div class="tasks-item-main">
               <code class="tasks-item-name">/{{ t.name }}</code>
               <span class="tasks-item-desc">{{ descFor(t) }}</span>
+              <span v-if="schedFor(t)" class="tasks-item-sched">scheduled <code>{{ schedFor(t).cron }}</code><template v-if="!schedFor(t).enabled"> · paused</template> · next {{ fmtRunDate(schedFor(t).next_run_at) }}</span>
             </div>
             <div class="tasks-item-actions">
               <button type="button" class="primary tasks-run" title="Run now with this task's saved inputs"
                       @click="runTask(t)">Run</button>
+              <button type="button" class="ghost" :title="schedFor(t) ? 'Edit the cron schedule of this task' : 'Schedule this task on a cron'"
+                      @click="openSchedule(t)">{{ schedFor(t) ? "Schedule" : "+ Schedule" }}</button>
               <button type="button" class="ghost" @click="editBlueprint(t)">Edit blueprint</button>
               <button type="button" class="ghost" @click="openSandbox(t)">Edit</button>
               <button type="button" class="ghost danger" @click="deleteTask(t)">Delete</button>
@@ -794,6 +797,7 @@
             <div class="tasks-item-main">
               <code class="tasks-item-name">{{ r.task ? "/" + r.task : r.blueprint }}</code>
               <span class="tasks-item-desc">{{ r.blueprint }} — <StatusPill :state="r.status" /> — {{ fmtRunDate(r.started_at) }}<template v-if="r.error"> — {{ r.error }}</template></span>
+              <span v-if="r.source && r.source !== 'manual'" class="tasks-src-badge" :title="r.source === 'schedule' ? 'Started by a cron schedule' : 'Started by a webhook'">{{ r.source }}</span>
             </div>
             <div class="tasks-item-actions">
               <button type="button" class="primary" @click="toggleRun(r)">{{ expandedRunId === r.id ? "Hide" : "View" }}</button>
@@ -839,6 +843,52 @@
           <p id="tasks-sandbox-error" class="tasks-error" role="alert" :hidden="!sandboxError">{{ sandboxError }}</p>
           <div class="tasks-sandbox-actions">
             <button id="tasks-f-save" type="button" class="primary" @click="saveTask">Save</button>
+          </div>
+        </section>
+        <div id="tasks-sched-backdrop" class="chat-integration-overlay" :hidden="!schedOpen" @click="closeSchedule"></div>
+        <section id="tasks-sched-sandbox" class="tasks-sandbox" :hidden="!schedOpen" aria-label="Task schedule">
+          <header class="tasks-sandbox-header">
+            <h3>Schedule /{{ schedTask ? schedTask.name : "" }}</h3>
+            <button id="tasks-sched-close" type="button" class="ghost" @click="closeSchedule">Close</button>
+          </header>
+          <div class="tasks-sandbox-grid">
+            <label class="tasks-field">
+              <span>Cron <em>— 5 fields: minute hour day-of-month month day-of-week, e.g. 0 9 * * *</em></span>
+              <input id="tasks-sched-f-cron" type="text" v-model="schedForm.cron" placeholder="0 9 * * *"
+                     autocomplete="off" spellcheck="false" maxlength="64">
+            </label>
+            <label class="tasks-field tasks-field-inline">
+              <input id="tasks-sched-f-enabled" type="checkbox" v-model="schedForm.enabled">
+              <span>Enabled</span>
+            </label>
+            <label class="tasks-field">
+              <span>Autonomy</span>
+              <select id="tasks-sched-f-autonomy" v-model="schedForm.autonomy" data-combo-skip>
+                <option value="l0">l0 — observe only</option>
+                <option value="l1">l1 — propose</option>
+                <option value="l2">l2 — act with confirmation</option>
+                <option value="l3">l3 — act autonomously (scoped grants only)</option>
+              </select>
+            </label>
+            <label class="tasks-field">
+              <span>Report</span>
+              <select id="tasks-sched-f-report" v-model="schedForm.report" data-combo-skip>
+                <option value="chat_session">chat_session</option>
+                <option value="none">none</option>
+              </select>
+            </label>
+          </div>
+          <p v-if="schedExisting" class="tasks-sub">
+            Next run {{ fmtRunDate(schedExisting.next_run_at) }}<template v-if="schedExisting.last_run_at"> · last run {{ fmtRunDate(schedExisting.last_run_at) }}</template>
+          </p>
+          <p v-else class="tasks-sub">No schedule yet — saving creates one for this task (one schedule per task).</p>
+          <p id="tasks-sched-error" class="tasks-error" role="alert" :hidden="!schedError">{{ schedError }}</p>
+          <div class="tasks-sandbox-actions">
+            <button id="tasks-sched-save" type="button" class="primary" @click="saveSchedule">Save schedule</button>
+            <button v-if="schedExisting" id="tasks-sched-run-now" type="button" class="ghost"
+                    title="Start one headless run immediately; the cron cadence is unchanged"
+                    @click="runScheduleNow">Run now</button>
+            <button v-if="schedExisting" id="tasks-sched-delete" type="button" class="ghost danger" @click="deleteSchedule">Remove</button>
           </div>
         </section>
       </div>

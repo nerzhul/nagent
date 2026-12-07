@@ -62,8 +62,10 @@ pub mod mcp_servers;
 pub mod memories;
 pub mod migrate;
 pub mod passkeys;
+pub mod pending_approvals;
 pub mod pool;
 pub mod preferences;
+pub mod schedules;
 pub mod sessions;
 pub mod tasks;
 pub mod tool_permissions;
@@ -85,9 +87,10 @@ pub use types::{
     AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow, GithubCacheRow,
     LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
     NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
-    NewMemoryRequest, NewPasskeyRecord, NewTask, PasskeyRecord, RecentRunRow, SESSION_HASH_BYTES,
-    SESSION_TOKEN_BYTES, SessionRecord, SessionSource, SessionTokenHash, TaskRow,
-    ToolPermissionRow, UserCredentialRow, UserPreferences,
+    NewMemoryRequest, NewPasskeyRecord, NewPendingApproval, NewSchedule, NewTask, PasskeyRecord,
+    PendingApprovalRow, RecentRunRow, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES, ScheduleRow,
+    SessionRecord, SessionSource, SessionTokenHash, TaskRow, ToolPermissionRow, UserCredentialRow,
+    UserPreferences,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -179,6 +182,8 @@ impl Db {
             memories: memories::Memories::new(&self.pool),
             blueprints: blueprints::Blueprints::new(&self.pool),
             tasks: tasks::Tasks::new(&self.pool),
+            schedules: schedules::Schedules::new(&self.pool),
+            pending_approvals: pending_approvals::PendingApprovals::new(&self.pool),
             github_cache: github_cache::GithubCache::new(&self.pool),
             mcp_servers: mcp_servers::McpServers::new(&self.pool),
             llm_providers: llm_providers::LlmProviders::new(&self.pool),
@@ -476,6 +481,20 @@ impl UserDb {
         tasks::Tasks::new(&self.inner.pool).for_user(self.user_id)
     }
 
+    /// Scoped schedules (plan 1796658886857 Axis 3, migration 0023):
+    /// schedules reference tasks; all per-row methods filter by
+    /// `user_id` automatically, so a route handler cannot read or
+    /// mutate another user's schedules.
+    pub fn schedules(&self) -> schedules::ScopedSchedules {
+        schedules::Schedules::new(&self.inner.pool).for_user(self.user_id)
+    }
+
+    /// Scoped pending headless approvals (migration 0023): every
+    /// per-row method filters by `user_id` automatically.
+    pub fn pending_approvals(&self) -> pending_approvals::ScopedPendingApprovals {
+        pending_approvals::PendingApprovals::new(&self.inner.pool).for_user(self.user_id)
+    }
+
     /// Scoped MCP servers (plan 1796030114001 phase 2): `list` /
     /// `get` / `create` / `update` / `delete` filter by `user_id`
     /// automatically, so a route handler cannot read or mutate
@@ -533,6 +552,8 @@ pub struct AdminDb {
     pub memories: memories::Memories,
     pub blueprints: blueprints::Blueprints,
     pub tasks: tasks::Tasks,
+    pub schedules: schedules::Schedules,
+    pub pending_approvals: pending_approvals::PendingApprovals,
     pub github_cache: github_cache::GithubCache,
     pub mcp_servers: mcp_servers::McpServers,
     pub llm_providers: llm_providers::LlmProviders,
@@ -556,6 +577,8 @@ impl AdminDb {
             memories: memories::Memories::new(pool),
             blueprints: blueprints::Blueprints::new(pool),
             tasks: tasks::Tasks::new(pool),
+            schedules: schedules::Schedules::new(pool),
+            pending_approvals: pending_approvals::PendingApprovals::new(pool),
             github_cache: github_cache::GithubCache::new(pool),
             mcp_servers: mcp_servers::McpServers::new(pool),
             llm_providers: llm_providers::LlmProviders::new(pool),

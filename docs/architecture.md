@@ -70,6 +70,11 @@ nothing else in the codebase reaches the network.
      1796228370881; powers the "Blueprints" editor tab, the always-visible
      "Tasks" tab and the `/name` composer slash commands). Mounted only
      when `[blueprints].enabled` and a credentials key is configured.
+   - `mount_scheduler` — `/api/schedules` and `/api/tasks/:name/schedule*`
+     (plan 1796658886857 Axis 3; cron schedules over tasks, plus a boot
+     supervisor spawned in `app::build_app`). Mounted only when
+     `[scheduler].enabled` and blueprints are on. See
+     `docs/scheduler.md`.
    - `mount_agents` — `GET /v1/agents`, `GET /v1/agents/:name/schema`,
      `POST /v1/agents/:name/invoke`.
    - `mount_mcp` (feature `mcp-agent`, when at least one MCP server is
@@ -126,7 +131,7 @@ The subsystems it stitches together:
 | Agents | `agents/` + `nagent-agents` | Chat-agent subsystem (§2). |
 | MCP client | `mcp/` + `nagent-agents/src/agents/mcp/` | Remote MCP servers (streamable HTTP, official `rmcp` SDK) projected into the agent registry as `mcp_<server>_<tool>` agents. Operator-level servers from `[agents.mcp].servers[]` at boot + per-user servers from the `mcp_servers` table (migration `0016`) at request time. Feature `mcp-agent`; when off, `AppState.mcp` is `None` and the `/v1/mcp/servers*` routes are not mounted. |
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |
-| Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `blueprints/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user blueprints / tasks / run history (`blueprints`, `tasks`, `blueprint_runs` tables via migration `0020`, plan 1796228370881; replaced `saved_prompts`). |
+| Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `blueprints/`, `scheduler/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user blueprints / tasks / run history (`blueprints`, `tasks`, `blueprint_runs` tables via migration `0020`, plan 1796228370881; replaced `saved_prompts`) + per-user cron schedules over tasks and headless approvals (`schedules`, `pending_approvals` tables via migration `0023`, plan 1796658886857 Axis 3). |
 | Voice token | `http/voice_token.rs` | `GET /api/voice/token` mints the browser JWT for the external voice service (§1.4). `voice_embedded` is always `false` in `/api/features`; `stt` / `tts` report whether `[voice.external]` is configured. |
 | Static frontend | `static/`, `static_assets.rs` | Vendored UI served by the static handler. Release builds embed it into the binary (rust-embed); debug builds read `src/static/` from disk per request, so a front-only edit needs no recompile — just reload the page. The Discussion chat is a pure-Vue screen (plan 1796392906641, 6c-2): `chat.js` is a thin coordinator wiring `chatRuntime.deps`, `chat-messages-view.js` mounts `#chat-messages` as a keyed `v-for` over the reactive `store.chat.messages` slice (streaming reply = imperative island in `store.chat.streaming`), and the clusters live under `static/chat/` (`messages.js` store↔localStorage bridge, `render.js` markdown + bubble actions, `stream.js` SSE loop, `tools.js` tool entries / approval cards / widgets, `sessions.js` sidebar, `location.js` settings-tab context UI). |
 
@@ -426,7 +431,13 @@ run-time overrides, other `input.*` entries are merged into the node
 config for that run). Tasks list with `params` and `missing_inputs`
 (input node ids of the current blueprint with no stored value);
 blueprint updates that drop `input.*` nodes prune those entries from
-every referencing task's `params`. They back the
+every referencing task's `params`. The scheduler
+(`scheduler/routes.rs` + `scheduler/supervisor.rs`, plan 1796658886857
+Axis 3, migration `0023`) adds `GET /api/schedules`,
+`GET/PUT/DELETE /api/tasks/:name/schedule` and
+`POST /api/tasks/:name/schedule/run-now` on top of the same task
+resolution (`resolve_task_run`), with `blueprint_runs.source` /
+`schedule_id` recording which runs were headless. They back the
 **Blueprints** editor tab (`static/blueprints.js` +
 `static/blueprint-editor.js`), the always-visible **Tasks** tab
 (`static/tasks.js`: list of named tasks, each referencing one

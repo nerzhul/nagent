@@ -62,6 +62,15 @@ impl Tasks {
         }
     }
 
+    /// Look up a task by id, still scoped to `user_id` (the scheduler
+    /// resolves schedule → task_id → task inside the owner's scope).
+    pub async fn get_by_id(&self, user_id: Uuid, id: Uuid) -> Result<Option<TaskRow>, Error> {
+        match self {
+            Tasks::Sqlite(s) => s.get_by_id(user_id, id).await,
+            Tasks::Postgres(p) => p.get_by_id(user_id, id).await,
+        }
+    }
+
     pub async fn create(&self, user_id: Uuid, req: NewTask) -> Result<TaskRow, Error> {
         match self {
             Tasks::Sqlite(s) => s.create(user_id, req).await,
@@ -117,6 +126,10 @@ impl ScopedTasks {
 
     pub async fn get(&self, name: &str) -> Result<Option<TaskRow>, Error> {
         self.inner.get(self.user_id, name).await
+    }
+
+    pub async fn get_by_id(&self, id: Uuid) -> Result<Option<TaskRow>, Error> {
+        self.inner.get_by_id(self.user_id, id).await
     }
 
     pub async fn create(&self, req: NewTask) -> Result<TaskRow, Error> {
@@ -209,6 +222,18 @@ pub(crate) mod sqlite {
             )
             .bind(user_id.to_string())
             .bind(name)
+            .fetch_optional(&self.pool)
+            .await?;
+            row.as_ref().map(row_to_sqlite).transpose()
+        }
+
+        pub async fn get_by_id(&self, user_id: Uuid, id: Uuid) -> Result<Option<TaskRow>, Error> {
+            let row = sqlx::query(
+                "SELECT id, name, blueprint_id, params, position, created_at, updated_at FROM tasks \
+                 WHERE user_id = ? AND id = ?",
+            )
+            .bind(user_id.to_string())
+            .bind(id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_sqlite).transpose()
@@ -330,6 +355,18 @@ pub(crate) mod postgres {
             )
             .bind(user_id.to_string())
             .bind(name)
+            .fetch_optional(&self.pool)
+            .await?;
+            row.as_ref().map(row_to_pg).transpose()
+        }
+
+        pub async fn get_by_id(&self, user_id: Uuid, id: Uuid) -> Result<Option<TaskRow>, Error> {
+            let row = sqlx::query(
+                "SELECT id, name, blueprint_id, params, position, created_at, updated_at FROM tasks \
+                 WHERE user_id = $1 AND id = $2",
+            )
+            .bind(user_id.to_string())
+            .bind(id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_pg).transpose()

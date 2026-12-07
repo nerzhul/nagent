@@ -542,6 +542,19 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         auth.as_ref().and_then(|a| a.credentials_key.clone()),
     );
 
+    // ---- Scheduler (plan 1796658886857 Axis 3) ------------------------
+    //
+    // Built after blueprints (a schedule runs a task, so the blueprints
+    // runtime must exist). The boot supervisor is spawned here, same
+    // pattern as the documents purge job: one loop, DB as the source of
+    // truth, no catch-up of missed runs.
+    let scheduler_state = auth_store.clone().and_then(|store| {
+        crate::scheduler::build_scheduler_state(&cfg.scheduler, blueprints_state.clone(), store)
+    });
+    if let Some(s) = scheduler_state.clone() {
+        crate::scheduler::start_supervisor(s);
+    }
+
     Ok(Arc::new(AppState {
         llm,
         agents,
@@ -554,6 +567,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         permission_store: crate::llm::permission::PermissionStore::new(),
         discovered_tools: DiscoveredTools::new(),
         blueprints: blueprints_state,
+        scheduler: scheduler_state,
         config: cfg,
     }))
 }

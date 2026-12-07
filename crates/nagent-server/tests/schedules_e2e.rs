@@ -1,0 +1,580 @@
+//! End-to-end tests for the scheduler surface (plan 1796658886857
+//! Axis 3, migration 0023): `GET /api/schedules`,
+//! `GET/PUT/DELETE /api/tasks/:name/schedule`,
+//! `POST /api/tasks/:name/schedule/run-now`, and the boot supervisor's
+//! `tick_once` claiming a due schedule into a headless
+//! (`source = "schedule"`) run.
+//!
+//! A schedule binds to a TASK (which carries the stored `params`), so
+//! the tests create a blueprint + task through the blueprints router
+//! first, then drive the schedule routes mounted next to it.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Request as HttpRequest, StatusCode};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+async fn temp_store(tag: &str) -> nagent_db::Db {
+    let cfg = nagent_server::config::AuthConfig {
+        enabled: true,
+        backends: vec![nagent_server::config::AuthBackendKind::Local],
+        public_url: "https://example.com".into(),
+        session_ttl_days: 7,
+        csrf_header: "x-csrf-token".into(),
+        db: nagent_server::config::AuthDbConfig {
+            backend: "sqlite".into(),
+            url: format!(
+                "sqlite://file:{tag}_{}?mode=memory&cache=shared",
+                Uuid::new_v4()
+            ),
+            max_connections: 1,
+            auto_migrate: true,
+        },
+        ..Default::default()
+    };
+    let opts: nagent_db::DbOptions = (&cfg).into();
+    let store = nagent_db::Db::connect(&opts).await.expect("store connects");
+    store.migrate().await.expect("migrate");
+    store
+}
+
+struct Harness {
+    app: axum::Router,
+    bearer: String,
+    state: Arc<nagent_server::state::AppState>,
+    store: nagent_db::Db,
+    user_id: Uuid,
+}
+
+async fn boot(tag: &str) -> Harness {
+    let store = temp_store(tag).await;
+    let user_id = store
+        .admin()
+        .users
+        .create(&format!("{tag}@example.com"), "Bp", "local", Some(b"hash"))
+        .await
+        .expect("create user");
+    let session = store
+        .admin()
+        .sessions
+        .create(user_id, Duration::from_secs(3600), None, None)
+        .await
+        .expect("create session");
+    let bearer = format!(
+        "Bearer {}",
+        session.plaintext_token.clone().expect("plaintext token")
+    );
+
+    let mut builder = nagent_server::testing::app_state();
+    Arc::make_mut(&mut builder.config).auth.enabled = true;
+    Arc::make_mut(&mut builder.config).auth.backends =
+        vec![nagent_server::config::AuthBackendKind::Local];
+    Arc::make_mut(&mut builder.config).auth.public_url = "https://example.com".into();
+    Arc::make_mut(&mut builder.config).auth.db = nagent_server::config::AuthDbConfig {
+        backend: "sqlite".into(),
+        url: format!(
+            "sqlite://file:{tag}_app_{}?mode=memory&cache=shared",
+            Uuid::new_v4()
+        ),
+        max_connections: 1,
+        auto_migrate: true,
+    };
+    let key = Arc::new(
+        nagent_server::credentials::CredentialsKey::from_hex(
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        )
+        .expect("key"),
+    );
+    let resolver = Arc::new(nagent_server::credentials::CredentialResolver::new(
+        store.clone(),
+        key.clone(),
+        None,
+        None,
+    ));
+    let state = builder
+        .with_auth(store.clone())
+        .with_credential_resolver(resolver, key)
+        .build();
+    assert!(
+        state.blueprints.is_some(),
+        "blueprints state must be wired when auth + key are present"
+    );
+    assert!(
+        state.scheduler.is_some(),
+        "scheduler state must be wired when blueprints are wired"
+    );
+
+    let auth_state = state.auth.as_ref().expect("auth wired").clone();
+    let auth_layer = axum::middleware::from_fn_with_state(
+        auth_state,
+        nagent_server::auth::middleware::require_auth_middleware,
+    );
+    let app = nagent_server::blueprints::routes::build_blueprints_router(state.clone())
+        .merge(nagent_server::scheduler::routes::build_scheduler_router(
+            state.clone(),
+        ))
+        .layer(auth_layer)
+        .with_state(state.clone());
+
+    Harness {
+        app,
+        bearer,
+        state,
+        store,
+        user_id,
+    }
+}
+
+async fn call(
+    h: &Harness,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+    bearer: Option<&str>,
+) -> (StatusCode, serde_json::Value) {
+    let mut builder = HttpRequest::builder().method(method).uri(uri);
+    if let Some(b) = bearer {
+        builder = builder.header(axum::http::header::AUTHORIZATION, b);
+    }
+    if body.is_some() {
+        builder = builder.header(axum::http::header::CONTENT_TYPE, "application/json");
+    }
+    let resp = h
+        .app
+        .clone()
+        .oneshot(
+            builder
+                .body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 8 * 1024 * 1024)
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let json = if text.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text))
+    };
+    (status, json)
+}
+
+fn text_graph(text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "t1", "type": "input.text", "name": "input", "position": {"x":0,"y":0},
+              "config": { "text": text } },
+            { "id": "o1", "type": "output.text", "name": "out", "position": {"x":300,"y":0},
+              "config": { "format": "markdown" } }
+        ],
+        "edges": [
+            { "id": "e1", "from": "t1", "from_port": "out", "to": "o1", "to_port": "in" }
+        ]
+    })
+}
+
+async fn make_task(h: &Harness, bp_name: &str, task_name: &str) {
+    let (status, body) = call(
+        h,
+        "POST",
+        "/api/blueprints",
+        Some(serde_json::json!({
+            "name": bp_name,
+            "description": "desc",
+            "graph": text_graph("hello schedule")
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "create blueprint: {body}");
+    let (status, body) = call(
+        h,
+        "POST",
+        "/api/tasks",
+        Some(serde_json::json!({
+            "name": task_name,
+            "blueprint": bp_name,
+            "params": { "t1": { "text": "scheduled hello" } }
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "create task: {body}");
+}
+
+async fn put_schedule(h: &Harness, task: &str, cron: &str) -> (StatusCode, serde_json::Value) {
+    call(
+        h,
+        "PUT",
+        &format!("/api/tasks/{task}/schedule"),
+        Some(serde_json::json!({ "cron": cron })),
+        Some(&h.bearer),
+    )
+    .await
+}
+
+/// Poll the run history until a run with `source = "schedule"` appears
+/// (the headless run is spawned detached, so the test waits on the DB
+/// row rather than on a stream).
+async fn wait_for_scheduled_run(h: &Harness, schedule_id: Uuid) -> nagent_db::BlueprintRunRow {
+    for _ in 0..100 {
+        let runs = h
+            .store
+            .for_user(h.user_id)
+            .blueprints()
+            .list_recent_runs(50)
+            .await
+            .expect("list runs");
+        for r in runs {
+            if r.source == "schedule" {
+                let full = h
+                    .store
+                    .for_user(h.user_id)
+                    .blueprints()
+                    .get_run(r.blueprint_id, r.id)
+                    .await
+                    .expect("get run")
+                    .expect("run row");
+                if full.schedule_id == Some(schedule_id) && full.status != "running" {
+                    return full;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no finished scheduled run appeared for schedule {schedule_id}");
+}
+
+#[tokio::test]
+async fn schedules_auth_gating_and_crud() {
+    let h = boot("sched_crud").await;
+
+    // No bearer → 401.
+    let (status, _) = call(&h, "GET", "/api/schedules", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, body) = call(&h, "GET", "/api/schedules", None, Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 0);
+
+    // Schedule on a missing task → 404.
+    let (status, _) = put_schedule(&h, "nope", "0 9 * * *").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    make_task(&h, "digest", "daily").await;
+
+    // Invalid cron → 400.
+    let (status, body) = put_schedule(&h, "daily", "not a cron").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("cron"), "{body}");
+
+    // Valid cron but below the min interval (default 5 min) → 400.
+    let (status, body) = put_schedule(&h, "daily", "* * * * *").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("minimum interval"), "{body}");
+
+    // Bad autonomy / report values → 400.
+    let (status, _) = call(
+        &h,
+        "PUT",
+        "/api/tasks/daily/schedule",
+        Some(serde_json::json!({ "cron": "0 9 * * *", "autonomy": "l9" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(
+        &h,
+        "PUT",
+        "/api/tasks/daily/schedule",
+        Some(serde_json::json!({ "cron": "0 9 * * *", "report": "sms" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Valid schedule → 200, created = true, next_run_at in the future.
+    let (status, body) = put_schedule(&h, "daily", "0 9 * * *").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["created"], true);
+    let sched = &body["schedule"];
+    assert_eq!(sched["task"], "daily");
+    assert_eq!(sched["cron"], "0 9 * * *");
+    assert_eq!(sched["enabled"], true);
+    assert_eq!(sched["autonomy"], "l2");
+    assert_eq!(sched["report"], "chat_session");
+    let next: String = sched["next_run_at"].as_str().expect("next_run_at").into();
+    assert!(
+        next > chrono::Utc::now().to_rfc3339(),
+        "next_run_at must be future: {next}"
+    );
+
+    // GET one.
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/tasks/daily/schedule",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["cron"], "0 9 * * *");
+
+    // Upsert → created = false, still one row.
+    let (status, body) = put_schedule(&h, "daily", "30 8 * * 1-5").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["created"], false);
+    assert_eq!(body["schedule"]["cron"], "30 8 * * 1-5");
+    let (status, body) = call(&h, "GET", "/api/schedules", None, Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 1);
+
+    // DELETE → 204, then 404.
+    let (status, _) = call(
+        &h,
+        "DELETE",
+        "/api/tasks/daily/schedule",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(
+        &h,
+        "GET",
+        "/api/tasks/daily/schedule",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn run_now_triggers_headless_run_with_source_schedule() {
+    let h = boot("sched_runnow").await;
+    make_task(&h, "pr-review", "review").await;
+    let (status, body) = put_schedule(&h, "review", "0 9 * * *").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let schedule_id = Uuid::parse_str(body["schedule"]["id"].as_str().unwrap()).unwrap();
+
+    // run-now without a schedule → 404 (checked before creating one is
+    // not possible here; instead check a task without schedule).
+    make_task(&h, "other-bp", "nosched").await;
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/tasks/nosched/schedule/run-now",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // run-now → 202 + run_id.
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/tasks/review/schedule/run-now",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let run_id = Uuid::parse_str(body["run_id"].as_str().unwrap()).unwrap();
+    assert_eq!(body["source"], "schedule");
+
+    // The run row is persisted with source = "schedule" and the
+    // schedule_id, and finishes ok (input.text → output.text needs no
+    // LLM).
+    let run = wait_for_scheduled_run(&h, schedule_id).await;
+    assert_eq!(run.id, run_id);
+    assert_eq!(run.status, "ok", "run error: {:?}", run.error);
+    assert_eq!(run.source, "schedule");
+    assert_eq!(run.schedule_id, Some(schedule_id));
+    // The stored task params were merged as the run input override.
+    let inputs: serde_json::Value = serde_json::from_str(&run.inputs).unwrap();
+    assert_eq!(inputs["t1"], "scheduled hello");
+    // The output node received the text.
+    let result: serde_json::Value = serde_json::from_str(run.result.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        result["outputs"]["o1"]["text"], "scheduled hello",
+        "task params must flow into the scheduled run"
+    );
+
+    // run-now does NOT move the cron cadence.
+    let sched = h
+        .store
+        .for_user(h.user_id)
+        .schedules()
+        .list()
+        .await
+        .unwrap();
+    assert_eq!(sched.len(), 1);
+    assert!(sched[0].next_run_at > chrono::Utc::now());
+}
+
+#[tokio::test]
+async fn supervisor_tick_claims_due_schedule_and_runs_headless() {
+    let h = boot("sched_tick").await;
+    make_task(&h, "digest", "daily").await;
+    let task = h
+        .store
+        .for_user(h.user_id)
+        .tasks()
+        .get("daily")
+        .await
+        .unwrap()
+        .expect("task");
+
+    // Insert a schedule that is already due (next_run_at in the past),
+    // as if the server had been down across the cron slot.
+    let past = chrono::Utc::now() - chrono::Duration::minutes(2);
+    let sched = h
+        .store
+        .admin()
+        .schedules
+        .create(
+            h.user_id,
+            nagent_db::NewSchedule {
+                task_id: task.id,
+                cron: "0 9 * * *".to_string(),
+                enabled: true,
+                autonomy: "l2".to_string(),
+                report: "chat_session".to_string(),
+                next_run_at: past,
+            },
+        )
+        .await
+        .expect("create schedule row");
+
+    // One supervisor pass claims it: next_run_at is advanced to the
+    // next future occurrence (no catch-up re-run) and a headless run
+    // is spawned.
+    let claimed = nagent_server::scheduler::supervisor::tick_once(
+        h.state.scheduler.as_ref().expect("scheduler state"),
+    )
+    .await
+    .expect("tick");
+    assert_eq!(claimed, 1);
+
+    let after = h
+        .store
+        .admin()
+        .schedules
+        .get_by_id(sched.id)
+        .await
+        .unwrap()
+        .expect("schedule row");
+    assert!(
+        after.next_run_at > chrono::Utc::now(),
+        "claim must advance next_run_at to the future: {}",
+        after.next_run_at
+    );
+
+    let run = wait_for_scheduled_run(&h, sched.id).await;
+    assert_eq!(run.status, "ok", "run error: {:?}", run.error);
+    assert_eq!(run.source, "schedule");
+    assert_eq!(run.schedule_id, Some(sched.id));
+
+    // last_run_* recorded on the schedule.
+    let after2 = h
+        .store
+        .admin()
+        .schedules
+        .get_by_id(sched.id)
+        .await
+        .unwrap()
+        .expect("schedule row");
+    assert_eq!(after2.last_run_id, Some(run.id));
+    assert!(after2.last_run_at.is_some());
+
+    // A second immediate tick claims nothing (next_run_at is future).
+    let claimed = nagent_server::scheduler::supervisor::tick_once(
+        h.state.scheduler.as_ref().expect("scheduler state"),
+    )
+    .await
+    .expect("tick");
+    assert_eq!(claimed, 0);
+}
+
+#[tokio::test]
+async fn schedules_are_per_user() {
+    let h = boot("sched_multi").await;
+    make_task(&h, "digest", "daily").await;
+    let (status, body) = put_schedule(&h, "daily", "0 9 * * *").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Second user + session on the same store.
+    let other_id = h
+        .store
+        .admin()
+        .users
+        .create("other@example.com", "O", "local", Some(b"hash"))
+        .await
+        .unwrap();
+    let other_session = h
+        .store
+        .admin()
+        .sessions
+        .create(other_id, Duration::from_secs(3600), None, None)
+        .await
+        .unwrap();
+    let other_bearer = format!(
+        "Bearer {}",
+        other_session.plaintext_token.clone().expect("token")
+    );
+
+    // The other user sees no schedules and cannot read the first user's.
+    let (status, body) = call(&h, "GET", "/api/schedules", None, Some(&other_bearer)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 0);
+    let (status, _) = call(
+        &h,
+        "GET",
+        "/api/tasks/daily/schedule",
+        None,
+        Some(&other_bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // And cannot overwrite or delete it either.
+    let (status, _) = call(
+        &h,
+        "PUT",
+        "/api/tasks/daily/schedule",
+        Some(serde_json::json!({ "cron": "0 10 * * *" })),
+        Some(&other_bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        &h,
+        "DELETE",
+        "/api/tasks/daily/schedule",
+        None,
+        Some(&other_bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The owner's schedule is untouched.
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/tasks/daily/schedule",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["cron"], "0 9 * * *");
+}

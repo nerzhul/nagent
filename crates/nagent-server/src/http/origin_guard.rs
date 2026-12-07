@@ -383,6 +383,7 @@ mod tests {
             auth: crate::config::AuthConfig::default(),
             documents: crate::config::DocumentsConfig::default(),
             blueprints: crate::config::BlueprintsConfig::default(),
+            scheduler: crate::config::SchedulerConfig::default(),
             allowed_origins: crate::config::AllowedOriginsConfig::default(),
             x_oauth: crate::config::XOAuthConfig::default(),
             shortcut_oauth: crate::config::ShortcutOAuthConfig::default(),

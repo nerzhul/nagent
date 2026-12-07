@@ -147,6 +147,10 @@ pub struct TomlConfig {
     /// [`TomlBlueprintsConfig`] and [`crate::config::BlueprintsConfig`].
     #[serde(default)]
     pub blueprints: Option<TomlBlueprintsConfig>,
+    /// Scheduler knobs (plan 1796658886857 Axis 3). See
+    /// [`TomlSchedulerConfig`] and [`crate::config::SchedulerConfig`].
+    #[serde(default)]
+    pub scheduler: Option<TomlSchedulerConfig>,
     /// X OAuth 2.0 PKCE flow config (plan 1790695073418). Top-level
     /// (not under `[auth.*]`) because the X flow is a per-user
     /// integration, not a nagent login backend. Always parsed so a
@@ -1036,6 +1040,38 @@ pub struct TomlBlueprintsConfig {
     pub max_runs_per_blueprint: Option<i64>,
 }
 
+/// `[scheduler]` TOML section (plan 1796658886857 Axis 3). See
+/// [`crate::config::SchedulerConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlSchedulerConfig {
+    pub enabled: Option<bool>,
+    pub tick_secs: Option<u64>,
+    pub min_interval_minutes: Option<u64>,
+    pub max_schedules_per_user: Option<i64>,
+    pub background_run_slots: Option<usize>,
+    pub max_due_per_tick: Option<i64>,
+}
+
+fn merge_toml_scheduler(
+    earlier: Option<&TomlSchedulerConfig>,
+    later: Option<&TomlSchedulerConfig>,
+) -> Option<TomlSchedulerConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlSchedulerConfig {
+            enabled: l.enabled.or(e.enabled),
+            tick_secs: l.tick_secs.or(e.tick_secs),
+            min_interval_minutes: l.min_interval_minutes.or(e.min_interval_minutes),
+            max_schedules_per_user: l.max_schedules_per_user.or(e.max_schedules_per_user),
+            background_run_slots: l.background_run_slots.or(e.background_run_slots),
+            max_due_per_tick: l.max_due_per_tick.or(e.max_due_per_tick),
+        }),
+    }
+}
+
 fn merge_toml_blueprints(
     earlier: Option<&TomlBlueprintsConfig>,
     later: Option<&TomlBlueprintsConfig>,
@@ -1094,6 +1130,7 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         auth: merge_toml_auth(earlier.auth.as_ref(), later.auth.as_ref()),
         documents: merge_toml_documents(earlier.documents.as_ref(), later.documents.as_ref()),
         blueprints: merge_toml_blueprints(earlier.blueprints.as_ref(), later.blueprints.as_ref()),
+        scheduler: merge_toml_scheduler(earlier.scheduler.as_ref(), later.scheduler.as_ref()),
         x_oauth: merge_toml_x_oauth(earlier.x_oauth.as_ref(), later.x_oauth.as_ref()),
         shortcut_oauth: merge_toml_shortcut_oauth(
             earlier.shortcut_oauth.as_ref(),

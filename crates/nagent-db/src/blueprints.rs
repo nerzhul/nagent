@@ -326,6 +326,13 @@ fn row_to_run_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<BlueprintRunRow, E
         inputs: row.try_get("inputs")?,
         result: row.try_get("result")?,
         error: row.try_get("error")?,
+        source: row
+            .try_get::<Option<String>, _>("source")?
+            .unwrap_or_else(|| "manual".into()),
+        schedule_id: row
+            .try_get::<Option<String>, _>("schedule_id")?
+            .map(|s| Uuid::parse_str(&s))
+            .transpose()?,
         started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
         finished_at: row
             .try_get::<Option<String>, _>("finished_at")?
@@ -342,6 +349,13 @@ fn row_to_run_pg(row: &sqlx::postgres::PgRow) -> Result<BlueprintRunRow, Error> 
         inputs: row.try_get("inputs")?,
         result: row.try_get("result")?,
         error: row.try_get("error")?,
+        source: row
+            .try_get::<Option<String>, _>("source")?
+            .unwrap_or_else(|| "manual".into()),
+        schedule_id: row
+            .try_get::<Option<String>, _>("schedule_id")?
+            .map(|s| Uuid::parse_str(&s))
+            .transpose()?,
         started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
         finished_at: row
             .try_get::<Option<String>, _>("finished_at")?
@@ -356,6 +370,9 @@ fn row_to_recent_run_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<RecentRunRo
         blueprint_id: Uuid::parse_str(&row.try_get::<String, _>("blueprint_id")?)?,
         blueprint: row.try_get("blueprint_name")?,
         task: row.try_get::<Option<String>, _>("task_name")?,
+        source: row
+            .try_get::<Option<String>, _>("source")?
+            .unwrap_or_else(|| "manual".into()),
         status: row.try_get("status")?,
         error: row.try_get("error")?,
         started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
@@ -372,6 +389,9 @@ fn row_to_recent_run_pg(row: &sqlx::postgres::PgRow) -> Result<RecentRunRow, Err
         blueprint_id: Uuid::parse_str(&row.try_get::<String, _>("blueprint_id")?)?,
         blueprint: row.try_get("blueprint_name")?,
         task: row.try_get::<Option<String>, _>("task_name")?,
+        source: row
+            .try_get::<Option<String>, _>("source")?
+            .unwrap_or_else(|| "manual".into()),
         status: row.try_get("status")?,
         error: row.try_get("error")?,
         started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
@@ -534,13 +554,15 @@ pub(crate) mod sqlite {
         ) -> Result<BlueprintRunRow, Error> {
             let id = Uuid::new_v4();
             sqlx::query(
-                "INSERT INTO blueprint_runs (id, blueprint_id, user_id, status, inputs) \
-                 VALUES (?, ?, ?, 'running', ?)",
+                "INSERT INTO blueprint_runs (id, blueprint_id, user_id, status, inputs, source, schedule_id) \
+                 VALUES (?, ?, ?, 'running', ?, ?, ?)",
             )
             .bind(id.to_string())
             .bind(req.blueprint_id.to_string())
             .bind(user_id.to_string())
             .bind(&req.inputs)
+            .bind(&req.source)
+            .bind(req.schedule_id.map(|u| u.to_string()))
             .execute(&self.pool)
             .await?;
             self.get_run(user_id, req.blueprint_id, id)
@@ -571,7 +593,7 @@ pub(crate) mod sqlite {
                 return Ok(None);
             }
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = ? AND id = ?",
             )
             .bind(user_id.to_string())
@@ -588,7 +610,7 @@ pub(crate) mod sqlite {
             limit: i64,
         ) -> Result<Vec<BlueprintRunRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = ? AND blueprint_id = ? \
                  ORDER BY started_at DESC LIMIT ?",
             )
@@ -609,7 +631,7 @@ pub(crate) mod sqlite {
                 "SELECT r.id, r.blueprint_id, b.name AS blueprint_name, \
                  (SELECT t.name FROM tasks t WHERE t.blueprint_id = r.blueprint_id \
                   AND t.user_id = r.user_id ORDER BY t.position ASC, t.name ASC LIMIT 1) AS task_name, \
-                 r.status, r.error, r.started_at, r.finished_at \
+                 r.source, r.status, r.error, r.started_at, r.finished_at \
                  FROM blueprint_runs r JOIN blueprints b ON b.id = r.blueprint_id \
                  WHERE r.user_id = ? ORDER BY r.started_at DESC, r.id DESC LIMIT ?",
             )
@@ -627,7 +649,7 @@ pub(crate) mod sqlite {
             run_id: Uuid,
         ) -> Result<Option<BlueprintRunRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = ? AND blueprint_id = ? AND id = ?",
             )
             .bind(user_id.to_string())
@@ -811,13 +833,15 @@ pub(crate) mod postgres {
         ) -> Result<BlueprintRunRow, Error> {
             let id = Uuid::new_v4();
             sqlx::query(
-                "INSERT INTO blueprint_runs (id, blueprint_id, user_id, status, inputs) \
-                 VALUES ($1, $2, $3, 'running', $4)",
+                "INSERT INTO blueprint_runs (id, blueprint_id, user_id, status, inputs, source, schedule_id) \
+                 VALUES ($1, $2, $3, 'running', $4, $5, $6)",
             )
             .bind(id.to_string())
             .bind(req.blueprint_id.to_string())
             .bind(user_id.to_string())
             .bind(&req.inputs)
+            .bind(&req.source)
+            .bind(req.schedule_id.map(|u| u.to_string()))
             .execute(&self.pool)
             .await?;
             self.get_run(user_id, req.blueprint_id, id)
@@ -848,7 +872,7 @@ pub(crate) mod postgres {
                 return Ok(None);
             }
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND id = $2",
             )
             .bind(user_id.to_string())
@@ -865,7 +889,7 @@ pub(crate) mod postgres {
             limit: i64,
         ) -> Result<Vec<BlueprintRunRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND blueprint_id = $2 \
                  ORDER BY started_at DESC LIMIT $3",
             )
@@ -886,7 +910,7 @@ pub(crate) mod postgres {
                 "SELECT r.id, r.blueprint_id, b.name AS blueprint_name, \
                  (SELECT t.name FROM tasks t WHERE t.blueprint_id = r.blueprint_id \
                   AND t.user_id = r.user_id ORDER BY t.position ASC, t.name ASC LIMIT 1) AS task_name, \
-                 r.status, r.error, r.started_at, r.finished_at \
+                 r.source, r.status, r.error, r.started_at, r.finished_at \
                  FROM blueprint_runs r JOIN blueprints b ON b.id = r.blueprint_id \
                  WHERE r.user_id = $1 ORDER BY r.started_at DESC, r.id DESC LIMIT $2",
             )
@@ -904,7 +928,7 @@ pub(crate) mod postgres {
             run_id: Uuid,
         ) -> Result<Option<BlueprintRunRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND blueprint_id = $2 AND id = $3",
             )
             .bind(user_id.to_string())

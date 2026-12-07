@@ -252,6 +252,9 @@ pub struct AppState {
     /// Blueprint pipelines + tasks subsystem (plan 1796228370881).
     /// `None` when `[blueprints].enabled = false` or no auth backend.
     pub blueprints: Option<crate::blueprints::BlueprintsState>,
+    /// Cron scheduler over tasks (plan 1796658886857 Axis 3).
+    /// `None` when `[scheduler].enabled = false` or blueprints are off.
+    pub scheduler: Option<crate::scheduler::SchedulerState>,
     pub config: Arc<Config>,
 }
 
@@ -293,6 +296,10 @@ impl std::fmt::Debug for AppState {
             .field(
                 "blueprints",
                 &self.blueprints.as_ref().map(|_| "<BlueprintsState>"),
+            )
+            .field(
+                "scheduler",
+                &self.scheduler.as_ref().map(|_| "<SchedulerState>"),
             )
             .field("config", &self.config)
             .finish()
@@ -344,6 +351,15 @@ impl FromRef<Arc<AppState>> for crate::blueprints::BlueprintsState {
             .blueprints
             .clone()
             .expect("blueprints handler reached without a BlueprintsState on AppState")
+    }
+}
+
+impl FromRef<Arc<AppState>> for crate::scheduler::SchedulerState {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        state
+            .scheduler
+            .clone()
+            .expect("scheduler handler reached without a SchedulerState on AppState")
     }
 }
 

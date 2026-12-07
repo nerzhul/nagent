@@ -3,10 +3,20 @@
 Status: written 2026-12-07 against HEAD `021b606`, extended the same
 day with Axis 4 and the productivity ranking in §8; Axis 4 was reworked
 the same day to cover the *product's* dev experience (nagent developing
-autonomously on the user's projects). Produced by four parallel analysis
+autonomously on the user's projects), P0-5 / P0-6 are implemented
+(uncommitted) in the working tree, and §9 (added later the same day,
+reworked to be product-only) details the AI dev harness that nagent
+ships for user projects. Produced by four parallel analysis
 agents (PO + design lead, senior Rust/frontend architect, PO for the
 autonomous-assistant vision, DX reviewer) over the tree at that commit;
-this file consolidates their findings into one sequenced roadmap. Existing plans in `.kilo/plans/` (`architecture-restructure.md`,
+this file consolidates their findings into one sequenced roadmap.
+Update: the P0-3 scheduler core is implemented — schedules bound to
+tasks (`UNIQUE(user_id, task_id)`, migration 0023), boot supervisor with
+claim-before-run and no catch-up, headless `execute_run` shared with the
+SSE run handler, `/api/schedules` + `/api/tasks/:name/schedule*` routes,
+Tasks-tab Schedule UI, cron parser in `nagent-support` (no new dep).
+`pending_approvals` table exists; its approve/deny routes land with
+blueprints v2 (S2). Existing plans in `.kilo/plans/` (`architecture-restructure.md`,
 `1796633920624-frontend-vue-typescript.md`, `1791234616248-…`,
 `1796053196518-…`, `1796022909851-…`, `1790431966511-…`,
 `1795942354379-…`) are referenced, not re-proposed.
@@ -26,10 +36,17 @@ this file consolidates their findings into one sequenced roadmap. Existing plans
   projects — sandboxed code write/exec, dev-loop blueprints, review
   tooling. (The repo-internal DX items — Makefile targets, CI gates,
   devcontainer — were reclassified under Axis 2, see §8 P0-1/P0-2.)
+- **§9 — AI dev harness (product feature)**: what nagent must ship so
+  that an AI (its own agents, or any external agent through the API)
+  can drive development on the *user's* projects end-to-end and
+  verifiably — structured run API, isolated runs, safety rails, eval.
+  (The repo-internal tooling used to build nagent itself — Makefile
+  targets, CI gates, devcontainer — is repo DX, tracked at §8
+  P0-1/P0-2, and is deliberately not part of §9.)
 - §5 merges the four axes into one phased sequence with dependencies.
   §6 lists the invariants that must never regress. §7 lists the open
   decisions for the operator. §8 re-ranks every item by productivity
-  impact (P0–P3) — start there.
+  impact (P0–P3) — start there. §9 is the harness view on top.
 
 ## 1. Axis 1 — Product & UX (PO + design lead)
 
@@ -101,7 +118,7 @@ this file consolidates their findings into one sequenced roadmap. Existing plans
 | X4 | Calendar / Mail / X dashboard tabs (pure-API pattern like PRs/Stories) | High for those users | M each | new pure-API endpoints |
 | X5 | Memory browser (search/edit/re-tag) | Medium | M | new update endpoint |
 | X6 | Documents as first-class tab with preview | Medium | M | `read_with_request` |
-| X7 | Task scheduling (cron) + unified run history | Medium | M | feeds Axis 3 scheduler |
+| X7 | ~~Task scheduling (cron)~~ done — schedules on tasks + Tasks-tab Schedule UI landed with the P0-3 scheduler core; unified run history with `source` badges partial | — | — | — |
 | X8 | Tool retry sentinel + citations footer (C6/C3) | Medium | S–M | `parse_decision_prefix` |
 | X9 | Per-session model/temperature override + latency/token meter | Medium | S | SSE usage fields |
 | L1 | Reminders/timers + Activity center (B1/B6) | High | M | new table + push channel |
@@ -245,11 +262,11 @@ a write tool lands).
 
 ### 3.4 Feature proposals
 
-1. `[scheduler]` subsystem + `schedules` table: per-user cron-scheduled
-   tasks with autonomy level, routes `/api/schedules*`, boot supervisor
-   with per-row `tokio::time::interval`, headless variant of
-   `spawn_run` (events → `blueprint_runs` + report session, no SSE).
-   UI: "Schedule" column on the Tasks tab.
+1. ~~`[scheduler]` subsystem + `schedules` table~~ — done: per-user
+   cron-scheduled tasks (one schedule per task), `/api/schedules*` +
+   `/api/tasks/:name/schedule*`, single boot supervisor claiming
+   `next_run_at <= now`, headless `execute_run` (no SSE), Tasks-tab
+   Schedule UI.
 2. Webhook receiver `POST /api/webhooks/:source` (GitHub first): HMAC
    signature verification, body cap, per-IP limiter, enqueue-only with
    delivery-id dedupe; maps repo → owner via configured repos.
@@ -288,9 +305,12 @@ config).
 
 ### 3.6 Axis-3 roadmap
 
-Now: scheduler core; report channels (`output.chat_session`, Runs view,
-digest email); headless permission resolution (scoped grants +
-`pending_approvals`); reference blueprints `daily-digest` / `pr-review`.
+Now: report channels (`output.chat_session`, digest email — the Runs
+view already badges `source`); headless permission resolution (scoped
+grants + `pending_approvals` — table landed in migration 0023, the
+approve/deny routes land with blueprints v2); reference blueprints
+`daily-digest` / `pr-review`. ~~Scheduler core~~ done (schedules on
+tasks, supervisor, headless runs, Tasks UI).
 Next: GitHub webhook receiver (+ CI-log gap G2 from plan
 1796022909851); blueprints v2 `tool.*` nodes + `local_write_file`;
 dev loop v1; skills integration (plan 1796053196518) as the per-user
@@ -389,7 +409,7 @@ Axis-3 dev loop v1 (§3.4 item 6) needs — build them together.
 | Phase | Axis 1 (product/UX) | Axis 2 (architecture + repo DX) | Axis 3 (autonomy) | Axis 4 (product dev-exp) |
 | --- | --- | --- | --- | --- |
 | **0 — hygiene (done 2026-12-07)** | N1 English/i18n sweep, N2 doc sync — done | Quick wins — done: macros, dead code, tests relocation, egress helper, espeak dedup; remaining: repo DX (Makefile dev-loop targets, `rust-toolchain.toml`, devcontainer, `docs/development.md`, `.env.example`, `examples/dev-self.toml`), CI gates (deno verify, layering test, all-agents tests) | — | — |
-| **1 — foundations + first automation** | N3 command palette, N4 partial transcripts, N5 single approval surface, N6 toasts, N7 welcome, N8 mobile | Config unification, shared REST client + bounded L1, `nagent-llm` extract, whisper worker = 1, slim voice image | Scheduler core, headless scoped approvals, `daily-digest` + `pr-review` blueprints, Runs view | Sandboxed `local_write_file`/`local_edit_file`, `local_exec` dev-loop profile (toolchain allowlist, long-build, scoped git-write grants), CI-log tools (gap G2) |
+| **1 — foundations + first automation** | N3 command palette, N4 partial transcripts, N5 single approval surface, N6 toasts, N7 welcome, N8 mobile | Config unification, shared REST client + bounded L1, `nagent-llm` extract, whisper worker = 1, slim voice image | ~~Scheduler core~~ done (schedules on tasks, migration 0023, supervisor, Tasks UI); remaining: headless scoped approvals, `daily-digest` + `pr-review` blueprints, Runs view | Sandboxed `local_write_file`/`local_edit_file`, `local_exec` dev-loop profile (toolchain allowlist, long-build, scoped git-write grants), CI-log tools (gap G2) |
 | **2 — product + autonomous dev loop** | X1–X3, X8, X9 | `ToolLoopCtx`, descriptor-driven confirmation policy, frontend globals removal + lazy vendor, nextest, test map | GitHub webhooks, blueprints v2 `tool.*`, dev loop v1, skills | Reference dev-loop blueprints (`pr-review`, `issue-to-pr`), skills runbooks, scoped GitHub write tools (draft PR / comment) |
 | **3 — scale** | X4 dashboards (mail/calendar/X), X5 memory browser, X6 documents tab, X7 task scheduling UI | TS migration phases | Polling monitors, server→browser push | Webhooks on user repos, cross-project monitors |
 | **4 — big bets** | L1 activity center, L3 blueprint gallery, L4 vision, L5 PWA | Trust-zone split, binary-size program, sqlx macros | Cross-user sharing | — |
@@ -400,6 +420,9 @@ typed, CI-gated frontend; Axis-3 phase 2 depends only on existing
 blueprints + permissions; X7 (task scheduling UI) is the front end of
 the Axis-3 scheduler and should be built on it, not beside it; plan
 1791234616248 B1 (reminders) should be built on the scheduler supervisor.
+The product harness (§9) rides the autonomy phases: H6/H7 with phase 1
+(P0-3 scheduler + headless approvals), H1–H4 in phase 2 (with P0-4
+sandboxed write and the Axis-4 dev loop), H5/H8–H10 in phases 2–3.
 
 ## 6. Invariants (never regress)
 
@@ -425,8 +448,9 @@ the Axis-3 scheduler and should be built on it, not beside it; plan
 
 ## 7. Open decisions for the operator
 
-1. Phase ordering: Axis-1 quick UX wins first, or Axis-3 scheduler
-   first? (This plan assumes hygiene → foundations → product+autonomy.)
+1. ~~Phase ordering: Axis-1 quick UX wins first, or Axis-3 scheduler
+   first?~~ answered: the scheduler core landed first (it depended on
+   nothing new); Axis-1 quick wins are next.
 2. TS migration timing relative to new panels (X2/X4/X6) — migrate the
    pilot first so new panels are born in TS?
 3. PWA (L5) and vendor-out-of-embed need operator sign-off (plan
@@ -437,6 +461,14 @@ the Axis-3 scheduler and should be built on it, not beside it; plan
    on `deploy/`; schedule after Axis-3 phase 3 proves the run model.
 6. Cross-user/shared blueprints and schedules: explicitly out of v1
    scope; revisit in phase 4.
+7. Harness merge policy (§9): PRs the harness opens on the user's repo
+   are always draft and a human merges — confirm this stays
+   hard-coded, no auto-merge?
+8. Harness API shape (§9 H6): extend the existing
+   `/api/blueprints/:name/run` + `/api/tasks` with async JSON results,
+   or a dedicated `/api/harness/*` namespace?
+9. Eval suite scope (§9 H9): fixture projects exercised only through
+   the product API, or also in-repo bench tasks for nagent itself?
 
 ## 8. Productivity-ranked backlog (all four axes, re-ranked 2026-12-07)
 
@@ -451,7 +483,7 @@ repo-DX items are relabeled "2 (repo DX)".
 | --- | --- | --- | --- | --- |
 | P0-1 | Dev-loop Makefile targets (`check`, `run-dev`, `dev`, `watch`, `test-one`, `verify-js`) + `rust-toolchain.toml` + devcontainer + `docs/development.md` + `.env.example` + seed `examples/dev-self.toml` | 2 (repo DX) | Removes the per-iteration tax (release link cost, unknown commands, no seed config) on every future change to the repo | S–M |
 | P0-2 | CI gates: Deno `verify-*.ts`, `nagent-agents` layering test, `all-agents,local-exec-agent,shortcut-agent` test job | 2 (repo DX) | Makes refactors safe to merge; protects every other item below | S |
-| P0-3 | Scheduler core + headless scoped approvals (`pending_approvals`) + `daily-digest` / `pr-review` reference blueprints + Runs view | 3 | Flagship daily-productivity feature: automates inbox/PR triage and review on a clock; depends on nothing new | M–L |
+| P0-3 | ~~Scheduler core~~ done — schedules on tasks (migration 0023), supervisor, headless runs, `/api/schedules*`, Tasks Schedule UI. Remaining: headless scoped approvals (`pending_approvals` table ready) + `daily-digest` / `pr-review` reference blueprints + Runs view polish | 3 | Flagship daily-productivity feature: automates inbox/PR triage and review on a clock; the core landed, the rest rides it | M–L |
 | P0-4 | Sandboxed `local_write_file` / `local_edit_file` + `local_exec` ergonomics (`deno` allowlisted, long-build profile documented) | 4/3 | Turns nagent from read-only into able to edit and verify code on this repo — prerequisite of the autonomous dev loop (P2-2) | M |
 | P1-1 | Config unification (drop `config/agents.rs` mirrors; biggest single win ~2k LOC; AGENTS.md §5 doc sync over the 154 env vars) | 2 | Fewer files to touch whenever an agent or config knob is added | M |
 | P1-2 | N3 command palette, N4 partial transcripts, N5 single approval surface, N6 toasts, N7 welcome home | 1 | Daily leverage in the chat, the main surface | S–M |
@@ -469,3 +501,59 @@ repo-DX items are relabeled "2 (repo DX)".
 Note: the Axis-2 big bets sit in P3 not because they are low value but
 because they pay off at quarter scale and carry migration risk; the
 P0-2 CI/layering gates must land first.
+
+## 9. AI dev harness — a product feature (added 2026-12-07, reworked same day to product-only)
+
+Confirmed scope: the harness is **what nagent ships**, not how nagent
+itself gets built. It lets an AI — nagent's own agents, or any
+external agent through the API — drive development on the **user's
+projects** end-to-end and verifiably: task in → isolated run against
+the user's checkout → patch + machine-checked results → draft PR on
+the user's repo → human review → merge. The repo-internal tooling
+(Makefile targets, deno CI gate, devcontainer, worktree script) that
+we need to build and iterate on nagent itself stays repo DX — §8
+P0-1/P0-2 — and is deliberately not part of this section.
+
+### 9.1 Components
+
+| # | Component | What it is | Why the harness needs it | Effort | Builds on |
+| --- | --- | --- | --- | --- | --- |
+| H1 | Structured feedback contract | every agent/run result is machine-parseable, never prose-only: `local_exec` already returns a `{command (redacted), exit_code, stdout/stderr capped}` envelope; extend run events to a JSON form (`GET /api/runs/:id/events?format=json`) with `file:line` extraction from compiler output | an external agent loops on structure, not on parsing chat text | S–M | `local_exec` result envelope, run SSE events |
+| H2 | Project map of the user's repo | on first run against an `allowed_roots` entry, build + cache a project map (tree summary; detected build/test/lint commands from Makefile / Cargo.toml / package.json / deno.json; entry points; test map) via `local_list_files` / `local_read_file`; refresh on demand | agent onboarding on the user's project in seconds instead of hours | M | local_fs, §4.2 P0-1 |
+| H3 | Run isolation | each headless run executes against an isolated view of the allowed root — server-side `git worktree`/branch or snapshot copy — never the user's live checkout; the resulting diff is the run artifact | the user's working tree is never touched by an autonomous run | M | local_fs sandbox, scoped git-write grants (§4.2 P0-2) |
+| H4 | The user's CI as the gate | the harness treats the project's own checks as the gate: run them via `local_exec` (commands detected by H2) and/or read CI status via GitHub (gap G2: workflow runs + job logs); a run is "green" only when they pass, and the report links the CI run | "green" must mean the project's own definition of green | M | §4.2 P0-3 (G2), H1 |
+| H5 | Task intake → draft PR loop | issue / story / label on the user's repo → harness run → **draft** PR on the user's repo with a structured report: files changed, commands + exit codes, tests/CI status, approvals consumed, remaining risks | the unit of agent work must be reviewable in one place | M | Axis-3 webhooks, Axis-4 GitHub write tools (§4.2 P1-5) |
+| H6 | Run / report API | async headless runs with machine-readable results: `POST /api/tasks/:name/run?async=1` → run id; `GET /api/runs/:id` (status, JSON events, artifacts: diff + test output); `POST /api/runs/:id/approve`; outbound webhook | external agents need a programmatic contract, not a browser | M | P0-3 scheduler, §3.3 headless approvals |
+| H7 | Approval & safety rails for headless runs | persisted scoped grants + `pending_approvals` + approve/deny endpoint; writes never L3; `push` never; sandbox roots, egress allowlists, redaction (incl. run artifacts), per-run caps, audit rows | autonomy without a human in the loop must fail closed | M | §3.3, §6 invariants |
+| H8 | Run observability | run id on every log line, `/metrics` (gap G3), tool debug log, run trace linked to the CI result and the PR | "why did the agent do X" must be answerable after the fact | S–M | P1-5 |
+| H9 | Eval / benchmark suite | fixture projects + task definitions (`harness/bench/*.json` in the repo for development; product-side: run them through the API) with expected checks; metrics: pass rate, time-to-green, revert rate, cost per task | without eval, "the harness works" stays anecdotal | M–L | H1, H5, H6 |
+| H10 | Human checkpoint UI in nagent | Runs view: run list, status, diff preview, test output, approve/deny with reason, "apply to my worktree"; PR review integration | the user stays the reviewer — review must be one click | M | P0-3 Runs view, X3 PR drawer |
+
+### 9.2 Harness backlog (ranked)
+
+| Rank | Item | Why now |
+| --- | --- | --- |
+| H-P0-1 | H6 + H7: headless run API (async + JSON events + artifacts) and the approve/deny endpoint with scoped grants | the product-side contract every external agent needs; unblocks everything else |
+| H-P0-2 | H1 + H2: structured feedback (JSON run events, `file:line` extraction) + cached project map per allowed root | makes agent loops on user projects deterministic |
+| H-P0-3 | H3 + H4: run isolation (worktree/snapshot) + user-CI gate (local checks + gap-G2 CI tools) | safety + "green" before anything lands |
+| H-P1-1 | H5: intake → draft-PR loop with structured report on the user's repo | first end-to-end agent PR through the product |
+| H-P1-2 | H8: run observability (run ids, `/metrics`, debug log, CI link) | debuggability of agent behavior |
+| H-P2-1 | H9: eval suite through the product API + metrics | measures whether the harness improves over time |
+| H-P2-2 | H10: checkpoint UI polish (diff preview, one-click approve) | review ergonomics |
+
+### 9.3 Hard rules for the harness (non-goals)
+
+- PRs the harness opens on the user's repo are always **draft**; a
+  human merges. The harness never pushes (AGENTS.md §7).
+- No credential in clear anywhere — including run artifacts: diffs,
+  logs and reports are scrubbed per §6 before leaving the sandbox.
+- Every headless run is bounded (wall clock, per-user slots, output
+  caps) and audited; runs execute on isolated copies, never the live
+  checkout.
+- Eval fixtures contain no real credentials or private data.
+
+### 9.4 Mapping to the phases (§5)
+
+The product harness rides the autonomy phases: H6/H7 with phase 1
+(P0-3 scheduler + headless approvals); H1–H4 in phase 2 (with P0-4
+sandboxed write and the Axis-4 dev loop); H5, H8–H10 in phases 2–3.

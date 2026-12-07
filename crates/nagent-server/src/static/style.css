@@ -7318,6 +7318,30 @@ kbd {
   flex: 1;
   overflow-wrap: anywhere;
 }
+.tasks-item-sched {
+  display: block;
+  font-size: 0.78rem;
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+.tasks-item-sched code {
+  font-size: 0.78rem;
+}
+.tasks-src-badge {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--border, #444);
+  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
+  opacity: 0.8;
+  white-space: nowrap;
+}
+.tasks-field-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
 .tasks-var-chips {
   display: inline-flex;
   gap: 0.3rem;
@@ -7430,6 +7454,25 @@ kbd {
 }
 .tasks-field input:focus,
 .tasks-field textarea:focus {
+  outline: none;
+  border-color: var(--accent, var(--accent-soft));
+}
+.tasks-field select,
+.bp-inspector-field select {
+  padding: 0.3rem 0.6rem;
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+.tasks-field select:focus,
+.bp-inspector-field select:focus {
   outline: none;
   border-color: var(--accent, var(--accent-soft));
 }

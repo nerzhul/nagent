@@ -456,6 +456,13 @@
 # max_run_seconds = 300                  # wall-clock cap per run
 # max_concurrent_runs_per_user = 2       # per-user run slots
 # max_runs_per_blueprint = 50            # run history pruning
+# [scheduler]                            # cron schedules over tasks (see docs/scheduler.md); requires [blueprints]
+# enabled = true                         # runtime gate: no routes, no supervisor
+# tick_secs = 30                         # supervisor tick period
+# min_interval_minutes = 5               # minimum gap between two runs of one schedule (enforced at write time)
+# max_schedules_per_user = 20            # per-user schedule cap
+# background_run_slots = 1               # per-user concurrent background run slots (separate from interactive runs)
+# max_due_per_tick = 10                  # max schedules claimed per supervisor tick
 # [auth.credentials]
 # key = "0123…64 hex chars, generate with `openssl rand -hex 32`…"
 

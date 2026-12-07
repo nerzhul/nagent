@@ -380,6 +380,12 @@ pub struct BlueprintRunRow {
     /// Capped JSON of per-node outputs, `None` while running.
     pub result: Option<String>,
     pub error: Option<String>,
+    /// What started the run: `"manual"` (browser SSE) | `"schedule"` |
+    /// `"webhook"` (migration 0023).
+    pub source: String,
+    /// Set when `source = "schedule"`; NULLed when the schedule is
+    /// deleted (the run history outlives the schedule).
+    pub schedule_id: Option<Uuid>,
     pub started_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
 }
@@ -389,6 +395,10 @@ pub struct BlueprintRunRow {
 pub struct NewBlueprintRun {
     pub blueprint_id: Uuid,
     pub inputs: String,
+    /// See [`BlueprintRunRow::source`]; defaults to `"manual"`.
+    pub source: String,
+    /// See [`BlueprintRunRow::schedule_id`].
+    pub schedule_id: Option<Uuid>,
 }
 
 /// One recent run across all of a user's blueprints, joined with the
@@ -402,6 +412,8 @@ pub struct RecentRunRow {
     pub blueprint_id: Uuid,
     pub blueprint: String,
     pub task: Option<String>,
+    /// `"manual"` | `"schedule"` | `"webhook"` (migration 0023).
+    pub source: String,
     /// `"running"` | `"ok"` | `"failed"`.
     pub status: String,
     pub error: Option<String>,
@@ -578,4 +590,65 @@ impl MigrationStatus {
     pub fn is_empty(&self) -> bool {
         self.applied.is_empty()
     }
+}
+
+// ---- Schedules + headless approvals (migration 0023) ------------------
+
+/// One row of the `schedules` table: a cron schedule bound to one
+/// task (plan 1796658886857 Axis 3). `next_run_at` is the supervisor's
+/// due-cursor, precomputed by the server in UTC `YYYY-MM-DD HH:MM:SS`.
+#[derive(Debug, Clone)]
+pub struct ScheduleRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub task_id: Uuid,
+    /// 5-field cron expression (see `nagent_support::cron`).
+    pub cron: String,
+    pub enabled: bool,
+    /// `"l0"`..`"l3"` autonomy level of scheduled runs.
+    pub autonomy: String,
+    /// Report channel: `"chat_session"` | `"none"`.
+    pub report: String,
+    pub next_run_at: DateTime<Utc>,
+    pub last_run_at: Option<DateTime<Utc>>,
+    pub last_run_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Parameters for [`crate::schedules::Schedules::create`] / `update`.
+/// `next_run_at` is computed by the caller from `cron`.
+#[derive(Debug, Clone)]
+pub struct NewSchedule {
+    pub task_id: Uuid,
+    pub cron: String,
+    pub enabled: bool,
+    pub autonomy: String,
+    pub report: String,
+    pub next_run_at: DateTime<Utc>,
+}
+
+/// One row of the `pending_approvals` table: a headless tool call
+/// parked for human consent (plan 1796658886857 §3.3). `args_summary`
+/// is capped + redacted by the caller before insert — never a
+/// credential (AGENTS.md §6).
+#[derive(Debug, Clone)]
+pub struct PendingApprovalRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub run_id: Uuid,
+    pub tool_name: String,
+    pub args_summary: String,
+    /// `"pending"` | `"approved"` | `"denied"`.
+    pub status: String,
+    pub decided_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Parameters for [`crate::pending_approvals::PendingApprovals::create`].
+#[derive(Debug, Clone)]
+pub struct NewPendingApproval {
+    pub run_id: Uuid,
+    pub tool_name: String,
+    pub args_summary: String,
 }

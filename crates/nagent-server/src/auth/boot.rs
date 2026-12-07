@@ -362,6 +362,7 @@ mod tests {
             },
             documents: Default::default(),
             blueprints: Default::default(),
+            scheduler: Default::default(),
             voice: Default::default(),
         }
     }

@@ -324,6 +324,13 @@ impl AppStateBuilder {
             chat_messages,
             permission_store: crate::llm::permission::PermissionStore::new(),
             discovered_tools: crate::llm::discovered_tools::DiscoveredTools::new(),
+            scheduler: self.auth_store.clone().and_then(|store| {
+                crate::scheduler::build_scheduler_state(
+                    &self.config.scheduler,
+                    blueprints.clone(),
+                    store,
+                )
+            }),
             blueprints,
             config: self.config,
             #[cfg(feature = "mcp-agent")]
@@ -408,6 +415,7 @@ fn default_test_config() -> Config {
         auth: AuthConfig::default(),
         documents: DocumentsConfig::default(),
         blueprints: crate::config::BlueprintsConfig::default(),
+        scheduler: crate::config::SchedulerConfig::default(),
         allowed_origins,
         x_oauth: crate::config::XOAuthConfig::default(),
         shortcut_oauth: crate::config::ShortcutOAuthConfig::default(),

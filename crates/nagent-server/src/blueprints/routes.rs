@@ -74,7 +74,10 @@ fn auth_store(state: &Arc<AppState>) -> Result<nagent_db::Db, AuthError> {
 
 /// Validate a graph JSON string against the runtime's descriptors +
 /// the configured limits. Returns the parsed graph.
-fn parse_and_validate_graph(bp: &BlueprintsState, graph_raw: &str) -> Result<Graph, AuthError> {
+pub(crate) fn parse_and_validate_graph(
+    bp: &BlueprintsState,
+    graph_raw: &str,
+) -> Result<Graph, AuthError> {
     let graph: Graph = serde_json::from_str(graph_raw)
         .map_err(|e| AuthError::BadRequest(format!("invalid graph json: {e}")))?;
     let descriptors = nagent_blueprints::descriptors_with(&*bp.runtime);
@@ -410,16 +413,32 @@ pub async fn run_blueprint_handler(
     spawn_run(&store, &user, &bp, &row, graph, body.inputs).await
 }
 
+/// Handle of a started run: the persisted row id plus the event
+/// channel. SSE callers drain `events`; headless callers (scheduler,
+/// webhooks) drop it — the run row still records the outcome.
+pub(crate) struct RunHandle {
+    pub run_id: uuid::Uuid,
+    pub events: tokio::sync::mpsc::Receiver<Result<Bytes, std::io::Error>>,
+}
+
 /// Shared run machinery: cap the input overrides, persist the run row,
-/// execute the graph and stream SSE events back.
-async fn spawn_run(
+/// spawn the engine task, then finish + prune + audit. Used by the SSE
+/// handlers (`source = "manual"`) and by the headless scheduler /
+/// webhook path (`source = "schedule"` / `"webhook"`) alike — `permit`
+/// is acquired by the caller from the right semaphore (interactive
+/// `run_slots` vs background slots).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_run(
     store: &nagent_db::Db,
-    user: &AuthUser,
+    user_id: uuid::Uuid,
     bp: &BlueprintsState,
     row: &nagent_db::BlueprintRow,
     graph: Graph,
     mut inputs: HashMap<String, String>,
-) -> Result<Response, AuthError> {
+    source: &str,
+    schedule_id: Option<uuid::Uuid>,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Result<RunHandle, AuthError> {
     // Cap the run-time input overrides.
     for (node_id, text) in inputs.iter_mut() {
         if text.len() > bp.cfg.max_text_bytes {
@@ -431,33 +450,26 @@ async fn spawn_run(
     let inputs_json = serde_json::to_string(&inputs)
         .map_err(|e| AuthError::Internal(format!("inputs encode: {e}")))?;
 
-    let permit = match bp.run_slots.clone().try_acquire_owned() {
-        Ok(p) => p,
-        Err(_) => {
-            return Err(AuthError::RateLimited {
-                retry_after_secs: 5,
-            });
-        }
-    };
-
     let run = store
-        .for_user(user.id)
+        .for_user(user_id)
         .blueprints()
         .start_run(NewBlueprintRun {
             blueprint_id: row.id,
             inputs: inputs_json,
+            source: source.to_string(),
+            schedule_id,
         })
         .await
         .map_err(AuthError::from)?;
 
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(64);
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(64);
     let store2 = store.clone();
     let runtime = bp.runtime.clone();
     let engine = bp.engine.clone();
     let cfg = bp.cfg.clone();
-    let user_id = user.id;
     let run_id = run.id;
     let blueprint_id = row.id;
+    let source_owned = source.to_string();
 
     tokio::spawn(async move {
         let _permit = permit;
@@ -509,18 +521,48 @@ async fn spawn_run(
             .blueprints()
             .prune_runs(blueprint_id, cfg.max_runs_per_blueprint)
             .await;
-        record_audit(
-            &store2,
-            user_id,
-            if status == "ok" {
-                "blueprint_run_ok"
-            } else {
-                "blueprint_run_failed"
-            },
-        );
+        // Audit kind is derived from the trigger so the Runs view can
+        // tell manual runs from headless ones; manual keeps the
+        // historical `blueprint_run_*` names.
+        let suffix = if status == "ok" { "ok" } else { "failed" };
+        let kind = match source_owned.as_str() {
+            "schedule" => format!("schedule_run_{suffix}"),
+            "webhook" => format!("webhook_run_{suffix}"),
+            _ => format!("blueprint_run_{suffix}"),
+        };
+        record_audit(&store2, user_id, &kind);
         let _ = tx.try_send(Ok(Bytes::from("data: [DONE]\n\n")));
     });
 
+    Ok(RunHandle {
+        run_id: run.id,
+        events: rx,
+    })
+}
+
+/// SSE wrapper over [`execute_run`]: acquires an interactive run slot
+/// and streams the events back to the browser.
+async fn spawn_run(
+    store: &nagent_db::Db,
+    user: &AuthUser,
+    bp: &BlueprintsState,
+    row: &nagent_db::BlueprintRow,
+    graph: Graph,
+    inputs: HashMap<String, String>,
+) -> Result<Response, AuthError> {
+    let permit = match bp.run_slots.clone().try_acquire_owned() {
+        Ok(p) => p,
+        Err(_) => {
+            return Err(AuthError::RateLimited {
+                retry_after_secs: 5,
+            });
+        }
+    };
+    let handle = execute_run(
+        store, user.id, bp, row, graph, inputs, "manual", None, permit,
+    )
+    .await?;
+    let mut rx = handle.events;
     let stream = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx));
     Response::builder()
         .status(StatusCode::OK)
@@ -540,6 +582,8 @@ fn run_to_json(r: &nagent_db::BlueprintRunRow) -> Value {
         "inputs": serde_json::from_str::<Value>(&r.inputs).unwrap_or(json!({})),
         "result": r.result.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()),
         "error": r.error,
+        "source": r.source,
+        "schedule_id": r.schedule_id.map(|u| u.to_string()),
         "started_at": r.started_at.to_rfc3339(),
         "finished_at": r.finished_at.map(|t| t.to_rfc3339()),
     })
@@ -551,6 +595,7 @@ fn recent_run_to_json(r: &nagent_db::RecentRunRow) -> Value {
         "blueprint_id": r.blueprint_id.to_string(),
         "blueprint": r.blueprint,
         "task": r.task,
+        "source": r.source,
         "status": r.status,
         "error": r.error,
         "started_at": r.started_at.to_rfc3339(),
@@ -920,33 +965,31 @@ pub async fn task_blueprint_handler(
     Ok(Json(blueprint_to_json(&bp)).into_response())
 }
 
-/// Run the task's blueprint with the task's stored `params`: `input.text`
-/// entries become run-time input overrides, other `input.*` entries are
-/// merged into the node's config for this run.
-pub async fn run_task_handler(
-    State(state): State<Arc<AppState>>,
-    AxumExtension(user): AxumExtension<AuthUser>,
-    headers: axum::http::HeaderMap,
-    Path(path): Path<NamePath>,
-) -> Result<Response, AuthError> {
-    check_csrf(&headers, &user)?;
-    let bp = blueprints_state(&state)?.clone();
-    let store = auth_store(&state)?;
-    let task = store
-        .for_user(user.id)
-        .tasks()
-        .get(path.name.trim())
-        .await
-        .map_err(AuthError::from)?
-        .ok_or(AuthError::NotFound)?;
+/// What "run this task" means, resolved once and shared by the SSE
+/// handler and the headless scheduler: the task's blueprint row, the
+/// validated graph with the task's stored `params` merged in
+/// (`input.text` entries become run-time input overrides, other
+/// `input.*` entries are merged into the node's config for this run).
+pub(crate) struct ResolvedTaskRun {
+    pub blueprint: nagent_db::BlueprintRow,
+    pub graph: Graph,
+    pub inputs: HashMap<String, String>,
+}
+
+pub(crate) async fn resolve_task_run(
+    store: &nagent_db::Db,
+    user_id: uuid::Uuid,
+    bp: &BlueprintsState,
+    task: &nagent_db::TaskRow,
+) -> Result<ResolvedTaskRun, AuthError> {
     let row = store
-        .for_user(user.id)
+        .for_user(user_id)
         .blueprints()
         .get_by_id(task.blueprint_id)
         .await
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
-    let mut graph = parse_and_validate_graph(&bp, &row.graph)?;
+    let mut graph = parse_and_validate_graph(bp, &row.graph)?;
     let params: Value = serde_json::from_str(&task.params).unwrap_or_else(|_| json!({}));
     let mut inputs: HashMap<String, String> = HashMap::new();
     if let Some(obj) = params.as_object() {
@@ -970,12 +1013,46 @@ pub async fn run_task_handler(
             }
         }
     }
-    spawn_run(&store, &user, &bp, &row, graph, inputs).await
+    Ok(ResolvedTaskRun {
+        blueprint: row,
+        graph,
+        inputs,
+    })
+}
+
+/// Run the task's blueprint with the task's stored `params` merged in
+/// (see [`resolve_task_run`]) over SSE.
+pub async fn run_task_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<NamePath>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let bp = blueprints_state(&state)?.clone();
+    let store = auth_store(&state)?;
+    let task = store
+        .for_user(user.id)
+        .tasks()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let resolved = resolve_task_run(&store, user.id, &bp, &task).await?;
+    spawn_run(
+        &store,
+        &user,
+        &bp,
+        &resolved.blueprint,
+        resolved.graph,
+        resolved.inputs,
+    )
+    .await
 }
 
 // ---- audit -----------------------------------------------------------------
 
-fn record_audit(store: &nagent_db::Db, user_id: uuid::Uuid, kind: &str) {
+pub(crate) fn record_audit(store: &nagent_db::Db, user_id: uuid::Uuid, kind: &str) {
     store.admin().events.record(nagent_db::NewAuthEvent {
         user_id: Some(user_id),
         kind: kind.to_string(),
