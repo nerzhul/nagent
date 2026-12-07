@@ -88,7 +88,7 @@ html, body {
 }
 
 body {
-  padding: 1.25rem;
+  padding: 0;
   background:
     radial-gradient(1100px 520px at 85% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 62%),
     radial-gradient(900px 480px at -10% 110%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 60%),
@@ -104,15 +104,10 @@ body {
 #app-shell {
   display: flex;
   align-items: stretch;
-  width: calc(100% - 0rem);
-  max-width: 1400px;
-  height: calc(100vh - 2.5rem);
-  height: calc(100dvh - 2.5rem);
-  margin: 0 auto;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  box-shadow: 0 24px 64px color-mix(in srgb, var(--mask) 42%, transparent);
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
   overflow: hidden;
 }
 
