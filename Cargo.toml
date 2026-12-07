@@ -46,7 +46,7 @@ dashmap = "6"
 moka = { version = "0.12", default-features = false, features = ["sync"] }
 anyhow = "1"
 whisper-rs = { version = "0.16", default-features = false }
-axum = { version = "0.7", features = ["ws", "macros", "multipart"] }
+axum = { version = "0.8", features = ["ws", "macros", "multipart"] }
 tower-http = { version = "0.5", features = ["fs", "trace", "set-header", "cors", "timeout", "limit"] }
 # rust-embed's default already serves `src/static/` from disk at
 # request time in debug builds (dynamic impl) and bakes it into the
