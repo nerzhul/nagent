@@ -40,6 +40,12 @@ uuid = { version = "1", features = ["v4", "serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dashmap = "6"
+# GCRA rate-limit engine behind `nagent-support::ratelimit` (crate-swap
+# catalogue item 1). MIT. `jitter` stays off so `retry_after` is
+# deterministic; `quanta` stays off so the clock is the plain monotonic
+# `Instant` clock (lighter dep tree). The `dashmap` feature makes the
+# keyed state store a `DashMap`, matching the workspace's existing map.
+governor = { version = "0.10", default-features = false, features = ["std", "dashmap"] }
 # `moka` backs `nagent-support`'s `TtlMap` (per-entry TTL + bounded
 # concurrent map). The `sync` feature matches the map's synchronous
 # API; the `future` feature stays off until a caller needs it.

@@ -24,18 +24,19 @@
 //! per-(email, ip) and per-email buckets so the user is not
 //! penalised for past bad attempts they subsequently corrected.
 //!
-//! Each bucket family is a [`WindowedBucketMap`] from
-//! `nagent-support::ratelimit` (plan 4.B). The shared
-//! [`SweepClock`] + idle-eviction predicate are not duplicated
-//! here any more — the primitive owns them. Cheap to clone (the
-//! inner maps are `Arc`-backed); lives in the shared
-//! [`crate::auth`] state.
+//! Each bucket family is a [`BackoffBucketMap`] from
+//! `nagent-support::ratelimit` (crate-swap catalogue item 1): the
+//! per-cell GCRA math is delegated to `governor`, and the wrapper
+//! keeps the exponential-backoff deny streak plus the shared
+//! [`nagent_support::ratelimit::SweepClock`]-driven eviction sweep.
+//! Cheap to clone (the inner maps are `Arc`-backed); lives in the
+//! shared [`crate::auth`] state.
 
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nagent_support::ratelimit::{WindowedBucketMap, WindowedDecision};
+use nagent_support::ratelimit::{BackoffBucketMap, BucketDecision};
 
 /// Default per-(email, ip) cap: 5 attempts / 15 min.
 pub const DEFAULT_LOGIN_MAX_ATTEMPTS: u32 = 5;
@@ -96,22 +97,12 @@ pub struct LoginRateLimiter {
 }
 
 struct LoginRateLimiterInner {
-    pair_buckets: WindowedBucketMap<(String, IpAddr)>,
-    email_buckets: WindowedBucketMap<String>,
-    ip_buckets: WindowedBucketMap<IpAddr>,
+    pair_buckets: BackoffBucketMap<(String, IpAddr)>,
+    email_buckets: BackoffBucketMap<String>,
+    ip_buckets: BackoffBucketMap<IpAddr>,
     pair_max: u32,
-    pair_window: Duration,
-    /// `pair_backoff_after` is computed as `pair_max / 5` so a
-    /// legitimate user who forgets a password a few times does
-    /// not get exponential backoff on top of the small per-pair
-    /// cap. The other families use the operator-supplied value.
-    pair_backoff_after: u32,
     email_max: u32,
-    email_window: Duration,
-    email_backoff_after: u32,
     ip_max: u32,
-    ip_window: Duration,
-    ip_backoff_after: u32,
 }
 
 /// Bundle of limits for [`LoginRateLimiter::with_policy`]. Splits
@@ -173,25 +164,35 @@ impl LoginRateLimiter {
         // in a follow-up; for now the constant matches the
         // historical behaviour.
         let pair_backoff_after = (policy.pair_max / 5).max(1);
+        let max_backoff = Duration::from_secs(MAX_LOGIN_BACKOFF_SECS);
         Self {
             inner: Arc::new(LoginRateLimiterInner {
-                pair_buckets: WindowedBucketMap::new(),
-                email_buckets: WindowedBucketMap::new(),
-                ip_buckets: WindowedBucketMap::new(),
+                pair_buckets: BackoffBucketMap::new(
+                    policy.pair_max,
+                    policy.pair_window,
+                    pair_backoff_after,
+                    max_backoff,
+                ),
+                email_buckets: BackoffBucketMap::new(
+                    policy.email_max,
+                    policy.email_window,
+                    policy.email_backoff_after,
+                    max_backoff,
+                ),
+                ip_buckets: BackoffBucketMap::new(
+                    policy.ip_max,
+                    policy.ip_window,
+                    policy.ip_backoff_after,
+                    max_backoff,
+                ),
                 pair_max: policy.pair_max,
-                pair_window: policy.pair_window,
-                pair_backoff_after,
                 email_max: policy.email_max,
-                email_window: policy.email_window,
-                email_backoff_after: policy.email_backoff_after,
                 ip_max: policy.ip_max,
-                ip_window: policy.ip_window,
-                ip_backoff_after: policy.ip_backoff_after,
             }),
         }
     }
 
-    /// Try to consume one token for the `(email, ip)` pair.
+    /// Try to consume one cell for the `(email, ip)` pair.
     ///
     /// Loopback IPs bypass every bucket — local development and
     /// the test suite must not be throttled by the same envelope
@@ -208,16 +209,8 @@ impl LoginRateLimiter {
         {
             self.sweep_idle_buckets();
         }
-        let now = std::time::Instant::now();
         let normalised = normalise_email(email);
 
-        // First pass — read-only. The windowed-bucket `check`
-        // already creates the bucket + bumps `consecutive_denies`
-        // on a deny, so a denied family is ready for the next
-        // call without an extra bump. The "read-only" semantics
-        // from the original implementation (no count bump on
-        // the deny path) are preserved by the
-        // `WindowedBucketMap::check` contract.
         let mut longest: Option<(u64, BucketKind)> = None;
         let mut push = |retry: u64, kind: BucketKind| {
             longest = Some(match longest {
@@ -227,57 +220,35 @@ impl LoginRateLimiter {
             });
         };
 
-        if let WindowedDecision::Deny { retry_after } = self.inner.pair_buckets.check(
-            (normalised.clone(), ip),
-            self.inner.pair_max,
-            self.inner.pair_window,
-            self.inner.pair_backoff_after,
-            Duration::from_secs(MAX_LOGIN_BACKOFF_SECS),
-            now,
-        ) {
+        if let BucketDecision::Deny { retry_after } =
+            self.inner.pair_buckets.check(&(normalised.clone(), ip))
+        {
             push(retry_after.as_secs(), BucketKind::Pair);
         }
-        if let WindowedDecision::Deny { retry_after } = self.inner.email_buckets.check(
-            normalised.clone(),
-            self.inner.email_max,
-            self.inner.email_window,
-            self.inner.email_backoff_after,
-            Duration::from_secs(MAX_LOGIN_BACKOFF_SECS),
-            now,
-        ) {
+        if let BucketDecision::Deny { retry_after } = self.inner.email_buckets.check(&normalised) {
             push(retry_after.as_secs(), BucketKind::Email);
         }
-        if let WindowedDecision::Deny { retry_after } = self.inner.ip_buckets.check(
-            ip,
-            self.inner.ip_max,
-            self.inner.ip_window,
-            self.inner.ip_backoff_after,
-            Duration::from_secs(MAX_LOGIN_BACKOFF_SECS),
-            now,
-        ) {
+        if let BucketDecision::Deny { retry_after } = self.inner.ip_buckets.check(&ip) {
             push(retry_after.as_secs(), BucketKind::Ip);
         }
 
         if let Some((retry, kind)) = longest {
-            // The denied families had their `consecutive_denies`
-            // already bumped by `WindowedBucketMap::check`. Mirror
-            // the historical behaviour of bumping the *other*
-            // families too so a sustained attacker has every
-            // axis in lock-step backoff.
-            self.inner
-                .pair_buckets
-                .bump_deny(&(normalised.clone(), ip), now);
-            self.inner.email_buckets.bump_deny(&normalised, now);
-            self.inner.ip_buckets.bump_deny(&ip, now);
+            // The denied families had their deny streak already bumped
+            // by `BackoffBucketMap::check`. Mirror the historical
+            // behaviour of bumping the *other* families too so a
+            // sustained attacker has every axis in lock-step backoff.
+            self.inner.pair_buckets.bump_deny(&(normalised.clone(), ip));
+            self.inner.email_buckets.bump_deny(&normalised);
+            self.inner.ip_buckets.bump_deny(&ip);
             return LoginRateLimitDecision::Deny {
                 retry_after_secs: retry,
                 kind,
             };
         }
 
-        // Allowed: every family consumed a token (the
-        // `WindowedBucketMap::check` Allow branch does this for
-        // us; the three families were each Allow above).
+        // Allowed: every family consumed a cell (the
+        // `BackoffBucketMap::check` Allow branch does this for us;
+        // the three families were each Allow above).
         LoginRateLimitDecision::Allow
     }
 
@@ -302,17 +273,12 @@ impl LoginRateLimiter {
 
     /// Test-only entry point that forces an eviction sweep
     /// across all three maps. Sweep cadence is also driven from
-    /// [`Self::check`] when the per-family [`SweepClock`] ticks.
+    /// [`Self::check`] when the per-family sweep clock ticks.
     #[doc(hidden)]
     pub fn sweep_idle_buckets(&self) {
-        let now = std::time::Instant::now();
-        self.inner
-            .pair_buckets
-            .sweep_idle(now, self.inner.pair_window);
-        self.inner
-            .email_buckets
-            .sweep_idle(now, self.inner.email_window);
-        self.inner.ip_buckets.sweep_idle(now, self.inner.ip_window);
+        self.inner.pair_buckets.sweep();
+        self.inner.email_buckets.sweep();
+        self.inner.ip_buckets.sweep();
     }
 }
 
@@ -426,7 +392,7 @@ mod tests {
         // ip)` pair has its own bucket, but the per-email bucket
         // is shared. With pair_max = 1 and email_max = 2, the
         // first attempt from each IP passes (and consumes one
-        // per-email token). The second attempt from either IP
+        // per-email cell). The second attempt from either IP
         // then trips its own pair bucket; the per-email bucket
         // is now at 2/2 so the email family denies too.
         let rl = LoginRateLimiter::with_limits(1, Duration::from_secs(60));
@@ -486,7 +452,7 @@ mod tests {
         // quickly, then deny repeatedly. The reported retry
         // must grow monotonically up to MAX_LOGIN_BACKOFF_SECS.
         let rl = LoginRateLimiter::with_limits(1, Duration::from_secs(60));
-        // Fill + one deny so `consecutive_denies >= 1`.
+        // Fill + one deny so the deny streak is >= 1.
         let _ = rl.check("u@example.com", remote());
         let mut last = 0u64;
         for i in 0..6 {
@@ -511,22 +477,21 @@ mod tests {
 
     #[test]
     fn fresh_window_resets_backoff_streak() {
-        // After the window expires, a new Allow must wipe the
+        // After the window refills, a new Allow must wipe the
         // backoff streak so the next deny is not inflated.
         let rl = LoginRateLimiter::with_limits(2, Duration::from_secs(1));
-        // Fill + a couple of denies to stack `consecutive_denies`.
+        // Fill + a couple of denies to stack the deny streak.
         for _ in 0..4 {
             let _ = rl.check("u@example.com", remote());
         }
         std::thread::sleep(Duration::from_millis(1100));
-        // The new window starts; the first Allow resets
-        // `consecutive_denies` to 0 (via the windowed-bucket
-        // refresh + Allow branch).
+        // The bucket has refilled; the first Allow resets the
+        // deny streak to 0.
         assert_eq!(
             rl.check("u@example.com", remote()),
             LoginRateLimitDecision::Allow
         );
-        // Fill the rest of the new window.
+        // Fill the rest of the refill budget.
         let _ = rl.check("u@example.com", remote());
         // The next deny must be at the base retry level (no
         // exponential inflation since the streak was wiped).

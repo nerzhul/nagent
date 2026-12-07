@@ -278,16 +278,20 @@ async fn ws_upgrade_requires_token_and_then_speaks_the_wire_protocol() {
         lang_hint: Some("en".into()),
     }))
     .unwrap();
-    ws.send(tokio_tungstenite::tungstenite::Message::Binary(start.into()))
-        .await
-        .unwrap();
+    ws.send(tokio_tungstenite::tungstenite::Message::Binary(
+        start.into(),
+    ))
+    .await
+    .unwrap();
     let audio = stt_proto::encode_frame(&stt_proto::Payload::Audio(stt_proto::AudioFrame {
         samples: vec![0.0; 1600],
     }))
     .unwrap();
-    ws.send(tokio_tungstenite::tungstenite::Message::Binary(audio.into()))
-        .await
-        .unwrap();
+    ws.send(tokio_tungstenite::tungstenite::Message::Binary(
+        audio.into(),
+    ))
+    .await
+    .unwrap();
     // Drain until a Final transcript arrives.
     let mut got_final = false;
     for _ in 0..10 {

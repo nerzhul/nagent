@@ -1,17 +1,17 @@
-//! Per-source-IP token bucket for the voice service's STT traffic.
+//! Per-source-IP rate bucket for the voice service's STT traffic.
 //!
 //! Thin port of `nagent-server`'s `rate_limit` module: the bucket
-//! math lives in [`nagent_support::ratelimit::TokenBucketMap`], this
-//! module only layers the loopback bypass and the per-IP keying on
-//! top (the voice service has no trusted-proxy concept — it is meant
-//! to sit behind TLS-terminating ingress, and the JWT is the real
-//! gate).
+//! math lives in [`nagent_support::ratelimit::BucketMap`] (governor
+//! GCRA — crate-swap catalogue item 1), this module only layers the
+//! loopback bypass and the per-IP keying on top (the voice service
+//! has no trusted-proxy concept — it is meant to sit behind
+//! TLS-terminating ingress, and the JWT is the real gate).
 
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use nagent_support::ratelimit::TokenDecision;
+use nagent_support::ratelimit::{BucketDecision, BucketMap};
 use thiserror::Error;
 
 /// Outcome of a single rate-limit check.
@@ -21,7 +21,8 @@ pub enum RateLimitError {
     Limited { ip: IpAddr, retry_after_ms: u64 },
 }
 
-/// Per-IP token-bucket rate limiter. Cheap to clone.
+/// Per-IP rate limiter backed by a governor keyed bucket map. Cheap
+/// to clone.
 #[derive(Clone)]
 pub struct RateLimiter {
     inner: Arc<RateLimiterInner>,
@@ -29,7 +30,7 @@ pub struct RateLimiter {
 
 struct RateLimiterInner {
     tokens_per_minute: u32,
-    buckets: nagent_support::ratelimit::TokenBucketMap<IpAddr>,
+    buckets: BucketMap<IpAddr>,
 }
 
 impl std::fmt::Debug for RateLimiter {
@@ -46,41 +47,23 @@ impl RateLimiter {
         Self {
             inner: Arc::new(RateLimiterInner {
                 tokens_per_minute,
-                buckets: nagent_support::ratelimit::TokenBucketMap::new(),
+                buckets: BucketMap::new(tokens_per_minute, Duration::from_secs(60)),
             }),
         }
     }
 
-    fn refill_per_ms(&self) -> f64 {
-        if self.inner.tokens_per_minute == 0 {
-            0.0
-        } else {
-            (self.inner.tokens_per_minute as f64) / 60_000.0
-        }
-    }
-
-    /// Try to consume one token for `ip`. Loopback bypasses the
+    /// Try to consume one cell for `ip`. Loopback bypasses the
     /// bucket (dev workflow, same as the main server).
     pub fn check(&self, ip: IpAddr) -> Result<(), RateLimitError> {
         if is_loopback(ip) {
             return Ok(());
         }
         if self.inner.buckets.should_sweep() {
-            let cap = self.inner.tokens_per_minute as f64;
-            let _ = self
-                .inner
-                .buckets
-                .sweep_idle(Instant::now(), Duration::from_secs(60), cap);
+            let _ = self.inner.buckets.sweep();
         }
-        let cap = self.inner.tokens_per_minute as f64;
-        let refill = self.refill_per_ms();
-        match self
-            .inner
-            .buckets
-            .try_consume(ip, cap, refill, Instant::now())
-        {
-            TokenDecision::Allow => Ok(()),
-            TokenDecision::Deny { retry_after } => {
+        match self.inner.buckets.check(&ip) {
+            BucketDecision::Allow => Ok(()),
+            BucketDecision::Deny { retry_after } => {
                 let retry_after_ms = retry_after.as_millis().min(u64::MAX as u128) as u64;
                 Err(RateLimitError::Limited { ip, retry_after_ms })
             }

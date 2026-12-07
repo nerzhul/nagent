@@ -35,11 +35,11 @@
 //!   [`llm::sse`](crate::llm::sse) /
 //!   [`llm::privacy`](crate::llm::privacy) /
 //!   [`llm::prompt`](crate::llm::prompt) submodules.
-//! - [`rate_limit`] — per-source-IP token bucket for LLM
+//! - [`rate_limit`] — per-source-IP rate bucket for LLM
 //!   traffic (the login-attempt limiter lives at
-//!   [`crate::auth::login_rate_limit`]). The shared sweep-clock /
-//!   TTL-map / bounded-blocking primitives now live in the
-//!   `nagent-support` crate.
+//!   [`crate::auth::login_rate_limit`]). The shared governor-backed
+//!   bucket maps / sweep-clock / TTL-map / bounded-blocking
+//!   primitives now live in the `nagent-support` crate.
 //! - [`state`] — the per-subsystem sub-state groups (`LlmState`,
 //!   `AuthState`, `DocumentsState`, `ChatSessionsState`) and the
 //!   top-level [`state::AppState`] that composes them. Built once per

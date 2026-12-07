@@ -5,7 +5,8 @@
 //! plan 4.G so the same primitives are shared by every other
 //! `nagent-*` crate without dragging in the full server.
 //!
-//! - [`ratelimit`] — sweep clock + eviction helpers used by every
+//! - [`ratelimit`] — `governor`-backed per-key bucket maps (GCRA)
+//!   plus the sweep clock that drives their eviction, used by every
 //!   in-process rate limiter.
 //! - [`ttl_map`] — bounded `K -> V` map with per-entry TTL.
 //! - [`cpu`] — [`cpu::run_bounded`] helper (semaphore + blocking pool).

@@ -1,9 +1,10 @@
 //! Per-source-IP rate limiting.
 //!
-//! A token bucket per remote `IpAddr` is stored in a `DashMap`. Each
-//! bucket refills at a constant rate (`tokens_per_minute / 60` tokens
-//! per second) up to a maximum capacity of `tokens_per_minute` tokens.
-//! [`RateLimiter::check`] consumes one token and returns
+//! One bucket per remote `IpAddr`, refilling at `tokens_per_minute /
+//! 60` cells per second up to a capacity of `tokens_per_minute` cells.
+//! The bucket math is delegated to `governor` (GCRA) through
+//! [`nagent_support::ratelimit::BucketMap`] (crate-swap catalogue
+//! item 1); [`RateLimiter::check`] consumes one cell and returns
 //! [`RateLimitError::Limited`] if the bucket is empty.
 //!
 //! ## Loopback bypass
@@ -22,21 +23,22 @@
 //! Buckets are kept for every IP the server has ever seen in this
 //! process. To avoid unbounded growth, an idle eviction sweep runs on
 //! every Nth `check()` call (configurable, default every 1024 calls)
-//! and removes buckets that have been full for at least one full
-//! refill window (i.e. their capacity has been idle for ≥ 60 s).
+//! and removes buckets whose state is indistinguishable from a fresh
+//! key (i.e. fully refilled).
 //!
 //! ## Concurrency
 //!
-//! `DashMap` shards give per-bucket contention; the only multi-shard
-//! write happens on the eviction sweep, which is fine because it
-//! touches at most a handful of buckets at a time.
+//! The governor state store is a `DashMap`, whose shards give
+//! per-bucket contention; the only multi-shard write happens on the
+//! eviction sweep, which is fine because it touches at most a handful
+//! of buckets at a time.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::http::HeaderMap;
-use nagent_support::ratelimit::TokenDecision;
+use nagent_support::ratelimit::{BucketDecision, BucketMap};
 use thiserror::Error;
 
 /// Outcome of a single rate-limit check.
@@ -57,9 +59,9 @@ pub enum RateLimitError {
 /// Configuration knob for [`RateLimiter`].
 #[derive(Debug, Clone, Copy)]
 pub struct RateLimitPolicy {
-    /// Maximum number of tokens the bucket can hold, and the refill
-    /// rate per minute. Capacity and rate are equal — a fully-drained
-    /// bucket refills to full in exactly 60 s.
+    /// Maximum number of cells the bucket can hold per minute, and
+    /// the refill rate per minute. Capacity and rate are equal — a
+    /// fully-drained bucket refills to full in exactly 60 s.
     pub tokens_per_minute: u32,
 }
 
@@ -67,29 +69,21 @@ impl RateLimitPolicy {
     const fn new(tokens_per_minute: u32) -> Self {
         Self { tokens_per_minute }
     }
-
-    /// Refill rate expressed in tokens per millisecond. `0` for a
-    /// zero-RPM policy is fine: it just starves every bucket.
-    fn refill_per_ms(&self) -> f64 {
-        if self.tokens_per_minute == 0 {
-            0.0
-        } else {
-            (self.tokens_per_minute as f64) / 60_000.0
-        }
-    }
 }
 
-/// A per-IP token-bucket rate limiter.
+/// A per-IP rate limiter backed by a governor keyed bucket map.
 ///
-/// Cheap to clone: the inner map is wrapped in `Arc`s, and a
+/// Cheap to clone: the inner map is wrapped in an `Arc`, and a
 /// `RateLimiter` instance is meant to live in the shared
 /// [`crate::AppState`].
 ///
-/// Plan 4.B: the per-bucket math and the sweep clock live in
-/// [`nagent_support::ratelimit::TokenBucketMap`] so every limiter
-/// in the workspace (per-IP today, per-user limiter in SF-5) shares
-/// the same primitive. This struct only layers the loopback bypass
-/// and the per-IP keying on top.
+/// The per-cell math and the eviction sweep live in
+/// [`nagent_support::ratelimit::BucketMap`] (crate-swap catalogue
+/// item 1) so every limiter in the workspace (per-IP here and in
+/// `nagent-voice-service`, the login families in
+/// [`crate::auth::login_rate_limit`]) shares the same engine. This
+/// struct only layers the loopback bypass and the per-IP keying on
+/// top.
 #[derive(Clone)]
 pub struct RateLimiter {
     inner: Arc<RateLimiterInner>,
@@ -97,10 +91,10 @@ pub struct RateLimiter {
 
 struct RateLimiterInner {
     policy: RateLimitPolicy,
-    /// Buckets keyed by source IP. The shared `TokenBucketMap`
-    /// owns the per-entry math + sweep; this module only layers
-    /// the loopback bypass and the per-IP keying on top.
-    buckets: nagent_support::ratelimit::TokenBucketMap<IpAddr>,
+    /// Buckets keyed by source IP. The shared `BucketMap` owns the
+    /// per-cell math + sweep; this module only layers the loopback
+    /// bypass and the per-IP keying on top.
+    buckets: BucketMap<IpAddr>,
 }
 
 impl std::fmt::Debug for RateLimiter {
@@ -114,53 +108,38 @@ impl std::fmt::Debug for RateLimiter {
 
 impl RateLimiter {
     /// Construct a new limiter with the given per-minute budget.
-    ///
-    /// `label` is included in the public error message; it lets
-    /// operators distinguish the STT bucket from the LLM bucket in
-    /// logs when both share a single instance. (Each HTTP layer keeps
-    /// its own `RateLimiter`, so the label is currently used as a
-    /// debug-only knob and never reaches the client.)
     pub fn new(policy: RateLimitPolicy) -> Self {
         Self {
             inner: Arc::new(RateLimiterInner {
                 policy,
-                buckets: nagent_support::ratelimit::TokenBucketMap::new(),
+                buckets: BucketMap::new(policy.tokens_per_minute, Duration::from_secs(60)),
             }),
         }
     }
 
-    /// Try to consume one token for `ip`.
+    /// Try to consume one cell for `ip`.
     ///
-    /// - Loopback addresses bypass the bucket by default; the bypass
-    ///   is gated by `trusted.loopback_bypass` (security plan #5 —
-    ///   an operator exposing the server on a non-loopback bind can
-    ///   set the flag to `false` to remove the carve-out).
+    /// - Loopback addresses bypass the bucket entirely — the carve-out
+    ///   is hard-coded (see the module doc: no configuration knob).
     /// - On success returns `Ok(())`.
     /// - On rejection returns [`RateLimitError::Limited`] with a
     ///   `retry_after_ms` hint based on the time required to refill a
-    ///   single token at the configured rate.
+    ///   single cell at the configured rate.
     pub fn check(&self, ip: IpAddr) -> Result<(), RateLimitError> {
-        // Loopback bypass is controlled by config; the historical
-        // default (`true`) preserves the dev workflow. The resolver
-        // runs *after* this check, so a caller that pre-resolves
-        // the IP via `resolve_client_ip` will see loopback as
-        // `127.0.0.1` and skip the bucket.
+        // The resolver runs *after* this check, so a caller that
+        // pre-resolves the IP via `resolve_client_ip` will see
+        // loopback as `127.0.0.1` and skip the bucket.
         if is_loopback(ip) {
             return Ok(());
         }
 
         if self.inner.buckets.should_sweep() {
-            self.sweep_idle_buckets_inner(Duration::from_secs(60));
+            self.sweep_idle_buckets_inner();
         }
 
-        let policy = self.inner.policy;
-        let cap = policy.tokens_per_minute as f64;
-        let refill = policy.refill_per_ms();
-        let now = Instant::now();
-
-        match self.inner.buckets.try_consume(ip, cap, refill, now) {
-            TokenDecision::Allow => Ok(()),
-            TokenDecision::Deny { retry_after } => {
+        match self.inner.buckets.check(&ip) {
+            BucketDecision::Allow => Ok(()),
+            BucketDecision::Deny { retry_after } => {
                 let retry_after_ms = retry_after.as_millis().min(u64::MAX as u128) as u64;
                 Err(RateLimitError::Limited { ip, retry_after_ms })
             }
@@ -191,12 +170,11 @@ impl RateLimiter {
     /// [`nagent_support::ratelimit::SweepClock`].
     #[doc(hidden)]
     pub fn sweep_idle_buckets(&self) {
-        self.sweep_idle_buckets_inner(Duration::from_secs(60));
+        self.sweep_idle_buckets_inner();
     }
 
-    fn sweep_idle_buckets_inner(&self, idle_for: Duration) {
-        let cap = self.inner.policy.tokens_per_minute as f64;
-        let _ = self.inner.buckets.sweep_idle(Instant::now(), idle_for, cap);
+    fn sweep_idle_buckets_inner(&self) {
+        let _ = self.inner.buckets.sweep();
     }
 }
 
@@ -293,7 +271,7 @@ mod tests {
         let rl = RateLimiter::new(RateLimitPolicy::new(1));
         let v4_loop = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let v6_loop = IpAddr::V6(Ipv6Addr::LOCALHOST);
-        // Even at 1 token/min we should never see a Limited error.
+        // Even at 1 cell/min we should never see a Limited error.
         for _ in 0..100 {
             assert!(rl.check(v4_loop).is_ok());
             assert!(rl.check(v6_loop).is_ok());
@@ -319,7 +297,7 @@ mod tests {
 
     #[test]
     fn rejected_call_reports_retry_after() {
-        // 60 tokens/min → 1 token per second.
+        // 60 cells/min → 1 cell per second.
         let rl = RateLimiter::new(RateLimitPolicy::new(60));
         // Drain.
         for _ in 0..60 {
@@ -328,7 +306,7 @@ mod tests {
         let err = rl.check(remote_v4()).unwrap_err();
         match err {
             RateLimitError::Limited { retry_after_ms, .. } => {
-                // Should ask for a wait in the order of one token's
+                // Should ask for a wait in the order of one cell's
                 // worth (1 s), not zero and not forever.
                 assert!(
                     (500..=1500).contains(&retry_after_ms),
@@ -340,13 +318,13 @@ mod tests {
 
     #[test]
     fn refill_restores_capacity() {
-        // 6 000 tokens/min → 100 tokens/s → 10 ms per token.
+        // 6 000 cells/min → 100 cells/s → 10 ms per cell.
         let rl = RateLimiter::new(RateLimitPolicy::new(6_000));
         // Drain.
         for _ in 0..3 {
             assert!(rl.check(remote_v4()).is_ok());
         }
-        // Sleep enough for at least one new token.
+        // Sleep enough for at least one new cell.
         std::thread::sleep(Duration::from_millis(30));
         assert!(rl.check(remote_v4()).is_ok());
     }
@@ -368,24 +346,25 @@ mod tests {
     }
 
     #[test]
-    fn sweep_drops_idle_full_buckets_only() {
-        let rl = RateLimiter::new(RateLimitPolicy::new(60));
-        // Fill A.
+    fn sweep_keeps_recent_buckets_and_drops_refilled_ones() {
+        // A huge per-minute budget makes the replenish interval tiny
+        // (10 µs/cell), so a bucket is fully refilled — and evictable —
+        // almost immediately.
+        let rl = RateLimiter::new(RateLimitPolicy::new(6_000_000));
         assert!(rl.check(remote_v4()).is_ok());
-        // Touch B heavily so it is not full.
-        for _ in 0..2 {
-            assert!(rl.check(remote_v4_other()).is_ok());
-        }
-        // Manually drain both back to full and force their last_update
-        // into the past.
-        for mut e in rl.inner.buckets.buckets_for_tests().iter_mut() {
-            e.value_mut().tokens = 60.0;
-            e.value_mut().last_update = Instant::now() - Duration::from_secs(120);
-        }
+        assert_eq!(rl.inner.buckets.len(), 1);
+        // Just used: the sweep must not drop it.
+        rl.sweep_idle_buckets();
+        assert_eq!(
+            rl.inner.buckets.len(),
+            1,
+            "recently used bucket must survive the sweep"
+        );
+        std::thread::sleep(Duration::from_millis(5));
         rl.sweep_idle_buckets();
         assert!(
             rl.inner.buckets.is_empty(),
-            "idle full buckets should be evicted"
+            "fully refilled idle buckets should be evicted"
         );
     }
 

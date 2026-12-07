@@ -9,6 +9,9 @@ description = "Shared building blocks (sweep clock, TTL map, bounded blocking he
 [dependencies]
 tokio = { workspace = true }
 dashmap = { workspace = true }
+# GCRA engine behind the `ratelimit` module's bucket maps (crate-swap
+# catalogue item 1) — replaces the hand-rolled token/windowed buckets.
+governor = { workspace = true }
 moka = { workspace = true }
 # Same inline pin as `nagent-agents` / `nagent-server` — the SSRF
 # block-list in `egress.rs` is a `const &[IpNet]`.
