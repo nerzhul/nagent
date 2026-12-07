@@ -853,37 +853,15 @@ impl UserContext {
         }
     }
 
-    /// Record that `name` was invoked in the current round. Once
-    /// consulted by every `requires_confirmation` override that
-    /// used the two-step "first call refuses, second allows"
-    /// pattern. Plan 1791834996882 closes that bypass: the
-    /// override no longer reads this field for the same-tool
-    /// case, and the tool loop no longer calls this method.
-    /// Kept public for one release so any downstream crate
-    /// that still builds against the old shape compiles
-    /// unchanged — the implementation still pushes onto
-    /// `invoked_this_turn` so [`UserContext::was_invoked`]
-    /// keeps returning a meaningful value (the cross-tool
-    /// "did `read_document` run before this?" check used by
-    /// `web_fetch`'s indirect-prompt-injection rule still
-    /// depends on this). Removal is a follow-up cleanup.
+    /// Record that `name` was invoked in the current round. The
+    /// two-step "first call refuses, second allows" pattern that
+    /// used to read this back via `was_invoked` was closed by plan
+    /// 1791834996882 (the same-tool shortcut was an LLM-mediated
+    /// bypass); the field now only feeds the audit/debug trail.
     pub fn record_invocation(&mut self, name: &str) {
         if !self.invoked_this_turn.iter().any(|n| n == name) {
             self.invoked_this_turn.push(name.to_string());
         }
-    }
-
-    /// True when `name` was invoked earlier in the same
-    /// chat-completions turn. See
-    /// [`UserContext::record_invocation`] for the deprecation
-    /// note — the same-tool `was_invoked(self.name())` shortcut
-    /// used by the CalDAV / email read agents was the LLM-
-    /// mediated bypass the user wanted closed (plan
-    /// 1791834996882) and is now gone. The cross-tool check
-    /// (`web_fetch` looking for `read_document`) is unaffected
-    /// and still relies on this method.
-    pub fn was_invoked(&self, name: &str) -> bool {
-        self.invoked_this_turn.iter().any(|n| n == name)
     }
 
     /// Active chat session id when the agent was invoked from the
@@ -2045,149 +2023,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
 ];
 
 #[cfg(test)]
-mod descriptor_table_tests {
-    use super::*;
-    use crate::config::AgentConfigs;
-
-    #[test]
-    fn every_descriptor_id_is_unique() {
-        let mut seen = std::collections::HashSet::new();
-        for d in AGENT_DESCRIPTORS {
-            assert!(seen.insert(d.id), "duplicate AgentDescriptor id: {}", d.id);
-            assert!(!d.id.is_empty(), "AgentDescriptor id must be non-empty");
-            assert!(
-                !d.feature.is_empty(),
-                "AgentDescriptor feature must be non-empty"
-            );
-        }
-    }
-
-    /// The CalDAV plugin ships five LLM tools (list / get /
-    /// create / update / delete). `caldav_list_calendars` must
-    /// NOT be registered in `AGENT_DESCRIPTORS` — a model that
-    /// tries to call it gets `"unknown tool"`; the setup-only
-    /// probe endpoint is the only path to calendar discovery.
-    #[cfg(feature = "caldav-agent")]
-    #[test]
-    fn caldav_descriptor_table_registers_five_tools_but_not_list_calendars() {
-        let expected = [
-            "caldav_list_events",
-            "caldav_get_event",
-            "caldav_create_event",
-            "caldav_update_event",
-            "caldav_delete_event",
-        ];
-        let registered: std::collections::HashSet<&str> =
-            AGENT_DESCRIPTORS.iter().map(|d| d.id).collect();
-        for name in expected {
-            assert!(
-                registered.contains(name),
-                "`{name}` must be registered as an LLM tool; got: {registered:?}"
-            );
-        }
-        assert!(
-            !registered.contains("caldav_list_calendars"),
-            "`caldav_list_calendars` is a setup-only HTTP endpoint, not a chat tool"
-        );
-    }
-
-    #[test]
-    fn every_descriptor_builds_an_agent_with_matching_id() {
-        // End-to-end check: every descriptor in the table
-        // produces an agent whose `name()` matches the
-        // descriptor's `id`. Guards against a future
-        // copy-paste typo in either field.
-        #[cfg_attr(not(feature = "local-fs-agent"), allow(unused_mut))]
-        let mut cfgs = AgentConfigs::default();
-        // The local-fs descriptors refuse to build with an empty
-        // `allowed_roots` (feature disabled) — give them a real
-        // directory so the build succeeds here.
-        #[cfg(feature = "local-fs-agent")]
-        {
-            cfgs.local_fs.allowed_roots = vec![std::env::temp_dir()];
-        }
-        let pool = EgressPool::new();
-        for d in AGENT_DESCRIPTORS {
-            let agent = (d.build)(&cfgs, &pool)
-                .unwrap_or_else(|e| panic!("descriptor {} build() failed: {e}", d.id));
-            assert_eq!(
-                agent.name(),
-                d.id,
-                "descriptor {} built an agent with name() = {}",
-                d.id,
-                agent.name()
-            );
-        }
-    }
-
-    /// The local-fs descriptors must refuse to register when
-    /// `allowed_roots` is empty (feature disabled) — the build
-    /// closure returns `Err` and the registry skips the agents
-    /// with a warning instead of exposing disk-reading tools.
-    #[cfg(feature = "local-fs-agent")]
-    #[test]
-    fn local_fs_descriptors_refuse_empty_allowed_roots() {
-        let cfgs = AgentConfigs::default();
-        let pool = EgressPool::new();
-        for d in AGENT_DESCRIPTORS {
-            if d.feature == "local-fs-agent" {
-                assert!(
-                    (d.build)(&cfgs, &pool).is_err(),
-                    "descriptor {} must refuse an empty allowed_roots",
-                    d.id
-                );
-            }
-        }
-    }
-
-    /// Same fail-closed posture for `local_exec` (plan 1796022909851
-    /// gap G1): an empty `allowed_roots` must make the descriptor
-    /// refuse to build so the registry never exposes a tool that
-    /// could exec outside the sandbox.
-    #[cfg(feature = "local-exec-agent")]
-    #[test]
-    fn local_exec_descriptor_refuses_empty_allowed_roots() {
-        let cfgs = AgentConfigs::default();
-        let pool = EgressPool::new();
-        for d in AGENT_DESCRIPTORS {
-            if d.feature == "local-exec-agent" {
-                assert!(
-                    (d.build)(&cfgs, &pool).is_err(),
-                    "descriptor {} must refuse an empty allowed_roots",
-                    d.id
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn descriptor_table_is_nonempty_when_any_feature_is_on() {
-        // The `all-agents` meta-feature turns every per-agent
-        // feature on. The CI default build runs with
-        // --features all-agents,test/,so AGENT_DESCRIPTORS must
-        // be non-empty there. If the meta-feature is dropped
-        // (e.g. a contributor built only `--features agent` for
-        // a faster check), the assertion is best-effort and
-        // stays harmless.
-        #[cfg(all(
-            feature = "all-agents",
-            any(
-                feature = "web-agent",
-                feature = "datetime-agent",
-                feature = "weather-agent",
-                feature = "stock-agent",
-                feature = "calculate-agent",
-                feature = "unit-convert-agent",
-                feature = "wikipedia-agent",
-                feature = "dictionary-agent",
-            )
-        ))]
-        assert!(
-            !AGENT_DESCRIPTORS.is_empty(),
-            "AGENT_DESCRIPTORS must list at least one agent when all-agents is on"
-        );
-    }
-}
+mod descriptor_table_tests;
 
 /// Trait-level invariant test for plan 1791834996882: a stub
 /// agent that used the historical "first call refuses, second
@@ -2198,119 +2034,7 @@ mod descriptor_table_tests {
 /// [`Agent::requires_confirmation`] trait level so a future
 /// agent added to the registry is forced to think about it.
 #[cfg(test)]
-mod confirmation_invariant_tests {
-    use super::*;
-    use async_trait::async_trait;
-    use serde_json::json;
-
-    /// A stub agent that declares itself gated on every call. The
-    /// invariant test below calls it twice in the same
-    /// `UserContext` and asserts both calls need confirmation.
-    struct AlwaysGatedStub;
-
-    #[async_trait]
-    impl Agent for AlwaysGatedStub {
-        fn name(&self) -> &str {
-            "stub_always_gated"
-        }
-        fn description(&self) -> &str {
-            "stub"
-        }
-        fn parameters_schema(&self) -> Value {
-            json!({"type": "object", "properties": {}, "additionalProperties": false})
-        }
-        async fn invoke(&self, _ctx: &UserContext, _args: Value) -> Result<String, AgentError> {
-            Ok("{}".into())
-        }
-        fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-            ConfirmationDecision::NeedsConfirmation {
-                reason: "stub: always gated".into(),
-            }
-        }
-    }
-
-    /// A stub agent that does not override `requires_confirmation`.
-    /// The default trait implementation must return `NeedsConfirmation`,
-    /// so the gate is enforced on every call unless the session-wide
-    /// override is used.
-    struct NoOverrideAgent;
-
-    #[async_trait]
-    impl Agent for NoOverrideAgent {
-        fn name(&self) -> &str {
-            "stub_no_override"
-        }
-        fn description(&self) -> &str {
-            "stub"
-        }
-        fn parameters_schema(&self) -> Value {
-            json!({"type": "object", "properties": {}, "additionalProperties": false})
-        }
-        async fn invoke(&self, _ctx: &UserContext, _args: Value) -> Result<String, AgentError> {
-            Ok("{}".into())
-        }
-    }
-
-    #[test]
-    fn two_calls_in_same_context_both_need_confirmation() {
-        // Plan 1791834996882: the LLM-mediated same-turn re-call
-        // shortcut is gone. The previous code path was:
-        //
-        //   if ctx.was_invoked(self.name()) {
-        //       ConfirmationDecision::Allow
-        //   } else {
-        //       ConfirmationDecision::NeedsConfirmation { ... }
-        //   }
-        //
-        // After the change, every override unconditionally
-        // returns `NeedsConfirmation` so the LLM cannot run a
-        // gated tool without an explicit user click. The
-        // session-override bypass is the only click-skip path,
-        // and it lives in the tool loop, not in the trait.
-        //
-        // Locking the invariant at the trait level here means
-        // a future agent that re-introduces the same-tool
-        // `was_invoked(self.name())` short-circuit trips this
-        // test — the per-agent tests in `caldav::*`, `email::*`,
-        // and `memory` are the second line of defence, this is
-        // the first.
-        let agent = AlwaysGatedStub;
-        let mut ctx = UserContext::for_tests(Uuid::new_v4(), ServiceRegistry::empty().into_arc());
-        let d1 = agent.requires_confirmation(&ctx, &Value::Null);
-        assert!(matches!(d1, ConfirmationDecision::NeedsConfirmation { .. }));
-        ctx.record_invocation(agent.name());
-        let d2 = agent.requires_confirmation(&ctx, &Value::Null);
-        assert!(
-            matches!(d2, ConfirmationDecision::NeedsConfirmation { .. }),
-            "second call in the same turn must STILL require \
-             confirmation (plan 1791834996882); got {d2:?}"
-        );
-        // `allow_session_override` defaults to `true` so the
-        // tool loop's session-bypass still works for any agent
-        // that does not opt out. `email_send` is the documented
-        // exception (see `SendAgent::allow_session_override`).
-        assert!(agent.allow_session_override());
-    }
-
-    /// A stub agent that does not override `requires_confirmation`.
-    /// The default trait implementation must return `NeedsConfirmation`,
-    /// so the gate is enforced on every call unless the session-wide
-    /// override is used.
-    #[test]
-    fn trait_default_returns_needs_confirmation() {
-        let agent = NoOverrideAgent;
-        let ctx = UserContext::for_tests(Uuid::new_v4(), ServiceRegistry::empty().into_arc());
-        let d1 = agent.requires_confirmation(&ctx, &Value::Null);
-        assert!(matches!(d1, ConfirmationDecision::NeedsConfirmation { .. }));
-        // The trait default does not consult the context — every call
-        // returns `NeedsConfirmation` regardless of session state.
-        let d2 = agent.requires_confirmation(&ctx, &Value::Null);
-        assert!(matches!(d2, ConfirmationDecision::NeedsConfirmation { .. }));
-        // Session override is the only skip path; the stub permits it
-        // by default but the gate is still enforced.
-        assert!(agent.allow_session_override());
-    }
-}
+mod confirmation_invariant_tests;
 
 // ---------------------------------------------------------------------------
 // Sub-modules
@@ -2319,6 +2043,14 @@ mod confirmation_invariant_tests {
 /// Per-request plaintext credential cache. Lives inside
 /// [`UserContext`]; same shape as the historical server-side cache.
 pub mod credential_cache;
+
+#[cfg(any(
+    feature = "dictionary-agent",
+    feature = "stock-agent",
+    feature = "weather-agent",
+    feature = "wikipedia-agent"
+))]
+pub(crate) mod egress_util;
 
 /// Plain per-agent *Config structs (defaults only).
 pub mod config_doc;

@@ -216,12 +216,12 @@ impl StockAgent {
 }
 
 fn egress_config_for(cfg: &StockAgentConfig) -> EgressConfig {
-    EgressConfig::new(
-        cfg.timeout_ms.max(HTTP_TIMEOUT_MS),
-        true,
-        // Pin to Stooq's host; the agent has no base-url knob today,
-        // so the value is hard-coded here.
-        vec!["stooq.com".to_string()],
+    // Pin to Stooq's host; the agent has no base-url knob today,
+    // so the value is hard-coded here.
+    super::egress_util::pinned_egress_config(
+        "stooq.com",
+        cfg.timeout_ms,
+        HTTP_TIMEOUT_MS,
         16 * 1024,
         format!(
             "nagent-stock-agent/{} (+https://github.com/nagent/nagent)",

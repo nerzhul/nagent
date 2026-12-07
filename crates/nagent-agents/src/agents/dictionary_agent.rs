@@ -98,10 +98,10 @@ impl DictionaryAgent {
 }
 
 fn egress_config_for(cfg: &DictionaryAgentConfig) -> EgressConfig {
-    EgressConfig::new(
-        cfg.timeout_ms.max(1_000),
-        true,
-        vec![crate::egress::host_of_url(&cfg.base_url)],
+    super::egress_util::pinned_egress_config(
+        &crate::egress::host_of_url(&cfg.base_url),
+        cfg.timeout_ms,
+        1_000,
         128 * 1024,
         format!(
             "nagent-dictionary-agent/{} (+https://github.com/nagent/nagent)",

@@ -86,10 +86,10 @@ function toolEntries(m) {
 }
 
 function decisionResult(name, kind) {
-  if (kind === "allow") return { text: "✓ Action autorisée", cls: "chat-approval-card__result--allow" };
-  if (kind === "always") return { text: `✓ Toujours autoriser \`${name}\` pour cette session`, cls: "chat-approval-card__result--always" };
-  if (kind === "permanent") return { text: `✓ Toujours autorisé \`${name}\` — révocable dans Réglages → Outils`, cls: "chat-approval-card__result--forever" };
-  return { text: "✕ Action refusée", cls: "chat-approval-card__result--deny" };
+  if (kind === "allow") return { text: "✓ Action approved", cls: "chat-approval-card__result--allow" };
+  if (kind === "always") return { text: `✓ Always allow \`${name}\` for this session`, cls: "chat-approval-card__result--always" };
+  if (kind === "permanent") return { text: `✓ Always allow \`${name}\` — revocable in Settings → Tools`, cls: "chat-approval-card__result--forever" };
+  return { text: "✕ Action denied", cls: "chat-approval-card__result--deny" };
 }
 
 function approvalCards(m) {
@@ -215,7 +215,7 @@ const MessagesView = {
       return null;
     });
     const isLastUser = (m) => m.id === lastUserId.value;
-    const pauseTitle = () => store.chat.pauseReason || "En attente d'autorisation";
+    const pauseTitle = () => store.chat.pauseReason || "Awaiting approval";
     watch(
       () => [store.chat.rev, store.chat.messages.length, store.chat.streaming],
       () => {
@@ -277,7 +277,7 @@ const MessagesView = {
         <AttachmentsTray v-if="m.attachments?.length" :attachments="m.attachments" />
         <span v-if="m.role === 'user' && isLastUser(m) && store.chat.paused"
               class="chat-message-paused-pill"
-              :title="pauseTitle()">⏸ En attente d'autorisation</span>
+              :title="pauseTitle()">⏸ Awaiting approval</span>
         <LinkPreviewCard v-if="m.role === 'user' && m.linkPreview"
                          :preview="m.linkPreview"
                          :url="safeHttpsUrl(m.linkPreview.final_url || m.linkPreview.url) || ''" />

@@ -105,10 +105,10 @@ impl WikipediaAgent {
 }
 
 fn egress_config_for(cfg: &WikipediaAgentConfig) -> EgressConfig {
-    EgressConfig::new(
-        cfg.timeout_ms.max(1_000),
-        true,
-        vec![crate::egress::host_of_url(&cfg.base_url)],
+    super::egress_util::pinned_egress_config(
+        &crate::egress::host_of_url(&cfg.base_url),
+        cfg.timeout_ms,
+        1_000,
         64 * 1024,
         cfg.user_agent.clone(),
     )

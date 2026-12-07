@@ -188,10 +188,11 @@ or `AudioCapture` — only the DOM anchor changes.
 
 ### 1.6 Generic select component
 
-- `static/ui-combo.js` exports `nagentCombo.enhance(select, {filter})` /
-  `enhanceAll(root)`: it turns any `<select>` into a button + dropdown
-  combo (the same pattern as the chat model picker `#chat-model`, which
-  keeps its own wiring via `data-combo-skip`). The `<select>` stays in
+- `static/vue-components.js` exposes `window.nagentCombo`
+  (`enhance(select, {filter})` / `enhanceAll(root)`): it turns any
+  `<select>` into a button + dropdown combo (the same pattern as the
+  chat model picker `#chat-model`, wired separately by
+  `chat-model-combo.js`). The `<select>` stays in
   the DOM hidden as the value holder, so existing `value` reads and
   `change` listeners keep working; the combo dispatches a bubbling
   `change` on the select when an option is picked. The filter input is
@@ -201,9 +202,10 @@ or `AudioCapture` — only the DOM anchor changes.
   picker) and the dynamically created ones (integration field selects,
   GitHub `default_account`, blueprint inspector selects) are enhanced
   automatically on `DOMContentLoaded` / `app-shell-mounted`.
-- `static/confirm-dialog.js` exports `nagentConfirm(message, opts)`
+- `static/vue-components.js` exports `nagentConfirm(message, opts)`
   (danger confirm) and `nagentPrompt(message, defaultValue, opts)`
-  (text input dialog) — the app-wide replacement for the raw
+  (text input dialog), backed by the `<dialog class="confirm-dialog">`
+  component in the same file — the app-wide replacement for the raw
   `window.confirm` / `window.prompt` / `alert()` calls.
 
 ### 1.7 URL routes (hash-based) and the Welcome view
@@ -335,8 +337,8 @@ Implemented by `crates/nagent-server/src/static/app.js`. The DOM lives under
   the full transcript as `transcript.txt` with the format
   `<ts> [<lang>] (<latency>) <text>` per line.
 - **`#clear-btn`**: disabled until at least one line exists; pops an
-  in-app confirmation dialog (`confirm-dialog.js`) before wiping the
-  in-memory list.
+  in-app confirmation dialog (the `confirm-dialog` component in
+  `vue-components.js`) before wiping the in-memory list.
 - **`#status`**: status pill (`idle`, `loading`, `connecting`,
   `listening`, `recording`, etc.) updated by `AudioCapture` callbacks.
 - **`#backend-info`**: shows backend hints surfaced by the server
@@ -545,7 +547,8 @@ Four sections, in vertical rhythm with the rest of the UI
       `/name` slug contract, graphs capped at `max_graph_bytes`,
       integration service/field keys
       validated against a slug regex and length-capped), gates on an
-      in-app confirmation dialog (`confirm-dialog.js`) summarising
+      in-app confirmation dialog (the `confirm-dialog` component in
+      `vue-components.js`) summarising
       what will be overwritten (with an explicit credentials warning
       when integrations are present), then writes the localStorage
       mirrors, PUTs the
@@ -583,7 +586,7 @@ server advertises tools, naming the agents the model can call.
   with Enable/Disable (PUT `enabled`, re-registers or unregisters the
   `mcp_<name>_*` agents), List-tools (probe — works while disabled),
   Connect / Reconnect OAuth, and Remove actions. All handlers live
-  in `mcp-settings.js` as document-level delegation because the
+  in `settings-mcp.js` as document-level delegation because the
   section is cloned from `#app-shell-template` after the `/api/me`
   probe.
 
@@ -1294,8 +1297,10 @@ from `chat.js` on boot.
 - Dark theme by default (`:root` defines `--bg`, `--fg`, `--accent`,
   `--accent-2`, `--error`, `--ok`, `--border`, plus mono and sans
   font stacks) in `crates/nagent-server/src/static/style.css`.
-- No light-theme toggle in the current UI; the colour scheme is
-  fixed.
+- `theme.js` supports `auto` / `light` / `dark` (persisted in
+  `localStorage["nagent.theme"]`; `auto` follows
+  `prefers-color-scheme`), and the sidebar theme button
+  (`app-sidebar.js` `cycleTheme`) cycles the three modes.
 
 ## 8. Authentication (global portal)
 
@@ -1491,19 +1496,10 @@ on activity.
 For clarity, these are **not** features of the current UI even if a
 reasonable reader might assume they are:
 
-- No light theme switcher.
-- No account / login flow — every setting is stored per-browser in
-  `localStorage`; there is no server-side user state. (The backend
-  has landed in PR1 but the UI integration is staged — see §8.)
-- No multi-user chat: sessions are keyed by `localStorage` and do not
-  sync across devices. (Same as above; the auth DB is ready, the
-  client-side login panel is staged for PR2.)
 - No streaming partial transcripts in the UI for the Transcript view:
   only `FinalTranscript` messages append a line; `PartialTranscript`
   tags are received but not surfaced.
 - No drag-and-drop file upload for transcription.
-- No export of chat sessions as a downloadable file (only the
-  Transcript mode offers `.txt` export).
 - No custom system prompt presets library (saved chat prompts — the
   Recurring tasks tab, §1.4 — exist, but they are user messages, not
   system-prompt presets).

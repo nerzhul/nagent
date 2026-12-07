@@ -405,261 +405,177 @@ impl FromRef<Arc<AppState>> for agents::AgentRegistryNewtype {
 // the self type into a local type and the impl is accepted.
 //
 // Handlers that need the inner value should call `state.0.clone()` or
-// `&state.0` rather than going through `Arc::clone` directly — both
-// helpers below implement `Deref` for ergonomics.
+// `&state.0` rather than going through `Arc::clone` directly — the `arc`
+// form below implements `Deref` for ergonomics.
+//
+// `app_state_extractor!` generates the newtype plus its `Clone`, `Debug`
+// and `FromRef<Arc<AppState>>` impls (and `Deref` for the `arc` form) from
+// one field-building expression, so each extractor is a single line.
 
-/// `Arc<LlmState>` wrapper. The LLM proxy handler clones the underlying
-/// state once to hold it in the spawned tool-loop task.
-pub struct ArcLlmState(pub Arc<LlmState>);
+/// Handler-extractor newtype generator. `$build` is a non-capturing
+/// closure `&Arc<AppState> -> $inner`.
+macro_rules! app_state_extractor {
+    (arc $name:ident : $inner:ty = $build:expr) => {
+        pub struct $name(pub $inner);
 
-impl Clone for ArcLlmState {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
+        impl Clone for $name {
+            fn clone(&self) -> Self {
+                Self(self.0.clone())
+            }
+        }
+
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    .field("inner", &concat!("<", stringify!($inner), ">"))
+                    .finish()
+            }
+        }
+
+        impl std::ops::Deref for $name {
+            type Target = <$inner as std::ops::Deref>::Target;
+            fn deref(&self) -> &Self::Target {
+                &self.0
+            }
+        }
+
+        impl FromRef<Arc<AppState>> for $name {
+            fn from_ref(state: &Arc<AppState>) -> Self {
+                let build: fn(&Arc<AppState>) -> $inner = $build;
+                $name(build(state))
+            }
+        }
+    };
+    (opt $name:ident : $inner:ty = $build:expr) => {
+        pub struct $name(pub $inner);
+
+        impl Clone for $name {
+            fn clone(&self) -> Self {
+                Self(self.0.clone())
+            }
+        }
+
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    .field(
+                        "inner",
+                        &self
+                            .0
+                            .as_ref()
+                            .map(|_| concat!("<", stringify!($inner), ">")),
+                    )
+                    .finish()
+            }
+        }
+
+        impl FromRef<Arc<AppState>> for $name {
+            fn from_ref(state: &Arc<AppState>) -> Self {
+                let build: fn(&Arc<AppState>) -> $inner = $build;
+                $name(build(state))
+            }
+        }
+    };
+    (plain $name:ident : $inner:ty = $build:expr) => {
+        pub struct $name(pub $inner);
+
+        impl Clone for $name {
+            fn clone(&self) -> Self {
+                Self(self.0.clone())
+            }
+        }
+
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    .field("inner", &self.0)
+                    .finish()
+            }
+        }
+
+        impl FromRef<Arc<AppState>> for $name {
+            fn from_ref(state: &Arc<AppState>) -> Self {
+                let build: fn(&Arc<AppState>) -> $inner = $build;
+                $name(build(state))
+            }
+        }
+    };
 }
 
-impl std::fmt::Debug for ArcLlmState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ArcLlmState")
-            .field("state", &"<LlmState>")
-            .finish()
-    }
-}
+// `Arc<LlmState>` wrapper. The LLM proxy handler clones the underlying
+// state once to hold it in the spawned tool-loop task.
+app_state_extractor!(arc ArcLlmState: Arc<LlmState> = |s: &Arc<AppState>| {
+    Arc::new(
+        s.llm
+            .clone()
+            .expect("LLM proxy handler reached without an LlmState on AppState"),
+    )
+});
 
-impl std::ops::Deref for ArcLlmState {
-    type Target = LlmState;
-    fn deref(&self) -> &LlmState {
-        &self.0
-    }
-}
+// `Arc<AgentRegistry>` wrapper. The agent HTTP routes keep the registry
+// behind an Arc so the catalogue (`Arc<ServiceRegistry>` shared with the
+// auth subtree) does not get duplicated on every call.
+app_state_extractor!(arc ArcAgentRegistry: Arc<agents::AgentRegistry> = |s: &Arc<AppState>| {
+    Arc::new(
+        s.agents
+            .clone()
+            .expect("agents handler reached without an AgentRegistry on AppState"),
+    )
+});
 
-impl FromRef<Arc<AppState>> for ArcLlmState {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        ArcLlmState(Arc::new(state.llm.clone().expect(
-            "LLM proxy handler reached without an LlmState on AppState",
-        )))
-    }
-}
+// `Option<Arc<AgentRegistry>>` — the chat-completions handler threads
+// this through the tool loop. `None` is the expected value when agents
+// are disabled (the proxy still works, the tool loop is a pass-through,
+// and the `tools` array is empty).
+app_state_extractor!(opt OptArcAgentRegistry: Option<Arc<agents::AgentRegistry>> = |s: &Arc<AppState>| {
+    s.agents.clone().map(Arc::new)
+});
 
-/// `Arc<AgentRegistry>` wrapper. The agent HTTP routes keep the registry
-/// behind an Arc so the catalogue (`Arc<ServiceRegistry>` shared with the
-/// auth subtree) does not get duplicated on every call.
-pub struct ArcAgentRegistry(pub Arc<agents::AgentRegistry>);
+// `Option<Arc<AuthState>>` — the LLM proxy handler threads this
+// through so it can look up the authenticated user's per-row
+// preferences (today: reply language) when `auth.enabled = true`.
+// `None` is the expected value when auth is disabled (the
+// anonymous trust boundary) so the proxy must check before
+// dereferencing.
+app_state_extractor!(opt OptArcAuthState: Option<Arc<AuthState>> = |s: &Arc<AppState>| {
+    s.auth.clone().map(Arc::new)
+});
 
-impl Clone for ArcAgentRegistry {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-}
+// `Arc<ServiceRegistry>` wrapper. The agents HTTP routes build a
+// `UserContext` with this catalog so per-user agents (currently
+// `read_document`) can resolve configured-only integrations.
+app_state_extractor!(arc ArcServices: Arc<nagent_agents::ServiceRegistry> = |s: &Arc<AppState>| {
+    // The agents subtree is mounted only when `state.agents`
+    // is `Some`, and `state.auth.services` is populated
+    // alongside the agents boot. When the operator runs with
+    // `agents.enabled = false` but `auth.enabled = true` we
+    // fall back to the empty registry so handlers that need
+    // the catalog still type-check; the catalog itself is
+    // empty in that case.
+    s.auth
+        .as_ref()
+        .map(|a| a.services.clone())
+        .unwrap_or_else(|| nagent_agents::ServiceRegistry::empty().into_arc())
+});
 
-impl std::fmt::Debug for ArcAgentRegistry {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ArcAgentRegistry")
-            .field("registry", &"<AgentRegistry>")
-            .finish()
-    }
-}
+// `Arc<AgentsConfig>` wrapper (the `[agents]` section of `Config`).
+// Always present — the section is unconditional.
+app_state_extractor!(arc ArcAgentsConfig: Arc<crate::config::AgentConfig> = |s: &Arc<AppState>| {
+    Arc::new(s.config.agents.clone())
+});
 
-impl std::ops::Deref for ArcAgentRegistry {
-    type Target = agents::AgentRegistry;
-    fn deref(&self) -> &agents::AgentRegistry {
-        &self.0
-    }
-}
+// `PermissionStore` newtype wrapper. axum's `State<T>` extractor
+// needs a `FromRef<Arc<AppState>>` impl, and Rust's orphan rule
+// forbids the blanket `impl FromRef<Arc<AppState>> for PermissionStore`
+// because `Arc<AppState>` is a foreign type wrapping a local one.
+// The local newtype satisfies the orphan rule and gives the LLM
+// proxy handler a thin extractor.
+app_state_extractor!(plain ArcPermissionStore: PermissionStore = |s: &Arc<AppState>| {
+    s.permission_store.clone()
+});
 
-impl FromRef<Arc<AppState>> for ArcAgentRegistry {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        ArcAgentRegistry(Arc::new(
-            state
-                .agents
-                .clone()
-                .expect("agents handler reached without an AgentRegistry on AppState"),
-        ))
-    }
-}
-
-/// `Option<Arc<AgentRegistry>>` — the chat-completions handler threads
-/// this through the tool loop. `None` is the expected value when agents
-/// are disabled (the proxy still works, the tool loop is a pass-through,
-/// and the `tools` array is empty).
-pub struct OptArcAgentRegistry(pub Option<Arc<agents::AgentRegistry>>);
-
-impl Clone for OptArcAgentRegistry {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-
-impl std::fmt::Debug for OptArcAgentRegistry {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OptArcAgentRegistry")
-            .field("registry", &self.0.as_ref().map(|_| "<AgentRegistry>"))
-            .finish()
-    }
-}
-
-impl FromRef<Arc<AppState>> for OptArcAgentRegistry {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        OptArcAgentRegistry(state.agents.clone().map(Arc::new))
-    }
-}
-
-/// `Option<Arc<AuthState>>` — the LLM proxy handler threads this
-/// through so it can look up the authenticated user's per-row
-/// preferences (today: reply language) when `auth.enabled = true`.
-/// `None` is the expected value when auth is disabled (the
-/// anonymous trust boundary) so the proxy must check before
-/// dereferencing.
-pub struct OptArcAuthState(pub Option<Arc<AuthState>>);
-
-impl Clone for OptArcAuthState {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-
-impl std::fmt::Debug for OptArcAuthState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OptArcAuthState")
-            .field("state", &self.0.as_ref().map(|_| "<AuthState>"))
-            .finish()
-    }
-}
-
-impl FromRef<Arc<AppState>> for OptArcAuthState {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        OptArcAuthState(state.auth.clone().map(Arc::new))
-    }
-}
-
-/// `Arc<ServiceRegistry>` wrapper. The agents HTTP routes build a
-/// `UserContext` with this catalog so per-user agents (currently
-/// `read_document`) can resolve configured-only integrations.
-pub struct ArcServices(pub Arc<nagent_agents::ServiceRegistry>);
-
-impl Clone for ArcServices {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-}
-
-impl std::fmt::Debug for ArcServices {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ArcServices")
-            .field("services", &"<ServiceRegistry>")
-            .finish()
-    }
-}
-
-impl std::ops::Deref for ArcServices {
-    type Target = nagent_agents::ServiceRegistry;
-    fn deref(&self) -> &nagent_agents::ServiceRegistry {
-        &self.0
-    }
-}
-
-impl FromRef<Arc<AppState>> for ArcServices {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        // The agents subtree is mounted only when `state.agents`
-        // is `Some`, and `state.auth.services` is populated
-        // alongside the agents boot. When the operator runs with
-        // `agents.enabled = false` but `auth.enabled = true` we
-        // fall back to the empty registry so handlers that need
-        // the catalog still type-check; the catalog itself is
-        // empty in that case.
-        let services = state
-            .auth
-            .as_ref()
-            .map(|a| a.services.clone())
-            .unwrap_or_else(|| nagent_agents::ServiceRegistry::empty().into_arc());
-        ArcServices(services)
-    }
-}
-
-/// `Arc<AgentsConfig>` wrapper (the `[agents]` section of `Config`).
-/// Always present — the section is unconditional.
-pub struct ArcAgentsConfig(pub Arc<crate::config::AgentConfig>);
-
-impl Clone for ArcAgentsConfig {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-}
-
-impl std::fmt::Debug for ArcAgentsConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ArcAgentsConfig")
-            .field("config", &"<AgentConfig>")
-            .finish()
-    }
-}
-
-impl std::ops::Deref for ArcAgentsConfig {
-    type Target = crate::config::AgentConfig;
-    fn deref(&self) -> &crate::config::AgentConfig {
-        &self.0
-    }
-}
-
-impl FromRef<Arc<AppState>> for ArcAgentsConfig {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        ArcAgentsConfig(Arc::new(state.config.agents.clone()))
-    }
-}
-
-/// `PermissionStore` newtype wrapper. axum's `State<T>` extractor
-/// needs a `FromRef<Arc<AppState>>` impl, and Rust's orphan rule
-/// forbids the blanket `impl FromRef<Arc<AppState>> for PermissionStore`
-/// because `Arc<AppState>` is a foreign type wrapping a local one.
-/// The local newtype satisfies the orphan rule and gives the LLM
-/// proxy handler a thin extractor.
-pub struct ArcPermissionStore(pub PermissionStore);
-
-impl Clone for ArcPermissionStore {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-
-impl std::fmt::Debug for ArcPermissionStore {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ArcPermissionStore")
-            .field("store", &self.0)
-            .finish()
-    }
-}
-
-impl FromRef<Arc<AppState>> for ArcPermissionStore {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        ArcPermissionStore(state.permission_store.clone())
-    }
-}
-
-/// `DiscoveredTools` newtype wrapper. axum's `State<T>` extractor
-/// needs a `FromRef<Arc<AppState>>` impl, and Rust's orphan rule
-/// forbids the blanket `impl FromRef<Arc<AppState>> for DiscoveredTools`
-/// because `Arc<AppState>` is a foreign type wrapping a local one.
-/// The local newtype satisfies the orphan rule and gives the LLM
-/// proxy handler a thin extractor that matches the
-/// `ArcPermissionStore` shape.
-pub struct ArcDiscoveredToolsStore(pub DiscoveredTools);
-
-impl Clone for ArcDiscoveredToolsStore {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-
-impl std::fmt::Debug for ArcDiscoveredToolsStore {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ArcDiscoveredToolsStore")
-            .field("store", &self.0)
-            .finish()
-    }
-}
-
-impl FromRef<Arc<AppState>> for ArcDiscoveredToolsStore {
-    fn from_ref(state: &Arc<AppState>) -> Self {
-        ArcDiscoveredToolsStore(state.discovered_tools.clone())
-    }
-}
+// `DiscoveredTools` newtype wrapper. Same orphan-rule shape as
+// `ArcPermissionStore`, matching it for the LLM proxy handler.
+app_state_extractor!(plain ArcDiscoveredToolsStore: DiscoveredTools = |s: &Arc<AppState>| {
+    s.discovered_tools.clone()
+});

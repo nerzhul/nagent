@@ -216,7 +216,7 @@ export function toolIcon(name) {
 }
 export function extractCountFromSummary(s) {
   if (!s) return null;
-  const m = String(s).match(/(\d+)\s*événement/);
+  const m = String(s).match(/(\d+)\s*(?:événements?|events?)/);
   return m ? Number(m[1]) : null;
 }
 export function formatDate(iso) {

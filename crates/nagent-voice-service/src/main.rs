@@ -46,7 +46,7 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
 
     let stt = build_stt_state(&cfg).await?;
 
-    nagent_voice_service::setup_espeak_data_dir();
+    nagent_tts::setup_espeak_data_dir();
     let tts = nagent_tts::TtsEngine::load(&nagent_tts::TtsSettings::from(&cfg.tts))
         .await
         .map_err(|e| anyhow::anyhow!("TTS init failed: {e}"))?

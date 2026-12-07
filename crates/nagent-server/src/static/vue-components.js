@@ -215,7 +215,7 @@ export const ToolEntry = {
       </summary>
       <div class="chat-tool-body">
         <details class="chat-tool-args"><summary>Arguments</summary><pre>{{ argsJson }}</pre></details>
-        <details class="chat-tool-result"><summary>Résultat</summary><pre>{{ entry.result }}</pre></details>
+        <details class="chat-tool-result"><summary>Result</summary><pre>{{ entry.result }}</pre></details>
       </div>
     </details>`,
 };
@@ -228,13 +228,13 @@ export const ToolsFooter = {
   computed: {
     label() {
       const c = this.entries.length;
-      return c <= 1 ? "1 outil utilisé" : `${c} outils utilisés`;
+      return c <= 1 ? "1 tool used" : `${c} tools used`;
     },
     status() {
       const pending = this.entries.filter(
         (e) => e.state === "needs-approval" || e.state === "pending",
       ).length;
-      if (pending > 0) return `· ${pending} en attente d'autorisation`;
+      if (pending > 0) return `· ${pending} awaiting approval`;
       return this.entries.length > 0 ? "✓" : "…";
     },
   },
@@ -284,7 +284,7 @@ export const ApprovalCard = {
       return !(this.prompt && this.prompt.permanent_allowed === false);
     },
     choices() {
-      return ["Données sensibles", "Mauvais moment", "Demander autrement"];
+      return ["Sensitive data", "Bad timing", "Ask differently"];
     },
   },
   methods: {
@@ -335,10 +335,10 @@ export const ApprovalCard = {
         <pre class="chat-approval-card__args-pre">{{ argsJson }}</pre>
       </details>
       <div class="chat-approval-card__buttons">
-        <button type="button" class="chat-approval-card__button chat-approval-card__button--allow" data-tool-action="allow" @click="decide('allow')">✓ Autoriser</button>
-        <button type="button" class="chat-approval-card__button chat-approval-card__button--always" data-tool-action="always" @click="decide('always')">✓ Toujours pour cette session</button>
-        <button v-if="permanentAllowed" type="button" class="chat-approval-card__button chat-approval-card__button--forever" data-tool-action="permanent" @click="decide('permanent')">✓ Toujours autoriser</button>
-        <button type="button" class="chat-approval-card__button chat-approval-card__button--deny" data-tool-action="deny" @click="openDeny">✕ Refuser</button>
+        <button type="button" class="chat-approval-card__button chat-approval-card__button--allow" data-tool-action="allow" @click="decide('allow')">✓ Allow</button>
+        <button type="button" class="chat-approval-card__button chat-approval-card__button--always" data-tool-action="always" @click="decide('always')">✓ Always for this session</button>
+        <button v-if="permanentAllowed" type="button" class="chat-approval-card__button chat-approval-card__button--forever" data-tool-action="permanent" @click="decide('permanent')">✓ Always allow</button>
+        <button type="button" class="chat-approval-card__button chat-approval-card__button--deny" data-tool-action="deny" @click="openDeny">✕ Deny</button>
       </div>
       <span class="chat-approval-card__result" :class="resultClass">{{ resultText }}</span>
       <Teleport to="body">
@@ -348,10 +348,10 @@ export const ApprovalCard = {
             <span>{{ c }}</span>
           </label>
           <input type="text" class="chat-approval-card__deny-input" maxlength="500"
-                 placeholder="Précision facultative…" v-model="denyReason" />
+                 placeholder="Optional detail…" v-model="denyReason" />
           <div class="chat-approval-card__deny-actions">
-            <button type="button" class="chat-approval-card__button chat-approval-card__button--deny" @click="confirmDeny">Confirmer le refus</button>
-            <button type="button" class="chat-approval-card__button" @click="cancelDeny">Annuler</button>
+            <button type="button" class="chat-approval-card__button chat-approval-card__button--deny" @click="confirmDeny">Confirm denial</button>
+            <button type="button" class="chat-approval-card__button" @click="cancelDeny">Cancel</button>
           </div>
         </div>
       </Teleport>

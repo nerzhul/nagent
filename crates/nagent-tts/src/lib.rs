@@ -878,6 +878,62 @@ fn encode_wav(out: &SynthOutput) -> Result<Vec<u8>, TtsError> {
     Ok(buf.into_inner())
 }
 
+/// Locate the directory containing the bundled `espeak-ng-data/`
+/// phoneme + voice tables and expose it via the
+/// `PIPER_ESPEAKNG_DATA_DIRECTORY` env var that `espeak-rs` reads at
+/// init time. Shared boot helper for every binary that loads Piper
+/// (currently `nagent-voice-service`).
+pub fn setup_espeak_data_dir() {
+    use std::path::PathBuf;
+
+    let find_data = |parent: &std::path::Path| -> Option<PathBuf> {
+        let direct = parent.join("espeak-ng-data");
+        if direct.is_dir() {
+            return Some(parent.to_path_buf());
+        }
+        let under_share = parent.join("share").join("espeak-ng-data");
+        if under_share.is_dir() {
+            return Some(parent.join("share"));
+        }
+        None
+    };
+
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(target_dir) = exe.parent().and_then(|p| p.parent())
+        && let Ok(rd) = std::fs::read_dir(target_dir.join("build"))
+    {
+        let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = rd
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !name.starts_with("espeak-rs-sys-") {
+                    return None;
+                }
+                let out_share = e.path().join("out").join("share");
+                let modified = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                find_data(&out_share).map(|p| (modified, p))
+            })
+            .collect();
+        candidates.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+        if let Some((_, path)) = candidates.into_iter().next() {
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", &path) };
+            return;
+        }
+    }
+
+    for parent in ["/usr/share", "/usr/local/share"] {
+        if let Some(p) = find_data(std::path::Path::new(parent)) {
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", &p) };
+            return;
+        }
+    }
+}
+
 // ---- Unit tests (mock-only — never touch piper-rs or espeak-ng) ----
 
 #[cfg(test)]

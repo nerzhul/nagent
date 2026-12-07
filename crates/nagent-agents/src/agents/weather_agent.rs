@@ -146,14 +146,14 @@ impl WeatherAgent {
 /// the SSRF pre-flight active so a misconfigured `base_url`
 /// cannot be redirected to a private IP.
 fn egress_config_for(cfg: &WeatherAgentConfig) -> EgressConfig {
-    EgressConfig::new(
-        cfg.timeout_ms.max(1_000),
-        true,
-        // The hostname allow-list pins the egress layer to the
-        // upstream set in `cfg.base_url` so a misconfigured /
-        // malicious `base_url` (e.g. https://localhost/) cannot
-        // bypass the SSRF check.
-        vec![crate::egress::host_of_url(&cfg.base_url)],
+    // The hostname allow-list pins the egress layer to the
+    // upstream set in `cfg.base_url` so a misconfigured /
+    // malicious `base_url` (e.g. https://localhost/) cannot
+    // bypass the SSRF check.
+    super::egress_util::pinned_egress_config(
+        &crate::egress::host_of_url(&cfg.base_url),
+        cfg.timeout_ms,
+        1_000,
         128 * 1024,
         format!(
             "nagent-weather-agent/{} (+https://github.com/nagent/nagent)",

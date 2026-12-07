@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use tracing::{info, warn};
 
+use crate::agents;
 use crate::auth::login_rate_limit::LoginRateLimiter;
 use crate::config::{AuthBackendKind, Config};
 use crate::credentials::{CredentialResolver, CredentialsKey};
@@ -28,7 +29,6 @@ use crate::llm::discovered_tools::DiscoveredTools;
 use crate::state::{
     AppState, AuthState, ChatMessagesState, ChatSessionsState, DocumentsState, LlmState,
 };
-use crate::{agents, llm};
 use nagent_agents::{ServiceDef, ServiceRegistry, ToolsRouter};
 
 /// Build the full application state from a resolved `Config`.
@@ -590,9 +590,3 @@ fn build_memory_source(
     let source = crate::memories::adapter::UserDbMemorySource::new(db, key.clone());
     Some(Arc::new(source))
 }
-
-// Silences the unused-import lint when the build skips `llm` (every
-// binary that compiles `app.rs` has at least one of them; the all-off
-// build is for `cargo check` only).
-#[allow(dead_code)]
-fn _unused_imports(_: &llm::LlmClient) {}

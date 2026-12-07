@@ -40,6 +40,19 @@ pub mod voice_token;
 // internal split.
 pub use llm_guards::{build_llm_rate_limiter, llm_auth_middleware, llm_rate_limit_middleware};
 
+/// Feature-gated sub-router for the merge chains in [`build_router`]:
+/// builds `$builder(state.clone())` when the cargo feature is enabled,
+/// an empty router otherwise, so the `.merge(...)` calls stay
+/// unconditional.
+macro_rules! feature_gated_router {
+    ($feature:literal, $name:ident, $builder:path, $state:expr) => {
+        #[cfg(feature = $feature)]
+        let $name = $builder($state.clone());
+        #[cfg(not(feature = $feature))]
+        let $name = axum::Router::new();
+    };
+}
+
 /// Build the axum router around [`AppState`]. Exposed for tests.
 ///
 /// When `auth.enabled = true` the router applies the [`RequireAuth`]
@@ -220,87 +233,95 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // shared struct would be a code smell — see
         // `crate::probe` for the abstraction). The probe
         // router is feature-gated on `caldav-agent`.
-        #[cfg(feature = "caldav-agent")]
-        let caldav_probe_routes =
-            crate::credentials::caldav_probe::build_caldav_probe_router(state.clone());
-        #[cfg(not(feature = "caldav-agent"))]
-        let caldav_probe_routes = axum::Router::new();
-        #[cfg(feature = "email-agent")]
-        let email_probe_routes =
-            crate::credentials::email_probe::build_email_probe_router(state.clone());
-        #[cfg(not(feature = "email-agent"))]
-        let email_probe_routes = axum::Router::new();
+        feature_gated_router!(
+            "caldav-agent",
+            caldav_probe_routes,
+            crate::credentials::caldav_probe::build_caldav_probe_router,
+            state
+        );
+        feature_gated_router!(
+            "email-agent",
+            email_probe_routes,
+            crate::credentials::email_probe::build_email_probe_router,
+            state
+        );
         // Plan 1795597719368: the GitHub setup-only probe endpoint
         // is mounted the same way as the CalDAV / email probes —
         // feature-gated on `github-agent`, empty router otherwise.
-        #[cfg(feature = "github-agent")]
-        let github_probe_routes =
-            crate::credentials::github_probe::build_github_probe_router(state.clone());
-        #[cfg(not(feature = "github-agent"))]
-        let github_probe_routes = axum::Router::new();
+        feature_gated_router!(
+            "github-agent",
+            github_probe_routes,
+            crate::credentials::github_probe::build_github_probe_router,
+            state
+        );
         // Plan 1795686864347: the repo-access probe
         // (`POST /api/integrations/github/probe-repo`, reads the
         // vault PAT) and the pure-API PR dashboard
         // (`GET /api/integrations/github/prs…`) — same
         // `github-agent` gate as the token probe.
-        #[cfg(feature = "github-agent")]
-        let github_probe_repo_routes =
-            crate::credentials::github_probe_repo::build_github_probe_repo_router(state.clone());
-        #[cfg(not(feature = "github-agent"))]
-        let github_probe_repo_routes = axum::Router::new();
-        #[cfg(feature = "github-agent")]
-        let github_api_routes =
-            crate::credentials::github_api::build_github_api_router(state.clone());
-        #[cfg(not(feature = "github-agent"))]
-        let github_api_routes = axum::Router::new();
+        feature_gated_router!(
+            "github-agent",
+            github_probe_repo_routes,
+            crate::credentials::github_probe_repo::build_github_probe_repo_router,
+            state
+        );
+        feature_gated_router!(
+            "github-agent",
+            github_api_routes,
+            crate::credentials::github_api::build_github_api_router,
+            state
+        );
         // Plan 1795793328177: named GitHub accounts CRUD
         // (`GET/POST /api/integrations/github/accounts`,
         // `DELETE …/accounts/:name`) — the `github.accounts`
         // multi-token vault blob is managed only through these
         // endpoints, never echoed back (AGENTS.md §6).
-        #[cfg(feature = "github-agent")]
-        let github_accounts_routes =
-            crate::credentials::github_accounts::build_github_accounts_router(state.clone());
-        #[cfg(not(feature = "github-agent"))]
-        let github_accounts_routes = axum::Router::new();
+        feature_gated_router!(
+            "github-agent",
+            github_accounts_routes,
+            crate::credentials::github_accounts::build_github_accounts_router,
+            state
+        );
         // Plan 1795597719369: the Shortcut setup-only probe endpoint
         // is mounted the same way as the GitHub probe —
         // feature-gated on `shortcut-api`, empty router otherwise.
-        #[cfg(feature = "shortcut-api")]
-        let shortcut_probe_routes =
-            crate::credentials::shortcut_probe::build_shortcut_probe_router(state.clone());
-        #[cfg(not(feature = "shortcut-api"))]
-        let shortcut_probe_routes = axum::Router::new();
+        feature_gated_router!(
+            "shortcut-api",
+            shortcut_probe_routes,
+            crate::credentials::shortcut_probe::build_shortcut_probe_router,
+            state
+        );
         // Teams probe (`POST /api/integrations/shortcut/probe-teams`,
         // token in the request body) — feeds the integrations UI's
         // "Default team" dropdown before the token is saved to the
         // vault. Same `shortcut-api` gate as the token probe.
-        #[cfg(feature = "shortcut-api")]
-        let shortcut_probe_teams_routes =
-            crate::credentials::shortcut_probe::build_shortcut_probe_teams_router(state.clone());
-        #[cfg(not(feature = "shortcut-api"))]
-        let shortcut_probe_teams_routes = axum::Router::new();
+        feature_gated_router!(
+            "shortcut-api",
+            shortcut_probe_teams_routes,
+            crate::credentials::shortcut_probe::build_shortcut_probe_teams_router,
+            state
+        );
         // Workflows probe (`POST /api/integrations/shortcut/probe-workflows`,
         // token in the request body) — feeds the integrations UI's
         // "Default workflow state" dropdown before the token is saved
         // to the vault. Same `shortcut-api` gate as the token probe.
-        #[cfg(feature = "shortcut-api")]
-        let shortcut_probe_workflows_routes =
-            crate::credentials::shortcut_probe::build_shortcut_probe_workflows_router(
-                state.clone(),
-            );
-        #[cfg(not(feature = "shortcut-api"))]
-        let shortcut_probe_workflows_routes = axum::Router::new();
+        feature_gated_router!(
+            "shortcut-api",
+            shortcut_probe_workflows_routes,
+            crate::credentials::shortcut_probe::build_shortcut_probe_workflows_router,
+            state
+        );
         // Pure-API dashboard endpoints for the "Stories" tab
         // (`GET /api/integrations/shortcut/stories…`) — same
         // `shortcut-api` gate as the probe: they read the
         // caller's vault token and call the Shortcut API
         // directly, never through the LLM.
-        #[cfg(feature = "shortcut-api")]
-        let shortcut_api_routes =
-            crate::credentials::shortcut_api::build_shortcut_api_router(state.clone());
-        #[cfg(not(feature = "shortcut-api"))]
-        let shortcut_api_routes = axum::Router::new();
+        feature_gated_router!(
+            "shortcut-api",
+            shortcut_api_routes,
+            crate::credentials::shortcut_api::build_shortcut_api_router,
+            state
+        );
         let protected_with_auth = protected
             .merge(identity)
             .merge(credentials_routes)

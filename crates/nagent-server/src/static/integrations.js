@@ -137,7 +137,7 @@ const MODAL_SUBTITLES = {
   caldav:
     "Connect your personal calendar (Nextcloud, Radicale, Fastmail, iCloud, …). Read + add events only — edit/delete are out of scope for v1.",
   x_account:
-    "Sign in with X to let the assistant read your home timeline (Abonnements / Pour Vous). Read-only — the agent never posts, replies, or writes on your behalf.",
+    "Sign in with X to let the assistant read your home timeline (Following / For You). Read-only — the agent never posts, replies, or writes on your behalf.",
   email_imap:
     "Connect your IMAP mailbox so the assistant can list / read / search your messages and mark them as read. App-specific password recommended.",
   email_smtp:

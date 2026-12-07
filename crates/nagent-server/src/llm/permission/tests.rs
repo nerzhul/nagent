@@ -1,0 +1,746 @@
+use super::*;
+
+#[test]
+fn rewrite_refusal_after_approval_touches_only_matching_tool_rows() {
+    let refusal = format!(
+        "Tool \"github_list_prs\" did not run: {}",
+        "the user has not approved it yet. (tail)"
+    );
+    let mut messages = vec![
+        json!({"role": "user", "content": "liste les PR"}),
+        json!({"role": "tool", "tool_call_id": "a", "content": refusal}),
+        json!({"role": "tool", "tool_call_id": "b", "content": "real result"}),
+    ];
+    rewrite_refusal_after_approval(&mut messages, "github_list_prs");
+    // The matching refusal row is rewritten into an explicit
+    // resume instruction.
+    assert!(
+        messages[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("NOW approved it for this session")
+    );
+    assert!(
+        !messages[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("did not run:")
+    );
+    // Unrelated tool result untouched.
+    assert_eq!(messages[2]["content"], json!("real result"));
+    // The user turn is preserved verbatim.
+    assert_eq!(messages[0]["content"], json!("liste les PR"));
+}
+
+#[test]
+fn parse_approve() {
+    let (d, rest) = parse_decision_prefix("[APPROVE:abc-123] merci").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Approve {
+            tool_call_id: "abc-123".into()
+        }
+    );
+    assert_eq!(rest, " merci");
+}
+
+#[test]
+fn parse_approve_no_rest() {
+    let (d, rest) = parse_decision_prefix("[APPROVE:abc-123]").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Approve {
+            tool_call_id: "abc-123".into()
+        }
+    );
+    assert_eq!(rest, "");
+}
+
+#[test]
+fn parse_approve_always() {
+    let (d, rest) = parse_decision_prefix("[APPROVE_ALWAYS:caldav_create_event]").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::ApproveAlways {
+            tool_name: "caldav_create_event".into()
+        }
+    );
+    assert_eq!(rest, "");
+}
+
+#[test]
+fn parse_approve_permanent() {
+    let (d, rest) = parse_decision_prefix("[APPROVE_PERMANENT:web_fetch] go").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::ApprovePermanent {
+            tool_name: "web_fetch".into()
+        }
+    );
+    assert_eq!(rest, " go");
+}
+
+#[test]
+fn parse_approve_permanent_rejects_unsafe_names() {
+    assert!(parse_decision_prefix("[APPROVE_PERMANENT:has space]").is_none());
+    assert!(parse_decision_prefix("[APPROVE_PERMANENT:]").is_none());
+    assert!(parse_decision_prefix("[APPROVE_PERMANENT:web_fetch").is_none());
+    // Mid-message occurrence is plain text.
+    assert!(parse_decision_prefix("ok [APPROVE_PERMANENT:web_fetch]").is_none());
+}
+
+#[test]
+fn shape_body_approve_permanent_behaves_like_always() {
+    let body = json!({"messages": [
+        {"role":"user","content":"hi"},
+        {"role":"assistant","content":"voici"},
+        {"role":"user","content":"[APPROVE_PERMANENT:web_fetch]"}
+    ]});
+    let out = shape_permission_body(&body, |_| None).unwrap();
+    let msgs = out.get("messages").unwrap().as_array().unwrap();
+    // Sentinel-only tail after an assistant message → user nudge
+    // appended, same as ApproveAlways.
+    assert_eq!(msgs.len(), 3);
+    assert_eq!(msgs[2].get("role").unwrap(), "user");
+    assert_eq!(msgs[2].get("content").unwrap(), "Please continue.");
+}
+
+#[test]
+fn parse_deny() {
+    let (d, _rest) = parse_decision_prefix("[DENY:abc]").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Deny {
+            tool_call_id: "abc".into(),
+            reason: None,
+        }
+    );
+}
+
+#[test]
+fn parse_deny_with_reason() {
+    let (d, rest) = parse_decision_prefix("[DENY:abc|données sensibles]").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Deny {
+            tool_call_id: "abc".into(),
+            reason: Some("données sensibles".into()),
+        }
+    );
+    assert_eq!(rest, "");
+}
+
+#[test]
+fn parse_deny_empty_reason_is_none() {
+    let (d, _rest) = parse_decision_prefix("[DENY:abc|]").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Deny {
+            tool_call_id: "abc".into(),
+            reason: None,
+        }
+    );
+    let (d, _rest) = parse_decision_prefix("[DENY:abc|   ]").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Deny {
+            tool_call_id: "abc".into(),
+            reason: None,
+        }
+    );
+}
+
+#[test]
+fn parse_deny_reason_stops_at_close_bracket() {
+    let (d, rest) = parse_decision_prefix("[DENY:abc|stops here] trailing").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Deny {
+            tool_call_id: "abc".into(),
+            reason: Some("stops here".into()),
+        }
+    );
+    assert_eq!(rest, " trailing");
+}
+
+#[test]
+fn parse_deny_reason_truncated_to_500_chars() {
+    let long = "x".repeat(600);
+    let input = format!("[DENY:abc|{long}]");
+    let (d, _rest) = parse_decision_prefix(&input).unwrap();
+    match d {
+        DecisionPrefix::Deny { reason, .. } => {
+            let r = reason.unwrap();
+            assert_eq!(r.chars().count(), 500);
+            assert!(r.chars().all(|c| c == 'x'));
+        }
+        _ => panic!("expected Deny"),
+    }
+}
+
+#[test]
+fn parse_deny_reason_control_chars_stripped() {
+    let (d, _rest) = parse_decision_prefix("[DENY:abc|pas\nmaintenant\tici]").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Deny {
+            tool_call_id: "abc".into(),
+            reason: Some("pasmaintenantici".into()),
+        }
+    );
+}
+
+#[test]
+fn parse_deny_unsafe_id_with_pipe_rejected() {
+    assert!(parse_decision_prefix("[DENY:abc def|x]").is_none());
+    assert!(parse_decision_prefix("[DENY:|x]").is_none());
+}
+
+#[test]
+fn parse_leading_whitespace_ok() {
+    let (d, _rest) = parse_decision_prefix("  [APPROVE:abc]").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Approve {
+            tool_call_id: "abc".into()
+        }
+    );
+}
+
+#[test]
+fn parse_mid_message_returns_none() {
+    // Sentinel embedded mid-message is treated as plain text.
+    assert!(parse_decision_prefix("hello [APPROVE:abc] world").is_none());
+}
+
+#[test]
+fn parse_malformed_brackets() {
+    assert!(parse_decision_prefix("[APPROVE:abc").is_none());
+    assert!(parse_decision_prefix("APPROVE:abc]").is_none());
+    assert!(parse_decision_prefix("[approve:abc]").is_none());
+}
+
+#[test]
+fn parse_unsafe_id_rejected() {
+    assert!(parse_decision_prefix("[APPROVE:abc def]").is_none());
+    assert!(parse_decision_prefix("[APPROVE:abc/def]").is_none());
+    assert!(parse_decision_prefix("[APPROVE:]").is_none());
+}
+
+#[test]
+fn parse_unsafe_tool_name_rejected() {
+    assert!(parse_decision_prefix("[APPROVE_ALWAYS:has space]").is_none());
+    assert!(parse_decision_prefix("[APPROVE_ALWAYS:]").is_none());
+}
+
+#[test]
+fn store_set_and_take_pending() {
+    let s = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    s.set_pending(
+        sid,
+        "abc".into(),
+        "caldav_create_event".into(),
+        json!({"summary": "test"}),
+    );
+    let p = s.take_pending(sid, "abc").unwrap();
+    assert_eq!(p.tool_name, "caldav_create_event");
+    assert!(s.take_pending(sid, "abc").is_none());
+}
+
+#[test]
+fn store_overrides() {
+    let s = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    assert!(!s.has_override(sid, "caldav_create_event"));
+    s.add_override(sid, "caldav_create_event".into());
+    assert!(s.has_override(sid, "caldav_create_event"));
+    assert!(!s.has_override(sid, "web_fetch"));
+}
+
+#[test]
+fn store_clear_session() {
+    let s = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    s.set_pending(sid, "abc".into(), "x".into(), json!({}));
+    s.add_override(sid, "x".into());
+    s.clear_session(sid);
+    assert!(s.take_pending(sid, "abc").is_none());
+    assert!(!s.has_override(sid, "x"));
+}
+
+#[test]
+fn approval_prompt_caldav_create_event() {
+    let p = approval_prompt(
+        "caldav_create_event",
+        &json!({"summary": "Dentiste", "start": "2026-10-08T10:00:00"}),
+    );
+    assert!(p.title.contains("calendrier"));
+    assert!(p.body.contains("Dentiste"));
+    assert_eq!(p.danger, Danger::Medium);
+}
+
+#[test]
+fn approval_prompt_web_fetch() {
+    let p = approval_prompt("web_fetch", &json!({"url": "https://example.com"}));
+    assert_eq!(p.danger, Danger::Low);
+    assert!(p.body.contains("https://example.com"));
+}
+
+#[test]
+fn approval_prompt_fallback() {
+    let p = approval_prompt("unknown_tool_xyz", &json!({}));
+    assert_eq!(p.danger, Danger::Low);
+    assert!(p.body.contains("unknown_tool_xyz"));
+}
+
+#[test]
+fn approval_prompt_caldav_list_events() {
+    let p = approval_prompt(
+        "caldav_list_events",
+        &json!({"start": "2026-10-05T00:00:00Z", "end": "2026-10-19T00:00:00Z"}),
+    );
+    assert!(p.title.contains("calendrier"));
+    assert!(p.body.contains("2026-10-05"));
+    assert!(p.body.contains("2026-10-19"));
+    // Calendar reads carry the medium-danger accent (the
+    // border + ⚠ icon surface in the chat UI).
+    assert_eq!(p.danger, Danger::Medium);
+}
+
+#[test]
+fn approval_prompt_caldav_list_events_missing_range_falls_back() {
+    let p = approval_prompt("caldav_list_events", &json!({}));
+    assert_eq!(p.danger, Danger::Medium);
+    assert!(p.body.contains("lister"));
+}
+
+#[test]
+fn approval_prompt_caldav_get_event() {
+    let p = approval_prompt("caldav_get_event", &json!({"uid": "evt-123@host"}));
+    assert!(p.title.contains("événement"));
+    assert!(p.body.contains("evt-123@host"));
+    assert_eq!(p.danger, Danger::Medium);
+}
+
+#[test]
+fn approval_prompt_email_send() {
+    let p = approval_prompt("email_send", &json!({}));
+    assert_eq!(p.danger, Danger::High);
+    assert!(p.title.contains("message"));
+}
+
+#[test]
+fn approval_prompt_email_get_message() {
+    let p = approval_prompt("email_get_message", &json!({}));
+    assert_eq!(p.danger, Danger::High);
+}
+
+#[test]
+fn approval_prompt_email_list_inbox() {
+    let p = approval_prompt("email_list_inbox", &json!({}));
+    assert_eq!(p.danger, Danger::High);
+}
+
+#[test]
+fn approval_prompt_memory_store() {
+    let p = approval_prompt("memory_store", &json!({}));
+    assert_eq!(p.danger, Danger::Medium);
+    assert!(p.body.contains("durable fact"));
+}
+
+#[test]
+fn approval_prompt_memory_recall() {
+    let p = approval_prompt("memory_recall", &json!({}));
+    assert_eq!(p.danger, Danger::Medium);
+    assert!(p.body.contains("recall"));
+}
+
+#[test]
+fn approval_prompt_memory_list() {
+    let p = approval_prompt("memory_list", &json!({}));
+    assert_eq!(p.danger, Danger::Medium);
+    assert!(p.body.contains("list"));
+}
+
+#[test]
+fn approval_prompt_x_timeline() {
+    let p = approval_prompt("x_timeline", &json!({}));
+    assert_eq!(p.danger, Danger::Medium);
+    assert!(p.body.contains("X (Twitter) account"));
+}
+
+#[test]
+fn approval_prompt_read_document() {
+    let p = approval_prompt("read_document", &json!({}));
+    assert_eq!(p.danger, Danger::Low);
+    assert!(p.body.contains("uploaded document"));
+}
+
+#[test]
+fn approval_prompt_calculate() {
+    let p = approval_prompt("calculate", &json!({}));
+    assert_eq!(p.danger, Danger::Low);
+    assert!(p.body.contains("calculate"));
+}
+
+#[test]
+fn approval_prompt_wikipedia() {
+    let p = approval_prompt("wikipedia", &json!({}));
+    assert_eq!(p.danger, Danger::Low);
+    assert!(p.body.contains("Wikipedia page"));
+}
+
+#[test]
+fn approval_prompt_unit_convert() {
+    let p = approval_prompt("unit_convert", &json!({}));
+    assert_eq!(p.danger, Danger::Low);
+    assert!(p.body.contains("convert a value"));
+}
+
+#[test]
+fn approval_prompt_datetime() {
+    let p = approval_prompt("datetime", &json!({}));
+    assert_eq!(p.danger, Danger::Low);
+    assert!(p.body.contains("convert a date"));
+}
+
+#[test]
+fn approval_prompt_dictionary() {
+    let p = approval_prompt("dictionary", &json!({}));
+    assert_eq!(p.danger, Danger::Low);
+    assert!(p.body.contains("dictionary entry"));
+}
+
+#[test]
+fn approval_prompt_stock() {
+    let p = approval_prompt("stock", &json!({}));
+    assert_eq!(p.danger, Danger::Low);
+    assert!(p.body.contains("stock price"));
+}
+
+#[test]
+fn shape_body_no_prefix_returns_none() {
+    let body = json!({"messages": [{"role":"user","content":"hello"}]});
+    assert!(shape_permission_body(&body, |_| None).is_none());
+}
+
+#[test]
+fn shape_body_approve_known_id() {
+    let body = json!({"messages": [{"role":"user","content":"[APPROVE:abc]"}]});
+    let lookup = |id: &str| {
+        assert_eq!(id, "abc");
+        Some(PendingApproval {
+            tool_name: "caldav_create_event".into(),
+            args: json!({"summary": "Dentiste"}),
+            created_at: std::time::Instant::now(),
+        })
+    };
+    let out = shape_permission_body(&body, lookup).unwrap();
+    let msgs = out.get("messages").unwrap().as_array().unwrap();
+    // The sentinel-only user message is dropped; only the
+    // assistant + tool pair remains.
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0].get("role").unwrap(), "assistant");
+    assert_eq!(msgs[1].get("role").unwrap(), "tool");
+    assert_eq!(msgs[1].get("content").unwrap(), "");
+}
+
+#[test]
+fn shape_body_deny() {
+    let body = json!({"messages": [{"role":"user","content":"[DENY:abc]"}]});
+    let out = shape_permission_body(&body, |_| None).unwrap();
+    let msgs = out.get("messages").unwrap().as_array().unwrap();
+    assert_eq!(msgs.len(), 1);
+    assert!(
+        msgs[0]
+            .get("content")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("refusé")
+    );
+}
+
+#[test]
+fn shape_body_deny_with_reason() {
+    let body = json!({"messages": [{"role":"user","content":"[DENY:abc|pas maintenant]"}]});
+    let out = shape_permission_body(&body, |_| None).unwrap();
+    let msgs = out.get("messages").unwrap().as_array().unwrap();
+    assert_eq!(msgs.len(), 1);
+    let content = msgs[0].get("content").unwrap().as_str().unwrap();
+    assert!(content.contains("refusé"));
+    assert!(content.contains("pas maintenant"));
+}
+
+#[test]
+fn shape_body_approve_always_after_assistant_tail_appends_user_nudge() {
+    // Regression for the fork bug: in a forked session the
+    // history can end on the fork-point assistant, so stripping
+    // the sentinel would leave an `assistant` as the LAST
+    // message — Mistral rejects that with 400 code 3230
+    // "Expected last role User or Tool … but got assistant".
+    let body = json!({"messages": [
+        {"role":"user","content":"hi"},
+        {"role":"assistant","content":"voici la réponse"},
+        {"role":"user","content":"[APPROVE_ALWAYS:web_fetch]"}
+    ]});
+    let out = shape_permission_body(&body, |_| None).unwrap();
+    let msgs = out.get("messages").unwrap().as_array().unwrap();
+    assert_eq!(msgs.len(), 3);
+    assert_eq!(msgs[2].get("role").unwrap(), "user");
+    assert_eq!(msgs[2].get("content").unwrap(), "Please continue.");
+}
+
+#[test]
+fn shape_body_approve_always_sentinel_only_appends_user_nudge() {
+    // Degenerate curl body: the sentinel is the only message.
+    // After removal the array would be empty — still not
+    // servable — so a user nudge is appended.
+    let body = json!({"messages": [{"role":"user","content":"[APPROVE_ALWAYS:web_fetch]"}]});
+    let out = shape_permission_body(&body, |_| None).unwrap();
+    let msgs = out.get("messages").unwrap().as_array().unwrap();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].get("role").unwrap(), "user");
+}
+
+#[test]
+fn shape_body_approve_always_keeps_tool_tail_untouched() {
+    // Normal approval flow: the sentinel follows the `tool` wait
+    // message, so the tail is already servable and no nudge is
+    // appended.
+    let body = json!({"messages": [
+        {"role":"user","content":"hi"},
+        {"role":"assistant","content":"","tool_calls":[
+            {"id":"call_1","type":"function","function":{"name":"web_fetch","arguments":"{}"}}
+        ]},
+        {"role":"tool","tool_call_id":"call_1","content":"needs approval"},
+        {"role":"user","content":"[APPROVE_ALWAYS:web_fetch]"}
+    ]});
+    let out = shape_permission_body(&body, |_| None).unwrap();
+    let msgs = out.get("messages").unwrap().as_array().unwrap();
+    assert_eq!(msgs.len(), 3);
+    assert_eq!(msgs[2].get("role").unwrap(), "tool");
+}
+
+// ---- plan 1796470390095: [APPROVE_PERMANENT:…] intercept tests ----
+
+struct StubToolAgent {
+    name: &'static str,
+    permanent: bool,
+}
+
+#[async_trait::async_trait]
+impl nagent_agents::agents::Agent for StubToolAgent {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn description(&self) -> &str {
+        "stub for the permanent-permission intercept tests"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        json!({"type": "object", "properties": {}})
+    }
+    async fn invoke(
+        &self,
+        _ctx: &nagent_agents::UserContext,
+        _args: serde_json::Value,
+    ) -> Result<String, nagent_agents::agents::AgentError> {
+        Ok("{}".into())
+    }
+    fn allow_permanent_override(&self) -> bool {
+        self.permanent
+    }
+}
+
+async fn sqlite_db(tag: &str) -> nagent_db::Db {
+    let opts = nagent_db::DbOptions {
+        backend: nagent_db::DbEngine::Sqlite,
+        url: format!(
+            "sqlite://file:{tag}_{}?mode=memory&cache=shared",
+            Uuid::new_v4()
+        ),
+        max_connections: 1,
+        auto_migrate: false,
+    };
+    let db = nagent_db::Db::connect(&opts).await.expect("connect");
+    db.migrate().await.expect("migrate");
+    db
+}
+
+fn permanent_body(tool: &str) -> serde_json::Value {
+    json!({"messages": [
+        {"role":"user","content":"hi"},
+        {"role":"assistant","content":"","tool_calls":[
+            {"id":"c1","type":"function","function":{"name":tool,"arguments":"{}"}}
+        ]},
+        {"role":"tool","tool_call_id":"c1","content":format!("Tool \"{tool}\" did not run: not approved yet")},
+        {"role":"user","content":format!("[APPROVE_PERMANENT:{tool}]")}
+    ]})
+}
+
+#[tokio::test]
+async fn intercept_approve_permanent_persists_grant_and_session_override() {
+    let db = sqlite_db("perm_ok").await;
+    let user = db
+        .admin()
+        .users
+        .create("tp-ok@example.com", "T", "local", Some(b"h"))
+        .await
+        .unwrap();
+    let mut registry = nagent_agents::AgentRegistry::empty();
+    registry.push_agent(StubToolAgent {
+        name: "stub_tool",
+        permanent: true,
+    });
+    let store = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    let out = run_permission_intercept(
+        &permanent_body("stub_tool"),
+        Some(&registry),
+        Some(sid),
+        user,
+        None,
+        store.clone(),
+        Some(db.clone()),
+        true,
+    )
+    .await
+    .expect("sentinel handled");
+    let (new_body, _frames) = out;
+    // Persisted per-user grant.
+    assert!(
+        db.for_user(user)
+            .tool_permissions()
+            .has("stub_tool")
+            .await
+            .unwrap()
+    );
+    // Session override set too (current session benefits at once).
+    assert!(store.has_override(sid, "stub_tool"));
+    // The pause-time refusal row was rewritten into a resume hint.
+    let msgs = new_body["messages"].as_array().unwrap();
+    let tool_msg = msgs
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .expect("tool row kept");
+    assert!(
+        tool_msg["content"]
+            .as_str()
+            .unwrap()
+            .contains("NOW approved")
+    );
+}
+
+#[tokio::test]
+async fn intercept_approve_permanent_pinned_tool_degrades_to_session_only() {
+    let db = sqlite_db("perm_pinned").await;
+    let user = db
+        .admin()
+        .users
+        .create("tp-pin@example.com", "T", "local", Some(b"h"))
+        .await
+        .unwrap();
+    let mut registry = nagent_agents::AgentRegistry::empty();
+    registry.push_agent(StubToolAgent {
+        name: "stub_pinned",
+        permanent: false,
+    });
+    let store = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    run_permission_intercept(
+        &permanent_body("stub_pinned"),
+        Some(&registry),
+        Some(sid),
+        user,
+        None,
+        store.clone(),
+        Some(db.clone()),
+        true,
+    )
+    .await
+    .expect("sentinel handled");
+    // NOT persisted (agent opted out), but the session override
+    // still applies so the current round can proceed.
+    assert!(
+        !db.for_user(user)
+            .tool_permissions()
+            .has("stub_pinned")
+            .await
+            .unwrap()
+    );
+    assert!(store.has_override(sid, "stub_pinned"));
+}
+
+#[tokio::test]
+async fn intercept_approve_permanent_kill_switch_off_not_persisted() {
+    let db = sqlite_db("perm_ks").await;
+    let user = db
+        .admin()
+        .users
+        .create("tp-ks@example.com", "T", "local", Some(b"h"))
+        .await
+        .unwrap();
+    let mut registry = nagent_agents::AgentRegistry::empty();
+    registry.push_agent(StubToolAgent {
+        name: "stub_tool",
+        permanent: true,
+    });
+    let store = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    run_permission_intercept(
+        &permanent_body("stub_tool"),
+        Some(&registry),
+        Some(sid),
+        user,
+        None,
+        store.clone(),
+        Some(db.clone()),
+        false, // operator kill-switch off
+    )
+    .await
+    .expect("sentinel handled");
+    assert!(
+        !db.for_user(user)
+            .tool_permissions()
+            .has("stub_tool")
+            .await
+            .unwrap()
+    );
+    assert!(store.has_override(sid, "stub_tool"));
+}
+
+#[tokio::test]
+async fn intercept_approve_permanent_unknown_tool_not_persisted() {
+    let db = sqlite_db("perm_ghost").await;
+    let user = db
+        .admin()
+        .users
+        .create("tp-ghost@example.com", "T", "local", Some(b"h"))
+        .await
+        .unwrap();
+    let registry = nagent_agents::AgentRegistry::empty();
+    let store = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    run_permission_intercept(
+        &permanent_body("ghost_tool"),
+        Some(&registry),
+        Some(sid),
+        user,
+        None,
+        store.clone(),
+        Some(db.clone()),
+        true,
+    )
+    .await
+    .expect("sentinel handled");
+    // Unknown tool names are never persisted.
+    assert!(
+        !db.for_user(user)
+            .tool_permissions()
+            .has("ghost_tool")
+            .await
+            .unwrap()
+    );
+    assert!(store.has_override(sid, "ghost_tool"));
+}

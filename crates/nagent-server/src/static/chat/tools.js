@@ -75,7 +75,7 @@ function openDenyReasonPopover(anchorEl, onConfirm) {
   const seq = (denyPopoverSeq += 1);
   const popover = document.createElement("div");
   popover.className = "chat-approval-card__deny-popover";
-  const choices = ["Données sensibles", "Mauvais moment", "Demander autrement"];
+  const choices = ["Sensitive data", "Bad timing", "Ask differently"];
   const radios = choices.map((label) => {
     const row = document.createElement("label");
     row.className = "chat-approval-card__deny-option";
@@ -94,7 +94,7 @@ function openDenyReasonPopover(anchorEl, onConfirm) {
   freeText.type = "text";
   freeText.className = "chat-approval-card__deny-input";
   freeText.maxLength = 500;
-  freeText.placeholder = "Précision facultative…";
+  freeText.placeholder = "Optional detail…";
   popover.appendChild(freeText);
   const actions = document.createElement("div");
   actions.className = "chat-approval-card__deny-actions";
@@ -102,11 +102,11 @@ function openDenyReasonPopover(anchorEl, onConfirm) {
   confirmBtn.type = "button";
   confirmBtn.className =
     "chat-approval-card__button chat-approval-card__button--deny";
-  confirmBtn.textContent = "Confirmer le refus";
+  confirmBtn.textContent = "Confirm denial";
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
   cancelBtn.className = "chat-approval-card__button";
-  cancelBtn.textContent = "Annuler";
+  cancelBtn.textContent = "Cancel";
   actions.appendChild(confirmBtn);
   actions.appendChild(cancelBtn);
   popover.appendChild(actions);
@@ -205,21 +205,21 @@ export function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, 
   const allow = document.createElement("button");
   allow.type = "button";
   allow.className = "chat-approval-card__button chat-approval-card__button--allow";
-  allow.textContent = "✓ Autoriser";
+  allow.textContent = "✓ Allow";
   allow.addEventListener("click", () => {
     sendPermissionDecision(toolCallId, toolName, "allow");
   });
   const always = document.createElement("button");
   always.type = "button";
   always.className = "chat-approval-card__button chat-approval-card__button--always";
-  always.textContent = "✓ Toujours pour cette session";
+  always.textContent = "✓ Always for this session";
   always.addEventListener("click", () => {
     sendPermissionDecision(toolCallId, toolName, "always");
   });
   const forever = document.createElement("button");
   forever.type = "button";
   forever.className = "chat-approval-card__button chat-approval-card__button--forever";
-  forever.textContent = "✓ Toujours autoriser";
+  forever.textContent = "✓ Always allow";
   if (prompt && prompt.permanent_allowed === false) forever.hidden = true;
   forever.addEventListener("click", () => {
     sendPermissionDecision(toolCallId, toolName, "permanent");
@@ -227,7 +227,7 @@ export function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, 
   const deny = document.createElement("button");
   deny.type = "button";
   deny.className = "chat-approval-card__button chat-approval-card__button--deny";
-  deny.textContent = "✕ Refuser";
+  deny.textContent = "✕ Deny";
   deny.addEventListener("click", () => {
     openDenyReasonPopover(deny, (reason) => {
       sendPermissionDecision(toolCallId, toolName, "deny", reason || null);
@@ -275,20 +275,20 @@ export function setApprovalCardState(toolCallId, kind, toolName, reason = null) 
   result.className = "chat-approval-card__result";
   if (kind === "allow") {
     result.classList.add("chat-approval-card__result--allow");
-    result.textContent = "✓ Action autorisée";
+    result.textContent = "✓ Action approved";
   } else if (kind === "always") {
     result.classList.add("chat-approval-card__result--always");
-    result.textContent = `✓ Toujours autoriser \`${toolName}\` pour cette session`;
+    result.textContent = `✓ Always allow \`${toolName}\` for this session`;
   } else if (kind === "permanent") {
     result.classList.add("chat-approval-card__result--forever");
-    result.textContent = "✓ Toujours autorisé `" + toolName + "` — révocable dans Réglages → Outils";
+    result.textContent = "✓ Always allow `" + toolName + "` — revocable in Settings → Tools";
   } else if (kind === "deny") {
     result.classList.add("chat-approval-card__result--deny");
     if (reason) {
       const short = reason.length > 80 ? `${reason.slice(0, 80)}…` : reason;
-      result.textContent = `✕ Action refusée — ${short}`;
+      result.textContent = `✕ Action denied — ${short}`;
     } else {
-      result.textContent = "✕ Action refusée";
+      result.textContent = "✕ Action denied";
     }
   }
 }
@@ -307,62 +307,62 @@ export function describeTool(name, args, resultSummary) {
     const end = args && typeof args === "object" ? args.end : null;
     if (start && end) {
       const count = extractCountFromSummary(resultSummary);
-      const n = count != null ? `${count} événement(s) ` : "événements ";
-      return `${n}du ${formatDate(start)} au ${formatDate(end)}`;
+      const n = count != null ? `${count} event(s) ` : "events ";
+      return `${n}from ${formatDate(start)} to ${formatDate(end)}`;
     }
-    return "Liste des événements CalDAV";
+    return "CalDAV event list";
   }
   if (name === "caldav_get_event") {
-    return "Lecture d'un événement CalDAV";
+    return "Read a CalDAV event";
   }
   if (name === "caldav_create_event") {
     const summary = args && typeof args === "object" ? args.summary : null;
-    return summary ? `Créer « ${summary} »` : "Créer un événement";
+    return summary ? `Create "${summary}"` : "Create an event";
   }
   if (name === "web_fetch") {
     const url = args && typeof args === "object" ? args.url : null;
-    return url ? String(url) : "Visiter une URL";
+    return url ? String(url) : "Visit a URL";
   }
   if (name === "wikipedia") {
     const query = args && typeof args === "object" ? args.query : null;
-    return query ? `Recherche : « ${query} »` : "Recherche Wikipédia";
+    return query ? `Search: "${query}"` : "Wikipedia search";
   }
   if (name === "calculate") {
     const expr = args && typeof args === "object" ? args.expression : null;
-    return expr ? `Calcul : ${expr}` : "Calcul";
+    return expr ? `Calculate: ${expr}` : "Calculate";
   }
   if (name === "unit_convert") {
     const expr = args && typeof args === "object" ? args.expression : null;
-    return expr ? `Conversion : ${expr}` : "Conversion d'unités";
+    return expr ? `Convert: ${expr}` : "Unit conversion";
   }
   if (name === "get_weather") {
     const loc = args && typeof args === "object" ? args.location : null;
-    return loc ? `Météo : ${loc}` : "Météo (carte ci-dessus)";
+    return loc ? `Weather: ${loc}` : "Weather (map above)";
   }
   if (name === "shortcut_create_story") {
     const storyName = args && typeof args === "object" ? args.name : null;
     const isPreview = args && typeof args === "object" && args.preview === true;
-    if (isPreview) return storyName ? `Aperçu : « ${storyName} »` : "Aperçu de story";
-    return storyName ? `Créer : « ${storyName} »` : "Créer une story";
+    if (isPreview) return storyName ? `Preview: "${storyName}"` : "Story preview";
+    return storyName ? `Create: "${storyName}"` : "Create a story";
   }
   if (name === "dictionary") {
     const word = args && typeof args === "object" ? args.word : null;
-    return word ? `Définition : ${word}` : "Définition";
+    return word ? `Definition: ${word}` : "Definition";
   }
   if (name === "get_stock_quote") {
     const sym = args && typeof args === "object" ? args.symbol : null;
-    return sym ? `Cours : ${sym}` : "Cours de bourse";
+    return sym ? `Quote: ${sym}` : "Stock quote";
   }
   if (name === "x_timeline") {
-    return "Timeline X (abonnements)";
+    return "X timeline (following)";
   }
   if (name === "read_document") {
-    return "Lecture d'un document";
+    return "Read a document";
   }
   if (name === "config_doc") {
-    return "Catalogue de services";
+    return "Service catalog";
   }
-  return name || "Outil";
+  return name || "Tool";
 }
 
 export function ensureToolsFooter(assistantEl) {
@@ -378,7 +378,7 @@ export function ensureToolsFooter(assistantEl) {
   icon.textContent = "\u{1F6E0}";
   const label = document.createElement("span");
   label.className = "chat-message__tools-label";
-  label.textContent = "Outils utilisés";
+  label.textContent = "Tools used";
   const status = document.createElement("span");
   status.className = "chat-message__tools-status";
   status.textContent = "…";
@@ -415,12 +415,12 @@ export function updateToolsSummaryLabel(footer) {
   const count = entries.length;
   if (label) {
     label.textContent = count <= 1
-      ? "1 outil utilisé"
-      : `${count} outils utilisés`;
+      ? "1 tool used"
+      : `${count} tools used`;
   }
   if (status) {
     status.textContent = pending > 0
-      ? `· ${pending} en attente d'autorisation`
+      ? `· ${pending} awaiting approval`
       : (count > 0 ? "✓" : "…");
   }
 }
@@ -478,7 +478,7 @@ export function appendToolBubble(
   const resultDetails = document.createElement("details");
   resultDetails.className = "chat-tool-result";
   const resultSummary = document.createElement("summary");
-  resultSummary.textContent = "Résultat";
+  resultSummary.textContent = "Result";
   resultDetails.appendChild(resultSummary);
   const resultPre = document.createElement("pre");
   resultPre.textContent = "…";
@@ -774,7 +774,7 @@ export function sendPermissionDecision(toolCallId, toolName, kind, reason = null
   // does NOT render a user bubble. The decision is already
   // visible on the tool entry's collapsed summary (the
   // `setApprovalCardState` flip above), so a second "✓ Action
-  // autorisée" bubble would be a pure duplicate. The server
+  // approved" bubble would be a pure duplicate. The server
   // still receives the sentinel verbatim — `streamReply` posts
   // the raw text to `/v1/chat/completions`, and the server-side
   // parser (`llm::permission::parse_decision_prefix`) drives
@@ -819,11 +819,11 @@ export function openApprovalModal(prompt, toolCallId, toolName) {
   dialog.querySelector(".chat-approval-modal__tool-name").textContent =
     toolName;
   dialog.querySelector(".chat-approval-modal__button--allow").textContent =
-    "✓ Autoriser";
+    "✓ Allow";
   dialog.querySelector(".chat-approval-modal__button--always").textContent =
-    "✓ Toujours pour cette session";
+    "✓ Always for this session";
   dialog.querySelector(".chat-approval-modal__button--deny").textContent =
-    "✕ Refuser";
+    "✕ Deny";
   // Set the entry to pending before dispatching so the buttons are
   // visible and the modal stays open.
   const entry = document.querySelector(
@@ -864,7 +864,7 @@ export function applyRoundPaused(evt) {
   // The server pauses on the FIRST gated call and silently drops the
   // other tool_calls of the round (tool_loop.rs "dropped silently").
   // Those entries would stay `data-state="pending"` forever, keeping
-  // a stale "N en attente d'autorisation" in the footer even after
+  // a stale "N awaiting approval" in the footer even after
   // the user decides — mark them cancelled and refresh the count.
   // The gated entry itself is already "needs-approval" (its
   // tool_result frame arrived just before this one) and is skipped.
@@ -1042,10 +1042,10 @@ export function buildWeatherCard(data, mode) {
     // with humidity/UV made it easy to miss.
     const metaEl = document.createElement("div");
     metaEl.className = "chat-weather-card__meta";
-    const feelsItem = makeMetaItem("Ressenti", `${safeNum(current.feels_like_c)} °C`);
+    const feelsItem = makeMetaItem("Feels like", `${safeNum(current.feels_like_c)} °C`);
     if (feelsItem) metaEl.appendChild(feelsItem);
     if (current.humidity) {
-      metaEl.appendChild(makeMetaItem("Humidité", `${safeNum(current.humidity)} %`));
+      metaEl.appendChild(makeMetaItem("Humidity", `${safeNum(current.humidity)} %`));
     }
     if (current.uv) {
       metaEl.appendChild(makeMetaItem("UV", String(safeNum(current.uv))));
@@ -1161,7 +1161,7 @@ export function setAssistantToolPending(assistantEl, loading) {
     assistantEl.classList.add("chat-message--tool-pending");
     const el = document.createElement("div");
     el.className = "chat-message__tool-loading";
-    el.textContent = "Préparation de la réponse\u2026";
+    el.textContent = "Preparing the response\u2026";
     assistantEl.appendChild(el);
     // Tracked so `applyMarkdown`'s innerHTML reset can re-mount it
     // while the pending state is active (cleared on the way out).
@@ -1227,9 +1227,9 @@ export function finalizeAssistantForToolResult(toolBubble, assistantEl) {
   }
   const hint = document.createElement("span");
   hint.className = "chat-message__weather-hint";
-  hint.textContent = "\u{1F324} Détails ci-dessous.";
+  hint.textContent = "\u{1F324} Details below.";
   // Insert the hint directly before the weather card so the visible
-  // flow reads: [tool trace] → ["Détails ci-dessous."] → [weather
+  // flow reads: [tool trace] → ["Details below."] → [weather
   // card] → [🔊]. The user explicitly asked for the card to come
   // after the hint — appending at the end would push the card above
   // the hint, which inverts the contract. Falls back to appendChild
