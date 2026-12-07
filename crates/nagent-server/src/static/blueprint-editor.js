@@ -461,18 +461,17 @@
     renderAll();
   }
 
-  function modelOptions() {
+  function modelGroups() {
     const feats = window.__nagentFeatures || {};
-    const groups = Array.isArray(feats.llm_model_groups) && feats.llm_model_groups.length > 0
-      ? feats.llm_model_groups
-      : [{ provider: "internal", label: "Internal", models: (feats.llm_models || []).map((id) => ({ id, full_id: `internal/${id}` })) }];
-    const out = [];
-    for (const g of groups) {
-      for (const m of g.models || []) {
-        out.push({ value: m.full_id || `${g.provider}/${m.id}`, label: `${m.full_id || m.id}` });
-      }
+    if (Array.isArray(feats.llm_model_groups) && feats.llm_model_groups.length > 0) {
+      return feats.llm_model_groups.map((g) => ({
+        provider: g.provider,
+        scope: g.scope,
+        label: g.label,
+        models: (g.models || []).slice(),
+      }));
     }
-    return out;
+    return [{ provider: "internal", label: "Internal", models: (feats.llm_models || []).map((id) => ({ id, full_id: `internal/${id}` })) }];
   }
 
   function inspectorFields(node, cfg) {
@@ -496,11 +495,25 @@
       fields.push({ key: "query", type: "text", label: "Query (search)", value: cfg.query || "" });
       fields.push({ key: "limit", type: "number", label: "Limit (search)", value: cfg.limit ?? "", placeholder: "10" });
     } else if (node.type === "llm.prompt") {
-      const models = modelOptions();
-      if (cfg.model && !models.some((m) => m.value === cfg.model)) {
-        models.push({ value: cfg.model, label: cfg.model });
+      const groups = modelGroups();
+      const options = [];
+      for (const g of groups) {
+        for (const m of g.models || []) {
+          options.push({ value: m.full_id || `${g.provider}/${m.id}`, label: m.full_id || m.id });
+        }
       }
-      fields.push({ key: "model", type: "select", label: "Model (provider/model)", value: cfg.model || (models[0] && models[0].value) || "", options: models });
+      if (cfg.model && !options.some((o) => o.value === cfg.model)) {
+        groups[0].models.push({ id: cfg.model, full_id: cfg.model });
+        options.push({ value: cfg.model, label: cfg.model });
+      }
+      fields.push({
+        key: "model",
+        type: "model",
+        label: "Model (provider/model)",
+        value: cfg.model || (options[0] && options[0].value) || "",
+        options,
+        groups,
+      });
       fields.push({ key: "system", type: "textarea", label: "System prompt (optional)", value: cfg.system || "", rows: 3 });
       fields.push({ key: "template", type: "textarea", label: "Template — {{port}} injects upstream outputs", value: cfg.template || "", rows: 6, id: "bp-inspector-template", spellcheck: false });
       fields.push({ key: "temperature", type: "number", label: "Temperature (0-2, optional)", value: cfg.temperature ?? "", placeholder: "0.7" });

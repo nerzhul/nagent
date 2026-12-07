@@ -7919,6 +7919,20 @@ dialog.confirm-dialog[open]::backdrop {
   margin-bottom: 0.6rem;
 }
 
+.bp-inspector-field .chat-model-btn {
+  width: 100%;
+  max-width: none;
+  text-align: left;
+}
+
+.bp-inspector-field .chat-model-dropdown {
+  top: calc(100% + 0.4rem);
+  bottom: auto;
+  width: 100%;
+  min-width: 16rem;
+  max-height: 18rem;
+}
+
 #bp-inspector-template {
   font-family: var(--font-mono);
   font-size: 0.78rem;

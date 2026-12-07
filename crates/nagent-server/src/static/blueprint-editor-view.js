@@ -34,6 +34,7 @@ const BpTitle = {
 const inspectorState = reactive({ model: null, empty: "" });
 
 const BpInspector = {
+  components: {},
   setup() {
     function num(v) {
       const t = String(v).trim();
@@ -48,7 +49,12 @@ const BpInspector = {
       f.value = ev.target.value;
       inspectorState.model?.onField?.(f.key, ev.target.value);
     }
-    return { inspectorState, onInput, onChange };
+    function onModelPick(f, v) {
+      f.value = v;
+      inspectorState.model?.onField?.(f.key, v);
+    }
+    const hasModelCombo = computed(() => !!window.__nagentModelComboComponent);
+    return { inspectorState, onInput, onChange, onModelPick, hasModelCombo };
   },
   template: `
     <div class="bp-inspector-inner">
@@ -58,6 +64,12 @@ const BpInspector = {
         <label v-for="f in inspectorState.model.fields" :key="f.key" class="tasks-field bp-inspector-field">
           <span>{{ f.label }}</span>
           <textarea v-if="f.type === 'textarea'" :id="f.id || null" :rows="f.rows || 4" :spellcheck="f.spellcheck ?? true" :value="f.value" @input="onInput(f, $event)"></textarea>
+          <template v-else-if="f.type === 'model'">
+            <ModelCombo v-if="hasModelCombo" id-prefix="bp-model" :groups="f.groups" :value="f.value" @change="onModelPick(f, $event)" />
+            <select v-else data-combo-skip :value="f.value" @change="onChange(f, $event)">
+              <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+          </template>
           <select v-else-if="f.type === 'select'" data-combo-skip :value="f.value" @change="onChange(f, $event)">
             <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
@@ -97,6 +109,9 @@ function mountBpEditorView() {
   mountApp("#bp-palette", BpPalette);
   mountApp("#bp-editor-status", BpStatus);
   mountApp("#bp-editor-title", BpTitle);
+  // Resolved at mount time (all modules have evaluated by then) so the
+  // inspector never hard-depends on another module's export at link time.
+  BpInspector.components = { ModelCombo: window.__nagentModelComboComponent || null };
   mountApp("#bp-inspector", BpInspector);
 }
 
