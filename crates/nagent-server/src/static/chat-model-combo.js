@@ -118,6 +118,13 @@ const ModelCombo = {
 function mountModelCombo() {
   const select = document.getElementById("chat-model");
   if (!select) return;
+  // Shell scripts are cloned nodes, so they do not run in document
+  // order: this module can evaluate before chat-composer-view.js, whose
+  // mount replaces #chat-form's children with the Vue template. Mounting
+  // now would attach the combo to a node that mount is about to discard
+  // (the pill then renders empty). Wait for the composer app instead.
+  const form = document.getElementById("chat-form");
+  if (form && !form.__vue_app__) return;
   mountApp("#chat-model-combo", ModelCombo, { select });
 }
 
@@ -129,4 +136,5 @@ export function syncModelButton() {
 }
 
 window.addEventListener("app-shell-mounted", mountModelCombo);
+window.addEventListener("nagent:composer-mounted", mountModelCombo);
 mountModelCombo();

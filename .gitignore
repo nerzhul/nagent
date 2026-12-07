@@ -38,3 +38,5 @@ kustomize-build/
 crates/stt-server/src/static/version.txt
 
 .kilo/kilo.jsonc
+
+tmp/

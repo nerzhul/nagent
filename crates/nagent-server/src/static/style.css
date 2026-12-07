@@ -5971,10 +5971,29 @@ kbd {
    * single visual cue. */
   content: "▾";
   position: relative;
-  margin-left: -0.9rem;
+  margin-left: 0.15rem;
   color: var(--fg-mute);
   font-size: 0.7rem;
   pointer-events: none;
+}
+/* The Vue combo button is the visible control inside the pill: the
+ * wrap already provides border, background and the ::before/::after
+ * glyphs, so the button keeps only its label text. */
+#chat-form > .chat-model .chat-model-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 500;
+  color: var(--fg);
+  cursor: pointer;
+}
+/* The pill sits at the right edge of the form row; anchor the
+ * dropdown's right edge to it so a wide option list does not
+ * overflow the viewport. */
+#chat-form > .chat-model .chat-model-dropdown {
+  left: auto;
+  right: 0;
 }
 /* Prefix the select with a cube glyph via the label's ::before,
  * matching llama.cpp's "📦 model" pattern. */

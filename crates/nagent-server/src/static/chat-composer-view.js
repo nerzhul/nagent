@@ -184,6 +184,10 @@ function mountComposerView() {
     hostEl.addEventListener("submit", onSubmit);
   }
   mountApp(el, ComposerView);
+  // The mount replaces #chat-form's children with the Vue template, so
+  // any app mounted on a child before this point (e.g. the model combo)
+  // is left on a detached node. Tell late mounts the fresh DOM is ready.
+  window.dispatchEvent(new CustomEvent("nagent:composer-mounted"));
 }
 
 window.addEventListener("app-shell-mounted", mountComposerView);
