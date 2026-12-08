@@ -404,9 +404,12 @@ fronted by a documents panel (`.chat-sidebar`) and a chat-main area.
   `[default_model]` on any failure so the dropdown is never empty.
 - `#chat-clear` wipes the current session.
 - `#chat-status` mirrors the same status-pill semantics as Transcript.
-- `#chat-location-pill` (hidden until geolocation is granted and a
-  position cached): navigates to the Settings tab → Privacy &
-  context section for location management (see §4.4a).
+- `#chat-location-pill`: lives in the prompt bar next to the model
+  picker (not in the header). With no cached position its click runs
+  the geolocation opt-in; once a position is cached it shows
+  `±<accuracy> m · <age> ago` and navigates to the Settings tab →
+  Privacy & context section for location management (see §4.4a).
+  Hidden outright when `window.isSecureContext === false`.
 
 ### 4.3 Audio controls (Discussion-specific)
 
@@ -625,11 +628,14 @@ falling back to defaults.
   - **`/`**: opens the task autocomplete (see §1.4); selecting a `/name`
     opens the referenced blueprint's run view prefilled with the task's
     stored params — it does not fill the composer.
-- `#chat-location-share`: opt-in button that calls
-  `navigator.geolocation.getCurrentPosition` on first click. Hidden
-  once a position is cached (the header pill + Settings-tab
-  controls take over, see §4.4a); hidden outright when
-  `window.isSecureContext === false` (e.g. plain-HTTP LAN deploy).
+- `#chat-location-pill`: the single location affordance in the
+  composer action row, right after the model picker. First click
+  calls `navigator.geolocation.getCurrentPosition` (opt-in); once a
+  position is cached the pill shows its accuracy/age and opens the
+  Settings-tab Privacy controls on click (see §4.4a). Hidden
+  outright when `window.isSecureContext === false` (e.g. plain-HTTP
+  LAN deploy). The old footer `#chat-location-share` button was
+  removed — the pill replaces it.
 - `#chat-record-btn` (mic toggle): shared `AudioCapture` instance
   routed to chat. The mic closes (`audioCapture.stop()`) as soon as
   the FinalTranscript triggers the LLM request; the user can re-click
@@ -1230,10 +1236,10 @@ Behaviour:
   reaches the upstream model.
 - `formatRelativeTime` caps at "1d+" so a multi-day-stale value stays
   short.
-- The initial opt-in path is the `#chat-location-share` button in the
-  form footer; once granted, the header pill becomes the visible
-  affordance and the Settings-tab Privacy controls (see §4.4a)
-  expose toggle / refresh / forget.
+- The initial opt-in path is the `#chat-location-pill` in the
+  composer action row (next to the model picker); once granted, the
+  same pill shows the cached accuracy/age and the Settings-tab
+  Privacy controls (see §4.4a) expose toggle / refresh / forget.
 
 ## 6. Vendored assets
 

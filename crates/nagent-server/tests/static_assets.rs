@@ -2303,7 +2303,7 @@ async fn chat_js_wire_once_guards_survive_shell_reclones() {
     for expando in [
         "form.__nagentWired",
         "btn.__nagentWired",
-        "shareBtn.__nagentWired",
+        "pill.__nagentWired",
     ] {
         assert!(
             js.contains(expando),
