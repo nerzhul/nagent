@@ -19,6 +19,7 @@ use crate::config::scheduler::SchedulerConfig;
 use crate::config::shortcut_oauth::ShortcutOAuthConfig;
 use crate::config::trusted_proxies::TrustedProxiesConfig;
 use crate::config::voice_external::VoiceConfig;
+use crate::config::webhooks::WebhooksConfig;
 use crate::config::x_oauth::XOAuthConfig;
 
 /// Runtime configuration of the server.
@@ -79,6 +80,12 @@ pub struct Config {
     /// are mounted and the boot supervisor is spawned. Requires
     /// `blueprints` to be on (schedules run tasks).
     pub scheduler: SchedulerConfig,
+    /// Inbound webhook receiver `POST /api/webhooks/:source` (plan
+    /// 1796658886857 Axis 3 §3.4 item 1, migration 0024). Master switch,
+    /// body cap and the per-source HMAC secrets. The route is mounted
+    /// only when `webhooks.enabled` AND the auth DB is reachable (the
+    /// repo → owner mapping reads the per-user vault).
+    pub webhooks: WebhooksConfig,
     /// `[server].allowed_origins` — operator-supplied allow-list
     /// for the `Origin` / `Host` header checks (plan S-2). When
     /// empty, the allow-list is derived from `bind_addr` so the
@@ -148,6 +155,7 @@ impl Config {
             BlueprintsConfig::from_env_with_toml(toml.and_then(|t| t.blueprints.as_ref()))?;
         let scheduler =
             SchedulerConfig::from_env_with_toml(toml.and_then(|t| t.scheduler.as_ref()))?;
+        let webhooks = WebhooksConfig::from_env_with_toml(toml.and_then(|t| t.webhooks.as_ref()))?;
         let allowed_origins = AllowedOriginsConfig::from_env_with_toml(
             server.and_then(|s| s.allowed_origins.as_ref()),
         )?;
@@ -171,6 +179,7 @@ impl Config {
             documents,
             blueprints,
             scheduler,
+            webhooks,
             allowed_origins,
             x_oauth,
             shortcut_oauth,

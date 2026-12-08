@@ -1,6 +1,7 @@
-//! GitHub agent family (plan 1795597719368) — eleven **read-only**
-//! chat tools over the GitHub REST API with the calling user's
-//! personal access token(s):
+//! GitHub agent family (plan 1795597719368, extended by plan
+//! 1795894436141 and plan 1796022909851 gap G2) — twenty-two
+//! **read-only** chat tools over the GitHub REST API with the
+//! calling user's personal access token(s):
 //!
 //! | Tool | Endpoint |
 //! | --- | --- |
@@ -24,6 +25,8 @@
 //! | `github_search_code` | `GET /search/code` (requires `repo:` in the query) |
 //! | `github_list_org_repos` | `GET /orgs/{org}/repos` |
 //! | `github_get_commit` | `GET /repos/{owner}/{repo}/commits/{sha}` |
+//! | `github_list_workflow_runs` | `GET /repos/{owner}/{repo}/actions/runs` (or `/actions/workflows/{id}/runs`) |
+//! | `github_get_job_log` | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs` (302 → signed URL, followed; `actions:read`) |
 //!
 //! ## Multi-account (plan 1795793328177)
 //!
@@ -66,6 +69,7 @@ pub mod accounts;
 pub mod client;
 pub mod get_commit;
 pub mod get_issue;
+pub mod get_job_log;
 pub mod get_pr;
 pub mod get_pr_diff;
 pub mod get_pr_files;
@@ -80,6 +84,7 @@ pub mod list_pr_commits;
 pub mod list_pr_reviews;
 pub mod list_prs;
 pub mod list_repos;
+pub mod list_workflow_runs;
 pub mod me;
 pub mod read_file;
 pub mod search_code;

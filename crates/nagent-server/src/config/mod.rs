@@ -37,6 +37,7 @@ pub mod server;
 pub mod shortcut_oauth;
 pub mod trusted_proxies;
 pub mod voice_external;
+pub mod webhooks;
 pub mod x_oauth;
 
 // Re-export the TOML schema module under `crate::config::file` so the
@@ -74,6 +75,7 @@ pub use scheduler::SchedulerConfig;
 pub use shortcut_oauth::ShortcutOAuthConfig;
 pub use trusted_proxies::TrustedProxiesConfig;
 pub use voice_external::{VoiceConfig, VoiceExternalConfig};
+pub use webhooks::WebhooksConfig;
 pub use x_oauth::XOAuthConfig;
 
 /// Read an env var and return `None` for both unset and empty values.

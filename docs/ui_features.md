@@ -9,7 +9,7 @@ The UI is served as static assets from `crates/nagent-server/src/static/` and
 loaded by a single `index.html` page. There is no build step, no bundler,
 and no npm install at runtime: every JS module, CSS file, and third-party
 library is shipped as a plain file and served by the Rust static handler
-(`crates/nagent-server/src/static_assets.rs`). The page bootstraps two
+(`crates/nagent-server/src/http/static_assets.rs`). The page bootstraps two
 top-level modes — **Transcript** and **Discussion** — only one of which is
 visible at a time. When the operator enables `auth.enabled = true` on the
 server, the UI is also gated by a **global portal** so anonymous
@@ -66,16 +66,16 @@ visitors never see the chat/voice controls at all — see §8.
 
 ### 1.2 Header and version display
 
-- The header (`crates/nagent-server/src/static/index.html`) shows the app
-  title, a subtitle, and two version pills:
-  - `backend <code id="backend-version">` populated from `GET /api/version`.
-  - `frontend <code id="frontend-version-self">` populated from
+- The sidebar foot (`crates/nagent-server/src/static/index.html`) shows
+  two version pills next to the theme and collapse buttons:
+  - `backend <span id="backend-version">` populated from `GET /api/version`.
+  - `frontend <span id="frontend-version-self">` populated from
     `/static/version.txt`.
 - An **update banner** (`#update-banner`) becomes visible when the server's
   frontend version no longer matches the version served to the current
   tab (`app.js` `maybeShowUpdateBanner`). It offers a Reload button and
-  a Dismiss button; a `VERSION_POLL_MS = 30_000` interval re-checks the
-  server version.
+  a Dismiss button; a `VERSION_POLL_MS = 5 * 60 * 1000` (5 minutes)
+  interval re-checks the server version.
 
 ### 1.3 Voice oscilloscope (shared widget, per-mode placement)
 
@@ -104,7 +104,7 @@ or `AudioCapture` — only the DOM anchor changes.
 
 - A mode, **Tasks** (`#mode-tasks-btn` / `#view-tasks`), is always
   visible (no integration checkbox gates it) and sits before Settings
-  in `#mode-toggle`. Backed by `static/tasks.js` and the per-user
+  in `#mode-toggle`. Backed by `static/tasks-view.js` and the per-user
   `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:name`,
   `GET /api/tasks/:name/blueprint`, `POST /api/tasks/:name/run` (SSE).
   A task is a slug `name` pointing at one blueprint plus a stored
@@ -153,7 +153,7 @@ or `AudioCapture` — only the DOM anchor changes.
 ### 1.5 Blueprints tab (node-graph editor)
 
 - A mode, **Blueprints** (`#mode-blueprints-btn` / `#view-blueprints`),
-  always visible next to Tasks. Backed by `static/blueprints.js` (list +
+  always visible next to Tasks. Backed by `static/blueprints-view.js` (list +
   routing), `static/blueprint-editor.js` (canvas) and
   `static/blueprint-run.js` (run view), over the per-user
   `/api/blueprints*` routes (plan 1796228370881; see
@@ -212,8 +212,8 @@ or `AudioCapture` — only the DOM anchor changes.
 
 - Every view has a shareable hash route: `#/welcome`, `#/transcript`,
   `#/discussion`, `#/tasks`, `#/blueprints`, `#/settings` and
-  `#/settings/<section>` (`privacy` / `llm` / `integrations` / `mcp`),
-  plus the conditional `#/stories` and `#/prs`.
+  `#/settings/<section>` (`privacy` / `llm` / `integrations` / `mcp` /
+  `tools`), plus the conditional `#/stories` and `#/prs`.
 - `static/router.js` (included **before** `mode.js`) owns the hash side:
   `hashchange` → `__nagentMode.show(mode, section)`. A deep link present
   at load is held as `__nagentRouter.pending` and applied on
@@ -357,8 +357,9 @@ Implemented by `crates/nagent-server/src/static/app.js`. The DOM lives under
 
 ## 4. Discussion mode (chat)
 
-Implemented by `crates/nagent-server/src/static/chat.js` (~2,800 lines).
-The DOM lives under `<main id="view-discussion">`. The mode is
+Implemented by `crates/nagent-server/src/static/chat.js` (thin coordinator)
+plus the `static/chat/` module cluster (sessions, stream, render, tools,
+slash commands, …). The DOM lives under `<main id="view-discussion">`. The mode is
 fronted by a documents panel (`.chat-sidebar`) and a chat-main area.
 
 ### 4.1 Chat sessions (app sidebar sub-section)
@@ -373,8 +374,10 @@ fronted by a documents panel (`.chat-sidebar`) and a chat-main area.
   Discussion first (`ensureDiscussionMode` in `chat/sessions.js`).
 - `#chat-new-session` button to start a fresh conversation.
 - `#chat-sessions` renders the in-memory session list sorted by
-  `updatedAt` desc; each item supports **rename** (inline) and
-  **delete** (trash icon revealed on row hover). Clicking an item
+  `updatedAt` desc; each item supports **delete** (trash icon revealed on
+  row hover). There is no inline rename UI — the title is auto-derived
+  from the first user turn (`deriveTitle` / `renameSession` in
+  `chat-sessions.js`, capped at `TITLE_MAX`). Clicking an item
   switches the active session.
 - Persistence is delegated to `chat-sessions.js`:
   - `nagent.chat.sessions` → JSON `[{ id, title, createdAt, updatedAt }]`
@@ -427,8 +430,8 @@ fronted by a documents panel (`.chat-sidebar`) and a chat-main area.
 Folded into the main `<details>` rather than its own nested one.
 When `feature("llm") === false` (LLM proxy not wired on this
 server) the whole panel is hidden and the `#chat-disabled-notice`
-is shown instead (chat.js:1473-1484), so the picker never offers an
-unusable list. A reachable upstream that returns no models still
+is shown instead (`disabledNoticeEl` / `applyFeatureGates` in `chat.js`),
+so the picker never offers an unusable list. A reachable upstream that returns no models still
 keeps the panel visible — the server falls back to
 `[default_model]` and the user sees at least the configured model.
 
@@ -480,7 +483,7 @@ sibling of `#view-transcript` / `#view-discussion`; the existing
 `modechange` event already supports a third value (`"settings"`),
 so no event-bus change was needed.
 
-Four sections, in vertical rhythm with the rest of the UI
+Five sections, in vertical rhythm with the rest of the UI
 (`border-bottom: 1px solid var(--border)` dividers):
 
 - **Privacy & context** (`#settings-privacy`):
@@ -589,6 +592,13 @@ server advertises tools, naming the agents the model can call.
   in `settings-mcp.js` as document-level delegation because the
   section is cloned from `#app-shell-template` after the `/api/me`
   probe.
+- **Tools** (`#settings-tools`, plan 1796470390095): the permanent
+  tool-permission grants — `GET /api/tool-permissions` rows (tool name,
+  granted-at) with a per-row Revoke (`DELETE
+  /api/tool-permissions/:tool_name`). Hidden for anonymous users;
+  mounts nothing when the operator kill-switch
+  `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS=false` is set. Logic in
+  `static/settings-tools.js`.
 
 Persistence: every input persists to `user_preferences` via
 `PUT /api/me/preferences` (CSRF-protected, atomic full-row
@@ -612,8 +622,9 @@ falling back to defaults.
   - **Enter**: send the message.
   - **Ctrl+Enter / Shift+Enter**: insert a newline.
   - **Ctrl+Shift+D**: toggle voice recording.
-  - **`/`**: opens the saved-prompt autocomplete (see §1.4); selecting
-    an entry prefills the composer with the expanded prompt.
+  - **`/`**: opens the task autocomplete (see §1.4); selecting a `/name`
+    opens the referenced blueprint's run view prefilled with the task's
+    stored params — it does not fill the composer.
 - `#chat-location-share`: opt-in button that calls
   `navigator.geolocation.getCurrentPosition` on first click. Hidden
   once a position is cached (the header pill + Settings-tab
@@ -675,8 +686,7 @@ with a tool that has no widget renderer has no widget inset, and so on.
   the visual flow reads: reasoning → weather card → hint →
   prose → **tools footer** → 🔊. The previous layout stacked one
   per-tool trace above the prose; the compact footer (plan
-  `.kilo/plans/1791229183545-tool-bubble-footer-pill.md`,
-  "Décision A") keeps the prose as the dominant element and the
+  1791229183545, "Décision A") keeps the prose as the dominant element and the
   tools as a small status pill.
 - **Disclosure**: by default the footer is collapsed into a small
   "N outils utilisés" line. The native `<details>` chevron provides
@@ -684,9 +694,9 @@ with a tool that has no widget renderer has no widget inset, and so on.
   `<details>` so the user can dive into a specific tool without
   expanding the others.
 - **During a tool run**: the footer is open so progress is visible
-  (running spinner per entry). The footer is collapsed in
-  `streamReply`'s `finally` block (chat.js:2902-2904, which also
-  drops `chat-message--streaming`); on tool error
+  (running spinner per entry). The footer is collapsed in the stream
+  `finally` block (`chat/stream.js`, which also drops
+  `chat-message--streaming`); on tool error
   `resolveToolBubble` collapses the entry eagerly so a failed
   tool trace does not stay expanded in front of the error prose.
 - **Per-entry layout**: `<icon> <name> <status> <caption>` — the
@@ -846,7 +856,7 @@ with a tool that has no widget renderer has no widget inset, and so on.
     service; when the voice service has `[tts].enabled = false`
     (or is down), every replay button is hidden / the request
     errors surface at click time.
-- **Click semantics** (chat.js:2354-2399, `replayMessage`):
+- **Click semantics** (`replayMessage` in `chat.js`):
   - Idle → speak the full sanitised bubble text in one HTTP
     round-trip (no per-sentence streaming).
   - Clicking the *same* playing button → stop playback.
@@ -1167,7 +1177,7 @@ Implementation: `crates/nagent-server/src/static/composer-attachments.js`
      call `read_document` to read them". The block is not written
      back to `loadHistory`; the persisted `attachments` array is
      what survives a reload.
-- **Feature gate**: `applyFeatureGates()` in `chat.js:3624-3637`
+- **Feature gate**: `applyFeatureGates()` in `chat.js`
   toggles `#chat-attach-btn` and `#chat-attach-chips` on every
   `__nagentSubscribeFeatures` emit. The composer module also
   re-applies the gate (the `documents` feature flag is read from
@@ -1233,7 +1243,7 @@ with no network round-trip and no build step:
 
 - `vad/` — `@ricky0123/vad-web@0.0.31` UMD bundle (depends on
   `window.ort`).
-- `ort/` — `onnxruntime-web 1.17.0`.
+- `ort/` — `onnxruntime-web 1.22.0`.
 - `marked/` — `marked` (Markdown parser).
 - `sanitize/` — `DOMPurify` (HTML sanitiser).
 - `katex/` — KaTeX (math), including `auto-render` and WOFF2 fonts
@@ -1294,9 +1304,12 @@ from `chat.js` on boot.
 
 ### 7.4 Visual theme
 
-- Dark theme by default (`:root` defines `--bg`, `--fg`, `--accent`,
-  `--accent-2`, `--error`, `--ok`, `--border`, plus mono and sans
-  font stacks) in `crates/nagent-server/src/static/style.css`.
+- Theme defaults to `auto`: `prefers-color-scheme: light` resolves to the
+  light palette, anything else to dark. `:root` defines the dark palette
+  (`--bg`, `--fg`, `--accent`, `--accent-2`, `--error`, `--ok`,
+  `--border`, plus mono and sans font stacks) in
+  `crates/nagent-server/src/static/style.css`, overridden by the
+  `[data-theme="light"]` palette (and highlight.js light overrides).
 - `theme.js` supports `auto` / `light` / `dark` (persisted in
   `localStorage["nagent.theme"]`; `auto` follows
   `prefers-color-scheme`), and the sidebar theme button
@@ -1311,8 +1324,8 @@ DevTools — the chat/voice controls. The portal is implemented as
 a coordination between three files:
 
 - `crates/nagent-server/src/static/index.html` — the HTML shell.
-- `crates/nagent-server/src/static/auth.js` — the only script
-  loaded directly in the body, owns the probe + login form +
+- `crates/nagent-server/src/static/auth.js` — the boot script loaded
+  directly in the body, owns the probe + login form +
   template mount/unmount lifecycle.
 - `crates/nagent-server/src/static/app.js` — runs *inside* the
   cloned template, renders the auth pill, dispatches the
@@ -1324,37 +1337,60 @@ the template split.
 
 ### 8.1 DOM absence (template split)
 
-The page body has three top-level children:
+The page body hosts the login `<dialog>`, the empty `<div
+id="app-root">` mount point, the `<template
+id="app-shell-template">` carrying the whole app shell, plus a
+few body-level hosts and support modules that must exist before
+(or independently of) the clone:
 
 ```html
 <body>
   <dialog id="login-modal">…</dialog>           <!-- always in DOM -->
   <div id="app-root"></div>                     <!-- empty mount point -->
   <template id="app-shell-template">
-    <header>…</header>                          <!-- chat/voice UI -->
-    <main id="view-transcript">…</main>
-    <main id="view-discussion">…</main>
-    <div id="shortcuts-modal">…</div>
+    <div id="app-shell">
+      <aside id="app-sidebar">…</aside>          <!-- mode toggle, auth pill, versions -->
+      <div id="app-main">
+        <main id="view-welcome">…</main>
+        <main id="view-transcript">…</main>
+        <main id="view-discussion">…</main>
+        … (tasks / blueprints / settings / stories / prs views) …
+        <div id="shortcuts-modal">…</div>
+      </div>
+    </div>
+    <script src="/static/router.js" defer></script>
     <script src="/static/mode.js" defer></script>
     <script type="module" src="/static/chat.js"></script>
     <script type="module" src="/static/app.js"></script>
     <script type="module" src="/static/shortcuts.js"></script>
+    …
   </template>
+  <div id="vue-dialog-host"></div>
+  <div id="vue-picker-host"></div>
+  <div id="integration-editor-host" hidden>…</div>
+  <dialog id="chat-approval-modal">…</dialog>
+  <div id="settings-export-host"><dialog id="settings-export-dialog">…</dialog></div>
+  <script type="module" src="/static/vue-components.js"></script>
   <script type="module" src="/static/auth.js"></script>
+  <script type="module" src="/static/integrations.js"></script>
+  … (settings / documents / composer support modules) …
 </body>
 ```
 
 The login `<dialog>` sits outside the template because
 `auth.js` needs to show it *before* the rest of the UI exists.
-Everything else — the header (with the auth pill, the mode
-toggle, the version line), both mode views, the shortcuts help
-modal, and every UI script other than `auth.js` — lives inside
-`<template id="app-shell-template">`. While the template is
+The app shell itself — sidebar (auth pill, mode toggle, version
+line), every `<main id="view-*">`, the shortcuts modal, and the
+UI scripts that only make sense once the shell is mounted —
+lives inside `<template id="app-shell-template">`; the body-level
+modules are the shared dialog/picker hosts and the views that
+`auth.js` and the shell mount into. While the template is
 inert, its content is **not in the document tree**: a logged-out
 visitor inspecting the page in DevTools sees only the empty
-mount point and the login dialog. The chat controls, voice
-graph, transcript list, and chat input do not exist in the DOM
-and cannot be queried, clicked, or leaked via a screenshot tool.
+mount point, the login dialog, and the body-level hosts. The
+chat controls, voice graph, transcript list, and chat input do
+not exist in the DOM and cannot be queried, clicked, or leaked
+via a screenshot tool.
 
 The template is paired with a static-assets test
 (`index_html_wraps_app_shell_in_template` in
@@ -1501,6 +1537,6 @@ reasonable reader might assume they are:
   tags are received but not surfaced.
 - No drag-and-drop file upload for transcription.
 - No custom system prompt presets library (saved chat prompts — the
-  Recurring tasks tab, §1.4 — exist, but they are user messages, not
+  Tasks tab, §1.4 — exist, but they are user messages, not
   system-prompt presets).
 - No multi-model concurrent comparison.

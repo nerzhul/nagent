@@ -555,6 +555,15 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::scheduler::start_supervisor(s);
     }
 
+    // ---- Webhooks receiver (plan 1796658886857 Axis 3 §3.4 item 1) -----
+    //
+    // Public route (the HMAC signature is the credential), but the
+    // repo → owner mapping reads the per-user vault, so the state needs
+    // the auth DB and is `None` (route unmounted) without it.
+    let webhooks_state = auth_store.clone().and_then(|store| {
+        crate::webhooks::build_webhooks_state(&cfg.webhooks, store, &cfg.rate_limit)
+    });
+
     Ok(Arc::new(AppState {
         llm,
         agents,
@@ -568,6 +577,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         discovered_tools: DiscoveredTools::new(),
         blueprints: blueprints_state,
         scheduler: scheduler_state,
+        webhooks: webhooks_state,
         config: cfg,
     }))
 }

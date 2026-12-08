@@ -1843,8 +1843,22 @@
       </div>
     </div>
   </div>
+  <div id="command-palette" class="command-palette" role="dialog"
+       aria-modal="true" aria-label="Command palette"
+       aria-hidden="true" hidden>
+    <div class="command-palette-card" role="document">
+      <input id="command-palette-input" type="text" autocomplete="off"
+             spellcheck="false" placeholder="Type a command or search…"
+             aria-label="Search commands" />
+      <ul id="command-palette-list" role="listbox" aria-label="Commands"></ul>
+      <p class="command-palette-foot">
+        <kbd>↑</kbd> <kbd>↓</kbd> navigate · <kbd>Enter</kbd> run · <kbd>Esc</kbd> close
+      </p>
+    </div>
+  </div>
   <script type="module" src="/static/shortcuts-view.js"></script>
   <script type="module" src="/static/shortcuts.js"></script>
+  <script type="module" src="/static/command-palette.js"></script>
   </template>
 
   <!--

@@ -92,6 +92,36 @@ pub fn project_review(r: &Value, max_body_bytes: usize) -> Value {
     })
 }
 
+/// Project one workflow run from the `workflow_runs` array of
+/// `GET /repos/{o}/{r}/actions/runs` (or the workflow-scoped
+/// `/actions/workflows/{id}/runs` variant) — plan 1796022909851
+/// gap G2. Long string fields (`name`, `head_branch`) are capped
+/// at `max_body_bytes`.
+pub fn project_workflow_run(r: &Value, max_body_bytes: usize) -> Value {
+    json!({
+        "id": r.get("id"),
+        "run_id": r.get("run_id"),
+        "name": cap_value(&r.get("name").cloned().unwrap_or(Value::Null), max_body_bytes),
+        "head_branch": cap_value(&r.get("head_branch").cloned().unwrap_or(Value::Null), max_body_bytes),
+        "head_sha": r.get("head_sha"),
+        "status": r.get("status"),
+        "conclusion": r.get("conclusion"),
+        "run_number": r.get("run_number"),
+        "run_attempt": r.get("run_attempt"),
+        "event": r.get("event"),
+        "workflow_id": r.get("workflow_id"),
+        "actor": r
+            .get("actor")
+            .and_then(|a| a.get("login"))
+            .cloned()
+            .unwrap_or(Value::Null),
+        "run_started_at": r.get("run_started_at"),
+        "created_at": r.get("created_at"),
+        "updated_at": r.get("updated_at"),
+        "html_url": r.get("html_url"),
+    })
+}
+
 /// Project one review comment from
 /// `GET /repos/{o}/{r}/pulls/{n}/comments` or the issue-comments
 /// endpoint — the shapes overlap. `body` and `diff_hunk` are

@@ -240,6 +240,12 @@ impl RateLimitPolicy {
     pub fn llm(per_min: u32) -> Self {
         Self::new(per_min)
     }
+
+    /// Build an inbound-webhook policy from the configured
+    /// `webhooks_per_min` (plan 1796658886857 Axis 3 §3.4 item 1).
+    pub fn webhooks(per_min: u32) -> Self {
+        Self::new(per_min)
+    }
 }
 
 /// Helper used by tests / callers that hold a `SocketAddr` and want to

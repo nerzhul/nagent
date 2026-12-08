@@ -255,6 +255,11 @@ pub struct AppState {
     /// Cron scheduler over tasks (plan 1796658886857 Axis 3).
     /// `None` when `[scheduler].enabled = false` or blueprints are off.
     pub scheduler: Option<crate::scheduler::SchedulerState>,
+    /// Inbound webhook receiver `POST /api/webhooks/:source` (plan
+    /// 1796658886857 Axis 3 §3.4 item 1, migration 0024). `None` when
+    /// `[webhooks].enabled = false` or there is no auth DB (the repo →
+    /// owner mapping reads the per-user vault).
+    pub webhooks: Option<crate::webhooks::WebhooksState>,
     pub config: Arc<Config>,
 }
 
@@ -300,6 +305,10 @@ impl std::fmt::Debug for AppState {
             .field(
                 "scheduler",
                 &self.scheduler.as_ref().map(|_| "<SchedulerState>"),
+            )
+            .field(
+                "webhooks",
+                &self.webhooks.as_ref().map(|_| "<WebhooksState>"),
             )
             .field("config", &self.config)
             .finish()
@@ -360,6 +369,15 @@ impl FromRef<Arc<AppState>> for crate::scheduler::SchedulerState {
             .scheduler
             .clone()
             .expect("scheduler handler reached without a SchedulerState on AppState")
+    }
+}
+
+impl FromRef<Arc<AppState>> for crate::webhooks::WebhooksState {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        state
+            .webhooks
+            .clone()
+            .expect("webhook handler reached without a WebhooksState on AppState")
     }
 }
 

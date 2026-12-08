@@ -82,6 +82,7 @@ pub mod state;
 pub mod testing;
 pub mod tool_permissions;
 pub mod version;
+pub mod webhooks;
 
 /// Convenience alias for the per-agent section of `Config`.
 pub type AgentsConfig = config::AgentConfig;

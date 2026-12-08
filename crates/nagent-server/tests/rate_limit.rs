@@ -107,7 +107,10 @@ async fn llm_loopback_bypass_lets_through_any_request_count() {
     // Loopback must not be throttled, regardless of how low the
     // budget is. We pick `LLM_RATE_PER_MIN=1` so a single request
     // would normally exhaust the bucket.
-    let cfg = RateLimitConfig { llm_per_min: 1 };
+    let cfg = RateLimitConfig {
+        llm_per_min: 1,
+        ..Default::default()
+    };
     let (url, _llm) = start_test_server_with(true, cfg).await;
 
     // Ten requests from the loopback test harness. Each will fail
@@ -139,7 +142,10 @@ async fn llm_rate_limit_middleware_is_wired_in() {
     // from a non-loopback address inside an axum test, but we *can*
     // verify the middleware is present and applied by inspecting the
     // shared limiter: it should be drained after one request.
-    let cfg = RateLimitConfig { llm_per_min: 1 };
+    let cfg = RateLimitConfig {
+        llm_per_min: 1,
+        ..Default::default()
+    };
     let (url, llm) = start_test_server_with(true, cfg).await;
 
     // Pre-flight: limiter is full.
@@ -179,7 +185,10 @@ async fn llm_rate_limit_middleware_is_wired_in() {
 async fn http_get_healthz_is_not_rate_limited() {
     // The LLM rate-limit middleware is mounted only on the `/v1/*`
     // sub-router, so a flooded `/healthz` still answers 200.
-    let cfg = RateLimitConfig { llm_per_min: 1 };
+    let cfg = RateLimitConfig {
+        llm_per_min: 1,
+        ..Default::default()
+    };
     let (url, _llm) = start_test_server_with(false, cfg).await;
 
     for _ in 0..5 {

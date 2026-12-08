@@ -34,6 +34,7 @@ const groups = [
     title: "Global",
     items: [
       item([["?"]], "Open this help"),
+      item([["mod", "K"]], "Open the command palette (views, chats, tasks, blueprints, settings)"),
       item([["Esc"]], "Close this help, or stop an in-flight chat reply"),
       item([["mod", "S"]], "Export the current transcript as <code>.txt</code>"),
     ],

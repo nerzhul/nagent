@@ -127,5 +127,7 @@ approve/deny route lands with blueprints v2); the `report =
 through the persisted `blueprint_runs` row (visible in the Runs view)
 until the `output.chat_session` node ships; no server→browser push
 (the server has no WebSocket — the Tasks/Runs UI polls). Webhook
-triggers (`source = "webhook"`) arrive with the GitHub webhook
-receiver (Axis 3, phase 2).
+deliveries are already accepted by `POST /api/webhooks/github` (see
+[`docs/webhooks.md`](webhooks.md)) and parked as `pending`
+`webhook_events` rows; draining them into `source = "webhook"` runs is
+the next step.

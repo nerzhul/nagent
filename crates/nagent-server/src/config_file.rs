@@ -151,6 +151,11 @@ pub struct TomlConfig {
     /// [`TomlSchedulerConfig`] and [`crate::config::SchedulerConfig`].
     #[serde(default)]
     pub scheduler: Option<TomlSchedulerConfig>,
+    /// Inbound webhook receiver knobs (plan 1796658886857 Axis 3 §3.4
+    /// item 1). See [`TomlWebhooksConfig`] and
+    /// [`crate::config::WebhooksConfig`].
+    #[serde(default)]
+    pub webhooks: Option<TomlWebhooksConfig>,
     /// X OAuth 2.0 PKCE flow config (plan 1790695073418). Top-level
     /// (not under `[auth.*]`) because the X flow is a per-user
     /// integration, not a nagent login backend. Always parsed so a
@@ -809,6 +814,7 @@ pub struct TomlLimitsConfig {
 #[serde(deny_unknown_fields)]
 pub struct TomlRateLimitConfig {
     pub llm_per_min: Option<u32>,
+    pub webhooks_per_min: Option<u32>,
 }
 
 /// `Origin` / `Host` allow-list (plan S-2). Mirrors
@@ -1078,6 +1084,34 @@ fn merge_toml_scheduler(
     }
 }
 
+/// `[webhooks]` TOML section (plan 1796658886857 Axis 3 §3.4 item 1).
+/// See [`crate::config::WebhooksConfig`]. The `github_secret` is the
+/// HMAC secret configured on the GitHub webhook — it is operator-level,
+/// never a user credential, and never logged (AGENTS.md §6).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlWebhooksConfig {
+    pub enabled: Option<bool>,
+    pub max_body_bytes: Option<usize>,
+    pub github_secret: Option<String>,
+}
+
+fn merge_toml_webhooks(
+    earlier: Option<&TomlWebhooksConfig>,
+    later: Option<&TomlWebhooksConfig>,
+) -> Option<TomlWebhooksConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlWebhooksConfig {
+            enabled: l.enabled.or(e.enabled),
+            max_body_bytes: l.max_body_bytes.or(e.max_body_bytes),
+            github_secret: l.github_secret.clone().or(e.github_secret.clone()),
+        }),
+    }
+}
+
 fn merge_toml_blueprints(
     earlier: Option<&TomlBlueprintsConfig>,
     later: Option<&TomlBlueprintsConfig>,
@@ -1137,6 +1171,7 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         documents: merge_toml_documents(earlier.documents.as_ref(), later.documents.as_ref()),
         blueprints: merge_toml_blueprints(earlier.blueprints.as_ref(), later.blueprints.as_ref()),
         scheduler: merge_toml_scheduler(earlier.scheduler.as_ref(), later.scheduler.as_ref()),
+        webhooks: merge_toml_webhooks(earlier.webhooks.as_ref(), later.webhooks.as_ref()),
         x_oauth: merge_toml_x_oauth(earlier.x_oauth.as_ref(), later.x_oauth.as_ref()),
         shortcut_oauth: merge_toml_shortcut_oauth(
             earlier.shortcut_oauth.as_ref(),
@@ -1288,6 +1323,7 @@ fn merge_toml_rate_limits(
         (None, Some(l)) => Some(l.clone()),
         (Some(e), Some(l)) => Some(TomlRateLimitConfig {
             llm_per_min: l.llm_per_min.or(e.llm_per_min),
+            webhooks_per_min: l.webhooks_per_min.or(e.webhooks_per_min),
         }),
     }
 }

@@ -66,7 +66,8 @@ pub use project::{
     extract_shortcut_story_ids, first_line, is_shortcut_app_comment, project_code_hit,
     project_commit_detail, project_file_change, project_issue_comment, project_pr_commit,
     project_pr_detail, project_pr_row, project_repo_list_item, project_repo_summary,
-    project_review, project_review_comment, project_tree_entries, url_matches_pr,
+    project_review, project_review_comment, project_tree_entries, project_workflow_run,
+    url_matches_pr,
 };
 
 /// Errors surfaced by [`GithubClient`]. `nagent-agents` maps

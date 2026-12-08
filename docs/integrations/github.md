@@ -1,7 +1,7 @@
 # GitHub integration (read-only)
 
 The `github-agent` cargo feature adds a per-user **GitHub**
-integration and twenty **read-only** chat tools over the GitHub
+integration and twenty-two **read-only** chat tools over the GitHub
 REST API:
 
 | Tool | GitHub endpoint | Args |
@@ -26,6 +26,8 @@ REST API:
 | `github_search_code` | `GET /search/code` | `query` (**must** contain `repo:owner/name`), `limit?` |
 | `github_list_org_repos` | `GET /orgs/{org}/repos` | `org`, `type?`, `limit?` |
 | `github_get_commit` | `GET /repos/{owner}/{repo}/commits/{sha}` | `repo`, `sha` — files + patch capped like PR files |
+| `github_list_workflow_runs` | `GET /repos/{owner}/{repo}/actions/runs` (or `GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs`) | `repo`, `workflow_id?` (file name or numeric id), `branch?`, `event?`, `status?` (run status or conclusion: `completed`, `failure`, `success`, …), `limit?` (default 20, cap 100) |
+| `github_get_job_log` | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs` — GitHub answers `302` to a signed URL, followed by the client | `repo`, `job_id` — raw log capped at `max_body_bytes` with a `truncated` flag |
 
 Every tool also takes an optional `account?` argument (a name from
 `github_list_accounts`, `"default"`, or — on the account-scoped
@@ -53,11 +55,18 @@ returns "unknown tool" if a model tries to call them.
 1. Create a personal access token at
    <https://github.com/settings/tokens>:
    - **classic PAT** with scopes `read:user` + `repo` (the
-     `repo` scope is required for private repos), or
+     `repo` scope is required for private repos; it also covers
+     Actions on those repos — add `actions:read` if you use a
+     token scoped tighter than `repo`), or
    - **fine-grained PAT** with `Account permissions → Email
      addresses: read`, `Profile: read`, and
      `Contents: read` / `Issues: read` / `Pull requests: read`
-     / `Metadata: read` on the repos you want to expose.
+     / `Metadata: read` / **`Actions: read`** on the repos you
+     want to expose (`Actions: read` is required by
+     `github_list_workflow_runs` and `github_get_job_log` to read
+     CI runs and job logs; the classic `repo` scope already
+     includes it). For an OAuth App, the equivalent scope is
+     `actions:read`.
 2. In Settings → Integrations, add the **GitHub** connector, paste
    the token, and run the probe. The probe calls
    `GET {base_url}/user` with the token and stores the returned

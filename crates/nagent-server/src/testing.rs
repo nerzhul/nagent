@@ -331,6 +331,13 @@ impl AppStateBuilder {
                     store,
                 )
             }),
+            webhooks: self.auth_store.clone().and_then(|store| {
+                crate::webhooks::build_webhooks_state(
+                    &self.config.webhooks,
+                    store,
+                    &self.config.rate_limit,
+                )
+            }),
             blueprints,
             config: self.config,
             #[cfg(feature = "mcp-agent")]
@@ -416,6 +423,7 @@ fn default_test_config() -> Config {
         documents: DocumentsConfig::default(),
         blueprints: crate::config::BlueprintsConfig::default(),
         scheduler: crate::config::SchedulerConfig::default(),
+        webhooks: crate::config::WebhooksConfig::default(),
         allowed_origins,
         x_oauth: crate::config::XOAuthConfig::default(),
         shortcut_oauth: crate::config::ShortcutOAuthConfig::default(),

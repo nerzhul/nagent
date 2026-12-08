@@ -66,6 +66,7 @@
 
 # [server.rate_limits]
 # llm_per_min = 30
+# webhooks_per_min = 60                 # per-IP bucket for POST /api/webhooks/:source (see docs/webhooks.md)
 
 # ---------------------------------------------------------------------------
 # Trusted-proxy CIDR list (security plan #5)
@@ -466,6 +467,10 @@
 # max_schedules_per_user = 20            # per-user schedule cap
 # background_run_slots = 1               # per-user concurrent background run slots (separate from interactive runs)
 # max_due_per_tick = 10                  # max schedules claimed per supervisor tick
+# [webhooks]                             # inbound webhook receiver (see docs/webhooks.md); requires [auth]
+# enabled = true                         # runtime gate: route not mounted when false
+# max_body_bytes = 1048576               # raw-body cap (413 above it)
+# github_secret = "…"                    # HMAC secret of the GitHub webhook (X-Hub-Signature-256); never logged
 # [auth.credentials]
 # key = "0123…64 hex chars, generate with `openssl rand -hex 32`…"
 

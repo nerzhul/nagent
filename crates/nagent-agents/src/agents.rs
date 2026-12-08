@@ -1825,6 +1825,32 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
             )))
         },
     },
+    // Plan 1796022909851 gap G2: CI observability (read-only,
+    // `actions:read` scope) so the dev loop can read its own CI
+    // failures.
+    #[cfg(feature = "github-agent")]
+    AgentDescriptor {
+        id: "github_list_workflow_runs",
+        feature: "github-agent",
+        build: |cfgs, pool| {
+            Ok(Box::new(
+                github::list_workflow_runs::ListWorkflowRunsAgent::new(github::GithubClient::new(
+                    cfgs.github.clone(),
+                    pool.public(),
+                )),
+            ))
+        },
+    },
+    #[cfg(feature = "github-agent")]
+    AgentDescriptor {
+        id: "github_get_job_log",
+        feature: "github-agent",
+        build: |cfgs, pool| {
+            Ok(Box::new(github::get_job_log::GetJobLogAgent::new(
+                github::GithubClient::new(cfgs.github.clone(), pool.public()),
+            )))
+        },
+    },
     // Plan 1795597719369: the read-only Shortcut tools plus
     // `shortcut_list_teams` / `shortcut_list_templates` (local
     // vault read) / `shortcut_create_story` (the first write

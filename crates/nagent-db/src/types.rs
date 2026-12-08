@@ -652,3 +652,32 @@ pub struct NewPendingApproval {
     pub tool_name: String,
     pub args_summary: String,
 }
+
+/// New row for the `webhook_events` table — one inbound provider
+/// delivery (plan 1796658886857 Axis 3 §3.4 item 1, migration 0024).
+/// The raw payload and the signature are never persisted (AGENTS.md
+/// §6); only the payload hash is stored.
+#[derive(Debug, Clone)]
+pub struct NewWebhookEvent {
+    pub id: Uuid,
+    pub source: String,
+    pub delivery_id: String,
+    pub payload_sha256: String,
+}
+
+/// One row of the `webhook_events` table (migration 0024).
+#[derive(Debug, Clone)]
+pub struct WebhookEventRow {
+    pub id: Uuid,
+    pub source: String,
+    pub delivery_id: String,
+    pub event: Option<String>,
+    pub repo: Option<String>,
+    pub payload_sha256: String,
+    pub user_id: Option<Uuid>,
+    /// `"pending"` | `"processed"` | `"failed"` | `"ignored"`.
+    pub status: String,
+    pub received_at: DateTime<Utc>,
+    pub processed_at: Option<DateTime<Utc>>,
+    pub error: Option<String>,
+}

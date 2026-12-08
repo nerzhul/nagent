@@ -111,7 +111,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     // submit credentials, and have ops tooling (health probes,
     // version probes) keep working. The auth login routes are
     // merged into `public` further down.
-    let public = Router::new()
+    let mut public = Router::new()
         // `/` and `/index.html` both serve the same shell; the
         // explicit alias catches crawlers / link-checkers that
         // probe `/index.html` directly.
@@ -120,6 +120,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/healthz", get(misc::healthz))
         .route("/api/version", get(misc::version_handler))
         .route("/static/*path", get(misc::static_path_handler));
+
+    // Plan 1796658886857 Axis 3 §3.4 item 1: inbound webhook receiver
+    // `POST /api/webhooks/:source`. Public on purpose — the provider's
+    // HMAC signature is the credential — with its own body cap and
+    // per-IP rate limit inside the sub-router. Mounted only when the
+    // webhooks state exists (enabled + auth DB, since the repo →
+    // owner mapping reads the per-user vault).
+    if state.webhooks.is_some() {
+        public = public.merge(crate::webhooks::routes::build_webhooks_router(
+            state.clone(),
+        ));
+    }
 
     // ----- Protected subtree (auth required when enabled) ----------------
     // Each subsystem contributes its own `mount_*` helper that returns

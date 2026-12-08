@@ -4748,6 +4748,85 @@ kbd {
   min-width: 1.4rem;
   text-align: center;
 }
+.command-palette {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 14vh;
+  background: rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  backdrop-filter: blur(14px) saturate(1.5);
+  animation: fade-in 200ms ease-out;
+}
+.command-palette[hidden] {
+  display: none;
+}
+.command-palette-card {
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  width: min(34rem, calc(100% - 2rem));
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  animation: shortcuts-modal-pop-in var(--dur-pop-in) var(--ease-spring-out);
+}
+.command-palette-card input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.7rem 0.9rem;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  font-size: 0.95rem;
+  outline: none;
+}
+.command-palette-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.3rem;
+  max-height: 50vh;
+  overflow: auto;
+}
+.command-palette-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.command-palette-item.is-active {
+  background: var(--bg);
+}
+.command-palette-group {
+  flex: 0 0 auto;
+  min-width: 5.5rem;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-mute);
+}
+.command-palette-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.command-palette-empty {
+  padding: 0.6rem;
+  color: var(--fg-mute);
+}
+.command-palette-foot {
+  margin: 0;
+  padding: 0.45rem 0.9rem;
+  border-top: 1px solid var(--border);
+  color: var(--fg-mute);
+  font-size: 0.78rem;
+}
 /* ---- Auth pill + login modal (PR1) -------------------------------------- */
 
 .auth-pill {

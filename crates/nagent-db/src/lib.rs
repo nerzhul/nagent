@@ -71,6 +71,7 @@ pub mod tasks;
 pub mod tool_permissions;
 pub mod types;
 pub mod users;
+pub mod webhook_events;
 
 #[cfg(any(test, feature = "db-sqlite", feature = "db-postgres"))]
 mod tests;
@@ -87,10 +88,10 @@ pub use types::{
     AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow, GithubCacheRow,
     LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
     NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
-    NewMemoryRequest, NewPasskeyRecord, NewPendingApproval, NewSchedule, NewTask, PasskeyRecord,
-    PendingApprovalRow, RecentRunRow, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES, ScheduleRow,
-    SessionRecord, SessionSource, SessionTokenHash, TaskRow, ToolPermissionRow, UserCredentialRow,
-    UserPreferences,
+    NewMemoryRequest, NewPasskeyRecord, NewPendingApproval, NewSchedule, NewTask, NewWebhookEvent,
+    PasskeyRecord, PendingApprovalRow, RecentRunRow, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
+    ScheduleRow, SessionRecord, SessionSource, SessionTokenHash, TaskRow, ToolPermissionRow,
+    UserCredentialRow, UserPreferences, WebhookEventRow,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -187,6 +188,7 @@ impl Db {
             github_cache: github_cache::GithubCache::new(&self.pool),
             mcp_servers: mcp_servers::McpServers::new(&self.pool),
             llm_providers: llm_providers::LlmProviders::new(&self.pool),
+            webhook_events: webhook_events::WebhookEvents::new(&self.pool),
         }
     }
 
@@ -557,6 +559,7 @@ pub struct AdminDb {
     pub github_cache: github_cache::GithubCache,
     pub mcp_servers: mcp_servers::McpServers,
     pub llm_providers: llm_providers::LlmProviders,
+    pub webhook_events: webhook_events::WebhookEvents,
 }
 
 impl AdminDb {
@@ -582,6 +585,7 @@ impl AdminDb {
             github_cache: github_cache::GithubCache::new(pool),
             mcp_servers: mcp_servers::McpServers::new(pool),
             llm_providers: llm_providers::LlmProviders::new(pool),
+            webhook_events: webhook_events::WebhookEvents::new(pool),
         }
     }
 }

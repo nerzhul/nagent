@@ -55,10 +55,14 @@ nothing else in the codebase reaches the network.
 
 `http::build_router` reads top-to-bottom:
 
-1. **Public subtree** — `/`, `/healthz`, `/api/version`, `/static/*`.
+1. **Public subtree** — `/`, `/healthz`, `/api/version`, `/static/*`,
+   plus `POST /api/webhooks/:source` when `AppState.webhooks` is
+   `Some` (its own HMAC + body-cap + per-IP rate-limit layers; see
+   `docs/webhooks.md`).
    No auth required. Operators can scrape the health probe and
-   version probe without a session, and the browser can load the
-   login page before authenticating.
+   version probe without a session, the browser can load the
+   login page before authenticating, and providers can deliver
+   webhooks (the signature is the credential).
 2. **Protected subtree** — every other route, gated by `RequireAuth`
    when `auth.enabled = true`. Each per-subsystem `mount_*` helper
    returns a `Router<Arc<AppState>>` already wrapped in the shared
@@ -132,8 +136,9 @@ The subsystems it stitches together:
 | MCP client | `mcp/` + `nagent-agents/src/agents/mcp/` | Remote MCP servers (streamable HTTP, official `rmcp` SDK) projected into the agent registry as `mcp_<server>_<tool>` agents. Operator-level servers from `[agents.mcp].servers[]` at boot + per-user servers from the `mcp_servers` table (migration `0016`) at request time. Feature `mcp-agent`; when off, `AppState.mcp` is `None` and the `/v1/mcp/servers*` routes are not mounted. |
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |
 | Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `blueprints/`, `scheduler/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user blueprints / tasks / run history (`blueprints`, `tasks`, `blueprint_runs` tables via migration `0020`, plan 1796228370881; replaced `saved_prompts`) + per-user cron schedules over tasks and headless approvals (`schedules`, `pending_approvals` tables via migration `0023`, plan 1796658886857 Axis 3). |
+| Webhooks | `webhooks/` | Inbound webhook receiver `POST /api/webhooks/:source` (public subtree; plan 1796658886857 Axis 3 §3.4 item 1, migration `0024`): HMAC-SHA256 verification, body cap, per-IP rate limit, delivery-id dedupe, repo → owner mapping via the `github.dashboard_repos` vault field, enqueue-only into `webhook_events` (`pending` rows). `AppState.webhooks` is `None` (route unmounted) when `[webhooks].enabled = false` or auth is off. See `docs/webhooks.md`. |
 | Voice token | `http/voice_token.rs` | `GET /api/voice/token` mints the browser JWT for the external voice service (§1.4). `voice_embedded` is always `false` in `/api/features`; `stt` / `tts` report whether `[voice.external]` is configured. |
-| Static frontend | `static/`, `static_assets.rs` | Vendored UI served by the static handler. Release builds embed it into the binary (rust-embed); debug builds read `src/static/` from disk per request, so a front-only edit needs no recompile — just reload the page. The Discussion chat is a pure-Vue screen (plan 1796392906641, 6c-2): `chat.js` is a thin coordinator wiring `chatRuntime.deps`, `chat-messages-view.js` mounts `#chat-messages` as a keyed `v-for` over the reactive `store.chat.messages` slice (streaming reply = imperative island in `store.chat.streaming`), and the clusters live under `static/chat/` (`messages.js` store↔localStorage bridge, `render.js` markdown + bubble actions, `stream.js` SSE loop, `tools.js` tool entries / approval cards / widgets, `sessions.js` sidebar, `location.js` settings-tab context UI). |
+| Static frontend | `static/`, `http/static_assets.rs` | Vendored UI served by the static handler. Release builds embed it into the binary (rust-embed); debug builds read `src/static/` from disk per request, so a front-only edit needs no recompile — just reload the page. The Discussion chat is a pure-Vue screen (plan 1796392906641, 6c-2): `chat.js` is a thin coordinator wiring `chatRuntime.deps`, `chat-messages-view.js` mounts `#chat-messages` as a keyed `v-for` over the reactive `store.chat.messages` slice (streaming reply = imperative island in `store.chat.streaming`), and the clusters live under `static/chat/` (`messages.js` store↔localStorage bridge, `render.js` markdown + bubble actions, `stream.js` SSE loop, `tools.js` tool entries / approval cards / widgets, `sessions.js` sidebar, `location.js` settings-tab context UI). |
 
 ### 1.4 Voice service (STT + TTS, external process)
 
@@ -314,9 +319,11 @@ File: `crates/nagent-agents/src/agents/*.rs`.
 | `github_search_code` | `github-agent` | `GET /search/code` — query must carry a `repo:` qualifier; supports `account: "all"`. Read-only. Confirm-on-read. Plan 1795894436141. |
 | `github_list_org_repos` | `github-agent` | `GET /orgs/{org}/repos`; supports `account: "all"`. Read-only. Confirm-on-read. Plan 1795894436141. |
 | `github_get_commit` | `github-agent` | `GET /repos/{owner}/{repo}/commits/{sha}` (files + patch capped like PR files). Read-only. Confirm-on-read. Plan 1795894436141. |
+| `github_list_workflow_runs` | `github-agent` | `GET /repos/{owner}/{repo}/actions/runs` (or `/actions/workflows/{id}/runs`); filters `branch?`/`event?`/`status?` validated before any network call. Needs `actions:read`. Read-only. Confirm-on-read. Plan 1796022909851 gap G2. |
+| `github_get_job_log` | `github-agent` | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs` — 302 to a signed URL, followed by the shared reqwest pool; raw log capped at `max_body_bytes` with a `truncated` flag. Needs `actions:read`. Read-only. Confirm-on-read. Plan 1796022909851 gap G2. |
 | `mcp_<server>_<tool>` | `mcp-agent` | One agent per tool exposed by a registered MCP server (operator-level via `[agents.mcp].servers[]`, or per-user via `mcp_servers` + `/v1/mcp/servers*`). Name is collision-proof against local tools. Streamable-HTTP transport over the hardened egress client (SSRF pre-flight + host allowlist); `tools/call` `isError` maps to `AgentError::AgentFailed`; output byte cap + per-call timeout. Confirmation is derived from the MCP tool annotations (`destructiveHint` / `openWorldHint` → `NeedsConfirmation` with no session override; `readOnlyHint` → `Allow`); output is always fenced as untrusted. Plan 1796030114001. See `docs/integrations/mcp.md`. |
 
-All twenty `github_*` tools take an optional `account` string argument
+All twenty-two `github_*` tools take an optional `account` string argument
 (plan 1795793328177): a named account, `"default"` (the
 `personal_access_token`), or `"all"` on the account-scoped tools
 (`github_me`, `github_list_repos`, `github_list_notifications`,
@@ -446,9 +453,9 @@ Axis 3, migration `0023`) adds `GET /api/schedules`,
 `POST /api/tasks/:name/schedule/run-now` on top of the same task
 resolution (`resolve_task_run`), with `blueprint_runs.source` /
 `schedule_id` recording which runs were headless. They back the
-**Blueprints** editor tab (`static/blueprints.js` +
+**Blueprints** editor tab (`static/blueprints-view.js` +
 `static/blueprint-editor.js`), the always-visible **Tasks** tab
-(`static/tasks.js`: list of named tasks, each referencing one
+(`static/tasks-view.js`: list of named tasks, each referencing one
 blueprint and its stored input values) and the `/name` slash commands
 in the chat composer
 (`chat.js` autocomplete over `/api/tasks`). The graph itself is stored
@@ -578,7 +585,7 @@ false` and never rendered or submitted by the generic integration
 form). Each account's `orgs` list drives the repo picker: the owner
 list is the union of the selected orgs across accounts and an
 owner's repos are fetched with the token of the account that
-selected it. The twenty read-only `github_*` agents resolve the account
+selected it. The twenty-two read-only `github_*` agents resolve the account
 through `resolve_account` (explicit `account` arg → saved
 `default_account` → `"default"` PAT) and call `api.github.com`
 through the shared egress pool with the
