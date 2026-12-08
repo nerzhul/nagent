@@ -13,6 +13,8 @@
 // Re-exported at crate root.
 #![allow(dead_code)]
 
+use crate::agents::web_fetch::BROWSER_USER_AGENT;
+
 /// Knobs for the `web_fetch` agent.
 #[derive(Debug, Clone)]
 pub struct WebFetchAgentConfig {
@@ -30,6 +32,11 @@ pub struct WebFetchAgentConfig {
     pub max_bytes: usize,
     /// Per-request connect+read timeout, in milliseconds.
     pub timeout_ms: u64,
+    /// `User-Agent` sent on every request. Defaults to a
+    /// Chrome-on-Linux string (see
+    /// [`crate::agents::web_fetch::BROWSER_USER_AGENT`]) because a lot
+    /// of origins answer `403` to non-browser clients.
+    pub user_agent: String,
 }
 
 impl Default for WebFetchAgentConfig {
@@ -39,6 +46,7 @@ impl Default for WebFetchAgentConfig {
             allowlist: Vec::new(),
             max_bytes: 2 * 1024 * 1024,
             timeout_ms: 30_000,
+            user_agent: BROWSER_USER_AGENT.to_string(),
         }
     }
 }

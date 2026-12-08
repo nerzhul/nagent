@@ -274,7 +274,7 @@ File: `crates/nagent-agents/src/agents/*.rs`.
 
 | Agent | Cargo feature | Description |
 | --- | --- | --- |
-| `web_fetch` | `web-agent` | Server-side HTTP GET → clean text. Hardened egress client (SSRF policy, DNS-rebinding mitigation, allow-list). |
+| `web_fetch` | `web-agent` | Server-side HTTP GET → clean text. Hardened egress client (SSRF policy, DNS-rebinding mitigation, allow-list). Sends a Chrome-on-Linux `User-Agent` (override: `WEB_FETCH_USER_AGENT`) — most origins answer `403` to non-browser clients. |
 | `link_preview` | `web-agent` | Same egress client/policy as `web_fetch`, but reads only the first 256 KiB and returns Open Graph / Twitter-card meta (`title`, `description`, `image_url`, `site_name`) for a one-line unfurl. Rides on `WebFetchAgentConfig` — no separate knob set. Same allow-list confirmation gate as `web_fetch`. |
 | `read_document` | `read-document-agent` | Fetches a single uploaded document by name, scoped to the current chat session. Danger: Low. |
 | `get_datetime` | `datetime-agent` | Pure local date math (`chrono`, `chrono-tz`). Danger: Low. No confirmation — reading the clock is side-effect-free. |

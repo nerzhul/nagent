@@ -1159,6 +1159,60 @@ async fn wikipedia_agent_parses_summary_fixture() {
     assert_eq!(parsed["data"]["url"], "https://en.wikipedia.org/wiki/Lyon");
 }
 
+#[cfg(feature = "web-agent")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_fetch_sends_browser_user_agent() {
+    // Every request must carry the configured `User-Agent`: origins
+    // that filter non-browser clients (Cloudflare-fronted docs, CDNs)
+    // answer 403 to a missing or generic UA. The `with_pool`
+    // constructor — the one the registry uses — shares a client that
+    // has no UA of its own, so this test pins the per-request stamp.
+    use axum::extract::Request;
+
+    let captured: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let captured_clone = captured.clone();
+    let app = Router::new().route(
+        "/page",
+        get(move |req: Request| {
+            let captured = captured_clone.clone();
+            async move {
+                *captured.lock().unwrap() = req
+                    .headers()
+                    .get(header::USER_AGENT)
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.to_string());
+                (
+                    [(header::CONTENT_TYPE, HeaderValue::from_static("text/html"))],
+                    "<html><head><title>UA</title></head><body>ok</body></html>",
+                )
+            }
+        }),
+    );
+    let page_url = format!("{}/page", spawn_router(app).await);
+
+    let cfg = WebFetchConfig {
+        allow_public: true,
+        allowlist: vec!["*".into()],
+        ..WebFetchConfig::default()
+    };
+    let agent = WebFetchAgent::with_pool(
+        nagent_agents::egress::EgressPool::new().strict(),
+        cfg.clone().into(),
+    );
+    agent
+        .invoke(&test_ctx(), serde_json::json!({"url": page_url}))
+        .await
+        .expect("invoke");
+
+    let seen = captured.lock().unwrap().clone().expect("User-Agent header");
+    assert_eq!(seen, cfg.user_agent);
+    assert!(
+        seen.contains("Chrome/"),
+        "default UA must pose as Chrome, got `{seen}`"
+    );
+}
+
 #[cfg(feature = "wikipedia-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn wikipedia_agent_sends_descriptive_user_agent() {

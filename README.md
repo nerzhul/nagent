@@ -231,6 +231,7 @@ service under `VOICE_*`.
 | `WEB_FETCH_ALLOWLIST`        | _(empty)_                                     | `web_fetch`    | Comma-separated hostname allow-list (suffix match; `*.foo` wildcards). Takes precedence over `WEB_FETCH_ALLOW_PUBLIC`. |
 | `WEB_FETCH_MAX_BYTES`        | `2097152`                                     | `web_fetch`    | Maximum response size the agent will read (server cap). The LLM-callable `max_bytes` parameter starts the first fetch; if the page is larger the agent transparently doubles the budget and retries until the page fits or this cap is hit. |
 | `WEB_FETCH_TIMEOUT_MS`       | `30000`                                       | `web_fetch`    | Per-request timeout in milliseconds.                                                                          |
+| `WEB_FETCH_USER_AGENT`       | `Mozilla/5.0 (X11; Linux x86_64) … Chrome/139.0.0.0 Safari/537.36` | `web_fetch` / `link_preview` | `User-Agent` sent on every fetch. Defaults to a Chrome-on-Linux string because many origins (Cloudflare-fronted docs, CDNs) answer `403` to non-browser clients. TOML key `[agents.web_fetch].user_agent`. |
 | `WEATHER_API_KEY`            | _(required for `get_weather`)_                | `get_weather`  | WeatherAPI.com key. Register for a free key at <https://www.weatherapi.com/>. Without it the agent refuses to run with a clear error. |
 | `WEATHER_TIMEOUT_MS`         | `8000`                                        | `get_weather`  | Per-request timeout in milliseconds.                                                                          |
 | `WEATHER_BASE_URL`           | `https://api.weatherapi.com`                  | `get_weather`  | Override the upstream base URL — useful for tests against a loopback fixture.                                  |
@@ -1072,6 +1073,7 @@ keeps the fetched content in the LLM's context without re-fetching.
 | `WEB_FETCH_ALLOWLIST`     | _(empty)_ | Comma-separated hostname allow-list (suffix match, `*.foo` wildcards, bare `*` for everything). Takes precedence over `WEB_FETCH_ALLOW_PUBLIC`. |
 | `WEB_FETCH_MAX_BYTES`     | `2097152` | Maximum response size the agent will read (2 MiB). The agent iteratively doubles the budget on overflow, capped here. |
 | `WEB_FETCH_TIMEOUT_MS`    | `30000` | Per-request timeout in milliseconds.                                                |
+| `WEB_FETCH_USER_AGENT`    | Chrome-on-Linux UA | `User-Agent` sent on every fetch (shared with `link_preview`). The browser-class default avoids the `403`s that non-browser clients get from Cloudflare-fronted sites. |
 
 Every `Agent::invoke` carries a `&UserContext` (the per-request
 context built by the LLM proxy). Agents that ignore credentials

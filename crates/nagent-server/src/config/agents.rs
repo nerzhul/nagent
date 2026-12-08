@@ -212,6 +212,10 @@ pub struct WebFetchConfig {
     pub max_bytes: usize,
     /// Per-request connect+read timeout, in milliseconds.
     pub timeout_ms: u64,
+    /// `User-Agent` sent on every request. Defaults to a
+    /// Chrome-on-Linux string: many origins answer `403` to
+    /// non-browser clients, so the agent poses as a browser.
+    pub user_agent: String,
 }
 
 impl Default for WebFetchConfig {
@@ -221,6 +225,7 @@ impl Default for WebFetchConfig {
             allowlist: Vec::new(),
             max_bytes: 2 * 1024 * 1024,
             timeout_ms: 30_000,
+            user_agent: nagent_agents::agents::web_fetch::BROWSER_USER_AGENT.to_string(),
         }
     }
 }
@@ -255,6 +260,11 @@ impl WebFetchConfig {
                 defaults.timeout_ms,
                 "WEB_FETCH_TIMEOUT_MS",
             )?,
+            user_agent: resolve_opt_string(
+                env_opt("WEB_FETCH_USER_AGENT").as_deref(),
+                toml.user_agent.as_deref(),
+            )
+            .unwrap_or_else(|| defaults.user_agent.clone()),
         })
     }
 }

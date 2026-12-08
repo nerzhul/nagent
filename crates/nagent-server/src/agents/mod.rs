@@ -820,6 +820,7 @@ impl From<crate::config::WebFetchConfig> for nagent_agents::WebFetchAgentConfig 
             allowlist: c.allowlist,
             max_bytes: c.max_bytes,
             timeout_ms: c.timeout_ms,
+            user_agent: c.user_agent,
         }
     }
 }

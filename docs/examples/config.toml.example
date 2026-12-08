@@ -135,6 +135,7 @@
 # allowlist = ["*.wikipedia.org", "example.com"]
 # max_bytes = 2_097_152                     # 2 MiB hard cap
 # timeout_ms = 30_000
+# user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36"
 
 # `get_weather` agent — WeatherAPI.com credentials
 # Register for a free key at https://www.weatherapi.com/

@@ -592,6 +592,7 @@ pub struct TomlWebFetchConfig {
     pub allowlist: Option<Vec<String>>,
     pub max_bytes: Option<usize>,
     pub timeout_ms: Option<u64>,
+    pub user_agent: Option<String>,
 }
 
 /// WeatherAPI.com credentials for the `get_weather` tool.
@@ -1596,6 +1597,7 @@ fn merge_toml_web_fetch(
             allowlist: l.allowlist.clone().or_else(|| e.allowlist.clone()),
             max_bytes: l.max_bytes.or(e.max_bytes),
             timeout_ms: l.timeout_ms.or(e.timeout_ms),
+            user_agent: l.user_agent.clone().or_else(|| e.user_agent.clone()),
         }),
     }
 }

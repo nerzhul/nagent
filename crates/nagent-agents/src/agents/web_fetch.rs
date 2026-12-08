@@ -95,27 +95,32 @@ impl WebFetchAgent {
     }
 }
 
+/// Default `User-Agent` for `web_fetch` (and `link_preview`, which
+/// rides the same `WebFetchAgentConfig`). A Chrome-on-Linux string:
+/// a growing share of origins (Cloudflare-fronted docs, CDNs, news
+/// sites) answer `403` to non-browser clients regardless of the
+/// request itself, so a browser UA keeps the fetch useful. Override
+/// with `WEB_FETCH_USER_AGENT` / `[agents.web_fetch].user_agent`.
+pub const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
+     (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36";
+
 /// Build the [`EgressConfig`] shared by `web_fetch` and `link_preview`
 /// (which deliberately rides on `WebFetchAgentConfig` so operators tune
-/// one knob set, `WEB_FETCH_*`, for both agents). Only the User-Agent
-/// differs; the UA strings match the historical per-agent ones so HTTP
-/// server logs / access policies keep recognising the agents.
-pub(crate) fn web_egress_config(cfg: &WebFetchAgentConfig, user_agent: &str) -> EgressConfig {
+/// one knob set, `WEB_FETCH_*`, for both agents). Both send the
+/// operator-configured `User-Agent` (browser-class by default).
+pub(crate) fn web_egress_config(cfg: &WebFetchAgentConfig) -> EgressConfig {
     EgressConfig::new(
         cfg.timeout_ms,
         cfg.allow_public,
         cfg.allowlist.clone(),
         cfg.max_bytes,
-        user_agent.to_string(),
+        cfg.user_agent.clone(),
     )
 }
 
 /// Knob projection for `web_fetch` itself — see [`web_egress_config`].
 fn egress_config_for(cfg: &WebFetchAgentConfig) -> EgressConfig {
-    web_egress_config(
-        cfg,
-        "nagent-web-fetch/0.1 (+https://github.com/nagent/nagent)",
-    )
+    web_egress_config(cfg)
 }
 
 #[async_trait]
@@ -756,6 +761,26 @@ mod tests {
             false
         ));
         assert!(is_addr_allowed(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), true));
+    }
+
+    #[test]
+    fn default_user_agent_poses_as_chrome() {
+        // Origins that filter non-browser clients (Cloudflare, CDNs)
+        // answer 403 to `nagent-*` style UAs, so the default must
+        // look like a real Chrome on Linux.
+        let cfg = WebFetchAgentConfig::default();
+        assert!(cfg.user_agent.starts_with("Mozilla/5.0 ("));
+        assert!(cfg.user_agent.contains("Chrome/"));
+        assert!(cfg.user_agent.contains("Safari/537.36"));
+    }
+
+    #[test]
+    fn egress_config_carries_the_configured_user_agent() {
+        let cfg = WebFetchAgentConfig {
+            user_agent: "test-agent/1.0".into(),
+            ..WebFetchAgentConfig::default()
+        };
+        assert_eq!(egress_config_for(&cfg).user_agent, "test-agent/1.0");
     }
 
     #[test]

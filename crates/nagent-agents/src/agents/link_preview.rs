@@ -84,23 +84,14 @@ impl std::fmt::Debug for LinkPreviewAgent {
 
 impl LinkPreviewAgent {
     pub fn new(cfg: WebFetchAgentConfig) -> Self {
-        let egress = EgressClient::new(web_egress_config(
-            &cfg,
-            "nagent-link-preview/0.1 (+https://github.com/nagent/nagent)",
-        ));
+        let egress = EgressClient::new(web_egress_config(&cfg));
         Self { cfg, egress }
     }
 
     /// Construct on top of the shared `reqwest::Client` pool
     /// (same policy class as `web_fetch` — the strict pool).
     pub fn with_pool(http: reqwest::Client, cfg: WebFetchAgentConfig) -> Self {
-        let egress = EgressClient::from_shared_client(
-            http,
-            web_egress_config(
-                &cfg,
-                "nagent-link-preview/0.1 (+https://github.com/nagent/nagent)",
-            ),
-        );
+        let egress = EgressClient::from_shared_client(http, web_egress_config(&cfg));
         Self { cfg, egress }
     }
 }

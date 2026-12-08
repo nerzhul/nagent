@@ -242,7 +242,17 @@ impl EgressClient {
     /// redirect policy; [`Self::new`] builds one for you. The
     /// per-call `validate` step (SSRF pre-flight) still applies, so
     /// a shared pool does NOT loosen the policy.
+    ///
+    /// `cfg.user_agent` is applied per request by
+    /// [`Self::with_user_agent`], not on the shared builder (one
+    /// builder serves several agents).
     pub fn from_shared_client(http: reqwest::Client, cfg: EgressConfig) -> Self {
+        assert!(
+            !cfg.user_agent.trim().is_empty(),
+            "EgressConfig::user_agent must not be empty: the request would go out with \
+             reqwest's default UA and origins that filter unknown clients (Cloudflare, \
+             Wikimedia) would answer 403"
+        );
         let cfg = Arc::new(cfg.finalize());
         Self { cfg, http }
     }
@@ -262,6 +272,18 @@ impl EgressClient {
     /// hardening is applied automatically.
     pub fn inner(&self) -> &reqwest::Client {
         &self.http
+    }
+
+    /// Stamp the configured `User-Agent` on a per-request builder.
+    ///
+    /// [`Self::new`] can install the header on the `reqwest::Client`
+    /// itself, but a pool client shared across policy classes (and
+    /// therefore across agents) cannot carry a per-agent UA. Stamping
+    /// every request here keeps the two constructors interchangeable —
+    /// and guarantees a UA is always sent, which many origins require
+    /// (Cloudflare, Wikimedia, hosted API gateways).
+    fn with_user_agent(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        req.header(reqwest::header::USER_AGENT, self.cfg.user_agent.as_str())
     }
 
     /// Validate `url_str` against the scheme allow-list and the
@@ -338,8 +360,7 @@ impl EgressClient {
             addresses: _,
         } = self.validate(url).await?;
         let resp = self
-            .http
-            .get(parsed.as_str())
+            .with_user_agent(self.http.get(parsed.as_str()))
             .send()
             .await
             .map_err(|e| EgressError::Transport(e.to_string()))?;
@@ -384,7 +405,7 @@ impl EgressClient {
             host: _,
             addresses: _,
         } = self.validate(url).await?;
-        let mut req = self.http.get(parsed.as_str());
+        let mut req = self.with_user_agent(self.http.get(parsed.as_str()));
         if let Some(t) = timeout {
             req = req.timeout(t);
         }
@@ -772,6 +793,41 @@ mod tests {
         .finalize();
         assert!(cfg.timeout_ms >= MIN_TIMEOUT_MS);
         assert!(cfg.max_bytes >= 1024);
+    }
+
+    // ---- User-Agent stamping ---------------------------------------------
+
+    #[test]
+    fn with_user_agent_stamps_configured_header_on_shared_client_requests() {
+        // Regression: `web_fetch` builds its `EgressClient` from the
+        // shared strict pool, which carries no `User-Agent` of its
+        // own. Before the per-request stamp, the fetch went out with
+        // no UA header at all (or reqwest's default), and origins
+        // that filter unknown clients answered 403.
+        let ua = "Mozilla/5.0 (X11; Linux x86_64) Chrome/139.0.0.0";
+        let cfg = EgressConfig::new(5_000, true, vec!["*".into()], 4096, ua.to_string());
+        let client = EgressClient::from_shared_client(reqwest::Client::new(), cfg);
+        let url = url::Url::parse("http://127.0.0.1:1/page").expect("url");
+        let req = client
+            .with_user_agent(client.inner().get(url))
+            .build()
+            .expect("request must build");
+        assert_eq!(
+            req.headers()
+                .get(reqwest::header::USER_AGENT)
+                .and_then(|v| v.to_str().ok()),
+            Some(ua),
+            "the per-request builder must carry the configured User-Agent"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "user_agent must not be empty")]
+    fn from_shared_client_rejects_empty_user_agent() {
+        // Fail closed: an empty UA would silently fall back to
+        // reqwest's default (or none at all) on the shared pool.
+        let cfg = EgressConfig::new(5_000, true, vec![], 4096, String::new());
+        let _ = EgressClient::from_shared_client(reqwest::Client::new(), cfg);
     }
 
     #[test]
