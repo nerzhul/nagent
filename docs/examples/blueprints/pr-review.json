@@ -1,0 +1,53 @@
+{
+  "name": "pr-review",
+  "description": "Review a GitHub PR: fetch the diff plus the changed-file list as tool nodes, then produce a markdown review. Import via Settings > Blueprints export/import or POST /api/blueprints.",
+  "graph": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "pr",
+        "type": "input.github_pr",
+        "name": "PR",
+        "position": { "x": 0, "y": 0 },
+        "config": { "repo": "owner/repo", "number": "latest", "mode": "diff", "account": "default" }
+      },
+      {
+        "id": "files",
+        "type": "tool.github_get_pr_files",
+        "name": "Changed files",
+        "position": { "x": 0, "y": 220 },
+        "config": {
+          "args": {
+            "repo": "owner/repo",
+            "number": 42,
+            "account": "default"
+          }
+        }
+      },
+      {
+        "id": "review",
+        "type": "llm.prompt",
+        "name": "Review",
+        "position": { "x": 380, "y": 80 },
+        "config": {
+          "model": "internal/mistral-large-latest",
+          "system": "You are a senior reviewer. Report concrete issues with file:line references, then a verdict (approve / request changes).",
+          "template": "Review this pull request.\n\nChanged files:\n{{files}}\n\nDiff:\n{{pr}}",
+          "on_error": "stop"
+        }
+      },
+      {
+        "id": "out",
+        "type": "output.text",
+        "name": "Review report",
+        "position": { "x": 760, "y": 80 },
+        "config": { "format": "markdown" }
+      }
+    ],
+    "edges": [
+      { "id": "e1", "from": "pr", "from_port": "out", "to": "review", "to_port": "pr" },
+      { "id": "e2", "from": "files", "from_port": "out", "to": "review", "to_port": "files" },
+      { "id": "e3", "from": "review", "from_port": "out", "to": "out", "to_port": "in" }
+    ]
+  }
+}

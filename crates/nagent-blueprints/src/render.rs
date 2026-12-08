@@ -99,6 +99,66 @@ pub fn render_template(
     Ok(out)
 }
 
+/// Collect the `{{port}}` placeholder names used inside every string
+/// leaf of a JSON value (v2 `tool.*` args templates), deduplicated, in
+/// order of first appearance.
+pub fn placeholders_in_value(v: &serde_json::Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    collect_placeholders(v, &mut out);
+    out
+}
+
+fn collect_placeholders(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::String(s) => {
+            for p in placeholders(s) {
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_placeholders(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (_k, val) in map {
+                collect_placeholders(val, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Render a v2 `tool.*` args template: every string leaf gets
+/// `{{port}}` substitution (untrusted ports are fence-wrapped, exactly
+/// like `llm.prompt` templates); non-string leaves pass through
+/// unchanged so arrays/numbers/booleans stay structural.
+pub fn render_args(
+    template: &serde_json::Value,
+    ports: &BTreeMap<String, PortValue>,
+) -> Result<serde_json::Value, RenderError> {
+    match template {
+        serde_json::Value::String(s) => Ok(serde_json::Value::String(render_template(s, ports)?)),
+        serde_json::Value::Array(arr) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                out.push(render_args(item, ports)?);
+            }
+            Ok(serde_json::Value::Array(out))
+        }
+        serde_json::Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, val) in map {
+                out.insert(k.clone(), render_args(val, ports)?);
+            }
+            Ok(serde_json::Value::Object(out))
+        }
+        other => Ok(other.clone()),
+    }
+}
+
 fn utf8_len(b: u8) -> usize {
     if b < 0x80 {
         1
@@ -162,5 +222,32 @@ mod tests {
         let p = ports(&[("input", "héllo wörld", true)]);
         assert_eq!(render_template("{{input}}!", &p).unwrap(), "héllo wörld!");
         assert_eq!(render_template("no ports {{ ", &p).unwrap(), "no ports {{ ");
+    }
+
+    #[test]
+    fn args_rendering_substitutes_string_leaves_only() {
+        let p = ports(&[("input", "PR body", false), ("name", "main.rs", true)]);
+        let tpl = serde_json::json!({
+            "path": "src/{{name}}",
+            "body": "review: {{input}}",
+            "argv": ["cargo", "test"],
+            "limit": 10,
+            "nested": { "note": "{{name}}" }
+        });
+        let out = render_args(&tpl, &p).unwrap();
+        assert_eq!(out["path"], "src/main.rs");
+        assert_eq!(
+            out["body"],
+            format!("review: {UNTRUSTED_OPEN}PR body{UNTRUSTED_CLOSE}")
+        );
+        assert_eq!(out["argv"], serde_json::json!(["cargo", "test"]));
+        assert_eq!(out["limit"], 10);
+        assert_eq!(out["nested"]["note"], "main.rs");
+    }
+
+    #[test]
+    fn args_placeholders_collected_from_all_string_leaves() {
+        let tpl = serde_json::json!({ "a": "{{x}}", "b": ["{{y}}", 1], "c": { "d": "{{x}}" } });
+        assert_eq!(placeholders_in_value(&tpl), vec!["x", "y"]);
     }
 }

@@ -1379,6 +1379,7 @@ max_run_result_bytes = 1048576
 max_run_seconds = 300
 max_concurrent_runs_per_user = 2
 max_runs_per_blueprint = 50
+tool_agents = ["local_list_files", "local_read_file", "github_*"]
 ```
 
 Equivalent env vars (env always wins over TOML):
@@ -1395,6 +1396,7 @@ Equivalent env vars (env always wins over TOML):
 | `max_run_seconds` | `BLUEPRINTS_MAX_RUN_SECONDS` |
 | `max_concurrent_runs_per_user` | `BLUEPRINTS_MAX_CONCURRENT_RUNS` |
 | `max_runs_per_blueprint` | `BLUEPRINTS_MAX_RUNS_PER_BLUEPRINT` |
+| `tool_agents` | `BLUEPRINTS_TOOL_AGENTS` (comma-separated) |
 
 Blueprints are per-user, so the subsystem is mounted only when
 `auth.enabled = true` and a credentials key is configured

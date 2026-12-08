@@ -2226,13 +2226,14 @@ async fn chat_js_export_menu_handler_matches_buttons_not_only_anchors() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn index_html_field_components_are_explicitly_closed() {
-    // Regression: `<Field ... />` self-closing custom components are not
-    // valid in an in-DOM template — the HTML parser treats them as open
-    // tags, so the second Field swallowed the following siblings and
-    // `#chat-temperature` never rendered; chat.js then read a lazyEl
-    // stub and `parseFloat(tempEl.value)` threw on every send. Every
-    // `<Field` in index.html must have a matching `</Field>`.
+async fn index_html_custom_components_are_kebab_and_explicitly_closed() {
+    // Regression: Vue components in an in-DOM template must be
+    // kebab-case and explicitly closed. The HTML parser lowercases tag
+    // names, so `<PageHeader>` becomes `pageheader`, which Vue cannot
+    // resolve to the registered `PageHeader` (its `#actions` slot then
+    // renders nothing — that hid the "+ New blueprint" button); and a
+    // self-closing `<field ... />` is parsed as an open tag, swallowing
+    // the following siblings (`#chat-temperature` never rendered).
     let base = serve_once().await;
     let html = reqwest::get(format!("{base}/"))
         .await
@@ -2241,12 +2242,23 @@ async fn index_html_field_components_are_explicitly_closed() {
         .await
         .unwrap();
 
-    let opens = html.matches("<Field").count();
-    let closes = html.matches("</Field>").count();
     assert!(
-        opens > 0 && opens == closes,
-        "index.html has {opens} `<Field` tags but {closes} `</Field>` closers — a self-closing `<Field ... />` is parsed as an open tag in an in-DOM template and hides the following fields from the DOM."
+        !html.contains("<PageHeader")
+            && !html.contains("<StatusPill")
+            && !html.contains("<Markdown")
+            && !html.contains("<Field"),
+        "index.html uses PascalCase component tags — the HTML parser lowercases them and Vue cannot resolve them in an in-DOM template"
     );
+    for tag in ["page-header", "status-pill", "markdown", "field"] {
+        // `<tag ` / `<tag>` so native look-alikes (`<fieldset`) don't count.
+        let opens =
+            html.matches(&format!("<{tag} ")).count() + html.matches(&format!("<{tag}>")).count();
+        let closes = html.matches(&format!("</{tag}>")).count();
+        assert!(
+            opens > 0 && opens == closes,
+            "index.html has {opens} `<{tag}` tags but {closes} `</{tag}>` closers — a self-closing custom component is parsed as an open tag in an in-DOM template and hides the following siblings from the DOM."
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

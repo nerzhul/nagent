@@ -50,6 +50,16 @@ struct Harness {
 }
 
 async fn boot(tag: &str) -> Harness {
+    boot_with(tag, None).await
+}
+
+/// `boot` with an agent registry + `[blueprints].tool_agents`
+/// allowlist injected (scheduled tasks with v2 `tool.*` nodes, plan
+/// 1796658886857 §8 P0-3).
+async fn boot_with(
+    tag: &str,
+    extra: Option<(nagent_server::agents::AgentRegistry, Vec<String>)>,
+) -> Harness {
     let store = temp_store(tag).await;
     let user_id = store
         .admin()
@@ -69,6 +79,10 @@ async fn boot(tag: &str) -> Harness {
     );
 
     let mut builder = nagent_server::testing::app_state();
+    if let Some((registry, allow)) = extra {
+        Arc::make_mut(&mut builder.config).blueprints.tool_agents = allow;
+        builder = builder.with_agents(registry);
+    }
     Arc::make_mut(&mut builder.config).auth.enabled = true;
     Arc::make_mut(&mut builder.config).auth.backends =
         vec![nagent_server::config::AuthBackendKind::Local];
@@ -178,6 +192,149 @@ fn text_graph(text: &str) -> serde_json::Value {
             { "id": "e1", "from": "t1", "from_port": "out", "to": "o1", "to_port": "in" }
         ]
     })
+}
+
+/// v2 `tool.*` graph: input.text → tool.stub_echo → output.text.
+fn tool_graph() -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "t1", "type": "input.text", "name": "input", "position": {"x":0,"y":0},
+              "config": { "text": "digest-body" } },
+            { "id": "tool1", "type": "tool.stub_echo", "name": "call", "position": {"x":300,"y":0},
+              "config": { "args": { "text": "{{input}}" } } },
+            { "id": "o1", "type": "output.text", "name": "out", "position": {"x":600,"y":0},
+              "config": {} }
+        ],
+        "edges": [
+            { "id": "e1", "from": "t1", "from_port": "out", "to": "tool1", "to_port": "input" },
+            { "id": "e2", "from": "tool1", "from_port": "out", "to": "o1", "to_port": "in" }
+        ]
+    })
+}
+
+/// Stub agent standing in for a gated integration read
+/// (`email_list_inbox` & co. in the real `daily-digest` blueprint).
+struct StubEchoAgent {
+    gated: bool,
+}
+
+#[async_trait::async_trait]
+impl nagent_server::agents::Agent for StubEchoAgent {
+    fn name(&self) -> &str {
+        "stub_echo"
+    }
+    fn description(&self) -> &str {
+        "echoes its args back as JSON"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": { "text": { "type": "string" } },
+            "required": ["text"]
+        })
+    }
+    async fn invoke(
+        &self,
+        _ctx: &nagent_server::agents::UserContext,
+        args: serde_json::Value,
+    ) -> Result<String, nagent_server::agents::AgentError> {
+        Ok(serde_json::json!({ "echo": args }).to_string())
+    }
+    fn requires_confirmation(
+        &self,
+        _ctx: &nagent_server::agents::UserContext,
+        _args: &serde_json::Value,
+    ) -> nagent_server::agents::ConfirmationDecision {
+        if self.gated {
+            nagent_server::agents::ConfirmationDecision::NeedsConfirmation {
+                reason: "stub is gated".into(),
+            }
+        } else {
+            nagent_server::agents::ConfirmationDecision::Allow
+        }
+    }
+}
+
+fn stub_registry(gated: bool) -> nagent_server::agents::AgentRegistry {
+    let mut registry = nagent_server::agents::AgentRegistry::empty();
+    registry.push_agent(StubEchoAgent { gated });
+    registry
+}
+
+/// Create a blueprint (with the `tool.*` graph) + task through the API.
+async fn make_tool_task(h: &Harness, bp_name: &str, task_name: &str) {
+    let (status, body) = call(
+        h,
+        "POST",
+        "/api/blueprints",
+        Some(serde_json::json!({
+            "name": bp_name,
+            "description": "desc",
+            "graph": tool_graph()
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "create blueprint: {body}");
+    let (status, body) = call(
+        h,
+        "POST",
+        "/api/tasks",
+        Some(serde_json::json!({
+            "name": task_name,
+            "blueprint": bp_name,
+            "params": { "t1": { "text": "digest-body" } }
+        })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "create task: {body}");
+}
+
+async fn wait_pending_approval(h: &Harness, bp_name: &str, run_id: Uuid) -> serde_json::Value {
+    for _ in 0..100 {
+        let (status, body) = call(
+            h,
+            "GET",
+            &format!("/api/blueprints/{bp_name}/runs/{run_id}/approvals"),
+            None,
+            Some(&h.bearer),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if let Some(row) = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["status"] == "pending")
+        {
+            return row.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no pending approval row appeared for run {run_id}");
+}
+
+/// Poll the user's chat session until an assistant message appears.
+async fn wait_chat_report(
+    h: &Harness,
+    session_id: Uuid,
+) -> nagent_db::chat_messages::MessageRecord {
+    for _ in 0..100 {
+        let msgs = h
+            .store
+            .for_user(h.user_id)
+            .chat_messages()
+            .list(session_id)
+            .await
+            .expect("list messages");
+        if let Some(m) = msgs.iter().find(|m| m.role == "assistant") {
+            return m.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("no chat report posted to session {session_id}");
 }
 
 async fn make_task(h: &Harness, bp_name: &str, task_name: &str) {
@@ -577,4 +734,180 @@ async fn schedules_are_per_user() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["cron"], "0 9 * * *");
+}
+
+/// P0-3: a scheduled task MAY use allowlisted `tool.*` nodes; a gated
+/// call in the headless run parks on `pending_approvals`, is decided
+/// through the run's approve route, and the finished run's report is
+/// posted to the user's chat session (`report = "chat_session"`).
+#[tokio::test]
+async fn scheduled_tool_node_parks_decides_and_reports_to_chat() {
+    let h = boot_with(
+        "sched_tool_ok",
+        Some((stub_registry(true), vec!["stub_echo".to_string()])),
+    )
+    .await;
+    make_tool_task(&h, "digest", "daily").await;
+
+    // PUT schedule on the tool.* task → accepted (no more blanket
+    // tool-node rejection).
+    let (status, body) = put_schedule(&h, "daily", "0 9 * * *").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let schedule_id = Uuid::parse_str(body["schedule"]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(body["schedule"]["report"], "chat_session");
+
+    // Bind a chat session (what the browser does on boot) so the
+    // report channel has somewhere to land.
+    let session_id = Uuid::new_v4();
+    h.store
+        .for_user(h.user_id)
+        .chat_sessions()
+        .bind(session_id)
+        .await
+        .expect("bind chat session");
+
+    // run-now → headless run parks on the gated tool node.
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/tasks/daily/schedule/run-now",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let run_id = Uuid::parse_str(body["run_id"].as_str().unwrap()).unwrap();
+
+    let approval = wait_pending_approval(&h, "digest", run_id).await;
+    assert_eq!(approval["tool_name"], "stub_echo");
+    assert_eq!(approval["run_id"].as_str().unwrap(), run_id.to_string());
+
+    // Approve → the parked run wakes and completes.
+    let (status, body) = call(
+        &h,
+        "POST",
+        &format!(
+            "/api/blueprints/digest/runs/{run_id}/approvals/{}",
+            approval["id"].as_str().unwrap()
+        ),
+        Some(serde_json::json!({ "decision": "approved" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let run = wait_for_scheduled_run(&h, schedule_id).await;
+    assert_eq!(run.status, "ok", "run error: {:?}", run.error);
+    let result: serde_json::Value = serde_json::from_str(run.result.as_deref().unwrap()).unwrap();
+    assert!(
+        result["outputs"]["o1"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("digest-body"),
+        "{result}"
+    );
+
+    // The finished run was reported into the chat session.
+    let msg = wait_chat_report(&h, session_id).await;
+    assert!(
+        msg.content.contains("Scheduled run `daily`"),
+        "{}",
+        msg.content
+    );
+    assert!(msg.content.contains("digest-body"), "{}", msg.content);
+    assert_eq!(msg.model.as_deref(), Some("blueprint:daily"));
+}
+
+/// P0-3 fail-closed: a `tool.*` node whose agent is NOT in
+/// `[blueprints].tool_agents` is rejected at schedule time with a
+/// targeted 400 (the blueprint row is inserted directly because the
+/// blueprints API would already refuse to save such a graph under
+/// this allowlist).
+#[tokio::test]
+async fn scheduled_task_rejects_non_allowlisted_tool_node() {
+    let h = boot_with(
+        "sched_tool_rej",
+        Some((stub_registry(false), vec!["other_*".to_string()])),
+    )
+    .await;
+    let bp = h
+        .store
+        .for_user(h.user_id)
+        .blueprints()
+        .create(nagent_db::NewBlueprint {
+            name: "ghost".to_string(),
+            description: "tool graph saved under a different allowlist".to_string(),
+            graph: tool_graph().to_string(),
+        })
+        .await
+        .expect("insert blueprint");
+    h.store
+        .for_user(h.user_id)
+        .tasks()
+        .create(nagent_db::NewTask {
+            name: "ghost-task".to_string(),
+            blueprint_id: bp.id,
+            params: "{}".to_string(),
+        })
+        .await
+        .expect("insert task");
+
+    let (status, body) = put_schedule(&h, "ghost-task", "0 9 * * *").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let text = body.to_string();
+    assert!(text.contains("tool.stub_echo"), "{text}");
+    assert!(text.contains("not allowlisted"), "{text}");
+}
+
+/// `report = "none"` skips the chat delivery entirely.
+#[tokio::test]
+async fn report_none_skips_chat_delivery() {
+    let h = boot_with(
+        "sched_tool_none",
+        Some((stub_registry(false), vec!["stub_echo".to_string()])),
+    )
+    .await;
+    make_tool_task(&h, "quiet", "nightly").await;
+    let (status, body) = call(
+        &h,
+        "PUT",
+        "/api/tasks/nightly/schedule",
+        Some(serde_json::json!({ "cron": "0 9 * * *", "report": "none" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let schedule_id = Uuid::parse_str(body["schedule"]["id"].as_str().unwrap()).unwrap();
+
+    let session_id = Uuid::new_v4();
+    h.store
+        .for_user(h.user_id)
+        .chat_sessions()
+        .bind(session_id)
+        .await
+        .expect("bind chat session");
+
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/tasks/nightly/schedule/run-now",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    let run = wait_for_scheduled_run(&h, schedule_id).await;
+    assert_eq!(run.status, "ok", "run error: {:?}", run.error);
+
+    // Give the (skipped) report path a moment, then assert silence.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let msgs = h
+        .store
+        .for_user(h.user_id)
+        .chat_messages()
+        .list(session_id)
+        .await
+        .expect("list messages");
+    assert!(msgs.is_empty(), "report=none must not post: {msgs:?}");
 }

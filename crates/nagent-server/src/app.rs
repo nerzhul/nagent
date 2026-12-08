@@ -540,6 +540,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         auth.as_ref(),
         &cfg,
         auth.as_ref().and_then(|a| a.credentials_key.clone()),
+        agents.clone(),
     );
 
     // ---- Scheduler (plan 1796658886857 Axis 3) ------------------------

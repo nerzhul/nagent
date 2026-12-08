@@ -24,7 +24,8 @@ pub struct Graph {
 }
 
 /// One node. `type_` is a descriptor id (`input.text`, `llm.prompt`,
-/// `output.text`, or a provider-registered `input.<id>`).
+/// `output.text`, a provider-registered `input.<id>`, or a v2
+/// agent-backed `tool.<agent_name>`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Node {
     pub id: String,
@@ -64,6 +65,9 @@ pub struct Edge {
 #[serde(rename_all = "lowercase")]
 pub enum NodeCategory {
     Input,
+    /// v2: `tool.<agent>` nodes call one registered agent mid-run
+    /// (plan 1796658886857 §3.4 item 3 / §4.2 P1-2).
+    Tool,
     Llm,
     Output,
 }
@@ -78,8 +82,13 @@ pub struct NodeDescriptor {
     pub input_ports: Vec<String>,
     /// Whether the node has an `out` output port.
     pub has_output: bool,
-    /// One-line description for the palette.
+    /// One-line description for the palette (kept short — the editor
+    /// clamps it to two lines).
     pub hint: String,
+    /// v2 `tool.<agent>` nodes: the agent's JSON-Schema parameters, so
+    /// the editor can render a proper args form instead of raw JSON.
+    /// `None` for every other node type.
+    pub schema: Option<Value>,
 }
 
 /// The engine-intrinsic node types. `input.*` nodes beyond
@@ -93,6 +102,7 @@ pub fn core_descriptors() -> Vec<NodeDescriptor> {
             input_ports: vec![],
             has_output: true,
             hint: "Constant text; overridable per run (task parameters)".into(),
+            schema: None,
         },
         NodeDescriptor {
             type_id: "llm.prompt".into(),
@@ -102,6 +112,7 @@ pub fn core_descriptors() -> Vec<NodeDescriptor> {
             hint:
                 "Send a prompt template to a model; {{port}} placeholders inject upstream outputs"
                     .into(),
+            schema: None,
         },
         NodeDescriptor {
             type_id: "output.text".into(),
@@ -109,6 +120,7 @@ pub fn core_descriptors() -> Vec<NodeDescriptor> {
             input_ports: vec!["in".into()],
             has_output: false,
             hint: "Terminal text output of the pipeline".into(),
+            schema: None,
         },
     ]
 }

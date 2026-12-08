@@ -64,6 +64,7 @@ impl Engine {
         let mut outputs: BTreeMap<String, NodeOutput> = BTreeMap::new();
         let mut warnings: Vec<String> = Vec::new();
 
+        emit(RunEvent::RunStarted { run_id: ctx.run_id });
         for node_id in &order {
             let node = graph
                 .node(node_id)
@@ -73,7 +74,18 @@ impl Engine {
                 node_type: node.type_.clone(),
             });
             let result = self
-                .run_node(graph, node, inputs, &outputs, ctx, runtime)
+                .run_node(
+                    node,
+                    &NodeExec {
+                        graph,
+                        inputs,
+                        outputs: &outputs,
+                        run: ctx,
+                        runtime,
+                        descriptors: &descriptors,
+                    },
+                    emit,
+                )
                 .await;
             match result {
                 Ok(out) => {
@@ -129,20 +141,22 @@ impl Engine {
 
     async fn run_node(
         &self,
-        graph: &Graph,
         node: &crate::model::Node,
-        inputs: &HashMap<String, String>,
-        outputs: &BTreeMap<String, NodeOutput>,
-        ctx: &RunCtx,
-        runtime: &dyn Runtime,
+        exec: &NodeExec<'_>,
+        emit: &mut (dyn FnMut(RunEvent) + Send),
     ) -> Result<NodeOutput, RuntimeError> {
-        let desc_category = if node.type_ == "llm.prompt" {
-            NodeCategory::Llm
-        } else if node.type_.starts_with("input.") {
-            NodeCategory::Input
-        } else {
-            NodeCategory::Output
-        };
+        let NodeExec {
+            graph,
+            inputs,
+            outputs,
+            run: ctx,
+            runtime,
+            descriptors,
+        } = exec;
+        let desc_category = descriptors
+            .get(&node.type_)
+            .map(|d| d.category)
+            .unwrap_or(NodeCategory::Output);
         match desc_category {
             NodeCategory::Input => {
                 if node.type_ == "input.text" {
@@ -172,27 +186,7 @@ impl Engine {
             NodeCategory::Llm => {
                 let cfg = &node.config;
                 let template = cfg.get("template").and_then(Value::as_str).unwrap_or("");
-                // Gather incoming edges keyed by to_port. Input fetches
-                // (external data) are untrusted; engine-internal outputs
-                // (text constants, previous LLM answers) are trusted.
-                let mut ports: BTreeMap<String, PortValue> = BTreeMap::new();
-                for (port, edges) in graph.incoming(&node.id) {
-                    for e in edges {
-                        if let Some(src) = outputs.get(&e.from) {
-                            let trusted = !graph
-                                .node(&e.from)
-                                .map(|n| n.type_.starts_with("input.") && n.type_ != "input.text")
-                                .unwrap_or(false);
-                            ports.insert(
-                                port.clone(),
-                                PortValue {
-                                    text: src.text.clone(),
-                                    trusted,
-                                },
-                            );
-                        }
-                    }
-                }
+                let ports = collect_ports(graph, node, outputs);
                 let user = render_template(template, &ports)
                     .map_err(|e| RuntimeError::Failed(e.to_string()))?;
                 let req = LlmRequest {
@@ -213,6 +207,37 @@ impl Engine {
                         .and_then(|v| u32::try_from(v).ok()),
                 };
                 let out = runtime.run_llm(req, ctx).await?;
+                Ok(NodeOutput {
+                    text: self.truncate(out.text),
+                    meta: out.meta,
+                })
+            }
+            NodeCategory::Tool => {
+                // v2 (plan 1796658886857 §4.2 P1-2): render the `args`
+                // JSON template against the upstream ports, ask the
+                // runtime whether the call may run, then run it (the
+                // runtime parks gated calls until approval).
+                let agent = node
+                    .type_
+                    .strip_prefix("tool.")
+                    .unwrap_or(&node.type_)
+                    .to_string();
+                let ports = collect_ports(graph, node, outputs);
+                let args_tpl = node.config.get("args").cloned().unwrap_or(Value::Null);
+                let args = crate::render::render_args(&args_tpl, &ports)
+                    .map_err(|e| RuntimeError::Failed(e.to_string()))?;
+                let call = crate::runtime::ToolCall {
+                    agent: agent.clone(),
+                    args,
+                };
+                if let Some(preview) = runtime.tool_preview(&call, ctx).await? {
+                    emit(RunEvent::NodeAwaitingApproval {
+                        node_id: node.id.clone(),
+                        agent,
+                        preview,
+                    });
+                }
+                let out = runtime.run_tool(call, ctx).await?;
                 Ok(NodeOutput {
                     text: self.truncate(out.text),
                     meta: out.meta,
@@ -254,6 +279,52 @@ fn cfg_format(cfg: &Value) -> String {
         .to_string()
 }
 
+/// Bundled per-node execution context (keeps `run_node` under the
+/// clippy argument-count threshold).
+struct NodeExec<'a> {
+    graph: &'a Graph,
+    inputs: &'a HashMap<String, String>,
+    outputs: &'a BTreeMap<String, NodeOutput>,
+    run: &'a RunCtx,
+    runtime: &'a dyn Runtime,
+    descriptors: &'a BTreeMap<String, crate::model::NodeDescriptor>,
+}
+
+/// Gather the incoming edges of `node` keyed by `to_port`. Outputs of
+/// external fetches (`input.*` beyond `input.text`) and of `tool.*`
+/// nodes are untrusted — agent/tool output can carry prompt-injection
+/// payloads (PR diffs, file contents) — so they are fence-wrapped when
+/// rendered into a downstream template. Engine-internal outputs (text
+/// constants, previous LLM answers) are trusted.
+fn collect_ports(
+    graph: &Graph,
+    node: &crate::model::Node,
+    outputs: &BTreeMap<String, NodeOutput>,
+) -> BTreeMap<String, PortValue> {
+    let mut ports: BTreeMap<String, PortValue> = BTreeMap::new();
+    for (port, edges) in graph.incoming(&node.id) {
+        for e in edges {
+            if let Some(src) = outputs.get(&e.from) {
+                let trusted = !graph
+                    .node(&e.from)
+                    .map(|n| {
+                        (n.type_.starts_with("input.") && n.type_ != "input.text")
+                            || n.type_.starts_with("tool.")
+                    })
+                    .unwrap_or(false);
+                ports.insert(
+                    port.clone(),
+                    PortValue {
+                        text: src.text.clone(),
+                        trusted,
+                    },
+                );
+            }
+        }
+    }
+    ports
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +347,7 @@ mod tests {
                 input_ports: vec![],
                 has_output: true,
                 hint: "demo".into(),
+                schema: None,
             }]
         }
 
@@ -303,6 +375,25 @@ mod tests {
             Ok(NodeOutput {
                 text: format!("model={} user={}", req.model, req.user),
                 meta: json!({ "usage": { "total_tokens": 42 } }),
+            })
+        }
+
+        async fn tool_preview(
+            &self,
+            _call: &crate::runtime::ToolCall,
+            _ctx: &RunCtx,
+        ) -> Result<Option<Value>, RuntimeError> {
+            Ok(None)
+        }
+
+        async fn run_tool(
+            &self,
+            call: crate::runtime::ToolCall,
+            _ctx: &RunCtx,
+        ) -> Result<NodeOutput, RuntimeError> {
+            Ok(NodeOutput {
+                text: format!("tool={} args={}", call.agent, call.args),
+                meta: json!({ "agent": call.agent }),
             })
         }
     }
@@ -382,10 +473,12 @@ mod tests {
         let kinds: Vec<&str> = events
             .iter()
             .map(|e| match e {
+                RunEvent::RunStarted { .. } => "run_started",
                 RunEvent::NodeStarted { .. } => "started",
                 RunEvent::NodeOutput { .. } => "output",
                 RunEvent::NodeSkipped { .. } => "skipped",
                 RunEvent::NodeError { .. } => "error",
+                RunEvent::NodeAwaitingApproval { .. } => "awaiting_approval",
                 RunEvent::RunFinished { .. } => "finished",
                 RunEvent::RunFailed { .. } => "failed",
             })
@@ -393,7 +486,14 @@ mod tests {
         assert_eq!(
             kinds,
             vec![
-                "started", "output", "started", "output", "started", "output", "finished"
+                "run_started",
+                "started",
+                "output",
+                "started",
+                "output",
+                "started",
+                "output",
+                "finished"
             ]
         );
     }
@@ -525,5 +625,273 @@ mod tests {
             .unwrap();
         assert!(result.outputs["t"].text.ends_with("[… truncated …]"));
         assert!(result.outputs["t"].text.len() < 100);
+    }
+
+    struct ToolStubRuntime {
+        needs_approval: bool,
+    }
+
+    #[async_trait]
+    impl Runtime for ToolStubRuntime {
+        fn extra_node_descriptors(&self) -> Vec<NodeDescriptor> {
+            vec![NodeDescriptor {
+                type_id: "tool.demo_tool".into(),
+                category: NodeCategory::Tool,
+                input_ports: vec!["input".into()],
+                has_output: true,
+                hint: "demo tool".into(),
+                schema: Some(json!({
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "title": "Path" }
+                    }
+                })),
+            }]
+        }
+
+        async fn run_input(
+            &self,
+            _provider: &str,
+            _node: &Node,
+            _ctx: &RunCtx,
+        ) -> Result<NodeOutput, RuntimeError> {
+            Ok(NodeOutput {
+                text: "FILE CONTENTS".into(),
+                meta: json!({}),
+            })
+        }
+
+        async fn run_llm(
+            &self,
+            req: LlmRequest,
+            _ctx: &RunCtx,
+        ) -> Result<NodeOutput, RuntimeError> {
+            Ok(NodeOutput {
+                text: format!("llm saw: {}", req.user),
+                meta: json!({}),
+            })
+        }
+
+        async fn tool_preview(
+            &self,
+            call: &crate::runtime::ToolCall,
+            _ctx: &RunCtx,
+        ) -> Result<Option<Value>, RuntimeError> {
+            if self.needs_approval {
+                Ok(Some(json!({ "reason": "gated", "args": call.args })))
+            } else {
+                Ok(None)
+            }
+        }
+
+        async fn run_tool(
+            &self,
+            call: crate::runtime::ToolCall,
+            _ctx: &RunCtx,
+        ) -> Result<NodeOutput, RuntimeError> {
+            Ok(NodeOutput {
+                text: format!("ran {} with {}", call.agent, call.args),
+                meta: json!({ "agent": call.agent, "approved": self.needs_approval }),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_node_renders_args_and_runs() {
+        let g = Graph {
+            version: 1,
+            nodes: vec![
+                node("src", "input.text", json!({ "text": "main.rs" })),
+                node(
+                    "t",
+                    "tool.demo_tool",
+                    json!({ "args": { "path": "src/{{input}}", "argv": ["cargo", "test"] } }),
+                ),
+                node("o", "output.text", json!({})),
+            ],
+            edges: vec![edge("e1", "src", "t", "input"), edge("e2", "t", "o", "in")],
+        };
+        let engine = Engine::new(EngineLimits::default());
+        let mut events = Vec::new();
+        let result = engine
+            .run(
+                &g,
+                &HashMap::new(),
+                &ctx(),
+                &ToolStubRuntime {
+                    needs_approval: false,
+                },
+                &mut |e| events.push(e),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            result.outputs["t"].text,
+            r#"ran demo_tool with {"argv":["cargo","test"],"path":"src/main.rs"}"#
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, RunEvent::NodeAwaitingApproval { .. }))
+        );
+        assert!(matches!(events.first(), Some(RunEvent::RunStarted { .. })));
+    }
+
+    #[tokio::test]
+    async fn tool_node_emits_awaiting_approval_when_gated() {
+        let g = Graph {
+            version: 1,
+            nodes: vec![
+                node("t", "tool.demo_tool", json!({ "args": { "path": "x" } })),
+                node("o", "output.text", json!({})),
+            ],
+            edges: vec![edge("e1", "t", "o", "in")],
+        };
+        let engine = Engine::new(EngineLimits::default());
+        let mut events = Vec::new();
+        let result = engine
+            .run(
+                &g,
+                &HashMap::new(),
+                &ctx(),
+                &ToolStubRuntime {
+                    needs_approval: true,
+                },
+                &mut |e| events.push(e),
+            )
+            .await
+            .unwrap();
+        let awaiting = events
+            .iter()
+            .find_map(|e| match e {
+                RunEvent::NodeAwaitingApproval {
+                    node_id,
+                    agent,
+                    preview,
+                } => Some((node_id.clone(), agent.clone(), preview.clone())),
+                _ => None,
+            })
+            .expect("awaiting approval event emitted");
+        assert_eq!(awaiting.0, "t");
+        assert_eq!(awaiting.1, "demo_tool");
+        assert_eq!(awaiting.2["reason"], "gated");
+        assert_eq!(result.outputs["t"].meta["approved"], true);
+    }
+
+    #[tokio::test]
+    async fn tool_output_is_fenced_in_llm_template() {
+        let g = Graph {
+            version: 1,
+            nodes: vec![
+                node("t", "tool.demo_tool", json!({ "args": {} })),
+                node(
+                    "l",
+                    "llm.prompt",
+                    json!({ "model": "m", "template": "summarize: {{input}}" }),
+                ),
+                node("o", "output.text", json!({})),
+            ],
+            edges: vec![edge("e1", "t", "l", "input"), edge("e2", "l", "o", "in")],
+        };
+        let engine = Engine::new(EngineLimits::default());
+        let result = engine
+            .run(
+                &g,
+                &HashMap::new(),
+                &ctx(),
+                &ToolStubRuntime {
+                    needs_approval: false,
+                },
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        let llm_out = &result.outputs["l"].text;
+        assert!(llm_out.contains("<untrusted_input>\nran demo_tool"));
+    }
+
+    #[tokio::test]
+    async fn unknown_tool_type_rejected() {
+        let g = Graph {
+            version: 1,
+            nodes: vec![
+                node("t", "tool.not_registered", json!({ "args": {} })),
+                node("o", "output.text", json!({})),
+            ],
+            edges: vec![edge("e1", "t", "o", "in")],
+        };
+        let engine = Engine::new(EngineLimits::default());
+        let err = engine
+            .run(
+                &g,
+                &HashMap::new(),
+                &ctx(),
+                &ToolStubRuntime {
+                    needs_approval: false,
+                },
+                &mut |_| {},
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("unknown node type `tool.not_registered`")
+        );
+    }
+
+    #[tokio::test]
+    async fn tool_args_placeholder_without_edge_rejected() {
+        let g = Graph {
+            version: 1,
+            nodes: vec![
+                node(
+                    "t",
+                    "tool.demo_tool",
+                    json!({ "args": { "path": "{{missing}}" } }),
+                ),
+                node("o", "output.text", json!({})),
+            ],
+            edges: vec![edge("e1", "t", "o", "in")],
+        };
+        let engine = Engine::new(EngineLimits::default());
+        let err = engine
+            .run(
+                &g,
+                &HashMap::new(),
+                &ctx(),
+                &ToolStubRuntime {
+                    needs_approval: false,
+                },
+                &mut |_| {},
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("no incoming edges"));
+    }
+
+    #[tokio::test]
+    async fn tool_args_must_be_object() {
+        let g = Graph {
+            version: 1,
+            nodes: vec![
+                node("t", "tool.demo_tool", json!({ "args": "not-an-object" })),
+                node("o", "output.text", json!({})),
+            ],
+            edges: vec![edge("e1", "t", "o", "in")],
+        };
+        let engine = Engine::new(EngineLimits::default());
+        let err = engine
+            .run(
+                &g,
+                &HashMap::new(),
+                &ctx(),
+                &ToolStubRuntime {
+                    needs_approval: false,
+                },
+                &mut |_| {},
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("`args` must be a JSON object"));
     }
 }

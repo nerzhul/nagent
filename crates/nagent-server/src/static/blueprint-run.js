@@ -19,6 +19,7 @@
   };
 
   let currentName = null;
+  let currentRunId = null;
   let stepEls = new Map();
   let lastOutputText = "";
   let running = false;
@@ -102,6 +103,7 @@
   }
 
   function resetSteps() {
+    currentRunId = null;
     if (window.__nagentBlueprintRunView) {
       window.__nagentBlueprintRunView.resetSteps();
     } else {
@@ -143,6 +145,55 @@
     if (d) d.textContent = detail || "";
   }
 
+  let approvalBp = null;
+
+  function setStepApproval(bp, nodeId, approval) {
+    approvalBp = bp;
+    const label = nodeLabel(bp, nodeId);
+    const detail = approval
+      ? `needs approval — ${approval.agent}${approval.reason ? `: ${approval.reason}` : ""}`
+      : "needs approval";
+    mirrorTaskRun("step", { nodeId, label, state: "awaiting", detail });
+    if (window.__nagentBlueprintRunView) {
+      window.__nagentBlueprintRunView.setStep(nodeId, label, "awaiting", detail, approval);
+      return;
+    }
+    const li = stepFor(nodeId, label);
+    li.className = "bp-run-step awaiting";
+    const d = li.querySelector(".bp-run-step-detail");
+    if (d) d.textContent = detail;
+    if (approval) {
+      const actions = document.createElement("span");
+      actions.className = "bp-run-approval-actions";
+      for (const decision of ["approved", "denied"]) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = decision === "approved" ? "primary" : "ghost";
+        btn.textContent = decision === "approved" ? "Approve" : "Deny";
+        btn.addEventListener("click", () => decideApproval(nodeId, approval.id, decision));
+        actions.appendChild(btn);
+      }
+      li.appendChild(actions);
+    }
+  }
+
+  async function decideApproval(nodeId, approvalId, decision) {
+    if (!currentName || !currentRunId) return;
+    const url = `${BASE_PATH}/${encodeURIComponent(currentName)}/runs/${encodeURIComponent(currentRunId)}/approvals/${encodeURIComponent(approvalId)}`;
+    const label = approvalBp ? nodeLabel(approvalBp, nodeId) : nodeId;
+    try {
+      await apiFetch(url, {
+        method: "POST",
+        headers: { ...csrfHeaders(), "content-type": "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      setStep(nodeId, label, decision === "approved" ? "running" : "failed",
+        decision === "approved" ? "approved — running" : "denied");
+    } catch (err) {
+      showError(`Approval failed: ${err.message}`);
+    }
+  }
+
   function buildRunForm(bp, storedParams) {
     const params = inputTextNodes(bp);
     const fields = params.map((node) => {
@@ -180,7 +231,16 @@
     let payload = null;
     try { payload = JSON.parse(data); } catch (_e) { payload = null; }
     const editor = window.__nagentBlueprintEditor;
-    if (eventName === "node_started" && payload) {
+    if (eventName === "run_started" && payload) {
+      currentRunId = payload.run_id || null;
+    } else if (eventName === "node_awaiting_approval" && payload) {
+      const preview = payload.preview || {};
+      const approval = preview.approval_id
+        ? { id: preview.approval_id, agent: payload.agent || "", reason: preview.reason || "" }
+        : null;
+      editor?.setNodeState(payload.node_id, "awaiting", "awaiting approval");
+      setStepApproval(bp, payload.node_id, approval);
+    } else if (eventName === "node_started" && payload) {
       editor?.setNodeState(payload.node_id, "running", "running…");
       setStep(payload.node_id, nodeLabel(bp, payload.node_id), "running", "running…");
     } else if (eventName === "node_output" && payload) {
@@ -526,4 +586,5 @@
     viewRun,
     runTask,
   };
+  globalThis.__nagentBlueprintRunDecide = decideApproval;
 })();

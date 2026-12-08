@@ -35,7 +35,75 @@ returns the descriptors (the editor palette is built from it).
 | `input.github_pr` | input | none | yes | `repo` (`owner/repo`), `number` (positive int or `"latest"`), `account?` (named GitHub account, default `default`), `mode`: `detail` \| `diff` \| `files` \| `commits` \| `comments` \| `reviews` \| `ci` |
 | `input.shortcut_story` | input | none | yes | `mode`: `detail` \| `comments` \| `search`; `id?` (detail/comments), `query?` + `limit?` (search, clamped 1–100, default 10) |
 | `llm.prompt` | llm | `input` (primary; any named port works) | yes | `model` — a `provider/model` full id (bare id = `internal`), resolved like the chat proxy; `system?`, `template` with `{{port}}` placeholders, `temperature?`, `max_tokens?`, `on_error`: `stop` (default) \| `skip` |
+| `tool.<agent>` | tool | `input` (primary; any named port works) | yes | v2: one allowlisted chat agent per node — see below |
 | `output.text` | output | `in` | no | `format`: `text` (default) \| `markdown` |
+
+## v2: `tool.<agent>` nodes
+
+A `tool.<agent>` node calls one registered chat agent mid-run (roadmap
+1796658886857 §3.4 item 3 / §4.2 P1-2) — e.g. `tool.github_get_pr_files`,
+`tool.local_read_file`, `tool.local_exec`. Which agents are exposed is
+fail-closed: the `[blueprints].tool_agents` allowlist (exact names or
+`prefix_*` wildcards; default `["local_list_files", "local_read_file",
+"github_*"]`) intersected with the actually-registered agents. An entry
+matching no compiled-in agent is ignored, and a graph referencing a
+non-allowlisted `tool.*` type is rejected at save time (400) and again
+at run time.
+
+Config: `args` — a JSON object whose **string leaves** may contain
+`{{port}}` placeholders, rendered against the node's incoming edges
+exactly like an `llm.prompt` template (non-string leaves pass through, so
+`"argv": ["cargo", "test"]` stays structural). `on_error` works as on
+`llm.prompt`. The node's output text is the agent's JSON result, capped
+by `max_node_output_bytes`, and is treated as **untrusted** downstream:
+when it feeds an `llm.prompt` template it is wrapped in the same
+`<untrusted_input>…</untrusted_input>` fence as `input.*` fetches.
+
+Editor UX: `GET /api/blueprints/meta/node-types` exposes each
+`tool.<agent>` descriptor with a `schema` field (the agent's
+`parameters_schema()`) and a `hint` truncated to 80 chars for the
+palette (the editor clamps it to two lines). When a schema has
+`properties`, the node inspector renders **one form field per
+property** — string → text input (`{{port}}` placeholders allowed),
+integer/number → number input, boolean → true/false select,
+`enum` → select, `required` entries marked `*` — writing typed
+values into `config.args`. A "Raw JSON" toggle switches back to the
+JSON textarea; the stored graph format is always the JSON `args`
+object, the form is only an editor view.
+
+Confirmation ladder per node, same as the chat tool loop: if the agent's
+`requires_confirmation` allows the call it runs immediately; a persisted
+per-user grant (Settings → Tools "Toujours autoriser", honored only when
+the agent's `allow_permanent_override()` is true — pinned tools like
+`email_send` and the sandboxed write tools opt out) skips the park;
+otherwise the call is **parked**: a `pending_approvals` row is persisted
+(`run_id`, `tool_name`, capped `args_summary` — never a credential,
+AGENTS.md §6) and the run blocks until a human decides or the run
+deadline (`max_run_seconds`) expires. The SSE stream announces the pause:
+
+| Event | Payload |
+| --- | --- |
+| `run_started` | `{run_id}` — first frame of every run |
+| `node_awaiting_approval` | `{node_id, agent, preview: {reason, args, approval_id}}` |
+
+Decide a parked call (session auth + CSRF, scoped to the run's owner):
+
+```
+GET  /api/blueprints/:name/runs/:run_id/approvals              → {data: [approval…], count}
+POST /api/blueprints/:name/runs/:run_id/approvals/:approval_id → {decision: "approved" | "denied"} → the row
+```
+
+A double-decide answers 409; a denied call fails the node (and the run
+unless `on_error: "skip"`). This works identically for manual SSE runs,
+scheduler runs (`source = "schedule"`) and webhook runs, so a headless
+run never performs a gated write unattended. Reference blueprints:
+[`examples/blueprints/pr-review.json`](examples/blueprints/pr-review.json),
+[`examples/blueprints/issue-to-pr.json`](examples/blueprints/issue-to-pr.json)
+and [`examples/blueprints/daily-digest.json`](examples/blueprints/daily-digest.json)
+(the scheduled daily digest — needs `email_*` / `caldav_*` /
+`shortcut_*` in `tool_agents`; see
+[`docs/scheduler.md`](scheduler.md#headless-approvals-and-the-report-channel))
+(validated by `blueprints_e2e.rs::shipped_reference_blueprints_validate`).
 
 The two external input nodes resolve the caller's vault credentials
 exactly like the pure-API dashboard endpoints and call the same
@@ -93,7 +161,9 @@ node config `text`); submitted values go to the run endpoint as
 
 | Event | Payload |
 | --- | --- |
+| `run_started` | `{run_id}` (first frame; address for the approvals endpoints) |
 | `node_started` | `{node_id, node_type}` |
+| `node_awaiting_approval` | `{node_id, agent, preview}` — a v2 `tool.*` node is parked (see above) |
 | `node_output` | `{node_id, text, meta}` (text capped at `max_node_output_bytes`) |
 | `node_skipped` | `{node_id, reason}` (an `on_error: "skip"` upstream failure) |
 | `node_error` | `{node_id, error}` |
@@ -146,6 +216,8 @@ POST   /api/blueprints/:name/run                → SSE run stream, body {"input
 GET    /api/blueprints/:name/runs               → run history
 GET    /api/blueprints/:name/runs/:run_id       → one run
 DELETE /api/blueprints/:name/runs/:run_id       → delete one run
+GET    /api/blueprints/:name/runs/:run_id/approvals            → parked tool approvals of the run
+POST   /api/blueprints/:name/runs/:run_id/approvals/:id       → decide one ({decision})
 
 GET    /api/tasks                               → {data: [{name, blueprint, …}], count}
 POST   /api/tasks                               → {name, blueprint} → 201
@@ -182,6 +254,7 @@ env vars always win over TOML:
 | `max_run_seconds` | `BLUEPRINTS_MAX_RUN_SECONDS` | 300 | wall-clock cap per run |
 | `max_concurrent_runs_per_user` | `BLUEPRINTS_MAX_CONCURRENT_RUNS` | 2 | per-user run slots |
 | `max_runs_per_blueprint` | `BLUEPRINTS_MAX_RUNS_PER_BLUEPRINT` | 50 | run history pruning |
+| `tool_agents` | `BLUEPRINTS_TOOL_AGENTS` (comma-separated) | `["local_list_files", "local_read_file", "github_*"]` | v2 `tool.<agent>` node allowlist; exact names or `prefix_*` |
 
 ## Settings export / import
 
@@ -220,13 +293,14 @@ blueprint was refused answers 404 and is counted as refused. The
 (the deliberate migration path); they are re-encrypted into this
 instance's vault on import.
 
-## v1 limits (non-goals)
+## Limits (non-goals)
 
-No tool-output nodes (`tool.<agent>` with the approval pause — planned
-for v2), no cycles or loops, no cross-user sharing,
-no code-exec nodes, no fan-in join node (several named ports can feed
-one prompt template), one edge per input port, and no token streaming
-inside a prompt node (the run view shows the node result when done).
+No cycles or loops, no cross-user sharing, no fan-in join node (several
+named ports can feed one prompt template), one edge per input port, and
+no token streaming inside a node (the run view shows the node result
+when done). v2 ships `tool.<agent>` nodes (above) but no MCP-proxied
+tools as graph nodes yet, and parked approvals have no push channel —
+the run view and the approvals list are pull-based (server has no WS).
 
 Cron-scheduled runs of **tasks** live in the scheduler subsystem, not
 here — see [`docs/scheduler.md`](scheduler.md). A schedule binds to a

@@ -19,8 +19,9 @@ executes (both paths share `blueprints::routes::resolve_task_run`).
   status, decided_at, created_at)` — parks a headless tool call that
   needs human consent (Axis 3 §3.3). `args_summary` is capped and
   redacted before insert; it never carries a credential (AGENTS.md §6).
-  The table ships with the scheduler; the approve/deny HTTP surface
-  lands with blueprints v2 `tool.*` nodes.
+  Decided through the approve/deny surface that shipped with
+  blueprints v2 `tool.*` nodes
+  (`POST /api/blueprints/:name/runs/:run_id/approvals/:id`).
 - `blueprint_runs` gains `source` (`manual` | `schedule` | `webhook`)
   and `schedule_id` (SET NULL when the schedule is deleted), so the
   Runs view can filter headless runs and link them to their schedule.
@@ -93,11 +94,45 @@ values. Validation at write time:
   `[scheduler].min_interval_minutes`;
 - the task must exist and belong to the caller, the per-user schedule
   cap (`max_schedules_per_user`) must not be reached, and the task's
-  blueprint graph must not contain `tool.*` nodes (rejected with 400
-  until blueprints v2 lands — a headless run has nobody to click
-  "approve");
+  blueprint graph must be runnable headless: `tool.*` nodes ARE
+  allowed (see below), but each one's agent must be allowlisted in
+  `[blueprints].tool_agents` and registered under the current cargo
+  features — anything else is rejected with 400 at schedule time;
 - `autonomy` must be `l0`..`l3` (write tools are never eligible for
   `l3`), `report` must be `chat_session` | `none`.
+
+## Headless approvals and the report channel
+
+Blueprint v2 `tool.*` nodes work in scheduled runs exactly like in
+manual runs (see [`docs/blueprints.md`](blueprints.md)): when the
+agent's `requires_confirmation` does not allow the call and no
+permanent per-user grant exists, the call **parks** — a
+`pending_approvals` row is persisted and the run blocks until a human
+decides via `POST /api/blueprints/:name/runs/:run_id/approvals/:id`
+(the run view's approve/deny buttons), or the run deadline
+(`[blueprints].max_run_seconds`) expires and the run fails closed.
+Pinned tools (`email_send`, sandboxed writes) never get permanent
+grants, so they park on every run. For unattended read-only digests,
+give the read tools a permanent grant once (Settings → Tools
+"Toujours autoriser").
+
+When the schedule's `report` is `chat_session` (the default), the
+finished run's `output.*` texts (or its error) are posted as an
+assistant message into the user's most recently active chat session
+(capped at 16 KiB, header naming the task + run id; best-effort — a
+delivery failure never changes the run's recorded status, it is
+logged and audited as `schedule_report_posted` on success). With
+`report = "none"` the run outcome is only visible through the
+persisted `blueprint_runs` row (Tasks → Recent runs).
+
+The reference blueprint
+[`docs/examples/blueprints/daily-digest.json`](examples/blueprints/daily-digest.json)
+shows the intended shape: `tool.github_list_notifications` +
+`tool.email_list_inbox` + `tool.caldav_list_events {"window": "today"}`
++ `tool.shortcut_list_backlog` → one `llm.prompt` digest →
+`output.text` (+ optional `tool.email_send`, which parks every run).
+It needs `email_*`, `caldav_*`, `shortcut_*` added to
+`[blueprints].tool_agents` (`github_*` is allowlisted by default).
 
 `run-now` goes through the background slot semaphore (429 when
 exhausted) and records `source = "schedule"` on the run.
@@ -120,13 +155,14 @@ env vars always win over TOML:
 ## v1 limits (non-goals)
 
 No catch-up of missed runs; one schedule per task; no cross-user
-sharing; no `tool.*` blueprint nodes in scheduled tasks (no headless
-approvals yet — the `pending_approvals` table is ready, the
-approve/deny route lands with blueprints v2); the `report =
-"chat_session"` channel is stored but the run outcome is reported
-through the persisted `blueprint_runs` row (visible in the Runs view)
-until the `output.chat_session` node ships; no server→browser push
-(the server has no WebSocket — the Tasks/Runs UI polls). Webhook
+sharing; a parked approval must be decided within the run's wall clock
+(`[blueprints].max_run_seconds`) or the run fails closed; the
+`report = "chat_session"` channel posts into the user's most recently
+active chat session (a per-schedule dedicated session with a deep
+link is future work); `autonomy` is stored + validated but consent
+still goes through parked approvals / permanent grants (per-`(user,
+task, tool, arg-pattern)` L3 scopes are future work); no server→browser
+push (the server has no WebSocket — the Tasks/Runs UI polls). Webhook
 deliveries are already accepted by `POST /api/webhooks/github` (see
 [`docs/webhooks.md`](webhooks.md)) and parked as `pending`
 `webhook_events` rows; draining them into `source = "webhook"` runs is

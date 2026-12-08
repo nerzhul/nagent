@@ -344,6 +344,7 @@ pub async fn node_types_handler(State(state): State<Arc<AppState>>) -> Result<Re
                 "input_ports": d.input_ports,
                 "has_output": d.has_output,
                 "hint": d.hint,
+                "schema": d.schema,
             })
         })
         .collect();
@@ -360,6 +361,18 @@ pub struct RunBody {
 
 fn run_event_to_sse(event: &RunEvent) -> String {
     let (event_name, data) = match event {
+        RunEvent::RunStarted { run_id } => (
+            "run_started",
+            json!({ "run_id": run_id.to_string() }).to_string(),
+        ),
+        RunEvent::NodeAwaitingApproval {
+            node_id,
+            agent,
+            preview,
+        } => (
+            "node_awaiting_approval",
+            json!({ "node_id": node_id, "agent": agent, "preview": preview }).to_string(),
+        ),
         RunEvent::NodeStarted { node_id, node_type } => (
             "node_started",
             json!({ "node_id": node_id, "node_type": node_type }).to_string(),
@@ -531,6 +544,23 @@ pub(crate) async fn execute_run(
             _ => format!("blueprint_run_{suffix}"),
         };
         record_audit(&store2, user_id, &kind);
+        // `report = "chat_session"` on the schedule: deliver the
+        // finished run's report into the user's active chat session.
+        if source_owned == "schedule"
+            && let Some(sid) = schedule_id
+        {
+            deliver_chat_report(ChatReport {
+                store: &store2,
+                user_id,
+                schedule_id: sid,
+                run_id,
+                graph: &graph,
+                status,
+                result_json: result_json.as_deref(),
+                error: error.as_deref(),
+            })
+            .await;
+        }
         let _ = tx.try_send(Ok(Bytes::from("data: [DONE]\n\n")));
     });
 
@@ -538,6 +568,127 @@ pub(crate) async fn execute_run(
         run_id: run.id,
         events: rx,
     })
+}
+
+/// Cap on the chat message body posted by [`deliver_chat_report`].
+/// The run result is already capped by `max_run_result_bytes`; this is
+/// a second, smaller cap so a digest stays readable in the chat UI.
+const MAX_REPORT_CHAT_BYTES: usize = 16 * 1024;
+
+/// Build the chat message body for a finished scheduled run: a header
+/// naming the task + run, then the `output.*` node texts (or the error
+/// on failure), truncated on a char boundary.
+fn report_body(
+    graph: &Graph,
+    status: &str,
+    result_json: Option<&str>,
+    error: Option<&str>,
+    task_name: &str,
+    run_id: uuid::Uuid,
+) -> String {
+    let mut body = String::new();
+    if status == "ok" {
+        if let Some(raw) = result_json
+            && let Ok(parsed) = serde_json::from_str::<Value>(raw)
+            && let Some(outputs) = parsed.get("outputs").and_then(|o| o.as_object())
+        {
+            let parts: Vec<&str> = graph
+                .nodes
+                .iter()
+                .filter(|n| n.type_.starts_with("output."))
+                .filter_map(|n| {
+                    outputs
+                        .get(&n.id)
+                        .and_then(|v| v.get("text"))
+                        .and_then(|t| t.as_str())
+                })
+                .collect();
+            if !parts.is_empty() {
+                body = parts.join("\n\n---\n\n").to_string();
+            }
+        }
+        if body.is_empty() {
+            body = "(run finished with no output)".to_string();
+        }
+    } else {
+        // Run errors are agent/LLM messages already redacted upstream
+        // (AGENTS.md §6); cap anyway.
+        body = format!("run failed: {}", error.unwrap_or("unknown error"));
+    }
+    let mut out = format!("**Scheduled run `{task_name}`** (run `{run_id}`)\n\n{body}");
+    if out.len() > MAX_REPORT_CHAT_BYTES {
+        let mut cut = MAX_REPORT_CHAT_BYTES;
+        while !out.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.truncate(cut);
+        out.push_str("\n\n… (truncated)");
+    }
+    out
+}
+
+/// Everything [`deliver_chat_report`] needs about a finished run
+/// (bundled so the call site stays under clippy's argument cap).
+struct ChatReport<'a> {
+    store: &'a nagent_db::Db,
+    user_id: uuid::Uuid,
+    schedule_id: uuid::Uuid,
+    run_id: uuid::Uuid,
+    graph: &'a Graph,
+    status: &'a str,
+    result_json: Option<&'a str>,
+    error: Option<&'a str>,
+}
+
+/// `report = "chat_session"` delivery (plan 1796658886857 §3.4 item
+/// 4): post a finished scheduled run's report as an assistant message
+/// into the user's most recently active chat session — the one the
+/// browser bound on boot, so the digest is visible in Discussion.
+/// Best-effort: a failure here never changes the run's recorded
+/// status, it is only logged (+ audited when it succeeds).
+async fn deliver_chat_report(rep: ChatReport<'_>) {
+    let Ok(Some(sched)) = rep.store.admin().schedules.get_by_id(rep.schedule_id).await else {
+        return;
+    };
+    if sched.report != "chat_session" {
+        return;
+    }
+    let scoped = rep.store.for_user(rep.user_id);
+    let task_name = scoped
+        .tasks()
+        .get_by_id(sched.task_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|t| t.name)
+        .unwrap_or_else(|| "task".to_string());
+    let Some(session_id) = scoped.chat_sessions().latest().await.ok().flatten() else {
+        tracing::warn!(
+            run_id = %rep.run_id,
+            "schedule report: user has no chat session bound, skipping chat_session report"
+        );
+        return;
+    };
+    let msg = nagent_db::chat_messages::NewMessage {
+        id: uuid::Uuid::new_v4(),
+        role: "assistant".to_string(),
+        content: report_body(
+            rep.graph,
+            rep.status,
+            rep.result_json,
+            rep.error,
+            &task_name,
+            rep.run_id,
+        ),
+        model: Some(format!("blueprint:{task_name}")),
+        reasoning: None,
+    };
+    match scoped.chat_messages().append(session_id, msg).await {
+        Ok(_) => record_audit(rep.store, rep.user_id, "schedule_report_posted"),
+        Err(e) => {
+            tracing::warn!(run_id = %rep.run_id, error = %e, "schedule report: chat append failed")
+        }
+    }
 }
 
 /// SSE wrapper over [`execute_run`]: acquires an interactive run slot
@@ -1050,6 +1201,125 @@ pub async fn run_task_handler(
     .await
 }
 
+// ---- run approvals (v2 `tool.*` nodes, plan 1796658886857 §4.2 P1-2) -------
+//
+// A gated `tool.<agent>` node parks a persisted `pending_approvals`
+// row and blocks the run; these endpoints list and decide them. The
+// DB row is the source of truth for the status; the in-memory
+// registry only wakes the parked run.
+
+fn approval_to_json(r: &nagent_db::PendingApprovalRow) -> Value {
+    json!({
+        "id": r.id.to_string(),
+        "run_id": r.run_id.to_string(),
+        "tool_name": r.tool_name,
+        "args_summary": r.args_summary,
+        "status": r.status,
+        "decided_at": r.decided_at.map(|t| t.to_rfc3339()),
+        "created_at": r.created_at.to_rfc3339(),
+    })
+}
+
+/// Shared lookup: blueprint by name + run row, both scoped to the
+/// caller (cross-user answers 404, same as the run handlers).
+async fn run_approvals_base(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    name: &str,
+    run_id: &str,
+) -> Result<(BlueprintsState, nagent_db::BlueprintRunRow), AuthError> {
+    let bp = blueprints_state(state)?.clone();
+    let store = auth_store(state)?;
+    let row = store
+        .for_user(user.id)
+        .blueprints()
+        .get(name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let run_uuid =
+        uuid::Uuid::parse_str(run_id).map_err(|_| AuthError::BadRequest("bad run id".into()))?;
+    let run = store
+        .for_user(user.id)
+        .blueprints()
+        .get_run(row.id, run_uuid)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    Ok((bp, run))
+}
+
+pub async fn list_run_approvals_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RunPath>,
+) -> Result<Response, AuthError> {
+    let (_bp, run) = run_approvals_base(&state, &user, &path.name, &path.run_id).await?;
+    let store = auth_store(&state)?;
+    let rows = store
+        .for_user(user.id)
+        .pending_approvals()
+        .list(None, 200)
+        .await
+        .map_err(AuthError::from)?;
+    let data: Vec<Value> = rows
+        .into_iter()
+        .filter(|r| r.run_id == run.id)
+        .map(|r| approval_to_json(&r))
+        .collect();
+    let count = data.len();
+    Ok(Json(json!({ "data": data, "count": count })).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ApprovalDecisionBody {
+    pub decision: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ApprovalPath {
+    pub name: String,
+    pub run_id: String,
+    pub approval_id: String,
+}
+
+pub async fn decide_approval_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<ApprovalPath>,
+    Json(body): Json<ApprovalDecisionBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    use nagent_db::pending_approvals::{STATUS_APPROVED, STATUS_DENIED};
+    let status = match body.decision.as_str() {
+        "approved" => STATUS_APPROVED,
+        "denied" => STATUS_DENIED,
+        _ => {
+            return Err(AuthError::BadRequest(
+                "decision must be `approved` or `denied`".into(),
+            ));
+        }
+    };
+    let (bp, _run) = run_approvals_base(&state, &user, &path.name, &path.run_id).await?;
+    let approval_id = uuid::Uuid::parse_str(&path.approval_id)
+        .map_err(|_| AuthError::BadRequest("bad approval id".into()))?;
+    let store = auth_store(&state)?;
+    let decided = store
+        .for_user(user.id)
+        .pending_approvals()
+        .decide(approval_id, status)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::Conflict(
+            "approval is not pending (already decided)".into(),
+        ))?;
+    // Wake the parked run, if any is still waiting on it.
+    bp.approvals.resolve(approval_id, status == STATUS_APPROVED);
+    record_audit(&store, user.id, "blueprint_approval_decided");
+    Ok(Json(approval_to_json(&decided)).into_response())
+}
+
 // ---- audit -----------------------------------------------------------------
 
 pub(crate) fn record_audit(store: &nagent_db::Db, user_id: uuid::Uuid, kind: &str) {
@@ -1088,6 +1358,14 @@ pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/blueprints/:name/runs/:run_id",
             get(get_run_handler).delete(delete_run_handler),
+        )
+        .route(
+            "/api/blueprints/:name/runs/:run_id/approvals",
+            get(list_run_approvals_handler),
+        )
+        .route(
+            "/api/blueprints/:name/runs/:run_id/approvals/:approval_id",
+            post(decide_approval_handler),
         )
         .route("/api/tasks/runs", get(list_recent_runs_handler))
         .route(

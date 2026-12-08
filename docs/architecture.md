@@ -25,7 +25,7 @@ The workspace has ten crates, listed under `Cargo.toml`
 | `crates/nagent-shortcut` | Pure Shortcut REST API v3 client (`ShortcutClient`, token as a parameter, response cache, JSON projections). No LLM / agent dependency, so both `nagent-agents` (chat tools) and `nagent-server` (pure-API dashboard endpoints) share it. | domain |
 | `crates/nagent-github` | Pure GitHub REST API client (`GithubClient`, PAT as a parameter, two-tier response cache — in-process L1 + persistent L2 behind the `GithubCacheStore` trait with ETag revalidation and per-account rate-limit tracking — JSON projections + the PR-dashboard aggregation). Same split as `nagent-shortcut`: shared by the `github_*` chat tools and by `nagent-server`'s pure-API PR dashboard endpoints + repo probe. | domain |
 | `crates/nagent-db` | `Db` wrapper around `sqlx::Pool` plus migrations / row types shared by auth, credentials, documents, and the `github_cache` L2 table. | infra |
-| `crates/nagent-blueprints` | Pure blueprint pipeline engine (plan 1796228370881): graph model, validation (DAG/ports/caps), topological execution, `{{port}}` template rendering with the untrusted-input fence. Runtime primitives (LLM, external fetchers) are injected behind its `Runtime` trait; only `nagent-server` depends on it. | domain |
+| `crates/nagent-blueprints` | Pure blueprint pipeline engine (plan 1796228370881, v2 tool nodes per plan 1796658886857 §4.2 P1-2): graph model, validation (DAG/ports/caps), topological execution, `{{port}}` template rendering with the untrusted-input fence, and v2 `tool.<agent>` nodes (args templating + parked-approval events). Runtime primitives (LLM, external fetchers, agent registry + approval channel) are injected behind its `Runtime` trait; only `nagent-server` depends on it. | domain |
 | `crates/nagent-agents` | Chat-agent subsystem (§2). Pure: no dependency on `nagent-server`, `sqlx`, or `whisper-rs`. Re-exports `nagent_support::egress` as its own `egress` module, `nagent_shortcut::ShortcutConfig` as `ShortcutAgentConfig`, and `nagent_github::GithubConfig` as `GithubAgentConfig`. | domain |
 | `crates/nagent-tts` | Piper TTS engine behind a plain `TtsSettings` projection (plus the mock synthesizer for tests). | infra |
 | `crates/nagent-server` | The `axum` HTTP server (§1, §3). One of the two binaries in the workspace — voice-less by construction since the voice split (plan 1791998742957). | transport |
@@ -437,9 +437,15 @@ tables (migration `0020`; the old `saved_prompts` table and its
 `tasks.params` column storing per-input values was added in migration
 `0021`):
 `GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/:name`,
-`POST …/duplicate`, `GET /api/blueprints/meta/node-types`,
-`POST /api/blueprints/:name/run` (SSE run stream),
-`GET/DELETE …/runs[/:run_id]`, and `/api/tasks*` CRUD plus
+`POST …/duplicate`, `GET /api/blueprints/meta/node-types` (each
+`tool.*` descriptor carries the agent's `parameters_schema` as
+`schema` so the editor can render an args form, plus a palette `hint`
+truncated to 80 chars),
+`POST /api/blueprints/:name/run` (SSE run stream; v2 frames
+`run_started` / `node_awaiting_approval` for parked `tool.*` nodes),
+`GET/DELETE …/runs[/:run_id]`,
+`GET/POST …/runs/:run_id/approvals[/:approval_id]` (list/decide parked
+tool approvals, plan 1796658886857 §4.2 P1-2), and `/api/tasks*` CRUD plus
 `GET /api/tasks/:name/blueprint` and `POST /api/tasks/:name/run` (SSE
 run with the task's stored `params`: `input.text` entries become
 run-time overrides, other `input.*` entries are merged into the node
@@ -452,7 +458,12 @@ Axis 3, migration `0023`) adds `GET /api/schedules`,
 `GET/PUT/DELETE /api/tasks/:name/schedule` and
 `POST /api/tasks/:name/schedule/run-now` on top of the same task
 resolution (`resolve_task_run`), with `blueprint_runs.source` /
-`schedule_id` recording which runs were headless. They back the
+`schedule_id` recording which runs were headless. Scheduled tasks may
+use allowlisted v2 `tool.*` nodes: gated calls park on
+`pending_approvals` and are decided via the run's approve/deny
+routes, and a finished run with `report = "chat_session"` is posted
+as an assistant message into the user's most recently active chat
+session (`blueprints/routes.rs::deliver_chat_report`). They back the
 **Blueprints** editor tab (`static/blueprints-view.js` +
 `static/blueprint-editor.js`), the always-visible **Tasks** tab
 (`static/tasks-view.js`: list of named tasks, each referencing one

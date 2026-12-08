@@ -1050,6 +1050,9 @@ pub struct TomlBlueprintsConfig {
     pub max_run_seconds: Option<u64>,
     pub max_concurrent_runs_per_user: Option<usize>,
     pub max_runs_per_blueprint: Option<i64>,
+    /// v2 allowlist of agents callable as `tool.<agent>` nodes
+    /// (plan 1796658886857 §4.2 P1-2); `BLUEPRINTS_TOOL_AGENTS` env wins.
+    pub tool_agents: Option<Vec<String>>,
 }
 
 /// `[scheduler]` TOML section (plan 1796658886857 Axis 3). See
@@ -1133,6 +1136,7 @@ fn merge_toml_blueprints(
                 .max_concurrent_runs_per_user
                 .or(e.max_concurrent_runs_per_user),
             max_runs_per_blueprint: l.max_runs_per_blueprint.or(e.max_runs_per_blueprint),
+            tool_agents: l.tool_agents.clone().or(e.tool_agents.clone()),
         }),
     }
 }

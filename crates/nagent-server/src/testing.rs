@@ -313,6 +313,7 @@ impl AppStateBuilder {
             auth.as_ref(),
             &self.config,
             self.credentials_key.clone(),
+            self.agents.clone(),
         );
 
         Arc::new(AppState {

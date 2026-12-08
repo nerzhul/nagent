@@ -35,6 +35,12 @@ pub struct BlueprintsConfig {
     pub max_concurrent_runs_per_user: usize,
     /// Run history rows kept per blueprint (oldest pruned).
     pub max_runs_per_blueprint: i64,
+    /// v2 allowlist of agents callable as `tool.<agent>` graph nodes
+    /// (plan 1796658886857 §4.2 P1-2). Exact names or `prefix_*`
+    /// wildcards. Fail-closed default: read-only sandbox + GitHub
+    /// reads; write/exec agents must be added explicitly. An entry
+    /// that matches no registered agent is simply ignored.
+    pub tool_agents: Vec<String>,
 }
 
 impl Default for BlueprintsConfig {
@@ -50,6 +56,11 @@ impl Default for BlueprintsConfig {
             max_run_seconds: 300,
             max_concurrent_runs_per_user: 2,
             max_runs_per_blueprint: 50,
+            tool_agents: vec![
+                "local_list_files".to_string(),
+                "local_read_file".to_string(),
+                "github_*".to_string(),
+            ],
         }
     }
 }
@@ -119,6 +130,15 @@ impl BlueprintsConfig {
                 defaults.max_runs_per_blueprint,
                 "BLUEPRINTS_MAX_RUNS_PER_BLUEPRINT",
             )?,
+            // v2 `tool.*` allowlist — env (comma-separated) wins.
+            tool_agents: match env_opt("BLUEPRINTS_TOOL_AGENTS") {
+                Some(v) => v
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect(),
+                None => toml.tool_agents.unwrap_or(defaults.tool_agents),
+            },
         })
     }
 }

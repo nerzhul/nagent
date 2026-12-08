@@ -38,14 +38,15 @@ const RunDrawer = {
         warnings.value = "";
         actionsVisible.value = false;
       },
-      setStep(nodeId, label, state, detail) {
+      setStep(nodeId, label, state, detail, approval) {
         const existing = steps.value.find((s) => s.nodeId === nodeId);
         if (existing) {
           existing.label = label;
           existing.state = state;
           existing.detail = detail || "";
+          existing.approval = approval || null;
         } else {
-          steps.value = [...steps.value, { nodeId, label, state, detail: detail || "" }];
+          steps.value = [...steps.value, { nodeId, label, state, detail: detail || "", approval: approval || null }];
         }
       },
       showResult(parts, warningsText) {
@@ -55,7 +56,13 @@ const RunDrawer = {
       },
     };
 
-    return { steps, outputParts, warnings, actionsVisible };
+    function onApprove(s, decision) {
+      if (s.approval && window.__nagentBlueprintRunDecide) {
+        window.__nagentBlueprintRunDecide(s.nodeId, s.approval.id, decision);
+      }
+    }
+
+    return { steps, outputParts, warnings, actionsVisible, onApprove };
   },
 };
 

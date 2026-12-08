@@ -98,6 +98,19 @@ impl ChatSessions {
             ChatSessions::Postgres(s) => s.set_llm_provider(session_id, user_id, provider).await,
         }
     }
+
+    /// The user's most recently active chat session id (the browser
+    /// mints + binds one on boot and bumps `last_seen_at` on every
+    /// documents request). Used by the scheduler's `report =
+    /// "chat_session"` channel to deliver headless run reports into
+    /// the session the user actually looks at. `None` when the user
+    /// has no session bound yet.
+    pub async fn latest_for_user(&self, user_id: Uuid) -> Result<Option<Uuid>, ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.latest_for_user(user_id).await,
+            ChatSessions::Postgres(s) => s.latest_for_user(user_id).await,
+        }
+    }
 }
 
 /// Per-user scoped view over [`ChatSessions`].
@@ -142,6 +155,12 @@ impl ScopedChatSessions {
         self.inner
             .set_llm_provider(id, self.user_id, provider)
             .await
+    }
+
+    /// Most recently active session of the scoped user — see
+    /// [`ChatSessions::latest_for_user`].
+    pub async fn latest(&self) -> Result<Option<Uuid>, ChatSessionError> {
+        self.inner.latest_for_user(self.user_id).await
     }
 }
 
@@ -228,6 +247,24 @@ pub(crate) mod sqlite {
             .execute(&self.pool)
             .await?;
             Ok(())
+        }
+
+        pub async fn latest_for_user(
+            &self,
+            user_id: Uuid,
+        ) -> Result<Option<Uuid>, ChatSessionError> {
+            let row = sqlx::query(
+                "SELECT id FROM chat_sessions WHERE user_id = ?1 ORDER BY last_seen_at DESC LIMIT 1",
+            )
+            .bind(user_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+            use sqlx::Row;
+            Ok(row.and_then(|r| {
+                r.try_get::<String, _>("id")
+                    .ok()
+                    .and_then(|s| Uuid::parse_str(&s).ok())
+            }))
         }
     }
 }
@@ -316,6 +353,20 @@ pub(crate) mod postgres {
             .execute(&self.pool)
             .await?;
             Ok(())
+        }
+
+        pub async fn latest_for_user(
+            &self,
+            user_id: Uuid,
+        ) -> Result<Option<Uuid>, ChatSessionError> {
+            let row = sqlx::query(
+                "SELECT id FROM chat_sessions WHERE user_id = $1 ORDER BY last_seen_at DESC LIMIT 1",
+            )
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            use sqlx::Row;
+            Ok(row.and_then(|r| r.try_get::<Uuid, _>("id").ok()))
         }
     }
 }

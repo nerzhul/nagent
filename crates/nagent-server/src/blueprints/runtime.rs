@@ -30,6 +30,18 @@ pub struct ServerRuntime {
     pub http: reqwest::Client,
     pub llm: Option<LlmState>,
     pub auth: Option<AuthState>,
+    /// v2 `tool.*` nodes: the agent registry to resolve names against
+    /// plus the pieces needed to build a per-run `UserContext`
+    /// (plan 1796658886857 §4.2 P1-2).
+    pub agents: nagent_agents::AgentRegistry,
+    pub services: Arc<nagent_agents::ServiceRegistry>,
+    pub resolver: Option<Arc<crate::credentials::CredentialResolver>>,
+    /// Parked-approval wake-up channel shared with the approve/deny
+    /// routes via `BlueprintsState.approvals`.
+    pub approvals: Arc<super::approvals::RunApprovalRegistry>,
+    /// Allowlist of agents exposed as `tool.<agent>` nodes
+    /// (`[blueprints].tool_agents`); exact names or `prefix_*`.
+    pub tool_agents: Vec<String>,
 }
 
 impl std::fmt::Debug for ServerRuntime {
@@ -38,8 +50,22 @@ impl std::fmt::Debug for ServerRuntime {
             .field("github_cfg", &self.github_cfg)
             .field("shortcut_cfg", &self.shortcut_cfg)
             .field("key", &"<redacted>")
+            .field("agents", &self.agents.len())
+            .field("tool_agents", &self.tool_agents)
             .finish_non_exhaustive()
     }
+}
+
+/// Whether `name` is allowlisted as a `tool.<name>` node (exact match
+/// or `prefix_*` wildcard entry).
+fn tool_agent_allowed(allowlist: &[String], name: &str) -> bool {
+    allowlist.iter().any(|entry| {
+        if let Some(prefix) = entry.strip_suffix('*') {
+            name.starts_with(prefix)
+        } else {
+            entry == name
+        }
+    })
 }
 
 /// Read + decrypt one vault row of `service`.`field`. `Ok(None)` when
@@ -431,13 +457,14 @@ async fn fetch_shortcut_story(
 #[async_trait]
 impl Runtime for ServerRuntime {
     fn extra_node_descriptors(&self) -> Vec<NodeDescriptor> {
-        vec![
+        let mut descs = vec![
             NodeDescriptor {
                 type_id: "input.github_pr".into(),
                 category: NodeCategory::Input,
                 input_ports: vec![],
                 has_output: true,
                 hint: "Fetch a GitHub PR (detail/diff/files/commits/comments/reviews/ci) from your configured account".into(),
+                schema: None,
             },
             NodeDescriptor {
                 type_id: "input.shortcut_story".into(),
@@ -445,8 +472,37 @@ impl Runtime for ServerRuntime {
                 input_ports: vec![],
                 has_output: true,
                 hint: "Fetch a Shortcut story (detail/comments) or search stories".into(),
+                schema: None,
             },
-        ]
+        ];
+        // v2: one `tool.<agent>` descriptor per allowlisted agent that
+        // is actually registered (feature-gated agents simply do not
+        // appear when their cargo feature is off).
+        for agent in self.agents.iter() {
+            let name = agent.name();
+            if tool_agent_allowed(&self.tool_agents, name) {
+                // Keep the palette hint short enough for the sidebar;
+                // the full description stays available on the agent
+                // itself (`/v1/agents`) and in the LLM tool list.
+                let desc = agent.description();
+                let short = if desc.chars().count() <= 80 {
+                    desc.to_string()
+                } else {
+                    let mut s: String = desc.chars().take(77).collect();
+                    s.push_str("...");
+                    s
+                };
+                descs.push(NodeDescriptor {
+                    type_id: format!("tool.{name}"),
+                    category: NodeCategory::Tool,
+                    input_ports: vec!["input".into()],
+                    has_output: true,
+                    hint: format!("Run `{name}` mid-run — {short}"),
+                    schema: Some(agent.parameters_schema()),
+                });
+            }
+        }
+        descs
     }
 
     async fn run_input(
@@ -538,6 +594,181 @@ impl Runtime for ServerRuntime {
             text: content,
             meta: json!({ "provider": resolved.provider_id, "model": model, "usage": usage }),
         })
+    }
+
+    async fn tool_preview(
+        &self,
+        call: &nagent_blueprints::ToolCall,
+        ctx: &RunCtx,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let agent = self.resolve_tool_agent(call, ctx).await?;
+        let uctx = self.user_ctx(ctx.user_id);
+        let decision = agent.requires_confirmation(&uctx, &call.args);
+        if decision.is_allowed() {
+            return Ok(None);
+        }
+        // A persisted per-user grant (Settings → Tools "Toujours
+        // autoriser") skips the park — but only when the agent allows
+        // permanent overrides (writes like `email_send` stay pinned).
+        if agent.allow_permanent_override()
+            && self.has_permanent_grant(ctx.user_id, &call.agent).await?
+        {
+            return Ok(None);
+        }
+        let reason = match decision {
+            nagent_agents::ConfirmationDecision::NeedsConfirmation { reason } => reason,
+            nagent_agents::ConfirmationDecision::Allow => unreachable!("checked above"),
+        };
+        // Park the call now so the `node_awaiting_approval` SSE frame
+        // can carry the approval row id and the UI can decide it
+        // directly; `run_tool` then waits on the parked waiter.
+        let row = self
+            .store
+            .for_user(ctx.user_id)
+            .pending_approvals()
+            .create(nagent_db::NewPendingApproval {
+                run_id: ctx.run_id,
+                tool_name: call.agent.clone(),
+                args_summary: args_summary(&call.args),
+            })
+            .await
+            .map_err(|e| RuntimeError::Failed(format!("park approval: {e}")))?;
+        self.approvals.park_call(ctx.run_id, &call.agent, row.id);
+        Ok(Some(json!({
+            "reason": reason,
+            "args": args_summary(&call.args),
+            "approval_id": row.id.to_string(),
+        })))
+    }
+
+    async fn run_tool(
+        &self,
+        call: nagent_blueprints::ToolCall,
+        ctx: &RunCtx,
+    ) -> Result<NodeOutput, RuntimeError> {
+        let agent = self.resolve_tool_agent(&call, ctx).await?;
+        let uctx = self.user_ctx(ctx.user_id);
+        let mut approval_id: Option<Uuid> = None;
+        if !agent.requires_confirmation(&uctx, &call.args).is_allowed()
+            && !(agent.allow_permanent_override()
+                && self.has_permanent_grant(ctx.user_id, &call.agent).await?)
+        {
+            // The parked row was created by `tool_preview` (which the
+            // engine always calls first); fall back to parking here so
+            // a direct `run_tool` without preview still fail-closes.
+            let parked = match self.approvals.parked_id(ctx.run_id, &call.agent) {
+                Some(id) => id,
+                None => {
+                    let row = self
+                        .store
+                        .for_user(ctx.user_id)
+                        .pending_approvals()
+                        .create(nagent_db::NewPendingApproval {
+                            run_id: ctx.run_id,
+                            tool_name: call.agent.clone(),
+                            args_summary: args_summary(&call.args),
+                        })
+                        .await
+                        .map_err(|e| RuntimeError::Failed(format!("park approval: {e}")))?;
+                    self.approvals.park_call(ctx.run_id, &call.agent, row.id);
+                    row.id
+                }
+            };
+            approval_id = Some(parked);
+            let rx = self
+                .approvals
+                .take_waiter(parked)
+                .ok_or_else(|| RuntimeError::Failed("approval waiter missing".into()))?;
+            let deadline = tokio::time::Instant::from_std(ctx.deadline);
+            match tokio::time::timeout_at(deadline, rx).await {
+                Ok(Ok(true)) => {}
+                Ok(Ok(false)) => {
+                    return Err(RuntimeError::Failed("tool call denied by the user".into()));
+                }
+                Ok(Err(_)) => {
+                    return Err(RuntimeError::Failed(
+                        "approval channel closed without a decision".into(),
+                    ));
+                }
+                Err(_) => return Err(RuntimeError::Deadline),
+            }
+        }
+        // Agent errors are already redacted by the agents themselves
+        // (AGENTS.md §6); the text is agent output, capped downstream
+        // by the engine like every other node output.
+        let result = agent
+            .invoke(&uctx, call.args)
+            .await
+            .map_err(|e| RuntimeError::Failed(e.to_string()))?;
+        Ok(NodeOutput {
+            text: result,
+            meta: json!({
+                "agent": call.agent,
+                "approval_id": approval_id.map(|u| u.to_string()),
+            }),
+        })
+    }
+}
+
+impl ServerRuntime {
+    /// Resolve + allowlist-check the agent of a `tool.*` call. The
+    /// graph validator already restricts node types to known
+    /// descriptors, but the run re-checks the allowlist so a stale or
+    /// hand-edited graph row cannot reach a non-allowlisted agent.
+    async fn resolve_tool_agent(
+        &self,
+        call: &nagent_blueprints::ToolCall,
+        _ctx: &RunCtx,
+    ) -> Result<Arc<dyn nagent_agents::Agent>, RuntimeError> {
+        if !tool_agent_allowed(&self.tool_agents, &call.agent) {
+            return Err(RuntimeError::Failed(format!(
+                "agent `{}` is not allowlisted as a blueprint tool node",
+                call.agent
+            )));
+        }
+        self.agents
+            .get(&call.agent)
+            .ok_or_else(|| RuntimeError::Failed(format!("unknown agent `{}`", call.agent)))
+    }
+
+    /// Per-run `UserContext` — same wiring as the direct
+    /// `/v1/agents/:name/invoke` route: the boot-time
+    /// `CredentialResolver` wrapped in a `ResolverSecretSource`.
+    fn user_ctx(&self, user_id: Uuid) -> nagent_agents::UserContext {
+        match &self.resolver {
+            Some(r) => nagent_agents::UserContext::new(
+                user_id,
+                self.services.clone(),
+                Arc::new(crate::agents::ResolverSecretSource::new(r.clone())),
+            ),
+            None => nagent_agents::UserContext::for_tests(user_id, self.services.clone()),
+        }
+    }
+
+    async fn has_permanent_grant(&self, user_id: Uuid, tool: &str) -> Result<bool, RuntimeError> {
+        let rows = self
+            .store
+            .for_user(user_id)
+            .tool_permissions()
+            .list()
+            .await
+            .map_err(|e| RuntimeError::Failed(format!("tool permissions read: {e}")))?;
+        Ok(rows.iter().any(|r| r.tool_name == tool))
+    }
+}
+
+/// Capped argument summary for the approval card / `pending_approvals`
+/// row. Tool args come from the user-authored graph (upstream text
+/// included) and never carry a credential — secrets are read from the
+/// vault inside the agent (AGENTS.md §6) — but cap anyway so a huge
+/// upstream blob cannot bloat the row.
+fn args_summary(args: &Value) -> String {
+    const CAP: usize = 512;
+    let raw = args.to_string();
+    if raw.len() <= CAP {
+        raw
+    } else {
+        format!("{}…", &raw[..CAP])
     }
 }
 

@@ -1,0 +1,92 @@
+{
+  "name": "issue-to-pr",
+  "description": "Dev loop v1: story -> plan -> sandboxed patch -> cargo test -> self-review -> report. Needs the sandbox agents in tool_agents, the local-write-agent + local-exec-agent features, and allowed_roots set. Write/exec nodes park for human approval; nothing is pushed.",
+  "graph": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "story",
+        "type": "input.shortcut_story",
+        "name": "Story",
+        "position": { "x": 0, "y": 0 },
+        "config": { "mode": "detail", "id": "12345" }
+      },
+      {
+        "id": "plan",
+        "type": "llm.prompt",
+        "name": "Plan",
+        "position": { "x": 300, "y": 0 },
+        "config": {
+          "model": "internal/mistral-large-latest",
+          "system": "You are a senior engineer. Produce a minimal, ordered patch plan: files to touch, exact changes, and the verification commands.",
+          "template": "Plan the implementation of this story:\n{{input}}",
+          "on_error": "stop"
+        }
+      },
+      {
+        "id": "tree",
+        "type": "tool.local_list_files",
+        "name": "Project tree",
+        "position": { "x": 0, "y": 220 },
+        "config": { "args": { "root": ".", "max_entries": 200 } }
+      },
+      {
+        "id": "read",
+        "type": "tool.local_read_file",
+        "name": "Read target file",
+        "position": { "x": 300, "y": 220 },
+        "config": { "args": { "path": "src/main.rs" } }
+      },
+      {
+        "id": "patch",
+        "type": "tool.local_write_file",
+        "name": "Write patch",
+        "position": { "x": 600, "y": 220 },
+        "config": {
+          "args": { "path": "src/main.rs", "content": "Patch plan:\n{{plan}}\n\nCurrent file:\n{{file}}\n" },
+          "on_error": "stop"
+        }
+      },
+      {
+        "id": "test",
+        "type": "tool.local_exec",
+        "name": "cargo test",
+        "position": { "x": 900, "y": 220 },
+        "config": {
+          "args": { "argv": ["cargo", "test", "--workspace"], "cwd": "." },
+          "on_error": "skip"
+        }
+      },
+      {
+        "id": "selfreview",
+        "type": "llm.prompt",
+        "name": "Self-review",
+        "position": { "x": 600, "y": 0 },
+        "config": {
+          "model": "internal/mistral-large-latest",
+          "system": "You are the reviewer of your own patch. Summarize files changed, verification output, remaining risks.",
+          "template": "Story:\n{{story}}\n\nPlan:\n{{plan}}\n\nProject tree:\n{{tree}}\n\nVerification (cargo test):\n{{test}}",
+          "on_error": "stop"
+        }
+      },
+      {
+        "id": "out",
+        "type": "output.text",
+        "name": "Report",
+        "position": { "x": 900, "y": 0 },
+        "config": { "format": "markdown" }
+      }
+    ],
+    "edges": [
+      { "id": "e1", "from": "story", "from_port": "out", "to": "plan", "to_port": "input" },
+      { "id": "e2", "from": "tree", "from_port": "out", "to": "selfreview", "to_port": "tree" },
+      { "id": "e3", "from": "read", "from_port": "out", "to": "patch", "to_port": "file" },
+      { "id": "e3b", "from": "plan", "from_port": "out", "to": "patch", "to_port": "plan" },
+      { "id": "e4", "from": "patch", "from_port": "out", "to": "test", "to_port": "input" },
+      { "id": "e5", "from": "plan", "from_port": "out", "to": "selfreview", "to_port": "plan" },
+      { "id": "e6", "from": "story", "from_port": "out", "to": "selfreview", "to_port": "story" },
+      { "id": "e7", "from": "test", "from_port": "out", "to": "selfreview", "to_port": "test" },
+      { "id": "e8", "from": "selfreview", "from_port": "out", "to": "out", "to_port": "in" }
+    ]
+  }
+}

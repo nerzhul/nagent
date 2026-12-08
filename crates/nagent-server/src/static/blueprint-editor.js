@@ -36,6 +36,10 @@
   let errorMarks = { nodes: new Set(), edges: new Set() };
   let idCounter = 1;
   let changeListeners = [];
+  // Per-node args editor mode for tool.* nodes: "form" (built from the
+  // agent's parameters schema) or "raw" (JSON textarea). UI-only state,
+  // never serialized into the node config.
+  const toolArgsMode = new Map();
 
   const SVGNS = "http://www.w3.org/2000/svg";
 
@@ -92,7 +96,7 @@
   function inputPortsOf(node) {
     const d = desc(node.type);
     if (!d) return [];
-    if (d.category === "llm") {
+    if (d.category === "llm" || d.category === "tool") {
       const used = incomingEdges(node.id).map((e) => e.to_port);
       if (used.length === 0) return ["input"];
       return used;
@@ -125,11 +129,13 @@
       case "input.shortcut_story": return { mode: "detail", id: "", query: "", limit: 10 };
       case "llm.prompt": return { model: "", system: "", template: "{{input}}", temperature: "", max_tokens: "", on_error: "stop" };
       case "output.text": return { format: "markdown" };
-      default: return {};
+      default:
+        if (type.startsWith("tool.")) return { args: {} };
+        return {};
     }
   }
 
-  const CATEGORY_ORDER = { input: 0, llm: 1, output: 2 };
+  const CATEGORY_ORDER = { input: 0, tool: 1, llm: 2, output: 3 };
   const X_GAP = 90;
   const Y_GAP = 28;
 
@@ -193,7 +199,7 @@
 
   function portNameForTarget(targetNode, sourceNode) {
     const d = desc(targetNode.type);
-    if (d && d.category === "llm") {
+    if (d && (d.category === "llm" || d.category === "tool")) {
       const base = (sourceNode.name || sourceNode.id || "input").trim() || "input";
       return base.replace(/[^a-z0-9-_]/gi, "_").toLowerCase().slice(0, 40) || "input";
     }
@@ -525,8 +531,77 @@
       fields.push({ key: "format", type: "select", label: "Format", value: cfg.format || "markdown", options: [
         { value: "markdown", label: "markdown" }, { value: "text", label: "text" },
       ] });
+    } else if (node.type.startsWith("tool.")) {
+      const props = toolSchemaProperties(node);
+      const hasForm = Object.keys(props).length > 0;
+      const mode = hasForm ? toolArgsMode.get(node.id) || "form" : "raw";
+      if (hasForm) {
+        fields.push({ key: "__args_mode", type: "select", label: "Args editor", value: mode, options: [
+          { value: "form", label: "Form (from agent schema)" }, { value: "raw", label: "Raw JSON" },
+        ] });
+      }
+      const argsObj = cfg.args && typeof cfg.args === "object" && !Array.isArray(cfg.args) ? cfg.args : {};
+      if (hasForm && mode === "form") {
+        const required = toolSchemaRequired(node);
+        for (const [prop, ps] of Object.entries(props)) {
+          const label = (ps.title || ps.description || prop) + (required.includes(prop) ? " *" : "");
+          const cur = argsObj[prop];
+          const ptype = ps.type || "string";
+          if (ptype === "boolean") {
+            fields.push({ key: `arg:${prop}`, type: "select", label, value: cur === undefined ? "" : String(!!cur), options: [
+              { value: "", label: "(unset)" }, { value: "true", label: "true" }, { value: "false", label: "false" },
+            ] });
+          } else if (Array.isArray(ps.enum)) {
+            fields.push({ key: `arg:${prop}`, type: "select", label, value: cur === undefined ? "" : String(cur), options: [
+              { value: "", label: "(unset)" },
+              ...ps.enum.map((v) => ({ value: String(v), label: String(v) })),
+            ] });
+          } else if (ptype === "integer" || ptype === "number") {
+            fields.push({ key: `arg:${prop}`, type: "number", label, value: cur ?? "", placeholder: ps.example !== undefined ? String(ps.example) : "" });
+          } else {
+            fields.push({ key: `arg:${prop}`, type: "text", label, value: cur === undefined || cur === null ? "" : String(cur), placeholder: "text or {{port}}" });
+          }
+        }
+      } else {
+        fields.push({
+          key: "args",
+          type: "textarea",
+          label: "Args (JSON object; {{input}} injects the upstream output)",
+          value: JSON.stringify(argsObj, null, 2),
+          rows: 8,
+          spellcheck: false,
+        });
+      }
+      fields.push({ key: "on_error", type: "select", label: "On error", value: cfg.on_error || "stop", options: [
+        { value: "stop", label: "stop the run" }, { value: "skip", label: "skip this node" },
+      ] });
     }
     return fields;
+  }
+
+  function toolSchema(node) {
+    const d = desc(node.type);
+    const s = d && d.schema;
+    return s && typeof s === "object" ? s : null;
+  }
+
+  function toolSchemaProperties(node) {
+    const s = toolSchema(node);
+    const p = s && s.properties;
+    if (!p || typeof p !== "object") return {};
+    const out = {};
+    for (const [k, v] of Object.entries(p)) {
+      if (!v || typeof v !== "object") continue;
+      const t = v.type || "string";
+      if (t === "object" || t === "array") continue;
+      out[k] = v;
+    }
+    return out;
+  }
+
+  function toolSchemaRequired(node) {
+    const s = toolSchema(node);
+    return s && Array.isArray(s.required) ? s.required : [];
   }
 
   let inspectorModel = null;
@@ -555,13 +630,50 @@
       title: node.type,
       empty: "",
       fields,
-      ports: d && d.category === "llm" ? incomingEdges(node.id).map((e) => `{{${e.to_port}}}`) : [],
+      ports: d && (d.category === "llm" || d.category === "tool") ? incomingEdges(node.id).map((e) => `{{${e.to_port}}}`) : [],
       canDelete: true,
       onField(key, value) {
         if (key === "name") {
           node.name = value;
           markDirty();
           renderCanvas();
+          return;
+        }
+        if (key === "args") {
+          try {
+            const parsed = JSON.parse(value);
+            cfg.args = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : value;
+          } catch (_e) {
+            cfg.args = value;
+          }
+          markDirty();
+          return;
+        }
+        if (key === "__args_mode") {
+          toolArgsMode.set(node.id, value === "raw" ? "raw" : "form");
+          renderInspector();
+          return;
+        }
+        if (key.startsWith("arg:")) {
+          const prop = key.slice(4);
+          if (!cfg.args || typeof cfg.args !== "object" || Array.isArray(cfg.args)) cfg.args = {};
+          const ps = (toolSchemaProperties(node) || {})[prop] || {};
+          const t = ps.type || "string";
+          if (value === "" || value === undefined || value === null) {
+            delete cfg.args[prop];
+          } else if (t === "boolean") {
+            cfg.args[prop] = value === true || value === "true";
+          } else if (t === "integer" || t === "number") {
+            const n = Number(value);
+            if (Number.isFinite(n)) cfg.args[prop] = t === "integer" ? Math.trunc(n) : n;
+            else delete cfg.args[prop];
+          } else if (Array.isArray(ps.enum)) {
+            const orig = ps.enum.find((v) => String(v) === String(value));
+            cfg.args[prop] = orig === undefined ? value : orig;
+          } else {
+            cfg.args[prop] = String(value);
+          }
+          markDirty();
           return;
         }
         cfg[key] = value;
@@ -647,15 +759,15 @@
 
   function renderPalette() {
     if (!els.palette) return;
-    const groups = { input: [], llm: [], output: [] };
+    const groups = { input: [], tool: [], llm: [], output: [] };
     for (const d of Object.values(descriptors)) {
       (groups[d.category] || groups.llm).push(d);
     }
-    const labels = { input: "Inputs", llm: "Process", output: "Outputs" };
+    const labels = { input: "Inputs", tool: "Tools", llm: "Process", output: "Outputs" };
     const hook = window.__nagentBpEditorView;
     if (hook) {
       hook.setPalette(
-        ["input", "llm", "output"]
+        ["input", "tool", "llm", "output"]
           .filter((cat) => groups[cat].length)
           .map((cat) => ({
             cat,
@@ -666,7 +778,7 @@
       return;
     }
     els.palette.textContent = "";
-    for (const cat of ["input", "llm", "output"]) {
+    for (const cat of ["input", "tool", "llm", "output"]) {
       const list = groups[cat];
       if (!list.length) continue;
       const h = document.createElement("h4");

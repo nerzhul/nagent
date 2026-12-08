@@ -155,9 +155,12 @@ pub fn validate_graph(
             });
         }
         if !to_desc.input_ports.contains(&e.to_port) {
-            // llm.prompt accepts any named port; the descriptor lists
-            // only the conventional `input`, so special-case it here.
-            if !(to_desc.category == NodeCategory::Llm && !e.to_port.is_empty()) {
+            // llm.prompt and v2 tool.* nodes accept any named port; the
+            // descriptor lists only the conventional `input`, so
+            // special-case them here.
+            if !(matches!(to_desc.category, NodeCategory::Llm | NodeCategory::Tool)
+                && !e.to_port.is_empty())
+            {
                 return Err(ValidationError::BadInputPort {
                     edge: e.id.clone(),
                     node: to.id.clone(),
@@ -190,18 +193,25 @@ pub fn validate_graph(
     }
     // DAG.
     let order = topo::topo_order(graph).map_err(ValidationError::Cycle)?;
-    // llm.prompt placeholder/edge coherence.
+    // Placeholder/edge coherence for template-bearing nodes
+    // (`llm.prompt` template string, v2 `tool.*` args JSON leaves).
     for n in &graph.nodes {
         let desc = &descriptors[&n.type_];
-        if desc.category != NodeCategory::Llm {
-            continue;
-        }
-        let template = n
-            .config
-            .get("template")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let ports = crate::render::placeholders(template);
+        let ports = match desc.category {
+            NodeCategory::Llm => {
+                let template = n
+                    .config
+                    .get("template")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                crate::render::placeholders(template)
+            }
+            NodeCategory::Tool => {
+                let args = n.config.get("args").cloned().unwrap_or(Value::Null);
+                crate::render::placeholders_in_value(&args)
+            }
+            _ => continue,
+        };
         let incoming = graph.incoming(&n.id);
         for port in &ports {
             if !incoming.contains_key(port.as_str()) {
@@ -258,6 +268,36 @@ fn validate_node_config(
                 && (m == 0 || m > 128 * 1024)
             {
                 return Err(bad("`max_tokens` must be within 1..=131072"));
+            }
+            if let Some(on_error) = cfg.get("on_error").and_then(Value::as_str)
+                && on_error != "stop"
+                && on_error != "skip"
+            {
+                return Err(bad("`on_error` must be `stop` or `skip`"));
+            }
+        }
+        NodeCategory::Tool => {
+            // v2 `tool.<agent>` (plan 1796658886857 §4.2 P1-2): the
+            // type id carries the agent name, the config carries the
+            // args template. Structural checks only — the agent name
+            // itself is validated against the descriptor set (the
+            // type must be known) and the server re-checks the
+            // allowlist at run time.
+            let agent = n.type_.strip_prefix("tool.").unwrap_or("");
+            if agent.is_empty() || agent.len() > 128 {
+                return Err(bad("`tool.<agent>` needs a non-empty agent name"));
+            }
+            match cfg.get("args") {
+                None => {}
+                Some(Value::Null) => {}
+                Some(Value::Object(_)) => {}
+                Some(_) => return Err(bad("`args` must be a JSON object")),
+            }
+            if let Some(args) = cfg.get("args") {
+                let raw = args.to_string();
+                if raw.len() > limits.max_template_bytes {
+                    return Err(bad("`args` exceeds max_template_bytes"));
+                }
             }
             if let Some(on_error) = cfg.get("on_error").and_then(Value::as_str)
                 && on_error != "stop"

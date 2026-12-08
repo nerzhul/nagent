@@ -121,21 +121,36 @@ fn validate_cron(cfg: &crate::config::SchedulerConfig, raw: &str) -> Result<Cron
     Ok(parsed)
 }
 
-/// A scheduled task must not contain `tool.*` nodes yet — blueprint
-/// v2 tool nodes with per-node confirmation do not exist, and a
-/// headless run has nobody to click "approve".
-fn reject_tool_nodes(
+/// A scheduled task's graph must be runnable headless. Blueprint v2
+/// `tool.*` nodes ARE allowed in schedules: a gated call parks on a
+/// persisted `pending_approvals` row and is decided later through the
+/// run's approve/deny route (or skipped by a permanent per-user
+/// grant), so a headless run never performs a gated call unattended.
+/// Fail-closed: a `tool.<agent>` node whose agent is not allowlisted
+/// in `[blueprints].tool_agents` (or not registered under the
+/// current cargo features) has no node descriptor — reject it here
+/// with a targeted message instead of the generic unknown-type list.
+fn validate_headless_graph(
     bp: &crate::blueprints::BlueprintsState,
     graph_raw: &str,
 ) -> Result<(), AuthError> {
-    let graph = parse_and_validate_graph(bp, graph_raw)?;
-    if let Some(node) = graph.nodes.iter().find(|n| n.type_.starts_with("tool.")) {
-        return Err(AuthError::BadRequest(format!(
-            "scheduled tasks cannot use `{}` nodes yet (blueprints v2 tool nodes are not \
-             available to headless runs); remove node `{}`",
-            node.type_, node.id
-        )));
+    let descriptors = nagent_blueprints::descriptors_with(&*bp.runtime);
+    if let Ok(graph) = serde_json::from_str::<nagent_blueprints::Graph>(graph_raw) {
+        for node in &graph.nodes {
+            if node.type_.starts_with("tool.") && !descriptors.contains_key(&node.type_) {
+                return Err(AuthError::BadRequest(format!(
+                    "scheduled task cannot use `{}`: agent `{}` is not allowlisted in \
+                     [blueprints].tool_agents (BLUEPRINTS_TOOL_AGENTS) or is not registered \
+                     under the current cargo features; add it to the allowlist or remove \
+                     node `{}`",
+                    node.type_,
+                    &node.type_["tool.".len()..],
+                    node.id
+                )));
+            }
+        }
     }
+    parse_and_validate_graph(bp, graph_raw)?;
     Ok(())
 }
 
@@ -213,8 +228,9 @@ pub async fn put_schedule_handler(
     let sched_state = scheduler_state(&state)?.clone();
     let store = auth_store(&state)?;
     let task = task_by_name(&store, user.id, &path.name).await?;
-    // The task's blueprint graph must be runnable headless (no tool.*
-    // nodes until blueprints v2).
+    // The task's blueprint graph must be runnable headless: `tool.*`
+    // nodes are allowed (parked approvals handle consent), but each
+    // must reference an allowlisted, registered agent.
     let bp_row = store
         .for_user(user.id)
         .blueprints()
@@ -222,7 +238,7 @@ pub async fn put_schedule_handler(
         .await
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
-    reject_tool_nodes(&sched_state.bp, &bp_row.graph)?;
+    validate_headless_graph(&sched_state.bp, &bp_row.graph)?;
 
     let cron_expr = validate_cron(&sched_state.cfg, &body.cron)?;
     let now = Utc::now();

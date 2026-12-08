@@ -44,6 +44,16 @@ struct Harness {
 }
 
 async fn boot(tag: &str) -> (Harness, nagent_db::Db, Uuid) {
+    boot_ex(tag, None).await
+}
+
+/// `boot` with an agent registry + `[blueprints].tool_agents`
+/// allowlist injected (v2 `tool.*` node tests, plan 1796658886857
+/// §4.2 P1-2).
+async fn boot_ex(
+    tag: &str,
+    extra: Option<(nagent_server::agents::AgentRegistry, Vec<String>)>,
+) -> (Harness, nagent_db::Db, Uuid) {
     let store = temp_store(tag).await;
     let user_id = store
         .admin()
@@ -63,6 +73,10 @@ async fn boot(tag: &str) -> (Harness, nagent_db::Db, Uuid) {
     );
 
     let mut builder = nagent_server::testing::app_state();
+    if let Some((registry, allow)) = extra {
+        Arc::make_mut(&mut builder.config).blueprints.tool_agents = allow;
+        builder = builder.with_agents(registry);
+    }
     Arc::make_mut(&mut builder.config).auth.enabled = true;
     Arc::make_mut(&mut builder.config).auth.backends =
         vec![nagent_server::config::AuthBackendKind::Local];
@@ -897,4 +911,552 @@ async fn recent_runs_endpoint_lists_runs_across_blueprints_with_names() {
     // Unauthenticated → 401.
     let (status, _) = call(&h, "GET", "/api/tasks/runs", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+// ---- v2 `tool.<agent>` nodes (plan 1796658886857 §4.2 P1-2) ---------------
+
+struct StubEchoAgent {
+    name: &'static str,
+    gated: bool,
+}
+
+#[async_trait::async_trait]
+impl nagent_server::agents::Agent for StubEchoAgent {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn description(&self) -> &str {
+        "echoes its args back as JSON"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "text": { "type": "string", "title": "Text to echo", "description": "echoed verbatim" },
+                "count": { "type": "integer", "title": "Repeat count" },
+                "mode": { "type": "string", "enum": ["fast", "slow"] },
+                "verbose": { "type": "boolean" }
+            },
+            "required": ["text"]
+        })
+    }
+    async fn invoke(
+        &self,
+        _ctx: &nagent_server::agents::UserContext,
+        args: serde_json::Value,
+    ) -> Result<String, nagent_server::agents::AgentError> {
+        Ok(serde_json::json!({ "echo": args }).to_string())
+    }
+    fn requires_confirmation(
+        &self,
+        _ctx: &nagent_server::agents::UserContext,
+        _args: &serde_json::Value,
+    ) -> nagent_server::agents::ConfirmationDecision {
+        if self.gated {
+            nagent_server::agents::ConfirmationDecision::NeedsConfirmation {
+                reason: "stub is gated".into(),
+            }
+        } else {
+            nagent_server::agents::ConfirmationDecision::Allow
+        }
+    }
+}
+
+fn stub_registry(gated: bool) -> nagent_server::agents::AgentRegistry {
+    let mut registry = nagent_server::agents::AgentRegistry::empty();
+    registry.push_agent(StubEchoAgent {
+        name: "stub_echo",
+        gated,
+    });
+    registry
+}
+
+async fn boot_tool(tag: &str, gated: bool) -> (Harness, nagent_db::Db, Uuid) {
+    boot_ex(
+        tag,
+        Some((stub_registry(gated), vec!["stub_echo".to_string()])),
+    )
+    .await
+}
+
+/// Agent with a description longer than the 80-char palette hint cap.
+struct StubLongAgent;
+
+#[async_trait::async_trait]
+impl nagent_server::agents::Agent for StubLongAgent {
+    fn name(&self) -> &str {
+        "stub_long"
+    }
+    fn description(&self) -> &str {
+        "this is a deliberately long description that exceeds the eighty character palette hint limit by a wide margin"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({ "type": "object", "properties": {} })
+    }
+    async fn invoke(
+        &self,
+        _ctx: &nagent_server::agents::UserContext,
+        args: serde_json::Value,
+    ) -> Result<String, nagent_server::agents::AgentError> {
+        Ok(args.to_string())
+    }
+    fn requires_confirmation(
+        &self,
+        _ctx: &nagent_server::agents::UserContext,
+        _args: &serde_json::Value,
+    ) -> nagent_server::agents::ConfirmationDecision {
+        nagent_server::agents::ConfirmationDecision::Allow
+    }
+}
+
+#[tokio::test]
+async fn tool_node_palette_hint_is_truncated() {
+    let mut registry = nagent_server::agents::AgentRegistry::empty();
+    registry.push_agent(StubLongAgent);
+    let (h, _store, _user) =
+        boot_ex("bp_tool_hint", Some((registry, vec!["stub_long".into()]))).await;
+
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/blueprints/meta/node-types",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let d = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["type"] == "tool.stub_long")
+        .unwrap();
+    let hint = d["hint"].as_str().unwrap();
+    let prefix = "Run `stub_long` mid-run — ";
+    assert!(hint.starts_with(prefix), "{hint}");
+    let desc_part = &hint[prefix.len()..];
+    assert!(desc_part.ends_with("..."), "{hint}");
+    assert!(desc_part.chars().count() <= 80, "{hint}");
+}
+
+/// Registry with stub agents named exactly like the agents used by the
+/// shipped reference blueprints, so the example JSON files can be
+/// validated through the real HTTP surface.
+fn example_registry() -> nagent_server::agents::AgentRegistry {
+    let mut registry = nagent_server::agents::AgentRegistry::empty();
+    for name in [
+        "github_get_pr_files",
+        "github_list_notifications",
+        "local_list_files",
+        "local_read_file",
+        "local_write_file",
+        "local_exec",
+        "email_list_inbox",
+        "email_send",
+        "caldav_list_events",
+        "shortcut_list_backlog",
+    ] {
+        registry.push_agent(StubEchoAgent { name, gated: false });
+    }
+    registry
+}
+
+#[tokio::test]
+async fn shipped_reference_blueprints_validate() {
+    let (h, _store, _user) = boot_ex(
+        "bp_examples",
+        Some((
+            example_registry(),
+            vec![
+                "github_*".to_string(),
+                "local_list_files".to_string(),
+                "local_read_file".to_string(),
+                "local_write_file".to_string(),
+                "local_exec".to_string(),
+                "email_*".to_string(),
+                "caldav_*".to_string(),
+                "shortcut_*".to_string(),
+            ],
+        )),
+    )
+    .await;
+    for file in ["pr-review.json", "issue-to-pr.json", "daily-digest.json"] {
+        let path = format!(
+            "{}/../../docs/examples/blueprints/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let raw = std::fs::read_to_string(&path).expect("read example");
+        let body: serde_json::Value = serde_json::from_str(&raw).expect("parse example");
+        let (status, resp) = call(&h, "POST", "/api/blueprints", Some(body), Some(&h.bearer)).await;
+        assert_eq!(status, StatusCode::CREATED, "{file}: {resp}");
+    }
+}
+
+fn tool_graph() -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "t1", "type": "input.text", "name": "input", "position": {"x":0,"y":0},
+              "config": { "text": "hello" } },
+            { "id": "tool1", "type": "tool.stub_echo", "name": "call", "position": {"x":300,"y":0},
+              "config": { "args": { "text": "{{input}}" } } },
+            { "id": "o1", "type": "output.text", "name": "out", "position": {"x":600,"y":0},
+              "config": {} }
+        ],
+        "edges": [
+            { "id": "e1", "from": "t1", "from_port": "out", "to": "tool1", "to_port": "input" },
+            { "id": "e2", "from": "tool1", "from_port": "out", "to": "o1", "to_port": "in" }
+        ]
+    })
+}
+
+#[tokio::test]
+async fn tool_node_descriptor_listed_and_run_allowed_without_approval() {
+    let (h, _store, _user) = boot_tool("bp_tool_ok", false).await;
+
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/blueprints/meta/node-types",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let types: Vec<&str> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["type"].as_str().unwrap())
+        .collect();
+    assert!(types.contains(&"tool.stub_echo"), "{types:?}");
+    let tool_desc = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["type"] == "tool.stub_echo")
+        .unwrap();
+    assert_eq!(tool_desc["category"], "tool");
+    assert_eq!(tool_desc["input_ports"][0], "input");
+    // The agent's parameters schema is exposed so the editor can render
+    // a form instead of raw JSON (plan 1796658886857 P1-2 UI follow-up).
+    assert_eq!(tool_desc["schema"]["properties"]["text"]["type"], "string");
+    assert_eq!(
+        tool_desc["schema"]["properties"]["count"]["type"],
+        "integer"
+    );
+    assert_eq!(tool_desc["schema"]["required"][0], "text");
+    assert!(
+        tool_desc["hint"]
+            .as_str()
+            .unwrap()
+            .starts_with("Run `stub_echo` mid-run"),
+        "{}",
+        tool_desc["hint"]
+    );
+    // Non-tool descriptors carry a null schema.
+    let llm_desc = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["type"] == "llm.prompt")
+        .unwrap();
+    assert!(llm_desc["schema"].is_null());
+
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("toolpipe", tool_graph())),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let (status, raw) = call_raw(
+        &h,
+        "POST",
+        "/api/blueprints/toolpipe/run",
+        Some(serde_json::json!({ "inputs": {} })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(raw.contains("event: run_started"), "{raw}");
+    assert!(!raw.contains("node_awaiting_approval"), "{raw}");
+    assert!(raw.contains("event: node_output"), "{raw}");
+    assert!(
+        raw.contains("\\\"echo\\\":{\\\"text\\\":\\\"hello\\\"}",),
+        "{raw}"
+    );
+    assert!(raw.contains("event: run_finished"), "{raw}");
+    assert!(raw.contains("[DONE]"), "{raw}");
+}
+
+/// Fire the SSE run without draining the stream (the engine task keeps
+/// running server-side), then return the newest run id.
+async fn fire_run(h: &Harness, name: &str) -> String {
+    let req = HttpRequest::builder()
+        .method("POST")
+        .uri(format!("/api/blueprints/{name}/run"))
+        .header(axum::http::header::AUTHORIZATION, &h.bearer)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::json!({ "inputs": {} }).to_string()))
+        .unwrap();
+    let resp = h.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    drop(resp);
+    // The run row is persisted before the engine task starts.
+    for _ in 0..50 {
+        let (status, body) = call(
+            h,
+            "GET",
+            &format!("/api/blueprints/{name}/runs"),
+            None,
+            Some(&h.bearer),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        if body["count"].as_i64().unwrap_or(0) > 0 {
+            return body["data"][0]["id"].as_str().unwrap().to_string();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("run row never appeared");
+}
+
+async fn wait_approval(h: &Harness, name: &str, run_id: &str) -> serde_json::Value {
+    for _ in 0..50 {
+        let (status, body) = call(
+            h,
+            "GET",
+            &format!("/api/blueprints/{name}/runs/{run_id}/approvals"),
+            None,
+            Some(&h.bearer),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if let Some(row) = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["status"] == "pending")
+        {
+            return row.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no pending approval row appeared");
+}
+
+async fn wait_run_finished(h: &Harness, name: &str, run_id: &str) -> serde_json::Value {
+    for _ in 0..100 {
+        let (status, body) = call(
+            h,
+            "GET",
+            &format!("/api/blueprints/{name}/runs/{run_id}"),
+            None,
+            Some(&h.bearer),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let s = body["status"].as_str().unwrap_or("");
+        if s == "ok" || s == "failed" {
+            return body;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("run never finished");
+}
+
+#[tokio::test]
+async fn gated_tool_node_parks_then_approve_completes_run() {
+    let (h, _store, _user) = boot_tool("bp_tool_park", true).await;
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("gated", tool_graph())),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let run_id = fire_run(&h, "gated").await;
+    let approval = wait_approval(&h, "gated", &run_id).await;
+    assert_eq!(approval["tool_name"], "stub_echo");
+    assert_eq!(approval["run_id"], run_id);
+    assert!(approval["args_summary"].as_str().unwrap().contains("hello"));
+
+    // Decide: approved → the parked run wakes and completes.
+    let (status, body) = call(
+        &h,
+        "POST",
+        &format!(
+            "/api/blueprints/gated/runs/{run_id}/approvals/{}",
+            approval["id"].as_str().unwrap()
+        ),
+        Some(serde_json::json!({ "decision": "approved" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "approved");
+
+    let run = wait_run_finished(&h, "gated", &run_id).await;
+    assert_eq!(run["status"], "ok", "{run}");
+    assert!(
+        run["result"]["outputs"]["o1"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("hello"),
+        "{run}"
+    );
+
+    // Double-decide is a 409 (the row is no longer pending).
+    let (status, _) = call(
+        &h,
+        "POST",
+        &format!(
+            "/api/blueprints/gated/runs/{run_id}/approvals/{}",
+            approval["id"].as_str().unwrap()
+        ),
+        Some(serde_json::json!({ "decision": "denied" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn gated_tool_node_denied_fails_run() {
+    let (h, _store, _user) = boot_tool("bp_tool_deny", true).await;
+    call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("gated2", tool_graph())),
+        Some(&h.bearer),
+    )
+    .await;
+    let run_id = fire_run(&h, "gated2").await;
+    let approval = wait_approval(&h, "gated2", &run_id).await;
+    let (status, body) = call(
+        &h,
+        "POST",
+        &format!(
+            "/api/blueprints/gated2/runs/{run_id}/approvals/{}",
+            approval["id"].as_str().unwrap()
+        ),
+        Some(serde_json::json!({ "decision": "denied" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "denied");
+
+    let run = wait_run_finished(&h, "gated2", &run_id).await;
+    assert_eq!(run["status"], "failed", "{run}");
+    assert!(run["error"].as_str().unwrap().contains("denied"), "{run}");
+}
+
+#[tokio::test]
+async fn tool_node_not_allowlisted_is_rejected_at_save() {
+    let (h, _store, _user) = boot_ex(
+        "bp_tool_noallow",
+        Some((stub_registry(false), vec!["other_*".to_string()])),
+    )
+    .await;
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/blueprints/meta/node-types",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let types: Vec<&str> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["type"].as_str().unwrap())
+        .collect();
+    assert!(!types.contains(&"tool.stub_echo"), "{types:?}");
+
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("nope", tool_graph())),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("tool.stub_echo"), "{body}");
+}
+
+#[tokio::test]
+async fn approval_endpoints_are_scoped_to_the_owner() {
+    let (h, store, _user) = boot_tool("bp_tool_scope", true).await;
+    call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("scoped", tool_graph())),
+        Some(&h.bearer),
+    )
+    .await;
+    let run_id = fire_run(&h, "scoped").await;
+    let approval = wait_approval(&h, "scoped", &run_id).await;
+
+    let other_id = store
+        .admin()
+        .users
+        .create("other2@example.com", "Other", "local", Some(b"hash"))
+        .await
+        .unwrap();
+    let other_session = store
+        .admin()
+        .sessions
+        .create(other_id, Duration::from_secs(3600), None, None)
+        .await
+        .unwrap();
+    let other_bearer = format!("Bearer {}", other_session.plaintext_token.clone().unwrap());
+
+    let (status, _) = call(
+        &h,
+        "GET",
+        &format!("/api/blueprints/scoped/runs/{run_id}/approvals"),
+        None,
+        Some(&other_bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        &h,
+        "POST",
+        &format!(
+            "/api/blueprints/scoped/runs/{run_id}/approvals/{}",
+            approval["id"].as_str().unwrap()
+        ),
+        Some(serde_json::json!({ "decision": "approved" })),
+        Some(&other_bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Bad decision value → 400.
+    let (status, _) = call(
+        &h,
+        "POST",
+        &format!(
+            "/api/blueprints/scoped/runs/{run_id}/approvals/{}",
+            approval["id"].as_str().unwrap()
+        ),
+        Some(serde_json::json!({ "decision": "maybe" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

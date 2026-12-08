@@ -29,7 +29,11 @@ pub use model::{
     Edge, GRAPH_VERSION, Graph, Node, NodeCategory, NodeDescriptor, Position, core_descriptors,
     descriptors_with,
 };
-pub use render::{PortValue, RenderError, placeholders, render_template};
-pub use runtime::{LlmRequest, NodeOutput, RunCtx, RunEvent, RunResult, Runtime, RuntimeError};
+pub use render::{
+    PortValue, RenderError, placeholders, placeholders_in_value, render_args, render_template,
+};
+pub use runtime::{
+    LlmRequest, NodeOutput, RunCtx, RunEvent, RunResult, Runtime, RuntimeError, ToolCall,
+};
 pub use topo::topo_order;
 pub use validate::{RunInputs, ValidationError, ValidationLimits, validate_graph};

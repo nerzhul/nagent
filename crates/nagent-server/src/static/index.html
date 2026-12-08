@@ -723,13 +723,13 @@
 
   <main id="view-tasks" class="view" hidden>
     <div class="tasks-dashboard">
-      <PageHeader title="Tasks">
+      <page-header title="Tasks">
         <template #subtitle>Named shortcuts you launch from chat with a <code>/name</code> command; each task runs one blueprint.</template>
         <template #actions>
           <button id="tasks-new" type="button" class="primary" @click="openSandbox(null)">+ New task</button>
           <button id="tasks-refresh" type="button" class="ghost" @click="loadAll(true)">Refresh</button>
         </template>
-      </PageHeader>
+      </page-header>
       <p id="tasks-status" class="tasks-status" role="status" aria-live="polite"
          :data-state="statusState">{{ statusText }}</p>
       <div class="tasks-body">
@@ -762,7 +762,7 @@
         <header class="tasks-header">
           <div class="tasks-header-text">
             <h3>Run /{{ activeRun.task }}</h3>
-            <p class="tasks-sub">Blueprint {{ activeRun.blueprint }} — <StatusPill :state="activeRun.status" /></p>
+            <p class="tasks-sub">Blueprint {{ activeRun.blueprint }} — <status-pill :state="activeRun.status" ></status-pill></p>
           </div>
           <div class="tasks-header-actions">
             <button type="button" class="ghost" @click="openActiveInEditor">Open in blueprint editor</button>
@@ -776,7 +776,7 @@
           </li>
         </ul>
         <div v-if="activeRun.resultText" class="tasks-run-output markdown-body">
-          <Markdown :source="activeRun.resultText" />
+          <markdown :source="activeRun.resultText" ></markdown>
         </div>
         <p v-if="activeRun.warnings" class="bp-run-warnings">Warnings: {{ activeRun.warnings }}</p>
       </section>
@@ -796,7 +796,7 @@
           <li v-for="r in runs" :key="r.id" class="tasks-item" :class="{ 'tasks-item-open': expandedRunId === r.id }">
             <div class="tasks-item-main">
               <code class="tasks-item-name">{{ r.task ? "/" + r.task : r.blueprint }}</code>
-              <span class="tasks-item-desc">{{ r.blueprint }} — <StatusPill :state="r.status" /> — {{ fmtRunDate(r.started_at) }}<template v-if="r.error"> — {{ r.error }}</template></span>
+              <span class="tasks-item-desc">{{ r.blueprint }} — <status-pill :state="r.status" ></status-pill> — {{ fmtRunDate(r.started_at) }}<template v-if="r.error"> — {{ r.error }}</template></span>
               <span v-if="r.source && r.source !== 'manual'" class="tasks-src-badge" :title="r.source === 'schedule' ? 'Started by a cron schedule' : 'Started by a webhook'">{{ r.source }}</span>
             </div>
             <div class="tasks-item-actions">
@@ -806,11 +806,11 @@
               <p v-if="runDetailLoading" class="tasks-sub">Loading run…</p>
               <p v-else-if="runDetailError" class="tasks-status" role="alert" data-state="error">{{ runDetailError }}</p>
               <template v-else-if="runDetail">
-                <p class="tasks-sub">{{ fmtRunDate(runDetail.started_at) }} → {{ runDetail.finished_at ? fmtRunDate(runDetail.finished_at) : "—" }} — <StatusPill :state="runDetail.status" /></p>
+                <p class="tasks-sub">{{ fmtRunDate(runDetail.started_at) }} → {{ runDetail.finished_at ? fmtRunDate(runDetail.finished_at) : "—" }} — <status-pill :state="runDetail.status" ></status-pill></p>
                 <p v-if="runDetail.error" class="bp-run-warnings">{{ runDetail.error }}</p>
                 <div v-for="(o, nodeId) in runOutputs" :key="nodeId" class="tasks-run-output-block">
                   <code class="tasks-run-node">{{ nodeId }}</code>
-                  <div class="tasks-run-output markdown-body"><Markdown :source="o.text" /></div>
+                  <div class="tasks-run-output markdown-body"><markdown :source="o.text" ></markdown></div>
                 </div>
                 <p v-if="!runDetail.error && !Object.keys(runOutputs).length" class="tasks-sub">No text output from this run.</p>
               </template>
@@ -896,11 +896,11 @@
 
   <main id="view-blueprints" class="view" hidden>
     <div class="bp-dashboard" id="bp-list-view">
-      <PageHeader title="Blueprints" subtitle="Node-graph pipelines: chain inputs, LLM prompts and text outputs, then run them live.">
+      <page-header title="Blueprints" subtitle="Node-graph pipelines: chain inputs, LLM prompts and text outputs, then run them live.">
         <template #actions>
           <button id="bp-new" type="button" class="primary" @click="openNewDialog">+ New blueprint</button>
         </template>
-      </PageHeader>
+      </page-header>
       <p id="bp-status" class="tasks-status" role="status" aria-live="polite"
          :data-state="statusState">{{ statusText }}</p>
       <ul id="bp-list" class="tasks-list">
@@ -1008,6 +1008,10 @@
           <li v-for="s in steps" :key="s.nodeId" class="bp-run-step" :class="s.state">
             <span class="bp-run-step-head">{{ s.label }}</span>
             <span class="bp-run-step-detail">{{ s.detail }}</span>
+            <span v-if="s.approval" class="bp-run-approval-actions">
+              <button type="button" class="primary" @click="onApprove(s, 'approved')">Approve</button>
+              <button type="button" class="ghost" @click="onApprove(s, 'denied')">Deny</button>
+            </span>
           </li>
         </ol>
         <div id="bp-run-output" class="bp-run-output">
@@ -1206,18 +1210,18 @@
         and `id="chat-temperature"` are preserved so the request-build
         code in chat.js keeps reading them unchanged.
       -->
-      <Field label="Additional instructions" label-class="chat-system-label settings-row"
+      <field label="Additional instructions" label-class="chat-system-label settings-row"
              type="textarea" input-id="chat-system" :rows="2"
              placeholder="Optional. Appended to the server's default system prompt."
-             v-model="system" @input="onInput"></Field>
+             v-model="system" @input="onInput"></field>
       <!--
         Temperature input. `min="0" max="2" step="0.1"` matches the
         LLM proxy contract; the server stores `NULL` until the field
         has been touched, then re-saves the parsed value on every edit.
       -->
-      <Field label="Temperature" label-class="chat-temperature-label settings-row"
+      <field label="Temperature" label-class="chat-temperature-label settings-row"
              type="number" input-id="chat-temperature" min="0" max="2" step="0.1"
-             v-model="temperature" @input="onInput"></Field>
+             v-model="temperature" @input="onInput"></field>
       <!--
         Reset-to-defaults button. Clears the two LLM inputs back to
         their UI defaults (`""` for instructions, `0.8` for
@@ -1609,7 +1613,7 @@
                 :style="l && l.color ? { borderColor: l.color } : null">{{ labelName(l) }}</span>
         </div>
         <div id="stories-detail-body" class="stories-detail-body markdown-body">
-          <Markdown :source="description" />
+          <markdown :source="description" ></markdown>
         </div>
         <section class="stories-comments">
           <h4>Comments</h4>
@@ -1617,7 +1621,7 @@
             <li v-if="!comments.length" class="stories-comment-empty">No comments yet.</li>
             <li v-for="(c, i) in comments" :key="i" class="stories-comment">
               <div class="stories-comment-head">{{ c.date || "comment" }}</div>
-              <div class="stories-comment-body"><Markdown :source="c.text" /></div>
+              <div class="stories-comment-body"><markdown :source="c.text" ></markdown></div>
             </li>
           </ul>
         </section>

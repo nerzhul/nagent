@@ -1,10 +1,12 @@
 //! Per-user blueprint pipelines + tasks
 //!
 //! - [`routes`]: `/api/blueprints*` (CRUD + node-type meta + run SSE + run history) and `/api/tasks*`, mounted on the auth-protected subtree where `/api/prompts` used to live.
-//! - [`runtime`]: the server-side [`nagent_blueprints::Runtime`] impl — GitHub PR / Shortcut story input providers (vault credentials, same resolution as the dashboard endpoints) and the LLM adapter (`provider/model` full id resolved through [`crate::llm::resolve::resolve_upstream`]).
+//! - [`runtime`]: the server-side [`nagent_blueprints::Runtime`] impl — GitHub PR / Shortcut story input providers (vault credentials, same resolution as the dashboard endpoints), the LLM adapter (`provider/model` full id resolved through [`crate::llm::resolve::resolve_upstream`]) and the v2 `tool.<agent>` nodes (agent registry + confirmation ladder, plan 1796658886857 §4.2 P1-2).
+//! - [`approvals`]: the in-memory resolve channel for parked `tool.*` approvals.
 //!
 //! The engine itself lives in the pure `nagent-blueprints` crate.
 
+pub mod approvals;
 pub mod routes;
 pub mod runtime;
 
@@ -24,6 +26,8 @@ pub struct BlueprintsState {
     /// Per-user concurrent run slots.
     pub run_slots: Arc<tokio::sync::Semaphore>,
     pub engine: nagent_blueprints::Engine,
+    /// Parked `tool.*` approvals waiting on the approve/deny endpoint.
+    pub approvals: Arc<approvals::RunApprovalRegistry>,
 }
 
 impl std::fmt::Debug for BlueprintsState {
@@ -43,6 +47,7 @@ pub fn build_blueprints_state(
     auth: Option<&AuthState>,
     config: &crate::config::Config,
     credential_key: Option<Arc<crate::credentials::CredentialsKey>>,
+    agents: Option<crate::agents::AgentRegistry>,
 ) -> Option<BlueprintsState> {
     if !cfg.enabled {
         return None;
@@ -57,6 +62,7 @@ pub fn build_blueprints_state(
         .pool_max_idle_per_host(8)
         .build()
         .ok()?;
+    let approvals = Arc::new(approvals::RunApprovalRegistry::new());
     let runtime = Arc::new(runtime::ServerRuntime {
         store: auth.store.clone(),
         key,
@@ -65,6 +71,11 @@ pub fn build_blueprints_state(
         http,
         llm: llm.cloned(),
         auth: Some(auth.clone()),
+        agents: agents.unwrap_or_default(),
+        services: auth.services.clone(),
+        resolver: auth.credential_resolver.clone(),
+        approvals: approvals.clone(),
+        tool_agents: cfg.tool_agents.clone(),
     });
     let engine = nagent_blueprints::Engine::new(nagent_blueprints::EngineLimits {
         validation: nagent_blueprints::ValidationLimits {
@@ -82,5 +93,6 @@ pub fn build_blueprints_state(
             cfg.max_concurrent_runs_per_user.max(1),
         )),
         engine,
+        approvals,
     })
 }
