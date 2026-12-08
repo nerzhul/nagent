@@ -9,8 +9,8 @@ import {
 } from "/static/chat/slash.js";
 
 // 6c-4: `#chat-form` is a Vue mount. The template reproduces the
-// shell markup with the same ids/classes (textarea, location share,
-// attach button + file input, model select + combo host, record
+// shell markup with the same ids/classes (textarea, attach button +
+// file input, model select + combo host, location pill, record
 // button, send/stop) so the imperative modules that wire those ids
 // (composer-attachments.js, chat/location.js, chat.js audio init,
 // chat-model-combo.js) keep working — they look the elements up after
@@ -115,13 +115,6 @@ const ComposerView = {
               autocomplete="off"
               :disabled="streamingUi"
               @keydown="onKey" @input="onInput"></textarea>
-    <button id="chat-location-share" type="button"
-            class="chat-location-share" title="Share your approximate location with the LLM">
-      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-        <path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 8.5c0 5.25 7 13.5 7 13.5s7-8.25 7-13.5C19 5.13 15.87 2 12 2zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
-      </svg>
-      <span>Share location</span>
-    </button>
     <button id="chat-attach-btn" type="button" class="chat-attach-btn"
             aria-label="Attach a document"
             title="Attach a document (PDF, TXT, MD, or LOG)"
@@ -137,6 +130,13 @@ const ComposerView = {
       <select id="chat-model" hidden data-combo-skip></select>
       <div id="chat-model-combo"></div>
     </div>
+    <button id="chat-location-pill" type="button" class="chat-location-pill"
+            hidden title="Share your approximate location with the LLM">
+      <svg class="chat-location-pill-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 8.5c0 5.25 7 13.5 7 13.5s7-8.25 7-13.5C19 5.13 15.87 2 12 2zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
+      </svg>
+      <span id="chat-location-pill-text">Share location</span>
+    </button>
     <button id="chat-record-btn" type="button" data-state="idle"
             aria-label="Start voice recording (Ctrl+Shift+D)"
             title="Start voice recording (Ctrl+Shift+D)">

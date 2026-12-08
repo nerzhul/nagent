@@ -26,8 +26,11 @@
 //!
 //! With no `[server].allowed_origins` override, the allow-list is
 //! derived from the bind address (`127.0.0.1:<port>`,
-//! `[::1]:<port>`, and the literal host part). This keeps the
-//! historical dev workflow ("`make run` from a single user on
+//! `[::1]:<port>`, and the literal host part). A wildcard bind
+//! (`0.0.0.0` / `::` — the `BIND_ADDR` default) also derives the
+//! loopback literals (`127.0.0.1`, `[::1]`, `localhost`) with the
+//! `http` scheme, since the wildcard covers loopback. This keeps
+//! the historical dev workflow ("`make run` from a single user on
 //! loopback") working without configuration. Operators exposing
 //! the server on a non-loopback address MUST populate
 //! `[server].allowed_origins` (or `NAGENT_ALLOWED_ORIGINS`) with
@@ -113,23 +116,35 @@ pub fn build_allowed_origins(cfg: &Config) -> (Vec<String>, OriginSource) {
     }
     // Derived: scheme is `http` for loopback binds (no TLS in the
     // default dev workflow), `https` otherwise. The port matches
-    // the bind address.
-    let scheme = if cfg.bind_addr.ip().is_loopback() {
+    // the bind address. A wildcard bind (`0.0.0.0` / `::` — the
+    // `BIND_ADDR` default) also covers loopback, so it gets the
+    // `http` scheme too and the loopback literals are added: a
+    // browser on `http://127.0.0.1:<port>` sends
+    // `Host: 127.0.0.1:<port>`, which matches nothing derived
+    // from `0.0.0.0` alone and would be rejected with 421.
+    let ip = cfg.bind_addr.ip();
+    let scheme = if ip.is_loopback() || ip.is_unspecified() {
         "http"
     } else {
         "https"
     };
     let port = cfg.bind_addr.port();
-    let host = cfg.bind_addr.ip();
     let mut out = Vec::new();
-    match host {
+    match ip {
         IpAddr::V4(v4) => {
             out.push(format!("{scheme}://{v4}:{port}"));
             out.push(format!("{scheme}://localhost:{port}"));
+            if v4.is_unspecified() {
+                out.push(format!("{scheme}://127.0.0.1:{port}"));
+            }
         }
         IpAddr::V6(v6) => {
             // IPv6 literals in `Origin` must be wrapped in `[]`.
             out.push(format!("{scheme}://[{v6}]:{port}"));
+            if v6.is_unspecified() {
+                out.push(format!("{scheme}://[::1]:{port}"));
+                out.push(format!("{scheme}://localhost:{port}"));
+            }
         }
     }
     (out, OriginSource::Derived)
@@ -151,7 +166,7 @@ pub fn build_allowed_hosts(cfg: &Config, allowed_origins: &[String]) -> Vec<Stri
     // the operator override only listed `localhost`.
     let bind_origin = format!(
         "{}://{}:{}",
-        if cfg.bind_addr.ip().is_loopback() {
+        if cfg.bind_addr.ip().is_loopback() || cfg.bind_addr.ip().is_unspecified() {
             "http"
         } else {
             "https"
@@ -363,8 +378,13 @@ mod tests {
     }
 
     fn cfg_public() -> Config {
+        // 192.0.2.1 is TEST-NET-1 (documentation range): a real
+        // non-loopback, non-wildcard address. `0.0.0.0` is NOT a
+        // public bind for the allow-list derivation — it is the
+        // wildcard default and also covers loopback (see
+        // `unspecified_bind_derives_loopback_names`).
         Config {
-            bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 8080),
+            bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 8080),
             ..minimal_config()
         }
     }
@@ -399,6 +419,53 @@ mod tests {
         assert_eq!(src, OriginSource::Derived);
         assert!(origins.iter().any(|o| o == "http://127.0.0.1:8080"));
         assert!(origins.iter().any(|o| o == "http://localhost:8080"));
+    }
+
+    #[test]
+    fn unspecified_bind_derives_loopback_names() {
+        // `BIND_ADDR` defaults to `0.0.0.0:8080`: the wildcard also
+        // covers loopback, so the derived allow-list must accept a
+        // browser on `http://127.0.0.1:8080` (`Host: 127.0.0.1:8080`)
+        // — otherwise every protected route answers 421 for that
+        // host while `localhost` works, which is exactly the
+        // confusing split the guard must not produce.
+        let cfg = Config {
+            bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8080),
+            ..minimal_config()
+        };
+        let (origins, src) = build_allowed_origins(&cfg);
+        assert_eq!(src, OriginSource::Derived);
+        assert!(origins.iter().all(|o| o.starts_with("http://")));
+        assert!(origins.iter().any(|o| o == "http://127.0.0.1:8080"));
+        assert!(origins.iter().any(|o| o == "http://localhost:8080"));
+        assert_eq!(
+            evaluate(&Method::GET, Some("127.0.0.1:8080"), None, &cfg),
+            Decision::Allow
+        );
+        assert_eq!(
+            evaluate(&Method::GET, Some("localhost:8080"), None, &cfg),
+            Decision::Allow
+        );
+        // A genuinely foreign Host is still rejected.
+        assert_eq!(
+            evaluate(&Method::GET, Some("evil.example:8080"), None, &cfg),
+            Decision::MisdirectedHost
+        );
+    }
+
+    #[test]
+    fn unspecified_ipv6_bind_derives_loopback_names() {
+        let cfg = Config {
+            bind_addr: SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 8080),
+            ..minimal_config()
+        };
+        let (origins, _) = build_allowed_origins(&cfg);
+        assert!(origins.iter().any(|o| o == "http://[::1]:8080"));
+        assert!(origins.iter().any(|o| o == "http://localhost:8080"));
+        assert_eq!(
+            evaluate(&Method::GET, Some("[::1]:8080"), None, &cfg),
+            Decision::Allow
+        );
     }
 
     #[test]

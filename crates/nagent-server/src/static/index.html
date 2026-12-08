@@ -400,21 +400,6 @@
         still lives in the DOM for `chat.js` to populate — see the
         compact label inside the prompt bar below.
       -->
-      <!--
-        Geolocation opt-in. Hidden until the user has granted browser
-        permission AND cached a position. Pre-grant, the entry point
-        is the `Share location` button below in the form footer;
-        once enabled, this becomes a status pill that opens the
-        Advanced panel on click.
-      -->
-      <button id="chat-location-pill" type="button" class="chat-location-pill"
-              hidden
-              title="Open Advanced to manage your shared location">
-        <svg class="chat-location-pill-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 8.5c0 5.25 7 13.5 7 13.5s7-8.25 7-13.5C19 5.13 15.87 2 12 2zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
-        </svg>
-        <span id="chat-location-pill-text">…</span>
-      </button>
       <button id="chat-clear" type="button" class="ghost">Clear</button>
       <!--
         A1 (plan 1791464974103): per-session export menu. A
@@ -642,22 +627,6 @@
                 title="Enter sends the message. Ctrl+Enter or Shift+Enter inserts a newline. Ctrl+Shift+D toggles voice recording."
                 autocomplete="off"></textarea>
       <!--
-        Initial opt-in for sharing location. Hidden once a position has
-        been cached; the header pill (#chat-location-pill) and the
-        advanced controls take over from there. Hidden outright when
-        `window.isSecureContext === false` (e.g. plain-HTTP LAN
-        deploy) because `navigator.geolocation` would reject the
-        call — better to grey the button out with a tooltip than to
-        look broken.
-      -->
-      <button id="chat-location-share" type="button"
-              class="chat-location-share" title="Share your approximate location with the LLM">
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-          <path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 8.5c0 5.25 7 13.5 7 13.5s7-8.25 7-13.5C19 5.13 15.87 2 12 2zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
-        </svg>
-        <span>Share location</span>
-      </button>
-      <!--
         Paperclip that opens the document picker. Hidden until
         `[documents].enabled = true` is advertised via
         `/api/features`; the `composer-attachments.js` module
@@ -692,6 +661,23 @@
         <select id="chat-model" hidden data-combo-skip></select>
         <div id="chat-model-combo"></div>
       </div>
+      <!--
+        Geolocation pill, next to the model picker in the prompt bar.
+        Single entry point for location sharing: the click asks the
+        browser for a position when none is cached yet, and opens the
+        Settings tab's Privacy section once a position is cached (see
+        `handleLocationPillClick` in chat/location.js). Hidden
+        outright when `window.isSecureContext === false` (plain-HTTP
+        LAN deploy) because `navigator.geolocation` would reject.
+      -->
+      <button id="chat-location-pill" type="button" class="chat-location-pill"
+              hidden
+              title="Share your approximate location with the LLM">
+        <svg class="chat-location-pill-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 8.5c0 5.25 7 13.5 7 13.5s7-8.25 7-13.5C19 5.13 15.87 2 12 2zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
+        </svg>
+        <span id="chat-location-pill-text">Share location</span>
+      </button>
       <button id="chat-record-btn" type="button" data-state="idle"
               aria-label="Start voice recording (Ctrl+Shift+D)"
               title="Start voice recording (Ctrl+Shift+D)">
@@ -1139,10 +1125,10 @@
       <!--
         Geolocation controls. Hidden until a position has been cached
         in `localStorage`; the initial opt-in is the
-        `#chat-location-share` button in the Discussion-view form
-        footer. The status text + manual refresh / forget buttons
-        live here so the user can re-audit the choice without
-        leaving the Settings tab.
+        `#chat-location-pill` button in the Discussion-view prompt
+        bar (next to the model picker). The status text + manual
+        refresh / forget buttons live here so the user can re-audit
+        the choice without leaving the Settings tab.
       -->
       <div id="chat-location-advanced" class="chat-location-advanced settings-row" hidden>
         <label class="chat-location-toggle-label">

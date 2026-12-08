@@ -33,7 +33,6 @@ import { preselectFromBrowser } from "/static/lang-preselect.js";
 // deps table). No imports from the other chat clusters — this module
 // is a leaf.
 
-const locationShareBtn  = () => $("chat-location-share");
 const locationPill      = () => $("chat-location-pill");
 const locationPillText  = () => $("chat-location-pill-text");
 const locationAdvBox    = () => $("chat-location-advanced");
@@ -209,22 +208,24 @@ export function renderLocationUi() {
   const inSecureContext = (typeof window !== "undefined"
     && window.isSecureContext !== false);
 
-  if (locationShareBtn()) {
+  // The composer pill (#chat-location-pill, next to the model picker)
+  // is the single location entry point: visible whenever geolocation
+  // could work (secure context), it shows the opt-in label until a
+  // position is cached, then the cached accuracy/age.
+  const hasLoc = !!cached;
+  if (locationPill()) {
+    locationPill().hidden = !inSecureContext;
     if (!inSecureContext) {
-      locationShareBtn().hidden = true;
-      locationShareBtn().title =
-        "Geolocation requires HTTPS or localhost";
-    } else if (cached) {
-      locationShareBtn().hidden = true;
+      locationPill().title = "Geolocation requires HTTPS or localhost";
+    } else if (hasLoc) {
+      locationPill().title = "Open location settings (Settings → Privacy & context)";
     } else {
-      locationShareBtn().hidden = false;
-      locationShareBtn().title =
-        "Share your approximate location with the LLM";
+      locationPill().title = "Share your approximate location with the LLM";
     }
   }
-
-  const hasLoc = !!cached;
-  if (locationPill()) locationPill().hidden = !hasLoc;
+  if (locationPillText() && !hasLoc) {
+    locationPillText().textContent = "Share location";
+  }
   if (locationAdvBox()) locationAdvBox().hidden = !hasLoc;
 
   if (hasLoc) {
@@ -332,6 +333,18 @@ export async function refreshLocationOnBoot() {
   renderLocationUi();
 }
 
+// The composer pill is the single location entry point: with no
+// cached position the click runs the geolocation opt-in (same as
+// the old footer button did); once a position is cached the click
+// opens the Settings tab's Privacy & context section.
+export async function handleLocationPillClick() {
+  if (!loadCachedLocation()) {
+    await handleShareLocationClick();
+    return;
+  }
+  openAdvancedForLocation();
+}
+
 export function openAdvancedForLocation() {
   const settingsBtn = document.getElementById("mode-settings-btn");
   if (settingsBtn) settingsBtn.click();
@@ -424,12 +437,10 @@ export function renderLlmSettingsUi() {
 }
 
 export function wireLocationControlsOnce() {
-  const shareBtn = document.getElementById("chat-location-share");
-  if (!shareBtn || shareBtn.__nagentWired) return;
-  shareBtn.__nagentWired = true;
-  shareBtn.addEventListener("click", handleShareLocationClick);
-  document.getElementById("chat-location-pill")
-    ?.addEventListener("click", openAdvancedForLocation);
+  const pill = document.getElementById("chat-location-pill");
+  if (!pill || pill.__nagentWired) return;
+  pill.__nagentWired = true;
+  pill.addEventListener("click", handleLocationPillClick);
   document.getElementById("chat-location-toggle")
     ?.addEventListener("change", handleLocationToggleChange);
   document.getElementById("chat-location-refresh")

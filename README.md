@@ -191,7 +191,7 @@ service under `VOICE_*`.
 | `VOICE_EXTERNAL_ISSUER`      | `nagent-server`                               | Voice split    | JWT `iss` claim.                                                                                              |
 | `REQUEST_TIMEOUT_MS`         | `30000`                                       | HTTP guardrails| Per-request timeout (`tower_http::timeout::TimeoutLayer`) applied to every non-streaming `/v1/*` and `/api/*` route. SSE (`/v1/chat/completions`) stays exempt. Floored at 1 s. |
 | `BODY_LIMIT_BYTES`           | `2097152` (2 MiB)                             | HTTP guardrails| Maximum size of a single HTTP request body, applied via `axum::extract::DefaultBodyLimit` to the whole `/v1/*` and `/api/*` subtree. Oversized uploads are rejected with `413 Payload Too Large` (or a transport-level abort) before they reach a handler. Floored at 1 KiB. |
-| `NAGENT_ALLOWED_ORIGINS`     | _(empty → derived from `BIND_ADDR`)_          | Origin/Host guard| Comma-separated list of `Origin` allow-list entries (`scheme://host[:port]`). Empty by default — the allow-list is derived from `[server].bind_addr` (loopback names plus the bind host). Mirrors `[server].allowed_origins].origins` in TOML. |
+| `NAGENT_ALLOWED_ORIGINS`     | _(empty → derived from `BIND_ADDR`)_          | Origin/Host guard| Comma-separated list of `Origin` allow-list entries (`scheme://host[:port]`). Empty by default — the allow-list is derived from `[server].bind_addr` (loopback names plus the bind host; a wildcard bind `0.0.0.0`/`::` also derives `127.0.0.1`/`[::1]`/`localhost` with `http`). Mirrors `[server].allowed_origins].origins` in TOML. |
 | `LLM_RATE_PER_MIN`           | `30`                                          | Rate limits    | Inbound LLM HTTP requests allowed per source IP per minute (`/v1/chat/completions`, `/v1/models`).           |
 | `WEBHOOKS_ENABLED`           | `true`                                        | Webhooks       | Master switch for `POST /api/webhooks/:source`. Mirrors `[webhooks].enabled`. See `docs/webhooks.md`.        |
 | `WEBHOOKS_MAX_BODY_BYTES`    | `1048576` (1 MiB)                             | Webhooks       | Raw-body cap on webhook deliveries (413 above it). Mirrors `[webhooks].max_body_bytes`.                   |
@@ -381,7 +381,7 @@ on `nagent-server` at all (unknown TOML keys are rejected at boot):
 | --------------------------------- | --------------------------- | ---------------------------------------------- |
 | `[server].bind_addr`              | `BIND_ADDR`                 |                                                |
 | `[server.limits].request_timeout_ms`, `[server.limits].body_limit_bytes` | `REQUEST_TIMEOUT_MS`, `BODY_LIMIT_BYTES` | HTTP transport guardrails (S-1) on this server. |
-| `[server.allowed_origins].*`      | `NAGENT_ALLOWED_ORIGINS`    | `Origin` / `Host` allow-list (plan S-2). Empty = derived from `bind_addr`. |
+| `[server.allowed_origins].*`      | `NAGENT_ALLOWED_ORIGINS`    | `Origin` / `Host` allow-list (plan S-2). Empty = derived from `bind_addr` (wildcard binds also derive the loopback names with `http`). |
 | `[server.rate_limits].llm_per_min` | `LLM_RATE_PER_MIN`          | Per-IP LLM bucket on this server. |
 | `[server.rate_limits].webhooks_per_min` | `WEBHOOKS_RATE_PER_MIN` | Per-IP bucket for `POST /api/webhooks/:source`. |
 | `[webhooks].*`                | `WEBHOOKS_*`                | Inbound webhook receiver (plan 1796658886857 Axis 3 §3.4). See `docs/webhooks.md`. |
@@ -514,15 +514,20 @@ with a forged `Host` (DNS rebinding attempt) is rejected with
 The default allow-list (no operator override) is derived from
 `[server].bind_addr` (loopback names plus the bind host) so the
 historical dev workflow keeps working on a single-user loopback
-deployment. Operators exposing the server on a non-loopback
+deployment. A wildcard bind (`0.0.0.0` / `::` — the `BIND_ADDR`
+default) also covers loopback, so the derivation adds `127.0.0.1`,
+`[::1]` and `localhost` with the `http` scheme; a browser on
+`http://127.0.0.1:8080` is accepted, not answered with `421`.
+Operators exposing the server on a non-loopback
 address MUST populate the allow-list with the publicly-
 reachable scheme + host:
 
 ```toml
 [server.allowed_origins]
 # Empty by default — derived from `bind_addr` so a single-user
-# loopback bind keeps working. Required when the bind address is
-# non-loopback, otherwise every state-changing request fails.
+# loopback (or wildcard `0.0.0.0`) bind keeps working, loopback
+# names included. Required when the bind address is a specific
+# non-loopback address, otherwise every state-changing request fails.
 origins = ["https://nagent.example.com"]
 ```
 

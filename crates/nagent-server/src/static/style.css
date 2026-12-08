@@ -1472,24 +1472,27 @@ select, input[type="checkbox"] {
   margin-left: auto;
 }
 
-/* Geolocation: header status pill. Once a position has been cached,
- * the pill replaces the in-footer "Share location" button as the
- * entry point; clicking it opens the Advanced panel directly onto
- * the location controls (see `openAdvancedForLocation`). The pill
- * uses the muted / border treatment so it never competes with the
- * primary send button for attention. */
+/* Geolocation: composer pill, placed in the prompt-bar action row
+ * right after the model picker. It is the single location entry
+ * point: with no cached position the click runs the geolocation
+ * opt-in; once a position is cached it shows the accuracy/age and
+ * opens the Settings tab's Privacy section on click (see
+ * `handleLocationPillClick` in chat/location.js). Muted / border
+ * treatment so it never competes with the primary send button. */
 .chat-location-pill {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.35rem 0.7rem;
-  background: transparent;
+  height: 2rem;
+  padding: 0 0.6rem;
+  background: var(--bg-elev);
   color: var(--fg-mute);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-refined);
   border-radius: 999px;
   font-size: 0.78rem;
+  font-family: var(--font-sans);
   cursor: pointer;
-  font-family: inherit;
+  white-space: nowrap;
   transition: color 120ms ease, border-color 120ms ease;
 }
 .chat-location-pill:hover {
@@ -1499,6 +1502,7 @@ select, input[type="checkbox"] {
 .chat-location-pill-icon {
   width: 0.9rem;
   height: 0.9rem;
+  flex: 0 0 auto;
 }
 
 .chat-messages {
@@ -3264,33 +3268,6 @@ select, input[type="checkbox"] {
 #chat-send svg,
 #chat-stop svg {
   display: block;
-}
-
-/* Geolocation opt-in. Sits in the chat-form footer between the
- * textarea and the record/send buttons. Same border-radius as the
- * other form controls so the row stays visually balanced; uses the
- * ghost treatment (transparent + border) so it never competes with
- * the primary send button. Hidden by the `[hidden]` attribute once a
- * position has been cached — see `renderLocationUi`. */
-.chat-location-share {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  height: 2.6rem;
-  padding: 0 0.85rem;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--fg-mute);
-  font-family: inherit;
-  font-size: 0.85rem;
-  cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease;
-}
-.chat-location-share:hover {
-  color: var(--fg);
-  border-color: var(--accent);
 }
 
 .chat-disabled-notice {
@@ -5928,12 +5905,6 @@ kbd {
   margin-left: 0;
   margin-right: 0.15rem;
 }
-/* If the location-share button is visible, push the action cluster
- * to the right so the textarea stays dominant. */
-#chat-form > #chat-location-share {
-  margin-left: auto;
-}
-
 /* Send button: keep the accent fill so it stays the primary CTA,
  * but soften the radius to match the container. */
 #chat-send {
@@ -5946,15 +5917,13 @@ kbd {
   border-color: var(--accent-2);
 }
 
-/* The location-share and attach buttons: ghost style, no fill,
- * subtle border. They sit quietly until the user hovers. */
-#chat-form > #chat-location-share,
+/* The attach button: ghost style, no fill, subtle border. It sits
+ * quietly until the user hovers. */
 #chat-form > .chat-attach-btn {
   color: var(--fg-mute);
   background: transparent;
   border: 1px solid transparent;
 }
-#chat-form > #chat-location-share:hover,
 #chat-form > .chat-attach-btn:hover {
   color: var(--fg);
   background: var(--bg);
@@ -6038,8 +6007,7 @@ kbd {
 #chat-form > #chat-record-btn,
 #chat-form > #chat-send,
 #chat-form > #chat-stop,
-#chat-form > .chat-model,
-#chat-form > #chat-location-share {
+#chat-form > .chat-model {
   order: 1;
   flex: 0 0 auto;
   width: 2rem;
@@ -6169,14 +6137,21 @@ kbd {
   margin-left: auto;
 }
 
-/* Location + attach: ghost style, no fill, subtle hover. */
-#chat-form > #chat-location-share,
+/* The location pill rides in the same right-hand action cluster,
+ * immediately after the model pill. Unlike the icon buttons it
+ * keeps its own width because it carries a text label. */
+#chat-form > #chat-location-pill {
+  order: 1;
+  flex: 0 0 auto;
+  margin-left: 0.15rem;
+}
+
+/* The attach button: ghost style, no fill, subtle hover. */
 #chat-form > .chat-attach-btn {
   color: var(--fg-mute);
   background: transparent;
   border: 1px solid transparent;
 }
-#chat-form > #chat-location-share:hover,
 #chat-form > .chat-attach-btn:hover {
   color: var(--fg);
   background: var(--bg);
@@ -6194,7 +6169,7 @@ kbd {
 #chat-send[hidden],
 #chat-stop[hidden],
 #chat-attach-btn[hidden],
-#chat-location-share[hidden] {
+#chat-location-pill[hidden] {
   display: none !important;
 }
 
