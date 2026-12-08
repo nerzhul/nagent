@@ -1,6 +1,6 @@
 {
   "name": "daily-digest",
-  "description": "Daily digest (plan 1796658886857 P0-3): notifications + inbox + today's events + backlog as `tool.*` nodes, summarized to markdown, optionally emailed. Needs `email_*`, `caldav_*`, `shortcut_*` in [blueprints].tool_agents. Gated reads park in scheduled runs — approve in the run view or grant permanently; `email_send` always parks. Cron via PUT /api/tasks/:name/schedule.",
+  "description": "Daily digest (plan 1796658886857 P0-3): notifications + inbox + today's events + backlog as `tool.*` nodes, summarized to markdown, optionally emailed. Node types are in the DEFAULT [blueprints].tool_agents allowlist. Gated reads park in scheduled runs — approve in the run view or grant permanently; `email_send` always parks. Cron via PUT /api/tasks/:name/schedule.",
   "graph": {
     "version": 1,
     "nodes": [

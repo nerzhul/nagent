@@ -1092,6 +1092,24 @@ async fn shipped_reference_blueprints_validate() {
     }
 }
 
+/// The shipped `daily-digest.json` must validate against the DEFAULT
+/// `[blueprints].tool_agents` allowlist: the integration prefixes
+/// (`github_*` / `email_*` / `caldav_*` / `shortcut_*`) are
+/// default-on, consent stays per-call via parked approvals.
+#[tokio::test]
+async fn daily_digest_validates_with_default_allowlist() {
+    let allow = nagent_server::config::BlueprintsConfig::default().tool_agents;
+    let (h, _store, _user) = boot_ex("bp_digest_default", Some((example_registry(), allow))).await;
+    let path = format!(
+        "{}/../../docs/examples/blueprints/daily-digest.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let raw = std::fs::read_to_string(&path).expect("read example");
+    let body: serde_json::Value = serde_json::from_str(&raw).expect("parse example");
+    let (status, resp) = call(&h, "POST", "/api/blueprints", Some(body), Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::CREATED, "{resp}");
+}
+
 fn tool_graph() -> serde_json::Value {
     serde_json::json!({
         "version": 1,

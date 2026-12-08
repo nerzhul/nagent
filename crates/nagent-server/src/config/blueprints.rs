@@ -37,8 +37,14 @@ pub struct BlueprintsConfig {
     pub max_runs_per_blueprint: i64,
     /// v2 allowlist of agents callable as `tool.<agent>` graph nodes
     /// (plan 1796658886857 §4.2 P1-2). Exact names or `prefix_*`
-    /// wildcards. Fail-closed default: read-only sandbox + GitHub
-    /// reads; write/exec agents must be added explicitly. An entry
+    /// wildcards. Default: the read-only sandbox reads, `github_*`,
+    /// and the `email_*` / `caldav_*` / `shortcut_*` integration
+    /// agents the reference blueprints (e.g. `daily-digest`) are made
+    /// of — the allowlist only controls which node types exist, not
+    /// consent: gated calls still park per run and are decided by the
+    /// user (`email_send` is pinned always-ask, never grantable).
+    /// Machine-touching agents (`local_write_file`, `local_edit_file`,
+    /// `local_exec`) and MCP tools stay operator opt-in. An entry
     /// that matches no registered agent is simply ignored.
     pub tool_agents: Vec<String>,
 }
@@ -60,6 +66,9 @@ impl Default for BlueprintsConfig {
                 "local_list_files".to_string(),
                 "local_read_file".to_string(),
                 "github_*".to_string(),
+                "email_*".to_string(),
+                "caldav_*".to_string(),
+                "shortcut_*".to_string(),
             ],
         }
     }
@@ -140,5 +149,30 @@ impl BlueprintsConfig {
                 None => toml.tool_agents.unwrap_or(defaults.tool_agents),
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_tool_agents_cover_the_reference_blueprints() {
+        // `daily-digest.json` needs github/email/caldav/shortcut
+        // nodes to validate out of the box; machine-touching agents
+        // stay operator opt-in.
+        let allow = BlueprintsConfig::default().tool_agents;
+        for prefix in ["github_*", "email_*", "caldav_*", "shortcut_*"] {
+            assert!(
+                allow.iter().any(|a| a == prefix),
+                "missing `{prefix}` in {allow:?}"
+            );
+        }
+        for opt_in in ["local_exec", "local_write_file", "local_edit_file"] {
+            assert!(
+                !allow.iter().any(|a| a == opt_in || a == "local_*"),
+                "`{opt_in}` must stay operator opt-in: {allow:?}"
+            );
+        }
     }
 }

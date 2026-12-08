@@ -131,8 +131,10 @@ shows the intended shape: `tool.github_list_notifications` +
 `tool.email_list_inbox` + `tool.caldav_list_events {"window": "today"}`
 + `tool.shortcut_list_backlog` → one `llm.prompt` digest →
 `output.text` (+ optional `tool.email_send`, which parks every run).
-It needs `email_*`, `caldav_*`, `shortcut_*` added to
-`[blueprints].tool_agents` (`github_*` is allowlisted by default).
+Its `github_*` / `email_*` / `caldav_*` / `shortcut_*` node types are
+in the DEFAULT `[blueprints].tool_agents` allowlist, so it imports and
+schedules with no config change; machine-touching agents
+(`local_exec`, sandboxed writes, MCP) stay operator opt-in.
 
 `run-now` goes through the background slot semaphore (429 when
 exhausted) and records `source = "schedule"` on the run.

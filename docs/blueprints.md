@@ -45,10 +45,15 @@ A `tool.<agent>` node calls one registered chat agent mid-run (roadmap
 `tool.local_read_file`, `tool.local_exec`. Which agents are exposed is
 fail-closed: the `[blueprints].tool_agents` allowlist (exact names or
 `prefix_*` wildcards; default `["local_list_files", "local_read_file",
-"github_*"]`) intersected with the actually-registered agents. An entry
-matching no compiled-in agent is ignored, and a graph referencing a
-non-allowlisted `tool.*` type is rejected at save time (400) and again
-at run time.
+"github_*", "email_*", "caldav_*", "shortcut_*"]`) intersected with the
+actually-registered agents. An entry matching no compiled-in agent is
+ignored, and a graph referencing a non-allowlisted `tool.*` type is
+rejected at save time (400) and again at run time. The default covers
+the integration agents the reference blueprints are made of — the
+allowlist only decides which node types exist, **not** consent (see
+the ladder below). Machine-touching agents (`local_write_file`,
+`local_edit_file`, `local_exec`) and MCP tools are NOT default-on:
+add them explicitly when a blueprint needs them.
 
 Config: `args` — a JSON object whose **string leaves** may contain
 `{{port}}` placeholders, rendered against the node's incoming edges
@@ -254,7 +259,7 @@ env vars always win over TOML:
 | `max_run_seconds` | `BLUEPRINTS_MAX_RUN_SECONDS` | 300 | wall-clock cap per run |
 | `max_concurrent_runs_per_user` | `BLUEPRINTS_MAX_CONCURRENT_RUNS` | 2 | per-user run slots |
 | `max_runs_per_blueprint` | `BLUEPRINTS_MAX_RUNS_PER_BLUEPRINT` | 50 | run history pruning |
-| `tool_agents` | `BLUEPRINTS_TOOL_AGENTS` (comma-separated) | `["local_list_files", "local_read_file", "github_*"]` | v2 `tool.<agent>` node allowlist; exact names or `prefix_*` |
+| `tool_agents` | `BLUEPRINTS_TOOL_AGENTS` (comma-separated) | `["local_list_files", "local_read_file", "github_*", "email_*", "caldav_*", "shortcut_*"]` | v2 `tool.<agent>` node allowlist; exact names or `prefix_*`. Default covers the reference blueprints' integrations; consent is still per-call (parked approvals), and `local_exec` / sandboxed writes / MCP stay opt-in |
 
 ## Settings export / import
 

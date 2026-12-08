@@ -460,7 +460,7 @@
 # max_run_seconds = 300                  # wall-clock cap per run
 # max_concurrent_runs_per_user = 2       # per-user run slots
 # max_runs_per_blueprint = 50            # run history pruning
-# tool_agents = ["local_list_files", "local_read_file", "github_*"]  # v2 `tool.<agent>` node allowlist; exact names or `prefix_*`; add "email_*", "caldav_*", "shortcut_*" for the daily-digest example (docs/examples/blueprints/daily-digest.json)
+# tool_agents = ["local_list_files", "local_read_file", "github_*", "email_*", "caldav_*", "shortcut_*"]  # v2 `tool.<agent>` node allowlist; exact names or `prefix_*`; default covers the daily-digest example (docs/examples/blueprints/daily-digest.json); add "local_exec", "local_write_file", "local_edit_file", "mcp_*" explicitly when a blueprint needs machine access
 # [scheduler]                            # cron schedules over tasks (see docs/scheduler.md); requires [blueprints]
 # enabled = true                         # runtime gate: no routes, no supervisor
 # tick_secs = 30                         # supervisor tick period
