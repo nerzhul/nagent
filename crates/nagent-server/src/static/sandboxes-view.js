@@ -296,13 +296,19 @@ function wirePill() {
   renderPill();
 }
 
-function wire() {
-  window.addEventListener("nagent:composer-mounted", wirePill);
-  wirePill();
-
+// `#sandbox-create-form` lives inside `#app-shell-template`, which
+// auth.js clones into `#app-root` only on `app-shell-mounted` — at
+// module load time the form is not in the document yet, so the
+// submit wiring must re-run when the shell lands. The
+// `__nagentWired` expando is per-element: the pre-mount node and
+// each post-clone node are wired exactly once (same pattern as the
+// composer pill above).
+function wireCreateForm() {
   const form = $("sandbox-create-form");
+  if (!form || form.__nagentWired) return;
+  form.__nagentWired = true;
   const nameInput = $("sandbox-create-name");
-  form?.addEventListener("submit", async (ev) => {
+  form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const name = (nameInput?.value || "").trim();
     if (!name) return;
@@ -315,6 +321,13 @@ function wire() {
       setStatus(`Could not create: ${err.message}`, true);
     }
   });
+}
+
+function wire() {
+  window.addEventListener("nagent:composer-mounted", wirePill);
+  wirePill();
+  wireCreateForm();
+  window.addEventListener("app-shell-mounted", wireCreateForm);
 
   document.addEventListener("modechange", (e) => {
     if (e.detail && e.detail.mode === "sandboxes" && enabled) {
