@@ -289,6 +289,25 @@ impl Default for LocalExecAgentConfig {
     }
 }
 
+/// Exec policy applied when a per-user dev sandbox is active (plan
+/// 1796759253278). Filled by the server from `[sandboxes]`:
+/// `allowed_commands` is the dev-large profile and `git_write_verbs`
+/// the extra git write verbs; `sandbox_enabled` lets the descriptor
+/// table register the `local_*` agents even when
+/// `[agents.local_fs].allowed_roots` is empty (the tools then only
+/// work inside an active sandbox).
+#[derive(Debug, Clone, Default)]
+pub struct SandboxAgentConfig {
+    /// Whether the `[sandboxes]` subsystem is enabled at all.
+    pub sandbox_enabled: bool,
+    /// Bare program names `local_exec` may run inside an active
+    /// sandbox. Empty + `sandbox_enabled` = no exec in sandboxes.
+    pub allowed_commands: Vec<String>,
+    /// Extra `git` write verbs allowed inside an active sandbox (on
+    /// top of the hardcoded read-only verbs).
+    pub git_write_verbs: Vec<String>,
+}
+
 /// Knobs for the CalDAV agent family (plan 1790963194218).
 ///
 /// v1 ships three agents — `caldav_list_events`,

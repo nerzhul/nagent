@@ -92,6 +92,7 @@ nothing else in the codebase reaches the network.
    - `mount_llm_proxy` — `POST /v1/chat/completions`, `GET /v1/models`.
    - `mount_documents` — Discussion-mode document upload/download.
    - `mount_chat_sessions` — `POST /v1/chat/session` (chat-session id mint) plus the `/v1/chat/session/:sid/messages*` family and `POST /v1/chat/session/:sid/fork` (plan C5: conversation forking — mint + bind a new session id and copy the parent's prefix into it).
+   - `mount_sandboxes` — `GET/POST /api/sandboxes`, `GET/PATCH/DELETE /api/sandboxes/:id`, and `GET/PATCH /v1/chat/session/:sid` for the per-session sandbox attach (plan 1796759253278, migration `0025`; mounted only when `[sandboxes].enabled` and auth is on; `/api/features` gains a `sandboxes` flag). See `docs/integrations/sandboxes.md`.
    - `GET /api/voice/token` — mints the short-lived HS256 JWT the browser presents to the external `nagent-voice-service` (§1.4). Always mounted; 503 if `[voice.external]` is missing (boot already fails in that case).
 3. **Auth subtree** (when `auth.enabled = true`) — login routes
    (`/api/auth/login/*`) merge into `public`; identity routes
@@ -137,6 +138,7 @@ The subsystems it stitches together:
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |
 | Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `blueprints/`, `scheduler/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user blueprints / tasks / run history (`blueprints`, `tasks`, `blueprint_runs` tables via migration `0020`, plan 1796228370881; replaced `saved_prompts`) + per-user cron schedules over tasks and headless approvals (`schedules`, `pending_approvals` tables via migration `0023`, plan 1796658886857 Axis 3). |
 | Webhooks | `webhooks/` | Inbound webhook receiver `POST /api/webhooks/:source` (public subtree; plan 1796658886857 Axis 3 §3.4 item 1, migration `0024`): HMAC-SHA256 verification, body cap, per-IP rate limit, delivery-id dedupe, repo → owner mapping via the `github.dashboard_repos` vault field, enqueue-only into `webhook_events` (`pending` rows). `AppState.webhooks` is `None` (route unmounted) when `[webhooks].enabled = false` or auth is off. See `docs/webhooks.md`. |
+| Dev sandboxes | `sandboxes/` + `nagent-db/src/sandboxes.rs` | Per-user filesystem dev sandboxes (plan 1796759253278, migration `0025`: `sandboxes` table, `chat_sessions.sandbox_id`, `tasks.sandbox_id`, `user_preferences.sandbox_{write,exec}`). CRUD routes + ownership-checked resolve; the LLM proxy reads `body.sandbox`, strips it before forwarding, and threads the resolved root + effective capabilities + quota source into the per-round `UserContext` (`sandbox_root` / `sandbox_write` / `sandbox_exec` / `sandbox_quota`), which the `local_*` agents extend their `FsSandbox` with. Task runs resolve `tasks.sandbox_id` in `resolve_task_run` (precedence task > chat session > none) and set the same fields on the per-run `UserContext` in `blueprints/runtime.rs::user_ctx`. `AppState.sandboxes` is `None` when `[sandboxes].enabled = false`. See `docs/integrations/sandboxes.md`. |
 | Voice token | `http/voice_token.rs` | `GET /api/voice/token` mints the browser JWT for the external voice service (§1.4). `voice_embedded` is always `false` in `/api/features`; `stt` / `tts` report whether `[voice.external]` is configured. |
 | Static frontend | `static/`, `http/static_assets.rs` | Vendored UI served by the static handler. Release builds embed it into the binary (rust-embed); debug builds read `src/static/` from disk per request, so a front-only edit needs no recompile — just reload the page. The Discussion chat is a pure-Vue screen (plan 1796392906641, 6c-2): `chat.js` is a thin coordinator wiring `chatRuntime.deps`, `chat-messages-view.js` mounts `#chat-messages` as a keyed `v-for` over the reactive `store.chat.messages` slice (streaming reply = imperative island in `store.chat.streaming`), and the clusters live under `static/chat/` (`messages.js` store↔localStorage bridge, `render.js` markdown + bubble actions, `stream.js` SSE loop, `tools.js` tool entries / approval cards / widgets, `sessions.js` sidebar, `location.js` settings-tab context UI). |
 
@@ -225,6 +227,15 @@ constructed once per LLM tool round (or once per direct
 propagated from the browser, and the `invoked_this_turn` vector
 consumed by `requires_confirmation`. Its `Drop` impl zeroises the
 plaintext cache so no credential outlives the request.
+
+Plan 1796759253278 adds the per-request **dev sandbox** fields:
+`sandbox_root: Option<PathBuf>`, `sandbox_write: bool`,
+`sandbox_exec: bool` and `sandbox_quota: Option<Arc<dyn
+SandboxQuotaSource>>`, attached server-side via `set_sandbox(...)`
+after the proxy / task-run path resolved + ownership-checked the
+client-sent sandbox id (never a client-sent path). The `local_*`
+agents read them through `sandbox_root()` / `sandbox_write_allowed()`
+/ `sandbox_exec_allowed()` / `check_sandbox_write_quota()`.
 
 The crate boundary is enforced by three capability traits:
 
@@ -391,12 +402,20 @@ Documents flow. Behind the opt-in `local-write-agent` cargo feature
 `local_write_file(root, path, content, overwrite?)` and
 `local_edit_file(root, path, old_string, new_string, replace_all?)`,
 which add atomic `write`+`rename` through the same sandbox — still
-no shell, no delete. The sandbox lives in
+no shell; `local_delete_file` (files only, symlinks refused) joins
+them. Plan 1796759253278 adds `local_find` (basename glob, mtime
+desc, own cap) and `local_grep` (literal substring in contents, glob
+filter, line numbers, caps — no regex in v1), and makes `root`
+**optional** on every `local_*` tool when a dev sandbox is attached
+to the session/task (it defaults to the sandbox root; required
+otherwise). The sandbox lives in
 `crates/nagent-agents/src/agents/local_fs/sandbox.rs` and is
-fail-closed: `allowed_roots` empty = feature disabled (the
-descriptor table refuses to register the agents); the `root`
-argument must canonicalise to exactly one allowed root; the `path`
-argument is validated lexically (no `..`, no absolute paths), checked
+fail-closed: `allowed_roots` empty = feature disabled **unless**
+`[sandboxes].enabled` (the descriptor table then registers the tools
+for sandbox-only use); the `root` argument must canonicalise to
+exactly one allowed root (the active sandbox root is unioned in via
+`FsSandbox::extend`); the `path` argument is validated lexically (no
+`..`, no absolute paths, no components starting with `~` or `$`), checked
 for symlink components (`follow_symlinks = false` by default), and
 finally canonicalised and required to stay inside the canonical root
 — so neither traversal nor a symlink planted inside the root can
@@ -405,11 +424,16 @@ canonical check on the deepest existing ancestor
 (`resolve_new_target`) and never write through a symlink final
 component. Caps: `max_file_bytes` per file, `max_total_bytes` per
 call, `max_files` per listing, `max_write_bytes` per write/edit, a
-depth-16 walk cap, and a binary-extension skip list. Every call
-surfaces the inline approval card (session override allowed); read
-output is untrusted (fence-wrapped), write results are metadata-only
-envelopes. Config `[agents.local_fs]` + `LOCAL_FS_*` env vars. See
-`docs/integrations/local-fs.md`.
+depth-16 walk cap, and a binary-extension skip list. Writes inside an
+active sandbox additionally require the effective write capability
+(global lock ?? user pref ?? true) and pass the per-user total quota
+(`[sandboxes].max_total_bytes_per_user`). Every call surfaces the
+inline approval card (session override allowed; the card shows
+sandbox-relative paths when a sandbox is active); read output is
+untrusted (fence-wrapped), write results are metadata-only
+envelopes. Config `[agents.local_fs]` + `LOCAL_FS_*` env vars, plus
+`[sandboxes]` + `SANDBOXES_*` env vars. See
+`docs/integrations/local-fs.md` and `docs/integrations/sandboxes.md`.
 
 The `local_exec` agent (plan 1796022909851 gap G1) complements it
 with **one allowlisted command per call**: `local_exec(root, argv,
@@ -417,8 +441,8 @@ cwd?)` executes the argv array directly (no shell — metacharacters
 are inert), with `argv[0]` matched against
 `[agents.local_exec].allowed_commands` (default `cargo`, `make`,
 `git`, `rg`, `tail`; `git` restricted to read-only verbs and denied
-the `-c` / `-C` / `--git-dir` / `--work-tree` / `--exec` /
-`--upload-pack` flags). The cwd is confined to the same
+the `-c` / `--config` / `-C` / `--git-dir` / `--work-tree` / `--exec`
+/ `--upload-pack` flags). The cwd is confined to the same
 `allowed_roots` sandbox via the shared
 `crates/nagent-agents/src/agents/local_fs/sandbox.rs`, the child
 environment is scrubbed to a small allowlist (no server secrets), and
@@ -430,12 +454,27 @@ OFF** (not in `all-agents`), and empty `allowed_roots` disables it.
 Config `[agents.local_exec]` + `LOCAL_EXEC_*` env vars. See
 `docs/integrations/local-exec.md`.
 
+Plan 1796759253278 (per-user dev sandboxes): when a sandbox is active
+on the request/run, `local_exec`'s `root` becomes optional and the
+cwd sandbox becomes **only** the active sandbox root
+(`FsSandbox::from_single_root`); the allowlist switches to
+`[sandboxes].allowed_commands` (dev-large profile) and the git verb
+policy gains `[sandboxes].git_write_verbs`, with `clone` / `fetch` /
+`pull` restricted to `https://` / `http://` URLs without embedded
+credentials (the clone source bypasses the path sandbox —
+anti-exfiltration). Exec also requires the effective exec capability.
+See `docs/integrations/sandboxes.md`.
+
 The **blueprints** routes (`blueprints/routes.rs`, plan 1796228370881)
 are per-user CRUD over the `blueprints` / `tasks` / `blueprint_runs`
 tables (migration `0020`; the old `saved_prompts` table and its
 `/api/prompts*` routes were removed in the same migration; the
 `tasks.params` column storing per-input values was added in migration
-`0021`):
+`0021`; `tasks.sandbox_id` attaching a dev sandbox to the task was
+added in migration `0025`, plan 1796759253278 — resolved at run time
+by `resolve_task_run` with an ownership check, precedence **task >
+chat session > none**, and threaded into the per-run `UserContext`
+(`blueprints/runtime.rs::user_ctx`) exactly like the chat path):
 `GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/:name`,
 `POST …/duplicate`, `GET /api/blueprints/meta/node-types` (each
 `tool.*` descriptor carries the agent's `parameters_schema` as
@@ -476,11 +515,14 @@ blueprint happens only through `POST …/run` (blueprint or task) — the
 slash command opens the referenced blueprint's editor in run mode
 prefilled with the task's params; no prompt is ever
 executed server-side implicitly.
-| `local_list_files` | `local-fs-agent` | Read-only recursive listing of one `[agents.local_fs].allowed_roots` root (optional glob, `max_files` cap, binary skip list). Sandboxed: canonicalised paths must stay inside the canonical root. Confirm-on-read (reads the user's disk). Plan 1795894436141 residual §2. |
-| `local_read_file` | `local-fs-agent` | Read-only read of one text file under an allowed root, capped at `min(max_file_bytes, max_total_bytes)`. Same sandbox; `..` traversal and symlink escapes refused. Confirm-on-read. Plan 1795894436141 residual §2. |
-| `local_write_file` | `local-write-agent` (default OFF) | Create/overwrite one text file under an allowed root (`overwrite: true` required for existing files); atomic temp-file+`rename` write preserving permissions; `max_write_bytes` cap; binary extensions refused; writes never go through a symlink. Confirm-per-call with content preview. Roadmap P0-4. |
-| `local_edit_file` | `local-write-agent` (default OFF) | Exact `old_string` → `new_string` replacement in one existing file under an allowed root; unique occurrence required unless `replace_all: true`; aborts before writing if the result exceeds `max_write_bytes`; atomic write. Same sandbox as reads. Confirm-per-call. Roadmap P0-4. |
-| `local_exec` | `local-exec-agent` (default OFF) | Run one allowlisted command (argv array, no shell) with cwd inside the `allowed_roots` sandbox; `git` read-only verbs only; scrubbed child env; per-call timeout + output caps; redacted command rendering (AGENTS.md §6). Confirm-per-call. Plan 1796022909851 gap G1. |
+| `local_list_files` | `local-fs-agent` | Read-only recursive listing of one allowed root (optional glob, `max_files` cap, binary skip list). `root` optional when a dev sandbox is active (plan 1796759253278). Sandboxed: canonicalised paths must stay inside the canonical root. Confirm-on-read (reads the user's disk). Plan 1795894436141 residual §2. |
+| `local_read_file` | `local-fs-agent` | Read-only read of one text file under an allowed root, capped at `min(max_file_bytes, max_total_bytes)`. Same sandbox; `..` traversal and symlink escapes refused. `root` optional with an active sandbox. Confirm-on-read. Plan 1795894436141 residual §2. |
+| `local_find` | `local-fs-agent` | Find files by basename glob under an allowed root, mtime-desc, own cap (default 1000); binaries included by name. `root` optional with an active sandbox. Confirm-on-read. Plan 1796759253278 §3.7. |
+| `local_grep` | `local-fs-agent` | Literal substring search in file contents under an allowed root, optional path glob, line numbers, match/byte caps (no regex in v1). `root` optional with an active sandbox. Confirm-on-read. Plan 1796759253278 §3.7. |
+| `local_write_file` | `local-write-agent` (default OFF) | Create/overwrite one text file under an allowed root (`overwrite: true` required for existing files); atomic temp-file+`rename` write preserving permissions; `max_write_bytes` cap; binary extensions refused; writes never go through a symlink. `root` optional with an active sandbox; inside a sandbox the write capability + per-user quota are enforced. Confirm-per-call with content preview. Roadmap P0-4 + plan 1796759253278. |
+| `local_edit_file` | `local-write-agent` (default OFF) | Exact `old_string` → `new_string` replacement in one existing file under an allowed root; unique occurrence required unless `replace_all: true`; aborts before writing if the result exceeds `max_write_bytes`; atomic write. Same sandbox as reads; `root` optional with an active sandbox. Confirm-per-call. Roadmap P0-4 + plan 1796759253278. |
+| `local_delete_file` | `local-write-agent` (default OFF) | Delete one file under an allowed root — directories and symlinks refused; full `resolve_target` confinement. `root` optional with an active sandbox; write capability required inside a sandbox. Confirm-per-call. Plan 1796759253278 §3.7. |
+| `local_exec` | `local-exec-agent` (default OFF) | Run one allowlisted command (argv array, no shell) with cwd inside the `allowed_roots` sandbox; `git` read-only verbs only; scrubbed child env; per-call timeout + output caps; redacted command rendering (AGENTS.md §6). With an active dev sandbox: cwd confined to the sandbox root only, allowlist from `[sandboxes].allowed_commands`, git write verbs from `[sandboxes].git_write_verbs`, clone/fetch/pull restricted to credential-free https/http URLs, exec capability required. Confirm-per-call. Plan 1796022909851 gap G1 + plan 1796759253278. |
 | `config_doc` | `web-agent` (same as `web_fetch`) | Returns the LLM-facing description of the per-user service catalogue. |
 
 Each agent declares its `untrusted_output` impl at the type level:

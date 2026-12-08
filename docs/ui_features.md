@@ -17,7 +17,7 @@ visitors never see the chat/voice controls at all — see §8.
 
 ## 1. Top-level structure
 
-### 1.1 Modes (Welcome / Transcript / Discussion / Tasks / Blueprints / Settings / Stories / PRs)
+### 1.1 Modes (Welcome / Transcript / Discussion / Tasks / Blueprints / Settings / Stories / PRs / Sandboxes)
 
 - A `role="tablist"` toggle in the sidebar switches between the views
   (`#mode-welcome-btn`, `#mode-transcript-btn`, `#mode-discussion-btn`, …).
@@ -149,6 +149,36 @@ or `AudioCapture` — only the DOM anchor changes.
   anything by itself. Unknown `/foo` stays literal text. The command
   namespace is the `tasks.name` column with its `UNIQUE(user_id, name)`
   index, so no duplicate `/command` can ever exist.
+- **Dev sandbox** (plan 1796759253278): the edit drawer has an
+  optional "Dev sandbox" dropdown (`#tasks-f-sandbox`, shown only when
+  `/api/features` advertises `sandboxes`), fed by `GET
+  /api/sandboxes`, persisted as `sandbox` in the task create/update
+  body (`tasks.sandbox_id`, ownership-checked server-side). The task
+  list shows a `sandbox: <name>` badge for attached tasks. At run time
+  the sandbox is resolved with precedence task > chat session > none.
+
+### 1.4b Sandboxes tab (per-user dev sandboxes)
+
+- A mode, **Sandboxes** (`#mode-sandboxes-btn` / `#view-sandboxes`),
+  hidden by default; `static/sandboxes-view.js` unhides it when
+  `/api/features` reports `sandboxes: true` (server
+  `[sandboxes].enabled`), via `__nagentMode.setSandboxesEnabled` —
+  same pattern as the Stories / PRs tabs, including the
+  persisted-mode fallback when the flag turns off.
+- Backed by `GET/POST /api/sandboxes`, `GET/PATCH/DELETE
+  /api/sandboxes/:id`. v1 is CRUD-only: create form
+  (`#sandbox-create-form`), a table (`#sandbox-list`) with name,
+  size, creation date, inline rename and delete behind
+  `window.nagentConfirm` (hard delete server-side). No file
+  explorer, no preview.
+- **Composer pill** (`#chat-sandbox-wrap` / `#chat-sandbox`, next to
+  `#chat-model-wrap` and `#chat-location-pill`): "No sandbox" + one
+  entry per sandbox. The choice is persisted server-side on the chat
+  session (`PATCH /v1/chat/session/:sid {sandbox}`, loaded via `GET
+  /v1/chat/session/:sid` on session switch) and sent on every turn as
+  `body.sandbox` (id only — `chat/stream.js`), which the proxy
+  resolves + strips before forwarding upstream. If the selected
+  sandbox is deleted, the pill falls back to "No sandbox".
 
 ### 1.5 Blueprints tab (node-graph editor)
 

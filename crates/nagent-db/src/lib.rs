@@ -65,6 +65,7 @@ pub mod passkeys;
 pub mod pending_approvals;
 pub mod pool;
 pub mod preferences;
+pub mod sandboxes;
 pub mod schedules;
 pub mod sessions;
 pub mod tasks;
@@ -183,6 +184,7 @@ impl Db {
             memories: memories::Memories::new(&self.pool),
             blueprints: blueprints::Blueprints::new(&self.pool),
             tasks: tasks::Tasks::new(&self.pool),
+            sandboxes: sandboxes::Sandboxes::new(&self.pool),
             schedules: schedules::Schedules::new(&self.pool),
             pending_approvals: pending_approvals::PendingApprovals::new(&self.pool),
             github_cache: github_cache::GithubCache::new(&self.pool),
@@ -483,6 +485,12 @@ impl UserDb {
         tasks::Tasks::new(&self.inner.pool).for_user(self.user_id)
     }
 
+    /// Scoped dev sandboxes (plan 1796759253278, migration 0025):
+    /// every per-row method filters by `user_id` automatically.
+    pub fn sandboxes(&self) -> sandboxes::ScopedSandboxes {
+        sandboxes::Sandboxes::new(&self.inner.pool).for_user(self.user_id)
+    }
+
     /// Scoped schedules (plan 1796658886857 Axis 3, migration 0023):
     /// schedules reference tasks; all per-row methods filter by
     /// `user_id` automatically, so a route handler cannot read or
@@ -554,6 +562,7 @@ pub struct AdminDb {
     pub memories: memories::Memories,
     pub blueprints: blueprints::Blueprints,
     pub tasks: tasks::Tasks,
+    pub sandboxes: sandboxes::Sandboxes,
     pub schedules: schedules::Schedules,
     pub pending_approvals: pending_approvals::PendingApprovals,
     pub github_cache: github_cache::GithubCache,
@@ -580,6 +589,7 @@ impl AdminDb {
             memories: memories::Memories::new(pool),
             blueprints: blueprints::Blueprints::new(pool),
             tasks: tasks::Tasks::new(pool),
+            sandboxes: sandboxes::Sandboxes::new(pool),
             schedules: schedules::Schedules::new(pool),
             pending_approvals: pending_approvals::PendingApprovals::new(pool),
             github_cache: github_cache::GithubCache::new(pool),

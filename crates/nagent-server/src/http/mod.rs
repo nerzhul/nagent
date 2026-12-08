@@ -351,6 +351,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(mount_tool_permissions(state.clone()))
             .merge(mount_blueprints(state.clone()))
             .merge(mount_scheduler(state.clone()))
+            .merge(mount_sandboxes(state.clone()))
             .merge(mount_llm_providers())
             .layer(auth_layer);
         // Layer order is applied bottom-up; the LAST `.layer()`
@@ -565,6 +566,16 @@ fn mount_scheduler(state: Arc<AppState>) -> Router<Arc<AppState>> {
         return Router::new();
     }
     crate::scheduler::routes::build_scheduler_router(state)
+}
+
+/// Per-user dev sandboxes — `/api/sandboxes*` plus the
+/// `/v1/chat/session/:sid` sandbox attach routes (plan 1796759253278,
+/// migration 0025). Same mounting contract as `mount_blueprints`: only
+/// fires inside the `auth.enabled` block, so the protected subtree's
+/// `RequireAuth` + CSRF middleware applies automatically. Mounts
+/// nothing when `[sandboxes].enabled = false` (no `SandboxesState`).
+fn mount_sandboxes(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    crate::sandboxes::routes::build_sandboxes_router(state)
 }
 
 /// Per-user LLM provider registry — `GET/POST /api/llm/providers`,

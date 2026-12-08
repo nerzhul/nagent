@@ -144,7 +144,16 @@ async fn boot() -> Harness {
     store
         .for_user(user_id)
         .preferences()
-        .upsert(true, false, Some("fr".into()), None, Some(0.3), true)
+        .upsert(nagent_db::types::UserPreferencesUpdate {
+            share_location_enabled: true,
+            share_timezone_enabled: false,
+            reply_language: Some("fr".into()),
+            additional_instructions: None,
+            temperature: Some(0.3),
+            memory_enabled: true,
+            sandbox_write: None,
+            sandbox_exec: None,
+        })
         .await
         .expect("seed preferences");
 

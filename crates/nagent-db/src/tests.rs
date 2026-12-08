@@ -233,7 +233,15 @@ mod preferences {
         );
         // Scoped upsert writes only the bound user's row.
         let updated = scoped
-            .upsert(true, false, None, None, None, false)
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: true,
+                share_timezone_enabled: false,
+                reply_language: None,
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                ..Default::default()
+            })
             .await
             .unwrap();
         assert!(updated.share_location_enabled);
@@ -269,12 +277,28 @@ mod preferences {
             .unwrap();
         db.for_user(alice)
             .preferences()
-            .upsert(true, false, Some("fr".into()), None, None, true)
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: true,
+                share_timezone_enabled: false,
+                reply_language: Some("fr".into()),
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: true,
+                ..Default::default()
+            })
             .await
             .unwrap();
         db.for_user(bob)
             .preferences()
-            .upsert(false, true, None, None, None, false)
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: false,
+                share_timezone_enabled: true,
+                reply_language: None,
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                ..Default::default()
+            })
             .await
             .unwrap();
         let alice_prefs = db.for_user(alice).preferences().get().await.unwrap();
@@ -307,7 +331,15 @@ mod preferences {
         let scoped = db.for_user(user).preferences();
 
         let updated = scoped
-            .upsert(false, false, Some("es".into()), None, None, false)
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: false,
+                share_timezone_enabled: false,
+                reply_language: Some("es".into()),
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                ..Default::default()
+            })
             .await
             .expect("upsert with Some");
         assert_eq!(updated.reply_language.as_deref(), Some("es"));
@@ -323,7 +355,15 @@ mod preferences {
         // boolean opt-ins — the row is a strict atomic replace of the
         // triple, not a partial update.
         let cleared = scoped
-            .upsert(true, true, None, None, None, false)
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: true,
+                share_timezone_enabled: true,
+                reply_language: None,
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                ..Default::default()
+            })
             .await
             .expect("upsert with None");
         assert!(cleared.reply_language.is_none());
@@ -353,12 +393,28 @@ mod preferences {
             .unwrap();
         let scoped = db.for_user(user).preferences();
         let updated = scoped
-            .upsert(false, false, Some("ja".into()), None, None, false)
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: false,
+                share_timezone_enabled: false,
+                reply_language: Some("ja".into()),
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                ..Default::default()
+            })
             .await
             .expect("pg upsert Some");
         assert_eq!(updated.reply_language.as_deref(), Some("ja"));
         let cleared = scoped
-            .upsert(false, false, None, None, None, false)
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: false,
+                share_timezone_enabled: false,
+                reply_language: None,
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                ..Default::default()
+            })
             .await
             .expect("pg upsert None");
         assert!(cleared.reply_language.is_none());
@@ -383,14 +439,15 @@ mod preferences {
 
         // Initial write: explicit instructions + explicit temperature.
         let updated = scoped
-            .upsert(
-                false,
-                false,
-                None,
-                Some("Reply concisely.".to_string()),
-                Some(0.5),
-                false,
-            )
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: false,
+                share_timezone_enabled: false,
+                reply_language: None,
+                additional_instructions: Some("Reply concisely.".to_string()),
+                temperature: Some(0.5),
+                memory_enabled: false,
+                ..Default::default()
+            })
             .await
             .expect("upsert with Some");
         assert_eq!(
@@ -415,7 +472,15 @@ mod preferences {
         // opt-ins or the reply language — the row is a strict atomic
         // replace of the quintuple, not a partial update.
         let cleared = scoped
-            .upsert(true, true, Some("fr".into()), None, None, false)
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: true,
+                share_timezone_enabled: true,
+                reply_language: Some("fr".into()),
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                ..Default::default()
+            })
             .await
             .expect("upsert with None");
         assert!(cleared.additional_instructions.is_none());
@@ -451,14 +516,15 @@ mod preferences {
             .unwrap();
         let scoped = db.for_user(user).preferences();
         let updated = scoped
-            .upsert(
-                false,
-                false,
-                None,
-                Some("Be terse.".to_string()),
-                Some(0.3),
-                false,
-            )
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: false,
+                share_timezone_enabled: false,
+                reply_language: None,
+                additional_instructions: Some("Be terse.".to_string()),
+                temperature: Some(0.3),
+                memory_enabled: false,
+                ..Default::default()
+            })
             .await
             .expect("pg upsert Some");
         assert_eq!(
@@ -473,7 +539,15 @@ mod preferences {
         assert!((t - 0.3_f32).abs() < 1e-5);
         assert!(!updated.memory_enabled);
         let cleared = scoped
-            .upsert(false, false, None, None, None, false)
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: false,
+                share_timezone_enabled: false,
+                reply_language: None,
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                ..Default::default()
+            })
             .await
             .expect("pg upsert None");
         assert!(cleared.additional_instructions.is_none());
@@ -2095,6 +2169,7 @@ mod blueprints {
                 name: "review".to_string(),
                 blueprint_id: bp.id,
                 params: "{}".to_string(),
+                sandbox_id: None,
             })
             .await
             .unwrap();
@@ -2107,6 +2182,7 @@ mod blueprints {
                 name: "review".to_string(),
                 blueprint_id: bp.id,
                 params: "{}".to_string(),
+                sandbox_id: None,
             })
             .await;
         assert!(matches!(dup, Err(crate::Error::Conflict(_))));
@@ -2151,6 +2227,7 @@ mod blueprints {
                 name: "review".to_string(),
                 blueprint_id: bp.id,
                 params: params.to_string(),
+                sandbox_id: None,
             })
             .await
             .unwrap();
@@ -2165,6 +2242,7 @@ mod blueprints {
                     name: "review".to_string(),
                     blueprint_id: bp.id,
                     params: r#"{"t1":{"text":"bye"}}"#.to_string(),
+                    sandbox_id: None,
                 },
             )
             .await
@@ -2324,5 +2402,200 @@ mod tool_permissions {
                 .await
                 .unwrap()
         );
+    }
+}
+
+// ---- sandboxes (plan 1796759253278, migration 0025) ------------------------
+
+#[cfg(test)]
+mod sandboxes {
+    use super::*;
+    use crate::sandboxes::NewSandbox;
+    use crate::types::{NewBlueprint, NewTask};
+
+    async fn mkuser(db: &crate::Db, email: &str) -> Uuid {
+        db.admin()
+            .users
+            .create(email, "U", "local", Some(b"h"))
+            .await
+            .unwrap()
+    }
+
+    fn new_sandbox(name: &str, root: &str) -> NewSandbox {
+        NewSandbox {
+            name: name.to_string(),
+            root: root.to_string(),
+        }
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn crud_conflict_and_cross_user_isolation() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let bob = mkuser(&db, "bob@example.com").await;
+        let sbx = db.for_user(alice).sandboxes();
+
+        let row = sbx
+            .create(new_sandbox("main", "/srv/base/alice/1"))
+            .await
+            .unwrap();
+        assert_eq!(row.name, "main");
+        assert_eq!(row.root, "/srv/base/alice/1");
+
+        // Duplicate (user_id, name) -> Conflict.
+        let dup = sbx.create(new_sandbox("main", "/srv/base/alice/2")).await;
+        assert!(
+            matches!(dup, Err(crate::Error::Conflict(_))),
+            "duplicate name must be Conflict, got {dup:?}"
+        );
+
+        assert_eq!(sbx.list().await.unwrap().len(), 1);
+        assert_eq!(
+            sbx.get(row.id).await.unwrap().unwrap().root,
+            "/srv/base/alice/1"
+        );
+        assert_eq!(
+            sbx.roots().await.unwrap(),
+            vec!["/srv/base/alice/1".to_string()]
+        );
+
+        // Cross-user: bob cannot see, resolve, rename or delete alice's row.
+        let bob_sbx = db.for_user(bob).sandboxes();
+        assert!(bob_sbx.list().await.unwrap().is_empty());
+        assert!(bob_sbx.get(row.id).await.unwrap().is_none());
+        assert!(bob_sbx.resolve(row.id).await.unwrap().is_none());
+        assert!(bob_sbx.rename(row.id, "stolen").await.unwrap().is_none());
+        assert_eq!(bob_sbx.delete(row.id).await.unwrap(), 0);
+
+        // Rename keeps the row, changes the name.
+        let renamed = sbx.rename(row.id, "renamed").await.unwrap().unwrap();
+        assert_eq!(renamed.name, "renamed");
+
+        // Delete removes the row; a second delete is a no-op.
+        assert_eq!(sbx.delete(row.id).await.unwrap(), 1);
+        assert!(sbx.get(row.id).await.unwrap().is_none());
+        assert_eq!(sbx.delete(row.id).await.unwrap(), 0);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn chat_session_sandbox_set_get_detach_and_delete_cascade() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let bob = mkuser(&db, "bob@example.com").await;
+        let row = db
+            .for_user(alice)
+            .sandboxes()
+            .create(new_sandbox("main", "/srv/base/alice/1"))
+            .await
+            .unwrap();
+
+        let sessions = db.for_user(alice).chat_sessions();
+        let sid = Uuid::new_v4();
+        sessions.bind(sid).await.unwrap();
+        let sid_str = sid.to_string();
+
+        assert_eq!(sessions.get_sandbox(&sid_str).await.unwrap(), None);
+        sessions.set_sandbox(&sid_str, Some(row.id)).await.unwrap();
+        assert_eq!(sessions.get_sandbox(&sid_str).await.unwrap(), Some(row.id));
+        sessions.set_sandbox(&sid_str, None).await.unwrap();
+        assert_eq!(sessions.get_sandbox(&sid_str).await.unwrap(), None);
+
+        // A foreign user cannot attach a sandbox to alice's session.
+        let bob_sessions = db.for_user(bob).chat_sessions();
+        assert!(
+            bob_sessions
+                .set_sandbox(&sid_str, Some(row.id))
+                .await
+                .is_err()
+        );
+
+        // ON DELETE SET NULL: deleting the sandbox detaches the session.
+        sessions.set_sandbox(&sid_str, Some(row.id)).await.unwrap();
+        db.for_user(alice).sandboxes().delete(row.id).await.unwrap();
+        assert_eq!(sessions.get_sandbox(&sid_str).await.unwrap(), None);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn task_sandbox_id_round_trip_and_delete_cascade() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let sbx = db.for_user(alice).sandboxes();
+        let row = sbx
+            .create(new_sandbox("main", "/srv/base/alice/1"))
+            .await
+            .unwrap();
+        let bp = db
+            .for_user(alice)
+            .blueprints()
+            .create(NewBlueprint {
+                name: "pipe".to_string(),
+                description: "d".to_string(),
+                graph: r#"{"version":1,"nodes":[],"edges":[]}"#.to_string(),
+            })
+            .await
+            .unwrap();
+        let tasks = db.for_user(alice).tasks();
+        let new_task = |sandbox_id: Option<Uuid>| NewTask {
+            name: "review".to_string(),
+            blueprint_id: bp.id,
+            params: "{}".to_string(),
+            sandbox_id,
+        };
+
+        let t = tasks.create(new_task(Some(row.id))).await.unwrap();
+        assert_eq!(t.sandbox_id, Some(row.id));
+
+        let t = tasks
+            .update("review", new_task(None))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(t.sandbox_id, None);
+
+        // ON DELETE SET NULL on tasks.sandbox_id.
+        tasks
+            .update("review", new_task(Some(row.id)))
+            .await
+            .unwrap();
+        sbx.delete(row.id).await.unwrap();
+        assert_eq!(tasks.get("review").await.unwrap().unwrap().sandbox_id, None);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn preferences_sandbox_caps_round_trip() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let prefs = db.for_user(alice).preferences();
+
+        // Defaults: both caps unset (None) — the server applies the
+        // `global ?? user_pref ?? default(true)` matrix.
+        let p = prefs.get().await.unwrap();
+        assert_eq!(p.sandbox_write, None);
+        assert_eq!(p.sandbox_exec, None);
+
+        let p = prefs
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: false,
+                share_timezone_enabled: false,
+                reply_language: None,
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                sandbox_write: Some(true),
+                sandbox_exec: Some(false),
+            })
+            .await
+            .unwrap();
+        assert_eq!(p.sandbox_write, Some(true));
+        assert_eq!(p.sandbox_exec, Some(false));
+
+        // Persisted across reads.
+        let p = prefs.get().await.unwrap();
+        assert_eq!(p.sandbox_write, Some(true));
+        assert_eq!(p.sandbox_exec, Some(false));
     }
 }

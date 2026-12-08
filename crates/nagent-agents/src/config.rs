@@ -7,9 +7,9 @@
 pub use crate::agents::config_doc::{
     CalDavAgentConfig, CalculateAgentConfig, DateTimeAgentConfig, DictionaryAgentConfig,
     EmailAgentConfig, GithubAgentConfig, LocalExecAgentConfig, LocalFsAgentConfig,
-    MemoryAgentConfig, ReadDocumentAgentConfig, ShortcutAgentConfig, StockAgentConfig,
-    ToolSearchAgentConfig, UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig,
-    WikipediaAgentConfig, XTimelineAgentConfig,
+    MemoryAgentConfig, ReadDocumentAgentConfig, SandboxAgentConfig, ShortcutAgentConfig,
+    StockAgentConfig, ToolSearchAgentConfig, UnitConvertAgentConfig, WeatherAgentConfig,
+    WebFetchAgentConfig, WikipediaAgentConfig, XTimelineAgentConfig,
 };
 // ---- MCP remote servers (plan 1796030114001) ---------------------------
 //
@@ -129,6 +129,9 @@ pub struct AgentConfigs {
     pub shortcut: ShortcutAgentConfig,
     pub local_fs: LocalFsAgentConfig,
     pub local_exec: LocalExecAgentConfig,
+    /// Dev-sandbox exec policy (plan 1796759253278), filled from the
+    /// top-level `[sandboxes]` section by the server.
+    pub sandboxes: SandboxAgentConfig,
     /// MCP knobs (plan 1796030114001). Parsed unconditionally; the
     /// `mcp-agent` cargo feature gates registration only.
     pub mcp: McpAgentConfig,

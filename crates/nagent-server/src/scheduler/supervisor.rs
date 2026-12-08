@@ -156,7 +156,10 @@ pub(crate) async fn launch_task_run(
     schedule_id: Option<Uuid>,
     permit: tokio::sync::OwnedSemaphorePermit,
 ) -> Result<Uuid, crate::auth::error::AuthError> {
-    let resolved = resolve_task_run(store, user_id, bp, task).await?;
+    // Headless runs have no chat session: only the task's own
+    // `sandbox_id` applies (plan 1796759253278 precedence: task >
+    // session > none).
+    let resolved = resolve_task_run(store, user_id, bp, task, None).await?;
     let source = if schedule_id.is_some() {
         "schedule"
     } else {
@@ -172,6 +175,7 @@ pub(crate) async fn launch_task_run(
         source,
         schedule_id,
         permit,
+        resolved.sandbox,
     )
     .await?;
     Ok(handle.run_id)

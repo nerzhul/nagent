@@ -148,6 +148,7 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
         x_oauth: nagent_server::config::XOAuthConfig::default(),
         shortcut_oauth: nagent_server::config::ShortcutOAuthConfig::default(),
         voice: nagent_server::config::VoiceConfig::default(),
+        sandboxes: nagent_server::config::SandboxesConfig::default(),
     }
 }
 

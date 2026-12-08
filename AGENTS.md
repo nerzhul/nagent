@@ -193,3 +193,56 @@ in CI; until then, code review is the enforcement surface.
 | Agent wonders whether to use `--amend` or `--force-push` | **Don't.** Both rewrite published history. If a commit fails or hooks reject it, fix the cause and create a new commit instead. |
 | User: "commit and push" | **Commit** and stop. Remind the user that they need to push manually — pushing is exclusively the user's action. Do not run `git push` under any circumstance. |
 | User: "ship it" or "deploy" | **Commit** (with the user's explicit instruction), summarise the diff, tell the user the local branch is ready. Do not push, do not deploy, do not run any remote-mutating command. |
+
+## 8. Adding a new UI mode / sidebar tab (frontend checklist)
+
+A new top-level mode lives in `crates/nagent-server/src/static/` and is
+mounted from `<template id="app-shell-template">` in `index.html` (the
+shell is cloned into `#app-root` by `auth.js` only after `/api/me`
+resolves; the `#app-sidebar` Vue app in `app-sidebar.js` re-creates the
+sidebar's child nodes on mount, so `mode.js` `rebind()` re-wires the
+buttons afterwards). **All** of the following are required — a missing
+entry is a bug, not a follow-up:
+
+1. **`mode.js`**: add the mode to `VALID_MODES` and `PAIRS`
+   (`{ btn: "mode-<x>-btn", view: "view-<x>" }`), plus a
+   `set<X>Enabled(on)` gate exported on `__nagentMode` (copy
+   `setSandboxesEnabled`), including the `btn.hidden` re-application in
+   `rebind()` and the fallback-to-default when the tab is disabled.
+2. **`index.html`** (inside the app-shell template): the sidebar
+   `<button id="mode-<x>-btn" … hidden>` as a **direct child of
+   `#mode-toggle`** (the `#mode-toggle > button[hidden]` CSS rule depends
+   on that), the `<main id="view-<x>" class="view" hidden>` view, and
+   the `<script type="module" src="/static/<x>-view.js">` tag.
+   **Vue-mount trap:** some containers are Vue mount points whose
+   children get replaced on mount — `#app-sidebar` (app-sidebar.js),
+   `#chat-form` (chat-composer-view.js, dispatches
+   `nagent:composer-mounted`), `#view-tasks` (tasks-view.js). Any
+   element that lives inside one of them must ALSO be added to that
+   component's template (same id, so imperative modules keep finding
+   it), and its event listeners must be attached after the mount (listen
+   for the mount event + a direct call, guarded per element with an
+   expando like `__nagentWired` — a data-* attribute would be
+   serialized into the recreated nodes). Markup only present in
+   `index.html` inside a mount point is silently wiped.
+3. **`style.css` — the `[hidden]` specificity trap**: author `display`
+   rules (`main { display: block }`, `.view`, per-view flex/inline-flex)
+   beat the user-agent `[hidden] { display: none }` rule. Every view
+   must therefore be listed in the `#view-*[hidden] { display: none; }`
+   rule — a missing `#view-<x>[hidden]` entry makes the view render in
+   **every** mode. The same applies to any new element toggled via the
+   `hidden` attribute that has an author `display` rule: it needs its
+   own `#id[hidden]` entry (e.g. `#chat-sandbox-wrap[hidden]` next to
+   `#chat-location-pill[hidden]`).
+4. **Feature gating**: if the tab is optional, add a flag to
+   `GET /api/features` (`http/features.rs`), a default (`false`) in
+   `DEFAULT_FEATURES` (`chat/features.js`), and call
+   `__nagentMode.set<X>Enabled(flag)` from the view module both at init
+   and via `subscribeFeatures`.
+5. **Labels**: one consistent name across the sidebar button,
+   breadcrumb, view header, composer pill and any form field
+   ("Sandboxes" for the tab, "Sandbox" for the selector — no mixed
+   "Dev sandbox" variants).
+6. **Docs**: `docs/ui_features.md` documents the new tab in the same
+   commit (§5). If a test drives the route, extend the e2e harness in
+   `crates/nagent-server/tests/`.

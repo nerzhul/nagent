@@ -109,6 +109,14 @@ pub struct PutPreferencesBody {
     pub temperature: Option<f32>,
     #[serde(default)]
     pub memory_enabled: Option<bool>,
+    /// Plan 1796759253278: per-user dev-sandbox capability knobs.
+    /// `null`/missing stores NULL = "no opinion" (the operator's
+    /// `[sandboxes].write_enabled` / `exec_enabled` lock, or the
+    /// `true` default, decides).
+    #[serde(default)]
+    pub sandbox_write: Option<bool>,
+    #[serde(default)]
+    pub sandbox_exec: Option<bool>,
 }
 
 /// `PUT /api/me/preferences` — atomic replace of the per-user
@@ -174,14 +182,16 @@ pub async fn put_preferences_handler(
     let prefs = store
         .for_user(user.id)
         .preferences()
-        .upsert(
-            loc,
-            tz,
+        .upsert(nagent_db::types::UserPreferencesUpdate {
+            share_location_enabled: loc,
+            share_timezone_enabled: tz,
             reply_language,
             additional_instructions,
             temperature,
             memory_enabled,
-        )
+            sandbox_write: body.sandbox_write,
+            sandbox_exec: body.sandbox_exec,
+        })
         .await?;
     Ok(Json(json!({
         "share_location_enabled": prefs.share_location_enabled,
@@ -190,6 +200,8 @@ pub async fn put_preferences_handler(
         "additional_instructions": prefs.additional_instructions,
         "temperature": prefs.temperature,
         "memory_enabled": prefs.memory_enabled,
+        "sandbox_write": prefs.sandbox_write,
+        "sandbox_exec": prefs.sandbox_exec,
         "updated_at": prefs.updated_at.to_rfc3339(),
     }))
     .into_response())

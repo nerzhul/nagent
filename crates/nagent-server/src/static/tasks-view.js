@@ -1,6 +1,7 @@
-import { computed, reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { computed, reactive, ref, onMounted, onBeforeUnmount } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi, formatDateTime } from "/static/vue-support.js";
 import { Markdown, PageHeader, StatusPill } from "/static/vue-components.js";
+import { feature, subscribeFeatures } from "/static/chat/features.js";
 
 const LIST_PATH = "/api/tasks";
 const BLUEPRINTS_PATH = "/api/blueprints";
@@ -36,7 +37,28 @@ const TasksView = {
     const sandboxError = ref("");
     const paramsHidden = ref(true);
     const fParams = ref(null);
-    const sandbox = reactive({ name: "", blueprint: "" });
+    const sandbox = reactive({ name: "", blueprint: "", sandboxId: "" });
+    // Plan 1796759253278: dev sandboxes attachable to a task. The
+    // dropdown is only shown when `/api/features` advertises
+    // `sandboxes`.
+    const sandboxesEnabled = ref(feature("sandboxes"));
+    const sandboxesList = ref([]);
+
+    async function loadSandboxes() {
+      if (!sandboxesEnabled.value) { sandboxesList.value = []; return; }
+      try {
+        const body = await api.get("/api/sandboxes");
+        sandboxesList.value = (body && body.data) || [];
+      } catch (_err) {
+        sandboxesList.value = [];
+      }
+    }
+
+    function sandboxNameFor(t) {
+      if (!t || !t.sandbox_id) return "";
+      const sb = sandboxesList.value.find((s) => s.id === t.sandbox_id);
+      return sb ? sb.name : t.sandbox_id;
+    }
     let editingName = null;
     let editingParams = null;
     let paramExtractors = new Map();
@@ -70,6 +92,7 @@ const TasksView = {
         schedules.value = (schedBody && schedBody.data) || [];
         setStatus("", "");
         loadRuns();
+        loadSandboxes();
       } catch (err) {
         setStatus(`Could not load tasks: ${err.message}`, "error");
       }
@@ -441,7 +464,10 @@ const TasksView = {
       sandboxTitle.value = t ? `Edit /${t.name}` : "New task";
       sandbox.name = t ? t.name : "";
       sandbox.blueprint = t ? t.blueprint : (blueprints.value[0] && blueprints.value[0].name) || "";
+      // Plan 1796759253278: prefill the task's attached sandbox.
+      sandbox.sandboxId = (t && t.sandbox_id) || "";
       loadParamsForBlueprint(sandbox.blueprint, editingParams);
+      loadSandboxes();
       setSandboxError("");
       sandboxOpen.value = true;
       requestAnimationFrame(() => document.getElementById("tasks-f-name")?.focus());
@@ -466,7 +492,15 @@ const TasksView = {
         setSandboxError("Pick a blueprint — create one in the Blueprints tab first.");
         return;
       }
-      const body = { name, blueprint, params: collectParams() };
+      // Plan 1796759253278: `sandbox` attaches a dev sandbox to the
+      // task (resolved + ownership-checked server-side at run time).
+      // Empty string / null = detach.
+      const body = {
+        name,
+        blueprint,
+        params: collectParams(),
+        sandbox: sandbox.sandboxId || null,
+      };
       try {
         if (editingName) {
           await api.put(`${LIST_PATH}/${encodeURIComponent(editingName)}`, body);
@@ -512,6 +546,27 @@ const TasksView = {
       if (tabVisible.value) loadAll(true);
     });
 
+    // Auto-refresh while the panel is visible (the manual Refresh
+    // button was removed): `loadAll()` without `force` early-returns
+    // when the tab is hidden, so the interval is a no-op elsewhere.
+    const AUTO_REFRESH_MS = 2 * 60 * 1000;
+    let autoRefreshTimer = null;
+    onMounted(() => {
+      autoRefreshTimer = setInterval(() => loadAll(), AUTO_REFRESH_MS);
+    });
+    onBeforeUnmount(() => {
+      if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+    });
+
+    // Keep the sandbox dropdown's availability in sync with the
+    // server's `/api/features` `sandboxes` flag.
+    subscribeFeatures((f) => {
+      sandboxesEnabled.value = Boolean(f && f.sandboxes);
+      if (sandboxesEnabled.value) loadSandboxes();
+      else sandboxesList.value = [];
+    });
+    if (sandboxesEnabled.value) loadSandboxes();
+
     document.addEventListener("blueprints-changed", () => {
       if (tabVisible.value) loadAll(true);
     });
@@ -530,6 +585,7 @@ const TasksView = {
       runs, runsError, activeRun,
       expandedRunId, runDetail, runDetailError, runDetailLoading, runOutputs,
       sandboxOpen, sandboxTitle, sandboxError, paramsHidden, fParams, sandbox,
+      sandboxesEnabled, sandboxesList, sandboxNameFor,
       schedOpen, schedTask, schedExisting, schedError, schedForm, schedFor,
       openSchedule, closeSchedule, saveSchedule, deleteSchedule, runScheduleNow,
       loadAll, loadRuns, isInvalid, descFor, runTask, editBlueprint, openSandbox, closeSandbox,

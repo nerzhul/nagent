@@ -51,6 +51,15 @@ pub struct RunCtx {
     pub run_id: Uuid,
     pub deadline: Instant,
     pub max_node_output_bytes: usize,
+    /// Active per-user dev sandbox for this run (plan 1796759253278),
+    /// resolved server-side from the task's (or chat session's)
+    /// `sandbox_id`. `None` = no sandbox attached.
+    pub sandbox_root: Option<std::path::PathBuf>,
+    /// Effective write capability inside the sandbox (global lock ??
+    /// user pref ?? default true).
+    pub sandbox_write: bool,
+    /// Effective exec capability inside the sandbox.
+    pub sandbox_exec: bool,
 }
 
 /// Events emitted while the engine walks the DAG; the server maps them

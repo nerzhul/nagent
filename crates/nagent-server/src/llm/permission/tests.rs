@@ -604,6 +604,7 @@ async fn intercept_approve_permanent_persists_grant_and_session_override() {
         store.clone(),
         Some(db.clone()),
         true,
+        None,
     )
     .await
     .expect("sentinel handled");
@@ -657,6 +658,7 @@ async fn intercept_approve_permanent_pinned_tool_degrades_to_session_only() {
         store.clone(),
         Some(db.clone()),
         true,
+        None,
     )
     .await
     .expect("sentinel handled");
@@ -697,6 +699,7 @@ async fn intercept_approve_permanent_kill_switch_off_not_persisted() {
         store.clone(),
         Some(db.clone()),
         false, // operator kill-switch off
+        None,
     )
     .await
     .expect("sentinel handled");
@@ -731,6 +734,7 @@ async fn intercept_approve_permanent_unknown_tool_not_persisted() {
         store.clone(),
         Some(db.clone()),
         true,
+        None,
     )
     .await
     .expect("sentinel handled");

@@ -175,6 +175,12 @@ pub struct TomlConfig {
     /// always parsed so a typo in the section surfaces at boot.
     #[serde(default)]
     pub voice: Option<TomlVoiceConfig>,
+    /// Per-user dev sandboxes (plan 1796759253278, migration 0025).
+    /// Always parsed so a TOML typo surfaces at boot; the subsystem is
+    /// only wired when `sandboxes.enabled = true` AND `base_dir` is
+    /// set (boot fails otherwise — fail-closed).
+    #[serde(default)]
+    pub sandboxes: Option<TomlSandboxesConfig>,
 }
 
 /// `[voice]` section. Mirrors [`crate::config::VoiceConfig`].
@@ -557,6 +563,38 @@ pub struct TomlLocalFsConfig {
     /// write / one `local_edit_file` call may rewrite. Env
     /// `LOCAL_FS_MAX_WRITE_BYTES`.
     pub max_write_bytes: Option<usize>,
+}
+
+/// `[sandboxes]` — per-user filesystem dev sandboxes (plan
+/// 1796759253278). Mirrors [`crate::config::sandboxes::SandboxesConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlSandboxesConfig {
+    /// Master switch. Default `false`. Env `SANDBOXES_ENABLED`.
+    pub enabled: Option<bool>,
+    /// Operator-configured root under which every sandbox directory
+    /// lives (`<base_dir>/<user_id>/<sandbox_id>`). REQUIRED when
+    /// `enabled = true` — boot fails otherwise. Env
+    /// `SANDBOXES_BASE_DIR`.
+    pub base_dir: Option<String>,
+    /// Per-user total disk quota across all of their sandboxes, bytes.
+    /// Env `SANDBOXES_MAX_TOTAL_BYTES`. Default 50 GiB.
+    pub max_total_bytes_per_user: Option<u64>,
+    /// Bare program names `local_exec` may run inside an active
+    /// sandbox (dev-large profile). Env `SANDBOXES_ALLOWED_COMMANDS`
+    /// (comma-separated).
+    pub allowed_commands: Option<Vec<String>>,
+    /// Extra `git` write verbs allowed inside an active sandbox (on
+    /// top of the read-only verbs). Env `SANDBOXES_GIT_WRITE_VERBS`
+    /// (comma-separated).
+    pub git_write_verbs: Option<Vec<String>>,
+    /// Global lock for the write capability: `Some` overrides any
+    /// per-user preference; `None` lets `user_preferences.sandbox_write`
+    /// decide. Env `SANDBOXES_WRITE_ENABLED`.
+    pub write_enabled: Option<bool>,
+    /// Global lock for the exec capability, same semantics. Env
+    /// `SANDBOXES_EXEC_ENABLED`.
+    pub exec_enabled: Option<bool>,
 }
 
 /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1) —
@@ -1183,6 +1221,33 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
             later.shortcut_oauth.as_ref(),
         ),
         voice: merge_toml_voice(earlier.voice.as_ref(), later.voice.as_ref()),
+        sandboxes: merge_toml_sandboxes(earlier.sandboxes.as_ref(), later.sandboxes.as_ref()),
+    }
+}
+
+fn merge_toml_sandboxes(
+    earlier: Option<&TomlSandboxesConfig>,
+    later: Option<&TomlSandboxesConfig>,
+) -> Option<TomlSandboxesConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlSandboxesConfig {
+            enabled: l.enabled.or(e.enabled),
+            base_dir: l.base_dir.clone().or_else(|| e.base_dir.clone()),
+            max_total_bytes_per_user: l.max_total_bytes_per_user.or(e.max_total_bytes_per_user),
+            allowed_commands: l
+                .allowed_commands
+                .clone()
+                .or_else(|| e.allowed_commands.clone()),
+            git_write_verbs: l
+                .git_write_verbs
+                .clone()
+                .or_else(|| e.git_write_verbs.clone()),
+            write_enabled: l.write_enabled.or(e.write_enabled),
+            exec_enabled: l.exec_enabled.or(e.exec_enabled),
+        }),
     }
 }
 

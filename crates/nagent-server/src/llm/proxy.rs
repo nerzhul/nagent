@@ -36,12 +36,12 @@ use crate::llm::privacy::{
     strip_user_timezone_if_disabled,
 };
 use crate::llm::prompt::{
-    build_memories_block, build_reply_language_block, build_shortcut_language_block,
-    inject_default_system_prompt, inject_memories_block, inject_reply_language_block,
-    inject_shortcut_language_block,
+    build_memories_block, build_reply_language_block, build_sandbox_hint,
+    build_shortcut_language_block, inject_default_system_prompt, inject_memories_block,
+    inject_reply_language_block, inject_sandbox_hint, inject_shortcut_language_block,
 };
 use crate::llm::provider::adapt_request_body;
-use crate::llm::tool_loop::run_tool_loop;
+use crate::llm::tool_loop::{SandboxAttachment, run_tool_loop};
 use crate::state::AppState;
 use crate::state::ArcDiscoveredToolsStore;
 use crate::state::ArcPermissionStore;
@@ -370,6 +370,81 @@ pub async fn chat_completions(
     // four other kill-switches.
     strip_user_shortcut_language_if_disabled(&mut forward_body, cfg.allow_user_shortcut_language);
 
+    // Plan 1796759253278: optional per-request dev sandbox. The
+    // client sends only the sandbox ID in `body.sandbox`; the key is
+    // removed here so it never reaches the upstream, and the root is
+    // resolved server-side with an ownership check (unknown/foreign
+    // id → 400, no path leaked). When a sandbox resolves, an
+    // ephemeral system hint tells the LLM the `local_*` tools default
+    // to the sandbox root when `root` is omitted.
+    let sandbox_value = forward_body
+        .as_object_mut()
+        .and_then(|obj| obj.remove("sandbox"));
+    let mut sandbox_attach: Option<SandboxAttachment> = None;
+    if let Some(sv) = sandbox_value
+        && !sv.is_null()
+    {
+        let Some(axum::Extension(user)) = auth_user.as_ref() else {
+            return Err(LlmError::BadRequest(
+                "`sandbox` requires an authenticated session".into(),
+            ));
+        };
+        let Some(sb_state) = app.sandboxes.as_ref() else {
+            return Err(LlmError::BadRequest(
+                "`sandbox` is set but [sandboxes] is disabled on this server".into(),
+            ));
+        };
+        let Some(auth) = auth_state.0.as_ref() else {
+            return Err(LlmError::BadRequest(
+                "`sandbox` requires auth.enabled".into(),
+            ));
+        };
+        let id_str = sv.as_str().ok_or_else(|| {
+            LlmError::BadRequest("`sandbox` must be a sandbox id string or null".into())
+        })?;
+        let sid = uuid::Uuid::parse_str(id_str)
+            .map_err(|_| LlmError::BadRequest("`sandbox` is not a valid sandbox id".into()))?;
+        match crate::sandboxes::resolve_for_chat(sb_state, user.id, sid).await {
+            Ok(Some(root)) => {
+                // Effective capabilities: global lock ?? user
+                // preference ?? default true (plan §1).
+                let prefs = auth.store.for_user(user.id).preferences().get().await.ok();
+                let write = sb_state
+                    .cfg
+                    .write_enabled
+                    .or(prefs.as_ref().and_then(|p| p.sandbox_write))
+                    .unwrap_or(true);
+                let exec_ = sb_state
+                    .cfg
+                    .exec_enabled
+                    .or(prefs.as_ref().and_then(|p| p.sandbox_exec))
+                    .unwrap_or(true);
+                let quota: Option<std::sync::Arc<dyn nagent_agents::agents::SandboxQuotaSource>> =
+                    Some(std::sync::Arc::new(crate::sandboxes::QuotaSource {
+                        state: sb_state.clone(),
+                    }));
+                let hint = build_sandbox_hint(&root);
+                inject_sandbox_hint(&mut forward_body, &hint);
+                sandbox_attach = Some(SandboxAttachment {
+                    root,
+                    write,
+                    exec_,
+                    quota,
+                });
+            }
+            Ok(None) => {
+                return Err(LlmError::BadRequest(
+                    "unknown `sandbox` id (or it belongs to another user)".into(),
+                ));
+            }
+            Err(e) => {
+                return Err(LlmError::BadRequest(format!(
+                    "sandbox could not be resolved: {e}"
+                )));
+            }
+        }
+    }
+
     // Forward a few well-known request headers. `Authorization` is
     // handled separately so we never leak the server-side key when it
     // is unset.
@@ -514,6 +589,9 @@ pub async fn chat_completions(
         permission_store.0.clone(),
         tool_perms.clone(),
         cfg.allow_permanent_tool_permissions,
+        // Plan 1796759253278: parked approvals on sandbox tools run
+        // with the same confinement as in-loop dispatches.
+        sandbox_attach.clone(),
     )
     .await
     {
@@ -671,6 +749,9 @@ pub async fn chat_completions(
             // The boot path always builds the store so this is
             // `Some` in production.
             Some(discovered_tools.0.clone()),
+            // Plan 1796759253278: active dev sandbox for this request
+            // (resolved server-side above from `body.sandbox`).
+            sandbox_attach,
             // Plan 1796156438437: tool-call debug log sink.
             tool_debug_log,
         )

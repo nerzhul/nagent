@@ -12,7 +12,10 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::sandbox::{MAX_LIST_DEPTH, glob_match, is_binary_path};
-use super::{LocalFs, confirm_reason, ensure_enabled, ok, parse_common, roots_description};
+use super::{
+    LocalFs, confirm_reason, display_root, ensure_enabled, ok, parse_common, resolve_root_arg,
+    root_param_description,
+};
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
@@ -59,14 +62,14 @@ impl Agent for ListFilesAgent {
             "properties": {
                 "root": {
                     "type": "string",
-                    "description": roots_description(&self.inner.sandbox),
+                    "description": root_param_description(&self.inner.sandbox),
                 },
                 "glob": {
                     "type": "string",
                     "description": "Optional glob matched against the root-relative path (`/`-separated). `*` and `?` stay within one segment, `**` crosses segments, `[abc]` is a char class. Example: `**/*.rs` lists only Rust files. Omit to list everything."
                 }
             },
-            "required": ["root"],
+            "required": [],
             "additionalProperties": false,
         })
     }
@@ -102,19 +105,17 @@ impl Agent for ListFilesAgent {
         true
     }
 
-    fn requires_confirmation(&self, _ctx: &UserContext, args: &Value) -> ConfirmationDecision {
-        let root = args
-            .get("root")
-            .and_then(|v| v.as_str())
-            .unwrap_or("<root>");
-        confirm_reason(self.name(), root, None)
+    fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {
+        // Plan 1796759253278 P6: sandbox-relative display when a dev
+        // sandbox is active.
+        let root = display_root(ctx, args.get("root").and_then(|v| v.as_str()).unwrap_or(""));
+        confirm_reason(self.name(), &root, None)
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
-        let _ = ctx;
         ensure_enabled(&self.inner.sandbox)?;
         let parsed = parse_common(&args)?;
-        let root = self.inner.sandbox.resolve_root(&parsed.root)?;
+        let (_sandbox, root) = resolve_root_arg(ctx, &self.inner.sandbox, parsed.root.as_deref())?;
         let max_files = self.inner.cfg.max_files.max(1);
         let follow = self.inner.cfg.follow_symlinks;
 
@@ -301,11 +302,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn schema_requires_root_and_documents_glob() {
+    fn schema_root_optional_and_documents_glob() {
         let cfg = LocalFsAgentConfig::default();
         let agent = ListFilesAgent::from_config(cfg);
         let schema = agent.parameters_schema();
-        assert_eq!(schema["required"], json!(["root"]));
+        // Plan 1796759253278: `root` is optional when a dev sandbox is
+        // active — the schema must not require it, and its
+        // description must say so.
+        assert_eq!(schema["required"], json!([]));
+        let root_desc = schema["properties"]["root"]["description"]
+            .as_str()
+            .expect("root description");
+        assert!(root_desc.contains("OPTIONAL"), "got: {root_desc}");
+        assert!(root_desc.contains("sandbox"), "got: {root_desc}");
         let glob_desc = schema["properties"]["glob"]["description"]
             .as_str()
             .expect("glob description");

@@ -19,6 +19,7 @@ import { refreshExportMenuVisibility } from "/static/chat/session-export.js";
 import { toWireMessages } from "/static/chat-fork-core.js";
 import { getTtsSettings, sanitizeForTts } from "/static/chat/tts.js";
 import { createLiveReasoningBlock } from "/static/chat/reasoning.js";
+import { currentSandboxIdForSend } from "/static/sandboxes-view.js";
 
 // Stream cluster (6c-2): the SSE reply loop, the turn queue, the
 // in-flight handle (kept in `chatRuntime`, not in the reactive store —
@@ -166,6 +167,11 @@ export async function streamReply(sessionId, userText, opts = {}) {
   const temperature = parseFloat(tempEl().value);
   if (Number.isFinite(temperature)) body.temperature = temperature;
   if (model) body.model = model;
+  // Plan 1796759253278: attach the session's dev sandbox (id only —
+  // the server resolves + ownership-checks it and strips the key
+  // before forwarding upstream).
+  const sandboxId = await currentSandboxIdForSend();
+  if (sandboxId) body.sandbox = sandboxId;
 
   let accumulated = "";
   let accumulatedReasoning = "";

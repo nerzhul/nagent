@@ -848,6 +848,7 @@ async fn scheduled_task_rejects_non_allowlisted_tool_node() {
             name: "ghost-task".to_string(),
             blueprint_id: bp.id,
             params: "{}".to_string(),
+            sandbox_id: None,
         })
         .await
         .expect("insert task");

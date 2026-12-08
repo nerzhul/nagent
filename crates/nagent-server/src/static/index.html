@@ -187,6 +187,16 @@
         <span>PRs</span>
         <span v-if="badges.prs > 0" class="nav-badge">{{ badgeLabel("prs") }}</span>
       </button>
+      <!-- Dev sandboxes tab. Hidden by default; sandboxes-view.js
+           unhides it when `/api/features` advertises `sandboxes`
+           (server `[sandboxes].enabled`). -->
+      <button role="tab" id="mode-sandboxes-btn" aria-selected="false" title="Sandboxes"
+              data-mode="sandboxes" aria-controls="view-sandboxes" hidden>
+        <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5zm2 2v4h14V7H5zm0 6v6h14v-6H5z"/>
+        </svg>
+        <span>Sandboxes</span>
+      </button>
       <button role="tab" id="mode-tasks-btn" aria-selected="false" title="Tasks"
               data-mode="tasks" aria-controls="view-tasks">
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -775,6 +785,25 @@
         as a compact pill with a cube icon (added via CSS
         `::before`) so it reads like llama.cpp's model trigger.
       -->
+      <!--
+        Sandbox pill, immediately before the model picker in the prompt
+        bar. Hidden until `/api/features` advertises `sandboxes`;
+        `sandboxes-view.js` owns the options (loaded from
+        `/api/sandboxes`), persists the choice on the chat session
+        (`PATCH /v1/chat/session/:sid`) and `chat/stream.js` sends it
+        as `body.sandbox` (id only) on every turn. NOTE: `#chat-form`
+        is a Vue mount (chat-composer-view.js) — the block is
+        duplicated in that component's template, which is the copy
+        that actually renders.
+      -->
+      <div class="chat-model chat-sandbox-wrap" id="chat-sandbox-wrap" hidden>
+        <span class="chat-model-label">Sandbox</span>
+        <select id="chat-sandbox" data-combo-skip
+                title="Sandbox attached to this chat — the local_* tools default to its root when root is omitted"
+                aria-label="Active sandbox">
+          <option value="">No sandbox</option>
+        </select>
+      </div>
       <div class="chat-model" id="chat-model-wrap">
         <span class="chat-model-label">Model</span>
         <select id="chat-model" hidden data-combo-skip></select>
@@ -826,13 +855,43 @@
     </div>
   </main>
 
+  <main id="view-sandboxes" class="view" hidden>
+    <div class="tasks-dashboard sandboxes-dashboard">
+      <header class="prs-header">
+        <nav class="page-header-crumb" aria-label="Breadcrumb">nagent <span aria-hidden="true">›</span> Sandboxes</nav>
+        <h2>Dev sandboxes</h2>
+        <div class="prs-header-actions">
+          <form id="sandbox-create-form" class="sandbox-create-form">
+            <input id="sandbox-create-name" type="text" maxlength="64" required
+                   placeholder="my-sandbox" autocomplete="off" spellcheck="false"
+                   title="Lowercase letters, digits, `-` or `_`, 1–64 chars — unique per user">
+            <button type="submit" class="primary">Create</button>
+          </form>
+        </div>
+      </header>
+      <p id="sandbox-status" class="prs-status" role="status" aria-live="polite"></p>
+      <p class="tasks-sub">Each sandbox is an isolated vault. Attach one to a chat with the Sandbox pill in the composer, or to a task in the Tasks tab — the <code>local_*</code> tools then work inside it.</p>
+      <div class="prs-table-wrap">
+        <table class="prs-table sandboxes-table">
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Size</th>
+              <th scope="col">Created</th>
+              <th scope="col">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="sandbox-list"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
   <main id="view-tasks" class="view" hidden>
     <div class="tasks-dashboard">
       <page-header title="Tasks">
         <template #subtitle>Named shortcuts you launch from chat with a <code>/name</code> command; each task runs one blueprint.</template>
         <template #actions>
           <button id="tasks-new" type="button" class="primary" @click="openSandbox(null)">+ New task</button>
-          <button id="tasks-refresh" type="button" class="ghost" @click="loadAll(true)">Refresh</button>
         </template>
       </page-header>
       <p id="tasks-status" class="tasks-status" role="status" aria-live="polite"
@@ -849,6 +908,7 @@
             <div class="tasks-item-main">
               <code class="tasks-item-name">/{{ t.name }}</code>
               <span class="tasks-item-desc">{{ descFor(t) }}</span>
+              <span v-if="sandboxNameFor(t)" class="tasks-src-badge" title="Dev sandbox attached to this task — the run's local_* tools are confined to it">sandbox: {{ sandboxNameFor(t) }}</span>
               <span v-if="schedFor(t)" class="tasks-item-sched">scheduled <code>{{ schedFor(t).cron }}</code><template v-if="!schedFor(t).enabled"> · paused</template> · next {{ fmtRunDate(schedFor(t).next_run_at) }}</span>
             </div>
             <div class="tasks-item-actions">
@@ -941,6 +1001,13 @@
                       @change="onBlueprintChange">
                 <option v-if="!blueprints.length" value="">(no blueprint yet — create one in the Blueprints tab)</option>
                 <option v-for="bp in blueprints" :key="bp.name" :value="bp.name">{{ bp.name }}</option>
+              </select>
+            </label>
+            <label class="tasks-field" v-if="sandboxesEnabled">
+              <span>Sandbox <em>— optional; the run's local_* tools default to its root</em></span>
+              <select id="tasks-f-sandbox" v-model="sandbox.sandboxId" data-combo-skip>
+                <option value="">No sandbox</option>
+                <option v-for="sb in sandboxesList" :key="sb.id" :value="sb.id">{{ sb.name }}</option>
               </select>
             </label>
           </div>
@@ -1909,6 +1976,7 @@
   <script type="module" src="/static/settings-integrations.js"></script>
   <script type="module" src="/static/chat-integrations-drawer.js"></script>
   <script type="module" src="/static/tasks-view.js"></script>
+  <script type="module" src="/static/sandboxes-view.js"></script>
   <script type="module" src="/static/blueprints-view.js"></script>
   <script type="module" src="/static/settings-privacy.js"></script>
   <script type="module" src="/static/settings-tools.js"></script>

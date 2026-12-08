@@ -52,7 +52,11 @@
 //! metadata-only envelopes and are not fenced.
 
 #[cfg(feature = "local-write-agent")]
+pub mod delete_file;
+#[cfg(feature = "local-write-agent")]
 pub mod edit_file;
+pub mod find_file;
+pub mod grep_file;
 pub mod list_files;
 pub mod read_file;
 pub mod sandbox;
@@ -60,7 +64,11 @@ pub mod sandbox;
 pub mod write_file;
 
 #[cfg(feature = "local-write-agent")]
+pub use delete_file::DeleteFileAgent;
+#[cfg(feature = "local-write-agent")]
 pub use edit_file::EditFileAgent;
+pub use find_file::FindFileAgent;
+pub use grep_file::GrepFileAgent;
 pub use list_files::ListFilesAgent;
 pub use read_file::ReadFileAgent;
 pub use sandbox::FsSandbox;
@@ -72,10 +80,12 @@ use serde_json::{Value, json};
 use crate::LocalFsAgentConfig;
 use crate::agents::{AgentError, ConfirmationDecision};
 
-/// Shared argument parsing for both tools: the required `root`
-/// string and the optional `path` / `glob` strings.
+/// Shared argument parsing for the tools: the optional `root`
+/// string (plan 1796759253278: omitted = the active dev sandbox, when
+/// one is attached to the session/task) and the optional `path` /
+/// `glob` strings.
 pub(crate) struct CommonArgs {
-    pub root: String,
+    pub root: Option<String>,
     pub path: Option<String>,
     pub glob: Option<String>,
 }
@@ -89,12 +99,7 @@ pub(crate) fn parse_common(args: &Value) -> Result<CommonArgs, AgentError> {
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            AgentError::InvalidArguments(
-                "`root` (string) is required — one of the configured allowed_roots".into(),
-            )
-        })?
-        .to_string();
+        .map(str::to_string);
     let path = obj
         .get("path")
         .and_then(|v| v.as_str())
@@ -108,6 +113,35 @@ pub(crate) fn parse_common(args: &Value) -> Result<CommonArgs, AgentError> {
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     Ok(CommonArgs { root, path, glob })
+}
+
+/// Resolve the `root` argument against the effective sandbox (plan
+/// 1796759253278): when the caller omits `root`, the active dev
+/// sandbox root from the `UserContext` is used; without an active
+/// sandbox the argument is required. An explicit `root` is validated
+/// against the *extended* sandbox (operator `allowed_roots` ∪ the
+/// active sandbox root), so passing the sandbox root explicitly keeps
+/// working.
+pub(crate) fn resolve_root_arg(
+    ctx: &crate::agents::UserContext,
+    sandbox: &FsSandbox,
+    root: Option<&str>,
+) -> Result<(FsSandbox, std::path::PathBuf), AgentError> {
+    let effective = match ctx.sandbox_root() {
+        Some(r) => sandbox.extend(r.to_path_buf()),
+        None => sandbox.clone(),
+    };
+    match root {
+        Some(r) => Ok((effective.clone(), effective.resolve_root(r)?)),
+        None => match ctx.sandbox_root() {
+            Some(r) => Ok((effective, r.to_path_buf())),
+            None => Err(AgentError::InvalidArguments(
+                "`root` (string) is required when no dev sandbox is active — one of the \
+                 configured allowed_roots"
+                    .into(),
+            )),
+        },
+    }
 }
 
 /// Shared "feature disabled" guard — the descriptor table refuses
@@ -217,6 +251,45 @@ pub(crate) fn roots_description(sandbox: &FsSandbox) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!("One of the operator-configured allowed roots: {list}")
+}
+
+/// LLM-facing description of the `root` parameter (plan 1796759253278):
+/// optional when a dev sandbox is attached to the session/task — it
+/// then defaults to the sandbox root; required otherwise.
+pub(crate) fn root_param_description(sandbox: &FsSandbox) -> String {
+    format!(
+        "{} OPTIONAL when a dev sandbox is attached to the session/task — it then defaults to \
+         the sandbox root (and an explicit value must equal it); required otherwise.",
+        roots_description(sandbox)
+    )
+}
+
+/// Render the root for the approval card (plan 1796759253278 P6):
+/// when a dev sandbox is active, a root that is the sandbox root is
+/// shown as `<sandbox>`; without a sandbox the raw argument is shown.
+/// Display only — enforcement stays on absolute paths.
+pub(crate) fn display_root(ctx: &crate::agents::UserContext, root_arg: &str) -> String {
+    match ctx.sandbox_root() {
+        Some(sr) => {
+            if root_arg.is_empty() {
+                "<sandbox>".to_string()
+            } else {
+                match std::path::Path::new(root_arg).strip_prefix(sr) {
+                    Ok(rel) if !rel.as_os_str().is_empty() => {
+                        format!("<sandbox>/{}", rel.display())
+                    }
+                    _ => "<sandbox>".to_string(),
+                }
+            }
+        }
+        None => {
+            if root_arg.is_empty() {
+                "<root>".to_string()
+            } else {
+                root_arg.to_string()
+            }
+        }
+    }
 }
 
 /// Shared config holder: the sandbox plus the raw caps.
@@ -644,6 +717,49 @@ mod tests {
         assert!(err.to_string().contains("disabled"));
     }
 
+    // ---- plan 1796759253278: optional root with an active sandbox ----
+
+    fn ctx_with_sandbox(root: &std::path::Path) -> UserContext {
+        let mut c = ctx();
+        c.set_sandbox(root.to_path_buf(), true, true, None);
+        c
+    }
+
+    #[test]
+    fn resolve_root_arg_requires_root_without_sandbox() {
+        let fx = fixture();
+        let sb = FsSandbox::new(&cfg_for(&fx.root));
+        let err = resolve_root_arg(&ctx(), &sb, None).unwrap_err();
+        assert!(
+            matches!(err, AgentError::InvalidArguments(_)),
+            "got {err:?}"
+        );
+        assert!(err.to_string().contains("no dev sandbox"), "got {err}");
+    }
+
+    #[test]
+    fn resolve_root_arg_defaults_to_active_sandbox_root() {
+        let fx = fixture();
+        let sb = FsSandbox::new(&cfg_for(&fx.root));
+        let canonical = fx.root.canonicalize().unwrap();
+        let c = ctx_with_sandbox(&canonical);
+        // Omitted root → the sandbox root; the returned sandbox is
+        // the extended one (operator roots ∪ sandbox root).
+        let (extended, root) = resolve_root_arg(&c, &sb, None).unwrap();
+        assert_eq!(root, canonical);
+        assert!(extended.roots().contains(&canonical));
+        // An explicit root equal to the sandbox root still works.
+        let (_e, root2) = resolve_root_arg(&c, &sb, Some(&canonical.to_string_lossy())).unwrap();
+        assert_eq!(root2, canonical);
+        // An explicit foreign root is refused.
+        let outside = fx.tmp.path().join("outside").canonicalize().unwrap();
+        assert!(resolve_root_arg(&c, &sb, Some(&outside.to_string_lossy())).is_err());
+        // Without a sandbox, the explicit operator root works as before.
+        let (_e, root3) =
+            resolve_root_arg(&ctx(), &sb, Some(&canonical.to_string_lossy())).unwrap();
+        assert_eq!(root3, canonical);
+    }
+
     #[test]
     fn confirmation_is_required_per_call() {
         let fx = fixture();
@@ -854,6 +970,70 @@ mod tests {
                 "content must never appear in an error: {msg}"
             );
             assert!(!fx.root.join("new.txt").exists());
+        }
+
+        // ---- plan 1796759253278: sandbox write gating + quota ----
+
+        struct RefusingQuota;
+
+        #[async_trait::async_trait]
+        impl crate::agents::SandboxQuotaSource for RefusingQuota {
+            async fn check_write(&self, _user: uuid::Uuid, incoming: u64) -> Result<(), String> {
+                Err(format!("quota exceeded (incoming {incoming} bytes)"))
+            }
+        }
+
+        #[tokio::test]
+        async fn write_in_sandbox_requires_write_capability() {
+            let fx = fixture();
+            let agent = WriteFileAgent::from_config(cfg_for(&fx.root));
+            let root = fx.root.canonicalize().unwrap();
+            let mut c = ctx();
+            c.set_sandbox(root, false, true, None);
+            // `root` omitted → resolves to the sandbox root → the
+            // write capability gate fires.
+            let err = agent
+                .invoke(&c, json!({"path": "new.txt", "content": "x"}))
+                .await
+                .unwrap_err();
+            assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+            assert!(err.to_string().contains("write"), "got {err}");
+            assert!(!fx.root.join("new.txt").exists());
+        }
+
+        #[tokio::test]
+        async fn write_in_sandbox_checks_quota_before_writing() {
+            let fx = fixture();
+            let agent = WriteFileAgent::from_config(cfg_for(&fx.root));
+            let root = fx.root.canonicalize().unwrap();
+            let mut c = ctx();
+            c.set_sandbox(root, true, true, Some(std::sync::Arc::new(RefusingQuota)));
+            let err = agent
+                .invoke(&c, json!({"path": "new.txt", "content": "x"}))
+                .await
+                .unwrap_err();
+            assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+            assert!(err.to_string().contains("quota"), "got {err}");
+            assert!(!fx.root.join("new.txt").exists());
+        }
+
+        #[tokio::test]
+        async fn write_in_sandbox_allowed_when_caps_ok() {
+            let fx = fixture();
+            let agent = WriteFileAgent::from_config(cfg_for(&fx.root));
+            let root = fx.root.canonicalize().unwrap();
+            let mut c = ctx();
+            c.set_sandbox(root, true, true, None);
+            let out = agent
+                .invoke(&c, json!({"path": "sandbox-file.txt", "content": "ok\n"}))
+                .await
+                .unwrap();
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["data"]["created"], true);
+            assert_eq!(
+                std::fs::read_to_string(fx.root.join("sandbox-file.txt")).unwrap(),
+                "ok\n"
+            );
         }
 
         #[tokio::test]

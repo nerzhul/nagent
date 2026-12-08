@@ -54,6 +54,15 @@ pub const USER_INTEGRATIONS_MARKER: &str = "The user has the following integrati
 /// one without touching the others.
 pub const USER_REPLY_LANGUAGE_MARKER: &str = "The user's preferred reply language is";
 
+/// Marker prefix for the ephemeral per-request dev-sandbox system
+/// block (plan 1796759253278, §3.4 item 5). The proxy inserts the
+/// block when the request body carries a `sandbox` id that resolves
+/// to one of the caller's sandboxes. The block is injected into the
+/// outgoing `forward_body` only — the client never sends it and the
+/// session history is persisted from the client's own messages, so
+/// the hint never lands in the stored history.
+pub const SANDBOX_ACTIVE_MARKER: &str = "Active dev sandbox root:";
+
 /// Marker prefix for the per-user long-term memory system block
 /// (plan 1791267136806, §1.5). When the authenticated user has
 /// opted in (`memory_enabled` on `user_preferences`) AND has at
@@ -378,6 +387,36 @@ pub fn inject_reply_language_block(forward_body: &mut Value, block: &str) {
 /// `messages` array (defensive — the caller rejects such requests
 /// upstream).
 pub fn inject_shortcut_language_block(forward_body: &mut Value, block: &str) {
+    let Some(obj) = forward_body.as_object_mut() else {
+        return;
+    };
+    let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) else {
+        return;
+    };
+    let insert_at = if messages.is_empty() { 0 } else { 1 };
+    messages.insert(insert_at, json!({ "role": "system", "content": block }));
+}
+
+/// Build the ephemeral dev-sandbox system block (plan 1796759253278
+/// §3.4 item 5): names the server-resolved sandbox root and tells the
+/// LLM the `local_*` tools default to it when `root` is omitted. The
+/// root comes from the server-side resolve, never from the client, so
+/// the hint cannot be forged into pointing elsewhere — enforcement is
+/// entirely the resolved `sandbox_id`.
+pub fn build_sandbox_hint(root: &std::path::Path) -> String {
+    format!(
+        "{SANDBOX_ACTIVE_MARKER} `{}`\n\
+         The `local_*` tools (`local_list_files`, `local_find`, `local_grep`, \
+         `local_read_file`, `local_write_file`, `local_edit_file`, `local_delete_file`, \
+         `local_exec`) default to this root when `root` is omitted — omit it.",
+        root.display()
+    )
+}
+
+/// Insert the dev-sandbox hint at `messages[1]` (same position rule
+/// as [`inject_reply_language_block`]). Ephemeral: injected into the
+/// outgoing body per request only.
+pub fn inject_sandbox_hint(forward_body: &mut Value, block: &str) {
     let Some(obj) = forward_body.as_object_mut() else {
         return;
     };

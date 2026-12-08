@@ -103,6 +103,33 @@ impl FsSandbox {
         !self.roots.is_empty()
     }
 
+    /// A copy of this sandbox with `extra_root` added to the allowed
+    /// roots (plan 1796759253278): the active per-user dev sandbox
+    /// root is unioned in for one request/run. The extra root must
+    /// already be canonicalised and confined by the caller (the server
+    /// re-canonicalises + checks `base_dir` on every resolve).
+    pub fn extend(&self, extra_root: PathBuf) -> Self {
+        let mut roots = self.roots.clone();
+        if !roots.contains(&extra_root) {
+            roots.push(extra_root);
+        }
+        Self {
+            roots,
+            follow_symlinks: self.follow_symlinks,
+        }
+    }
+
+    /// A sandbox with a single allowed root — used to confine the
+    /// `local_exec` cwd to the active dev sandbox only (plan
+    /// 1796759253278: when a sandbox is active, exec no longer sees
+    /// the operator `allowed_roots`).
+    pub fn from_single_root(root: PathBuf) -> Self {
+        Self {
+            roots: vec![root],
+            follow_symlinks: false,
+        }
+    }
+
     /// The canonical allowed roots (for the LLM-facing description).
     pub fn roots(&self) -> &[PathBuf] {
         &self.roots
@@ -128,6 +155,16 @@ impl FsSandbox {
         {
             return Err(AgentError::InvalidArguments(
                 "`root` must not contain `..` components".into(),
+            ));
+        }
+        // Plan 1796759253278 amendment: no tilde / env-var expansion
+        // exists anywhere in the pipeline (Rust paths never expand
+        // `~`; exec is shell-less), so a `~` or `$…` in `root` can
+        // only be an attempt at one — refuse explicitly instead of
+        // letting it canonicalise to a literal directory name.
+        if trimmed.starts_with('~') || trimmed.contains('$') {
+            return Err(AgentError::InvalidArguments(
+                "`root` must not contain `~` or `$` (no tilde/env expansion is performed)".into(),
             ));
         }
         let canonical = as_path.canonicalize().map_err(|_| {
@@ -271,7 +308,23 @@ fn validate_relative_path(path_arg: &str) -> Result<(), AgentError> {
     }
     for c in p.components() {
         match c {
-            Component::Normal(_) | Component::CurDir => {}
+            Component::Normal(name) => {
+                // Plan 1796759253278 amendment: refuse `~…` and
+                // `$…` components explicitly. No expansion happens
+                // (no shell, Rust never expands `~`), so these can
+                // only be literal names — refused to make the
+                // guarantee explicit rather than relying on
+                // literal-name confinement.
+                let s = name.to_str().unwrap_or("");
+                if s.starts_with('~') || s.starts_with('$') {
+                    return Err(AgentError::InvalidArguments(
+                        "`path` components must not start with `~` or `$` \
+                         (no tilde/env expansion is performed)"
+                            .into(),
+                    ));
+                }
+            }
+            Component::CurDir => {}
             _ => {
                 return Err(AgentError::InvalidArguments(
                     "`path` must not contain `..` or root/prefix components".into(),
@@ -420,6 +473,96 @@ mod tests {
                 "expected rejection for {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn relative_path_validation_refuses_tilde_and_dollar_components() {
+        // Plan 1796759253278 amendment: no tilde/env expansion exists
+        // anywhere (Rust never expands `~`, exec is shell-less), so
+        // `~…` / `$…` components are refused explicitly instead of
+        // being confined as literal directory names.
+        for bad in ["~/x", "~", "$HOME/x", "${HOME}/x", "a/$VAR/b", "a/~user/b"] {
+            assert!(
+                validate_relative_path(bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+        // `$` stays allowed INSIDE a component (e.g. regex anchors for
+        // rg in exec argv) — only a leading `$` is refused.
+        assert!(validate_relative_path("a$b/c.rs").is_ok());
+    }
+
+    #[test]
+    fn resolve_root_refuses_tilde_dollar_and_parent_components() {
+        let fx = new_target_fixture();
+        let sb = sandbox_for(&fx.root);
+        for bad in [
+            "~",
+            "~/x",
+            "$HOME",
+            format!("{}/root/..", fx.tmp.to_string_lossy()).as_str(),
+        ] {
+            assert!(
+                sb.resolve_root(bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn extend_adds_extra_root_and_keeps_existing() {
+        let fx = new_target_fixture();
+        let sb = sandbox_for(&fx.root);
+        let root = fx.root.canonicalize().unwrap();
+        let extra = fx.tmp.join("outside").canonicalize().unwrap();
+        let extended = sb.extend(extra.clone());
+        // The extra root is now an allowed root.
+        assert_eq!(
+            extended.resolve_root(&extra.to_string_lossy()).unwrap(),
+            extra
+        );
+        // The original root still works.
+        assert_eq!(
+            extended.resolve_root(&root.to_string_lossy()).unwrap(),
+            root
+        );
+        // Extending twice does not duplicate.
+        let twice = extended.extend(extra.clone());
+        assert_eq!(twice.roots().len(), 2);
+        // The original sandbox is unchanged.
+        assert!(sb.resolve_root(&extra.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn canonical_confinement_is_component_wise() {
+        let fx = new_target_fixture();
+        let sb = sandbox_for(&fx.root);
+        let root = fx.root.canonicalize().unwrap();
+        // A sibling directory whose name shares a prefix with the
+        // root must NOT match `starts_with` component-wise.
+        let sibling = fx.tmp.join("root2");
+        std::fs::create_dir_all(&sibling).unwrap();
+        let sibling_canon = sibling.canonicalize().unwrap();
+        assert!(
+            sb.resolve_root(&sibling_canon.to_string_lossy()).is_err(),
+            "prefix sibling must not be accepted as a root"
+        );
+        // And a path resolving to the sibling is refused by
+        // resolve_target's starts_with check.
+        let err = sb.resolve_target(&root, "../root2/x").unwrap_err();
+        assert!(matches!(err, AgentError::InvalidArguments(_)));
+    }
+
+    #[test]
+    fn from_single_root_confines_to_one_root() {
+        let fx = new_target_fixture();
+        let root = fx.root.canonicalize().unwrap();
+        let single = FsSandbox::from_single_root(root.clone());
+        assert_eq!(single.roots().len(), 1);
+        assert_eq!(single.resolve_root(&root.to_string_lossy()).unwrap(), root);
+        // The parent tmp dir is refused even though it exists.
+        let parent = fx.tmp.canonicalize().unwrap();
+        assert!(single.resolve_root(&parent.to_string_lossy()).is_err());
     }
 
     #[test]

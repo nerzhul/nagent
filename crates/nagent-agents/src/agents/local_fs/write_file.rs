@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 
 use super::sandbox::is_binary_path;
 use super::{
-    LocalFs, atomic_write, confirm_write_reason, ensure_enabled, ok, parse_common,
-    roots_description,
+    LocalFs, atomic_write, confirm_write_reason, display_root, ensure_enabled, ok, parse_common,
+    resolve_root_arg, root_param_description,
 };
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
@@ -76,7 +76,7 @@ impl Agent for WriteFileAgent {
             "properties": {
                 "root": {
                     "type": "string",
-                    "description": roots_description(&self.inner.sandbox),
+                    "description": root_param_description(&self.inner.sandbox),
                 },
                 "path": {
                     "type": "string",
@@ -91,7 +91,7 @@ impl Agent for WriteFileAgent {
                     "description": "Must be true to replace an existing file. Default false — an existing target without `overwrite: true` is refused."
                 }
             },
-            "required": ["root", "path", "content"],
+            "required": ["path", "content"],
             "additionalProperties": false,
         })
     }
@@ -118,11 +118,8 @@ impl Agent for WriteFileAgent {
         false
     }
 
-    fn requires_confirmation(&self, _ctx: &UserContext, args: &Value) -> ConfirmationDecision {
-        let root = args
-            .get("root")
-            .and_then(|v| v.as_str())
-            .unwrap_or("<root>");
+    fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {
+        let root = display_root(ctx, args.get("root").and_then(|v| v.as_str()).unwrap_or(""));
         let path = args
             .get("path")
             .and_then(|v| v.as_str())
@@ -134,11 +131,10 @@ impl Agent for WriteFileAgent {
         } else {
             preview
         };
-        confirm_write_reason(self.name(), root, path, &preview)
+        confirm_write_reason(self.name(), &root, path, &preview)
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
-        let _ = ctx;
         ensure_enabled(&self.inner.sandbox)?;
         let parsed = parse_common(&args)?;
         let path_arg = parsed.path.ok_or_else(|| {
@@ -152,7 +148,22 @@ impl Agent for WriteFileAgent {
             .get("overwrite")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let root = self.inner.sandbox.resolve_root(&parsed.root)?;
+        let (sandbox, root) = resolve_root_arg(ctx, &self.inner.sandbox, parsed.root.as_deref())?;
+
+        // Plan 1796759253278: writes inside the active dev sandbox
+        // require the effective write capability + the per-user disk
+        // quota.
+        let in_sandbox = ctx.sandbox_root().is_some_and(|r| r == root);
+        if in_sandbox {
+            if !ctx.sandbox_write_allowed() {
+                return Err(AgentError::SandboxDenied(
+                    "write inside the active dev sandbox is disabled for this user \
+                     (sandboxes.write_enabled / user preference)"
+                        .into(),
+                ));
+            }
+            ctx.check_sandbox_write_quota(content.len() as u64).await?;
+        }
 
         // Binary skip list — checked on the caller-supplied path
         // before any filesystem access.
@@ -174,7 +185,7 @@ impl Agent for WriteFileAgent {
         }
 
         // Sandbox resolution for a possibly-new target.
-        let target = self.inner.sandbox.resolve_new_target(&root, &path_arg)?;
+        let target = sandbox.resolve_new_target(&root, &path_arg)?;
 
         let existed = match std::fs::symlink_metadata(&target) {
             Ok(meta) => {

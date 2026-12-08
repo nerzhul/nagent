@@ -906,7 +906,8 @@ select, input[type="checkbox"] {
 #view-blueprints[hidden],
 #view-settings[hidden],
 #view-stories[hidden],
-#view-prs[hidden]        { display: none; }
+#view-prs[hidden],
+#view-sandboxes[hidden]   { display: none; }
 
 /* Discussion mode needs a wider canvas than the default `.view`
  * cap (920px) — the 260px sidebar eats into that, leaving the chat
@@ -6221,6 +6222,20 @@ kbd {
   margin-left: auto;
 }
 
+/* The sandbox pill sits immediately BEFORE the model pill in
+ * that right-hand cluster: [sandbox] [model] [location] [mic]
+ * [send]. When the sandbox pill is visible it takes the
+ * right-float anchor (margin-left: auto) and the model pill
+ * snaps next to it; when it is hidden the model pill keeps the
+ * anchor from the base rule above, so the feature-off layout is
+ * unchanged. */
+#chat-form > #chat-sandbox-wrap {
+  margin-left: auto;
+}
+#chat-form > #chat-sandbox-wrap:not([hidden]) + .chat-model {
+  margin-left: 0.15rem;
+}
+
 /* The location pill rides in the same right-hand action cluster,
  * immediately after the model pill. Unlike the icon buttons it
  * keeps its own width because it carries a text label. */
@@ -6253,7 +6268,8 @@ kbd {
 #chat-send[hidden],
 #chat-stop[hidden],
 #chat-attach-btn[hidden],
-#chat-location-pill[hidden] {
+#chat-location-pill[hidden],
+#chat-sandbox-wrap[hidden] {
   display: none !important;
 }
 
@@ -9127,4 +9143,63 @@ select {
   .chat-sheet__scrim {
     transition-duration: 1ms;
   }
+}
+
+/* ---- Dev sandboxes (plan 1796759253278) ---------------------------------- */
+
+/* Composer pill — same shell as the model picker. */
+.chat-sandbox-wrap {
+  display: inline-flex;
+}
+
+.chat-sandbox-wrap select {
+  max-width: 10rem;
+}
+
+/* Sandboxes tab. */
+.sandbox-create-form {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.sandbox-create-form input {
+  padding: 0.3rem 0.5rem;
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: inherit;
+}
+
+.sandboxes-table td {
+  vertical-align: middle;
+}
+
+.sandbox-name-cell code {
+  font-weight: 600;
+}
+
+.sandbox-rename-input {
+  padding: 0.2rem 0.4rem;
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: inherit;
+  margin-right: 0.3rem;
+}
+
+.sandbox-actions-cell {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.sandbox-actions-cell button {
+  margin-left: 0.3rem;
+}
+
+.sandbox-empty td {
+  color: var(--fg-mute);
+  padding: 1rem;
 }

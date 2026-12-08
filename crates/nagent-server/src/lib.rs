@@ -76,6 +76,7 @@ pub mod memories;
 pub mod oauth;
 pub mod probe;
 pub mod rate_limit;
+pub mod sandboxes;
 pub mod scheduler;
 pub mod state;
 #[cfg(feature = "test-util")]

@@ -277,6 +277,13 @@ pub struct UserPreferences {
     /// who never opens Settings → Memory is never auto-injected
     /// and the LLM is told to refuse `memory_store` calls.
     pub memory_enabled: bool,
+    /// Per-user dev-sandbox write capability (plan 1796759253278).
+    /// `None` (NULL) = no opinion; the effective capability is
+    /// `[sandboxes].write_enabled` (global lock) ?? this ?? `true`.
+    pub sandbox_write: Option<bool>,
+    /// Per-user dev-sandbox exec capability. Same tri-state as
+    /// `sandbox_write`, driven by `[sandboxes].exec_enabled`.
+    pub sandbox_exec: Option<bool>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -293,6 +300,11 @@ pub struct UserPreferencesUpdate {
     pub additional_instructions: Option<String>,
     pub temperature: Option<f32>,
     pub memory_enabled: bool,
+    /// Plan 1796759253278: per-user sandbox capability knobs.
+    /// `None` stores NULL ("no opinion" — the global lock or the
+    /// `true` default decides).
+    pub sandbox_write: Option<bool>,
+    pub sandbox_exec: Option<bool>,
 }
 
 // ---- Document row -------------------------------------------------------
@@ -352,6 +364,9 @@ pub struct TaskRow {
     pub blueprint_id: Uuid,
     /// JSON object text (`{}` when empty).
     pub params: String,
+    /// Sandbox attached to the task (plan 1796759253278, migration
+    /// 0025). Resolved at run time; precedence task > chat session.
+    pub sandbox_id: Option<Uuid>,
     pub position: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -364,6 +379,8 @@ pub struct NewTask {
     pub blueprint_id: Uuid,
     /// JSON object text of stored input values (`{}` when empty).
     pub params: String,
+    /// Sandbox attached to the task (plan 1796759253278).
+    pub sandbox_id: Option<Uuid>,
 }
 
 /// One row of the `blueprint_runs` table: one execution of a

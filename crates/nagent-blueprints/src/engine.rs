@@ -404,6 +404,9 @@ mod tests {
             run_id: Uuid::new_v4(),
             deadline: std::time::Instant::now() + Duration::from_secs(60),
             max_node_output_bytes: 256 * 1024,
+            sandbox_root: None,
+            sandbox_write: true,
+            sandbox_exec: true,
         }
     }
 

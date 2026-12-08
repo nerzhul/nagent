@@ -15,6 +15,7 @@ use crate::config::file::{TomlConfig, merge_toml_configs};
 use crate::config::limits::LimitsConfig;
 use crate::config::llm::LlmConfig;
 use crate::config::ratelimit::RateLimitConfig;
+use crate::config::sandboxes::SandboxesConfig;
 use crate::config::scheduler::SchedulerConfig;
 use crate::config::shortcut_oauth::ShortcutOAuthConfig;
 use crate::config::trusted_proxies::TrustedProxiesConfig;
@@ -111,6 +112,14 @@ pub struct Config {
     /// serves no voice route itself, so boot fails when the section
     /// is missing or its `shared_secret` is too short.
     pub voice: VoiceConfig,
+    /// `[sandboxes]` — per-user filesystem dev sandboxes (plan
+    /// 1796759253278, migration 0025). Controls whether the
+    /// `/api/sandboxes*` routes are mounted, the Sandboxes tab /
+    /// composer pill show up (`/api/features`), and whether the
+    /// `local_*` tools accept a per-request sandbox root. Boot fails
+    /// when `enabled = true` without `base_dir` (fail-closed, enforced
+    /// in `SandboxesConfig::from_env_with_toml`).
+    pub sandboxes: SandboxesConfig,
 }
 
 impl Config {
@@ -141,7 +150,7 @@ impl Config {
 
         let limits = LimitsConfig::from_env_with_toml(server.and_then(|s| s.limits.as_ref()))?;
         let llm = LlmConfig::from_env_with_toml(toml.and_then(|t| t.llm.as_ref()))?;
-        let agents = AgentConfig::from_env_with_toml(toml.and_then(|t| t.agents.as_ref()))?;
+        let mut agents = AgentConfig::from_env_with_toml(toml.and_then(|t| t.agents.as_ref()))?;
         let chat = ChatConfig::from_env_with_toml(toml.and_then(|t| t.chat.as_ref()))?;
         let rate_limit =
             RateLimitConfig::from_env_with_toml(server.and_then(|s| s.rate_limits.as_ref()))?;
@@ -166,6 +175,17 @@ impl Config {
             toml.and_then(|t| t.voice.as_ref())
                 .and_then(|v| v.external.as_ref()),
         )?;
+        let sandboxes =
+            SandboxesConfig::from_env_with_toml(toml.and_then(|t| t.sandboxes.as_ref()))?;
+        // Plan 1796759253278: the top-level `[sandboxes]` section feeds
+        // the agent registry's exec policy (allowlist + git write
+        // verbs), so the `local_*` tools can run inside a per-user
+        // sandbox even when `[agents.local_fs].allowed_roots` is empty.
+        agents.sandboxes = nagent_agents::SandboxAgentConfig {
+            sandbox_enabled: sandboxes.enabled,
+            allowed_commands: sandboxes.allowed_commands.clone(),
+            git_write_verbs: sandboxes.git_write_verbs.clone(),
+        };
 
         Ok(Self {
             bind_addr,
@@ -184,6 +204,7 @@ impl Config {
             x_oauth,
             shortcut_oauth,
             voice,
+            sandboxes,
         })
     }
 

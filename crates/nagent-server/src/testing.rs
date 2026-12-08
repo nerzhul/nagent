@@ -340,6 +340,9 @@ impl AppStateBuilder {
                 )
             }),
             blueprints,
+            sandboxes: self.auth_store.clone().and_then(|store| {
+                crate::sandboxes::build_sandboxes_state(&self.config.sandboxes, store)
+            }),
             config: self.config,
             #[cfg(feature = "mcp-agent")]
             mcp: self.mcp,
@@ -439,5 +442,6 @@ fn default_test_config() -> Config {
                 issuer: "nagent-server".into(),
             }),
         },
+        sandboxes: crate::config::SandboxesConfig::default(),
     }
 }

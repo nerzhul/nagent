@@ -1,0 +1,49 @@
+# Example `[sandboxes]` section — per-user filesystem dev sandboxes
+# (plan 1796759253278, docs/integrations/sandboxes.md).
+#
+# Copy into your config.toml (or keep this file and pass it with
+# `--config`). Every key also has an env var with the SANDBOXES_
+# prefix; env wins over TOML, TOML wins over the default.
+
+[sandboxes]
+# Master switch. Default false. When true, `base_dir` is REQUIRED —
+# boot fails without it (fail-closed).
+enabled = true
+base_dir = "/srv/nagent-sandboxes"
+
+# Total disk quota per user across ALL their sandboxes, in bytes.
+# Default 50 GiB. Env: SANDBOXES_MAX_TOTAL_BYTES.
+# max_total_bytes_per_user = 53687091200
+
+# Bare program names `local_exec` may run inside an active sandbox
+# (argv array, no shell). Default = the "dev large" profile
+# (node, npm, npx, yarn, pnpm, bun, deno, python3, pip3, cargo, rustc,
+# git, make, cmake, rg, grep, tail, head, find, ls, cat, wc, diff,
+# mkdir, touch, cp, mv, ln, tar, unzip, file, which, curl, wget).
+# Operator-only — no per-user subset in v1.
+# Env: SANDBOXES_ALLOWED_COMMANDS (comma-separated).
+# allowed_commands = ["cargo", "make", "git", "rg", "node", "npm"]
+
+# Extra `git` write verbs allowed inside an active sandbox, on top of
+# the hardcoded read-only verbs. Default list deliberately EXCLUDES
+# push / fetch / pull / remote (no credential story that avoids tokens
+# in argv). `clone` is restricted to https:// / http:// URLs without
+# embedded credentials (anti-exfiltration).
+# Env: SANDBOXES_GIT_WRITE_VERBS (comma-separated).
+# git_write_verbs = ["init", "clone", "add", "commit", "branch",
+#                    "checkout", "switch", "restore", "mv", "rm",
+#                    "merge", "rebase", "reset", "tag", "stash"]
+
+# Global capability locks. When set, they apply to EVERY user and
+# override the per-user `sandbox_write` / `sandbox_exec` preferences
+# (Settings UI). When unset, the user preference decides, defaulting
+# to true. Env: SANDBOXES_WRITE_ENABLED / SANDBOXES_EXEC_ENABLED.
+# write_enabled = true
+# exec_enabled = true
+
+# The local_* LLM tools need their cargo features compiled in:
+#   local-fs-agent      -> local_list_files / local_read_file / local_find / local_grep
+#   local-write-agent   -> local_write_file / local_edit_file / local_delete_file (default OFF)
+#   local-exec-agent    -> local_exec (default OFF)
+# `[sandboxes].enabled` grants the write/exec CAPABILITY inside
+# sandboxes; the features decide whether the tools exist at all.

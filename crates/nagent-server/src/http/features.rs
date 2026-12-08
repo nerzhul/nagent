@@ -189,6 +189,12 @@ pub struct Features {
     /// has a single code path.
     #[serde(rename = "voice_embedded")]
     pub voice_embedded: bool,
+    /// Per-user dev sandboxes are wired (`state.sandboxes.is_some()`,
+    /// i.e. `[sandboxes].enabled = true` + auth DB, plan
+    /// 1796759253278). The frontend shows the Sandboxes tab and the
+    /// composer sandbox pill only when `true`.
+    #[serde(rename = "sandboxes")]
+    pub sandboxes_enabled: bool,
 }
 
 impl Features {
@@ -224,6 +230,8 @@ impl Features {
         let tts_enabled = state.config.voice.external.is_some();
         let chat_sessions_enabled = state.chat_sessions.is_some();
         let chat_messages_enabled = state.chat_messages.is_some();
+        // Plan 1796759253278: sandboxes subsystem mounted?
+        let sandboxes_enabled = state.sandboxes.is_some();
 
         // `llm_models` is populated only when the proxy is wired.
         // The fetch is bounded by `UPSTREAM_MODELS_TIMEOUT` so a
@@ -297,6 +305,7 @@ impl Features {
             tools,
             shortcut_oauth_enabled,
             voice_embedded,
+            sandboxes_enabled,
         }
     }
 }

@@ -29,7 +29,7 @@
   "use strict";
 
   const STORAGE_KEY = "nagent.mode";
-  const VALID_MODES = new Set(["welcome", "transcript", "discussion", "tasks", "blueprints", "settings", "stories", "prs"]);
+  const VALID_MODES = new Set(["welcome", "transcript", "discussion", "tasks", "blueprints", "settings", "stories", "prs", "sandboxes"]);
   const DEFAULT_MODE = "welcome";
   // Whether the Stories / PRs tabs are currently available (driven
   // by the integrations' `show_dashboard` checkboxes — see
@@ -37,6 +37,10 @@
   // persisted "stories" / "prs" mode cannot select a hidden view.
   let storiesEnabled = false;
   let prsEnabled = false;
+  // Whether the Sandboxes tab is available (driven by the
+  // `/api/features` `sandboxes` flag — the server-side
+  // `[sandboxes].enabled`). Same hidden-tab rules as stories/prs.
+  let sandboxesEnabled = false;
 
   // Tab-button ↔ view-id mapping. Kept as a single object so the
   // list of modes is the only source of truth — `applyMode` walks
@@ -50,6 +54,7 @@
     settings:   { btn: "mode-settings-btn",   view: "view-settings"   },
     stories:    { btn: "mode-stories-btn",    view: "view-stories"    },
     prs:        { btn: "mode-prs-btn",        view: "view-prs"        },
+    sandboxes:  { btn: "mode-sandboxes-btn",  view: "view-sandboxes"  },
   };
 
   // Settings sub-navigation: rail-button ↔ pane-page mapping. Mirrors
@@ -178,7 +183,8 @@
     const active =
       VALID_MODES.has(mode) &&
       (mode !== "stories" || storiesEnabled) &&
-      (mode !== "prs" || prsEnabled)
+      (mode !== "prs" || prsEnabled) &&
+      (mode !== "sandboxes" || sandboxesEnabled)
         ? mode
         : DEFAULT_MODE;
     for (const [m, pair] of Object.entries(PAIRS)) {
@@ -282,6 +288,8 @@
     if (storiesBtn) storiesBtn.hidden = !storiesEnabled;
     const prsBtn = document.getElementById(PAIRS.prs.btn);
     if (prsBtn) prsBtn.hidden = !prsEnabled;
+    const sandboxesBtn = document.getElementById(PAIRS.sandboxes.btn);
+    if (sandboxesBtn) sandboxesBtn.hidden = !sandboxesEnabled;
   }
 
   // Re-hydrate the active view from localStorage *before* wiring the
@@ -337,6 +345,27 @@
     );
   }
 
+  // Same as `setPrsEnabled` but for the "Sandboxes" tab, driven by the
+  // `/api/features` `sandboxes` flag (plan 1796759253278 — called by
+  // sandboxes-view.js after the features fetch).
+  function setSandboxesEnabled(on) {
+    sandboxesEnabled = on;
+    const btn = document.getElementById(PAIRS.sandboxes.btn);
+    if (btn) btn.hidden = !on;
+    const stored = readStoredMode();
+    if (on && stored === "sandboxes") {
+      applyMode("sandboxes");
+    } else if (!on && activeMode() === "sandboxes") {
+      writeStoredMode(DEFAULT_MODE);
+      applyMode(DEFAULT_MODE);
+    }
+    document.dispatchEvent(
+      new CustomEvent("dashboardflags", {
+        detail: { stories: storiesEnabled, prs: prsEnabled, sandboxes: sandboxesEnabled },
+      }),
+    );
+  }
+
   // Export a tiny read-only handle for chat.js to detect re-entries
   // (the `modechange` event already covers this, but the helper is
   // useful in tests / debugging).
@@ -353,6 +382,8 @@
     storiesEnabled: () => storiesEnabled,
     setPrsEnabled,
     prsEnabled: () => prsEnabled,
+    setSandboxesEnabled,
+    sandboxesEnabled: () => sandboxesEnabled,
     rebind,
     sidebarCollapsed: readStoredSidebarCollapsed,
     SIDEBAR_STORAGE_KEY,

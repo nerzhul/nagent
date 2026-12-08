@@ -111,6 +111,32 @@ impl ChatSessions {
             ChatSessions::Postgres(s) => s.latest_for_user(user_id).await,
         }
     }
+
+    /// Sandbox attached to the session (plan 1796759253278, migration
+    /// 0025). `None` = no active sandbox.
+    pub async fn get_sandbox(
+        &self,
+        session_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Option<Uuid>, ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.get_sandbox(session_id, user_id).await,
+            ChatSessions::Postgres(s) => s.get_sandbox(session_id, user_id).await,
+        }
+    }
+
+    /// Persist the active sandbox of the session (`None` detaches).
+    pub async fn set_sandbox(
+        &self,
+        session_id: Uuid,
+        user_id: Uuid,
+        sandbox_id: Option<Uuid>,
+    ) -> Result<(), ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.set_sandbox(session_id, user_id, sandbox_id).await,
+            ChatSessions::Postgres(s) => s.set_sandbox(session_id, user_id, sandbox_id).await,
+        }
+    }
 }
 
 /// Per-user scoped view over [`ChatSessions`].
@@ -161,6 +187,22 @@ impl ScopedChatSessions {
     /// [`ChatSessions::latest_for_user`].
     pub async fn latest(&self) -> Result<Option<Uuid>, ChatSessionError> {
         self.inner.latest_for_user(self.user_id).await
+    }
+
+    /// Sandbox attached to the session (plan 1796759253278).
+    pub async fn get_sandbox(&self, session_id: &str) -> Result<Option<Uuid>, ChatSessionError> {
+        let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
+        self.inner.get_sandbox(id, self.user_id).await
+    }
+
+    /// Persist the active sandbox of the session (`None` detaches).
+    pub async fn set_sandbox(
+        &self,
+        session_id: &str,
+        sandbox_id: Option<Uuid>,
+    ) -> Result<(), ChatSessionError> {
+        let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
+        self.inner.set_sandbox(id, self.user_id, sandbox_id).await
     }
 }
 
@@ -266,6 +308,47 @@ pub(crate) mod sqlite {
                     .and_then(|s| Uuid::parse_str(&s).ok())
             }))
         }
+
+        pub async fn get_sandbox(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+        ) -> Result<Option<Uuid>, ChatSessionError> {
+            let row =
+                sqlx::query("SELECT sandbox_id FROM chat_sessions WHERE id = ?1 AND user_id = ?2")
+                    .bind(session_id.to_string())
+                    .bind(user_id.to_string())
+                    .fetch_optional(&self.pool)
+                    .await?;
+            use sqlx::Row;
+            Ok(row.and_then(|r| {
+                r.try_get::<Option<String>, _>("sandbox_id")
+                    .ok()
+                    .flatten()
+                    .and_then(|s| Uuid::parse_str(&s).ok())
+            }))
+        }
+
+        pub async fn set_sandbox(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+            sandbox_id: Option<Uuid>,
+        ) -> Result<(), ChatSessionError> {
+            let updated = sqlx::query(
+                "UPDATE chat_sessions SET sandbox_id = ?3 WHERE id = ?1 AND user_id = ?2",
+            )
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
+            .bind(sandbox_id.map(|s| s.to_string()))
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            if updated == 0 {
+                return Err(ChatSessionError::NotBound(session_id, user_id));
+            }
+            Ok(())
+        }
     }
 }
 
@@ -367,6 +450,47 @@ pub(crate) mod postgres {
             .await?;
             use sqlx::Row;
             Ok(row.and_then(|r| r.try_get::<Uuid, _>("id").ok()))
+        }
+
+        pub async fn get_sandbox(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+        ) -> Result<Option<Uuid>, ChatSessionError> {
+            let row =
+                sqlx::query("SELECT sandbox_id FROM chat_sessions WHERE id = $1 AND user_id = $2")
+                    .bind(session_id)
+                    .bind(user_id)
+                    .fetch_optional(&self.pool)
+                    .await?;
+            use sqlx::Row;
+            Ok(row.and_then(|r| {
+                r.try_get::<Option<String>, _>("sandbox_id")
+                    .ok()
+                    .flatten()
+                    .and_then(|s| Uuid::parse_str(&s).ok())
+            }))
+        }
+
+        pub async fn set_sandbox(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+            sandbox_id: Option<Uuid>,
+        ) -> Result<(), ChatSessionError> {
+            let updated = sqlx::query(
+                "UPDATE chat_sessions SET sandbox_id = $3 WHERE id = $1 AND user_id = $2",
+            )
+            .bind(session_id)
+            .bind(user_id)
+            .bind(sandbox_id.map(|s| s.to_string()))
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            if updated == 0 {
+                return Err(ChatSessionError::NotBound(session_id, user_id));
+            }
+            Ok(())
         }
     }
 }

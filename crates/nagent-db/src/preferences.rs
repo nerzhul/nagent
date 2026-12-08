@@ -76,37 +76,16 @@ impl ScopedPreferences {
 
     /// Replace the preferences row for the scoped user.
     ///
-    /// All five fields must be supplied — partial PUTs are
-    /// rejected at the HTTP boundary so we can treat this signature
-    /// as a strict atomic replace (matches the `share_location_enabled` /
-    /// `share_timezone_enabled` "all fields required" contract
-    /// documented in `auth::routes::PutPreferencesBody`). Pass
-    /// `None` for `reply_language` to clear the preference ("Auto"
-    /// mode — fall back to the user's input language); same for
-    /// `additional_instructions` (no user-supplied suffix) and
+    /// Takes the whole [`UserPreferencesUpdate`] — partial PUTs are
+    /// rejected at the HTTP boundary so we can treat this as a
+    /// strict atomic replace (matches the "all fields required"
+    /// contract documented in `auth::routes::PutPreferencesBody`).
+    /// Pass `None` for `reply_language` to clear the preference
+    /// ("Auto" mode — fall back to the user's input language); same
+    /// for `additional_instructions` (no user-supplied suffix) and
     /// `temperature` (fall back to the upstream model default).
-    pub async fn upsert(
-        &self,
-        share_location_enabled: bool,
-        share_timezone_enabled: bool,
-        reply_language: Option<String>,
-        additional_instructions: Option<String>,
-        temperature: Option<f32>,
-        memory_enabled: bool,
-    ) -> Result<UserPreferences, Error> {
-        self.inner
-            .upsert(
-                self.user_id,
-                &UserPreferencesUpdate {
-                    share_location_enabled,
-                    share_timezone_enabled,
-                    reply_language,
-                    additional_instructions,
-                    temperature,
-                    memory_enabled,
-                },
-            )
-            .await
+    pub async fn upsert(&self, update: UserPreferencesUpdate) -> Result<UserPreferences, Error> {
+        self.inner.upsert(self.user_id, &update).await
     }
 }
 
@@ -131,7 +110,8 @@ pub(crate) mod sqlite {
         pub async fn get(&self, user_id: Uuid) -> Result<UserPreferences, Error> {
             let row = sqlx::query(
                 "SELECT share_location_enabled, share_timezone_enabled, reply_language, \
-                        additional_instructions, temperature, memory_enabled, updated_at \
+                        additional_instructions, temperature, memory_enabled, \
+                        sandbox_write, sandbox_exec, updated_at \
                  FROM user_preferences WHERE user_id = ?",
             )
             .bind(user_id.to_string())
@@ -145,6 +125,8 @@ pub(crate) mod sqlite {
                     additional_instructions: None,
                     temperature: None,
                     memory_enabled: false,
+                    sandbox_write: None,
+                    sandbox_exec: None,
                     updated_at: Utc::now(),
                 });
             };
@@ -156,6 +138,8 @@ pub(crate) mod sqlite {
                     .try_get::<Option<String>, _>("additional_instructions")?,
                 temperature: r.try_get::<Option<f32>, _>("temperature")?,
                 memory_enabled: row_to_bool(&r, "memory_enabled")?,
+                sandbox_write: opt_row_to_bool(&r, "sandbox_write")?,
+                sandbox_exec: opt_row_to_bool(&r, "sandbox_exec")?,
                 updated_at: parse_rfc3339(&r.try_get::<String, _>("updated_at")?),
             })
         }
@@ -170,8 +154,8 @@ pub(crate) mod sqlite {
                 "INSERT INTO user_preferences \
                     (user_id, share_location_enabled, share_timezone_enabled, \
                      reply_language, additional_instructions, temperature, \
-                     memory_enabled, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) \
+                     memory_enabled, sandbox_write, sandbox_exec, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) \
                  ON CONFLICT(user_id) DO UPDATE SET \
                      share_location_enabled = excluded.share_location_enabled, \
                      share_timezone_enabled = excluded.share_timezone_enabled, \
@@ -179,6 +163,8 @@ pub(crate) mod sqlite {
                      additional_instructions = excluded.additional_instructions, \
                      temperature = excluded.temperature, \
                      memory_enabled = excluded.memory_enabled, \
+                     sandbox_write = excluded.sandbox_write, \
+                     sandbox_exec = excluded.sandbox_exec, \
                      updated_at = CURRENT_TIMESTAMP",
             )
             .bind(&user_id_str)
@@ -196,6 +182,8 @@ pub(crate) mod sqlite {
             .bind(update.additional_instructions.clone())
             .bind(update.temperature)
             .bind(if update.memory_enabled { 1_i64 } else { 0_i64 })
+            .bind(update.sandbox_write.map(|b| if b { 1_i64 } else { 0_i64 }))
+            .bind(update.sandbox_exec.map(|b| if b { 1_i64 } else { 0_i64 }))
             .execute(&self.pool)
             .await?;
             self.get(user_id).await
@@ -205,6 +193,12 @@ pub(crate) mod sqlite {
     fn row_to_bool(row: &sqlx::sqlite::SqliteRow, col: &str) -> Result<bool, Error> {
         let n: i64 = row.try_get(col)?;
         Ok(n != 0)
+    }
+
+    /// NULL-able boolean column → `Option<bool>` (sqlite stores
+    /// booleans as 0/1 integers).
+    fn opt_row_to_bool(row: &sqlx::sqlite::SqliteRow, col: &str) -> Result<Option<bool>, Error> {
+        Ok(row.try_get::<Option<i64>, _>(col)?.map(|n| n != 0))
     }
 
     fn parse_rfc3339(s: &str) -> DateTime<Utc> {
@@ -235,7 +229,8 @@ pub(crate) mod postgres {
         pub async fn get(&self, user_id: Uuid) -> Result<UserPreferences, Error> {
             let row = sqlx::query(
                 "SELECT share_location_enabled, share_timezone_enabled, reply_language, \
-                        additional_instructions, temperature, memory_enabled, updated_at \
+                        additional_instructions, temperature, memory_enabled, \
+                        sandbox_write, sandbox_exec, updated_at \
                  FROM user_preferences WHERE user_id = $1",
             )
             .bind(user_id)
@@ -249,6 +244,8 @@ pub(crate) mod postgres {
                     additional_instructions: None,
                     temperature: None,
                     memory_enabled: false,
+                    sandbox_write: None,
+                    sandbox_exec: None,
                     updated_at: Utc::now(),
                 });
             };
@@ -260,6 +257,8 @@ pub(crate) mod postgres {
                     .try_get::<Option<String>, _>("additional_instructions")?,
                 temperature: r.try_get::<Option<f32>, _>("temperature")?,
                 memory_enabled: row_to_bool(&r, "memory_enabled")?,
+                sandbox_write: r.try_get::<Option<bool>, _>("sandbox_write")?,
+                sandbox_exec: r.try_get::<Option<bool>, _>("sandbox_exec")?,
                 updated_at: parse_rfc3339(&r.try_get::<String, _>("updated_at")?),
             })
         }
@@ -273,8 +272,8 @@ pub(crate) mod postgres {
                 "INSERT INTO user_preferences \
                     (user_id, share_location_enabled, share_timezone_enabled, \
                      reply_language, additional_instructions, temperature, \
-                     memory_enabled, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP) \
+                     memory_enabled, sandbox_write, sandbox_exec, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP) \
                  ON CONFLICT (user_id) DO UPDATE SET \
                      share_location_enabled = EXCLUDED.share_location_enabled, \
                      share_timezone_enabled = EXCLUDED.share_timezone_enabled, \
@@ -282,23 +281,19 @@ pub(crate) mod postgres {
                      additional_instructions = EXCLUDED.additional_instructions, \
                      temperature = EXCLUDED.temperature, \
                      memory_enabled = EXCLUDED.memory_enabled, \
+                     sandbox_write = EXCLUDED.sandbox_write, \
+                     sandbox_exec = EXCLUDED.sandbox_exec, \
                      updated_at = CURRENT_TIMESTAMP",
             )
             .bind(user_id)
-            .bind(if update.share_location_enabled {
-                1_i64
-            } else {
-                0_i64
-            })
-            .bind(if update.share_timezone_enabled {
-                1_i64
-            } else {
-                0_i64
-            })
+            .bind(update.share_location_enabled)
+            .bind(update.share_timezone_enabled)
             .bind(update.reply_language.clone())
             .bind(update.additional_instructions.clone())
             .bind(update.temperature)
-            .bind(if update.memory_enabled { 1_i64 } else { 0_i64 })
+            .bind(update.memory_enabled)
+            .bind(update.sandbox_write)
+            .bind(update.sandbox_exec)
             .execute(&self.pool)
             .await?;
             self.get(user_id).await

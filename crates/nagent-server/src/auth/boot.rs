@@ -365,6 +365,7 @@ mod tests {
             scheduler: Default::default(),
             webhooks: Default::default(),
             voice: Default::default(),
+            sandboxes: Default::default(),
         }
     }
 

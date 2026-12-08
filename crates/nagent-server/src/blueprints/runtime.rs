@@ -42,6 +42,9 @@ pub struct ServerRuntime {
     /// Allowlist of agents exposed as `tool.<agent>` nodes
     /// (`[blueprints].tool_agents`); exact names or `prefix_*`.
     pub tool_agents: Vec<String>,
+    /// Dev-sandbox subsystem state (plan 1796759253278) — used to
+    /// build the per-run quota source when the run has a sandbox.
+    pub sandboxes: Option<crate::sandboxes::SandboxesState>,
 }
 
 impl std::fmt::Debug for ServerRuntime {
@@ -542,6 +545,14 @@ impl Runtime for ServerRuntime {
             "messages": build_messages(&req),
             "stream": false,
         });
+        // Plan 1796759253278: ephemeral sandbox hint on the run's LLM
+        // prompt when the task has a sandbox attached (same text as
+        // the chat proxy's hint; never persisted — run prompts are
+        // rebuilt per run from the graph).
+        if let Some(root) = &ctx.sandbox_root {
+            let hint = crate::llm::prompt::build_sandbox_hint(root);
+            crate::llm::prompt::inject_sandbox_hint(&mut body, &hint);
+        }
         if let Some(t) = req.temperature {
             body["temperature"] = json!(t);
         }
@@ -602,7 +613,7 @@ impl Runtime for ServerRuntime {
         ctx: &RunCtx,
     ) -> Result<Option<Value>, RuntimeError> {
         let agent = self.resolve_tool_agent(call, ctx).await?;
-        let uctx = self.user_ctx(ctx.user_id);
+        let uctx = self.user_ctx(ctx);
         let decision = agent.requires_confirmation(&uctx, &call.args);
         if decision.is_allowed() {
             return Ok(None);
@@ -647,7 +658,7 @@ impl Runtime for ServerRuntime {
         ctx: &RunCtx,
     ) -> Result<NodeOutput, RuntimeError> {
         let agent = self.resolve_tool_agent(&call, ctx).await?;
-        let uctx = self.user_ctx(ctx.user_id);
+        let uctx = self.user_ctx(ctx);
         let mut approval_id: Option<Uuid> = None;
         if !agent.requires_confirmation(&uctx, &call.args).is_allowed()
             && !(agent.allow_permanent_override()
@@ -733,16 +744,28 @@ impl ServerRuntime {
 
     /// Per-run `UserContext` — same wiring as the direct
     /// `/v1/agents/:name/invoke` route: the boot-time
-    /// `CredentialResolver` wrapped in a `ResolverSecretSource`.
-    fn user_ctx(&self, user_id: Uuid) -> nagent_agents::UserContext {
-        match &self.resolver {
+    /// `CredentialResolver` wrapped in a `ResolverSecretSource`. When
+    /// the run has an attached dev sandbox (plan 1796759253278), the
+    /// context gets the sandbox root + effective capabilities + quota
+    /// source so the `local_*` tools confine to it.
+    fn user_ctx(&self, ctx: &RunCtx) -> nagent_agents::UserContext {
+        let user_id = ctx.user_id;
+        let mut uctx = match &self.resolver {
             Some(r) => nagent_agents::UserContext::new(
                 user_id,
                 self.services.clone(),
                 Arc::new(crate::agents::ResolverSecretSource::new(r.clone())),
             ),
             None => nagent_agents::UserContext::for_tests(user_id, self.services.clone()),
+        };
+        if let Some(root) = &ctx.sandbox_root {
+            let quota: Option<Arc<dyn nagent_agents::agents::SandboxQuotaSource>> = self
+                .sandboxes
+                .as_ref()
+                .map(|s| Arc::new(crate::sandboxes::QuotaSource { state: s.clone() }) as _);
+            uctx.set_sandbox(root.clone(), ctx.sandbox_write, ctx.sandbox_exec, quota);
         }
+        uctx
     }
 
     async fn has_permanent_grant(&self, user_id: Uuid, tool: &str) -> Result<bool, RuntimeError> {

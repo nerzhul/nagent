@@ -2,7 +2,9 @@
 
 Status: draft for implementation, written 2026-12-08 against HEAD
 `fca2513`. Amended 2026-12-08 (operator): git **write** verbs locked for
-sandboxes via a dedicated knob; sandboxes attachable to **tasks**.
+sandboxes via a dedicated knob; sandboxes attachable to **tasks**;
+agent surface rationalization (§3.7); path-traversal defense write-up
+(§3.8 — why not chroot).
 Motivation (operator, 2026-12-08): today the only filesystem
 "sandbox" is the operator-level `[agents.local_fs].allowed_roots`
 allowlist — the LLM may read (and, with opt-in features, write/exec)
@@ -31,8 +33,9 @@ All decisions in §1 were locked with the operator in a Q&A on
 | Selector scope | Per **chat session**, persisted server-side on the session row, sent on every turn |
 | Task attachment | A **task** can attach a sandbox (`tasks.sandbox_id`): resolved at run time with an ownership check. Precedence: **task sandbox > chat-session sandbox > none**. Applies to chat slash-command runs and scheduler headless runs |
 | Sandboxes tab v1 | CRUD only (create / list / rename / delete). No file explorer, no HTTP preview |
-| Tool approval | Unchanged: every `local_*` call still fires the inline approval card (session "always allow" still possible) |
+| Tool approval | Unchanged: every `local_*` call still fires the inline approval card (session "always allow" still possible); when a sandbox is active the card shows sandbox-relative paths |
 | Quota / deletion | Disk-size quota **total per user** (default 50 GiB, configurable); **hard delete** (confined `remove_dir_all` after confirmation). No per-user sandbox count limit |
+| Tool surface (§3.7) | Keep the granular `local_*` tools — no merge, no rename. `root` becomes **optional** on all of them when a sandbox is active (defaults to the sandbox root; still required otherwise). New tools: `local_find` (basename glob, mtime desc, own cap), `local_grep` (literal substring in contents, glob filter, line numbers, caps), `local_delete_file` (files only, symlink refused) |
 
 ## 2. Current state (measured)
 
@@ -55,6 +58,12 @@ All decisions in §1 were locked with the operator in a Q&A on
   (local_exec.rs:86-93) are always refused. Config structs in
   `crates/nagent-agents/src/agents/config_doc.rs`; TOML side in
   `crates/nagent-server/src/config_file.rs:459,533-564`.
+  `local_list_files` applies its glob **during** the walk and the
+  `max_files` cap counts matches, not walked entries (list_files.rs:142,
+  172, 206) — so `glob: "**/Foo.rs"` already works as a find-by-name;
+  `.git` is skipped wholesale and depth is capped at 16.
+  `local_write_file` already creates missing parent directories
+  (write_file.rs:197-198).
 - **Chat request path.** `POST /v1/chat/completions`
   (`crates/nagent-server/src/llm/proxy.rs`): the body is parsed as a
   `serde_json::Value` (proxy.rs:170), mutated by `inject_*_block` /
@@ -180,42 +189,46 @@ audit table — ids and names only, never file contents (AGENTS.md §6).
    `global ?? user_pref ?? default(true)`).
 4. **Agents** (`nagent-agents`): at invoke time, the `local_*` agents
    read `ctx.sandbox_root()` / `ctx.sandbox_caps()`:
-   - read/list: resolve `root` against the extended sandbox (operator
-     roots remain valid — no regression — plus the active sandbox
-     root). The `root` argument stays required; confinement layers
-     unchanged.
-   - write/edit: additionally require `sandbox_caps.write` when the
-     target is inside the active sandbox root, and enforce the
+   - read/list/find/grep: resolve `root` against the extended sandbox —
+     `root` **optional** when a sandbox is active (§3.7, defaults to
+     the sandbox root; required when none is active), validated as
+     today otherwise. Operator roots remain valid — no regression —
+     plus the active sandbox root. Confinement layers unchanged (§3.8).
+   - write/edit/delete: additionally require `sandbox_caps.write` when
+     the target is inside the active sandbox root, and enforce the
      per-user total quota (`user_total_bytes` + incoming
      `max_write_bytes` must stay under `max_total_bytes_per_user`);
      refuse with a clear error when over quota.
    - `local_exec`: when a sandbox is active, the cwd sandbox becomes
-     **only** the active sandbox root, `allowed_commands` comes from
-     `[sandboxes]` (dev-large profile) and the git verb policy is
-     `GIT_READONLY_VERBS` ∪ `[sandboxes].git_write_verbs` with
-     `GIT_DENIED_FLAGS` still always refused. For the verbs
-     `clone` / `fetch` / `pull`, the URL argument must parse with
-     scheme `https` or `http` and empty userinfo — `file://`, absolute
-     local paths, ssh URLs and `user:pass@host` are refused (the clone
-     source is not validated by `FsSandbox`, only the cwd is; this is
-     the anti-exfiltration rule). Without an active sandbox the
-     existing `[agents.local_exec]` behavior is unchanged (read-only
-     git verbs only). No shell ever: argv array, one allowlisted
-     program per call. Child env scrubbing, timeout, output caps and
-     `redact_argv` unchanged (AGENTS.md §6). Network access of the
-     child stays allowed per §1.
+     **only** the active sandbox root (its `root` arg also optional per
+     §3.7; `cwd` already defaults to the root, local_exec.rs:486),
+     `allowed_commands` comes from `[sandboxes]` (dev-large profile)
+     and the git verb policy is `GIT_READONLY_VERBS` ∪
+     `[sandboxes].git_write_verbs` with `GIT_DENIED_FLAGS` still always
+     refused. For the verbs `clone` / `fetch` / `pull`, the URL argument
+     must parse with scheme `https` or `http` and empty userinfo —
+     `file://`, absolute local paths, ssh URLs and `user:pass@host` are
+     refused (the clone source is not validated by `FsSandbox`, only the
+     cwd is; this is the anti-exfiltration rule). Without an active
+     sandbox the existing `[agents.local_exec]` behavior is unchanged
+     (read-only git verbs only). No shell ever: argv array, one
+     allowlisted program per call. Child env scrubbing, timeout, output
+     caps and `redact_argv` unchanged (AGENTS.md §6). Network access of
+     the child stays allowed per §1.
    - Registration gating: the `local-write-agent` / `local-exec-agent`
      cargo features must still be compiled in (documented in
      `docs/integrations/sandboxes.md`); `[sandboxes].enabled` grants
      the write/exec *capability* inside sandboxes only.
 5. **System hint**: server-side ephemeral system block, injected in
    `proxy.rs` with the existing `inject_*_block` pattern
-   (proxy.rs:212-343): "Active dev sandbox: `<root>` — pass it as the
-   `root` argument of `local_list_files` / `local_read_file` /
-   `local_write_file` / `local_edit_file` / `local_exec`." Never
-   persisted into the session history. The client never sends a path,
-   so the hint cannot be forged into pointing elsewhere — enforcement
-   is entirely the server-resolved `sandbox_id`.
+   (proxy.rs:212-343): "Active dev sandbox root: `<root>`. The
+   `local_*` tools (`local_list_files`, `local_find`, `local_grep`,
+   `local_read_file`, `local_write_file`, `local_edit_file`,
+   `local_delete_file`, `local_exec`) default to this root when `root`
+   is omitted — omit it." Never persisted into the session history.
+   The client never sends a path, so the hint cannot be forged into
+   pointing elsewhere — enforcement is entirely the server-resolved
+   `sandbox_id`.
 6. **Task-attached sandbox**: `resolve_task_run`
    (`scheduler/mod.rs`, `blueprints/routes.rs`,
    `scheduler/supervisor.rs` for headless runs) resolves the task's
@@ -254,6 +267,9 @@ audit table — ids and names only, never file contents (AGENTS.md §6).
 
 ### 3.6 Security model (summary)
 
+See §3.8 for the full path-traversal defense and the honest residual
+risks. Summary:
+
 - Root confinement, lexical validation, symlink refusal and canonical
   `starts_with` all unchanged; the active sandbox root is itself
   re-canonicalised on every request/run and must stay under the
@@ -275,35 +291,145 @@ audit table — ids and names only, never file contents (AGENTS.md §6).
   enforced at write time, not by a background watcher — a single
   network-heavy exec can overshoot between checks.
 - Approvals: every `local_*` call still requires the inline approval
-  (session override allowed), even inside the user's own sandbox.
+  (session override allowed), even inside the user's own sandbox; the
+  card shows sandbox-relative paths when a sandbox is active.
 - Redaction: error strings carry only ids/names/path arguments and
   sizes — never file contents or credentials (AGENTS.md §6).
 
-### 3.7 Docs sync (AGENTS.md §5, same commit as the change)
+### 3.7 Agent surface rationalization (locked 2026-12-08)
+
+Keep the granular named tools (BM25 routing via `search_tools` + per-op
+approval cards depend on distinct names) — **no merge, no rename**. The
+ergonomic win is making `root` optional when a sandbox is active:
+
+| Tool | Role | Change |
+| --- | --- | --- |
+| `local_list_files(root?, glob?)` | tree listing, glob applied during the walk (cap counts matches) | `root` optional (P1) |
+| `local_find(root?, pattern, max?)` | **new** — find files by basename glob (no `**/` to construct), own cap (default 1000), mtime-desc sort, includes binaries by name, returns rel path + size + mtime | new, read-only, confirm-on-read |
+| `local_grep(root?, pattern, glob?, max_matches?)` | **new** — literal substring search in file contents; walk with depth cap + binary skip list + `glob_match` filter; line numbers; caps on matches and bytes; no new deps (literal only, no `regex` crate in v1) | new, read-only, confirm-on-read |
+| `local_read_file(root?, path)` | read one text file (binary skip list, byte caps) | `root` optional (P1) |
+| `local_write_file(root?, path, content, overwrite?)` | create/overwrite; **already creates parent dirs** (write_file.rs:197) — documented in the schema so the LLM knows | `root` optional (P1) |
+| `local_edit_file(root?, path, old_string, new_string, replace_all?)` | exact-string edit, atomic write | `root` optional (P1) |
+| `local_delete_file(root?, path)` | **new** — delete one file (directories refused — use `git rm` or exec), symlink refused, `resolve_target` confinement, confirm-per-call | new |
+| `local_exec(root?, argv, cwd?)` | one allowlisted argv, no shell; `cwd` defaults to root (local_exec.rs:486) | `root` optional (P1) |
+
+- P1 mechanics: `parse_common` (local_fs/mod.rs) makes `root`
+  `Option<String>`; each agent resolves `None` →
+  `ctx.sandbox_root().ok_or("no active sandbox — pass `root`")`; `Some`
+  → validated exactly as today against the extended `FsSandbox`.
+  Backwards compatible (old calls with explicit `root` unchanged).
+- P6: approval cards render paths relative to the active sandbox root
+  when one is active (display only; enforcement stays on absolute
+  paths).
+- System hint (§3.4 item 5) tells the LLM it may omit `root`.
+- New tool names are indexed by the BM25 router like any other agent.
+
+### 3.8 Path-traversal defense & sandboxing — why not chroot (locked 2026-12-08)
+
+**Threat model.** The adversary is the chat/task LLM — possibly via
+prompt injection carried in tool output or in a cloned repo — issuing
+`root` / `path` / `cwd` / `argv` arguments. It is *not* a local racing
+process: the only writer inside a user's sandbox is the LLM itself
+through these tools.
+
+**The guarantee (in-process, before any filesystem syscall).** All four
+`FsSandbox` layers (sandbox.rs) apply to every `local_*` call:
+
+1. **Root confinement** — the `root` argument must canonicalise to
+   *exactly* one allowed root (operator `allowed_roots` ∪ the active
+   sandbox root via `FsSandbox::extend`). Exact component-wise equality.
+2. **Lexical validation** (`validate_relative_path`) — `path` must be
+   relative; `..`, absolute paths and control chars are rejected before
+   any filesystem access. **Amendment 2026-12-08:** a leading `~`
+   component and any component starting with `$` are *explicitly
+   refused* in `validate_relative_path` and `resolve_root`. No
+   tilde/env expansion exists anywhere in the pipeline (Rust paths
+   never expand `~`; exec is shell-less so `$VAR` in argv is an inert
+   literal; the child env is `env_clear()` + fixed allowlist,
+   local_exec.rs:512-524) — today `~/x` would just become the literal
+   directory `<root>/~/x`, confined but confusing — refusing it makes
+   the guarantee explicit instead of relying on literal-name
+   confinement. `$` stays allowed inside exec argv (regex anchors for
+   `rg`); it is inert there because there is no shell.
+3. **Symlink refusal** (`refuse_symlink_components`,
+   `follow_symlinks = false` default) — every existing component is
+   checked with `symlink_metadata`; any symlink is refused even when its
+   target would stay inside the root.
+4. **Canonical confinement** — the joined path is canonicalised and
+   must `starts_with` the canonical root, component-wise (so
+   `/srv/root2` never matches `/srv/root`).
+
+Write/delete specifics: `resolve_new_target` anchors canonicalisation
+on the deepest *existing* ancestor, refuses a symlinked final component,
+and writes are atomic temp-file + `rename` in the same directory (never
+a write through a symlink). Sandbox deletion re-canonicalises the stored
+root and refuses if it no longer sits under the canonical `base_dir`
+(symlink swap refused) before `remove_dir_all`. Exec: `cwd` passes the
+same four layers and must be a directory inside the root; `argv[0]` is a
+bare allowlisted name; no shell; `env_clear()` + allowlist; timeout and
+output caps; `redact_argv` on every rendering (AGENTS.md §6).
+
+**TOCTOU honesty.** Canonicalize-then-open has a race window. Mitigations:
+per-component symlink refusal, atomic-rename writes, re-validation
+before destructive ops. Residual: a process racing *inside* the sandbox
+could swap a directory after validation — accepted, because no principal
+other than the LLM writes inside a sandbox. See the exec limit below for
+the case that matters (cloned-repo code).
+
+**Why not chroot.** (a) chroot needs `CAP_SYS_CHROOT` — the server
+usually runs as an unprivileged user, so it is often unavailable at all;
+(b) chroot is *not* a security boundary (kernel documentation says so;
+root escapes via `fchdir` on an outside fd are classic); (c) a chroot
+would break the dev toolchains — node/cargo/git need `/usr`, `/lib`,
+`/etc`, `/proc`, `/dev` and network sockets, so you would end up
+bind-mounting most of the system: a hand-rolled container. The
+app-level guarantee does not rely on the child staying in a chroot: the
+*paths the LLM can name* are validated in-process before any syscall,
+and exec children only get a validated cwd + allowlisted argv + scrubbed
+env.
+
+**Exec children are NOT filesystem-confined (documented limit).** Path
+validation confines the nagent-side tools' file operations; a spawned
+program (e.g. `npm install` with a malicious postinstall from a cloned
+repo) runs with the *server user's* privileges and can write anywhere
+that user can (including `$HOME`, which is on the child env allowlist).
+v1 mitigations: run the server as a dedicated low-privilege user with a
+read-only home; the sandbox quota bounds damage inside `base_dir`.
+Proper fix, follow-up hardening (not v1 code): apply **Landlock**
+(unprivileged Linux LSM, no root needed) per exec child to restrict its
+filesystem access to the sandbox subtree (`landlock` crate), and/or run
+the whole server in a container (bubblewrap/nsjail) at the operator
+level. Landlock/containers are the answer to "malicious code runs
+inside the sandbox"; path validation is the answer to "the LLM names a
+path outside the sandbox". Both are needed for the full story.
+
+### 3.9 Docs sync (AGENTS.md §5, same commit as the change)
 
 - New `docs/integrations/sandboxes.md` (operator guide: `base_dir`,
   quota, command profile, git write verbs + clone URL rules,
   global-lock vs user-pref semantics, cargo features required, network
-  note, no-shell rationale).
+  note, no-shell rationale, §3.7 tool list, §3.8 security model incl.
+  the exec-children limit + Landlock/container recommendation).
 - New `examples/sandboxes.toml`.
 - `docs/architecture.md`: §1.1 `mount_sandboxes` + features flag;
   §2.4 `local_fs` / `local_exec` rows mention the per-request sandbox
-  extension, the git write-verb knob and `UserContext.sandbox_root`;
-  blueprint/task section mentions `tasks.sandbox_id` and the run-time
-  resolution + precedence rule.
+  extension, the git write-verb knob, `UserContext.sandbox_root` and
+  the new tools; blueprint/task section mentions `tasks.sandbox_id` and
+  the run-time resolution + precedence rule.
 - `docs/ui_features.md`: new "Sandboxes" tab + composer pill + task
   sandbox dropdown.
 - Commit body mentions the new `[sandboxes]` parameters and env vars.
 
-### 3.8 Out of scope for v1
+### 3.10 Out of scope for v1
 
 File explorer in the Sandboxes tab, HTTP preview route serving sandbox
 statics, per-user `allowed_commands` subsets, sandbox sharing between
 users, `git push` / `fetch` / `pull` (remote-mutating or remote-reading
 verbs — revisit only with a credential story that does not put tokens
-in argv or the server env).
+in argv or the server env), Landlock per exec child (§3.8 follow-up),
+regex support in `local_grep` (literal substring only).
 
-### 3.9 Validation
+### 3.11 Validation
 
 Unit tests:
 
@@ -311,9 +437,18 @@ Unit tests:
   name → 409, foreign user → not found, delete (row gone, dir gone,
   symlink-swapped root refused), quota refusal over
   `max_total_bytes_per_user`.
-- `FsSandbox::extend`: `root` arg resolving to the extra root accepted;
-  `..` / absolute / symlink escape still refused; operator roots still
-  accepted.
+- `FsSandbox::extend` + traversal suite: `root` arg resolving to the
+  extra root accepted; `..` / absolute / NUL / control chars refused at
+  the lexical layer; leading `~`, `~/x`, `$HOME/x`, `${HOME}/x` refused
+  explicitly (no expansion anywhere); symlink inside the root refused; symlinked root
+  refused; canonical escape (`/srv/root2` vs `/srv/root`) refused;
+  write through a symlink final component refused; new nested target
+  anchored on deepest existing ancestor.
+- New tools: `local_find` (basename glob, mtime sort, cap), `local_grep`
+  (substring hits with line numbers, glob filter, binary skip, caps),
+  `local_delete_file` (file ok, dir refused, symlink refused);
+  `root` omitted + sandbox active → resolves to sandbox root; `root`
+  omitted + no sandbox → clear error; explicit `root` still validated.
 - Proxy: `sandbox` id unknown/foreign → 400; key stripped from the
   forwarded upstream body; `sandbox_caps` resolution matrix
   (global lock `Some(false)` beats user `Some(true)`, etc.).
@@ -332,11 +467,13 @@ Unit tests:
 Integration smoke: create a sandbox via `POST /api/sandboxes`, select
 it on a chat session (`PATCH …/session/:sid`), send a chat turn with
 `body.sandbox` — `local_write_file` lands inside the sandbox, a
-traversal attempt is refused, `local_exec git init && git add && git
-commit` works inside the sandbox, `git clone file:///…` is refused, and
-a turn without `sandbox` behaves exactly as today. Attach the sandbox
-to a task (`PUT /api/tasks/:name {sandbox_id}`) and run it — the run's
-`tool.*` nodes see the sandbox root.
+traversal attempt (`../..`, symlink) is refused, `local_find` /
+`local_grep` work with `root` omitted, `local_exec` runs `git init` /
+`add` / `commit` inside the sandbox, `git clone file:///…` is refused,
+and a turn without `sandbox` behaves exactly as today (explicit `root`
+still required). Attach the sandbox to a task (`PUT /api/tasks/:name
+{sandbox_id}`) and run it — the run's `tool.*` nodes see the sandbox
+root.
 
 Per AGENTS.md §2-3 before any commit: `cargo fmt`, `cargo build
 --all-targets` zero warnings, `cargo clippy`, `cargo audit`,

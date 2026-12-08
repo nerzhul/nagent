@@ -16,7 +16,10 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::sandbox::is_binary_path;
-use super::{LocalFs, confirm_reason, ensure_enabled, ok, parse_common, roots_description};
+use super::{
+    LocalFs, confirm_reason, display_root, ensure_enabled, ok, parse_common, resolve_root_arg,
+    root_param_description,
+};
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
@@ -64,14 +67,14 @@ impl Agent for ReadFileAgent {
             "properties": {
                 "root": {
                     "type": "string",
-                    "description": roots_description(&self.inner.sandbox),
+                    "description": root_param_description(&self.inner.sandbox),
                 },
                 "path": {
                     "type": "string",
                     "description": "Path of the file relative to `root` (e.g. \"src/main.rs\"). Must not be absolute and must not contain `..`; the canonicalised path must stay inside `root`."
                 }
             },
-            "required": ["root", "path"],
+            "required": ["path"],
             "additionalProperties": false,
         })
     }
@@ -103,23 +106,19 @@ impl Agent for ReadFileAgent {
         true
     }
 
-    fn requires_confirmation(&self, _ctx: &UserContext, args: &Value) -> ConfirmationDecision {
-        let root = args
-            .get("root")
-            .and_then(|v| v.as_str())
-            .unwrap_or("<root>");
+    fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {
+        let root = display_root(ctx, args.get("root").and_then(|v| v.as_str()).unwrap_or(""));
         let path = args.get("path").and_then(|v| v.as_str());
-        confirm_reason(self.name(), root, path)
+        confirm_reason(self.name(), &root, path)
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
-        let _ = ctx;
         ensure_enabled(&self.inner.sandbox)?;
         let parsed = parse_common(&args)?;
         let path_arg = parsed.path.ok_or_else(|| {
             AgentError::InvalidArguments("`path` (string, relative to `root`) is required".into())
         })?;
-        let root = self.inner.sandbox.resolve_root(&parsed.root)?;
+        let (sandbox, root) = resolve_root_arg(ctx, &self.inner.sandbox, parsed.root.as_deref())?;
 
         // Binary skip list — checked on the caller-supplied path
         // before any filesystem access.
@@ -131,7 +130,7 @@ impl Agent for ReadFileAgent {
 
         // The sandbox: lexical check → symlink-component check →
         // canonicalise + confine inside the root.
-        let target = self.inner.sandbox.resolve_target(&root, &path_arg)?;
+        let target = sandbox.resolve_target(&root, &path_arg)?;
 
         let meta = std::fs::metadata(&target)
             .map_err(|e| AgentError::AgentFailed(format!("cannot stat `{path_arg}`: {e}")))?;

@@ -409,6 +409,7 @@ mod tests {
             x_oauth: crate::config::XOAuthConfig::default(),
             shortcut_oauth: crate::config::ShortcutOAuthConfig::default(),
             voice: crate::config::VoiceConfig::default(),
+            sandboxes: crate::config::SandboxesConfig::default(),
         }
     }
 

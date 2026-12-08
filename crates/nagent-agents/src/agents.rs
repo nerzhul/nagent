@@ -740,6 +740,34 @@ pub struct UserContext {
     /// `web_fetch`'s `requires_confirmation` impl uses it to enforce
     /// the indirect prompt-injection rule.
     invoked_this_turn: Vec<String>,
+    /// Active per-user dev sandbox root for this request/run (plan
+    /// 1796759253278), resolved + ownership-checked server-side from
+    /// the client-sent sandbox id. `None` when no sandbox is attached.
+    /// The `local_*` agents extend their `FsSandbox` with this root
+    /// and may default `root` to it when the caller omits the arg.
+    sandbox_root: Option<std::path::PathBuf>,
+    /// Effective write capability inside the active sandbox (global
+    /// lock ?? user pref ?? default true — resolved server-side).
+    sandbox_write: bool,
+    /// Effective exec capability inside the active sandbox.
+    sandbox_exec: bool,
+    /// Optional per-user disk-quota checker (plan 1796759253278):
+    /// write tools consult it before writing inside the active
+    /// sandbox. `None` in test contexts — writes then skip the quota
+    /// check (the confinement layers still apply).
+    sandbox_quota: Option<Arc<dyn SandboxQuotaSource>>,
+}
+
+/// Per-user disk-quota check for writes inside a dev sandbox (plan
+/// 1796759253278). Implemented server-side over the `sandboxes` table
+/// + `base_dir`; the agents crate only sees this trait, keeping the
+/// crate boundary clean (same pattern as [`SecretSource`]).
+#[async_trait]
+pub trait SandboxQuotaSource: Send + Sync {
+    /// Refuse when writing `incoming_bytes` more would push the user
+    /// over their total sandbox quota. `Err(reason)` is surfaced to
+    /// the LLM as a tool error (sizes only, never paths content).
+    async fn check_write(&self, user_id: Uuid, incoming_bytes: u64) -> Result<(), String>;
 }
 
 impl std::fmt::Debug for UserContext {
@@ -779,6 +807,10 @@ impl UserContext {
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: None,
             invoked_this_turn: Vec::new(),
+            sandbox_root: None,
+            sandbox_write: true,
+            sandbox_exec: true,
+            sandbox_quota: None,
         }
     }
 
@@ -798,6 +830,10 @@ impl UserContext {
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: None,
             invoked_this_turn: Vec::new(),
+            sandbox_root: None,
+            sandbox_write: true,
+            sandbox_exec: true,
+            sandbox_quota: None,
         }
     }
 
@@ -821,6 +857,10 @@ impl UserContext {
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: Some(chat_session_id),
             invoked_this_turn: Vec::new(),
+            sandbox_root: None,
+            sandbox_write: true,
+            sandbox_exec: true,
+            sandbox_quota: None,
         }
     }
 
@@ -850,6 +890,10 @@ impl UserContext {
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: Some(chat_session_id),
             invoked_this_turn: Vec::new(),
+            sandbox_root: None,
+            sandbox_write: true,
+            sandbox_exec: true,
+            sandbox_quota: None,
         }
     }
 
@@ -869,6 +913,52 @@ impl UserContext {
     /// calls (curl, integration tests) and for test contexts.
     pub fn chat_session_id(&self) -> Option<Uuid> {
         self.chat_session_id
+    }
+
+    /// Active per-user dev sandbox root for this request (plan
+    /// 1796759253278), resolved + ownership-checked server-side.
+    /// `None` when no sandbox is attached to the session/task.
+    pub fn sandbox_root(&self) -> Option<&std::path::Path> {
+        self.sandbox_root.as_deref()
+    }
+
+    /// Whether writes inside the active sandbox are allowed for
+    /// this user (global lock ?? user pref ?? default true).
+    pub fn sandbox_write_allowed(&self) -> bool {
+        self.sandbox_write
+    }
+
+    /// Whether exec inside the active sandbox is allowed.
+    pub fn sandbox_exec_allowed(&self) -> bool {
+        self.sandbox_exec
+    }
+
+    /// Attach the active sandbox to this context (server-side call
+    /// after resolving the client-sent sandbox id).
+    pub fn set_sandbox(
+        &mut self,
+        root: std::path::PathBuf,
+        write: bool,
+        exec_: bool,
+        quota: Option<Arc<dyn SandboxQuotaSource>>,
+    ) {
+        self.sandbox_root = Some(root);
+        self.sandbox_write = write;
+        self.sandbox_exec = exec_;
+        self.sandbox_quota = quota;
+    }
+
+    /// Quota check for a write of `incoming_bytes` inside the active
+    /// sandbox. No-op when no quota source is wired (test contexts)
+    /// or no sandbox is active — confinement still applies regardless.
+    pub async fn check_sandbox_write_quota(&self, incoming_bytes: u64) -> Result<(), AgentError> {
+        if let (Some(quota), Some(_root)) = (&self.sandbox_quota, &self.sandbox_root) {
+            quota
+                .check_write(self.user_id, incoming_bytes)
+                .await
+                .map_err(AgentError::SandboxDenied)?;
+        }
+        Ok(())
     }
 
     /// The calling user's UUID. Agents can use it for audit rows
@@ -2006,8 +2096,14 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
         id: "local_list_files",
         feature: "local-fs-agent",
         build: |cfgs, _pool| {
-            if cfgs.local_fs.allowed_roots.is_empty() {
-                return Err("local-fs disabled: [agents.local_fs].allowed_roots is empty".into());
+            // Plan 1796759253278: the local_* tools also register
+            // when [sandboxes] is enabled with empty allowed_roots —
+            // they then only work inside an active per-user sandbox.
+            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+                return Err(
+                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                        .into(),
+                );
             }
             Ok(Box::new(local_fs::ListFilesAgent::from_config(
                 cfgs.local_fs.clone(),
@@ -2019,10 +2115,51 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
         id: "local_read_file",
         feature: "local-fs-agent",
         build: |cfgs, _pool| {
-            if cfgs.local_fs.allowed_roots.is_empty() {
-                return Err("local-fs disabled: [agents.local_fs].allowed_roots is empty".into());
+            // Plan 1796759253278: the local_* tools also register
+            // when [sandboxes] is enabled with empty allowed_roots —
+            // they then only work inside an active per-user sandbox.
+            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+                return Err(
+                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                        .into(),
+                );
             }
             Ok(Box::new(local_fs::ReadFileAgent::from_config(
+                cfgs.local_fs.clone(),
+            )))
+        },
+    },
+    // Plan 1796759253278 §3.7: `local_find` / `local_grep` — basename
+    // glob search and literal content search, read-only, same
+    // gating as the other local-fs tools.
+    #[cfg(feature = "local-fs-agent")]
+    AgentDescriptor {
+        id: "local_find",
+        feature: "local-fs-agent",
+        build: |cfgs, _pool| {
+            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+                return Err(
+                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                        .into(),
+                );
+            }
+            Ok(Box::new(local_fs::FindFileAgent::from_config(
+                cfgs.local_fs.clone(),
+            )))
+        },
+    },
+    #[cfg(feature = "local-fs-agent")]
+    AgentDescriptor {
+        id: "local_grep",
+        feature: "local-fs-agent",
+        build: |cfgs, _pool| {
+            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+                return Err(
+                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                        .into(),
+                );
+            }
+            Ok(Box::new(local_fs::GrepFileAgent::from_config(
                 cfgs.local_fs.clone(),
             )))
         },
@@ -2040,8 +2177,14 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
         id: "local_write_file",
         feature: "local-write-agent",
         build: |cfgs, _pool| {
-            if cfgs.local_fs.allowed_roots.is_empty() {
-                return Err("local-fs disabled: [agents.local_fs].allowed_roots is empty".into());
+            // Plan 1796759253278: the local_* tools also register
+            // when [sandboxes] is enabled with empty allowed_roots —
+            // they then only work inside an active per-user sandbox.
+            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+                return Err(
+                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                        .into(),
+                );
             }
             Ok(Box::new(local_fs::WriteFileAgent::from_config(
                 cfgs.local_fs.clone(),
@@ -2053,10 +2196,35 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
         id: "local_edit_file",
         feature: "local-write-agent",
         build: |cfgs, _pool| {
-            if cfgs.local_fs.allowed_roots.is_empty() {
-                return Err("local-fs disabled: [agents.local_fs].allowed_roots is empty".into());
+            // Plan 1796759253278: the local_* tools also register
+            // when [sandboxes] is enabled with empty allowed_roots —
+            // they then only work inside an active per-user sandbox.
+            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+                return Err(
+                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                        .into(),
+                );
             }
             Ok(Box::new(local_fs::EditFileAgent::from_config(
+                cfgs.local_fs.clone(),
+            )))
+        },
+    },
+    // Plan 1796759253278 §3.7: `local_delete_file` — delete one file
+    // (dirs and symlinks refused), same write-feature gating as the
+    // other write tools.
+    #[cfg(feature = "local-write-agent")]
+    AgentDescriptor {
+        id: "local_delete_file",
+        feature: "local-write-agent",
+        build: |cfgs, _pool| {
+            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+                return Err(
+                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                        .into(),
+                );
+            }
+            Ok(Box::new(local_fs::DeleteFileAgent::from_config(
                 cfgs.local_fs.clone(),
             )))
         },
@@ -2071,12 +2239,19 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
         id: "local_exec",
         feature: "local-exec-agent",
         build: |cfgs, _pool| {
-            if cfgs.local_fs.allowed_roots.is_empty() {
-                return Err("local-exec disabled: [agents.local_fs].allowed_roots is empty".into());
+            // Plan 1796759253278: same relaxed gating as the fs
+            // tools — with [sandboxes] on, exec works inside an
+            // active sandbox even with empty allowed_roots.
+            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+                return Err(
+                    "local-exec disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                        .into(),
+                );
             }
-            Ok(Box::new(local_exec::ExecAgent::from_config(
+            Ok(Box::new(local_exec::ExecAgent::from_config_with_sandbox(
                 cfgs.local_fs.clone(),
                 cfgs.local_exec.clone(),
+                cfgs.sandboxes.clone(),
             )))
         },
     },

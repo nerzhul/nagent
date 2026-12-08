@@ -125,6 +125,14 @@ const ComposerView = {
     </button>
     <input id="chat-attach-input" type="file"
            accept=".pdf,.txt,.md,.log" multiple hidden>
+    <div class="chat-model chat-sandbox-wrap" id="chat-sandbox-wrap" hidden>
+      <span class="chat-model-label">Sandbox</span>
+      <select id="chat-sandbox" data-combo-skip
+              title="Sandbox attached to this chat — the local_* tools default to its root when root is omitted"
+              aria-label="Active sandbox">
+        <option value="">No sandbox</option>
+      </select>
+    </div>
     <div class="chat-model" id="chat-model-wrap">
       <span class="chat-model-label">Model</span>
       <select id="chat-model" hidden data-combo-skip></select>

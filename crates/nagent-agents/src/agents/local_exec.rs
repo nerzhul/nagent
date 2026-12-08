@@ -57,7 +57,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 
-use super::local_fs::{FsSandbox, ensure_enabled, roots_description};
+use super::local_fs::{FsSandbox, display_root, ensure_enabled, roots_description};
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::{LocalExecAgentConfig, LocalFsAgentConfig};
 
@@ -84,9 +84,10 @@ const GIT_READONLY_VERBS: &[&str] = &[
 
 /// `git` flags that can smuggle a path change, an exec, or an inline
 /// config value — always refused, in both `-c value` and `--flag=value`
-/// forms.
+/// forms. `--config` is the long form of `-c` and is refused too.
 const GIT_DENIED_FLAGS: &[&str] = &[
     "-c",
+    "--config",
     "--exec",
     "--upload-pack",
     "-C",
@@ -115,11 +116,12 @@ const MAX_ARGV_LEN: usize = 64;
 const MAX_ARG_CHARS: usize = 4096;
 
 /// `local_exec` agent. Holds the shared fs sandbox (roots) plus the
-/// exec caps.
+/// exec caps, plus the dev-sandbox exec policy (plan 1796759253278).
 #[derive(Clone)]
 pub struct ExecAgent {
     sandbox: Arc<FsSandbox>,
     cfg: LocalExecAgentConfig,
+    sandbox_cfg: crate::SandboxAgentConfig,
 }
 
 impl std::fmt::Debug for ExecAgent {
@@ -135,9 +137,18 @@ impl std::fmt::Debug for ExecAgent {
 
 impl ExecAgent {
     pub fn from_config(local_fs: LocalFsAgentConfig, cfg: LocalExecAgentConfig) -> Self {
+        Self::from_config_with_sandbox(local_fs, cfg, crate::SandboxAgentConfig::default())
+    }
+
+    pub fn from_config_with_sandbox(
+        local_fs: LocalFsAgentConfig,
+        cfg: LocalExecAgentConfig,
+        sandbox_cfg: crate::SandboxAgentConfig,
+    ) -> Self {
         Self {
             sandbox: Arc::new(FsSandbox::new(&local_fs)),
             cfg,
+            sandbox_cfg,
         }
     }
 }
@@ -145,6 +156,25 @@ impl ExecAgent {
 /// Validate the argv array against the allowlist and the per-program
 /// rules. Pure — unit-tested without spawning anything.
 pub fn validate_argv(cfg: &LocalExecAgentConfig, argv: &[String]) -> Result<(), AgentError> {
+    validate_argv_ex(
+        &cfg.allowed_commands,
+        &[],
+        argv,
+        "[agents.local_exec].allowed_commands",
+    )
+}
+
+/// Full validator: `allowed_commands` is the effective command list
+/// (operator `[agents.local_exec].allowed_commands`, or the dev-sandbox
+/// profile `[sandboxes].allowed_commands` when a sandbox is active —
+/// plan 1796759253278), `extra_git_verbs` the extra git write verbs
+/// allowed in sandbox mode.
+pub fn validate_argv_ex(
+    allowed_commands: &[String],
+    extra_git_verbs: &[String],
+    argv: &[String],
+    list_label: &str,
+) -> Result<(), AgentError> {
     if argv.is_empty() {
         return Err(AgentError::InvalidArguments(
             "`argv` must be a non-empty array of strings".into(),
@@ -179,21 +209,23 @@ pub fn validate_argv(cfg: &LocalExecAgentConfig, argv: &[String]) -> Result<(), 
             "`argv[0]` must be a bare program name from allowed_commands, not a path".into(),
         ));
     }
-    if !cfg.allowed_commands.iter().any(|c| c == prog) {
+    if !allowed_commands.iter().any(|c| c == prog) {
         return Err(AgentError::SandboxDenied(format!(
-            "command `{}` is not in [agents.local_exec].allowed_commands ({})",
+            "command `{}` is not in {list_label} ({})",
             redact_arg(prog),
-            cfg.allowed_commands.join(", ")
+            allowed_commands.join(", ")
         )));
     }
     if prog == "git" {
-        validate_git_args(&argv[1..])?;
+        validate_git_args(&argv[1..], extra_git_verbs)?;
     }
     Ok(())
 }
 
-/// `git`-specific rules: only read-only verbs, no dangerous flags.
-fn validate_git_args(args: &[String]) -> Result<(), AgentError> {
+/// `git`-specific rules: read-only verbs plus the sandbox-mode extra
+/// write verbs (plan 1796759253278), no dangerous flags, and a strict
+/// remote-operand policy for `clone` / `fetch` / `pull`.
+fn validate_git_args(args: &[String], extra_verbs: &[String]) -> Result<(), AgentError> {
     let mut verb: Option<&str> = None;
     for a in args {
         if a == "--" {
@@ -225,11 +257,80 @@ fn validate_git_args(args: &[String]) -> Result<(), AgentError> {
     match verb {
         None => Ok(()),
         Some(v) if GIT_READONLY_VERBS.contains(&v) => Ok(()),
-        Some(v) => Err(AgentError::SandboxDenied(format!(
-            "git verb `{v}` is not read-only; allowed verbs: {}",
-            GIT_READONLY_VERBS.join(", ")
-        ))),
+        // Plan 1796759253278: extra write verbs only when a dev
+        // sandbox is active (the caller passes them in
+        // `extra_verbs`; outside a sandbox the list is empty).
+        Some(v) if extra_verbs.iter().any(|w| w == v) => {
+            if matches!(v, "clone" | "fetch" | "pull") {
+                validate_git_remote_args(v, args)?;
+            }
+            Ok(())
+        }
+        Some(v) => {
+            let mut allowed: Vec<&str> = GIT_READONLY_VERBS.to_vec();
+            allowed.extend(extra_verbs.iter().map(|s| s.as_str()));
+            Err(AgentError::SandboxDenied(format!(
+                "git verb `{v}` is not allowed here; allowed verbs: {}",
+                allowed.join(", ")
+            )))
+        }
     }
+}
+
+/// Remote-operand policy for `git clone` / `fetch` / `pull` (plan
+/// 1796759253278). The clone SOURCE is not covered by `FsSandbox`
+/// (only the cwd is), so a local path or `file://` URL would copy
+/// server files into the sandbox where the LLM can read them —
+/// refused. Only `https://` / `http://` URLs without embedded
+/// credentials are accepted, and at least one such URL operand is
+/// required.
+fn validate_git_remote_args(verb: &str, args: &[String]) -> Result<(), AgentError> {
+    let mut saw_url = false;
+    for a in args {
+        if a == "--" {
+            break;
+        }
+        if a.starts_with('-') {
+            continue; // flags already vetted against GIT_DENIED_FLAGS
+        }
+        if let Ok(u) = url::Url::parse(a) {
+            let ok = matches!(u.scheme(), "https" | "http")
+                && u.username().is_empty()
+                && u.password().is_none();
+            if !ok {
+                return Err(AgentError::SandboxDenied(format!(
+                    "git {verb}: URL `{}` is refused — only https:// or http:// without \
+                     embedded credentials (user:pass@host) is allowed",
+                    redact_arg(a)
+                )));
+            }
+            saw_url = true;
+            continue;
+        }
+        // Not a parseable URL: refuse anything that could name a local
+        // or non-http remote — absolute paths, ~, file:, any other
+        // scheme, scp-like user@host:path.
+        if a.contains("://")
+            || a.starts_with("file:")
+            || a.starts_with('/')
+            || a.starts_with('\\')
+            || a.starts_with('~')
+            || (a.contains('@') && a.contains(':'))
+        {
+            return Err(AgentError::SandboxDenied(format!(
+                "git {verb}: operand `{}` is refused — the remote must be an https:// or \
+                 http:// URL without credentials (file://, ssh/scp-like, absolute and ~ \
+                 paths would read outside the sandbox)",
+                redact_arg(a)
+            )));
+        }
+    }
+    if !saw_url {
+        return Err(AgentError::SandboxDenied(format!(
+            "git {verb}: no https:// or http:// URL operand found"
+        )));
+    }
+    Ok(())
 }
 
 /// Substrings that mark an argument key as sensitive (compared
@@ -258,10 +359,11 @@ fn is_sensitive_key(key: &str) -> bool {
 /// otherwise.
 fn redact_arg(arg: &str) -> String {
     for sep in ['=', ':'] {
-        if let Some((key, value)) = arg.split_once(sep) {
-            if !value.is_empty() && is_sensitive_key(key) {
-                return format!("{key}{sep}<redacted>");
-            }
+        if let Some((key, value)) = arg.split_once(sep)
+            && !value.is_empty()
+            && is_sensitive_key(key)
+        {
+            return format!("{key}{sep}<redacted>");
         }
     }
     arg.to_string()
@@ -355,7 +457,12 @@ impl Agent for ExecAgent {
             "properties": {
                 "root": {
                     "type": "string",
-                    "description": roots_description(&self.sandbox),
+                    "description": format!(
+                        "{} OPTIONAL when a dev sandbox is attached to the session/task — \
+                         it then defaults to the sandbox root (and must equal it); without \
+                         a sandbox it is required.",
+                        roots_description(&self.sandbox)
+                    ),
                 },
                 "argv": {
                     "type": "array",
@@ -369,7 +476,7 @@ impl Agent for ExecAgent {
                     "description": "Optional working directory relative to `root` (e.g. \"crates/nagent-server\"). Must resolve to a directory inside the allowed root; defaults to `root` itself."
                 }
             },
-            "required": ["root", "argv"],
+            "required": ["argv"],
             "additionalProperties": false,
         })
     }
@@ -401,11 +508,18 @@ impl Agent for ExecAgent {
         true
     }
 
-    fn requires_confirmation(&self, _ctx: &UserContext, args: &Value) -> ConfirmationDecision {
-        let root = args
-            .get("root")
-            .and_then(|v| v.as_str())
-            .unwrap_or("<root>");
+    fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {
+        // Plan 1796759253278 P6: when a dev sandbox is active the card
+        // shows sandbox-relative paths (display only — enforcement
+        // stays on absolute paths).
+        let root_raw = args.get("root").and_then(|v| v.as_str()).unwrap_or("");
+        let cwd_raw = args.get("cwd").and_then(|v| v.as_str()).unwrap_or("");
+        let root = display_root(ctx, root_raw);
+        let cwd_disp = if cwd_raw.is_empty() {
+            root
+        } else {
+            format!("{root}/{cwd_raw}")
+        };
         let argv = args
             .get("argv")
             .and_then(|v| v.as_array())
@@ -419,7 +533,7 @@ impl Agent for ExecAgent {
         ConfirmationDecision::NeedsConfirmation {
             reason: format!(
                 "`local_exec` executes a local command on the server: `{cmd}` with cwd \
-                 under `{root}` (allowlisted programs only, scrubbed environment, timeout \
+                 `{cwd_disp}` (allowlisted programs only, scrubbed environment, timeout \
                  and output caps apply). The user must explicitly confirm in chat before \
                  this call runs. Wait for the user to click \"Autoriser\" in the chat UI; \
                  the tool will execute on their next message and you will see its result \
@@ -429,23 +543,17 @@ impl Agent for ExecAgent {
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
-        let _ = ctx;
-        ensure_enabled(&self.sandbox)?;
-
         let obj = args.as_object().ok_or_else(|| {
             AgentError::InvalidArguments("arguments must be a JSON object".into())
         })?;
+        // Plan 1796759253278: `root` is optional when a dev sandbox is
+        // active (defaults to the sandbox root).
         let root_arg = obj
             .get("root")
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                AgentError::InvalidArguments(
-                    "`root` (string) is required — one of the configured allowed_roots".into(),
-                )
-            })?
-            .to_string();
+            .map(str::to_string);
         let argv: Vec<String> = obj
             .get("argv")
             .and_then(|v| v.as_array())
@@ -466,19 +574,87 @@ impl Agent for ExecAgent {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
+        // Plan 1796759253278: when a dev sandbox is attached to the
+        // session/task, exec is confined to the sandbox root ONLY
+        // (the operator allowed_roots are not visible in sandbox
+        // mode), the command allowlist comes from
+        // [sandboxes].allowed_commands (dev-large profile) and the
+        // git verb policy gains [sandboxes].git_write_verbs. Without
+        // an active sandbox the behavior is unchanged.
+        let sandbox_root = ctx.sandbox_root().map(|p| p.to_path_buf());
+        let (effective, root, allowed, extra_verbs, list_label): (
+            FsSandbox,
+            std::path::PathBuf,
+            &[String],
+            &[String],
+            &str,
+        ) = match &sandbox_root {
+            Some(sr) => {
+                if !ctx.sandbox_exec_allowed() {
+                    return Err(AgentError::SandboxDenied(
+                        "exec is disabled for this session (sandboxes.exec_enabled lock or \
+                         the user preference sandbox_exec is off)"
+                            .into(),
+                    ));
+                }
+                let effective = FsSandbox::from_single_root(sr.clone());
+                let root = match &root_arg {
+                    Some(r) => effective.resolve_root(r)?,
+                    None => sr.clone(),
+                };
+                let (allowed, label) = if self.sandbox_cfg.sandbox_enabled
+                    && !self.sandbox_cfg.allowed_commands.is_empty()
+                {
+                    (
+                        self.sandbox_cfg.allowed_commands.as_slice(),
+                        "[sandboxes].allowed_commands",
+                    )
+                } else {
+                    (
+                        self.cfg.allowed_commands.as_slice(),
+                        "[agents.local_exec].allowed_commands",
+                    )
+                };
+                let extra = if self.sandbox_cfg.sandbox_enabled {
+                    self.sandbox_cfg.git_write_verbs.as_slice()
+                } else {
+                    &[]
+                };
+                (effective, root, allowed, extra, label)
+            }
+            None => {
+                ensure_enabled(&self.sandbox)?;
+                let root = match &root_arg {
+                    Some(r) => self.sandbox.resolve_root(r)?,
+                    None => {
+                        return Err(AgentError::InvalidArguments(
+                            "`root` (string) is required when no dev sandbox is active — one of \
+                             the configured allowed_roots"
+                                .into(),
+                        ));
+                    }
+                };
+                (
+                    (*self.sandbox).clone(),
+                    root,
+                    self.cfg.allowed_commands.as_slice(),
+                    &[],
+                    "[agents.local_exec].allowed_commands",
+                )
+            }
+        };
+
         // Allowlist + per-program rules before any filesystem or
         // process access.
-        validate_argv(&self.cfg, &argv)?;
+        validate_argv_ex(allowed, extra_verbs, &argv, list_label)?;
 
-        // Sandbox: root must be an allowed root; cwd must resolve to
-        // a directory inside it.
-        let root = self.sandbox.resolve_root(&root_arg)?;
+        // cwd must resolve to a directory inside the effective root.
         let cwd = match &cwd_arg {
             Some(p) => {
-                let target = self.sandbox.resolve_target(&root, p)?;
+                let target = effective.resolve_target(&root, p)?;
                 if !target.is_dir() {
                     return Err(AgentError::InvalidArguments(format!(
-                        "`cwd` `{p}` is not a directory under the allowed root"
+                        "`cwd` `{p}` is not a directory under the root"
                     )));
                 }
                 target
@@ -958,6 +1134,197 @@ mod tests {
             other => panic!("expected NeedsConfirmation, got {other:?}"),
         }
         assert!(agent.allow_session_override());
+    }
+
+    // ---- plan 1796759253278: dev-sandbox mode -----------------------
+
+    fn dev_sandbox_cfg() -> crate::SandboxAgentConfig {
+        crate::SandboxAgentConfig {
+            sandbox_enabled: true,
+            allowed_commands: vec!["git".into(), "cargo".into(), "printf".into()],
+            git_write_verbs: vec!["init".into(), "clone".into(), "add".into(), "commit".into()],
+        }
+    }
+
+    fn sandbox_agent(root: &Path, sandbox_cfg: crate::SandboxAgentConfig) -> ExecAgent {
+        ExecAgent::from_config_with_sandbox(fs_cfg(root), exec_cfg(), sandbox_cfg)
+    }
+
+    fn sandbox_ctx(root: &Path, exec_allowed: bool) -> UserContext {
+        let mut c = ctx();
+        c.set_sandbox(root.to_path_buf(), true, exec_allowed, None);
+        c
+    }
+
+    #[test]
+    fn git_write_verbs_only_apply_in_sandbox_mode() {
+        let scfg = dev_sandbox_cfg();
+        // Without the extra verbs, `init` / `commit` are refused.
+        for v in [
+            &argv(&["git", "init"])[..],
+            &argv(&["git", "commit", "-m", "x"])[..],
+        ] {
+            assert!(
+                validate_argv_ex(&scfg.allowed_commands, &[], v, "test").is_err(),
+                "expected refusal without extra verbs for {v:?}"
+            );
+        }
+        // With the sandbox write verbs they pass.
+        assert!(
+            validate_argv_ex(
+                &scfg.allowed_commands,
+                &scfg.git_write_verbs,
+                &argv(&["git", "commit", "-m", "x"]),
+                "test"
+            )
+            .is_ok()
+        );
+        // `push` is not in the write list → still refused.
+        assert!(
+            validate_argv_ex(
+                &scfg.allowed_commands,
+                &scfg.git_write_verbs,
+                &argv(&["git", "push"]),
+                "test"
+            )
+            .is_err()
+        );
+        // Denied flags are refused in both modes.
+        for bad in [
+            argv(&["git", "-c", "http.extraHeader=x", "commit", "-m", "y"]),
+            argv(&["git", "--config", "a=b", "status"]),
+            argv(&["git", "--git-dir=/etc", "status"]),
+        ] {
+            assert!(
+                validate_argv_ex(&scfg.allowed_commands, &scfg.git_write_verbs, &bad, "test")
+                    .is_err()
+            );
+            assert!(validate_argv(&exec_cfg(), &bad).is_err());
+        }
+    }
+
+    #[test]
+    fn git_clone_remote_url_policy() {
+        let verbs: Vec<String> = ["clone", "fetch", "pull"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let git_only: Vec<String> = vec!["git".into()];
+        // https / http without credentials: accepted.
+        assert!(
+            validate_argv_ex(
+                &git_only,
+                &verbs,
+                &argv(&["git", "clone", "--depth", "1", "https://example.com/r.git"]),
+                "test"
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_argv_ex(
+                &git_only,
+                &verbs,
+                &argv(&["git", "clone", "http://example.com/r.git"]),
+                "test"
+            )
+            .is_ok()
+        );
+        // Refused: file://, embedded credentials, scp-like, absolute,
+        // ~ and relative local paths.
+        for bad in [
+            vec!["git", "clone", "file:///etc"],
+            vec!["git", "clone", "https://user:pass@example.com/r.git"],
+            vec!["git", "clone", "git@github.com:org/repo.git"],
+            vec!["git", "clone", "/etc/passwd"],
+            vec!["git", "clone", "~/repo"],
+            vec!["git", "clone", "../local"],
+            vec!["git", "fetch", "origin"], // no URL operand at all
+        ] {
+            let v = argv(&bad);
+            let err = validate_argv_ex(&git_only, &verbs, &v, "test").unwrap_err();
+            assert!(
+                matches!(err, AgentError::SandboxDenied(_)),
+                "expected SandboxDenied for {bad:?}, got {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn exec_in_sandbox_defaults_root_and_confines_cwd() {
+        let tmp = TempRoot::new();
+        let agent = sandbox_agent(tmp.0.as_ref(), dev_sandbox_cfg());
+        let root = tmp.0.canonicalize().unwrap();
+        let c = sandbox_ctx(&root, true);
+        // `root` omitted → runs in the sandbox root; the sandbox
+        // allowlist (not [agents.local_exec]) is in effect.
+        let out = agent
+            .invoke(&c, json!({"argv": ["printf", "hi-from-sandbox"]}))
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["data"]["exit_code"], 0);
+        assert_eq!(v["data"]["root"], root.display().to_string());
+        assert!(
+            v["data"]["stdout"]
+                .as_str()
+                .unwrap()
+                .contains("hi-from-sandbox")
+        );
+        // cwd traversal refused.
+        let err = agent
+            .invoke(&c, json!({"argv": ["printf", "x"], "cwd": "../.."}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                AgentError::InvalidArguments(_) | AgentError::SandboxDenied(_)
+            ),
+            "got {err:?}"
+        );
+        // An explicit root different from the sandbox root is
+        // refused (single-root confinement in sandbox mode).
+        let err = agent
+            .invoke(&c, json!({"root": "/etc", "argv": ["printf", "x"]}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+        // cwd inside the sandbox works.
+        let out = agent
+            .invoke(&c, json!({"argv": ["printf", "sub"], "cwd": "sub"}))
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert!(v["data"]["cwd"].as_str().unwrap().ends_with("sub"));
+    }
+
+    #[tokio::test]
+    async fn exec_refused_when_sandbox_exec_capability_off() {
+        let tmp = TempRoot::new();
+        let agent = sandbox_agent(tmp.0.as_ref(), dev_sandbox_cfg());
+        let root = tmp.0.canonicalize().unwrap();
+        let c = sandbox_ctx(&root, false);
+        let err = agent
+            .invoke(&c, json!({"argv": ["printf", "x"]}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
+        assert!(err.to_string().contains("exec"), "got {err}");
+    }
+
+    #[tokio::test]
+    async fn exec_without_sandbox_still_requires_explicit_root() {
+        let tmp = TempRoot::new();
+        let agent = sandbox_agent(tmp.0.as_ref(), dev_sandbox_cfg());
+        let err = agent
+            .invoke(&ctx(), json!({"argv": ["cargo", "--version"]}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, AgentError::InvalidArguments(_)),
+            "got {err:?}"
+        );
+        assert!(err.to_string().contains("no dev sandbox"), "got {err}");
     }
 
     #[test]

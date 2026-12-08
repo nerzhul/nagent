@@ -792,6 +792,10 @@ pub(crate) async fn run_permission_intercept(
     // PERMISSIONS`). Both must be present to persist a grant.
     tool_perms: Option<nagent_db::Db>,
     permanent_enabled: bool,
+    // Plan 1796759253278: active dev sandbox for the request, so a
+    // parked `local_*` approval executes with the same confinement /
+    // capability gates as the in-loop dispatch.
+    sandbox: Option<crate::llm::tool_loop::SandboxAttachment>,
 ) -> Option<(serde_json::Value, Vec<bytes::Bytes>)> {
     let messages = body.get("messages")?.as_array()?;
     let last_user_idx = messages
@@ -891,6 +895,11 @@ pub(crate) async fn run_permission_intercept(
                 ),
                 None => nagent_agents::UserContext::for_tests(user_id, services),
             };
+            // Plan 1796759253278: parked approvals on `local_*` tools
+            // run inside the active sandbox, same as in-loop calls.
+            if let Some(sb) = &sandbox {
+                ctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
+            }
             ctx.record_invocation(&pending.tool_name);
             let (ok, payload) = match agent.invoke(&ctx, pending.args.clone()).await {
                 Ok(s) => (true, s),

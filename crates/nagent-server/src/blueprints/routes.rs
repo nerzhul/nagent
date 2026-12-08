@@ -423,7 +423,33 @@ pub async fn run_blueprint_handler(
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
     let graph = parse_and_validate_graph(&bp, &row.graph)?;
-    spawn_run(&store, &user, &bp, &row, graph, body.inputs).await
+    // A bare blueprint run (no task) has no sandbox of its own; when
+    // launched from Discussion the session header's sandbox applies.
+    let chat_session_id = crate::llm::client::parse_chat_session_header(&headers);
+    let sandbox = match chat_session_id {
+        Some(sid) => match bp.sandboxes.as_ref() {
+            Some(sb) => match store
+                .for_user(user.id)
+                .chat_sessions()
+                .get_sandbox(&sid.to_string())
+                .await
+            {
+                Ok(Some(sandbox_id)) => {
+                    crate::sandboxes::resolve_sandbox(sb, &store, user.id, sandbox_id)
+                        .await
+                        .map_err(|e| {
+                            AuthError::BadRequest(format!(
+                                "cannot resolve the session dev sandbox: {e}"
+                            ))
+                        })?
+                }
+                _ => None,
+            },
+            None => None,
+        },
+        None => None,
+    };
+    spawn_run(&store, &user, &bp, &row, graph, body.inputs, sandbox).await
 }
 
 /// Handle of a started run: the persisted row id plus the event
@@ -451,6 +477,7 @@ pub(crate) async fn execute_run(
     source: &str,
     schedule_id: Option<uuid::Uuid>,
     permit: tokio::sync::OwnedSemaphorePermit,
+    sandbox: Option<crate::sandboxes::ResolvedSandbox>,
 ) -> Result<RunHandle, AuthError> {
     // Cap the run-time input overrides.
     for (node_id, text) in inputs.iter_mut() {
@@ -492,6 +519,12 @@ pub(crate) async fn execute_run(
             run_id,
             deadline,
             max_node_output_bytes: cfg.max_node_output_bytes,
+            // Plan 1796759253278: the run's attached sandbox (if any)
+            // rides on the RunCtx; the runtime turns it into the
+            // per-run UserContext's sandbox confinement.
+            sandbox_root: sandbox.as_ref().map(|s| s.root.clone()),
+            sandbox_write: sandbox.as_ref().map(|s| s.write).unwrap_or(true),
+            sandbox_exec: sandbox.as_ref().map(|s| s.exec_).unwrap_or(true),
         };
         let tx = tx;
         let emit = |event: RunEvent| {
@@ -700,6 +733,7 @@ async fn spawn_run(
     row: &nagent_db::BlueprintRow,
     graph: Graph,
     inputs: HashMap<String, String>,
+    sandbox: Option<crate::sandboxes::ResolvedSandbox>,
 ) -> Result<Response, AuthError> {
     let permit = match bp.run_slots.clone().try_acquire_owned() {
         Ok(p) => p,
@@ -710,7 +744,7 @@ async fn spawn_run(
         }
     };
     let handle = execute_run(
-        store, user.id, bp, row, graph, inputs, "manual", None, permit,
+        store, user.id, bp, row, graph, inputs, "manual", None, permit, sandbox,
     )
     .await?;
     let mut rx = handle.events;
@@ -863,6 +897,43 @@ pub struct TaskBody {
     /// `{node_id: {field: value}}`, reused on every run.
     #[serde(default)]
     pub params: Value,
+    /// Sandbox id to attach to the task (plan 1796759253278) —
+    /// validated for ownership; `null`/omitted detaches.
+    #[serde(default)]
+    pub sandbox: Option<String>,
+}
+
+/// Parse + ownership-check the optional `sandbox` field of a
+/// [`TaskBody`]. Returns `Ok(None)` when unset, `Err` when the id is
+/// malformed, unknown, foreign, or the sandboxes subsystem is off.
+async fn resolve_task_sandbox(
+    state: &Arc<AppState>,
+    store: &nagent_db::Db,
+    user_id: uuid::Uuid,
+    raw: &Option<String>,
+) -> Result<Option<uuid::Uuid>, AuthError> {
+    let Some(raw) = raw.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let id = uuid::Uuid::parse_str(raw)
+        .map_err(|_| AuthError::BadRequest("invalid sandbox id".into()))?;
+    if state.sandboxes.is_none() {
+        return Err(AuthError::BadRequest(
+            "sandboxes subsystem is disabled (SANDBOXES_ENABLED=false)".into(),
+        ));
+    }
+    let owned = store
+        .for_user(user_id)
+        .sandboxes()
+        .resolve(id)
+        .await
+        .map_err(AuthError::from)?;
+    if owned.is_none() {
+        return Err(AuthError::BadRequest(
+            "unknown sandbox id for this user".into(),
+        ));
+    }
+    Ok(Some(id))
 }
 
 /// Ids of the `input.*` nodes of a parsed graph.
@@ -940,6 +1011,7 @@ fn task_to_json(
         "blueprint_id": t.blueprint_id.to_string(),
         "blueprint": blueprint_name,
         "params": params,
+        "sandbox_id": t.sandbox_id.map(|s| s.to_string()),
         "missing_inputs": missing_inputs,
         "position": t.position,
         "created_at": t.created_at.to_rfc3339(),
@@ -1011,6 +1083,7 @@ pub async fn create_task_handler(
     let bp = resolve_blueprint_row(&store, user.id, &body.blueprint).await?;
     let input_ids = raw_graph_input_node_ids(&bp.graph);
     let params = prune_task_params(&body.params, &input_ids, MAX_PARAMS_BYTES)?;
+    let sandbox_id = resolve_task_sandbox(&state, &store, user.id, &body.sandbox).await?;
     let created = store
         .for_user(user.id)
         .tasks()
@@ -1018,6 +1091,7 @@ pub async fn create_task_handler(
             name: name.to_string(),
             blueprint_id: bp.id,
             params,
+            sandbox_id,
         })
         .await
         .map_err(AuthError::from)?;
@@ -1049,6 +1123,7 @@ pub async fn update_task_handler(
     let bp = resolve_blueprint_row(&store, user.id, &body.blueprint).await?;
     let input_ids = raw_graph_input_node_ids(&bp.graph);
     let params = prune_task_params(&body.params, &input_ids, MAX_PARAMS_BYTES)?;
+    let sandbox_id = resolve_task_sandbox(&state, &store, user.id, &body.sandbox).await?;
     let updated = store
         .for_user(user.id)
         .tasks()
@@ -1058,6 +1133,7 @@ pub async fn update_task_handler(
                 name: name.to_string(),
                 blueprint_id: bp.id,
                 params,
+                sandbox_id,
             },
         )
         .await
@@ -1125,13 +1201,17 @@ pub(crate) struct ResolvedTaskRun {
     pub blueprint: nagent_db::BlueprintRow,
     pub graph: Graph,
     pub inputs: HashMap<String, String>,
+    /// Attached dev sandbox for the run (plan 1796759253278).
+    pub sandbox: Option<crate::sandboxes::ResolvedSandbox>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn resolve_task_run(
     store: &nagent_db::Db,
     user_id: uuid::Uuid,
     bp: &BlueprintsState,
     task: &nagent_db::TaskRow,
+    chat_session_id: Option<uuid::Uuid>,
 ) -> Result<ResolvedTaskRun, AuthError> {
     let row = store
         .for_user(user_id)
@@ -1164,10 +1244,49 @@ pub(crate) async fn resolve_task_run(
             }
         }
     }
+    // Plan 1796759253278: resolve the attached dev sandbox.
+    // Precedence: task `sandbox_id` > chat-session `sandbox_id` (a
+    // slash-command run in Discussion carries the session header) >
+    // none. A task/session that references a sandbox while the
+    // subsystem is off, or whose sandbox row/root is gone, fails
+    // closed with a clear error — never runs unconfined by accident.
+    let session_sandbox = match chat_session_id {
+        Some(sid) => store
+            .for_user(user_id)
+            .chat_sessions()
+            .get_sandbox(&sid.to_string())
+            .await
+            .map_err(|e| AuthError::Internal(format!("chat session sandbox read: {e}")))?,
+        None => None,
+    };
+    let sandbox = match task.sandbox_id.or(session_sandbox) {
+        Some(sid) => {
+            let Some(sb) = bp.sandboxes.as_ref() else {
+                return Err(AuthError::BadRequest(
+                    "a dev sandbox is attached but [sandboxes] is disabled on this server".into(),
+                ));
+            };
+            match crate::sandboxes::resolve_sandbox(sb, store, user_id, sid).await {
+                Ok(Some(rs)) => Some(rs),
+                Ok(None) => {
+                    return Err(AuthError::BadRequest(
+                        "the attached dev sandbox no longer exists".into(),
+                    ));
+                }
+                Err(e) => {
+                    return Err(AuthError::BadRequest(format!(
+                        "cannot resolve the attached dev sandbox: {e}"
+                    )));
+                }
+            }
+        }
+        None => None,
+    };
     Ok(ResolvedTaskRun {
         blueprint: row,
         graph,
         inputs,
+        sandbox,
     })
 }
 
@@ -1189,7 +1308,11 @@ pub async fn run_task_handler(
         .await
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
-    let resolved = resolve_task_run(&store, user.id, &bp, &task).await?;
+    // Plan 1796759253278: slash-command runs in Discussion carry the
+    // chat-session header; its sandbox is the fallback when the task
+    // has none (precedence: task > session > none).
+    let chat_session_id = crate::llm::client::parse_chat_session_header(&headers);
+    let resolved = resolve_task_run(&store, user.id, &bp, &task, chat_session_id).await?;
     spawn_run(
         &store,
         &user,
@@ -1197,6 +1320,7 @@ pub async fn run_task_handler(
         &resolved.blueprint,
         resolved.graph,
         resolved.inputs,
+        resolved.sandbox,
     )
     .await
 }

@@ -260,6 +260,10 @@ pub struct AppState {
     /// `[webhooks].enabled = false` or there is no auth DB (the repo →
     /// owner mapping reads the per-user vault).
     pub webhooks: Option<crate::webhooks::WebhooksState>,
+    /// Per-user dev sandboxes (plan 1796759253278, migration 0025).
+    /// `None` when `[sandboxes].enabled = false` or there is no auth
+    /// DB — the `/api/sandboxes*` routes stay unmounted.
+    pub sandboxes: Option<crate::sandboxes::SandboxesState>,
     pub config: Arc<Config>,
 }
 
@@ -309,6 +313,10 @@ impl std::fmt::Debug for AppState {
             .field(
                 "webhooks",
                 &self.webhooks.as_ref().map(|_| "<WebhooksState>"),
+            )
+            .field(
+                "sandboxes",
+                &self.sandboxes.as_ref().map(|_| "<SandboxesState>"),
             )
             .field("config", &self.config)
             .finish()

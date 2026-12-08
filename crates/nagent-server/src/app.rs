@@ -565,6 +565,15 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::webhooks::build_webhooks_state(&cfg.webhooks, store, &cfg.rate_limit)
     });
 
+    // ---- Per-user dev sandboxes (plan 1796759253278, migration 0025) ------
+    //
+    // Per-user subsystem (rows are scoped by user_id), so the state
+    // needs the auth DB and is `None` (routes unmounted, feature flag
+    // off) without it — same posture as blueprints / webhooks.
+    let sandboxes_state = auth_store
+        .clone()
+        .and_then(|store| crate::sandboxes::build_sandboxes_state(&cfg.sandboxes, store));
+
     Ok(Arc::new(AppState {
         llm,
         agents,
@@ -579,6 +588,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         blueprints: blueprints_state,
         scheduler: scheduler_state,
         webhooks: webhooks_state,
+        sandboxes: sandboxes_state,
         config: cfg,
     }))
 }

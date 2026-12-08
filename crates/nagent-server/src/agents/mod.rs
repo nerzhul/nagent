@@ -711,6 +711,7 @@ pub fn build_registry(
         shortcut: cfg.shortcut.clone().into(),
         local_fs: cfg.local_fs.clone().into(),
         local_exec: cfg.local_exec.clone().into(),
+        sandboxes: cfg.sandboxes.clone(),
         mcp: cfg.mcp.clone().into(),
         // Plan 1791317253718: the `search_tools` meta-agent has
         // its own per-feature knob (`default_top_k`); the v1

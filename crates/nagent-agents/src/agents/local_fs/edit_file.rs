@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 
 use super::sandbox::is_binary_path;
 use super::{
-    LocalFs, atomic_write, confirm_write_reason, ensure_enabled, ok, parse_common,
-    roots_description,
+    LocalFs, atomic_write, confirm_write_reason, display_root, ensure_enabled, ok, parse_common,
+    resolve_root_arg, root_param_description,
 };
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
@@ -78,7 +78,7 @@ impl Agent for EditFileAgent {
             "properties": {
                 "root": {
                     "type": "string",
-                    "description": roots_description(&self.inner.sandbox),
+                    "description": root_param_description(&self.inner.sandbox),
                 },
                 "path": {
                     "type": "string",
@@ -97,7 +97,7 @@ impl Agent for EditFileAgent {
                     "description": "Replace every occurrence of `old_string`. Default false — multiple occurrences without this flag are refused."
                 }
             },
-            "required": ["root", "path", "old_string", "new_string"],
+            "required": ["path", "old_string", "new_string"],
             "additionalProperties": false,
         })
     }
@@ -116,11 +116,8 @@ impl Agent for EditFileAgent {
         false
     }
 
-    fn requires_confirmation(&self, _ctx: &UserContext, args: &Value) -> ConfirmationDecision {
-        let root = args
-            .get("root")
-            .and_then(|v| v.as_str())
-            .unwrap_or("<root>");
+    fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {
+        let root = display_root(ctx, args.get("root").and_then(|v| v.as_str()).unwrap_or(""));
         let path = args
             .get("path")
             .and_then(|v| v.as_str())
@@ -139,11 +136,10 @@ impl Agent for EditFileAgent {
             preview("old_string"),
             preview("new_string")
         );
-        confirm_write_reason(self.name(), root, path, &detail)
+        confirm_write_reason(self.name(), &root, path, &detail)
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
-        let _ = ctx;
         ensure_enabled(&self.inner.sandbox)?;
         let parsed = parse_common(&args)?;
         let path_arg = parsed.path.ok_or_else(|| {
@@ -168,7 +164,19 @@ impl Agent for EditFileAgent {
             .get("replace_all")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let root = self.inner.sandbox.resolve_root(&parsed.root)?;
+        let (sandbox, root) = resolve_root_arg(ctx, &self.inner.sandbox, parsed.root.as_deref())?;
+
+        // Plan 1796759253278: edits inside the active dev sandbox
+        // require the effective write capability + the per-user quota
+        // (checked with the resulting size below, once known).
+        let in_sandbox = ctx.sandbox_root().is_some_and(|r| r == root);
+        if in_sandbox && !ctx.sandbox_write_allowed() {
+            return Err(AgentError::SandboxDenied(
+                "write inside the active dev sandbox is disabled for this user \
+                 (sandboxes.write_enabled / user preference)"
+                    .into(),
+            ));
+        }
 
         // Binary skip list — checked on the caller-supplied path
         // before any filesystem access.
@@ -180,7 +188,7 @@ impl Agent for EditFileAgent {
 
         // Read-side confinement: the file must already exist and
         // stay inside the root.
-        let target = self.inner.sandbox.resolve_target(&root, &path_arg)?;
+        let target = sandbox.resolve_target(&root, &path_arg)?;
 
         let meta = std::fs::metadata(&target)
             .map_err(|e| AgentError::AgentFailed(format!("cannot stat `{path_arg}`: {e}")))?;
@@ -239,6 +247,12 @@ impl Agent for EditFileAgent {
                 "the edit would grow `{path_arg}` to {size_after} bytes, over the \
                  {write_cap}-byte write cap (max_write_bytes); aborted before writing"
             )));
+        }
+        // Quota uses the growth, not the whole file: the existing
+        // bytes are already accounted for in the user's total.
+        if in_sandbox {
+            let growth = size_after.saturating_sub(size_before);
+            ctx.check_sandbox_write_quota(growth as u64).await?;
         }
 
         atomic_write(&target, updated.as_bytes(), true)?;

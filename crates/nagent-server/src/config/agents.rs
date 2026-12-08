@@ -95,6 +95,11 @@ pub struct AgentConfig {
     /// MCP servers. Always parsed; registration only happens when
     /// the `mcp-agent` cargo feature is on.
     pub mcp: McpConfig,
+    /// Dev-sandbox exec policy (plan 1796759253278). Not parsed from
+    /// `[agents]` — the top-level `[sandboxes]` section is not in
+    /// scope of `from_env_with_toml` here, so `Config::from_env_with_toml`
+    /// fills this field in after resolving `[sandboxes]`.
+    pub sandboxes: nagent_agents::SandboxAgentConfig,
 }
 
 impl Default for AgentConfig {
@@ -117,6 +122,7 @@ impl Default for AgentConfig {
             local_fs: LocalFsConfig::default(),
             local_exec: LocalExecConfig::default(),
             mcp: McpConfig::default(),
+            sandboxes: nagent_agents::SandboxAgentConfig::default(),
         }
     }
 }
@@ -148,6 +154,10 @@ impl AgentConfig {
             local_fs: LocalFsConfig::from_env_with_toml(toml.local_fs.as_ref())?,
             local_exec: LocalExecConfig::from_env_with_toml(toml.local_exec.as_ref())?,
             mcp: McpConfig::from_env_with_toml(toml.mcp.as_ref())?,
+            // Filled in by `Config::from_env_with_toml` after
+            // `[sandboxes]` is resolved (the `[agents]` TOML section
+            // does not see it).
+            sandboxes: nagent_agents::SandboxAgentConfig::default(),
         })
     }
 }

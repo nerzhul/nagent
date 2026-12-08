@@ -58,9 +58,9 @@ pub use config::{
     AgentConfigs, CalDavAgentConfig, CalculateAgentConfig, DateTimeAgentConfig,
     DictionaryAgentConfig, EmailAgentConfig, GithubAgentConfig, LocalExecAgentConfig,
     LocalFsAgentConfig, McpAgentConfig, McpAuthKind, McpServerConfig, McpUserServer,
-    ReadDocumentAgentConfig, ShortcutAgentConfig, StockAgentConfig, ToolSearchAgentConfig,
-    UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig, WikipediaAgentConfig,
-    XTimelineAgentConfig,
+    ReadDocumentAgentConfig, SandboxAgentConfig, ShortcutAgentConfig, StockAgentConfig,
+    ToolSearchAgentConfig, UnitConvertAgentConfig, WeatherAgentConfig, WebFetchAgentConfig,
+    WikipediaAgentConfig, XTimelineAgentConfig,
 };
 pub use tools_router::{SEARCH_TOOLS_NAME, ToolsRouter};
 

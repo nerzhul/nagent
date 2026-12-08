@@ -28,6 +28,9 @@ pub struct BlueprintsState {
     pub engine: nagent_blueprints::Engine,
     /// Parked `tool.*` approvals waiting on the approve/deny endpoint.
     pub approvals: Arc<approvals::RunApprovalRegistry>,
+    /// Dev-sandbox subsystem state (plan 1796759253278) — needed by
+    /// `resolve_task_run` to resolve `tasks.sandbox_id` at run time.
+    pub sandboxes: Option<crate::sandboxes::SandboxesState>,
 }
 
 impl std::fmt::Debug for BlueprintsState {
@@ -63,6 +66,11 @@ pub fn build_blueprints_state(
         .build()
         .ok()?;
     let approvals = Arc::new(approvals::RunApprovalRegistry::new());
+    // Plan 1796759253278: the sandbox state is rebuilt here from the
+    // same config + auth DB the app-level state uses (identical inputs
+    // → identical state); task runs resolve `tasks.sandbox_id` through
+    // it.
+    let sandboxes = crate::sandboxes::build_sandboxes_state(&config.sandboxes, auth.store.clone());
     let runtime = Arc::new(runtime::ServerRuntime {
         store: auth.store.clone(),
         key,
@@ -76,6 +84,7 @@ pub fn build_blueprints_state(
         resolver: auth.credential_resolver.clone(),
         approvals: approvals.clone(),
         tool_agents: cfg.tool_agents.clone(),
+        sandboxes: sandboxes.clone(),
     });
     let engine = nagent_blueprints::Engine::new(nagent_blueprints::EngineLimits {
         validation: nagent_blueprints::ValidationLimits {
@@ -94,5 +103,6 @@ pub fn build_blueprints_state(
         )),
         engine,
         approvals,
+        sandboxes,
     })
 }

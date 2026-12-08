@@ -36,8 +36,21 @@ use crate::llm::sse::{
     UpstreamByteStream, drain_upstream_round, sse_error_event, sse_round_paused,
     sse_tool_call_event, sse_tool_result_event, sse_tool_result_needs_approval,
 };
-use nagent_agents::agents::MemorySource;
+use nagent_agents::agents::{MemorySource, SandboxQuotaSource};
 use nagent_agents::{SEARCH_TOOLS_NAME, ToolsRouter};
+
+/// Active per-user dev sandbox for one chat request (plan
+/// 1796759253278), resolved + ownership-checked server-side in the
+/// proxy from the client-sent `sandbox` id. Threaded into every
+/// per-round `UserContext` so the `local_*` tools extend their
+/// `FsSandbox` with `root` and apply the capability/quota gates.
+#[derive(Clone)]
+pub(crate) struct SandboxAttachment {
+    pub root: std::path::PathBuf,
+    pub write: bool,
+    pub exec_: bool,
+    pub quota: Option<Arc<dyn SandboxQuotaSource>>,
+}
 
 /// Maximum number of consecutive tool-loop rounds whose only tool
 /// calls are `search_tools` before the loop refuses to dispatch
@@ -195,6 +208,10 @@ pub(crate) async fn run_tool_loop(
     // without a session binding; the loop falls back to an
     // empty store so the round-level helper still works.
     discovered_tools: Option<DiscoveredTools>,
+    // Plan 1796759253278: active per-user dev sandbox for this
+    // request, resolved server-side by the proxy. `None` = no
+    // sandbox attached.
+    sandbox: Option<SandboxAttachment>,
     // Plan 1796156438437: optional JSONL tool-call debug log sink.
     // `None` when `[llm].tool_debug_log_path` is unset — every emit
     // below is a no-op then.
@@ -834,6 +851,12 @@ pub(crate) async fn run_tool_loop(
                 }
                 (None, _) => UserContext::for_tests(user_id, services),
             };
+            // Plan 1796759253278: attach the active dev sandbox (if
+            // any) so the `local_*` tools confine to it and apply
+            // the write/exec capability + quota gates.
+            if let Some(sb) = &sandbox {
+                ctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
+            }
             // `record_invocation` is moved to the Allow path
             // below — it must only fire when the tool is actually
             // dispatched, so cross-tool gates (`web_fetch` after
