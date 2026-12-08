@@ -124,6 +124,7 @@ export function loadSessionIntoStore(sessionId) {
         target.id = row.id ?? target.id;
         target.model = row.model ?? target.model;
         target.reasoning = row.reasoning ?? target.reasoning;
+        target.reasoningMs = row.reasoningMs ?? target.reasoningMs;
         target.version = row.version ?? target.version;
         continue;
       }

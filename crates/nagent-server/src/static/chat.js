@@ -97,7 +97,6 @@ import {
   sendTyped,
   receiveTranscript,
   stop,
-  clearChat,
   enqueueTurn,
   resetTurnQueue,
   setStreamState,
@@ -240,7 +239,6 @@ async function loadAgentsBanner() {
 // here — that path keys on `feature("llm")` alone.
 function loadModels() {
   const chatHeaderEl = document.querySelector(".chat-header");
-  const chatAudioEl = document.querySelector(".chat-audio");
   const voiceGraphEl = document.querySelector(".voice-graph");
   const chatAdvancedEl = document.querySelector(".chat-advanced");
   const inDiscussionView = chatHeaderEl !== null;
@@ -250,7 +248,6 @@ function loadModels() {
     formEl().hidden = true;
     if (inDiscussionView) {
       chatHeaderEl.hidden = true;
-      chatAudioEl.hidden = true;
       voiceGraphEl.hidden = true;
       chatAdvancedEl.hidden = true;
     }
@@ -263,7 +260,6 @@ function loadModels() {
   formEl().hidden = false;
   if (inDiscussionView) {
     chatHeaderEl.hidden = false;
-    chatAudioEl.hidden = false;
     voiceGraphEl.hidden = false;
     chatAdvancedEl.hidden = false;
   }
@@ -338,8 +334,6 @@ function wireFormOnce() {
     sendTyped(String(e.detail?.text ?? ""));
   });
   document.addEventListener("nagent:composer-stop", () => stop());
-  const clearBtnEl = document.getElementById("chat-clear");
-  if (clearBtnEl) clearBtnEl.addEventListener("click", () => clearChat());
   const exportMenu = document.getElementById("chat-export-menu");
   if (exportMenu) {
     exportMenu.addEventListener("click", (e) => {
@@ -392,6 +386,9 @@ function applyFeatureGates() {
     const el = document.getElementById(id);
     if (el) el.toggleAttribute("hidden", sttOff);
   }
+  // The Discussion language block moved into the chat settings drawer
+  // (`#chat-sheet`); `.chat-audio` now wraps only that section, so it
+  // hides on its own without taking the TTS section with it.
   for (const sel of [".chat-audio", "#view-transcript > .controls"]) {
     const el = document.querySelector(sel);
     if (el) el.toggleAttribute("hidden", sttOff);
@@ -407,6 +404,11 @@ function applyFeatureGates() {
     ttsSettings.toggleAttribute("hidden", ttsOff || !ttsCheck?.checked);
   }
   document.body.classList.toggle("tts-disabled", ttsOff);
+  // A server with neither speech-to-text nor text-to-speech leaves the
+  // drawer with nothing to show, so its trigger goes away entirely
+  // rather than opening an empty panel.
+  const sheetBtn = document.getElementById("chat-settings-btn");
+  if (sheetBtn) sheetBtn.toggleAttribute("hidden", sttOff && ttsOff);
   refreshReplayButtonVisibility();
 
   const exportMenu = document.getElementById("chat-export-menu");
@@ -703,8 +705,8 @@ document.addEventListener("visibilitychange", () => {
 
 // Mode-toggle abort: when the user clicks the Transcript tab while a
 // chat reply is streaming (or a turn is queued behind it), tear the
-// work down. Symmetric with `switchToSession` / `newSession` /
-// `clearChat`: abort the controller, then reset the turn queue. We
+// work down. Symmetric with `switchToSession` / `newSession`: abort
+// the controller, then reset the turn queue. We
 // only act on the way *out* of Discussion.
 document.addEventListener("modechange", (e) => {
   if (e?.detail?.mode === "discussion") {

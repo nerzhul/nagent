@@ -8,6 +8,7 @@ import {
   onUnmounted,
 } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { safeHostOf } from "/static/chat/text.js";
+import { settledReasoningLabel } from "/static/chat/reasoning.js";
 
 // Shared `<dialog>`-based modal: slots title/body/actions, `open`
 // prop drives showModal()/close(), backdrop click and Esc emit
@@ -184,14 +185,34 @@ export const Markdown = {
 // chat/render.js and chat/tools.js handle exactly once — no per-bubble
 // listeners. The streaming island stays imperative (6c-2 design).
 
+// Reasoning pill. Same markup as `createLiveReasoningBlock` in
+// `chat/reasoning.js` (which owns the live streaming island), so the
+// hand-over from the stream to the committed bubble does not move or
+// restyle it: one calm line reading "Thought for 9s ›", collapsed.
 export const ReasoningDetails = {
   props: {
     text: { type: String, default: "" },
+    durationMs: { type: Number, default: null },
+  },
+  computed: {
+    label() {
+      return settledReasoningLabel(this.durationMs);
+    },
   },
   template: `
-    <details class="chat-message__reasoning">
-      <summary>Reasoning</summary>
-      <pre class="chat-message__reasoning-body">{{ text }}</pre>
+    <details class="chat-message__reasoning" data-live="false">
+      <summary>
+        <span class="rz__icon" aria-hidden="true">
+          <svg class="rz__spark" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false">
+            <path fill="currentColor"
+                  d="M12 3.2l1.9 4.7 4.7 1.9-4.7 1.9L12 16.9l-1.9-5.2-4.7-1.9 4.7-1.9L12 3.2zM18.4 15.2l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9.9-2.2z"/>
+          </svg>
+        </span>
+        <span class="rz__label">{{ label }}</span>
+        <span class="rz__chev" aria-hidden="true">›</span>
+      </summary>
+      <div class="chat-message__reasoning-body" tabindex="0"
+           aria-label="Model reasoning">{{ text }}</div>
     </details>`,
 };
 

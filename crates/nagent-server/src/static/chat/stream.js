@@ -10,9 +10,7 @@ import {
 import { $ } from "/static/chat/dom.js";
 import {
   loadHistory,
-  loadSessions,
   saveHistory,
-  sortedSessions,
   touchSession,
 } from "/static/chat-sessions.js";
 import { getServerSessionId } from "/static/chat/server-session.js";
@@ -20,6 +18,7 @@ import { appendMessageToServer } from "/static/chat/server-sync.js";
 import { refreshExportMenuVisibility } from "/static/chat/session-export.js";
 import { toWireMessages } from "/static/chat-fork-core.js";
 import { getTtsSettings, sanitizeForTts } from "/static/chat/tts.js";
+import { createLiveReasoningBlock } from "/static/chat/reasoning.js";
 
 // Stream cluster (6c-2): the SSE reply loop, the turn queue, the
 // in-flight handle (kept in `chatRuntime`, not in the reactive store —
@@ -44,9 +43,6 @@ const setAssistantToolPending = (...a) => chatRuntime.deps.setAssistantToolPendi
 const finalizeAssistantForToolResult = (...a) => chatRuntime.deps.finalizeAssistantForToolResult(...a);
 const activeSessionId = () => chatRuntime.deps.activeSessionId();
 const renderSessionList = (...a) => chatRuntime.deps.renderSessionList(...a);
-const deleteSession = (...a) => chatRuntime.deps.deleteSession(...a);
-const switchToSession = (...a) => chatRuntime.deps.switchToSession(...a);
-const newSession = (...a) => chatRuntime.deps.newSession(...a);
 const maybeBuildLocationBlock = () => chatRuntime.deps.maybeBuildLocationBlock();
 const maybeBuildTimezoneBlock = () => chatRuntime.deps.maybeBuildTimezoneBlock();
 const getAudioCapture = () => chatRuntime.deps.getAudioCapture?.();
@@ -173,6 +169,11 @@ export async function streamReply(sessionId, userText, opts = {}) {
 
   let accumulated = "";
   let accumulatedReasoning = "";
+  // The reasoning pill is created on the first `delta.reasoning` and is
+  // kept in a local handle: re-reading it from the DOM on every token
+  // would restart its pulse animation and lose the live counter.
+  let reasoningTrace = null;
+  const streamStartedAt = Date.now();
   let finalSource = "";
   let streamingStarted = false;
   try {
@@ -278,21 +279,12 @@ export async function streamReply(sessionId, userText, opts = {}) {
             : "";
           if (reasoningDelta.length > 0) {
             accumulatedReasoning += reasoningDelta;
-            if (!assistantEl.querySelector(".chat-message__reasoning")) {
-              const details = document.createElement("details");
-              details.className = "chat-message__reasoning";
-              details.open = true;
-              const summary = document.createElement("summary");
-              summary.textContent = "Reasoning";
-              details.appendChild(summary);
-              const pre = document.createElement("pre");
-              pre.className = "chat-message__reasoning-body";
-              details.appendChild(pre);
-              assistantEl._reasoningEl = details;
-              assistantEl.insertBefore(details, assistantEl.firstChild);
+            if (!reasoningTrace) {
+              reasoningTrace = createLiveReasoningBlock(streamStartedAt);
+              assistantEl._reasoningEl = reasoningTrace.el;
+              assistantEl.insertBefore(reasoningTrace.el, assistantEl.firstChild);
             }
-            const reasoningEl = assistantEl.querySelector(".chat-message__reasoning-body");
-            if (reasoningEl) reasoningEl.textContent = accumulatedReasoning;
+            reasoningTrace.append(reasoningDelta);
             if (!streamingStarted) {
               streamingStarted = true;
               setStreamState({ text: "Reasoning…", cls: "connecting" });
@@ -303,6 +295,9 @@ export async function streamReply(sessionId, userText, opts = {}) {
             scrollMessagesToBottom();
           }
           if (contentDelta.length > 0) {
+            // The answer started: the reasoning pill stops "Thinking…"
+            // and freezes the duration it took, like a settled turn.
+            if (reasoningTrace) reasoningTrace.settle();
             if (!streamingStarted) {
               streamingStarted = true;
               setStreamState({ text: "Streaming…", cls: "connecting" });
@@ -321,6 +316,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
       }
     }
     finalSource = accumulated;
+    if (reasoningTrace) reasoningTrace.finish();
     if (finalSource.length === 0 && accumulatedReasoning.length > 0) {
       finalSource = "[reasoning only — no answer received]";
       const note = document.createElement("p");
@@ -372,6 +368,11 @@ export async function streamReply(sessionId, userText, opts = {}) {
     const targetSessionId = inf?.sessionId || sessionId;
     const h = loadHistory(targetSessionId);
     const assistantMessageId = mintMessageId();
+    // The pill's duration is persisted with the trace so a reload shows
+    // "Thought for 9s" instead of the generic "Reasoning" label.
+    const reasoningMs = accumulatedReasoning
+      ? Math.max(0, Date.now() - streamStartedAt)
+      : undefined;
     h.push({
       id: assistantMessageId,
       role: "assistant",
@@ -380,6 +381,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
       model,
       version: 1,
       reasoning: accumulatedReasoning ? accumulatedReasoning : undefined,
+      reasoningMs,
     });
     saveHistory(targetSessionId, h);
     if (assistantEl) {
@@ -396,6 +398,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
       content: finalSource,
       model,
       reasoning: accumulatedReasoning ? accumulatedReasoning : undefined,
+      reasoningMs,
     }).then((assignedId) => {
       if (assignedId && assignedId !== assistantMessageId) {
         const h2 = loadHistory(targetSessionId);
@@ -456,18 +459,4 @@ export function receiveTranscript(text) {
 
 export function stop() {
   if (chatRuntime.inflight) chatRuntime.inflight.controller.abort();
-}
-
-export async function clearChat() {
-  if (!(await window.nagentConfirm("Clear the conversation?"))) return;
-  const sid = activeSessionId();
-  if (chatRuntime.inflight) chatRuntime.inflight.controller.abort();
-  resetTurnQueue();
-  deleteSession(sid);
-  const remaining = sortedSessions(loadSessions());
-  if (remaining.length > 0) {
-    switchToSession(remaining[0].id);
-  } else {
-    newSession();
-  }
 }

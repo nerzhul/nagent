@@ -553,7 +553,7 @@ async fn chat_js_aborts_inflight_reply_on_mode_toggle() {
     // The listener must (a) only act on the way *out* of Discussion
     // (otherwise switching back would abort nothing-and-everything),
     // and (b) actually abort the controller + drop the queue — same
-    // teardown shape as `switchToSession` / `newSession` / `clearChat`.
+    // teardown shape as `switchToSession` / `newSession`.
     assert!(
         body.contains("e?.detail?.mode === \"discussion\"")
             && body.contains("inf.controller.abort()")
@@ -2498,5 +2498,382 @@ async fn welcome_view_and_css_carry_widget_contract() {
     assert!(
         block.contains(".welcome-grid") && block.contains("grid-template-columns: 1fr"),
         "the 720px media query no longer collapses .welcome-grid to a single column — mobile users get a horizontally cramped widget grid."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_settings_live_in_one_drawer_not_a_duplicated_bar() {
+    // The Discussion view used to print the speech language,
+    // translate-to-English and read-aloud controls twice: once in a
+    // permanent `.chat-audio` bar above the conversation and once inside
+    // the `Advanced` disclosure. The second copy was unreachable behind a
+    // `<summary>` and both ate vertical space the transcript needed.
+    //
+    // The contract now: exactly one instance of each control, all of
+    // them inside `#chat-sheet` (the right-hand drawer opened by
+    // `#chat-settings-btn`). A duplicated id would make
+    // `getElementById` resolve to the first copy while the visible one
+    // is the second — the classic "the picker does nothing" bug.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let sheet_open = html
+        .find("id=\"chat-sheet\"")
+        .expect("index.html lost the #chat-sheet drawer shell");
+    // The speech controls are the last block of `#chat-sheet`, so the
+    // slice runs to the message list that follows the drawer.
+    let sheet_close = html[sheet_open..]
+        .find("id=\"chat-messages\"")
+        .map(|p| sheet_open + p)
+        .expect("the #chat-messages list must follow the drawers");
+    let sheet = &html[sheet_open..sheet_close];
+
+    for id in [
+        "chat-lang-select",
+        "chat-translate-check",
+        "chat-tts-check",
+        "chat-tts-voice-en",
+        "chat-tts-voice-fr",
+        "chat-tts-speed",
+        "chat-tts-autoplay",
+        "chat-tts-stop-on-send",
+        "chat-tts-test",
+    ] {
+        let needle = format!("id=\"{id}\"");
+        assert_eq!(
+            html.matches(&needle).count(),
+            1,
+            "`{id}` must appear exactly once in index.html — a duplicate makes \
+             `getElementById` resolve to the hidden copy and the visible control \
+             stops working"
+        );
+        assert!(
+            sheet.contains(&needle),
+            "`{id}` must live inside the #chat-sheet drawer"
+        );
+    }
+
+    // The trigger and the close affordances the controller binds to.
+    for id in [
+        "chat-settings-btn",
+        "chat-sheet-scrim",
+        "chat-sheet-panel",
+        "chat-sheet-close",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "index.html is missing `{id}` — chat-settings-sheet.js binds it by id"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reasoning_pill_shows_a_duration_and_stays_collapsed() {
+    // Reasoning traces used to render as an always-open `<details>` whose
+    // summary was the bare word "Reasoning": every reasoning turn dumped a
+    // wall of chain-of-thought above the answer. The pill now reads
+    // "Thinking… 6s" while the model works and "Thought for 9s" once the
+    // answer starts, collapsed by default.
+    let base = serve_once().await;
+    let js = reqwest::get(format!("{base}/static/chat/reasoning.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    assert!(
+        js.contains("chat-message__reasoning") && js.contains("rz__label"),
+        "chat/reasoning.js lost the pill markup — the live and settled traces \
+         would render with two different DOM shapes and jump at stream end"
+    );
+    assert!(
+        js.contains("\"Thinking…\"") && js.contains("Thought for "),
+        "chat/reasoning.js must keep both labels: the live one and the settled \
+         \"Thought for <duration>\" one"
+    );
+    assert!(
+        js.contains("details.open = false"),
+        "the reasoning pill must start collapsed — an open one puts a wall of \
+         chain-of-thought above every answer"
+    );
+
+    // The streaming island has to persist the duration, otherwise a reload
+    // loses the "Thought for 9s" label and falls back to "Reasoning".
+    let stream = reqwest::get(format!("{base}/static/chat/stream.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        stream.contains("reasoningMs"),
+        "chat/stream.js no longer persists `reasoningMs` with the trace — the \
+         duration disappears from the pill after a page reload"
+    );
+    let sync = reqwest::get(format!("{base}/static/chat/server-sync.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        sync.contains("reasoning_ms"),
+        "chat/server-sync.js no longer mirrors the reasoning duration to the \
+         server, so reloading a synced session loses the pill duration"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn combo_rehosted_select_never_paints_a_second_dropdown() {
+    // Regression guard for the "two language pickers" bug in the chat
+    // settings drawer. `mountCombo` (vue-components.js) re-hosts the
+    // `<select>` inside a `.combo` span and sets `hidden` on it: the
+    // combo button is the visible control and the select is only the
+    // value holder. An author rule that gives the re-hosted select a
+    // `display` (or lets a width/padding make it paint) puts a second,
+    // native dropdown underneath the combo, which is what the drawer
+    // did.
+    //
+    // The contract: the drawer's field styles the combo, and it
+    // explicitly keeps a `[hidden]` select out of the layout.
+    let base = serve_once().await;
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    assert!(
+        css.contains(".chat-sheet__field select[hidden]"),
+        "style.css lost the `.chat-sheet__field select[hidden]` guard. \
+         `mountCombo` hides the native select it re-hosts, and without this \
+         rule the drawer paints both the combo button and the raw select — \
+         the duplicate language dropdown."
+    );
+    assert!(
+        css.contains(".chat-sheet__field .combo"),
+        "style.css no longer sizes/thins the `.combo` wrapper inside a drawer \
+         field, so the combo button and the label stop sharing one column."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_header_keeps_status_and_icon_buttons_and_drops_clear() {
+    // The Discussion header is sticky and holds exactly: the model/status
+    // pill and two equal icon buttons (export, settings). The Clear
+    // button moved to the sidebar session row, so it must not come back —
+    // a second destructive affordance in the header duplicates the
+    // session list's own action and is far from the session it deletes.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let header_start = html
+        .find("<header class=\"chat-header\">")
+        .expect("index.html lost the Discussion header");
+    let header_end = html[header_start..]
+        .find("</header>")
+        .map(|p| header_start + p)
+        .expect("the Discussion header is never closed");
+    let header = &html[header_start..header_end];
+
+    assert!(
+        !header.contains("id=\"chat-clear\""),
+        "the Clear button is back in the Discussion header — clearing is a \
+         per-session action and belongs on the sidebar session row"
+    );
+    for id in [
+        "chat-status",
+        "chat-export-menu",
+        "chat-settings-btn",
+        "chat-docs-btn",
+        "chat-env-btn",
+    ] {
+        assert!(
+            header.contains(&format!("id=\"{id}\"")),
+            "the Discussion header lost `{id}`"
+        );
+    }
+    // Both buttons must share one chrome so the row reads as equal
+    // controls rather than a text button next to an icon.
+    // Every header control must share one chrome so the row reads as a
+    // quiet cluster rather than a text button next to a row of icons.
+    assert!(
+        header.contains("chat-icon-menu") && header.matches("chat-icon-btn").count() >= 4,
+        "the header's export menu, documents, environment and settings \
+         triggers no longer share the `.chat-icon-btn` chrome"
+    );
+
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let header_rule = css
+        .find(".chat-header {")
+        .expect("style.css lost the .chat-header rule");
+    let rule = &css[header_rule..header_rule + 700.min(css.len() - header_rule)];
+    assert!(
+        rule.contains("position: sticky"),
+        ".chat-header is no longer sticky — the LLM status pill and the \
+         settings button scroll away from the bottom of a long answer"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn export_and_settings_icon_buttons_share_one_box_model() {
+    // The export menu is a `<details>` whose `<summary>` carries
+    // `.chat-icon-btn`. A `<summary>` defaults to `display: list-item`,
+    // so it ignored the flex centring the class sets and kept the
+    // `list-item` box — the export button then read as a squarer, off-
+    // centre button next to the settings one. Both must declare the
+    // same inline-flex box.
+    let base = serve_once().await;
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let rule_at = css
+        .find(".chat-icon-menu > summary {")
+        .expect("style.css lost the `.chat-icon-menu > summary` rule");
+    let rule = &css[rule_at..rule_at + 320.min(css.len() - rule_at)];
+    assert!(
+        rule.contains("display: inline-flex")
+            && rule.contains("align-items: center")
+            && rule.contains("justify-content: center"),
+        "the export menu's `<summary>` no longer re-declares the flex box. \
+         A `<summary>` defaults to `display: list-item`, which ignores the \
+         `.chat-icon-btn` centring and gives the export button a different \
+         shape from the settings button beside it."
+    );
+    // `::marker` is the standard hook; the WebKit pseudo-element alone
+    // leaves the triangle in Firefox once `display` is not `list-item`.
+    assert!(
+        css.contains(".chat-icon-menu > summary::marker"),
+        "the disclosure marker is no longer reset on the export summary"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn documents_and_integrations_live_in_header_drawers() {
+    // The documents panel and the integrations list used to occupy the
+    // Discussion view permanently: the documents in a left rail that
+    // cost 260px on every screen, the integrations in a `<details>` under
+    // the composer. Both are now right-hand drawers opened from two
+    // small header buttons that sit before the export menu, so the
+    // conversation owns the full width.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    for id in [
+        "chat-docs",
+        "chat-docs-panel",
+        "chat-docs-btn",
+        "chat-env",
+        "chat-env-panel",
+        "chat-env-btn",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "index.html is missing `{id}` — chat-settings-sheet.js binds it by id"
+        );
+    }
+
+    // No rail any more: the drawers are absolutely positioned over the
+    // view, so a surviving `.chat-sidebar` would push the conversation.
+    assert!(
+        !html.contains("chat-sidebar"),
+        "the documents rail markup is back in index.html — the panel now \
+         lives in the `#chat-docs` drawer"
+    );
+    // The integrations section must not be a `<details>` again: a
+    // closed disclosure is invisible and cannot host the drawer chrome.
+    assert!(
+        !html.contains("<details id=\"chat-integrations\""),
+        "`#chat-integrations` is a `<details>` again — integrations.js now \
+         refreshes it from the drawer's `draweropen` event"
+    );
+
+    // Header order: documents, environment, then export and settings.
+    let header_start = html
+        .find("<header class=\"chat-header\">")
+        .expect("index.html lost the Discussion header");
+    let header = &html[header_start..];
+    let docs_at = header.find("id=\"chat-docs-btn\"").unwrap();
+    let env_at = header.find("id=\"chat-env-btn\"").unwrap();
+    let export_at = header.find("id=\"chat-export-menu\"").unwrap();
+    assert!(
+        docs_at < env_at && env_at < header.find("id=\"chat-settings-btn\"").unwrap(),
+        "the documents and environment buttons must sit between the status \
+         pill and the export/settings pair"
+    );
+    assert!(
+        export_at < header.find("id=\"chat-settings-btn\"").unwrap(),
+        "the export menu must stay before the settings trigger"
+    );
+
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        css.contains(".chat-sheet__panel--narrow"),
+        "style.css lost the narrow drawer variant the documents `#chat-docs` \
+         panel declares"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn user_bubble_hugs_the_right_edge_of_the_reading_column() {
+    // `.chat-messages > *` centres every turn on the reading column.
+    // The user's bubble is the one element that must not be centred: it
+    // is the only right-aligned voice, and `margin-right: auto` (the
+    // previous override) kept it dead centre because it re-balanced the
+    // centring margin.
+    let base = serve_once().await;
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let rule_at = css
+        .find(".chat-messages > .chat-user {")
+        .expect("style.css lost the `.chat-messages > .chat-user` override");
+    let rule = &css[rule_at..rule_at + 300.min(css.len() - rule_at)];
+    assert!(
+        rule.contains("margin-left: auto") && rule.contains("margin-right: 0"),
+        "the user bubble does not hug the right edge of the reading column. \
+         `margin-right: auto` re-centres it against the `margin-inline: auto` \
+         every turn inherits, leaving the user's turn dead centre instead of \
+         on the right."
+    );
+    assert!(
+        rule.contains("width: fit-content"),
+        "the user bubble lost `width: fit-content` — a short reply would \
+         stretch across the whole column"
     );
 }

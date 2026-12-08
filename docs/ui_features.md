@@ -268,9 +268,14 @@ service's `voice.toml`), the `applyFeatureGates()` function in `chat.js`
 hides every STT
 control up-front: the Transcript Record button, language picker,
 translate-to-EN and auto-stop checkboxes, the transcript voice
-oscilloscope, the Discussion mic button, language picker,
-translate-to-EN, backend chip, inline voice oscilloscope, and the
+oscilloscope, the Discussion mic button, the Discussion language
+picker, translate-to-EN and backend chip (all inside the chat settings
+drawer, §4.3), inline voice oscilloscope, and the
 parent `.chat-audio` and `#view-transcript > .controls` sections.
+The `#chat-settings-btn` trigger is hidden only when STT **and** TTS are
+both off, since the same drawer also holds the read-aloud controls —
+a TTS-only server keeps it. `.chat-audio` wraps only the language
+section inside the drawer for exactly that reason.
 The body gets a `stt-disabled` class as defence-in-depth. The
 `Ctrl+Shift+R` (Transcript, in `shortcuts.js`) and `Ctrl+Shift+D`
 (Discussion, in `chat.js`) keyboard shortcuts are gated the same
@@ -359,8 +364,11 @@ Implemented by `crates/nagent-server/src/static/app.js`. The DOM lives under
 
 Implemented by `crates/nagent-server/src/static/chat.js` (thin coordinator)
 plus the `static/chat/` module cluster (sessions, stream, render, tools,
-slash commands, …). The DOM lives under `<main id="view-discussion">`. The mode is
-fronted by a documents panel (`.chat-sidebar`) and a chat-main area.
+slash commands, …). The DOM lives under `<main id="view-discussion">`, which
+holds a chat-main area and nothing else: the documents panel, the
+integration rows and the speech controls all live in right-hand drawers
+(§4.2b) opened from the chat header, so the conversation gets the full
+width instead of losing a fixed 260px rail on every screen.
 
 ### 4.1 Chat sessions (app sidebar sub-section)
 
@@ -393,6 +401,38 @@ fronted by a documents panel (`.chat-sidebar`) and a chat-main area.
 
 ### 4.2 Header / model picker
 
+- **Layout**: the conversation is not a framed panel. Turns flow on the
+  page background inside one reading column (`--chat-read`, 60rem,
+  applied by `.chat-messages > *` and by `#chat-form`), so the composer
+  sits on the same axis as the prose. The assistant answers as
+  borderless markdown with a right gutter reserved for its
+  hover-revealed affordances; the user turn is a quiet accent-tinted
+  bubble (`16px 16px 4px 16px`). The composer is a sticky capsule with
+  the textarea on top and the action row below, and it owns the focus
+  ring (`#chat-form:focus-within`) since neither the textarea nor the
+  capsule draws a border of its own.
+- **Pinned header**: `.chat-header` is `position: sticky` at the top of
+  `.chat-main` with a translucent blurred fill, so `#chat-status` (the
+  LLM status pill) and the export / settings buttons stay reachable at
+  the bottom of a long answer instead of forcing a scroll back up.
+- Header controls, in order: the status pill (right-aligned by
+  `margin-left: auto`), then four equal icon buttons sharing the
+  `.chat-icon-btn` chrome — `#chat-docs-btn`, `#chat-env-btn`,
+  `#chat-export-menu` and `#chat-settings-btn`. The two drawer triggers
+  are hidden until their feature is available: `#chat-docs-btn` by the
+  `documents` flag (`documents.js`), `#chat-env-btn` by the integration
+  probe (`integrations.js`). There is **no Clear button**: clearing is a
+  per-session action and lives on the session row in the sidebar chat
+  list (§4.1), next to the session it would delete.
+- `#chat-docs-btn` (`.chat-icon-btn`): opens the documents drawer
+  (§4.2b), which hosts the attachment panel of §4.2a.
+- `#chat-env-btn` (`.chat-icon-btn`): opens the environment drawer
+  (§4.2b), which hosts the integrations rows of §4.4.
+- `#chat-settings-btn` (`.chat-icon-btn`): opens the chat settings
+  drawer, see §4.3.
+- `#chat-export-menu` (`.chat-icon-menu`, a `<details>` whose
+  `<summary>` is the icon button): the per-session export menu; hidden
+  until the first message lands.
 - `#chat-model` populated from `feature("llm_models")`, which is
   populated server-side from the upstream `/v1/models` query inside
   the `GET /api/features` response (see `crates/nagent-server/src/http/features.rs`
@@ -402,7 +442,6 @@ fronted by a documents panel (`.chat-sidebar`) and a chat-main area.
   feature-flag payload exclusively. The server bounds the upstream
   fetch with `UPSTREAM_MODELS_TIMEOUT` (3s) and collapses to
   `[default_model]` on any failure so the dropdown is never empty.
-- `#chat-clear` wipes the current session.
 - `#chat-status` mirrors the same status-pill semantics as Transcript.
 - `#chat-location-pill`: lives in the prompt bar next to the model
   picker (not in the header). With no cached position its click runs
@@ -411,57 +450,130 @@ fronted by a documents panel (`.chat-sidebar`) and a chat-main area.
   Privacy & context section for location management (see §4.4a).
   Hidden outright when `window.isSecureContext === false`.
 
-### 4.3 Audio controls (Discussion-specific)
+### 4.2b Chat drawers (`#chat-docs`, `#chat-env`, `#chat-sheet`)
 
-- `#chat-lang-select`: same values as the Transcript picker, preselected
-  from the browser locale on first load.
-- `#chat-translate-check`: same semantics as the Transcript checkbox.
-- `#chat-tts-check` / `#chat-tts-label` (hidden when the server reports
-  `features.tts = false`): toggles read-aloud.
-  Created lazily from a user gesture to satisfy the browser's
-  autoplay policy. The `applyFeatureGates()` function in
-  `chat.js` keeps the label and the `#chat-tts-settings` drawer
-  hidden when the runtime flag is off, so an operator whose voice
-  service runs with `[tts].enabled = false` never sees a
-  "Read aloud" surface at all.
-- `#chat-record-btn`: SVG mic/stop icons. Title says
-  `Start voice recording (Ctrl+Shift+D)`.
-- `#chat-backend-info`: backend info chip.
+All three right-hand panels are the same component: a `.chat-sheet` shell
+spanning the view, holding a `.chat-sheet__scrim` and a
+`.chat-sheet__panel` aside. One controller owns them all —
+`static/chat-settings-sheet.js`, exposed as
+`window.__nagentDrawers = { open, close, closeAll, isOpen }` — keyed by a
+small `DRAWERS` descriptor array (`docs`, `env`, `settings`).
 
-### 4.4 Advanced panel (`<details class="chat-advanced">`)
+- **One at a time**: they slide in from the same edge, so opening one
+  closes the others. Esc, the scrim, the `×` close button and a mode
+  change all close; Tab is trapped inside the open panel and focus
+  returns to the trigger on close.
+- **`draweropen` event**: the controller dispatches
+  `document`-scoped `CustomEvent("draweropen", { detail: { name } })` on
+  every open. Consumers that render lazily subscribe to it instead of
+  watching `data-open`; `integrations.js` refreshes the service list on
+  `name === "env"` this way.
+- **`#chat-docs`** (`.chat-sheet__panel--narrow`, 320px): the attachment
+  panel of §4.2a. `documents.js` still resolves `#documents-panel` by id
+  and gates `#chat-docs-btn` from the `documents` feature flag — hiding
+  the trigger rather than the panel, so the drawer can never be opened
+  with an empty body.
+- **`#chat-env`**: the `#chat-integrations` rows of §4.4 plus the
+  server-side tool list.
+- **`#chat-sheet`**: the speech controls of §4.3.
 
-Folded into the main `<details>` rather than its own nested one.
-When `feature("llm") === false` (LLM proxy not wired on this
-server) the whole panel is hidden and the `#chat-disabled-notice`
-is shown instead (`disabledNoticeEl` / `applyFeatureGates` in `chat.js`),
-so the picker never offers an unusable list. A reachable upstream that returns no models still
-keeps the panel visible — the server falls back to
-`[default_model]` and the user sees at least the configured model.
+### 4.3 Chat settings drawer (`#chat-sheet`)
 
-After the Settings tab rework (plan: settings-tab-rework) this
-panel wraps **only** the two surfaces that need to stay close to
-the chat composer: TTS voice configuration (chat-coupled, never
-synced to the server) and the per-user Integrations drawer
-(auth-protected credentials). Everything that used to live here —
-additional instructions, temperature, geolocation controls,
-timezone opt-in, reply-language picker — moved to the new
-Settings tab (§4.4a) where it gets proper DB-backed persistence.
+The Discussion view's speech controls live in **one** right-hand
+drawer, opened by the sliders button of the chat header
+(`#chat-settings-btn`, `.chat-icon-btn`). Before the drawer these
+controls were printed twice in the same view — a permanent
+`.chat-audio` bar above the conversation plus a second copy inside the
+`Advanced` disclosure — so the view carried two pickers for one choice
+and the conversation lost the vertical space.
 
-- **TTS sub-panel** (`#chat-tts-settings`, hidden when read-aloud is
-  off or when the server reports `features.tts = false`):
-  - `#chat-tts-voice-en` and `#chat-tts-voice-fr` populated dynamically
-    from `GET /v1/audio/voices` (only installed voices are shown).
-  - `#chat-tts-speed` slider labelled `0.5x…1.5x`. Piper's
-    `length_scale` is inverted (smaller = faster); the displayed value
-    is the human-facing multiplier and the wire value is the inverse
-    mapping computed in `chat.js`.
-  - `#chat-tts-autoplay` (default checked): auto-play the next response.
-  - `#chat-tts-stop-on-send` (default checked): cut off the previous
-    reply's audio when a new turn starts.
-  - `#chat-tts-test`: synthesises a fixed sample phrase and plays it
-    through the same Web Audio queue the LLM replies use, without
-    involving the LLM proxy.
-- **Integrations drawer** (`#chat-integrations`, hidden until
+- **Lifecycle**: the controller is
+  `crates/nagent-server/src/static/chat-settings-sheet.js`
+  (`window.__nagentDrawers`, the controller shared with the documents and
+  environment drawers — §4.2b). The shell and
+  the panel stay mounted; `data-open="true"` on `#chat-sheet` drives
+  both the slide-in (`transform` on `.chat-sheet__panel`) and the scrim
+  fade, so closing mid-open retracts from wherever the transition got
+  to. Esc and a scrim click close it; Tab is trapped inside the panel
+  (it is `role="dialog" aria-modal="true"`); focus returns to the
+  trigger on close; leaving Discussion closes it without restoring
+  focus. The trigger carries `aria-expanded` / `aria-controls`.
+- **Feature gates**: `applyFeatureGates()` in `chat.js` hides the
+  trigger only when the server reports **both** `features.stt = false`
+  and `features.tts = false` — a TTS-only server keeps the drawer for
+  the read-aloud section alone. The language section keeps the
+  `.chat-audio` class exactly because the existing STT gate hides that
+  one block, leaving the TTS section visible.
+- **Speech recognition section** (`.chat-audio`, inside the drawer):
+  - `#chat-lang-select`: same values as the Transcript picker,
+    preselected from the browser locale on first load
+    (`lang-preselect.js` via `chat/location.js::bootLocationUi`).
+  - `#chat-translate-check`: same semantics as the Transcript checkbox.
+  - `#chat-backend-info`: backend info chip.
+- **Read aloud section**:
+  - `#chat-tts-check` / `#chat-tts-label` (hidden when the server
+    reports `features.tts = false`): toggles read-aloud. Created lazily
+    from a user gesture to satisfy the browser's autoplay policy.
+    `applyFeatureGates()` keeps the label and `#chat-tts-settings`
+    hidden when the runtime flag is off, so an operator whose voice
+    service runs with `[tts].enabled = false` never sees a "Read aloud"
+    surface at all.
+  - `#chat-tts-settings` (hidden when read-aloud is off):
+    - `#chat-tts-voice-en` and `#chat-tts-voice-fr` populated
+      dynamically from `GET /v1/audio/voices` (only installed voices).
+    - `#chat-tts-speed` slider labelled `0.5x…1.5x`. Piper's
+      `length_scale` is inverted (smaller = faster); the displayed value
+      is the human-facing multiplier and the wire value is the inverse
+      mapping computed in `chat.js`.
+    - `#chat-tts-autoplay` (default checked): auto-play next response.
+    - `#chat-tts-stop-on-send` (default checked): cut off the previous
+      reply's audio when a new turn starts.
+    - `#chat-tts-test`: synthesises a fixed sample phrase and plays it
+      through the same Web Audio queue the LLM replies use, without
+      involving the LLM proxy.
+- **Ids are unchanged on purpose**: `chat.js` (audio capture wiring, TTS
+  boot), `chat/tts.js`, `chat/location.js` and `lang-preselect.js` all
+  resolve these nodes by id, so only their position in the DOM moved.
+  `static_assets.rs::chat_settings_live_in_one_drawer_not_a_duplicated_bar`
+  pins both facts: every id appears exactly once and inside the drawer.
+- **One dropdown per field**: the `<select>` elements inside the drawer
+  are re-hosted by the shared combo enhancer (`mountCombo` in
+  `vue-components.js`), which moves each select inside a `.combo` span
+  and sets `hidden` on it — the `.combo-btn` is the visible control.
+  The drawer's CSS therefore styles `.chat-sheet__field .combo` and
+  carries a `.chat-sheet__field select[hidden] { display: none }` guard;
+  without it the raw native select paints underneath the combo and the
+  drawer shows two language pickers.
+  `static_assets.rs::combo_rehosted_select_never_paints_a_second_dropdown`
+  guards that rule.
+- `#chat-record-btn` (SVG mic/stop icons, title
+  `Start voice recording (Ctrl+Shift+D)`) stays in the composer.
+
+### 4.4 Integrations section (`#chat-integrations`)
+
+The `Advanced` disclosure is gone: its last remaining rows
+(`#chat-integrations`) now sit in the environment drawer (`#chat-env`,
+§4.2b) opened by `#chat-env-btn`, and everything else it used to hold
+moved to the chat settings drawer (§4.3) or to the Settings tab (§4.4a).
+An empty `<details class="chat-advanced" hidden>` shell stays in the
+markup because `chat.js` still looks `.chat-advanced` up when the LLM
+proxy is off.
+
+The section is a plain `<div>`, not a `<details>`: it used to refresh from
+the disclosure's `toggle` event, and now listens for the controller's
+`draweropen` event with `detail.name === "env"` instead. Visibility still
+moves to the header button — when the row list is unavailable the section
+is hidden *and* `#chat-env-btn` is hidden, so the drawer cannot open onto
+an empty body.
+
+When `feature("llm") === false` (LLM proxy not wired on this server)
+the chat header is hidden and `#chat-disabled-notice` is shown instead
+(`disabledNoticeEl` / `loadModels` in `chat.js`), so the picker never
+offers an unusable list. A reachable upstream that returns no models
+still keeps the picker visible — the server falls back to
+`[default_model]`.
+
+- **Integrations rows** (`#chat-integrations`, hidden until
   `auth.enabled = true` AND the user is logged in): one row per
   registered service with an icon, label, "Configured" /
   "Not configured" status pill, and a Configure / Edit button.
@@ -470,9 +582,10 @@ Settings tab (§4.4a) where it gets proper DB-backed persistence.
   `<input type="url">` for `url` fields). PUT sends the values to
   `PUT /api/integrations/:id/credentials` (CSRF-protected); a
   separate Remove button issues `DELETE`. The v1 framework ships
-  with an empty registry so the drawer shows "No integrations
+  with an empty registry so the panel shows "No integrations
   available yet" until follow-up PRs add concrete `ServiceDef`
-  entries — the HTTP surface is fully wired in advance.
+  entries — the HTTP surface is fully wired in advance. The same
+  services are configured from Settings → Integrations (§4.4a).
 
 ### 4.4a Settings tab (`<main id="view-settings">`)
 
@@ -869,8 +982,8 @@ with a tool that has no widget renderer has no widget inset, and so on.
   - Clicking a *different* bubble's button while another is playing
     → stop the previous one, start the new one.
   - The button auto-enables the master `#chat-tts-check` if it was
-    off, so a first-time user does not need to open the
-    Discussion-view Advanced disclosure first.
+    off, so a first-time user does not need to open the chat settings
+    drawer (§4.3) first.
 - Clicking the button re-synthesises the bubble's prose through the
   same Piper-backed audio queue as live replies (see §4.9). The
   button is hidden again if the user starts a new turn while the
@@ -884,28 +997,52 @@ with a tool that has no widget renderer has no widget inset, and so on.
   forwards it verbatim; `streamReply` accumulates it into
   `accumulatedReasoning` and renders it as a
   `<details class="chat-message__reasoning">` pill at the **top**
-  of the assistant bubble (above the markdown prose), collapsed by
-  default. The pill is tracked on `bubbleEl._reasoningEl` so
-  `applyMarkdown`'s per-tick `innerHTML` reset re-mounts it at the
-  top on every content token (`insertBefore(_reasoningEl,
-  firstChild)` — the `chat-message--markdown` class lives on the
-  bubble itself, not a child, so `querySelector` would never match
-  it).
+  of the assistant bubble (above the markdown prose).
+- **One calm row, not a box.** The pill is a borderless inline row —
+  sparkle icon, label, live counter, chevron — collapsed by default.
+  The DOM is built by `crates/nagent-server/src/static/chat/reasoning.js`
+  for the live stream and by the `ReasoningDetails` component
+  (`vue-components.js`) for committed bubbles; both emit the same
+  markup, so the hand-over at stream end neither moves nor restyles
+  it.
+- **Labels** (`reasoning.js`):
+  - while the model thinks and no content has arrived:
+    `Thinking…` plus the **live** counter (`6s`, `1m 04s`), and the
+    sparkle breathes (`data-live="true"`, collapsed under
+    `prefers-reduced-motion`). The label follows the latest thought
+    line (`lastReasoningLine`, one trimmed line, ≤ 110 chars) so a
+    long wait shows what the model is working on.
+  - once the first `delta.content` arrives: `settle()` freezes the
+    elapsed time and the label becomes `Thought for 9s`. A trace too
+    short to be worth saying (< 1s) falls back to a bare `Reasoning`.
+- `createLiveReasoningBlock` keeps the body text in a local handle and
+  writes the DOM only while the pill is open, so per-token updates cost
+  a single `textContent` on the label instead of rebuilding the pill.
+  The element is tracked on `bubbleEl._reasoningEl` so `applyMarkdown`'s
+  per-tick `innerHTML` reset re-mounts it at the top on every content
+  token (`insertBefore(_reasoningEl, firstChild)` — the
+  `chat-message--markdown` class lives on the bubble itself, not a
+  child, so `querySelector` would never match it).
 - While only reasoning is flowing, the stream-status pill shows
   "Reasoning…"; it switches to "Streaming…" on the first content
   token. TTS reads only `delta.content` — the chain-of-thought is
   never spoken aloud.
 - During a tool run the reasoning pill stays visible (CSS
-  exemption in `.chat-message--tool-pending`) but is force-collapsed
+  exemption in `.chat-message--tool-pending`) and is force-collapsed
   so it does not dominate the bubble.
 - **Persistence**: the trace is stored on the message record
   (`reasoning` field) in localStorage (`nagent.chat.session.<id>`),
   mirrored to the server via `POST /v1/chat/session/:sid/messages`
   (`AppendRequest.reasoning`), and persisted in the
-  `chat_messages.reasoning` column (migration 0017). On reload /
-  session switch, `renderHistory` → `appendBubble({ reasoning })`
-  re-creates the same collapsed `<details>` pill. The field is
-  omitted from the JSON when empty so older rows keep their shape.
+  `chat_messages.reasoning` column (migration 0017). The measured
+  duration rides along as `reasoningMs` in localStorage and as
+  `reasoning_ms` on the wire so a reload keeps `Thought for 9s`
+  instead of degrading to `Reasoning`; `chat/messages.js` carries the
+  field through the tool-round merge, and the client simply drops it
+  when the server ignores it. On reload / session switch,
+  `loadSessionIntoStore` → the view's `v-for` re-creates the same
+  collapsed pill. The `reasoning` field is omitted from the JSON when
+  empty so older rows keep their shape.
 - **Not re-sent to the LLM**: `toWireMessages` (chat-fork-core.js)
   projects history onto `{role, content, tool_calls?}` only — the
   reasoning trace is a display/export artifact, never part of the
@@ -915,6 +1052,10 @@ with a tool that has no widget renderer has no widget inset, and so on.
   `<details><summary>Reasoning</summary>` block above the answer
   in Markdown and HTML exports; the JSON export passes the
   `reasoning` field through untouched.
+- **Regression guard**:
+  `static_assets.rs::reasoning_pill_shows_a_duration_and_stays_collapsed`
+  pins the two labels, the collapsed default, and the duration round
+  trip.
 
 #### 4.6.7 Fork-from-here button (C5)
 
@@ -1147,7 +1288,7 @@ context as the user / assistant turns.
 The Discussion composer offers a paperclip / drag-and-drop affordance
 that uploads PDF / TXT / MD / LOG files to the existing
 `POST /v1/documents` endpoint and surfaces them as inline chips on
-the user bubble. Both the sidebar Documents panel (§4.4) and the
+the user bubble. Both the documents drawer (§4.2b) and the
 composer share the same per-session document store, so a doc uploaded
 from either surface appears in both.
 

@@ -271,7 +271,8 @@ const MessagesView = {
          :data-model="m.role === 'assistant' && m.model ? m.model : null">
       <EditMessageForm v-if="m.editing" :message-id="m.id" :initial="m.content || ''" :error="m.editError || ''" />
       <template v-else>
-        <ReasoningDetails v-if="m.role === 'assistant' && m.reasoning" :text="m.reasoning" />
+        <ReasoningDetails v-if="m.role === 'assistant' && m.reasoning"
+                          :text="m.reasoning" :duration-ms="m.reasoningMs ?? null" />
         <Markdown v-if="m.role === 'assistant'" :source="m.content || ''" />
         <template v-else>{{ m.content }}</template>
         <AttachmentsTray v-if="m.attachments?.length" :attachments="m.attachments" />

@@ -96,30 +96,31 @@ function readNagentConfig() {
 }
 
 export function initDocumentsPanel() {
-  // The `<details id="documents-panel">` lives inside
-  // `<main id="view-discussion">` which itself is inside
-  // `<template id="app-shell-template">` — auth.js clones the
-  // template into `#app-root` after the `/api/me` probe and
-  // dispatches an `app-shell-mounted` event. Bail out if the
-  // panel is not yet in the DOM; the listener below retries on
-  // mount.
+  // The `<details id="documents-panel">` lives inside the documents
+  // drawer (`#chat-docs`), which is itself inside
+  // `<template id="app-shell-template">` — auth.js clones the template
+  // into `#app-root` after the `/api/me` probe and dispatches an
+  // `app-shell-mounted` event. Bail out if the panel is not yet in the
+  // DOM; the listeners below retry on mount.
   const panel = document.getElementById("documents-panel");
   if (!panel) {
     // Panel not in the template — silently bail.
     return;
   }
-  // Respect the server's runtime flag (`/api/features`
-  // returns `documents: true` when `[documents].enabled = true`
-  // AND the auth DB is reachable). When the flag flips false, we
-  // hide the panel via CSS rather than removing it from the
-  // DOM — keeping the element in the tree lets the panel be
-  // re-shown without a DOM rebuild if the flag ever flips back
-  // to true (the panel already has all its descendants wired).
+  // Respect the server's runtime flag (`/api/features` returns
+  // `documents: true` when `[documents].enabled = true` AND the auth DB
+  // is reachable). The gate is on the header button that opens the
+  // drawer, not on the panel: the panel is one section of a drawer, and
+  // hiding it would leave an openable drawer with an empty body. With
+  // the trigger hidden the drawer can never be opened, and the element
+  // stays in the tree so a flag flip back to true needs no rebuild.
+  const trigger = document.getElementById("chat-docs-btn");
   if (!isDocumentsEnabled()) {
-    panel.hidden = true;
+    trigger?.setAttribute("hidden", "");
+    window.__nagentDrawers?.close("docs", { restoreFocus: false });
     return;
   }
-  panel.hidden = false;
+  trigger?.removeAttribute("hidden");
   wireDocumentsPanelEvents();
 }
 

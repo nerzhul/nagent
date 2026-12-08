@@ -44,9 +44,21 @@ function isAuthed() {
 }
 
 function setSectionVisible(visible) {
+  // `#chat-integrations` is only one section of the environment drawer:
+  // hiding it would leave the dialog openable with an empty body, so
+  // the gate moves to the header button that opens it. The drawer is
+  // closed when the section disappears so a stale panel cannot stay
+  // on screen.
   const el = document.getElementById(SECTION_ID);
-  if (!el) return;
-  el.hidden = !visible;
+  if (el) el.hidden = !visible;
+  const trigger = document.getElementById("chat-env-btn");
+  if (!trigger) return;
+  if (visible) {
+    trigger.removeAttribute("hidden");
+  } else {
+    trigger.setAttribute("hidden", "");
+    window.__nagentDrawers?.close("env", { restoreFocus: false });
+  }
 }
 
 async function fetchIntegrations() {
@@ -1989,10 +2001,12 @@ async function deleteCredentials(serviceId) {
 }
 
 function bindOpenRefresh() {
-  const section = document.getElementById(SECTION_ID);
-  if (!section) return;
-  section.addEventListener("toggle", () => {
-    if (!section.open) return;
+  // The integration rows used to live in a `<details>` and refreshed on
+  // its `toggle` event. They now sit in the environment drawer
+  // (`#chat-env`), which is a plain dialog, so the refresh is driven by
+  // the drawer controller's `draweropen` event instead.
+  document.addEventListener("draweropen", (e) => {
+    if (e?.detail?.name !== "env") return;
     renderList();
   });
 }

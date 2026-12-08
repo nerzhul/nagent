@@ -353,43 +353,59 @@
   </main>
 
   <main id="view-discussion" class="view" hidden>
-    <aside class="chat-sidebar" aria-label="Chat documents">
-      <!--
-        Documents panel. The chat session list itself moved into
-        `#app-sidebar` (see the `.sidebar-chats` block above); this
-        aside now only hosts the documents panel. The panel is a
-        <details> so it collapses by default and does not eat
-        vertical space when the user has not uploaded anything yet.
-        `documents.js` owns the panel behaviour; it is a no-op when
-        the server reports documents disabled (the `<details>` still
-        ships in the template so the build is identical across
-        configurations).
-      -->
-      <details id="documents-panel" class="documents-panel">
-        <summary class="documents-panel-summary">
-          <span>Documents</span>
-          <button id="documents-upload-btn" type="button"
-                  class="documents-upload-btn" aria-label="Upload document">+</button>
-          <input id="documents-upload-input" type="file"
-                 accept=".pdf,.txt,.md,.log" hidden multiple>
-        </summary>
-        <ul id="documents-list" class="documents-list" role="list">
-          <li v-for="doc in docs" :key="doc.id" class="documents-item"
-              :class="{ 'is-removing': removingIds.includes(doc.id) }"
-              :data-doc-id="doc.id">
-            <span class="documents-item-name" :title="doc.name">{{ doc.name }}</span>
-            <span :class="['documents-item-mime', 'documents-item-mime--' + mimeSuffix(doc.mime)]">{{ badge(doc.mime) }}</span>
-            <span class="documents-item-meta">{{ metaText(doc) }}</span>
-            <button type="button" class="documents-item-delete"
-                    :aria-label="`Delete document ${doc.name}`" title="Delete"
-                    @click="onDelete(doc)">×</button>
-          </li>
-        </ul>
-        <p id="documents-empty" class="documents-empty">
-          Drag a PDF or text file here, or paste one.
-        </p>
-      </details>
-    </aside>
+    <!--
+      Documents drawer. The panel used to be a permanently visible
+      `<details>` in the left rail of the Discussion view, which cost
+      horizontal space on every screen even when nothing was uploaded.
+      It is now a right-hand drawer opened from the header's
+      attachments button (`#chat-docs-btn`), sharing the sheet chrome
+      with the chat settings and environment drawers.
+
+      `documents.js` still owns the panel: it looks up
+      `#documents-panel` by id and toggles `[hidden]` from the
+      `documents` feature flag, so only its position in the DOM moved.
+    -->
+    <div class="chat-sheet" id="chat-docs" hidden data-open="false">
+      <button class="chat-sheet__scrim" id="chat-docs-scrim" type="button"
+              tabindex="-1" aria-label="Close documents"></button>
+      <aside class="chat-sheet__panel chat-sheet__panel--narrow" id="chat-docs-panel"
+             role="dialog" aria-modal="true" aria-labelledby="chat-docs-title">
+        <header class="chat-sheet__head">
+          <div>
+            <h2 class="chat-sheet__title" id="chat-docs-title">Documents</h2>
+            <p class="chat-sheet__subtitle">Files attached to this conversation. Drop a PDF or text file anywhere on the panel.</p>
+          </div>
+          <button class="chat-sheet__close" id="chat-docs-close" type="button"
+                  aria-label="Close documents" title="Close (Esc)">×</button>
+        </header>
+        <div class="chat-sheet__body">
+          <details id="documents-panel" class="documents-panel" open>
+            <summary class="documents-panel-summary">
+              <span>Attached files</span>
+              <button id="documents-upload-btn" type="button"
+                      class="documents-upload-btn" aria-label="Upload document">+</button>
+              <input id="documents-upload-input" type="file"
+                     accept=".pdf,.txt,.md,.log" hidden multiple>
+            </summary>
+            <ul id="documents-list" class="documents-list" role="list">
+              <li v-for="doc in docs" :key="doc.id" class="documents-item"
+                  :class="{ 'is-removing': removingIds.includes(doc.id) }"
+                  :data-doc-id="doc.id">
+                <span class="documents-item-name" :title="doc.name">{{ doc.name }}</span>
+                <span :class="['documents-item-mime', 'documents-item-mime--' + mimeSuffix(doc.mime)]">{{ badge(doc.mime) }}</span>
+                <span class="documents-item-meta">{{ metaText(doc) }}</span>
+                <button type="button" class="documents-item-delete"
+                        :aria-label="`Delete document ${doc.name}`" title="Delete"
+                        @click="onDelete(doc)">×</button>
+              </li>
+            </ul>
+            <p id="documents-empty" class="documents-empty">
+              Drag a PDF or text file here, or paste one.
+            </p>
+          </details>
+        </div>
+      </aside>
+    </div>
     <div class="chat-main">
     <header class="chat-header">
       <nav class="page-header-crumb" aria-label="Breadcrumb">nagent <span aria-hidden="true">›</span> Discussion</nav>
@@ -400,7 +416,34 @@
         still lives in the DOM for `chat.js` to populate — see the
         compact label inside the prompt bar below.
       -->
-      <button id="chat-clear" type="button" class="ghost">Clear</button>
+      <!--
+        No Clear button here: clearing the conversation is a per-session
+        action and now lives on the session row itself in the sidebar
+        chat list, where the session it would delete is visible.
+      -->
+      <span id="chat-status" class="status idle">idle</span>
+      <!--
+        View-level controls, all sharing the `.chat-icon-btn` chrome so
+        they read as one quiet cluster rather than a row of buttons:
+        attachments (the documents drawer), environment (the
+        integrations drawer), then export and the chat settings.
+      -->
+      <button id="chat-docs-btn" type="button" class="chat-icon-btn"
+              aria-label="Attached documents" title="Attached documents — upload, review, remove"
+              aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-docs-panel"
+              hidden>
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7l-5-5zm0 2.5L16.5 7H14V4.5zM8 12h8v1.6H8V12zm0 3.4h8V17H8v-1.6z"/>
+        </svg>
+      </button>
+      <button id="chat-env-btn" type="button" class="chat-icon-btn"
+              aria-label="Environment" title="Environment — connected services and server-side tools"
+              aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-env-panel"
+              hidden>
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M4 5h7v7H4V5zm9 0h7v7h-7V5zM4 12h7v7H4v-7zm9 0h7v7h-7v-7z" opacity=".9"/>
+        </svg>
+      </button>
       <!--
         A1 (plan 1791464974103): per-session export menu. A
         `<details>` element acts as a lightweight popover:
@@ -412,46 +455,161 @@
         every `appendBubble` / `renderHistory` so a session
         switch re-evaluates the affordance.
       -->
-      <details id="chat-export-menu" class="download-menu" disabled>
-        <summary class="download-menu-summary">Export ▾</summary>
+      <details id="chat-export-menu" class="download-menu chat-icon-menu" disabled>
+        <summary class="download-menu-summary chat-icon-btn" title="Export this session"
+                 aria-label="Export this session">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+            <path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v8.6l2.3-2.3a1 1 0 0 1 1.4 1.4l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.4L11 12.6V4a1 1 0 0 1 1-1zM5 18a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v1.5A1.5 1.5 0 0 1 18.5 22h-13A1.5 1.5 0 0 1 4 20.5V19a1 1 0 0 1 1-1z"/>
+          </svg>
+        </summary>
         <ul class="download-menu-list" role="menu">
           <li><button type="button" role="menuitem" data-format="md">Markdown (.md)</button></li>
           <li><button type="button" role="menuitem" data-format="json">JSON (.json)</button></li>
           <li><button type="button" role="menuitem" data-format="html">HTML (.html)</button></li>
         </ul>
       </details>
-      <span id="chat-status" class="status idle">idle</span>
-    </header>
-
-    <section class="chat-audio">
-      <label>
-        <span class="chat-audio-label">Language</span>
-        <select id="chat-lang-select">
-          <option value="">Auto-detect</option>
-          <option value="en">English</option>
-          <option value="fr">Français</option>
-          <option value="es">Español</option>
-          <option value="de">Deutsch</option>
-          <option value="it">Italiano</option>
-          <option value="pt">Português</option>
-          <option value="ja">日本語</option>
-          <option value="zh">中文</option>
-        </select>
-      </label>
-      <label>
-        <input type="checkbox" id="chat-translate-check"> Translate to English
-      </label>
       <!--
-        Read-aloud toggle. Hidden when the server reports TTS disabled
-        (chat.js does the visibility check on boot). Toggling it lazily
-        creates the AudioContext so we satisfy the browser's autoplay
-        policy (a user-gesture handler is required).
+        Opens the chat settings drawer (speech language, translation,
+        read-aloud). Hidden wholesale by `chat.js` when the server has
+        neither STT nor TTS (the drawer would only show empty
+        sections).
       -->
-      <label id="chat-tts-label" hidden>
-        <input type="checkbox" id="chat-tts-check"> Read response aloud
-      </label>
-      <span id="chat-backend-info" class="backend-info"></span>
-    </section>
+      <button id="chat-settings-btn" type="button" class="chat-icon-btn"
+              aria-label="Chat settings" title="Chat settings — language, translation, voice"
+              aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-sheet-panel">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M4 7h9a3 3 0 0 1 0 0h7a1 1 0 0 1 0 2h-7a3 3 0 0 1 0 0H4a1 1 0 0 1 0-2zm0 8h3a3 3 0 0 1 0 0h13a1 1 0 0 1 0 2H7a3 3 0 0 1 0 0H4a1 1 0 0 1 0-2z"/>
+          <circle cx="15" cy="8" r="2.1" fill="currentColor"/>
+          <circle cx="9" cy="16" r="2.1" fill="currentColor"/>
+        </svg>
+      </button>
+    </header>
+    <!--
+      Discussion settings drawer. The audio controls (speech language,
+      translate-to-English, read-aloud + its voice/speed/playback
+      options) used to sit in a permanent bar above the conversation and
+      again inside the `Advanced` disclosure — two copies of the same
+      pickers in the same view. They now live in one right-hand drawer
+      opened by the sliders button of the chat header (`.chat-icon-btn`),
+      like the rest of the product's drawers (integrations, tasks).
+
+      The ids are unchanged on purpose: `chat.js` (feature gates, audio
+      capture wiring, TTS boot), `chat/tts.js`, `chat/location.js`
+      (`preselectFromBrowser`) and `lang-preselect.js` all resolve these
+      nodes by id, so nothing but their position in the DOM changed.
+      `.chat-audio` stays on the drawer's language block so the STT
+      feature gate still hides it wholesale.
+    -->
+    <div class="chat-sheet" id="chat-sheet" hidden data-open="false">
+      <button class="chat-sheet__scrim" id="chat-sheet-scrim" type="button"
+              tabindex="-1" aria-label="Close chat settings"></button>
+      <aside class="chat-sheet__panel" id="chat-sheet-panel" role="dialog"
+             aria-modal="true" aria-labelledby="chat-sheet-title">
+        <header class="chat-sheet__head">
+          <div>
+            <h2 class="chat-sheet__title" id="chat-sheet-title">Chat settings</h2>
+            <p class="chat-sheet__subtitle">Language, translation and voice for this conversation view.</p>
+          </div>
+          <button class="chat-sheet__close" id="chat-sheet-close" type="button"
+                  aria-label="Close chat settings" title="Close (Esc)">×</button>
+        </header>
+        <div class="chat-sheet__body">
+          <section class="chat-sheet__section">
+            <h3 class="chat-sheet__section-title">Speech recognition</h3>
+            <p class="chat-sheet__help">
+              Used by the microphone: the language you dictate in, and whether
+              the transcript is translated before it reaches the model.
+            </p>
+            <div class="chat-audio">
+              <label class="chat-sheet__field">
+                <span class="chat-audio-label">Language</span>
+                <select id="chat-lang-select">
+                  <option value="">Auto-detect</option>
+                  <option value="en">English</option>
+                  <option value="fr">Français</option>
+                  <option value="es">Español</option>
+                  <option value="de">Deutsch</option>
+                  <option value="it">Italiano</option>
+                  <option value="pt">Português</option>
+                  <option value="ja">日本語</option>
+                  <option value="zh">中文</option>
+                </select>
+              </label>
+              <label class="chat-sheet__check">
+                <input type="checkbox" id="chat-translate-check"> Translate to English
+              </label>
+              <span id="chat-backend-info" class="backend-info"></span>
+            </div>
+          </section>
+
+          <section class="chat-sheet__section">
+            <h3 class="chat-sheet__section-title">Read aloud</h3>
+            <!--
+              Master switch. Hidden when the server reports TTS disabled
+              (chat.js does the visibility check on boot). Toggling it
+              lazily creates the AudioContext so we satisfy the browser's
+              autoplay policy (a user-gesture handler is required).
+            -->
+            <label class="chat-sheet__check" id="chat-tts-label" hidden>
+              <input type="checkbox" id="chat-tts-check"> Read response aloud
+            </label>
+            <!--
+              TTS sub-panel. Hidden when `#chat-tts-check` is off, so the
+              drawer shows just the master switch until the voice service
+              is actually wanted. The voice selectors ship with the
+              server-default voices; /api/features decides whether the
+              whole section is shown, and a down voice service surfaces
+              as a request error.
+            -->
+            <div id="chat-tts-settings" class="chat-tts-settings" hidden>
+              <label class="chat-sheet__field">
+                English voice
+                <select id="chat-tts-voice-en">
+                  <option value="en_US-lessac-medium">en_US-lessac-medium</option>
+                </select>
+              </label>
+              <label class="chat-sheet__field">
+                French voice
+                <select id="chat-tts-voice-fr">
+                  <option value="fr_FR-upmc-medium">fr_FR-upmc-medium</option>
+                </select>
+              </label>
+              <!--
+                Speed slider. Piper `length_scale` is INVERTED from human
+                intuition: `>1.0` = SLOWER, `<1.0` = FASTER. We label the
+                slider 0.5x…1.5x so the direction is unambiguous (smaller
+                value = faster). The actual `length_scale` sent to Piper
+                is the inverse mapping, computed in chat.js.
+              -->
+              <label class="chat-sheet__field chat-sheet__field--inline">
+                <span>Speed</span>
+                <input id="chat-tts-speed" type="range" min="0.5" max="1.5"
+                       step="0.05" value="1.0">
+                <span id="chat-tts-speed-display">1.0x</span>
+              </label>
+              <label class="chat-sheet__check">
+                <input type="checkbox" id="chat-tts-autoplay" checked>
+                Auto-play next response
+              </label>
+              <label class="chat-sheet__check">
+                <input type="checkbox" id="chat-tts-stop-on-send" checked>
+                Stop on new message
+              </label>
+              <!--
+                `Test voice` button. Clicking synthesises a fixed sample
+                phrase and plays it through the same Web Audio queue the
+                LLM replies use, without involving the LLM proxy. Useful
+                for validating the voice and audio path without sending a
+                message.
+              -->
+              <button id="chat-tts-test" type="button" class="ghost">
+                Test voice
+              </button>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
 
     <div id="chat-messages" class="chat-messages" aria-live="polite">
       <!-- Discussion-mode voice oscilloscope, mounted inline as a
@@ -483,88 +641,42 @@
         <canvas id="voice-graph-discussion-canvas"></canvas>
       </section>
     </div>
-    <details class="chat-advanced">
-      <summary>Advanced</summary>
-      <!--
-        Advanced disclosure inside the Discussion view. After the
-        Settings tab rework (plan: settings-tab-rework) this panel
-        wraps **only** the two surfaces that need to stay close to the
-        chat composer: TTS voice configuration (chat-coupled, never
-        synced to the server) and the per-user Integrations drawer
-        (auth-protected credentials). Everything that used to live
-        here — additional instructions, temperature, geolocation
-        controls, timezone opt-in, reply-language picker — moved to
-        the new Settings tab (§4.4a) where it gets proper DB-backed
-        persistence.
-      -->
-      <!--
-        TTS sub-panel, folded into the main Advanced disclosure
-        instead of having its own nested `<details>`. Hidden when
-        `#chat-tts-check` is off (chat.js toggles the `[hidden]`
-        attribute). The voice selectors ship with the server-default
-        voices; /api/features decides whether the whole panel is
-        shown, and a down voice service surfaces as a request error.
-      -->
-      <div id="chat-tts-settings" class="chat-tts-settings" hidden>
-        <h4 class="chat-tts-settings-title">Text-to-Speech</h4>
-        <label class="chat-tts-voice-label">
-          English voice
-          <select id="chat-tts-voice-en">
-            <option value="en_US-lessac-medium">en_US-lessac-medium</option>
-          </select>
-        </label>
-        <label class="chat-tts-voice-label">
-          French voice
-          <select id="chat-tts-voice-fr">
-            <option value="fr_FR-upmc-medium">fr_FR-upmc-medium</option>
-          </select>
-        </label>
-        <!--
-          Speed slider. Piper `length_scale` is INVERTED from human
-          intuition: `>1.0` = SLOWER, `<1.0` = FASTER. We label the
-          slider 0.5x…1.5x so the direction is unambiguous (smaller
-          value = faster). The actual `length_scale` sent to Piper
-          is the inverse mapping, computed in chat.js.
-        -->
-        <label class="chat-tts-speed-label">
-          Speed
-          <input id="chat-tts-speed" type="range" min="0.5" max="1.5"
-                 step="0.05" value="1.0">
-          <span id="chat-tts-speed-display">1.0x</span>
-        </label>
-        <label>
-          <input type="checkbox" id="chat-tts-autoplay" checked>
-          Auto-play next response
-        </label>
-        <label>
-          <input type="checkbox" id="chat-tts-stop-on-send" checked>
-          Stop on new message
-        </label>
-        <!--
-          `Test voice` button. Clicking synthesises a fixed sample
-          phrase and plays it through the same Web Audio queue the
-          LLM replies use, without involving the LLM proxy. Useful
-          for validating the voice and audio path without sending a
-          message.
-        -->
-        <button id="chat-tts-test" type="button" class="ghost">
-          Test voice
-        </button>
-      </div>
-      <!--
-        Per-user credentials drawer. Hidden until `chat.js` boots
-        and confirms the user is authenticated (the routes require
-        `RequireAuth` so an anonymous GET would 401 and the section
-        would stay empty). Each row is one service; the status pill
-        and the Configure / Edit button live next to the service
-        icon + name. The form modal is rendered by
-        `static/integrations.js`; the form here is the placeholder
-        before JS hydrates.
-      -->
-      <details id="chat-integrations" class="chat-integrations" hidden>
-        <summary>Integrations</summary>
-        <ul id="chat-integrations-list" class="chat-integrations-list">
-          <li v-if="!services" class="chat-integrations-empty">
+    <!--
+      Environment drawer: the per-user integration rows and the
+      server-side tools the model can call. These used to sit in a
+      `<details>` at the bottom of the Discussion view, below the
+      composer — always present, always in the way, and only useful
+      when something needed reconfiguring. They now open from the
+      header's environment button (`#chat-env-btn`).
+
+      `integrations.js` and `chat-integrations-drawer.js` still drive
+      `#chat-integrations` / `#chat-integrations-list` by id, so the
+      list keeps its rows; an empty `.chat-advanced` shell stays in the
+      markup because `chat.js` still looks it up when the LLM proxy is
+      off.
+    -->
+    <div class="chat-sheet" id="chat-env" hidden data-open="false">
+      <button class="chat-sheet__scrim" id="chat-env-scrim" type="button"
+              tabindex="-1" aria-label="Close environment"></button>
+      <aside class="chat-sheet__panel" id="chat-env-panel"
+             role="dialog" aria-modal="true" aria-labelledby="chat-env-title">
+        <header class="chat-sheet__head">
+          <div>
+            <h2 class="chat-sheet__title" id="chat-env-title">Environment</h2>
+            <p class="chat-sheet__subtitle">What the assistant can reach from this conversation.</p>
+          </div>
+          <button class="chat-sheet__close" id="chat-env-close" type="button"
+                  aria-label="Close environment" title="Close (Esc)">×</button>
+        </header>
+        <div class="chat-sheet__body">
+          <section class="chat-sheet__section">
+            <h3 class="chat-sheet__section-title">Connected services</h3>
+            <p class="chat-sheet__help">
+              Credentials the assistant may use on your behalf. Keys are
+              stored encrypted and never displayed back.
+            </p>
+            <div id="chat-integrations" class="chat-integrations" hidden>
+              <ul id="chat-integrations-list" class="chat-integrations-list">          <li v-if="!services" class="chat-integrations-empty">
             No integrations available yet.
           </li>
           <template v-else>
@@ -590,8 +702,15 @@
             </li>
           </template>
         </ul>
-      </details>
-    </details>
+            </div>
+            <p class="chat-sheet__help">
+              Manage every service from Settings → Integrations.
+            </p>
+          </section>
+        </div>
+      </aside>
+    </div>
+    <details class="chat-advanced" hidden></details>
     <!--
       Per-turn staged-document tray. Populated by
       `composer-attachments.js` after a paperclip pick or a
@@ -1794,6 +1913,7 @@
   <script type="module" src="/static/settings-privacy.js"></script>
   <script type="module" src="/static/settings-tools.js"></script>
   <script type="module" src="/static/chat-chrome-view.js"></script>
+  <script type="module" src="/static/chat-settings-sheet.js"></script>
   <script type="module" src="/static/chat-messages-view.js"></script>
   <script type="module" src="/static/chat.js"></script>
   <script type="module" src="/static/app.js"></script>
