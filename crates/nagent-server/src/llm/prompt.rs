@@ -63,6 +63,22 @@ pub const USER_REPLY_LANGUAGE_MARKER: &str = "The user's preferred reply languag
 /// the hint never lands in the stored history.
 pub const SANDBOX_ACTIVE_MARKER: &str = "Active dev sandbox root:";
 
+/// Read-only `local_*` tools pinned into every round's `tools=[]`
+/// while a dev sandbox is attached to the request. Pinning keeps the
+/// sandbox hint truthful: every `local_*` tool it can name is declared
+/// in the request, so the serving layer never rejects a `local_*` call
+/// as undeclared (rejected blocks come back as plain text and are
+/// counted in the upstream metrics). Write/exec tools stay on the
+/// discovery path (`search_tools`) — they need per-call confirmation
+/// anyway. Unregistered names are skipped by the round builder, so a
+/// build without the `local-fs-agent` feature simply pins nothing.
+pub const SANDBOX_PINNED_LOCAL_TOOLS: &[&str] = &[
+    "local_list_files",
+    "local_read_file",
+    "local_find",
+    "local_grep",
+];
+
 /// Marker prefix for the per-user long-term memory system block
 /// (plan 1791267136806, §1.5). When the authenticated user has
 /// opted in (`memory_enabled` on `user_preferences`) AND has at
@@ -214,6 +230,10 @@ queries (weather, date, calc, units) need no search.
 per task, with a short query. It returns matching tools' \
 names + full JSON Schemas, added to your `tools`: next round, call \
 one by its exact name, or answer if none fits.
+- Only emit a tool call for a name present in THIS request's `tools` \
+array — the serving layer rejects undeclared names and sends the \
+block back as plain text. If a tool seems relevant but is not \
+listed, call `search_tools` to load its schema for the next round.
 - Never call `search_tools` twice in a row with a similar query; \
 on a `[stop]` tool result, stop and call one of the listed tools \
 (or answer).
@@ -403,12 +423,40 @@ pub fn inject_shortcut_language_block(forward_body: &mut Value, block: &str) {
 /// root comes from the server-side resolve, never from the client, so
 /// the hint cannot be forged into pointing elsewhere — enforcement is
 /// entirely the resolved `sandbox_id`.
-pub fn build_sandbox_hint(root: &std::path::Path) -> String {
+///
+/// `registered_names` is the live agent registry's name list: only
+/// `local_*` tools actually registered in this build are enumerated.
+/// Naming an unregistered tool would push the LLM to emit a call the
+/// serving layer rejects as undeclared (the rejected block comes back
+/// as plain text and is counted in the upstream metrics). The pinned
+/// read-only set ([`SANDBOX_PINNED_LOCAL_TOOLS`]) is declared in every
+/// round's `tools=[]` while a sandbox is active; the remaining
+/// `local_*` tools are loaded via `search_tools` when needed, which the
+/// hint says explicitly.
+pub fn build_sandbox_hint(root: &std::path::Path, registered_names: &[String]) -> String {
+    let mut locals: Vec<&str> = registered_names
+        .iter()
+        .map(|s| s.as_str())
+        .filter(|n| n.starts_with("local_"))
+        .collect();
+    locals.sort_unstable();
+    let list = if locals.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " ({})",
+            locals
+                .iter()
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
     format!(
         "{SANDBOX_ACTIVE_MARKER} `{}`\n\
-         The `local_*` tools (`local_list_files`, `local_find`, `local_grep`, \
-         `local_read_file`, `local_write_file`, `local_edit_file`, `local_delete_file`, \
-         `local_exec`) default to this root when `root` is omitted — omit it.",
+         The `local_*` tools{list} default to this root when `root` is omitted — omit it.\n\
+         If one is not in this request's `tools` array, call `search_tools` to load its \
+         schema for the next round — never emit a call for an undeclared tool.",
         root.display()
     )
 }
@@ -1034,6 +1082,61 @@ mod tests {
     }
 
     #[test]
+    fn default_prompt_forbids_undeclared_tool_calls() {
+        // The serving layer only accepts tool calls whose name is in
+        // the request's `tools` array; anything else is rejected and
+        // returned as plain text. The prompt must state that contract
+        // so the model never emits an undeclared call.
+        let prompt = DEFAULT_SYSTEM_PROMPT;
+        assert!(
+            prompt.contains(
+                "Only emit a tool call for a name present in THIS request's `tools` array"
+            ),
+            "DEFAULT_SYSTEM_PROMPT must restrict tool calls to the round's `tools` array."
+        );
+        assert!(
+            prompt.contains("rejects undeclared names"),
+            "DEFAULT_SYSTEM_PROMPT must explain why undeclared calls fail."
+        );
+    }
+
+    #[test]
+    fn sandbox_hint_names_only_registered_local_tools() {
+        let root = std::path::Path::new("/home/u/sandbox");
+        let registered = vec![
+            "get_weather".to_string(),
+            "local_grep".to_string(),
+            "local_read_file".to_string(),
+            "local_exec".to_string(),
+        ];
+        let hint = build_sandbox_hint(root, &registered);
+        assert!(hint.starts_with(SANDBOX_ACTIVE_MARKER));
+        assert!(hint.contains("`/home/u/sandbox`"));
+        // Registered local_* tools are named; non-local tools and
+        // unregistered local_* tools are not.
+        assert!(hint.contains("`local_grep`"));
+        assert!(hint.contains("`local_read_file`"));
+        assert!(hint.contains("`local_exec`"));
+        assert!(!hint.contains("get_weather"));
+        assert!(!hint.contains("local_write_file"));
+        // The hint must steer undeclared tools through `search_tools`.
+        assert!(hint.contains("`search_tools`"));
+        assert!(hint.contains("never emit a call for an undeclared tool"));
+    }
+
+    #[test]
+    fn sandbox_hint_without_local_tools_omits_the_list() {
+        // Build without the local-fs feature: no local_* names, so the
+        // hint must not enumerate a hardcoded list of ghost tools.
+        let hint = build_sandbox_hint(
+            std::path::Path::new("/tmp/sb"),
+            &["get_weather".to_string()],
+        );
+        assert!(hint.contains("The `local_*` tools default to this root"));
+        assert!(!hint.contains("local_grep"));
+    }
+
+    #[test]
     fn default_prompt_routes_encyclopedic_queries_to_wikipedia() {
         // Regression guard: small open-source LLMs answer general-
         // knowledge questions from training data, which is stale on
@@ -1123,9 +1226,12 @@ mod tests {
         // the guard. Anything past the old bullet-inventory
         // payload is a clear regression. Bumped from 5_000 to
         // 5_250 to admit the one-line Shortcut story-language
-        // bullet (the marker was at exactly 5_000 before it);
+        // bullet (the marker was at exactly 5_000 before it),
+        // then to 5_500 to admit the undeclared-tool-call contract
+        // bullet (the serving layer rejects calls absent from the
+        // round's `tools=[]` and returns them as plain text);
         // still far below the legacy ~6_200 inventory payload.
-        const BUDGET: usize = 5_250;
+        const BUDGET: usize = 5_500;
         assert!(
             non_ws_chars <= BUDGET,
             "DEFAULT_SYSTEM_PROMPT regressed past the {BUDGET}-char budget \

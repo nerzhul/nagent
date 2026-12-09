@@ -98,8 +98,17 @@ root and that it may omit `root`:
 
 ```
 Active dev sandbox root: `<root>`
-The `local_*` tools (...) default to this root when `root` is omitted — omit it.
+The `local_*` tools (`<registered local_* names>`) default to this root when `root` is omitted — omit it.
+If one is not in this request's `tools` array, call `search_tools` to load its schema for the next round — never emit a call for an undeclared tool.
 ```
+
+The enumerated names are filtered on the live agent registry (only
+`local_*` tools actually compiled in are listed), and the read-only
+set (`local_list_files` / `local_read_file` / `local_find` /
+`local_grep`) is pinned into every round's `tools=[]` while a sandbox
+is active, so every name the hint can produce is declared in the
+request — the serving layer rejects tool calls for names absent from
+`tools=[]` and returns them as plain text.
 
 It is injected into the outgoing request only — never persisted into
 the session history — and the client never sends a path, so the hint

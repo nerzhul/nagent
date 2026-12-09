@@ -36,9 +36,10 @@ use crate::llm::privacy::{
     strip_user_timezone_if_disabled,
 };
 use crate::llm::prompt::{
-    build_memories_block, build_reply_language_block, build_sandbox_hint,
-    build_shortcut_language_block, inject_default_system_prompt, inject_memories_block,
-    inject_reply_language_block, inject_sandbox_hint, inject_shortcut_language_block,
+    SANDBOX_PINNED_LOCAL_TOOLS, build_memories_block, build_reply_language_block,
+    build_sandbox_hint, build_shortcut_language_block, inject_default_system_prompt,
+    inject_memories_block, inject_reply_language_block, inject_sandbox_hint,
+    inject_shortcut_language_block,
 };
 use crate::llm::provider::adapt_request_body;
 use crate::llm::tool_loop::{SandboxAttachment, run_tool_loop};
@@ -172,36 +173,9 @@ pub async fn chat_completions(
     if let Some(obj) = forward_body.as_object_mut() {
         obj.insert("model".into(), json!(model));
         obj.insert("stream".into(), json!(true));
-        // Round 0: no router pre-selection source yet (discovery
-        // store is empty for a fresh session) and the LLM hasn't
-        // invoked anything. Pass `None` for both so the helper
-        // still ships `search_tools` + the static `tools_schema()`
-        // projection. Subsequent rounds re-run this helper in
-        // `run_tool_loop` with the live router + discovered set.
-        let router_ref = llm_state.tools_router.as_deref();
-        let initial_tools = build_tools_for_round(
-            agents.0.as_ref().map(|arc| arc.as_ref()),
-            router_ref,
-            &DiscoveredTools::new(),
-            None,
-            "",
-        );
-        // Drop the `services` shadow so the parameter is used.
-        let _ = services;
-        if !initial_tools.is_empty() {
-            let client_tools = obj
-                .get("tools")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-            let mut merged = initial_tools;
-            // Append client tools verbatim — server tools take
-            // precedence on name collisions to keep the wire-format
-            // consistent for the LLM.
-            merged.extend(client_tools);
-            obj.insert("tools".into(), Value::Array(merged));
-        }
     }
+    // Drop the `services` shadow so the parameter is used.
+    let _ = services;
 
     // Prepend the admin-configured system prompt (env `LLM_SYSTEM_PROMPT`
     // or TOML `[llm].system_prompt`) as `messages[0]`. The browser's
@@ -423,7 +397,21 @@ pub async fn chat_completions(
                     Some(std::sync::Arc::new(crate::sandboxes::QuotaSource {
                         state: sb_state.clone(),
                     }));
-                let hint = build_sandbox_hint(&root);
+                // The hint enumerates only the `local_*` tools actually
+                // registered in this build — naming an unregistered tool
+                // would push the LLM to emit a call the serving layer
+                // rejects as undeclared.
+                let registered_names: Vec<String> = agents
+                    .0
+                    .as_ref()
+                    .map(|arc| {
+                        arc.iter()
+                            .into_iter()
+                            .map(|a| a.name().to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let hint = build_sandbox_hint(&root, &registered_names);
                 inject_sandbox_hint(&mut forward_body, &hint);
                 sandbox_attach = Some(SandboxAttachment {
                     root,
@@ -442,6 +430,45 @@ pub async fn chat_completions(
                     "sandbox could not be resolved: {e}"
                 )));
             }
+        }
+    }
+
+    // Round 0 `tools=[]`. No router pre-selection source yet (discovery
+    // store is empty for a fresh session) and the LLM hasn't invoked
+    // anything, so the helper ships `search_tools` + the pinned set.
+    // When a dev sandbox is attached (resolved above), the read-only
+    // `local_*` tools are pinned so the sandbox hint never names a tool
+    // this request does not declare — the serving layer rejects
+    // undeclared calls and returns them as plain text. Subsequent
+    // rounds re-run the helper in `run_tool_loop` with the live router
+    // + discovered set + the same pinned set.
+    if let Some(obj) = forward_body.as_object_mut() {
+        let pinned: &[&str] = if sandbox_attach.is_some() {
+            SANDBOX_PINNED_LOCAL_TOOLS
+        } else {
+            &[]
+        };
+        let router_ref = llm_state.tools_router.as_deref();
+        let initial_tools = build_tools_for_round(
+            agents.0.as_ref().map(|arc| arc.as_ref()),
+            router_ref,
+            &DiscoveredTools::new(),
+            None,
+            "",
+            pinned,
+        );
+        if !initial_tools.is_empty() {
+            let client_tools = obj
+                .get("tools")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let mut merged = initial_tools;
+            // Append client tools verbatim — server tools take
+            // precedence on name collisions to keep the wire-format
+            // consistent for the LLM.
+            merged.extend(client_tools);
+            obj.insert("tools".into(), Value::Array(merged));
         }
     }
 
@@ -807,15 +834,19 @@ pub async fn chat_completions(
 // features endpoint serialise it directly without re-shaping.
 
 /// Build the `tools=[]` array for a single chat-completions
-/// round (plan 1791317253718). Composes three sources:
+/// round (plan 1791317253718). Composes four sources:
 ///
 /// 1. The `search_tools` meta-agent (always present, first in
 ///    the list — some upstreams cache the schema by position
 ///    and `search_tools` must stay at the same slot).
-/// 2. The BM25 router's pre-selection over the user's most
+/// 2. The pinned set (`pinned`) — e.g. the read-only `local_*` tools
+///    while a dev sandbox is attached — declared on every round so a
+///    system hint naming them stays truthful (the serving layer
+///    rejects calls for names absent from `tools=[]`).
+/// 3. The BM25 router's pre-selection over the user's most
 ///    recent message (`router` is `None` on round 0 or when
 ///    agents are off — empty contribution).
-/// 3. The per-session discovered-tools store (every agent the
+/// 4. The per-session discovered-tools store (every agent the
 ///    LLM has successfully called earlier in this
 ///    `chat_session_id`).
 ///
@@ -833,7 +864,7 @@ pub async fn chat_completions(
 /// empty in that case.
 ///
 /// Output order:
-/// `[search_tools] + router hits + discovered + history_names`,
+/// `[search_tools] + pinned + router hits + discovered + history_names`,
 /// de-duplicated by name (first wins). The full agent
 /// projection for each name comes from
 /// `AgentRegistry::tools_schema()` so the wire format is
@@ -851,6 +882,7 @@ pub(crate) fn build_tools_for_round(
     discovered: &DiscoveredTools,
     chat_session_id: Option<uuid::Uuid>,
     latest_user_msg: &str,
+    pinned: &[&str],
 ) -> Vec<Value> {
     build_tools_for_round_opts(
         agents,
@@ -858,6 +890,7 @@ pub(crate) fn build_tools_for_round(
         discovered,
         chat_session_id,
         latest_user_msg,
+        pinned,
         true,
     )
 }
@@ -877,6 +910,7 @@ pub(crate) fn build_tools_for_round_opts(
     discovered: &DiscoveredTools,
     chat_session_id: Option<uuid::Uuid>,
     latest_user_msg: &str,
+    pinned: &[&str],
     include_search_tools: bool,
 ) -> Vec<Value> {
     let Some(registry) = agents else {
@@ -897,6 +931,27 @@ pub(crate) fn build_tools_for_round_opts(
                 "parameters": st.parameters_schema(),
             },
         }));
+    }
+
+    // 1b. Pinned tools (e.g. the read-only `local_*` set while a dev
+    // sandbox is attached): always declared so a system hint naming
+    // them never produces a rejected-as-undeclared call. Names not in
+    // the registry are skipped — a build without the feature simply
+    // pins nothing.
+    for name in pinned {
+        if !seen.insert(name.to_string()) {
+            continue;
+        }
+        if let Some(agent) = registry.get(name) {
+            out.push(json!({
+                "type": "function",
+                "function": {
+                    "name": agent.name(),
+                    "description": agent.description(),
+                    "parameters": agent.parameters_schema(),
+                },
+            }));
+        }
     }
 
     // 2. Router pre-selection. `router == None` when agents
@@ -1246,13 +1301,13 @@ mod build_tools_for_round_tests {
     #[test]
     fn empty_registry_returns_empty() {
         let reg = AgentRegistry::empty();
-        let out = build_tools_for_round(Some(&reg), None, &DiscoveredTools::new(), None, "");
+        let out = build_tools_for_round(Some(&reg), None, &DiscoveredTools::new(), None, "", &[]);
         assert!(out.is_empty());
     }
 
     #[test]
     fn none_registry_returns_empty() {
-        let out = build_tools_for_round(None, None, &DiscoveredTools::new(), None, "");
+        let out = build_tools_for_round(None, None, &DiscoveredTools::new(), None, "", &[]);
         assert!(out.is_empty());
     }
 
@@ -1266,6 +1321,7 @@ mod build_tools_for_round_tests {
             &DiscoveredTools::new(),
             None,
             "weather in Paris",
+            &[],
         );
         let n = names(&out);
         assert!(!n.is_empty(), "build must return at least search_tools");
@@ -1290,6 +1346,7 @@ mod build_tools_for_round_tests {
             &DiscoveredTools::new(),
             None,
             "weather forecast today",
+            &[],
         );
         let n = names(&out);
         // search_tools first, then the router hit.
@@ -1310,6 +1367,7 @@ mod build_tools_for_round_tests {
             &discovered,
             Some(sid),
             "weather in Lyon",
+            &[],
         );
         let n = names(&out);
         assert_eq!(n[0], nagent_agents::SEARCH_TOOLS_NAME);
@@ -1334,6 +1392,7 @@ mod build_tools_for_round_tests {
             &discovered,
             Some(sid),
             "weather today",
+            &[],
         );
         let n = names(&out);
         let weather_occurrences = n.iter().filter(|s| *s == "get_weather").count();
@@ -1347,8 +1406,14 @@ mod build_tools_for_round_tests {
     fn empty_query_yields_only_search_tools() {
         let reg = registry(vec![search_tools_agent(), weather(), calculate()]);
         let router = Arc::new(ToolsRouter::from_registry(&reg));
-        let out =
-            build_tools_for_round(Some(&reg), Some(&router), &DiscoveredTools::new(), None, "");
+        let out = build_tools_for_round(
+            Some(&reg),
+            Some(&router),
+            &DiscoveredTools::new(),
+            None,
+            "",
+            &[],
+        );
         let n = names(&out);
         // search_tools is always first; the router contributes
         // nothing on an empty query.
@@ -1364,6 +1429,7 @@ mod build_tools_for_round_tests {
             &DiscoveredTools::new(),
             None,
             "weather in Paris",
+            &[],
         );
         let n = names(&out);
         // No router means no pre-selection; the only entry is
@@ -1383,6 +1449,7 @@ mod build_tools_for_round_tests {
             // does not contribute.
             None,
             "weather in Paris",
+            &[],
         );
         let n = names(&out);
         assert_eq!(n[0], nagent_agents::SEARCH_TOOLS_NAME);
@@ -1390,5 +1457,57 @@ mod build_tools_for_round_tests {
         assert!(n.contains(&"get_weather".to_string()));
         // No "calculate" / unknown tool names leaked in.
         assert!(!n.contains(&"calculate".to_string()));
+    }
+
+    fn local_grep() -> StubAgent {
+        StubAgent {
+            name: "local_grep",
+            description: "Search file contents for a literal substring.",
+        }
+    }
+
+    #[test]
+    fn pinned_tools_are_declared_even_without_router_hit() {
+        // Sandbox-session round 0: an empty query means the router
+        // contributes nothing, but the pinned read-only local_* tools
+        // must still be declared so every name the sandbox hint can
+        // mention is callable in this request.
+        let reg = registry(vec![search_tools_agent(), local_grep()]);
+        let router = Arc::new(ToolsRouter::from_registry(&reg));
+        let out = build_tools_for_round(
+            Some(&reg),
+            Some(&router),
+            &DiscoveredTools::new(),
+            None,
+            "",
+            &["local_grep"],
+        );
+        let n = names(&out);
+        assert_eq!(n[0], nagent_agents::SEARCH_TOOLS_NAME);
+        assert_eq!(n[1], "local_grep");
+    }
+
+    #[test]
+    fn pinned_tools_dedup_and_unregistered_are_skipped() {
+        // `local_grep` is both pinned and a router hit → exactly one
+        // entry. `local_exec` is pinned but not registered in this
+        // build → skipped, never emitted as a ghost schema.
+        let reg = registry(vec![search_tools_agent(), local_grep()]);
+        let router = Arc::new(ToolsRouter::from_registry(&reg));
+        let out = build_tools_for_round(
+            Some(&reg),
+            Some(&router),
+            &DiscoveredTools::new(),
+            None,
+            "local_grep",
+            &["local_grep", "local_exec"],
+        );
+        let n = names(&out);
+        assert_eq!(
+            n.iter().filter(|s| *s == "local_grep").count(),
+            1,
+            "pinned + router hit must collapse to one entry"
+        );
+        assert!(!n.contains(&"local_exec".to_string()));
     }
 }

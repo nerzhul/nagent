@@ -865,11 +865,11 @@ response stream.
 
 Plan 1791317253718: instead of projecting every agent into a
 flat `tools=[]` on every round, the LLM sees a small dynamic
-surface composed of three sources via
+surface composed of four sources via
 `llm::proxy::build_tools_for_round`:
 
 ```
-[search_tools] + router_pre_select(top_k_naming) + already_discovered(session)
+[search_tools] + pinned + router_pre_select(top_k_naming) + already_discovered(session)
 ```
 
 1. `search_tools` is the user-facing tool-discovery meta-agent
@@ -903,6 +903,18 @@ surface composed of three sources via
    present in the next round's `tools=[]` and the model can
    actually emit the call (closing the search → cannot-call →
    search loop on constrained-decoding backends).
+4. While a dev sandbox is attached to the request, the read-only
+   `local_*` tools (`SANDBOX_PINNED_LOCAL_TOOLS` in `llm::prompt.rs`)
+   are pinned into every round's `tools=[]`, right after
+   `search_tools`. The sandbox hint (`build_sandbox_hint`) names
+   `local_*` tools, and the serving layer rejects any tool call
+   whose name is absent from the request's `tools=[]` (the rejected
+   block comes back as plain text and is counted in the upstream
+   metrics) — pinning keeps the hint truthful on every round,
+   including round 0 where the router has no query yet. Write/exec
+   `local_*` tools are not pinned; they load via `search_tools` on
+   demand. Unregistered pinned names are skipped, so a build
+   without the `local-fs-agent` feature pins nothing.
 
 `AgentRegistry::tools_schema()` is still available as a static
 helper for `/v1/agents` and debugging; the round-level helper
@@ -913,7 +925,8 @@ array with the client-supplied `tools`, server tools take
 precedence on collision, and injects the result into the
 upstream request body on every round. The tool loop
 re-applies the same builder before each round-after-the-first so
-router hits + discovered tools stay authoritative.
+the pinned set + router hits + discovered tools stay
+authoritative.
 
 ### 3.2 The tool loop
 

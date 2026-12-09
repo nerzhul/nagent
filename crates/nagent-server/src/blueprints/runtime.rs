@@ -550,7 +550,15 @@ impl Runtime for ServerRuntime {
         // the chat proxy's hint; never persisted — run prompts are
         // rebuilt per run from the graph).
         if let Some(root) = &ctx.sandbox_root {
-            let hint = crate::llm::prompt::build_sandbox_hint(root);
+            // Enumerate only the local_* tools actually registered in
+            // this build (same contract as the chat proxy's hint).
+            let registered_names: Vec<String> = self
+                .agents
+                .iter()
+                .into_iter()
+                .map(|a| a.name().to_string())
+                .collect();
+            let hint = crate::llm::prompt::build_sandbox_hint(root, &registered_names);
             crate::llm::prompt::inject_sandbox_hint(&mut body, &hint);
         }
         if let Some(t) = req.temperature {

@@ -30,6 +30,7 @@ use crate::config::LlmConfig;
 use crate::llm::debug_log::{ToolDebugLog, obj as dbg_obj, tool_names};
 use crate::llm::discovered_tools::DiscoveredTools;
 use crate::llm::permission::{PermissionStore, approval_prompt, approval_prompt_json};
+use crate::llm::prompt::SANDBOX_PINNED_LOCAL_TOOLS;
 use crate::llm::provider::adapt_request_body;
 use crate::llm::proxy::build_tools_for_round_opts;
 use crate::llm::sse::{
@@ -236,6 +237,14 @@ pub(crate) async fn run_tool_loop(
             }),
         _ => std::collections::HashSet::new(),
     };
+    // While a dev sandbox is attached, the read-only `local_*` tools are
+    // pinned into every round's `tools=[]` (same set as the round-0 build
+    // in the proxy) so the sandbox hint never names an undeclared tool.
+    let pinned: &[&str] = if sandbox.is_some() {
+        SANDBOX_PINNED_LOCAL_TOOLS
+    } else {
+        &[]
+    };
     let mut body = initial_body;
     // Provider-aware body adaptation (ollama `options.*` vs. generic
     // `max_tokens` + `options` stripping). The proxy already ran this
@@ -287,6 +296,7 @@ pub(crate) async fn run_tool_loop(
                     discovered_tools.as_ref(),
                     chat_session_id,
                     search_blocked,
+                    pinned,
                 );
 
                 // Plan 1796220971384 phase 3: anthropic providers need the
@@ -1188,6 +1198,7 @@ fn rebuild_tools_for_next_round(
     discovered_tools: Option<&DiscoveredTools>,
     chat_session_id: Option<uuid::Uuid>,
     search_blocked: bool,
+    pinned: &[&str],
 ) {
     if tools_router.is_none() && discovered_tools.is_none() {
         // Agents disabled: nothing to do; the round-0 injection
@@ -1227,6 +1238,7 @@ fn rebuild_tools_for_next_round(
         &discovered_ref,
         chat_session_id,
         &latest_user_msg,
+        pinned,
         !search_blocked,
     );
     // Fold in the names the LLM has already invoked earlier in
@@ -1425,6 +1437,7 @@ mod tests {
             Some(&discovered),
             None,
             false,
+            &[],
         );
         let tools = body["tools"].as_array().unwrap();
         assert_eq!(tools[0]["function"]["name"], SEARCH_TOOLS_NAME);
@@ -1437,6 +1450,7 @@ mod tests {
             Some(&discovered),
             None,
             true,
+            &[],
         );
         let tools = body["tools"].as_array().unwrap();
         assert!(
@@ -1446,6 +1460,44 @@ mod tests {
             "blocked rebuild must not carry search_tools, got {tools:?}"
         );
         assert!(tools.iter().any(|t| t["function"]["name"] == "get_weather"));
+    }
+
+    #[test]
+    fn rebuild_keeps_pinned_tools_and_dedups_them() {
+        // Sandbox session: the pinned read-only local_* tools must be
+        // present after every rebuild, exactly once even when the
+        // router also hits them or the call history already carries
+        // them.
+        let reg = registry_with(&[SEARCH_TOOLS_NAME, "local_grep"]);
+        let router = ToolsRouter::from_registry(&reg);
+        let discovered = DiscoveredTools::new();
+        let mut body = json!({
+            "messages": [
+                {"role": "user", "content": "local_grep"},
+                {"role": "assistant", "content": null, "tool_calls": [
+                    {"id": "t1", "type": "function", "function": {"name": "local_grep", "arguments": "{}"}}
+                ]},
+            ],
+            "tools": [{"type": "function", "function": {"name": SEARCH_TOOLS_NAME}}],
+        });
+        rebuild_tools_for_next_round(
+            &mut body,
+            Some(&reg),
+            Some(&router),
+            Some(&discovered),
+            None,
+            false,
+            &["local_grep"],
+        );
+        let tools = body["tools"].as_array().unwrap();
+        let grep_count = tools
+            .iter()
+            .filter(|t| t["function"]["name"] == "local_grep")
+            .count();
+        assert_eq!(
+            grep_count, 1,
+            "pinned local_grep must appear exactly once despite router hit + history, got {tools:?}"
+        );
     }
 
     #[test]
