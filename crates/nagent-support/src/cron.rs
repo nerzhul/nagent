@@ -275,14 +275,10 @@ mod tests {
     #[test]
     fn step_and_list() {
         let c = parse("*/15 9-17 * * *").unwrap();
-        // 10:07 → next is 10:15 (minutes step), hour range respected.
         assert_eq!(
             c.next_after(at(2026, 12, 7, 10, 7)).unwrap(),
             at(2026, 12, 7, 10, 15)
         );
-        // 17:45 → next is 9:00 next day (hour 17 is included, minute 45 < 59? no:
-        // 17:45 → 17:45 is past; next matching minute in hour 17 is none >= 46
-        // divisible by 15 → none, so next day 09:00).
         assert_eq!(
             c.next_after(at(2026, 12, 7, 17, 45)).unwrap(),
             at(2026, 12, 8, 9, 0)
@@ -296,7 +292,6 @@ mod tests {
 
     #[test]
     fn weekday_names_and_numbers() {
-        // 2026-12-07 is a Monday. `0 9 * * 1` → next Monday 09:00.
         let c = parse("0 9 * * mon").unwrap();
         assert_eq!(
             c.next_after(at(2026, 12, 7, 10, 0)).unwrap(),
@@ -311,14 +306,11 @@ mod tests {
 
     #[test]
     fn dom_dow_or_semantics() {
-        // Both restricted: `0 0 13 * 5` fires on the 13th OR any Friday.
         let c = parse("0 0 13 * 5").unwrap();
-        // 2026-12-07 (Mon) → next is Friday 2026-12-11.
         assert_eq!(
             c.next_after(at(2026, 12, 7, 0, 0)).unwrap(),
             at(2026, 12, 11, 0, 0)
         );
-        // 2026-12-12 (Sat) → next is 2026-12-13 (the 13th, a Sunday).
         assert_eq!(
             c.next_after(at(2026, 12, 12, 0, 0)).unwrap(),
             at(2026, 12, 13, 0, 0)
@@ -328,12 +320,10 @@ mod tests {
     #[test]
     fn leap_day_only() {
         let c = parse("0 0 29 2 *").unwrap();
-        // 2026 is not a leap year → next is 2028-02-29.
         assert_eq!(
             c.next_after(at(2026, 12, 7, 0, 0)).unwrap(),
             at(2028, 2, 29, 0, 0)
         );
-        // Impossible date (Feb 31) → None within horizon.
         let bad = parse("0 0 31 2 *").unwrap();
         assert!(bad.next_after(at(2026, 1, 1, 0, 0)).is_none());
     }

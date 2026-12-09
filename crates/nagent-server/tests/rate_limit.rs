@@ -31,9 +31,6 @@ use nagent_server::testing::app_state;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-/// Test-only builder. Differs from the fixtures in the other test
-/// files only in that it lets us override the per-IP rate-limit
-/// budget so we can drive the bucket to zero in a few dozen requests.
 async fn start_test_server_with(
     llm_enabled: bool,
     rate_limit: RateLimitConfig,
@@ -42,8 +39,6 @@ async fn start_test_server_with(
     Arc::make_mut(&mut builder.config).rate_limit = rate_limit.clone();
     Arc::make_mut(&mut builder.config).llm = LlmConfig {
         enabled: llm_enabled,
-        // Unresolvable upstream: any handler invocation would fail,
-        // but the rate limiter runs before the handler.
         base_url: "http://127.0.0.1:1".into(),
         default_model: "llama3.1".into(),
         visible_models: "\"all\"".into(),
@@ -75,9 +70,6 @@ async fn start_test_server_with(
             nagent_server::llm::LlmClient::new(Arc::new(llm_cfg)).expect("LlmClient::new"),
         );
     }
-    // Build a local copy of the limiter so the test can observe the
-    // bucket state from outside (the builder's copy is inside an
-    // `Arc` shared with `state`).
     let llm_limiter = RateLimiter::new(nagent_server::rate_limit::RateLimitPolicy::llm(
         rate_limit.llm_per_min,
     ));
@@ -98,25 +90,14 @@ async fn start_test_server_with(
     (url, llm_limiter)
 }
 
-// ====================================================================
-// LLM proxy
-// ====================================================================
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn llm_loopback_bypass_lets_through_any_request_count() {
-    // Loopback must not be throttled, regardless of how low the
-    // budget is. We pick `LLM_RATE_PER_MIN=1` so a single request
-    // would normally exhaust the bucket.
     let cfg = RateLimitConfig {
         llm_per_min: 1,
         ..Default::default()
     };
     let (url, _llm) = start_test_server_with(true, cfg).await;
 
-    // Ten requests from the loopback test harness. Each will fail
-    // because the upstream is unresolvable, but it must NOT fail
-    // with 429 — only with a reqwest connect error or with the
-    // upstream's connect error forwarded by the proxy.
     for _ in 0..10 {
         let resp = reqwest::Client::new()
             .post(format!("{url}/v1/chat/completions"))
@@ -137,24 +118,14 @@ async fn llm_loopback_bypass_lets_through_any_request_count() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn llm_rate_limit_middleware_is_wired_in() {
-    // The middleware must reject the (N+1)th request with 429 and a
-    // Retry-After header. We can't reliably hit `/v1/chat/completions`
-    // from a non-loopback address inside an axum test, but we *can*
-    // verify the middleware is present and applied by inspecting the
-    // shared limiter: it should be drained after one request.
     let cfg = RateLimitConfig {
         llm_per_min: 1,
         ..Default::default()
     };
     let (url, llm) = start_test_server_with(true, cfg).await;
 
-    // Pre-flight: limiter is full.
     assert_eq!(llm.tokens_per_minute(), 1);
 
-    // The 127.0.0.1 middleware path is a no-op, so a single POST
-    // does not drain the bucket (loopback bypass). This is the
-    // property asserted by `llm_loopback_bypass_lets_through_any_request_count`
-    // — repeated here as a regression guard for the wiring.
     let resp = reqwest::Client::new()
         .post(format!("{url}/v1/chat/completions"))
         .header(header::CONTENT_TYPE, "application/json")
@@ -165,10 +136,6 @@ async fn llm_rate_limit_middleware_is_wired_in() {
     assert_ne!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
     let _ = resp.bytes().await;
 
-    // We can't dial a non-loopback source port from inside a test,
-    // so we drive the limiter directly: two checks against a remote
-    // IP must yield one Ok followed by one Err with a sensible
-    // Retry-After.
     let remote: std::net::IpAddr = "203.0.113.10".parse().unwrap();
     assert!(llm.check(remote).is_ok());
     let err = llm.check(remote).unwrap_err();
@@ -183,8 +150,6 @@ async fn llm_rate_limit_middleware_is_wired_in() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_get_healthz_is_not_rate_limited() {
-    // The LLM rate-limit middleware is mounted only on the `/v1/*`
-    // sub-router, so a flooded `/healthz` still answers 200.
     let cfg = RateLimitConfig {
         llm_per_min: 1,
         ..Default::default()

@@ -158,7 +158,6 @@ pub fn build_http_client(
             if allowed {
                 return attempt.follow();
             }
-            // IP literal: apply the blocklist synchronously.
             if let Ok(ip) = host.parse::<std::net::IpAddr>()
                 && is_addr_allowed(ip, allow_public)
             {
@@ -188,7 +187,6 @@ impl McpClient {
             max_schema_bytes,
             user_agent,
         } = params;
-        // SSRF pre-flight: scheme + DNS + IP blocklist + allowlist.
         let egress = EgressClient::from_shared_client(
             reqwest::Client::new(),
             EgressConfig::new(
@@ -236,7 +234,6 @@ impl McpClient {
         match self.with_service_once(&f).await {
             Ok(v) => Ok(v),
             Err(first) => {
-                // Drop the possibly-broken connection and retry once.
                 let mut conn = self.conn.lock().await;
                 *conn = None;
                 drop(conn);
@@ -508,7 +505,6 @@ mod tests {
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     let mut tmp = [0u8; 4096];
-                    // Read until end of headers, then content-length body.
                     let mut header_end = None;
                     loop {
                         let n = sock.read(&mut tmp).await.unwrap_or(0);
@@ -599,8 +595,8 @@ mod tests {
         McpClient::connect(McpConnectParams {
             url: url.to_string(),
             token: token.map(|t| secrecy::SecretString::from(t.to_string())),
-            allowlist: vec!["*".to_string()], // test allowlist: any host
-            allow_public: true,               // 127.0.0.1 is loopback — blocked unless allowed
+            allowlist: vec!["*".to_string()],
+            allow_public: true, // 127.0.0.1 is loopback — blocked unless allowed
             connect_timeout: Duration::from_secs(5),
             call_timeout: Duration::from_secs(5),
             schema_cache_ttl: Duration::from_secs(60),
@@ -627,7 +623,6 @@ mod tests {
         assert!(tools[0].destructive);
         assert!(!tools[0].read_only);
         assert!(tools[0].schema.get("properties").is_some());
-        // Second call hits the schema cache (only one tools/list hit).
         let _ = client.list_tools().await.unwrap();
         let hits = mock.hits.lock().await;
         assert_eq!(
@@ -681,8 +676,6 @@ mod tests {
 
     #[tokio::test]
     async fn unreachable_server_surfaces_agent_failed_not_panic() {
-        // Port 9 (discard) on loopback with allowlist "*" passes the
-        // pre-flight but the connect must fail cleanly.
         let err = McpClient::connect(McpConnectParams {
             url: "http://127.0.0.1:9/mcp".to_string(),
             token: None,
@@ -696,8 +689,7 @@ mod tests {
             user_agent: "nagent-mcp-test".to_string(),
         })
         .await;
-        // connect() only validates the URL; the failure surfaces on
-        // first use.
+        // connect() only validates the URL; the failure surfaces on first use.
         let client = err.unwrap();
         let res = client.list_tools().await;
         assert!(

@@ -47,7 +47,6 @@ impl ChatSessions {
         }
     }
 
-    /// Scope every per-row method to a single `user_id`.
     pub fn for_user(&self, user_id: Uuid) -> ScopedChatSessions {
         ScopedChatSessions {
             inner: self.clone(),
@@ -86,7 +85,6 @@ impl ChatSessions {
         }
     }
 
-    /// Persist the provider a chat session was started with.
     pub async fn set_llm_provider(
         &self,
         session_id: Uuid,
@@ -125,7 +123,6 @@ impl ChatSessions {
         }
     }
 
-    /// Persist the active sandbox of the session (`None` detaches).
     pub async fn set_sandbox(
         &self,
         session_id: Uuid,
@@ -139,7 +136,6 @@ impl ChatSessions {
     }
 }
 
-/// Per-user scoped view over [`ChatSessions`].
 #[derive(Debug, Clone)]
 pub struct ScopedChatSessions {
     inner: ChatSessions,
@@ -151,18 +147,14 @@ impl ScopedChatSessions {
         self.user_id
     }
 
-    /// Bind `session_id` to the scoped `user_id`.
     pub async fn bind(&self, session_id: Uuid) -> Result<(), ChatSessionError> {
         self.inner.bind(session_id, self.user_id).await
     }
 
-    /// Verify `session_id` is bound to the scoped `user_id` AND
-    /// refresh its `last_seen_at`.
     pub async fn touch_and_verify(&self, session_id: Uuid) -> Result<(), ChatSessionError> {
         self.inner.touch_and_verify(session_id, self.user_id).await
     }
 
-    /// Provider id stored on the session (`None` = `internal`).
     pub async fn get_llm_provider(
         &self,
         session_id: &str,
@@ -171,7 +163,6 @@ impl ScopedChatSessions {
         self.inner.get_llm_provider(id, self.user_id).await
     }
 
-    /// Persist the provider the session runs on.
     pub async fn set_llm_provider(
         &self,
         session_id: &str,
@@ -183,19 +174,15 @@ impl ScopedChatSessions {
             .await
     }
 
-    /// Most recently active session of the scoped user — see
-    /// [`ChatSessions::latest_for_user`].
     pub async fn latest(&self) -> Result<Option<Uuid>, ChatSessionError> {
         self.inner.latest_for_user(self.user_id).await
     }
 
-    /// Sandbox attached to the session (plan 1796759253278).
     pub async fn get_sandbox(&self, session_id: &str) -> Result<Option<Uuid>, ChatSessionError> {
         let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
         self.inner.get_sandbox(id, self.user_id).await
     }
 
-    /// Persist the active sandbox of the session (`None` detaches).
     pub async fn set_sandbox(
         &self,
         session_id: &str,

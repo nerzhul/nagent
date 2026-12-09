@@ -140,7 +140,6 @@ impl AnyPool {
         }
     }
 
-    /// Engine the pool was built against.
     pub fn engine(&self) -> DbEngine {
         match self {
             #[cfg(feature = "db-sqlite")]
@@ -152,9 +151,6 @@ impl AnyPool {
 }
 
 impl AnyPool {
-    /// Build an `AnyPool` directly from a [`DbOptions`]. Used by
-    /// callers (e.g. integration tests) that don't have an
-    /// `AuthConfig`.
     pub async fn connect(opts: &DbOptions) -> Result<Self, Error> {
         match opts.backend {
             #[cfg(feature = "db-sqlite")]
@@ -198,7 +194,6 @@ mod tests {
 
     #[test]
     fn debug_redacts_password_in_postgres_url() {
-        // Postgres URL: scheme://user:password@host:port/db
         let opts = DbOptions {
             backend: DbEngine::Postgres,
             url: "postgres://alice:hunter2@db.example.com:5432/app".into(),
@@ -217,8 +212,6 @@ mod tests {
 
     #[test]
     fn debug_passes_through_url_without_password() {
-        // SQLite path-style URLs have no userinfo; the redaction
-        // helper must leave them alone.
         let opts = DbOptions {
             backend: DbEngine::Sqlite,
             url: "sqlite://file:auth.db?mode=rwc".into(),
@@ -238,9 +231,6 @@ mod tests {
 
     #[test]
     fn debug_redacts_password_in_userless_url() {
-        // Some URL formats embed `: something` without a user, e.g.
-        // `scheme://:password@host`. The redaction helper should
-        // still mask the password half.
         let opts = DbOptions {
             backend: DbEngine::Postgres,
             url: "postgres://:hunter2@db.example.com/app".into(),
@@ -257,8 +247,6 @@ mod tests {
 
     #[test]
     fn debug_leaves_user_only_url_alone() {
-        // `user@host` (no password) — there is nothing to redact,
-        // the helper should round-trip.
         let opts = DbOptions {
             backend: DbEngine::Postgres,
             url: "postgres://alice@db.example.com/app".into(),

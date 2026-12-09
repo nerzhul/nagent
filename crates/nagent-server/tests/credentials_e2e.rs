@@ -51,7 +51,6 @@ async fn temp_store() -> nagent_db::Db {
 #[tokio::test]
 async fn migration_creates_user_credentials_and_target_service() {
     let store = temp_store().await;
-    // The two new schema objects must exist after migration.
     let table_count: i64 = store
         .raw_query_scalar_i64(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='user_credentials'",
@@ -60,7 +59,6 @@ async fn migration_creates_user_credentials_and_target_service() {
         .expect("count user_credentials");
     assert_eq!(table_count, 1, "user_credentials table missing");
 
-    // The auth_events table gained a target_service column.
     let column_count: i64 = store
         .raw_query_scalar_i64(
             "SELECT COUNT(*) FROM pragma_table_info('auth_events') WHERE name='target_service'",
@@ -125,8 +123,6 @@ async fn upsert_delete_round_trip() {
     use secrecy::ExposeSecret;
     assert_eq!(secret.expose_secret(), "secret-value-1");
 
-    // Atomic replace: a second upsert with only `host` must remove
-    // the `token` row.
     let s3 = encrypt(&key, "new-host").expect("seal 3");
     store
         .admin()
@@ -146,7 +142,6 @@ async fn upsert_delete_round_trip() {
         .expect("list 2");
     assert_eq!(filled, vec!["host"]);
 
-    // DELETE clears the whole service.
     let cleared = store
         .admin()
         .credentials
@@ -179,10 +174,6 @@ async fn delete_service_credentials_unknown_user_is_zero() {
 
 #[tokio::test]
 async fn resolver_audit_row_records_target_service() {
-    // The resolver writes an `auth_events` row of kind
-    // `credential_missing` for an unconfigured field. We poke a
-    // minimal test harness: build a resolver against a real store
-    // and assert the audit row shows up.
     let store = temp_store().await;
     let user_id = store
         .admin()
@@ -199,12 +190,10 @@ async fn resolver_audit_row_records_target_service() {
     // test. The audit-row behaviour under test is independent of
     // the cache.
     let err = resolver.get_raw(user_id, "test_svc", "host").await;
-    // Missing is expected; the audit row is the assertion.
     assert!(matches!(
         err,
         Err(nagent_server::credentials::CredentialError::Missing { .. })
     ));
-    // Fire-and-forget audit: give the spawned task time to land.
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     let row: (String, Option<String>) = store
         .raw_query_one_pair(
@@ -236,7 +225,6 @@ async fn http_list_integrations_empty_registry_returns_empty_data() {
         auto_migrate: true,
     };
     let state = builder.with_auth(auth_store).build();
-    // Build the router the same way `build_router` does in lib.rs.
     let auth_state = state.auth.as_ref().expect("auth must be wired").clone();
     let auth_layer = axum::middleware::from_fn_with_state(
         auth_state,
@@ -250,7 +238,6 @@ async fn http_list_integrations_empty_registry_returns_empty_data() {
         .layer(auth_layer)
         .with_state(state);
 
-    // Without a session cookie → 401.
     let resp = app
         .clone()
         .oneshot(
@@ -280,7 +267,6 @@ async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
     use nagent_server::credentials::CredentialResolver;
     use std::time::Duration;
 
-    // Test-only service with the three field kinds we care about.
     const TEST_SVC: ServiceDef = ServiceDef {
         id: "test_svc",
         display_name: "Test",
@@ -345,8 +331,6 @@ async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
     let key = Arc::new(CredentialsKey::from_bytes([0x5au8; 32]));
     let resolver = CredentialResolver::new(auth_store.clone(), key.clone(), None, None);
 
-    // Seed a local user + a session so the test can carry a real
-    // cookie (mirrors the auth_gating.rs pattern).
     let user_id = auth_store
         .admin()
         .users
@@ -364,9 +348,6 @@ async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
         .clone()
         .expect("create_session must mint a plaintext token");
 
-    // Encrypt + insert one row per field. The `url` and
-    // `username` plaintexts must come back in the response; the
-    // `password` plaintext must NOT.
     let url_sealed = encrypt(&key, "https://cloud.example.com/cal/").expect("seal url");
     let user_sealed = encrypt(&key, "alice").expect("seal user");
     let pwd_sealed = encrypt(&key, "s3cr3t").expect("seal pwd");
@@ -702,13 +683,11 @@ async fn http_get_integration_respects_echo_on_edit_opt_out() {
             .find(|f| f["key"] == k)
             .unwrap_or_else(|| panic!("field {k} missing from response: {body}"))
     };
-    // URL echoes (the form pre-fill the user relies on).
     assert_eq!(
         by_key("url")["value"].as_str(),
         Some("https://cal.example.com/bob/personal/"),
         "url field with `echo_on_edit = true` must echo"
     );
-    // username is opted out — `value` is absent (skip_serializing_if).
     let user_field = by_key("username");
     assert!(
         user_field.get("value").is_none(),
@@ -718,7 +697,6 @@ async fn http_get_integration_respects_echo_on_edit_opt_out() {
         user_field["value"].is_null(),
         "username field must serialise as null/missing; got: {user_field}"
     );
-    // Password — masked by the kind-level guard.
     assert!(
         by_key("password")["value"].is_null(),
         "password field must NEVER carry a plaintext value"
@@ -837,8 +815,6 @@ async fn http_partial_put_preserves_unspecified_fields() {
     );
     let cred_routes =
         nagent_server::credentials::routes::build_protected_credentials_router(state.clone());
-    // Bearer auth (like the agent e2e tests) so the CSRF check is
-    // skipped for the PUT calls.
     let bearer = format!("Bearer {session_token}");
     let app = cred_routes.layer(auth_layer).with_state(state);
     let put = |app: axum::Router, body: serde_json::Value| {
@@ -858,7 +834,6 @@ async fn http_partial_put_preserves_unspecified_fields() {
         }
     };
 
-    // 1. Full PUT: all three fields.
     let resp = put(
         app.clone(),
         serde_json::json!({"fields": {
@@ -870,9 +845,6 @@ async fn http_partial_put_preserves_unspecified_fields() {
     .await;
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
 
-    // 2. Partial PUT: only `url` changes (the edit form never sends
-    //    the password — it is not echoed — nor an untouched
-    //    username).
     let resp = put(
         app.clone(),
         serde_json::json!({"fields": {"url": "https://cloud.example.com/cal2/"}}),
@@ -880,9 +852,6 @@ async fn http_partial_put_preserves_unspecified_fields() {
     .await;
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
 
-    // 3. The omitted fields kept their rows: username still filled +
-    //    echoed, password still filled, and its ciphertext still
-    //    decrypts to the original secret.
     let resp = app
         .clone()
         .oneshot(
@@ -943,7 +912,6 @@ async fn http_partial_put_preserves_unspecified_fields() {
         "partial PUT must preserve the saved secret verbatim"
     );
 
-    // 4. Empty fields map = documented no-op (nothing wiped).
     let resp = put(app.clone(), serde_json::json!({"fields": {}})).await;
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
     let row = auth_store

@@ -175,14 +175,8 @@ pub async fn agent_invoke(
     }
 }
 
-// `AgentRegistry` is part of the public surface — the routes above
-// only access it indirectly through `state.agents`, but downstream
-// tests want to construct one in isolation. The `_phantom` keeps the
-// import alive if a refactor removes the only direct use.
 #[allow(dead_code)]
 fn _phantom(_: &AgentRegistry) {}
 
-// `HeaderValue` is referenced indirectly via axum builders; keep the
-// import in scope for future response-header tweaks.
 #[allow(dead_code)]
 fn _phantom_header(_: HeaderValue) {}

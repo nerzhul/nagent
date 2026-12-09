@@ -482,9 +482,6 @@ fn write_probe_audit_with_kind<C: ProbeConfig>(
     }
 }
 
-// Suppress the unused-import warning for the generic helper
-// (we hand-roll the audit row so the SMTP probe can override
-// the kind prefix without duplicating the `ProbeConfig` impl).
 #[allow(dead_code)]
 fn _ensure_helper_used() {}
 

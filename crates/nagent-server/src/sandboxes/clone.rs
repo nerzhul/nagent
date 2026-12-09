@@ -48,8 +48,6 @@ const GIT_READ_TIMEOUT_MS: u64 = 5_000;
 /// Cap on the output of one read-only git call in the listing route.
 const GIT_READ_CAP: usize = 4096;
 
-// ---- repo spec -------------------------------------------------------------
-
 /// A validated `owner/repo` on an allowlisted host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoSpec {
@@ -162,8 +160,6 @@ pub fn validate_branch(branch: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ---- dest confinement ------------------------------------------------------
-
 /// Lexical validation of `dest`: exactly ONE normal path component —
 /// no `/`, no `..`, no absolute path, no control chars, no leading
 /// `~` or `$` (no tilde/env expansion exists anywhere in the pipeline,
@@ -260,8 +256,6 @@ pub fn ensure_dest_available(target: &Path) -> Result<(), String> {
     }
 }
 
-// ---- askpass guard (token lifecycle, AGENTS.md §6) -------------------------
-
 /// A fresh `0700` temp dir holding `askpass.sh` (0700) + `token`
 /// (0600). The script answers git's password prompt with the token
 /// file content and the username prompt with `x-access-token`; the
@@ -337,8 +331,6 @@ impl Drop for AskpassGuard {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
-
-// ---- account token resolution ----------------------------------------------
 
 /// Why token resolution failed. Never carries a token (AGENTS.md §6).
 #[derive(Debug)]
@@ -417,8 +409,6 @@ async fn token_for_name(
     Err(TokenError::UnknownAccount(name.to_string()))
 }
 
-// ---- output scrubbing ------------------------------------------------------
-
 /// Replace every occurrence of the token in `s` with `<redacted>` —
 /// belt-and-braces on top of the askpass design: even if git echoed
 /// the credential somewhere unexpected, it cannot reach the response.
@@ -430,8 +420,6 @@ pub fn scrub_token(s: &str, token: &SecretString) -> String {
         s.replace(t, "<redacted>")
     }
 }
-
-// ---- capped reader + clone spawn -------------------------------------------
 
 /// Read at most `cap + 1` bytes so an over-cap stream is detected as
 /// truncated; memory stays bounded no matter what the child prints.
@@ -626,8 +614,6 @@ pub async fn run_git_clone(p: &CloneParams<'_>) -> Result<CloneOutcome, SandboxE
         err_truncated: err_trunc,
     })
 }
-
-// ---- listing / delete ------------------------------------------------------
 
 /// One git repo under `<sandbox_root>/git` — the shape the Sandboxes
 /// tab renders (dest / branch / remote / size). Token-free.

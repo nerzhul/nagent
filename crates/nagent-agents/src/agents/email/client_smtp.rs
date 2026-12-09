@@ -133,8 +133,6 @@ impl SmtpClient {
         let username_owned = username.to_string();
         let password_owned = password.to_string();
 
-        // 1. Open the underlying TCP stream with the
-        //    configured timeout.
         let tcp = tokio::time::timeout(
             self.timeout,
             TcpStream::connect((host_owned.as_str(), port_owned)),
@@ -246,8 +244,6 @@ impl SmtpClient {
         // does NOT close the upgraded stream.
         drop(_pre_starttls_transport);
 
-        // 3. Build the post-STARTTLS (or SMTPS) transport
-        //    on top of the upgraded stream.
         let smtp_client = AsyncSmtpClient::new().hello_name(ClientId::new(helo_owned));
         let mut transport = SmtpTransport::new(smtp_client, stream).await.map_err(|e| {
             AgentError::AgentFailed(format!("SMTP connect to {host_owned}:{port_owned}: {e}"))
@@ -363,12 +359,10 @@ fn tls_connector() -> TlsConnector {
     TlsConnector::from(Arc::new(config))
 }
 
-// ---------------------------------------------------------------------------
 // High-level send / probe helpers. The `SmtpTransport`
 // from `async-smtp` is generic over the stream, so the
 // helpers below are similarly generic. The caller picks
 // the stream type once in `SmtpClient::connect`.
-// ---------------------------------------------------------------------------
 
 /// Send a message through an already-authenticated
 /// `SmtpTransport`. Used by the `email_send` agent. The

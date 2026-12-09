@@ -6,71 +6,22 @@
   <title>nagent</title>
   <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/style.css">
-  <!--
-    The `@ricky0123/vad-web` package ships only a UMD bundle (no ESM
-    "module" field in its package.json), so we load it via a regular
-    <script> tag. It depends on onnxruntime-web being present as the
-    `window.ort` global, so ORT must come first.
 
-    Both bundles are vendored under `static/vendor/` rather than fetched
-    from a CDN at runtime. The CDN approach hit two problems that are
-    impossible to work around without a bundler:
-      - jsdelivr does not serve `ort-wasm-simd-threaded.mjs` (returns
-        a 404 with `Content-Type: text/plain`, which `nosniff` blocks
-        from being imported as a module).
-      - Even when the ORT worker is disabled, the VAD model and WASM
-        files still have to be served from the same origin to avoid
-        CORS gymnastics with the AudioWorklet and the worker URL.
-  -->
   <script src="/static/vendor/ort/ort.min.js"></script>
   <script src="/static/vendor/vad/bundle.min.js"></script>
-  <!--
-    Markdown rendering for Discussion-mode assistant bubbles.
-    Vendored locally for the same reason as the VAD/ORT bundles: the
-    server has no build step, no bundler, and no npm install at runtime,
-    so we cannot rely on a CDN to satisfy a strict CSP / offline setup.
-    `marked` parses the accumulated LLM stream into HTML and `DOMPurify`
-    sanitizes the result so a prompt-injection reply can't smuggle
-    `<script>` tags or `onerror=` handlers into the chat bubble.
-    Both libraries expose globals (`window.marked`, `window.DOMPurify`)
-    and are loaded as classic scripts before the chat.js module.
-  -->
+
   <script src="/static/vendor/marked/marked.min.js"></script>
   <script src="/static/vendor/sanitize/purify.min.js"></script>
-  <!--
-    Syntax highlighting for code blocks in Discussion-mode bubbles.
-    Vendored like marked/DOMPurify (no CDN at runtime); exposes the
-    `window.hljs` global, loaded with `defer` so it is ready before
-    the chat.js module runs. The github-dark theme styles `.hljs`
-    elements inside `pre` blocks.
-  -->
+
   <link rel="stylesheet" href="/static/vendor/highlight/github-dark.min.css">
   <script src="/static/vendor/highlight/highlight.min.js" defer></script>
-  <!--
-    Math rendering for Discussion-mode assistant bubbles. The chat model
-    frequently emits LaTeX (`\frac{a}{b}`, `\sqrt{x}`, `\int`, sums,
-    Greek letters) that marked passes through as plain text; without
-    KaTeX the user sees the raw `\frac{5000W}{500W}` source instead of
-    a stacked fraction. KaTeX is loaded as classic scripts before
-    chat.js, and `auto-render` exposes a `renderMathInElement(root)`
-    helper that we call on every assistant bubble after marked has
-    produced HTML. Fonts are vendored under `vendor/katex/fonts/` and
-    referenced by relative paths from `katex.min.css`; the static
-    handler serves them with `font/woff2` (see `static_assets.rs`).
-  -->
+
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <script src="/static/vendor/katex/katex.min.js" defer></script>
   <script src="/static/vendor/katex/contrib/auto-render.min.js" defer></script>
 </head>
 <body>
-  <!--
-    Login modal: lives in the body (not in the app template) so it
-    can be shown before the app shell is mounted. `auth.js` is
-    loaded directly at the bottom of the body and probes `/api/me`
-    before deciding whether to clone the app template (showing the
-    UI) or open this modal (hiding the UI entirely from the DOM
-    until the user authenticates).
-  -->
+
   <dialog id="login-modal" class="login-modal" aria-labelledby="login-modal-title">
     <form id="login-form" method="dialog" @submit.prevent="onSubmit">
       <h2 id="login-modal-title">Sign in</h2>
@@ -90,14 +41,6 @@
     </form>
   </dialog>
 
-  <!--
-    Mount point for the app shell. `auth.js` clones
-    `#app-shell-template` into this container after a successful
-    `/api/me` probe. While the container is empty, the entire UI
-    is genuinely absent from the DOM (DevTools shows nothing) so
-    anonymous users on an auth-enabled server cannot inspect or
-    interact with the chat/voice controls.
-  -->
   <div id="app-root"></div>
 
   <template id="app-shell-template">
@@ -162,11 +105,7 @@
           </li>
         </ul>
       </div>
-      <!-- Stories dashboard tab. Hidden by default; shortcut-stories.js
-           unhides it when the Shortcut integration has
-           `show_dashboard` checked (GET /api/integrations/shortcut).
-           Backed by pure-API endpoints — never the LLM. Placed before
-           Settings so the per-user dashboard sits with the main views. -->
+
       <button role="tab" id="mode-stories-btn" aria-selected="false" title="Stories"
               data-mode="stories" aria-controls="view-stories" hidden>
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -175,10 +114,7 @@
         <span>Stories</span>
         <span v-if="badges.stories > 0" class="nav-badge">{{ badgeLabel("stories") }}</span>
       </button>
-      <!-- GitHub PRs dashboard tab. Hidden by default; github-prs.js
-           unhides it when the GitHub integration has
-           `show_dashboard` checked (GET /api/integrations/github).
-           Backed by pure-API endpoints — never the LLM. -->
+
       <button role="tab" id="mode-prs-btn" aria-selected="false" title="PRs"
               data-mode="prs" aria-controls="view-prs" hidden>
         <svg class="mode-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -187,9 +123,7 @@
         <span>PRs</span>
         <span v-if="badges.prs > 0" class="nav-badge">{{ badgeLabel("prs") }}</span>
       </button>
-      <!-- Dev sandboxes tab. Hidden by default; sandboxes-view.js
-           unhides it when `/api/features` advertises `sandboxes`
-           (server `[sandboxes].enabled`). -->
+
       <button role="tab" id="mode-sandboxes-btn" aria-selected="false" title="Sandboxes"
               data-mode="sandboxes" aria-controls="view-sandboxes" hidden>
         <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -221,11 +155,7 @@
     </nav>
 
     <div class="sidebar-foot">
-      <!-- Auth row: user icon + truncated email + icon-only sign-out.
-           Rendered by the `#app-sidebar` Vue app (app-sidebar.js), which
-           reads `window.nagentAuth`; hidden entirely when the runtime
-           config sets `auth.enabled = false` (the `/api/me` probe
-           returns 404, see `auth.js`). -->
+
       <div id="auth-pill" class="auth-pill sidebar-foot-auth" :hidden="!authVisible" :title="authTitle">
         <svg class="sidebar-foot-auth-icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
           <path fill="currentColor" d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-3.34 0-10 1.67-10 5v3h20v-3c0-3.33-6.66-5-10-5z"/>
@@ -290,11 +220,7 @@
   </main>
 
   <main id="view-transcript" class="view" data-active="true">
-    <!-- Transcript-mode voice oscilloscope. Mounted at the top of the
-         Transcript view per docs/ui_features.md §1.3. Each mode owns
-         its own instance of the widget; only the DOM anchor differs.
-         Hidden by default; AudioCapture._setGraphVisible toggles
-         `.is-hidden` when recording starts/stops. -->
+
     <section class="voice-graph is-hidden" id="voice-graph-transcript"
              aria-label="Live microphone waveform">
       <div class="voice-graph-header">
@@ -339,13 +265,7 @@
         Auto-stop after 5s of silence
       </label>
       <button id="download-btn" type="button" disabled hidden>Download .txt</button>
-      <!--
-        Export dropdown. A `<details>` element acts as a lightweight
-        popover: clicking the summary opens the menu, picking an item
-        triggers the matching exporter and collapses the menu. Hidden
-        until the first transcript line lands (same `disabled`
-        contract as the legacy `Download .txt` button).
-      -->
+
       <div id="download-menu-host">
         <details id="download-menu" class="download-menu" disabled></details>
       </div>
@@ -363,18 +283,7 @@
   </main>
 
   <main id="view-discussion" class="view" hidden>
-    <!--
-      Documents drawer. The panel used to be a permanently visible
-      `<details>` in the left rail of the Discussion view, which cost
-      horizontal space on every screen even when nothing was uploaded.
-      It is now a right-hand drawer opened from the header's
-      attachments button (`#chat-docs-btn`), sharing the sheet chrome
-      with the chat settings and environment drawers.
 
-      `documents.js` still owns the panel: it looks up
-      `#documents-panel` by id and toggles `[hidden]` from the
-      `documents` feature flag, so only its position in the DOM moved.
-    -->
     <div class="chat-sheet" id="chat-docs" hidden data-open="false">
       <button class="chat-sheet__scrim" id="chat-docs-scrim" type="button"
               tabindex="-1" aria-label="Close documents"></button>
@@ -420,24 +329,9 @@
     <header class="chat-header">
       <nav class="page-header-crumb" aria-label="Breadcrumb">nagent <span aria-hidden="true">›</span> Discussion</nav>
       <h2>Assistant</h2>
-      <!--
-        The model selector has been moved into `#chat-form` (llama.cpp
-        style, Plan 1791919024804). The `#chat-model` element itself
-        still lives in the DOM for `chat.js` to populate — see the
-        compact label inside the prompt bar below.
-      -->
-      <!--
-        No Clear button here: clearing the conversation is a per-session
-        action and now lives on the session row itself in the sidebar
-        chat list, where the session it would delete is visible.
-      -->
+
       <span id="chat-status" class="status idle">idle</span>
-      <!--
-        View-level controls, all sharing the `.chat-icon-btn` chrome so
-        they read as one quiet cluster rather than a row of buttons:
-        attachments (the documents drawer), environment (the
-        integrations drawer), then export and the chat settings.
-      -->
+
       <button id="chat-docs-btn" type="button" class="chat-icon-btn"
               aria-label="Attached documents" title="Attached documents — upload, review, remove"
               aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-docs-panel"
@@ -454,17 +348,7 @@
           <path fill="currentColor" d="M4 5h7v7H4V5zm9 0h7v7h-7V5zM4 12h7v7H4v-7zm9 0h7v7h-7v-7z" opacity=".9"/>
         </svg>
       </button>
-      <!--
-        A1 (plan 1791464974103): per-session export menu. A
-        `<details>` element acts as a lightweight popover:
-        clicking the summary opens the menu, picking an item
-        triggers the matching exporter (chat-export.js) and
-        collapses the menu. Hidden until the first message
-        lands (same `disabled` contract as the Transcript-mode
-        `#download-menu`). Lifted to `enabled` by `chat.js` on
-        every `appendBubble` / `renderHistory` so a session
-        switch re-evaluates the affordance.
-      -->
+
       <details id="chat-export-menu" class="download-menu chat-icon-menu" disabled>
         <summary class="download-menu-summary chat-icon-btn" title="Export this session"
                  aria-label="Export this session">
@@ -478,12 +362,7 @@
           <li><button type="button" role="menuitem" data-format="html">HTML (.html)</button></li>
         </ul>
       </details>
-      <!--
-        Opens the chat settings drawer (speech language, translation,
-        read-aloud). Hidden wholesale by `chat.js` when the server has
-        neither STT nor TTS (the drawer would only show empty
-        sections).
-      -->
+
       <button id="chat-settings-btn" type="button" class="chat-icon-btn"
               aria-label="Chat settings" title="Chat settings — language, translation, voice"
               aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-sheet-panel">
@@ -494,22 +373,7 @@
         </svg>
       </button>
     </header>
-    <!--
-      Discussion settings drawer. The audio controls (speech language,
-      translate-to-English, read-aloud + its voice/speed/playback
-      options) used to sit in a permanent bar above the conversation and
-      again inside the `Advanced` disclosure — two copies of the same
-      pickers in the same view. They now live in one right-hand drawer
-      opened by the sliders button of the chat header (`.chat-icon-btn`),
-      like the rest of the product's drawers (integrations, tasks).
 
-      The ids are unchanged on purpose: `chat.js` (feature gates, audio
-      capture wiring, TTS boot), `chat/tts.js`, `chat/location.js`
-      (`preselectFromBrowser`) and `lang-preselect.js` all resolve these
-      nodes by id, so nothing but their position in the DOM changed.
-      `.chat-audio` stays on the drawer's language block so the STT
-      feature gate still hides it wholesale.
-    -->
     <div class="chat-sheet" id="chat-sheet" hidden data-open="false">
       <button class="chat-sheet__scrim" id="chat-sheet-scrim" type="button"
               tabindex="-1" aria-label="Close chat settings"></button>
@@ -554,23 +418,11 @@
 
           <section class="chat-sheet__section">
             <h3 class="chat-sheet__section-title">Read aloud</h3>
-            <!--
-              Master switch. Hidden when the server reports TTS disabled
-              (chat.js does the visibility check on boot). Toggling it
-              lazily creates the AudioContext so we satisfy the browser's
-              autoplay policy (a user-gesture handler is required).
-            -->
+
             <label class="chat-sheet__check" id="chat-tts-label" hidden>
               <input type="checkbox" id="chat-tts-check"> Read response aloud
             </label>
-            <!--
-              TTS sub-panel. Hidden when `#chat-tts-check` is off, so the
-              drawer shows just the master switch until the voice service
-              is actually wanted. The voice selectors ship with the
-              server-default voices; /api/features decides whether the
-              whole section is shown, and a down voice service surfaces
-              as a request error.
-            -->
+
             <div id="chat-tts-settings" class="chat-tts-settings" hidden>
               <label class="chat-sheet__field">
                 English voice
@@ -584,13 +436,7 @@
                   <option value="fr_FR-upmc-medium">fr_FR-upmc-medium</option>
                 </select>
               </label>
-              <!--
-                Speed slider. Piper `length_scale` is INVERTED from human
-                intuition: `>1.0` = SLOWER, `<1.0` = FASTER. We label the
-                slider 0.5x…1.5x so the direction is unambiguous (smaller
-                value = faster). The actual `length_scale` sent to Piper
-                is the inverse mapping, computed in chat.js.
-              -->
+
               <label class="chat-sheet__field chat-sheet__field--inline">
                 <span>Speed</span>
                 <input id="chat-tts-speed" type="range" min="0.5" max="1.5"
@@ -605,13 +451,7 @@
                 <input type="checkbox" id="chat-tts-stop-on-send" checked>
                 Stop on new message
               </label>
-              <!--
-                `Test voice` button. Clicking synthesises a fixed sample
-                phrase and plays it through the same Web Audio queue the
-                LLM replies use, without involving the LLM proxy. Useful
-                for validating the voice and audio path without sending a
-                message.
-              -->
+
               <button id="chat-tts-test" type="button" class="ghost">
                 Test voice
               </button>
@@ -622,22 +462,7 @@
     </div>
 
     <div id="chat-messages" class="chat-messages" aria-live="polite">
-      <!-- Discussion-mode voice oscilloscope, mounted inline as a
-           voice bubble at the *end* of `#chat-messages` per
-           docs/ui_features.md §4.10 ("DOM anchor: a dedicated
-           voice-bubble element appended to `#chat-messages`").
-           Same shared widget code as the Transcript-mode instance
-           (createScope + AudioCapture); only the DOM anchor and
-           CSS placement differ. Hidden by default;
-           `AudioCapture._setGraphVisible` toggles `.is-hidden`.
-           The `.voice-graph--inline` modifier opts out of the
-           flex layout's gap so a hidden bubble does not leave a
-           phantom 0.75rem below the last visible message, and
-           gives the bubble a darker background + accent-coloured
-           left border so it stands out from the chat-messages
-           container (whose `--bg-elev` background is identical
-           to the base voice-graph background; without the
-           override the bubble blended into its parent). -->
+
       <section class="voice-graph voice-graph--inline is-hidden"
                id="voice-graph-discussion"
                aria-label="Live microphone waveform">
@@ -651,20 +476,7 @@
         <canvas id="voice-graph-discussion-canvas"></canvas>
       </section>
     </div>
-    <!--
-      Environment drawer: the per-user integration rows and the
-      server-side tools the model can call. These used to sit in a
-      `<details>` at the bottom of the Discussion view, below the
-      composer — always present, always in the way, and only useful
-      when something needed reconfiguring. They now open from the
-      header's environment button (`#chat-env-btn`).
 
-      `integrations.js` and `chat-integrations-drawer.js` still drive
-      `#chat-integrations` / `#chat-integrations-list` by id, so the
-      list keeps its rows; an empty `.chat-advanced` shell stays in the
-      markup because `chat.js` still looks it up when the LLM proxy is
-      off.
-    -->
     <div class="chat-sheet" id="chat-env" hidden data-open="false">
       <button class="chat-sheet__scrim" id="chat-env-scrim" type="button"
               tabindex="-1" aria-label="Close environment"></button>
@@ -721,20 +533,7 @@
       </aside>
     </div>
     <details class="chat-advanced" hidden></details>
-    <!--
-      Per-turn staged-document tray. Populated by
-      `composer-attachments.js` after a paperclip pick or a
-      drop onto `#chat-form`; chips carry the upload status
-      (uploading / done / error) and an `×` to remove a
-      pending slot before send. Hidden by default; the
-      module toggles the `hidden` attribute on every
-      `__nagentSubscribeFeatures` emit, and unhides it
-      whenever `pending.length > 0`. Sits BETWEEN
-      `#chat-messages` and `#chat-form` so the chips remain
-      visible while the user types — placing them below
-      the form hid the feedback behind the send button on
-      long viewports.
-    -->
+
     <ul id="chat-attach-chips" class="chat-attach-chips" hidden>
       <li v-for="slot in slots" :key="slot.uid" class="chat-attach-chip"
           :class="{
@@ -755,17 +554,7 @@
                 placeholder="Message… (Enter to send, Ctrl+Enter for newline, Ctrl+Shift+D to talk)"
                 title="Enter sends the message. Ctrl+Enter or Shift+Enter inserts a newline. Ctrl+Shift+D toggles voice recording."
                 autocomplete="off"></textarea>
-      <!--
-        Paperclip that opens the document picker. Hidden until
-        `[documents].enabled = true` is advertised via
-        `/api/features`; the `composer-attachments.js` module
-        owns the actual file flow and toggles this attribute on
-        each `__nagentSubscribeFeatures` emit. The file input
-        itself is `hidden` and triggered programmatically by the
-        button's click handler — same pattern the sidebar
-        Documents panel uses for `#documents-upload-btn` /
-        `#documents-upload-input`.
-      -->
+
       <button id="chat-attach-btn" type="button" class="chat-attach-btn"
               aria-label="Attach a document"
               title="Attach a document (PDF, TXT, MD, or LOG)"
@@ -776,26 +565,7 @@
       </button>
       <input id="chat-attach-input" type="file"
              accept=".pdf,.txt,.md,.log" multiple hidden>
-      <!--
-        Model selector inside the prompt bar (llama.cpp style).
-        The `<select>` keeps the same `#chat-model` id so the
-        request-build code in `chat.js` (which reads its value
-        and listens for `change` events) keeps working unchanged.
-        We strip the "Model" label visually and style the select
-        as a compact pill with a cube icon (added via CSS
-        `::before`) so it reads like llama.cpp's model trigger.
-      -->
-      <!--
-        Sandbox pill, immediately before the model picker in the prompt
-        bar. Hidden until `/api/features` advertises `sandboxes`;
-        `sandboxes-view.js` owns the options (loaded from
-        `/api/sandboxes`), persists the choice on the chat session
-        (`PATCH /v1/chat/session/:sid`) and `chat/stream.js` sends it
-        as `body.sandbox` (id only) on every turn. NOTE: `#chat-form`
-        is a Vue mount (chat-composer-view.js) — the block is
-        duplicated in that component's template, which is the copy
-        that actually renders.
-      -->
+
       <div class="chat-model chat-sandbox-wrap" id="chat-sandbox-wrap" hidden>
         <span class="chat-model-label">Sandbox</span>
         <select id="chat-sandbox" data-combo-skip
@@ -809,15 +579,7 @@
         <select id="chat-model" hidden data-combo-skip></select>
         <div id="chat-model-combo"></div>
       </div>
-      <!--
-        Geolocation pill, next to the model picker in the prompt bar.
-        Single entry point for location sharing: the click asks the
-        browser for a position when none is cached yet, and opens the
-        Settings tab's Privacy section once a position is cached (see
-        `handleLocationPillClick` in chat/location.js). Hidden
-        outright when `window.isSecureContext === false` (plain-HTTP
-        LAN deploy) because `navigator.geolocation` would reject.
-      -->
+
       <button id="chat-location-pill" type="button" class="chat-location-pill"
               hidden
               title="Share your approximate location with the LLM">
@@ -1203,31 +965,11 @@
   </main>
 
   <main id="view-settings" class="view" hidden>
-    <!--
-      Settings tab. Top-level view reachable via the gear-icon tab in
-      `#mode-toggle`. Owns every per-user preference that has been
-      promoted to the server-side `user_preferences` row (migrations
-      0006, 0007, 0008), so changes survive a logout, a browser
-      switch, or a fresh device login. The TTS sub-panel stays in the
-      Discussion view's Advanced disclosure — it is chat-coupled and
-      local-only by intent (see §4.4 above).
 
-      Layout follows llama.cpp's settings overlay: a fixed-width
-      left navigation rail (`.settings-nav`) listing the sections,
-      and a scrollable right pane (`.settings-pane`) that shows
-      only the active section. `mode.js` owns the sub-navigation
-      state so leaving and re-entering the Settings mode keeps the
-      last-visited section selected.
-    -->
     <header class="settings-header">
       <nav class="page-header-crumb" aria-label="Breadcrumb">nagent <span aria-hidden="true">›</span> Settings</nav>
       <h2>Settings</h2>
-      <!--
-        Agents banner. Mirrored from the old Advanced disclosure so
-        users still see "Agents available: …" when the server
-        advertises tools. Hidden by default; chat.js unhides it when
-        `GET /v1/agents` returns at least one entry.
-      -->
+
       <p id="chat-agents-banner" class="chat-agents-banner" hidden>
         Agents available: <strong id="chat-agents-banner-names"></strong>
         — ask the model to fetch a URL.
@@ -1235,13 +977,7 @@
     </header>
 
     <div class="settings-shell">
-      <!--
-        Section navigation rail. Each button declares a
-        `data-section` matching the `data-section-page` attribute on
-        the corresponding `<section>` inside `.settings-pane`;
-        mode.js wires the toggle. The rail mirrors llama.cpp's
-        compact "icon + label" pattern.
-      -->
+
       <nav class="settings-nav" id="settings-nav" role="tablist"
            aria-label="Settings sections">
         <button v-for="s in sections" :key="s.id" type="button" class="settings-nav-item" role="tab"
@@ -1254,15 +990,6 @@
       </nav>
 
       <div class="settings-pane" id="settings-pane">
-        <!--
-          Each `<section class="settings-section">` is one page in
-          the right pane. `data-section-page` mirrors the
-          `data-section` on the rail button that activates it. mode.js
-          toggles `[hidden]` based on the active section. Inner
-          control IDs (`chat-system`, `chat-temperature`, etc.) are
-          preserved unchanged so the chat.js request-build code and
-          the per-row hydration handlers keep working without edits.
-        -->
 
     <section class="settings-section" id="settings-privacy" data-section-page="privacy" role="tabpanel" aria-labelledby="settings-privacy-title">
       <h3 id="settings-privacy-title" class="settings-section-title">
@@ -1272,13 +999,7 @@
         Controls which contextual information the assistant may include
         in its replies. Changes are saved on input.
       </p>
-      <!--
-        Reply-language picker. Same wire contract as the previous
-        Advanced location: "Auto" maps to JSON `null` / SQL `NULL` so
-        the LLM proxy falls back to "match the user's input language".
-        List mirrors `#chat-lang-select` so users see the same codes
-        in both pickers.
-      -->
+
       <label class="chat-reply-language-label settings-row">
         <span>Reply language</span>
         <select id="chat-reply-language" :value="prefs.reply_language" @change="onReplyLanguage" data-combo-skip>
@@ -1293,14 +1014,7 @@
           <option value="zh">中文</option>
         </select>
       </label>
-      <!--
-        Browser timezone opt-in. Always available (unlike location,
-        which requires HTTPS + a cached fix), so it is exposed
-        unconditionally. The status line surfaces the detected IANA
-        name so the user can spot a wrong value (e.g. a VPN tunneling
-        into a different region) before they trust the LLM's clock to
-        be theirs.
-      -->
+
       <div class="chat-timezone-advanced settings-row">
         <label class="chat-timezone-toggle-label">
           <input id="chat-timezone-toggle" type="checkbox" :checked="prefs.timezone" @change="onTimezone">
@@ -1308,14 +1022,7 @@
         </label>
         <p id="chat-timezone-status" class="chat-timezone-status">…</p>
       </div>
-      <!--
-        Geolocation controls. Hidden until a position has been cached
-        in `localStorage`; the initial opt-in is the
-        `#chat-location-pill` button in the Discussion-view prompt
-        bar (next to the model picker). The status text + manual
-        refresh / forget buttons live here so the user can re-audit
-        the choice without leaving the Settings tab.
-      -->
+
       <div id="chat-location-advanced" class="chat-location-advanced settings-row" hidden>
         <label class="chat-location-toggle-label">
           <input id="chat-location-toggle" type="checkbox" :checked="prefs.location" @change="onLocation">
@@ -1331,16 +1038,7 @@
         </div>
         <p id="chat-location-status" class="chat-location-status">…</p>
       </div>
-      <!--
-        Plan 1791267136806 §7.10: long-term memory opt-in. The
-        toggle is off by default; flipping it on tells the LLM it
-        may call `memory_store` proactively when the user shares a
-        durable fact, and exposes the auto-injected "The user's long-
-        term memories include:" block at the start of every chat
-        turn. The "Stored memories" list + per-row Forget action is
-        rendered below the toggle (initial population deferred — plan
-        §8 reserves the metadata-only SPA view for a follow-up).
-      -->
+
       <div class="chat-memory-advanced settings-row">
         <label class="chat-memory-toggle-label">
           <input id="chat-memory-toggle" type="checkbox" :checked="prefs.memory_enabled" @change="onMemory">
@@ -1365,44 +1063,18 @@
         Tunable parameters for the local language model. Changes are
         saved on input.
       </p>
-      <!--
-        Additional-instructions textarea. `systemEl.value` is an
-        *extension* appended after the server's default system
-        prompt (env `LLM_SYSTEM_PROMPT` / TOML `[llm].system_prompt`);
-        the proxy prepends the admin's prompt as `messages[0]`, our
-        value goes second so the admin's intent stays authoritative.
-        `id="chat-system"` is preserved so the request-build code in
-        `chat.js` (lines 2538–2540) keeps working unchanged after the
-        move out of the Advanced disclosure.
-      -->
+
       <div class="settings-llm-defaults">
-      <!--
-        Rendered through the shared `Field` component (registered on the
-        `.settings-llm-defaults` app in settings-llm.js). `id="chat-system"`
-        and `id="chat-temperature"` are preserved so the request-build
-        code in chat.js keeps reading them unchanged.
-      -->
+
       <field label="Additional instructions" label-class="chat-system-label settings-row"
              type="textarea" input-id="chat-system" :rows="2"
              placeholder="Optional. Appended to the server's default system prompt."
              v-model="system" @input="onInput"></field>
-      <!--
-        Temperature input. `min="0" max="2" step="0.1"` matches the
-        LLM proxy contract; the server stores `NULL` until the field
-        has been touched, then re-saves the parsed value on every edit.
-      -->
+
       <field label="Temperature" label-class="chat-temperature-label settings-row"
              type="number" input-id="chat-temperature" min="0" max="2" step="0.1"
              v-model="temperature" @input="onInput"></field>
-      <!--
-        Reset-to-defaults button. Clears the two LLM inputs back to
-        their UI defaults (`""` for instructions, `0.8` for
-        temperature) and persists the cleared state — `null` /
-        `None` on the wire so the server keeps the NULL storage and
-        the LLM proxy falls back to the upstream model default
-        sampling. Same as the "Reset" pattern used elsewhere in the
-        UI: explicit user action required, no surprise wipe.
-      -->
+
       <button id="settings-llm-reset" type="button" class="ghost" @click="onReset">
         Reset to defaults
       </button>
@@ -1542,21 +1214,6 @@
       </div>
     </section>
 
-    <!--
-      Per-user integrations. Plan 1790963194218 §2.7: the
-      "Configure CalDAV" affordance lives in the Settings tab
-      (where users look for things to configure) rather than
-      buried in the Discussion view's Advanced disclosure. The
-      same data is still rendered in the chat-coupled drawer
-      (so a user can spot the per-service status while typing
-      a prompt), but the *editor* opens from here so the
-      setup flow has a single discoverable entry point.
-
-      The list is populated by `static/integrations.js` once
-      `auth.js` has confirmed a session — same gating as the
-      drawer copy, so anonymous users see nothing and never a
-      confusing "0 configured" placeholder.
-    -->
     <section class="settings-section" id="settings-integrations" data-section-page="integrations" hidden
              role="tabpanel" aria-labelledby="settings-integrations-title">
       <h3 id="settings-integrations-title" class="settings-section-title">
@@ -1593,11 +1250,6 @@
       </ul>
     </section>
 
-    <!-- MCP servers (plan 1796030114001): remote MCP endpoints whose
-         tools surface in chat as mcp_<name>_<tool>. Own settings tab so
-         "paste a URL, press Add" stays the primary flow; populated by
-         `static/settings-mcp.js` (Vue app mounted on the section inside
-         #app-shell-template, re-mounted on every shell clone). -->
     <section class="settings-section" id="settings-mcp" data-section-page="mcp" hidden
              role="tabpanel" aria-labelledby="settings-mcp-title">
       <h3 id="settings-mcp-title" class="settings-section-title">
@@ -1722,11 +1374,6 @@
     </div>
   </main>
 
-  <!-- Stories dashboard view. Only reachable when the Shortcut
-       integration has "Show my stories dashboard" checked —
-       shortcut-stories.js hides both the tab and this view
-       otherwise. Content comes from the pure-API endpoints
-       /api/integrations/shortcut/stories… (never the LLM). -->
   <main id="view-stories" class="view" hidden>
     <div class="stories-dashboard">
       <header class="stories-header">
@@ -1744,7 +1391,7 @@
         </div>
       </header>
       <p id="stories-status" class="stories-status" role="status" aria-live="polite"></p>
-      <!-- List pane: one button per story. -->
+
       <ul id="stories-list" class="stories-list">
         <li v-if="listState === 'loading'" class="stories-empty">Loading…</li>
         <li v-else-if="!stories.length" class="stories-empty">No stories match this query.</li>
@@ -1766,8 +1413,6 @@
       </ul>
     </div>
 
-    <!-- Story detail opens as an overlay on top of the list (closed
-         with the × button, by clicking the backdrop, or with Esc). -->
     <div id="stories-overlay" class="stories-overlay" hidden>
       <article id="stories-detail" class="stories-detail stories-overlay-card"
                role="dialog" aria-modal="true" aria-labelledby="stories-detail-title">
@@ -1801,11 +1446,6 @@
     </div>
   </main>
 
-  <!-- GitHub PRs dashboard view. Only reachable when the GitHub
-       integration has "Show my PRs dashboard" checked —
-       github-prs.js hides both the tab and this view otherwise.
-       Content comes from the pure-API endpoint
-       GET /api/integrations/github/prs… (never the LLM). -->
   <main id="view-prs" class="view" hidden>
     <div class="prs-dashboard">
       <header class="prs-header">
@@ -1949,10 +1589,6 @@
   </div>
   </div>
 
-  <!-- Mode toggle is a plain script (no imports) so it can run as a
-       classic non-module script. chat.js is a module so we can use
-       top-level await + scoped imports cleanly. Both are independent
-       of the UMD globals above. -->
   <script src="/static/router.js" defer></script>
   <script src="/static/mode.js" defer></script>
   <script type="module" src="/static/app-sidebar.js"></script>
@@ -1986,14 +1622,6 @@
   <script type="module" src="/static/chat.js"></script>
   <script type="module" src="/static/app.js"></script>
 
-  <!--
-    Keyboard shortcuts help modal. Hidden until the user presses
-    `?` (or clicks a future header help button). The list mirrors
-    `shortcuts.js`; both must move together when a new shortcut
-    lands. The legend is rendered by `shortcuts-view.js` (Vue mount
-    on `.shortcuts-modal-body`) from its `groups` data array, with
-    the Ctrl/⌘ glyph chosen from the platform at build time.
-  -->
   <div id="shortcuts-modal" class="shortcuts-modal" role="dialog"
        aria-modal="true" aria-labelledby="shortcuts-modal-title"
        aria-hidden="true" hidden>
@@ -2039,13 +1667,6 @@
   <script type="module" src="/static/command-palette.js"></script>
   </template>
 
-  <!--
-    `auth.js` is the only script that lives outside the app-shell
-    template. It owns the initial `/api/me` probe, the login
-    form, and the mount/unmount lifecycle of the template above.
-    It is the only thing that can show the login modal before the
-    rest of the UI exists in the DOM.
-  -->
   <div id="vue-dialog-host"></div>
   <div id="vue-picker-host"></div>
   <div id="integration-editor-host" hidden>
@@ -2090,33 +1711,14 @@
   <script type="module" src="/static/integrations-editor-view.js"></script>
   <script type="module" src="/static/login-view.js"></script>
   <script type="module" src="/static/auth.js"></script>
-  <!--
-    Per-user integrations UI. Loaded after `auth.js` so the
-    `onAuthStateChanged` callback the module installs can fire on
-    the initial auth check (otherwise the section would only render
-    after the next login / logout). The module is a no-op when
-    `auth.enabled` is false so dev builds do not see a dead "No
-    integrations available yet" pill.
-  -->
+
   <script type="module" src="/static/integrations.js"></script>
   <script type="module" src="/static/settings-llm.js"></script>
-  <!--
-    Per-user preferences sync (location / timezone opt-ins).
-    Loaded before `chat.js` so `acquireCurrentPreferenceFlags` is
-    available when the chat's toggle handlers fire; the actual
-    server-side `loadFromServer` call happens once at chat boot
-    (after `auth.js` has confirmed a session exists).
-  -->
+
   <script type="module" src="/static/preferences.js"></script>
   <script type="module" src="/static/settings-io-view.js"></script>
   <script type="module" src="/static/settings-io.js"></script>
-  <!--
-    Documents panel. Loaded as a module so `chat.js` can import
-    the same `setSessionId` / `refresh` helpers it calls on
-    session switch. The module is a no-op when the server
-    reports documents disabled (the panel stays in the DOM but
-    shows no rows).
-  -->
+
   <script type="module" src="/static/documents-view.js"></script>
   <script type="module" src="/static/documents.js"></script>
   <script type="module" src="/static/composer-attachments-view.js"></script>
@@ -2144,15 +1746,6 @@
     </form>
   </dialog>
 
-  <!--
-    Password gate for the settings export (plan C7). The export file
-    contains the integration credentials (passwords, tokens) in clear
-    text — that is what makes migration to another instance possible —
-    so the download is only released after the user re-enters their
-    account password (verified server-side against the argon2 hash).
-    The password never leaves this dialog except in the POST body to
-    /api/me/settings/export, and is never displayed or logged.
-  -->
   <div id="settings-export-host">
   <dialog id="settings-export-dialog" class="settings-export-dialog" aria-labelledby="settings-export-dialog-title"
           @cancel="onCancel">

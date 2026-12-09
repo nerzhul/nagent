@@ -27,7 +27,6 @@ pub const ALLOWED_LANG_HINTS: &[&str] = &[
     "en", "fr", "es", "de", "it", "pt", "ja", "zh", "zh-cn", "zh-tw", "pt-br",
 ];
 
-/// Outcome of validating one inbound WS payload.
 #[derive(Debug, thiserror::Error)]
 pub enum FrameError {
     #[error("StartSession: sample_rate must be {expected}, got {got}")]
@@ -50,12 +49,10 @@ pub enum FrameError {
 }
 
 impl FrameError {
-    /// Stable error code matching `stt_proto::error_code`.
     pub fn code(&self) -> u16 {
         error_code::INVALID_FRAME
     }
 
-    /// Validate a `StartSession` payload.
     pub fn validate_start(
         limits: &LimitsSection,
         sample_rate: u32,
@@ -82,7 +79,6 @@ impl FrameError {
         Ok(())
     }
 
-    /// Validate a `Config` payload.
     pub fn validate_config(
         limits: &LimitsSection,
         language: Option<&str>,
@@ -102,7 +98,6 @@ impl FrameError {
         Ok(())
     }
 
-    /// Validate an `AudioFrame` payload.
     pub fn validate_audio(limits: &LimitsSection, samples: &[f32]) -> Result<(), FrameError> {
         if samples.len() > limits.max_audio_frame_samples {
             return Err(FrameError::AudioFrameTooLarge {
@@ -114,8 +109,6 @@ impl FrameError {
     }
 }
 
-/// Normalise a language hint to lower-case and return `true` if it
-/// appears in [`ALLOWED_LANG_HINTS`].
 fn is_allowed_lang(lang: &str) -> bool {
     let lower = lang.to_ascii_lowercase();
     ALLOWED_LANG_HINTS.iter().any(|allowed| *allowed == lower)

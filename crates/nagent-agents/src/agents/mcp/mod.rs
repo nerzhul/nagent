@@ -57,10 +57,6 @@ use uuid::Uuid;
 use crate::agents::AgentError;
 use crate::config::McpUserServer;
 
-// ---------------------------------------------------------------------------
-// Per-user server source (capability trait)
-// ---------------------------------------------------------------------------
-
 /// What the MCP agents need from the server crate to resolve a
 /// per-user MCP server row at invoke time. The crate boundary is
 /// the same as [`SecretSource`](crate::agents::SecretSource): the

@@ -53,9 +53,6 @@ async fn boot(tag: &str) -> Harness {
     boot_with(tag, None).await
 }
 
-/// `boot` with an agent registry + `[blueprints].tool_agents`
-/// allowlist injected (scheduled tasks with v2 `tool.*` nodes, plan
-/// 1796658886857 §8 P0-3).
 async fn boot_with(
     tag: &str,
     extra: Option<(nagent_server::agents::AgentRegistry, Vec<String>)>,
@@ -194,7 +191,6 @@ fn text_graph(text: &str) -> serde_json::Value {
     })
 }
 
-/// v2 `tool.*` graph: input.text → tool.stub_echo → output.text.
 fn tool_graph() -> serde_json::Value {
     serde_json::json!({
         "version": 1,
@@ -213,8 +209,6 @@ fn tool_graph() -> serde_json::Value {
     })
 }
 
-/// Stub agent standing in for a gated integration read
-/// (`email_list_inbox` & co. in the real `daily-digest` blueprint).
 struct StubEchoAgent {
     gated: bool,
 }
@@ -262,7 +256,6 @@ fn stub_registry(gated: bool) -> nagent_server::agents::AgentRegistry {
     registry
 }
 
-/// Create a blueprint (with the `tool.*` graph) + task through the API.
 async fn make_tool_task(h: &Harness, bp_name: &str, task_name: &str) {
     let (status, body) = call(
         h,
@@ -316,7 +309,6 @@ async fn wait_pending_approval(h: &Harness, bp_name: &str, run_id: Uuid) -> serd
     panic!("no pending approval row appeared for run {run_id}");
 }
 
-/// Poll the user's chat session until an assistant message appears.
 async fn wait_chat_report(
     h: &Harness,
     session_id: Uuid,
@@ -377,9 +369,6 @@ async fn put_schedule(h: &Harness, task: &str, cron: &str) -> (StatusCode, serde
     .await
 }
 
-/// Poll the run history until a run with `source = "schedule"` appears
-/// (the headless run is spawned detached, so the test waits on the DB
-/// row rather than on a stream).
 async fn wait_for_scheduled_run(h: &Harness, schedule_id: Uuid) -> nagent_db::BlueprintRunRow {
     for _ in 0..100 {
         let runs = h
@@ -413,7 +402,6 @@ async fn wait_for_scheduled_run(h: &Harness, schedule_id: Uuid) -> nagent_db::Bl
 async fn schedules_auth_gating_and_crud() {
     let h = boot("sched_crud").await;
 
-    // No bearer → 401.
     let (status, _) = call(&h, "GET", "/api/schedules", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
@@ -421,23 +409,19 @@ async fn schedules_auth_gating_and_crud() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 0);
 
-    // Schedule on a missing task → 404.
     let (status, _) = put_schedule(&h, "nope", "0 9 * * *").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     make_task(&h, "digest", "daily").await;
 
-    // Invalid cron → 400.
     let (status, body) = put_schedule(&h, "daily", "not a cron").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.to_string().contains("cron"), "{body}");
 
-    // Valid cron but below the min interval (default 5 min) → 400.
     let (status, body) = put_schedule(&h, "daily", "* * * * *").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.to_string().contains("minimum interval"), "{body}");
 
-    // Bad autonomy / report values → 400.
     let (status, _) = call(
         &h,
         "PUT",
@@ -457,7 +441,6 @@ async fn schedules_auth_gating_and_crud() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Valid schedule → 200, created = true, next_run_at in the future.
     let (status, body) = put_schedule(&h, "daily", "0 9 * * *").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["created"], true);
@@ -473,7 +456,6 @@ async fn schedules_auth_gating_and_crud() {
         "next_run_at must be future: {next}"
     );
 
-    // GET one.
     let (status, body) = call(
         &h,
         "GET",
@@ -485,7 +467,6 @@ async fn schedules_auth_gating_and_crud() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["cron"], "0 9 * * *");
 
-    // Upsert → created = false, still one row.
     let (status, body) = put_schedule(&h, "daily", "30 8 * * 1-5").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["created"], false);
@@ -494,7 +475,6 @@ async fn schedules_auth_gating_and_crud() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 1);
 
-    // DELETE → 204, then 404.
     let (status, _) = call(
         &h,
         "DELETE",
@@ -523,8 +503,6 @@ async fn run_now_triggers_headless_run_with_source_schedule() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let schedule_id = Uuid::parse_str(body["schedule"]["id"].as_str().unwrap()).unwrap();
 
-    // run-now without a schedule → 404 (checked before creating one is
-    // not possible here; instead check a task without schedule).
     make_task(&h, "other-bp", "nosched").await;
     let (status, _) = call(
         &h,
@@ -536,7 +514,6 @@ async fn run_now_triggers_headless_run_with_source_schedule() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // run-now → 202 + run_id.
     let (status, body) = call(
         &h,
         "POST",
@@ -549,25 +526,19 @@ async fn run_now_triggers_headless_run_with_source_schedule() {
     let run_id = Uuid::parse_str(body["run_id"].as_str().unwrap()).unwrap();
     assert_eq!(body["source"], "schedule");
 
-    // The run row is persisted with source = "schedule" and the
-    // schedule_id, and finishes ok (input.text → output.text needs no
-    // LLM).
     let run = wait_for_scheduled_run(&h, schedule_id).await;
     assert_eq!(run.id, run_id);
     assert_eq!(run.status, "ok", "run error: {:?}", run.error);
     assert_eq!(run.source, "schedule");
     assert_eq!(run.schedule_id, Some(schedule_id));
-    // The stored task params were merged as the run input override.
     let inputs: serde_json::Value = serde_json::from_str(&run.inputs).unwrap();
     assert_eq!(inputs["t1"], "scheduled hello");
-    // The output node received the text.
     let result: serde_json::Value = serde_json::from_str(run.result.as_deref().unwrap()).unwrap();
     assert_eq!(
         result["outputs"]["o1"]["text"], "scheduled hello",
         "task params must flow into the scheduled run"
     );
 
-    // run-now does NOT move the cron cadence.
     let sched = h
         .store
         .for_user(h.user_id)
@@ -592,8 +563,6 @@ async fn supervisor_tick_claims_due_schedule_and_runs_headless() {
         .unwrap()
         .expect("task");
 
-    // Insert a schedule that is already due (next_run_at in the past),
-    // as if the server had been down across the cron slot.
     let past = chrono::Utc::now() - chrono::Duration::minutes(2);
     let sched = h
         .store
@@ -613,9 +582,6 @@ async fn supervisor_tick_claims_due_schedule_and_runs_headless() {
         .await
         .expect("create schedule row");
 
-    // One supervisor pass claims it: next_run_at is advanced to the
-    // next future occurrence (no catch-up re-run) and a headless run
-    // is spawned.
     let claimed = nagent_server::scheduler::supervisor::tick_once(
         h.state.scheduler.as_ref().expect("scheduler state"),
     )
@@ -642,7 +608,6 @@ async fn supervisor_tick_claims_due_schedule_and_runs_headless() {
     assert_eq!(run.source, "schedule");
     assert_eq!(run.schedule_id, Some(sched.id));
 
-    // last_run_* recorded on the schedule.
     let after2 = h
         .store
         .admin()
@@ -654,7 +619,6 @@ async fn supervisor_tick_claims_due_schedule_and_runs_headless() {
     assert_eq!(after2.last_run_id, Some(run.id));
     assert!(after2.last_run_at.is_some());
 
-    // A second immediate tick claims nothing (next_run_at is future).
     let claimed = nagent_server::scheduler::supervisor::tick_once(
         h.state.scheduler.as_ref().expect("scheduler state"),
     )
@@ -670,7 +634,6 @@ async fn schedules_are_per_user() {
     let (status, body) = put_schedule(&h, "daily", "0 9 * * *").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Second user + session on the same store.
     let other_id = h
         .store
         .admin()
@@ -690,7 +653,6 @@ async fn schedules_are_per_user() {
         other_session.plaintext_token.clone().expect("token")
     );
 
-    // The other user sees no schedules and cannot read the first user's.
     let (status, body) = call(&h, "GET", "/api/schedules", None, Some(&other_bearer)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 0);
@@ -703,7 +665,6 @@ async fn schedules_are_per_user() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // And cannot overwrite or delete it either.
     let (status, _) = call(
         &h,
         "PUT",
@@ -723,7 +684,6 @@ async fn schedules_are_per_user() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // The owner's schedule is untouched.
     let (status, body) = call(
         &h,
         "GET",
@@ -749,15 +709,11 @@ async fn scheduled_tool_node_parks_decides_and_reports_to_chat() {
     .await;
     make_tool_task(&h, "digest", "daily").await;
 
-    // PUT schedule on the tool.* task → accepted (no more blanket
-    // tool-node rejection).
     let (status, body) = put_schedule(&h, "daily", "0 9 * * *").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let schedule_id = Uuid::parse_str(body["schedule"]["id"].as_str().unwrap()).unwrap();
     assert_eq!(body["schedule"]["report"], "chat_session");
 
-    // Bind a chat session (what the browser does on boot) so the
-    // report channel has somewhere to land.
     let session_id = Uuid::new_v4();
     h.store
         .for_user(h.user_id)
@@ -766,7 +722,6 @@ async fn scheduled_tool_node_parks_decides_and_reports_to_chat() {
         .await
         .expect("bind chat session");
 
-    // run-now → headless run parks on the gated tool node.
     let (status, body) = call(
         &h,
         "POST",
@@ -782,7 +737,6 @@ async fn scheduled_tool_node_parks_decides_and_reports_to_chat() {
     assert_eq!(approval["tool_name"], "stub_echo");
     assert_eq!(approval["run_id"].as_str().unwrap(), run_id.to_string());
 
-    // Approve → the parked run wakes and completes.
     let (status, body) = call(
         &h,
         "POST",
@@ -807,7 +761,6 @@ async fn scheduled_tool_node_parks_decides_and_reports_to_chat() {
         "{result}"
     );
 
-    // The finished run was reported into the chat session.
     let msg = wait_chat_report(&h, session_id).await;
     assert!(
         msg.content.contains("Scheduled run `daily`"),
@@ -860,7 +813,6 @@ async fn scheduled_task_rejects_non_allowlisted_tool_node() {
     assert!(text.contains("not allowlisted"), "{text}");
 }
 
-/// `report = "none"` skips the chat delivery entirely.
 #[tokio::test]
 async fn report_none_skips_chat_delivery() {
     let h = boot_with(
@@ -901,7 +853,6 @@ async fn report_none_skips_chat_delivery() {
     let run = wait_for_scheduled_run(&h, schedule_id).await;
     assert_eq!(run.status, "ok", "run error: {:?}", run.error);
 
-    // Give the (skipped) report path a moment, then assert silence.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let msgs = h
         .store

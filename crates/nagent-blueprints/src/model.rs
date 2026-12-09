@@ -13,7 +13,6 @@ use serde_json::Value;
 /// [`crate::validate`] rejects any other version.
 pub const GRAPH_VERSION: u32 = 1;
 
-/// One blueprint graph: nodes + edges.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Graph {
     pub version: u32,
@@ -49,7 +48,6 @@ pub struct Position {
     pub y: f64,
 }
 
-/// One edge: `from.from_port` → `to.to_port`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Edge {
     pub id: String,
@@ -72,15 +70,12 @@ pub enum NodeCategory {
     Output,
 }
 
-/// Static description of a node type: which input ports it accepts,
-/// whether it has an output port, and a human hint for the editor.
 #[derive(Debug, Clone)]
 pub struct NodeDescriptor {
     pub type_id: String,
     pub category: NodeCategory,
     /// Accepted input port names. Empty for input nodes.
     pub input_ports: Vec<String>,
-    /// Whether the node has an `out` output port.
     pub has_output: bool,
     /// One-line description for the palette (kept short — the editor
     /// clamps it to two lines).
@@ -125,7 +120,6 @@ pub fn core_descriptors() -> Vec<NodeDescriptor> {
     ]
 }
 
-/// All descriptors known to the engine: core + runtime-provided.
 pub fn descriptors_with(runtime: &dyn crate::runtime::Runtime) -> BTreeMap<String, NodeDescriptor> {
     let mut map: BTreeMap<String, NodeDescriptor> = core_descriptors()
         .into_iter()
@@ -138,7 +132,6 @@ pub fn descriptors_with(runtime: &dyn crate::runtime::Runtime) -> BTreeMap<Strin
 }
 
 impl Graph {
-    /// Node lookup by id.
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }
@@ -154,7 +147,6 @@ impl Graph {
         map
     }
 
-    /// Edges leaving `node_id`.
     pub fn outgoing(&self, node_id: &str) -> Vec<&Edge> {
         self.edges.iter().filter(|e| e.from == node_id).collect()
     }

@@ -64,8 +64,6 @@ pub(crate) struct SandboxAttachment {
 /// the already-returned tools by name or answer directly.
 const MAX_CONSECUTIVE_SEARCH_ROUNDS: u32 = 10;
 
-/// `true` when every tool call of the round is a `search_tools`
-/// call (and there is at least one).
 fn round_is_search_only(names: &[Option<String>]) -> bool {
     !names.is_empty()
         && names
@@ -237,9 +235,6 @@ pub(crate) async fn run_tool_loop(
             }),
         _ => std::collections::HashSet::new(),
     };
-    // While a dev sandbox is attached, the read-only `local_*` tools are
-    // pinned into every round's `tools=[]` (same set as the round-0 build
-    // in the proxy) so the sandbox hint never names an undeclared tool.
     let pinned: &[&str] = if sandbox.is_some() {
         SANDBOX_PINNED_LOCAL_TOOLS
     } else {
@@ -252,21 +247,9 @@ pub(crate) async fn run_tool_loop(
     // loop correct even when a future caller hands it an unadapted
     // body.
     adapt_request_body(&mut body, &llm_cfg);
-    // `tool_round` counts only rounds that produced at least one
-    // tool call. The reasoning path does not consume this
-    // budget — a long thinking chain followed by a final answer
-    // is a single round from the loop's perspective.
-    // Counts only rounds that produced at least one tool call —
-    // reasoning chains followed by a final answer are one round.
     let mut tool_round: u32 = 0;
     let mut auto_continue_count: u32 = 0;
-    // Consecutive rounds whose only tool calls were `search_tools`.
-    // Reset to 0 as soon as any other tool is called. See
-    // [`MAX_CONSECUTIVE_SEARCH_ROUNDS`].
     let mut search_only_streak: u32 = 0;
-    // Once the streak crosses the cap, `search_tools` is also removed
-    // from the outgoing `tools=[]` (hard block) so constrained-
-    // decoding backends cannot emit the call at all.
     let mut search_blocked = false;
     let mut current_stream: Option<UpstreamByteStream> = Some(first_stream);
     info!(
@@ -578,16 +561,9 @@ pub(crate) async fn run_tool_loop(
                     messages.push(assistant_partial);
                     messages.push(continue_user);
                 }
-                // Force the next round to open a fresh upstream
-                // connection (the current_stream slot is None
-                // after the `take()` at the top of the loop body).
                 current_stream = None;
                 continue;
             }
-            // Clean completion (`finish_reason: "stop"`) or
-            // partial content + truncation (the model produced
-            // visible text but the upstream ran out of tokens
-            // mid-sentence — the user gets what they got).
             info!(
                 tool_round,
                 auto_continue_count,
@@ -613,7 +589,6 @@ pub(crate) async fn run_tool_loop(
             let _ = tx.send(Ok(Bytes::from_static(b"data: [DONE]\n\n"))).await;
             return;
         }
-        // Tool calls: this round counts against `max_rounds`.
         tool_round += 1;
         if tool_round > max_rounds {
             if let Some(dbg) = &tool_debug_log {
@@ -637,9 +612,6 @@ pub(crate) async fn run_tool_loop(
             let _ = tx.send(Ok(Bytes::from_static(b"data: [DONE]\n\n"))).await;
             return;
         }
-        // Anti search-loop guard: track how many consecutive rounds
-        // were search-only. The streak feeds the `[stop]` block
-        // below when it crosses [`MAX_CONSECUTIVE_SEARCH_ROUNDS`].
         let round_tool_names: Vec<Option<String>> = outcome
             .tool_calls
             .iter()
@@ -672,9 +644,6 @@ pub(crate) async fn run_tool_loop(
             "tool loop: dispatching agents"
         );
 
-        // There are tool calls to run. Append the assistant message
-        // (with its tool_calls[]) and one `role: "tool"` message per
-        // invocation to the body, then loop.
         let messages = match body
             .as_object_mut()
             .and_then(|o| o.get_mut("messages"))
@@ -691,8 +660,6 @@ pub(crate) async fn run_tool_loop(
             }
         };
 
-        // Persist the assistant turn with the full `tool_calls[]`
-        // array — this is what the LLM expects on the next round.
         let assistant_entry = json!({
             "role": "assistant",
             "content": outcome.assistant_text,
@@ -734,8 +701,6 @@ pub(crate) async fn run_tool_loop(
                     continue;
                 }
             };
-            // Surface the call to the browser immediately so the
-            // spinner bubble appears while we run the agent.
             let _ = tx
                 .send(Ok(Bytes::from(sse_tool_call_event(
                     &tc.id,
@@ -773,12 +738,6 @@ pub(crate) async fn run_tool_loop(
                 (None, None)
             };
 
-            // Anti search-loop guard: once the streak crosses the
-            // cap, do NOT dispatch `search_tools` again — answer the
-            // model with a synthetic `[stop]` tool result so it calls
-            // one of the tools the previous searches returned (they
-            // are now in `tools=[]` via the discovered store) or
-            // answers the user directly.
             if name == SEARCH_TOOLS_NAME && search_only_streak >= MAX_CONSECUTIVE_SEARCH_ROUNDS {
                 let payload = search_loop_stop_message(search_only_streak);
                 if let Some(dbg) = &tool_debug_log {
@@ -1064,8 +1023,6 @@ pub(crate) async fn run_tool_loop(
                     messages.push(json!({
                         "role": "tool",
                         "tool_call_id": tc.id,
-                        // Cloned because the search-hit extraction below
-                        // still needs the payload text.
                         "content": payload.clone(),
                     }));
                     // Plan 1791317253718: record every successfully
@@ -1201,9 +1158,6 @@ fn rebuild_tools_for_next_round(
     pinned: &[&str],
 ) {
     if tools_router.is_none() && discovered_tools.is_none() {
-        // Agents disabled: nothing to do; the round-0 injection
-        // already shipped the static `tools_schema()` projection
-        // (or none at all if the registry was empty).
         return;
     }
     let Some(obj) = body.as_object_mut() else {
@@ -1228,8 +1182,6 @@ fn rebuild_tools_for_next_round(
                 != Some(SEARCH_TOOLS_NAME)
         });
     }
-    // Drop the server-side tools; the rebuild below replaces
-    // them. The client tools ride along at the end.
     let latest_user_msg = latest_user_message_text(obj.get("messages"));
     let discovered_ref = discovered_tools.cloned().unwrap_or_default();
     let mut rebuilt = build_tools_for_round_opts(
@@ -1274,11 +1226,6 @@ fn rebuild_tools_for_next_round(
     obj.insert("tools".into(), Value::Array(rebuilt));
 }
 
-/// Extract the latest user-role message's text content from the
-/// outgoing body. Empty when no user message is present (e.g.
-/// round 0 of a brand-new chat that the browser has not seeded
-/// yet). Returns a borrowed slice — the caller passes it
-/// straight into the router.
 fn latest_user_message_text(messages: Option<&Value>) -> String {
     let Some(arr) = messages.and_then(|m| m.as_array()) else {
         return String::new();
@@ -1342,11 +1289,6 @@ fn suggest_similar_tool_names(agents: &AgentRegistry, name: &str) -> Vec<String>
     out
 }
 
-/// Collect every `function.name` that appears in any
-/// `messages[*].tool_calls[*]` entry on the outgoing body. The
-/// set covers every tool the LLM has successfully dispatched
-/// earlier in the conversation (the tool loop appends the
-/// assistant entry before each set of invocations).
 fn history_tool_call_names(messages: Option<&Value>) -> Vec<String> {
     let mut out = Vec::new();
     let Some(arr) = messages.and_then(|m| m.as_array()) else {
@@ -1407,9 +1349,6 @@ mod tests {
 
     #[test]
     fn suggest_similar_matches_mcp_prefixed_stale_name() {
-        // The exact user scenario: the LLM calls the pre-MCP native
-        // name `shortcut_list_stories`; the registry only has the
-        // MCP-prefixed variant.
         let reg = registry_with(&[
             "get_weather",
             "mcp_shortcut_list_stories",
@@ -1429,7 +1368,6 @@ mod tests {
             "messages": [{"role": "user", "content": "weather"}],
             "tools": [{"type": "function", "function": {"name": SEARCH_TOOLS_NAME}}],
         });
-        // Not blocked: search_tools is rebuilt first, router hits after.
         rebuild_tools_for_next_round(
             &mut body,
             Some(&reg),
@@ -1441,8 +1379,6 @@ mod tests {
         );
         let tools = body["tools"].as_array().unwrap();
         assert_eq!(tools[0]["function"]["name"], SEARCH_TOOLS_NAME);
-        // Blocked: search_tools is gone from the rebuilt server tools
-        // AND from the carried-over previous tools array.
         rebuild_tools_for_next_round(
             &mut body,
             Some(&reg),
@@ -1464,10 +1400,6 @@ mod tests {
 
     #[test]
     fn rebuild_keeps_pinned_tools_and_dedups_them() {
-        // Sandbox session: the pinned read-only local_* tools must be
-        // present after every rebuild, exactly once even when the
-        // router also hits them or the call history already carries
-        // them.
         let reg = registry_with(&[SEARCH_TOOLS_NAME, "local_grep"]);
         let router = ToolsRouter::from_registry(&reg);
         let discovered = DiscoveredTools::new();
@@ -1518,7 +1450,6 @@ mod tests {
         assert!(msg.contains("[stop]"));
         assert!(msg.contains("3"));
         assert!(msg.contains("Do NOT call `search_tools` again"));
-        // Must tell the model the discovered tools are callable now.
         assert!(msg.contains("exact `name`"));
     }
 
@@ -1528,9 +1459,7 @@ mod tests {
         let s = suggest_similar_tool_names(&reg, "weather");
         assert!(s.contains(&"weather_forecast".to_string()));
         assert!(s.len() <= 3);
-        // No match at all → empty.
         assert!(suggest_similar_tool_names(&reg, "zzzz").is_empty());
-        // Empty input → empty (no panic).
         assert!(suggest_similar_tool_names(&reg, "").is_empty());
     }
 }

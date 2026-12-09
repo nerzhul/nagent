@@ -314,7 +314,6 @@ pub(crate) fn display_root(ctx: &crate::agents::UserContext, root_arg: &str) -> 
     }
 }
 
-/// Shared config holder: the sandbox plus the raw caps.
 #[derive(Debug, Clone)]
 pub(crate) struct LocalFs {
     pub sandbox: std::sync::Arc<FsSandbox>,
@@ -330,7 +329,6 @@ impl LocalFs {
     }
 }
 
-/// Encode the standard `{"ok": true, "data": …}` envelope.
 pub(crate) fn ok(data: Value) -> String {
     serde_json::to_string(&json!({ "ok": true, "data": data })).expect("json encode")
 }
@@ -342,7 +340,6 @@ mod tests {
     use serde_json::json;
     use std::path::PathBuf;
 
-    /// Unique temp directory removed on drop.
     struct TempRoot(PathBuf);
 
     impl TempRoot {
@@ -606,7 +603,6 @@ mod tests {
             matches!(err, AgentError::SandboxDenied(_)),
             "canonical confinement must hold with follow_symlinks=true, got {err:?}"
         );
-        // Inside link: allowed.
         let out = agent
             .invoke(
                 &ctx(),
@@ -625,8 +621,6 @@ mod tests {
     async fn root_must_be_one_of_the_allowed_roots() {
         let fx = fixture();
         let agent = ReadFileAgent::from_config(cfg_for(&fx.root));
-        // A different existing directory (the tmp parent) is NOT
-        // an allowed root.
         let err = agent
             .invoke(
                 &ctx(),
@@ -638,7 +632,6 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
-        // A root arg with `..` is rejected lexically.
         let err = agent
             .invoke(
                 &ctx(),
@@ -650,7 +643,6 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::InvalidArguments(_)));
-        // A nonexistent root is rejected.
         let err = agent
             .invoke(
                 &ctx(),
@@ -770,13 +762,10 @@ mod tests {
         let (extended, root) = resolve_root_arg(&c, &sb, None).unwrap();
         assert_eq!(root, canonical);
         assert!(extended.roots().contains(&canonical));
-        // An explicit root equal to the sandbox root still works.
         let (_e, root2) = resolve_root_arg(&c, &sb, Some(&canonical.to_string_lossy())).unwrap();
         assert_eq!(root2, canonical);
-        // An explicit foreign root is refused.
         let outside = fx.tmp.path().join("outside").canonicalize().unwrap();
         assert!(resolve_root_arg(&c, &sb, Some(&outside.to_string_lossy())).is_err());
-        // Without a sandbox, the explicit operator root works as before.
         let (_e, root3) =
             resolve_root_arg(&ctx(), &sb, Some(&canonical.to_string_lossy())).unwrap();
         assert_eq!(root3, canonical);
@@ -849,7 +838,6 @@ mod tests {
             }
             other => panic!("expected NeedsConfirmation, got {other:?}"),
         }
-        // Session override stays allowed (default true).
         assert!(agent.allow_session_override());
     }
 
@@ -903,13 +891,11 @@ mod tests {
                 "got {err:?}"
             );
             assert!(!err.to_string().contains("fn main"));
-            // Unchanged on disk.
             assert!(
                 std::fs::read_to_string(fx.root.join("src/main.rs"))
                     .unwrap()
                     .contains("fn main")
             );
-            // With overwrite: true it replaces.
             let out = agent
                 .invoke(
                     &ctx(),
@@ -951,7 +937,6 @@ mod tests {
                     "expected InvalidArguments for {bad:?}, got {err:?}"
                 );
             }
-            // Binary extension refused.
             let err = agent
                 .invoke(
                     &ctx(),
@@ -964,7 +949,6 @@ mod tests {
                 .await
                 .unwrap_err();
             assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
-            // Existing directory refused even with overwrite.
             let err = agent
                 .invoke(
                     &ctx(),
@@ -981,7 +965,6 @@ mod tests {
                 matches!(err, AgentError::InvalidArguments(_)),
                 "got {err:?}"
             );
-            // Nothing escaped the root.
             assert_eq!(
                 std::fs::read_to_string(fx.tmp.path().join("outside/evil.txt")).unwrap(),
                 "TOP SECRET OUTSIDE\n"
@@ -1349,7 +1332,6 @@ mod tests {
                     .contains("TOP SECRET OUTSIDE"),
                 "outside file untouched"
             );
-            // Executable bit survives an edit.
             use std::os::unix::fs::PermissionsExt;
             let script = fx.root.join("run.sh");
             std::fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();

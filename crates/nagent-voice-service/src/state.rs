@@ -14,7 +14,7 @@ use crate::rate_limit::RateLimiter;
 use crate::stt::session::SessionMap;
 use crate::stt::ws_concurrency::WsConcurrency;
 
-/// STT pipeline sub-state. `Some` when `[stt].enabled = true`.
+/// `Some` when `[stt].enabled = true`.
 #[derive(Clone)]
 pub struct SttState {
     pub backend: Arc<dyn WhisperBackend>,
@@ -38,7 +38,7 @@ impl std::fmt::Debug for SttState {
     }
 }
 
-/// TTS sub-state. `Some` when `[tts].enabled = true`.
+/// `Some` when `[tts].enabled = true`.
 #[derive(Clone)]
 pub struct TtsState {
     pub engine: Arc<nagent_tts::TtsEngine>,
@@ -52,7 +52,6 @@ impl std::fmt::Debug for TtsState {
     }
 }
 
-/// Top-level shared state injected into every axum handler.
 #[derive(Clone)]
 pub struct VoiceState {
     pub auth: Arc<AuthState>,
@@ -72,8 +71,6 @@ impl std::fmt::Debug for VoiceState {
     }
 }
 
-// `FromRef` so the TTS handlers can extract their sub-state from the
-// router's `Arc<VoiceState>`.
 impl axum::extract::FromRef<Arc<VoiceState>> for TtsState {
     fn from_ref(state: &Arc<VoiceState>) -> Self {
         state

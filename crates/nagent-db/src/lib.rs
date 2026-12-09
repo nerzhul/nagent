@@ -109,9 +109,6 @@ pub struct Db {
 }
 
 impl Db {
-    /// Connect to the DB described by `opts` and build a fresh
-    /// [`Db`] handle. The pool is the only piece of state worth
-    /// sharing, so cloning the `Db` is essentially free.
     pub async fn connect(opts: &DbOptions) -> Result<Self, Error> {
         let pool = AnyPool::connect(opts).await?;
         Ok(Self::from_pool(pool))
@@ -124,7 +121,6 @@ impl Db {
         Self { pool }
     }
 
-    /// Engine this DB was built against.
     pub fn engine(&self) -> DbEngine {
         self.pool.engine()
     }
@@ -141,8 +137,6 @@ impl Db {
         migrate::status(&self.pool).await
     }
 
-    /// Roll back every applied migration with a version strictly
-    /// greater than `target_version`.
     pub async fn revert_to(&self, target_version: i64) -> Result<(), Error> {
         migrate::revert_to(&self.pool, target_version).await
     }
@@ -220,10 +214,6 @@ impl Db {
     // check, sound here because the only callers are tests that
     // build their SQL from literals and bound parameters.
 
-    /// Run a raw statement (DML or DDL). Used by tests for
-    /// schema probes (`COUNT(*)`, `PRAGMA`) and for INSERTs that
-    /// bypass the typed `users.create` helper (when the test needs
-    /// to seed an arbitrary row shape).
     #[cfg(feature = "test-util")]
     pub async fn raw_execute(&self, sql: &str) -> Result<(), Error> {
         match &self.pool {
@@ -273,9 +263,6 @@ impl Db {
         }
     }
 
-    /// All rows of `sql` reduced to a `Vec<String>` of their first
-    /// column. Used for `SELECT id FROM auth_events WHERE …`
-    /// style assertions in the integration tests.
     #[cfg(feature = "test-util")]
     pub async fn raw_query_text_vec(&self, sql: &str) -> Result<Vec<String>, Error> {
         match &self.pool {
@@ -347,10 +334,6 @@ impl Db {
         }
     }
 
-    /// INSERT one row with up to five positional string bindings.
-    /// Used by `tests/chat_sessions.rs` to seed a `users` row
-    /// without depending on the typed `users.create` helper (the
-    /// tests need full control over the column shape).
     #[cfg(feature = "test-util")]
     pub async fn raw_insert_one_str(&self, sql: &str, params: &[&str]) -> Result<(), Error> {
         match &self.pool {
@@ -398,8 +381,6 @@ pub struct UserDb {
 }
 
 impl UserDb {
-    /// User this handle is scoped to. Surfaced for tests +
-    /// diagnostic logs that need to echo the binding.
     pub fn user_id(&self) -> uuid::Uuid {
         self.user_id
     }
@@ -412,20 +393,14 @@ impl UserDb {
         &self.inner
     }
 
-    /// Scoped documents: every per-row method filters by
-    /// `user_id` automatically.
     pub fn documents(&self) -> documents::ScopedDocuments {
         documents::Documents::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped credentials: every per-row method filters by
-    /// `user_id` automatically.
     pub fn credentials(&self) -> credentials::ScopedCredentials {
         credentials::Credentials::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped chat sessions: every per-row method filters by
-    /// `user_id` automatically.
     pub fn chat_sessions(&self) -> chat_sessions::ScopedChatSessions {
         chat_sessions::ChatSessions::new(&self.inner.pool).for_user(self.user_id)
     }

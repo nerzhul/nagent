@@ -7,10 +7,6 @@
   const META_PATH = "/api/blueprints/meta/node-types";
   const BASE_PATH = "/api/blueprints";
 
-  // Lazy getters: blueprint-editor-view.js mounts Vue islands on
-  // `#bp-palette` / `#bp-editor-status` / `#bp-editor-title`, which
-  // replaces those nodes after this classic script runs — a top-level
-  // capture would hold detached elements.
   const els = {
     get status() { return document.getElementById("bp-editor-status"); },
     get title() { return document.getElementById("bp-editor-title"); },
@@ -36,21 +32,15 @@
   let errorMarks = { nodes: new Set(), edges: new Set() };
   let idCounter = 1;
   let changeListeners = [];
-  // Per-node args editor mode for tool.* nodes: "form" (built from the
-  // agent's parameters schema) or "raw" (JSON textarea). UI-only state,
-  // never serialized into the node config.
+
   const toolArgsMode = new Map();
 
   const SVGNS = "http://www.w3.org/2000/svg";
 
-  // JSON calls go through the shared window.nagentApi (vue-support.js),
-  // which adds the CSRF header on mutating verbs and serializes object
-  // bodies itself; callers pass plain objects.
   function apiFetch(path, options) {
     return window.nagentApi.request(path, options);
   }
 
-  // Status + title are rendered by the Vue mount (blueprint-editor-view.js).
   function setStatus(message, state) {
     window.__nagentBpEditorView?.setStatus(message || "", state || "");
   }
@@ -222,7 +212,7 @@
   function markDirty() {
     dirty = true;
     setTitle(`${bp.name} *`);
-    for (const cb of changeListeners) { try { cb(); } catch (_e) { /* listener error */ } }
+    for (const cb of changeListeners) { try { cb(); } catch (_e) {   } }
   }
 
   function markClean() {
@@ -426,7 +416,7 @@
       renderInspector();
     }
     drag = null;
-    try { els.canvas.releasePointerCapture(ev.pointerId); } catch (_e) { /* already released */ }
+    try { els.canvas.releasePointerCapture(ev.pointerId); } catch (_e) {   }
   }
 
   function onWheel(ev) {
@@ -997,9 +987,6 @@
   wire();
   loadDescriptors();
 
-  // Palette item clicks come from the Vue island
-  // (blueprint-editor-view.js) as document events; `document`
-  // survives shell re-clones, so guard with a window expando.
   if (!window.__nagentBpAddNodeWired) {
     window.__nagentBpAddNodeWired = true;
     document.addEventListener("nagent:bp-add-node", (e) => {

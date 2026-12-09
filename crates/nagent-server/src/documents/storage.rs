@@ -41,10 +41,6 @@ pub const DEFAULT_EXTENSION: &str = "bin";
 /// is normalised to [`DEFAULT_EXTENSION`].
 pub fn path_for_uuid(cache_dir: &Path, id: &uuid::Uuid, extension: &str) -> PathBuf {
     let hex = id.simple().to_string();
-    // First four hex chars → two shards of two.  `simple()` returns
-    // the hyphen-less form; we only need the leading slice so
-    // dropping the rest with `take(4)` keeps the path short and
-    // avoids the cost of building the full 32-char string.
     let shard_a = hex.get(0..2).unwrap_or("00");
     let shard_b = hex.get(2..4).unwrap_or("00");
     let ext = if extension.is_empty() {

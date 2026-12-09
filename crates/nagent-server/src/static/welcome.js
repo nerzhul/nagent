@@ -5,9 +5,6 @@
   const STORIES_PATH = "/api/integrations/shortcut/stories";
   const FETCH_TIMEOUT_MS = 20_000;
 
-  // Delegates to the shared `useApi` (window.nagentApi, set by
-  // vue-support.js); only the 20 s timeout + caller-signal plumbing
-  // stays local.
   async function apiFetch(path, signal) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);

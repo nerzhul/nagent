@@ -6,7 +6,6 @@ use async_trait::async_trait;
 
 use crate::job::{InferRequest, InferResponse};
 
-/// Errors that any backend implementation may produce.
 #[derive(Debug, thiserror::Error)]
 pub enum BackendError {
     #[error("backend not ready: {0}")]
@@ -39,8 +38,8 @@ pub struct BackendInfo {
 }
 
 impl BackendInfo {
-    /// Build a minimal info record. Used by backends that have nothing
-    /// meaningful to say about model size or worker count (e.g. mocks).
+    /// Used by backends that have nothing meaningful to say about model
+    /// size or worker count (e.g. mocks).
     pub fn minimal(name: impl Into<String>, model_id: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -50,7 +49,6 @@ impl BackendInfo {
         }
     }
 
-    /// Build a full info record from all known fields.
     pub fn new(
         name: impl Into<String>,
         model_id: impl Into<String>,
@@ -75,7 +73,6 @@ impl BackendInfo {
 /// loaded model's properties (P2 of the perf plan).
 #[async_trait]
 pub trait WhisperBackend: Send + Sync {
-    /// Run inference on a single audio chunk.
     async fn infer(&self, req: InferRequest) -> Result<InferResponse, BackendError>;
 
     /// Snapshot of the backend's static capabilities. Called once at
@@ -83,9 +80,7 @@ pub trait WhisperBackend: Send + Sync {
     /// wire-level [`stt_proto::BackendInfo`] advertised to clients.
     fn info(&self) -> BackendInfo;
 
-    /// Short, human-readable name of the active backend (e.g. `"vulkan"`).
     fn backend_name(&self) -> &'static str;
 
-    /// Identifier of the loaded model (e.g. `"ggml-base.bin"`).
     fn model_id(&self) -> &str;
 }

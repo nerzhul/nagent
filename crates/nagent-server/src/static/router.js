@@ -17,7 +17,6 @@
     try {
       history.replaceState(null, "", location.pathname + location.search + url);
     } catch (_e) {
-      // replaceState throws in sandboxed iframes; the URL just stays stale.
     }
   }
 

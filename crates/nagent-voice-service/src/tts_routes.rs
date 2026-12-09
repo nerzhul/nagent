@@ -78,9 +78,6 @@ pub async fn audio_speech(
     State(tts_state): State<TtsState>,
     Json(req): Json<SpeechRequest>,
 ) -> Response {
-    // Plan R4a: route through the bounded blocking pool. Piper-rs
-    // holds a model in memory; the semaphore (default cap = 1)
-    // keeps concurrent callers from competing for it.
     let result = tts_state
         .engine
         .synth_wav_bounded(

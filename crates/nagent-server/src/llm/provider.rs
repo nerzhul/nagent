@@ -174,11 +174,6 @@ fn has_content(m: &Value) -> bool {
     }
 }
 
-/// Merge the admin-configured `ollama_num_predict` into the
-/// `options.num_predict` slot of the upstream body. A no-op when the
-/// operator has not opted in (`ollama_num_predict = None`). Moved
-/// here unchanged from `proxy.rs` so both call sites share one
-/// implementation.
 pub(crate) fn inject_ollama_num_predict(forward_body: &mut Value, ollama_num_predict: Option<u32>) {
     let Some(np) = ollama_num_predict else { return };
     let Some(obj) = forward_body.as_object_mut() else {
@@ -262,9 +257,6 @@ mod tests {
 
     #[test]
     fn ollama_keeps_and_merges_options() {
-        // Regression guard for today's behaviour: on ollama the
-        // `options` object is preserved and the two knobs land under
-        // `options.num_predict` / `options.num_ctx`.
         let mut cfg = cfg(LlmProvider::Ollama);
         cfg.ollama_num_predict = Some(2048);
         cfg.ollama_num_ctx = Some(32768);
@@ -302,9 +294,6 @@ mod tests {
 
     #[test]
     fn non_ollama_honours_ollama_num_predict_as_max_tokens_alias() {
-        // One knob covers both families: on non-Ollama providers
-        // `ollama_num_predict` is forwarded as `max_tokens` when the
-        // generic knob is unset.
         let mut cfg = cfg(LlmProvider::Mistral);
         cfg.ollama_num_predict = Some(2048);
         let mut b = body();
@@ -335,8 +324,6 @@ mod tests {
 
     #[test]
     fn adapt_is_idempotent_across_rounds() {
-        // The tool loop re-applies the adapter on every round; the
-        // result must not accumulate or change.
         let mut cfg = cfg(LlmProvider::Mistral);
         cfg.max_tokens = Some(512);
         let mut b = body();
@@ -405,8 +392,6 @@ mod tests {
 
     #[test]
     fn sanitize_keeps_assistant_with_content_when_calls_are_stripped() {
-        // Same cut, but the fork-point assistant had prose: the prose
-        // survives, only the unanswered tool_calls are stripped.
         let cfg = cfg(LlmProvider::Mistral);
         let mut b = json!({
             "messages": [
@@ -446,8 +431,6 @@ mod tests {
 
     #[test]
     fn sanitize_keeps_only_the_answered_calls_on_partial_coverage() {
-        // Two calls, one result: the answered call stays paired with
-        // its tool message, the unanswered one is stripped.
         let cfg = cfg(LlmProvider::Mistral);
         let mut b = json!({
             "messages": [
@@ -470,7 +453,6 @@ mod tests {
 
     #[test]
     fn upstream_url_does_not_double_v1() {
-        // Mistral's documented default already carries the segment.
         assert_eq!(
             upstream_url("https://api.mistral.ai/v1", "chat/completions"),
             "https://api.mistral.ai/v1/chat/completions"
@@ -479,7 +461,6 @@ mod tests {
             upstream_url("https://api.mistral.ai/v1/", "models"),
             "https://api.mistral.ai/v1/models"
         );
-        // A gateway pinning a different version keeps its own prefix.
         assert_eq!(
             upstream_url("https://gateway.example.com/api/v3", "models"),
             "https://gateway.example.com/api/v3/v1/models"

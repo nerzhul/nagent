@@ -117,11 +117,9 @@ async fn voices_requires_a_valid_token() {
     let client = reqwest::Client::new();
     let url = format!("http://{addr}/v1/audio/voices");
 
-    // No token → 401.
     let resp = client.get(&url).send().await.unwrap();
     assert_eq!(resp.status(), 401);
 
-    // Garbage token → 401.
     let resp = client
         .get(&url)
         .bearer_auth("not.a.jwt")
@@ -130,17 +128,15 @@ async fn voices_requires_a_valid_token() {
         .unwrap();
     assert_eq!(resp.status(), 401);
 
-    // Wrong audience → 401.
     let bad_aud = mint("other-audience", "nagent-server", 3600);
     let resp = client.get(&url).bearer_auth(bad_aud).send().await.unwrap();
     assert_eq!(resp.status(), 401);
 
-    // Expired → 401 (leeway 30 s, token expired an hour ago).
+    // Leeway is 30 s, but this token expired an hour ago.
     let expired = mint("nagent-voice", "nagent-server", -3600);
     let resp = client.get(&url).bearer_auth(expired).send().await.unwrap();
     assert_eq!(resp.status(), 401);
 
-    // Valid → 200 + JSON voices list.
     let token = mint("nagent-voice", "nagent-server", 3600);
     let resp = client.get(&url).bearer_auth(token).send().await.unwrap();
     assert_eq!(resp.status(), 200);
@@ -168,7 +164,6 @@ async fn speech_returns_wav_with_valid_token() {
     let bytes = resp.bytes().await.unwrap();
     assert!(bytes.starts_with(b"RIFF"), "WAV magic missing");
 
-    // Empty input → 400.
     let resp = client
         .post(format!("http://{addr}/v1/audio/speech"))
         .bearer_auth(&token)
@@ -178,7 +173,6 @@ async fn speech_returns_wav_with_valid_token() {
         .unwrap();
     assert_eq!(resp.status(), 400);
 
-    // No token → 401.
     let resp = client
         .post(format!("http://{addr}/v1/audio/speech"))
         .json(&serde_json::json!({ "input": "hi" }))
@@ -193,7 +187,6 @@ async fn cors_preflight_honours_the_allowlist() {
     let (addr, _state) = spawn_test_server().await;
     let client = reqwest::Client::new();
 
-    // Allowed origin → preflight succeeds with ACAO header.
     let resp = client
         .request(
             reqwest::Method::OPTIONS,
@@ -214,7 +207,7 @@ async fn cors_preflight_honours_the_allowlist() {
         "http://localhost:8080"
     );
 
-    // Disallowed origin → no ACAO header (browser blocks the call).
+    // Disallowed origin → no ACAO header, so the browser blocks the call.
     let resp = client
         .request(
             reqwest::Method::OPTIONS,
@@ -232,18 +225,15 @@ async fn cors_preflight_honours_the_allowlist() {
 async fn ws_upgrade_requires_token_and_then_speaks_the_wire_protocol() {
     let (addr, _state) = spawn_test_server().await;
 
-    // No token → the upgrade is rejected with HTTP 401.
     let url = format!("ws://{addr}/ws");
     let err = tokio_tungstenite::connect_async(&url).await.unwrap_err();
     let msg = err.to_string();
     assert!(msg.contains("401"), "expected 401, got: {msg}");
 
-    // Bad token → 401 too.
     let url = format!("ws://{addr}/ws?token=garbage");
     let err = tokio_tungstenite::connect_async(&url).await.unwrap_err();
     assert!(err.to_string().contains("401"));
 
-    // Valid token → upgrade succeeds, first frame is BackendInfo.
     let token = mint("nagent-voice", "nagent-server", 3600);
     let url = format!("ws://{addr}/ws?token={token}");
     let (mut ws, _resp) = tokio_tungstenite::connect_async(&url).await.unwrap();
@@ -255,7 +245,6 @@ async fn ws_upgrade_requires_token_and_then_speaks_the_wire_protocol() {
         "expected BackendInfo first, got {payload:?}"
     );
 
-    // Disallowed Origin header on the upgrade → 403.
     let token = mint("nagent-voice", "nagent-server", 3600);
     let url = format!("ws://{addr}/ws?token={token}");
     let req = tokio_tungstenite::tungstenite::handshake::client::Request::builder()
@@ -271,8 +260,6 @@ async fn ws_upgrade_requires_token_and_then_speaks_the_wire_protocol() {
     let err = tokio_tungstenite::connect_async(req).await.unwrap_err();
     assert!(err.to_string().contains("403"), "expected 403, got: {err}");
 
-    // Send a StartSession + Audio frame through the open socket and get
-    // a Final back (mock backend).
     let start = stt_proto::encode_frame(&stt_proto::Payload::Start(stt_proto::StartSession {
         sample_rate: 16_000,
         lang_hint: Some("en".into()),
@@ -292,7 +279,6 @@ async fn ws_upgrade_requires_token_and_then_speaks_the_wire_protocol() {
     ))
     .await
     .unwrap();
-    // Drain until a Final transcript arrives.
     let mut got_final = false;
     for _ in 0..10 {
         let Some(Ok(msg)) = ws.next().await else {

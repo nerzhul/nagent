@@ -64,7 +64,6 @@ pub(crate) fn mint_voice_token(
     Ok((token, expires_at))
 }
 
-/// Response body of `GET /api/voice/token`.
 #[derive(Debug, Clone, Serialize)]
 pub struct VoiceTokenResponse {
     /// Always `false`: this binary never embeds the voice pipeline
@@ -88,7 +87,6 @@ pub struct VoiceTokenResponse {
     pub expires_at: Option<u64>,
 }
 
-/// `GET /api/voice/token` — see the module docs for the wire shape.
 pub async fn voice_token_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -131,8 +129,6 @@ pub async fn voice_token_handler(
     }
 }
 
-/// Build the `/api/voice/token` route. Mounted unconditionally in the
-/// protected subtree.
 pub fn build_voice_token_router(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route("/api/voice/token", axum::routing::get(voice_token_handler))

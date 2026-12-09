@@ -648,7 +648,6 @@ impl Agent for ExecAgent {
         // process access.
         validate_argv_ex(allowed, extra_verbs, &argv, list_label)?;
 
-        // cwd must resolve to a directory inside the effective root.
         let cwd = match &cwd_arg {
             Some(p) => {
                 let target = effective.resolve_target(&root, p)?;
@@ -815,8 +814,6 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
-    // ---- pure validation -------------------------------------------
-
     #[test]
     fn allowlist_rejects_unknown_program_and_paths() {
         let cfg = exec_cfg();
@@ -933,12 +930,9 @@ mod tests {
         for secret in ["abc123secret", "xyz", "hunter2", "sekrit"] {
             assert!(!r.contains(secret), "secret {secret:?} leaked in: {r}");
         }
-        // Non-sensitive key=value is kept verbatim.
         let v2 = argv(&["cargo", "build", "--features=all-agents"]);
         assert_eq!(redact_argv(&v2), "cargo build --features=all-agents");
     }
-
-    // ---- end-to-end through the agent -------------------------------
 
     #[tokio::test]
     async fn exec_runs_allowlisted_command_and_captures_output() {
@@ -970,8 +964,6 @@ mod tests {
     async fn exec_reports_nonzero_exit() {
         let tmp = TempRoot::new();
         let agent = agent(tmp.0.as_ref());
-        // `tail` on a missing file exits non-zero and writes to
-        // stderr; the envelope reports both without raising.
         let out = agent
             .invoke(
                 &ctx(),
@@ -1057,7 +1049,6 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
-        // cwd with .. traversal
         let err = agent
             .invoke(
                 &ctx(),
@@ -1069,7 +1060,6 @@ mod tests {
             matches!(err, AgentError::InvalidArguments(_)),
             "got {err:?}"
         );
-        // cwd that is a file, not a directory
         let err = agent
             .invoke(
                 &ctx(),
@@ -1081,7 +1071,6 @@ mod tests {
             matches!(err, AgentError::InvalidArguments(_)),
             "got {err:?}"
         );
-        // cwd inside the root works
         let out = agent
             .invoke(
                 &ctx(),
@@ -1159,7 +1148,6 @@ mod tests {
     #[test]
     fn git_write_verbs_only_apply_in_sandbox_mode() {
         let scfg = dev_sandbox_cfg();
-        // Without the extra verbs, `init` / `commit` are refused.
         for v in [
             &argv(&["git", "init"])[..],
             &argv(&["git", "commit", "-m", "x"])[..],
@@ -1169,7 +1157,6 @@ mod tests {
                 "expected refusal without extra verbs for {v:?}"
             );
         }
-        // With the sandbox write verbs they pass.
         assert!(
             validate_argv_ex(
                 &scfg.allowed_commands,
@@ -1179,7 +1166,6 @@ mod tests {
             )
             .is_ok()
         );
-        // `push` is not in the write list → still refused.
         assert!(
             validate_argv_ex(
                 &scfg.allowed_commands,
@@ -1189,7 +1175,6 @@ mod tests {
             )
             .is_err()
         );
-        // Denied flags are refused in both modes.
         for bad in [
             argv(&["git", "-c", "http.extraHeader=x", "commit", "-m", "y"]),
             argv(&["git", "--config", "a=b", "status"]),
@@ -1210,7 +1195,6 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         let git_only: Vec<String> = vec!["git".into()];
-        // https / http without credentials: accepted.
         assert!(
             validate_argv_ex(
                 &git_only,
@@ -1229,8 +1213,6 @@ mod tests {
             )
             .is_ok()
         );
-        // Refused: file://, embedded credentials, scp-like, absolute,
-        // ~ and relative local paths.
         for bad in [
             vec!["git", "clone", "file:///etc"],
             vec!["git", "clone", "https://user:pass@example.com/r.git"],
@@ -1270,7 +1252,6 @@ mod tests {
                 .unwrap()
                 .contains("hi-from-sandbox")
         );
-        // cwd traversal refused.
         let err = agent
             .invoke(&c, json!({"argv": ["printf", "x"], "cwd": "../.."}))
             .await
@@ -1282,14 +1263,11 @@ mod tests {
             ),
             "got {err:?}"
         );
-        // An explicit root different from the sandbox root is
-        // refused (single-root confinement in sandbox mode).
         let err = agent
             .invoke(&c, json!({"root": "/etc", "argv": ["printf", "x"]}))
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
-        // cwd inside the sandbox works.
         let out = agent
             .invoke(&c, json!({"argv": ["printf", "sub"], "cwd": "sub"}))
             .await

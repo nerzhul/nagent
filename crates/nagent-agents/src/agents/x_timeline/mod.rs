@@ -255,7 +255,6 @@ impl Agent for XTimelineAgent {
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
         let req = parse_args(&args, self.cfg.max_posts)?;
-        // Cache lookup keyed on (user_id, mode).
         if let Some(cached) = self.cache_get(ctx.user_id(), req.mode.as_str()) {
             tracing::debug!(
                 agent = "x_timeline",
@@ -343,7 +342,6 @@ impl Agent for XTimelineAgent {
             }
         }
 
-        // Build the v2 timeline URL.
         let endpoint = match req.mode.as_str() {
             "following" => "reverse_chronological",
             "for_you" => "for_you",
@@ -573,7 +571,6 @@ fn project_timeline(parsed: &Value, viewer_handle: &str, req: &ParsedArgs) -> Ve
                 }
             }
         }
-        // Apply `since_hours` server-side.
         if let Some(hrs) = req.since_hours
             && let Ok(dt) = DateTime::parse_from_rfc3339(created)
         {

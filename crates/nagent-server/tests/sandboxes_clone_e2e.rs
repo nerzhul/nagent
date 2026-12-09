@@ -24,10 +24,6 @@ use uuid::Uuid;
 
 const TOKEN: &str = "ghp_clone_e2e_token_0000000000000042";
 
-// ---------------------------------------------------------------------------
-// Loopback GitHub API fixture
-// ---------------------------------------------------------------------------
-
 struct Fixture {
     addr: std::net::SocketAddr,
     requests: Arc<Mutex<Vec<(String, String)>>>,
@@ -50,11 +46,6 @@ impl Fixture {
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
-                    // Read once: answer after the first chunk even
-                    // without a full header block — a TLS ClientHello
-                    // (the git clone path) never contains \r\n\r\n and
-                    // would otherwise deadlock the handshake until the
-                    // clone timeout.
                     if let Ok(n) = sock.read(&mut chunk).await {
                         buf.extend_from_slice(&chunk[..n]);
                     }
@@ -96,7 +87,6 @@ impl Fixture {
         format!("http://{}", self.addr)
     }
 
-    /// Host:port form used for `[sandboxes.git].clone_hosts`.
     fn host_port(&self) -> String {
         self.addr.to_string()
     }
@@ -128,10 +118,6 @@ fn route(target: &str, auth: &str) -> (u16, &'static str, String) {
         not_found()
     }
 }
-
-// ---------------------------------------------------------------------------
-// App boot
-// ---------------------------------------------------------------------------
 
 async fn temp_store(tag: &str) -> nagent_db::Db {
     let cfg = nagent_server::config::AuthConfig {
@@ -165,10 +151,6 @@ struct Harness {
     base_dir: PathBuf,
 }
 
-/// `loopback = true`: point the GitHub API probe and the clone host at
-/// the fixture (deterministic failure path, no external network).
-/// `loopback = false`: real `api.github.com` / `github.com` (only for
-/// the `#[ignore]`d happy-path smoke).
 async fn boot(fx: &Fixture, seed_token: bool, loopback: bool) -> Harness {
     use nagent_server::credentials::{CredentialResolver, CredentialsKey};
 
@@ -235,14 +217,8 @@ async fn boot(fx: &Fixture, seed_token: bool, loopback: bool) -> Harness {
         }
         cfg.sandboxes.enabled = true;
         cfg.sandboxes.base_dir = Some(base_dir.clone());
-        // Point the clone source at the loopback fixture: git speaks
-        // TLS, the fixture plain HTTP → the clone fails fast, no
-        // external network.
         if loopback {
             cfg.sandboxes.git.clone_hosts = vec![fx.host_port()];
-            // Keep the (expected) clone failure fast in tests: git's
-            // TLS handshake against the plain-HTTP fixture would
-            // otherwise hang until the default 120 s timeout.
             cfg.sandboxes.git.clone_timeout_ms = 3_000;
         }
     }
@@ -265,10 +241,6 @@ impl Drop for Harness {
         let _ = std::fs::remove_dir_all(&self.base_dir);
     }
 }
-
-// ---------------------------------------------------------------------------
-// HTTP helpers
-// ---------------------------------------------------------------------------
 
 async fn req(
     app: &axum::Router,
@@ -308,10 +280,6 @@ async fn create_sandbox(h: &Harness, name: &str) -> serde_json::Value {
     assert_eq!(status, StatusCode::CREATED, "create sandbox: {body}");
     serde_json::from_str(&body).expect("sandbox json")
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn clone_routes_require_auth() {
@@ -355,7 +323,6 @@ async fn clone_rejects_invalid_repo_specs_before_any_token_use() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "repo {repo:?}: {body}");
         assert!(!body.contains(TOKEN), "AGENTS.md §6: {body}");
     }
-    // depth over the cap → 400
     let (status, _body) = req(
         &h.app,
         Some(&h.bearer),
@@ -365,7 +332,6 @@ async fn clone_rejects_invalid_repo_specs_before_any_token_use() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    // No probe request must have reached the fixture (spec refused first).
     assert!(
         !fx.requests()
             .iter()

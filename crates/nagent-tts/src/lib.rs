@@ -45,12 +45,9 @@ use std::path::Path;
 #[cfg(feature = "tts")]
 use std::sync::Mutex;
 
-// ---- Public error type ----
-
 /// Errors produced by [`TtsEngine::synth_wav`] and friends.
 #[derive(Debug, thiserror::Error)]
 pub enum TtsError {
-    /// Request body had zero characters.
     #[error("input is empty")]
     EmptyInput,
     /// Request body exceeded `TtsSettings::max_input_chars`. Defends
@@ -86,8 +83,6 @@ impl From<hound::Error> for TtsError {
         TtsError::Wav(e.to_string())
     }
 }
-
-// ---- Plain per-engine settings ----
 
 /// Plain per-engine settings the crate consumes. Built from the
 /// server's `[tts]` config section; lives here so the crate stays
@@ -129,8 +124,6 @@ pub struct TtsSettings {
     pub synth_queue_timeout_ms: u64,
 }
 
-// ---- Voice metadata ----
-
 /// Public voice metadata exposed to the browser via `GET /v1/audio/voices`
 /// so the UI's voice selectors can only show voices actually present in
 /// `model_dir`. The sample rate is what Piper reported for the loaded
@@ -150,8 +143,6 @@ pub struct VoiceMeta {
     /// typically 22 050 Hz mono; some are 16 000 Hz.
     pub sample_rate: u32,
 }
-
-// ---- Synthesizer trait ----
 
 /// Raw PCM output of a synthesizer, ready to be wrapped in a WAV
 /// container. Samples are mono, normalized to `[-1.0, 1.0]`.
@@ -184,8 +175,6 @@ pub trait Synthesizer: Send + Sync {
         Ok(())
     }
 }
-
-// ---- Mock synthesizer (tests + CI without espeak-ng) ----
 
 /// Test double that produces a short sine-wave clip proportional to the
 /// input length, plus the requested voice metadata. Used by the unit
@@ -245,8 +234,6 @@ impl Synthesizer for MockSynthesizer {
         &self.voices
     }
 }
-
-// ---- Piper synthesizer (production) ----
 
 /// Wrapper around `piper-rs`. Loads one Piper voice per `<id>.onnx.json`
 /// file in `model_dir` on first use (the underlying ONNX session
@@ -402,7 +389,6 @@ impl PiperSynthesizer {
         })
     }
 
-    /// Build the path to the `<id>.onnx.json` file for a given voice.
     fn voice_config_path(&self, voice_id: &str) -> PathBuf {
         // Re-apply the same stem convention as `discover`: try
         // `<id>.onnx.json` first, fall back to `<id>.json`.
@@ -530,8 +516,6 @@ impl Synthesizer for PiperSynthesizer {
     }
 }
 
-// ---- TtsEngine (public facade used by the HTTP handler + tests) ----
-
 /// User-facing TTS engine. Owned by `nagent-server`'s `TtsState` (one per
 /// server), cloneable via `Arc<TtsEngine>` when passed to handlers.
 pub struct TtsEngine {
@@ -652,9 +636,8 @@ impl TtsEngine {
         }
     }
 
-    /// Build a `TtsEngine` from an arbitrary [`Synthesizer`]. Used by
-    /// tests (`MockSynthesizer`) and by future code paths that want to
-    /// substitute the engine (e.g. a Cloud TTS adapter).
+    /// Used by tests (`MockSynthesizer`) and by future code paths that
+    /// want to substitute the engine (e.g. a Cloud TTS adapter).
     pub fn from_synth(
         synth: Arc<dyn Synthesizer>,
         voice_en: impl Into<String>,
@@ -675,8 +658,6 @@ impl TtsEngine {
         }
     }
 
-    /// List of voices the engine can serve. Used by
-    /// `GET /v1/audio/voices` to populate the UI's voice selectors.
     pub fn voices(&self) -> &[VoiceMeta] {
         self.inner.voices()
     }
@@ -693,7 +674,6 @@ impl TtsEngine {
         }
     }
 
-    /// Default language hint (`"en"` or `"fr"` typically).
     pub fn default_lang(&self) -> &str {
         &self.default_lang
     }
@@ -792,9 +772,6 @@ impl TtsEngine {
         .map_err(|kind| kind_to_tts_error(&kind))
     }
 
-    /// Borrow the bounded blocking-pool semaphore. Surfaced so the
-    /// route layer can drive [`Self::synth_wav_bounded`] without
-    /// reaching for `Arc::clone(self)` twice.
     pub fn synth_semaphore(&self) -> Arc<tokio::sync::Semaphore> {
         self.synth_semaphore.clone()
     }
@@ -934,8 +911,6 @@ pub fn setup_espeak_data_dir() {
     }
 }
 
-// ---- Unit tests (mock-only — never touch piper-rs or espeak-ng) ----
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -988,13 +963,9 @@ mod tests {
     fn synth_returns_valid_wav_header() {
         let e = mock_engine();
         let wav = e.synth_wav("hello", None, None, None).expect("must synth");
-        // "RIFF" magic
         assert_eq!(&wav[0..4], b"RIFF");
-        // "WAVE" magic at offset 8
         assert_eq!(&wav[8..12], b"WAVE");
-        // "fmt " chunk
         assert_eq!(&wav[12..16], b"fmt ");
-        // "data" chunk
         assert_eq!(&wav[36..40], b"data");
         // Sample rate (little-endian u32 at offset 24) = 22 050
         let sr = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]);
@@ -1009,7 +980,6 @@ mod tests {
         let data_len = u32::from_le_bytes([wav[40], wav[41], wav[42], wav[43]]) as usize;
         assert!(data_len > 0, "data section must not be empty");
         assert_eq!(data_len % 2, 0, "16-bit samples must be byte-aligned");
-        // Re-decode via hound to round-trip the bytes we just emitted.
         let reader = hound::WavReader::new(Cursor::new(&wav)).expect("hound must parse");
         let spec = reader.spec();
         assert_eq!(spec.channels, 1);

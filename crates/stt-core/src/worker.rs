@@ -29,7 +29,6 @@ pub struct WorkerHandle {
 }
 
 impl WorkerHandle {
-    /// Await the worker to exit (e.g. when its input channel closed).
     pub async fn join(self) -> Result<(), tokio::task::JoinError> {
         self.join.await
     }
@@ -39,21 +38,14 @@ impl WorkerHandle {
     /// The worker drains its queue before exiting, so in-flight jobs are
     /// not lost.
     pub async fn shutdown(self) -> Result<(), tokio::task::JoinError> {
-        // Closing happens implicitly when the caller drops the sender.
-        // We just await the join here.
         self.join.await
     }
 }
 
-/// Serialized inference worker.
 #[derive(Debug)]
 pub struct InferenceWorker;
 
 impl InferenceWorker {
-    /// Spawn the worker on the current Tokio runtime.
-    ///
-    /// `rx` is the receiving end of the job channel; the caller owns the
-    /// sender and may clone it for every WS handler task.
     pub fn spawn(
         backend: Arc<dyn WhisperBackend>,
         mut rx: mpsc::Receiver<InferenceJob>,
@@ -196,7 +188,6 @@ impl PoolHandle {
         self.dispatch.clone()
     }
 
-    /// Number of workers this pool runs.
     pub fn worker_count(&self) -> usize {
         self.workers.len()
     }
@@ -573,18 +564,13 @@ mod tests {
 
     #[test]
     fn default_worker_count_respects_backend_hint() {
-        // Backend explicitly says "1 worker": we honour it.
         let info = BackendInfo::new("vulkan", "ggml-large.bin", 3 * 1024 * 1024 * 1024, 1);
         assert_eq!(default_worker_count(&info), 1);
-        // Backend says "4 workers": we honour it (still capped at 8).
         let info = BackendInfo::new("cuda", "ggml-tiny.bin", 75 * 1024 * 1024, 4);
         assert_eq!(default_worker_count(&info), 4);
-        // Backend says "16": we cap at 8 to avoid runaway parallelism
-        // on 32-core boxes.
+        // Capped at 8 to avoid runaway parallelism on 32-core boxes.
         let info = BackendInfo::new("vulkan", "ggml-tiny.bin", 75 * 1024 * 1024, 16);
         assert_eq!(default_worker_count(&info), 8);
-        // Backend has no opinion (0): we fall back to the CPU count,
-        // clamped to 1..=8.
         let info = BackendInfo::new("cpu", "mock", 0, 0);
         let n = default_worker_count(&info);
         assert!((1..=8).contains(&n), "got {n}");

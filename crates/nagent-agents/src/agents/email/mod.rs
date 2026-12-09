@@ -272,13 +272,11 @@ pub trait EmailSmtp: Send + Sync {
     ) -> Result<(), AgentError>;
 }
 
-// ---------------------------------------------------------------------------
 // Per-process impl slots. The descriptor table builds the
 // five agents at boot time without access to the per-user
 // secret resolver; the `EmailImapImpl` / `EmailSmtpImpl` are
 // populated here, AFTER the config + secret resolver are
 // wired, and the agents read them on every invocation.
-// ---------------------------------------------------------------------------
 
 /// Process-wide slot for the IMAP capability impl.
 static EMAIL_IMAP_IMPL: OnceLock<Arc<dyn EmailImap>> = OnceLock::new();
@@ -398,13 +396,11 @@ impl EmailSmtpImpl {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Concrete `EmailImap` / `EmailSmtp` impls. Both are
 // `Clone + Send + Sync` and own only an `Arc<EmailAgentConfig>`,
 // so the per-call cost is one IMAP / SMTP connection + one
 // per-request `UserContext::secret` look-up (the latter is
 // the only piece of state that crosses the trust boundary).
-// ---------------------------------------------------------------------------
 
 #[async_trait]
 impl EmailSmtp for EmailSmtpImpl {

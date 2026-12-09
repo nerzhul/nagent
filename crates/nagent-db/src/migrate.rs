@@ -42,10 +42,6 @@ pub async fn run(pool: &AnyPool) -> Result<(), Error> {
     }
 }
 
-// Migration status types are re-exported from `crate::types`
-// so there is only one definition shared by the SQL parser and
-// the migration runner.
-
 /// Inspect `_sqlx_migrations` and cross-reference it against the
 /// embedded `MIGRATOR` static to surface the applied / pending
 /// split. Returns an empty `applied` set when the table does not
@@ -73,8 +69,6 @@ pub async fn revert_to(pool: &AnyPool, target_version: i64) -> Result<(), Error>
             .map_err(|e| Error::Internal(format!("postgres migrations undo failed: {e}"))),
     }
 }
-
-// ---- Per-engine helpers ---------------------------------------------------
 
 async fn sqlite_status(pool: &SqlitePool) -> Result<MigrationStatus, Error> {
     use sqlx::Row;

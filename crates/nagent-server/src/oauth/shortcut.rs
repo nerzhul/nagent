@@ -305,10 +305,6 @@ pub async fn disconnect_handler(
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
-// ---------------------------------------------------------------------------
-// Wire helpers
-// ---------------------------------------------------------------------------
-
 /// Parsed Shortcut token-endpoint response. `permission_id` is the
 /// non-standard field the agent-app flow adds (the app's member id
 /// in the workspace); the `oauth2` crate would drop it, so the

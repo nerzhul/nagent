@@ -137,7 +137,6 @@ async fn load_language_absent_blank_or_auto_is_none() {
             .unwrap()
             .is_none()
     );
-    // A truly absent vault row (CredentialsMissing) → None, not an error.
     struct NoRows;
     #[async_trait::async_trait]
     impl crate::agents::SecretSource for NoRows {
@@ -172,6 +171,3 @@ async fn load_language_rejects_unknown_value() {
         other => panic!("expected InvalidArguments, got {other:?}"),
     }
 }
-
-// `mention_name_of` / `project_story` projection tests moved
-// to the `nagent-shortcut` crate together with the functions.

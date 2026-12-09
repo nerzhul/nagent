@@ -8,8 +8,6 @@
 use clap::Parser;
 use nagent_server::cli::{Cli, auth::AuthCmd, documents::DocumentsCmd, migrate::MigrateCmd};
 
-// === Cli top-level ====================================================
-
 #[test]
 fn cli_unknown_flag_is_rejected() {
     let err = Cli::try_parse_from(["stt-server", "--bogus"]).unwrap_err();
@@ -49,8 +47,6 @@ fn cli_accepts_global_config_before_subcommand() {
         Some(nagent_server::cli::Command::Auth(_))
     ));
 }
-
-// === auth =============================================================
 
 #[test]
 fn auth_create_admin_requires_email() {
@@ -103,8 +99,6 @@ fn auth_delete_user_requires_email() {
         "expected '--email' in error, got: {err}"
     );
 }
-
-// === migrate ==========================================================
 
 #[test]
 fn migrate_up_accepts_force() {
@@ -171,8 +165,6 @@ fn migrate_status_accepts_json_and_force() {
         other => panic!("expected Status, got {other:?}"),
     }
 }
-
-// === documents ========================================================
 
 #[test]
 fn documents_purge_requires_older_than() {

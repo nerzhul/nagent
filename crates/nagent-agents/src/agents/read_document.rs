@@ -116,7 +116,6 @@ impl Agent for ReadDocumentAgent {
             )
         })?;
 
-        // No `page_range` → overview mode. Range mode otherwise.
         let page_range = match req.page_range_raw.as_deref() {
             None => None,
             Some(raw) => Some(parse_page_range(raw, self.source.max_pages_per_call())?),
@@ -265,7 +264,7 @@ impl Agent for ReadDocumentAgent {
                 } else {
                     (text.clone(), String::new())
                 };
-                let _ = range; // range ignored for non-PDF
+                let _ = range;
                 data.insert("text".into(), json!(format!("{kept}{marker}")));
                 data.insert("truncated".into(), json!(truncated));
                 data.insert(
@@ -292,8 +291,6 @@ impl Agent for ReadDocumentAgent {
         Ok(serde_json::to_string(&envelope).expect("json encode"))
     }
 }
-
-// ---- Argument parsing ----------------------------------------------------
 
 #[derive(Debug)]
 struct ParsedArgs {

@@ -31,7 +31,6 @@ use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 /// disk), but it is still capped so the card stays readable.
 const CONFIRM_PREVIEW_CHARS: usize = 512;
 
-/// `local_write_file` agent. Holds the shared sandbox + caps.
 #[derive(Clone)]
 pub struct WriteFileAgent {
     inner: LocalFs,

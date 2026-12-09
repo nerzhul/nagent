@@ -60,8 +60,6 @@ fn is_allowed_byte(b: u8) -> bool {
         | b',' | b' ' | b'\t' | b'\n')
 }
 
-/// Build of the `calculate` agent. Stateless — the constructor only
-/// stores the `meval` context (which is itself stateless).
 #[derive(Clone)]
 pub struct CalculateAgent;
 
@@ -78,8 +76,6 @@ impl Default for CalculateAgent {
 }
 
 impl CalculateAgent {
-    /// Construct a new agent. There is no configuration knob in v1
-    /// — the agent is a thin wrapper over `meval::eval_str`.
     pub fn new() -> Self {
         Self
     }
@@ -155,8 +151,6 @@ impl Agent for CalculateAgent {
     }
 }
 
-// ---- Argument parsing ----------------------------------------------------
-
 #[derive(Debug)]
 struct ParsedArgs {
     expression: String,
@@ -213,8 +207,6 @@ fn is_allowed_char(ch: char) -> bool {
     is_allowed_byte(b as u8)
 }
 
-// ---- Number formatting --------------------------------------------------
-
 /// Format a `f64` for the LLM. Trims trailing zeros and clamps
 /// obviously-broken values (`NaN`, `±inf`) to JSON `null` so the LLM
 /// never sees `Infinity` as a string it has to interpret.
@@ -226,7 +218,6 @@ fn format_number(v: f64) -> Value {
     // integers and keeps a sensible precision for fractions. For
     // chat-tool output this is the most useful default.
     let formatted = format!("{v}");
-    // Strip trailing `.0` so `87.5` doesn't become `87.50000…`.
     let formatted = if formatted.ends_with(".0") && formatted.matches('.').count() == 1 {
         formatted.trim_end_matches(".0").to_string()
     } else {
@@ -234,8 +225,6 @@ fn format_number(v: f64) -> Value {
     };
     json!(formatted)
 }
-
-// ---- Tests ---------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

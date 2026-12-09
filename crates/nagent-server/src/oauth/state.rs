@@ -17,8 +17,7 @@
 //! keyed by the random `state` string (plan 4.B R2). The map is
 //! backed by `dashmap` and bounded by both a per-entry TTL and a
 //! hard `max_entries` cap, so a runaway `/start` burst cannot
-//! grow the map without bound. (and the X agent) will own the
-//! per-call payload schema; the store itself is payload-agnostic.
+//! grow the map without bound. The store itself is payload-agnostic.
 
 use std::time::Duration;
 
@@ -65,8 +64,6 @@ pub struct StateStoreEntry {
 }
 
 impl StateStoreEntry {
-    /// Build a fresh entry with the supplied payload and the
-    /// current wall-clock time.
     pub fn now(payload: serde_json::Value) -> Self {
         Self {
             created_at_unix: now_unix(),
@@ -74,9 +71,6 @@ impl StateStoreEntry {
         }
     }
 
-    /// True when the entry is older than [`STATE_TTL`]. The store
-    /// treats expired entries as absent (so a slow user does not
-    /// bypass the freshness check).
     pub fn is_expired(&self) -> bool {
         let age = Duration::from_secs(now_unix().saturating_sub(self.created_at_unix));
         age >= STATE_TTL
@@ -98,8 +92,6 @@ impl Default for StateStore {
 }
 
 impl StateStore {
-    /// Empty store. Used in tests and when the OIDC / X features
-    /// are disabled.
     pub fn new() -> Self {
         Self {
             inner: std::sync::Arc::new(TtlMap::new(STATE_TTL, MAX_STATE_ENTRIES)),
@@ -173,13 +165,10 @@ impl StateStore {
         Some(entry)
     }
 
-    /// Number of live entries. Used by tests and exposed for
-    /// debugging.
     pub fn len(&self) -> usize {
         self.inner.len()
     }
 
-    /// True when the store has no entries.
     pub fn is_empty(&self) -> bool {
         self.inner.is_empty()
     }

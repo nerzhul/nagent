@@ -23,12 +23,9 @@ use super::{
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
-/// Default cap on the number of matches returned.
 const DEFAULT_MAX_MATCHES: usize = 200;
-/// Maximum characters of a matched line echoed per match.
 const MAX_LINE_CHARS: usize = 200;
 
-/// `local_grep` agent. Holds the shared sandbox + caps.
 #[derive(Clone)]
 pub struct GrepFileAgent {
     inner: LocalFs,
@@ -154,8 +151,6 @@ impl Agent for GrepFileAgent {
         let mut bytes_capped = false;
         let mut truncated = false;
 
-        // Iterative DFS collecting file paths first (bounded by the
-        // total-bytes budget as we go).
         let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.clone(), String::new(), 0)];
         let mut files: Vec<(PathBuf, String)> = Vec::new();
         while let Some((dir, rel_dir, depth)) = stack.pop() {
@@ -215,8 +210,6 @@ impl Agent for GrepFileAgent {
             }
         }
 
-        // Search each file until the match cap or the byte budget is
-        // hit.
         for (path, rel) in files {
             if matches.len() >= max_matches || bytes_read >= total_cap {
                 truncated = true;
@@ -282,7 +275,6 @@ impl Agent for GrepFileAgent {
     }
 }
 
-/// `true` when `glob` is absent or matches `rel`.
 fn glob_matches(glob: &Option<String>, rel: &str) -> bool {
     match glob {
         None => true,
@@ -290,7 +282,6 @@ fn glob_matches(glob: &Option<String>, rel: &str) -> bool {
     }
 }
 
-/// Read at most `cap` bytes of a file (binary-safe prefix read).
 fn read_prefix(path: &Path, cap: usize) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let f = std::fs::File::open(path)?;
@@ -356,7 +347,6 @@ mod tests {
         let main = results.iter().find(|r| r["path"] == "src/main.rs").unwrap();
         assert_eq!(main["line"], 2);
         assert!(main["text"].as_str().unwrap().contains("let needle = 1;"));
-        // Binary skipped.
         assert_eq!(v["data"]["files_skipped_binary"], 1);
     }
 

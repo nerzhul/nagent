@@ -1,8 +1,5 @@
 export const EXPORT_KIND = "nagent-settings-export";
-// Version 3 replaces the `prompts` section with `blueprints` + `tasks`
-// (the saved-prompts system was removed). Version 2 added the
-// `integrations` section (vault fields decrypted server-side behind a
-// password re-check). Version 1 never shipped.
+
 export const EXPORT_VERSION = 3;
 export const EXPORT_APP = "nagent";
 
@@ -22,13 +19,6 @@ const MAX_DESCRIPTION_CHARS = 512;
 const INTEGRATION_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 const MAX_FIELD_VALUE_CHARS = 65536;
 
-// Normalise the `integrations` section of an export/import file:
-// `{ service_id: { field_key: "plaintext" } }`. Keys are validated
-// against a strict slug regex and values are length-capped, so a
-// hand-crafted import file cannot smuggle arbitrary structure into
-// the vault upsert. Secrets are expected here — the export is the
-// password-gated migration path, the import re-encrypts into this
-// instance's vault via PUT /api/integrations/:id/credentials.
 export function sanitiseIntegrations(raw) {
   const out = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
@@ -81,15 +71,6 @@ export function sanitiseTaskEntry(entry) {
   return { name, blueprint };
 }
 
-/**
- * @param {object} args
- * @param {object} args.preferences - the six user_preferences fields
- * @param {object} [args.integrations] - `{ service_id: { field_key: value } }`
- * @param {Storage} [args.localStorage]
- * @param {any[]} [args.blueprints]
- * @param {any[]} [args.tasks]
- * @param {Date} [now]
- */
 export function buildExportPayload(
   { preferences, integrations, localStorage, blueprints, tasks },
   now = new Date(),

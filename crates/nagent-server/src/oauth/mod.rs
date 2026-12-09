@@ -13,9 +13,8 @@
 //!   identity providers enforce.
 //! - [`refresh::RefreshTokenClient`] is a small trait the future
 //!   OIDC X integrations implement to mint a fresh access token
-//!   from a stored refresh token. leaves the wire calls unimplemented;
-//!   the trait is defined and unit-tested so  can drop the impl
-//!   in without touching the public surface.
+//!   from a stored refresh token (the wire calls themselves stay
+//!   unimplemented until an integration lands).
 //!
 //! The module deliberately keeps no I/O beyond what `pkce` needs
 //! (which is nothing) — the actual HTTP round-trips live in the

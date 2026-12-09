@@ -15,7 +15,6 @@ use crate::pool::AnyPool;
 use crate::schedules::parse_ts;
 use crate::types::{NewPendingApproval, PendingApprovalRow};
 
-/// Valid decision values for [`PendingApprovals::decide`].
 pub const STATUS_PENDING: &str = "pending";
 pub const STATUS_APPROVED: &str = "approved";
 pub const STATUS_DENIED: &str = "denied";
@@ -52,8 +51,6 @@ impl PendingApprovals {
         }
     }
 
-    /// List approvals for a user, optionally filtered by `status`
-    /// (`pending` by default for the badge view), newest first.
     pub async fn list(
         &self,
         user_id: Uuid,
@@ -82,7 +79,6 @@ impl PendingApprovals {
     }
 }
 
-/// Per-user scoped view over [`PendingApprovals`].
 #[derive(Debug, Clone)]
 pub struct ScopedPendingApprovals {
     inner: PendingApprovals,

@@ -53,7 +53,6 @@ async fn temp_store(tag: &str) -> nagent_db::Db {
     store
 }
 
-// Test-only service with one echoable field and one password field.
 const TEST_SVC: nagent_agents::ServiceDef = nagent_agents::ServiceDef {
     id: "caldav",
     display_name: "CalDAV",
@@ -90,9 +89,6 @@ struct Harness {
     bearer_no_password: String,
 }
 
-/// Boot the protected auth router over a real TCP listener with one
-/// password-protected user (with a saved caldav url + password in the
-/// vault) and one password-less user (OIDC-style account).
 async fn boot() -> Harness {
     let store = temp_store("settings_export_e2e").await;
 
@@ -118,7 +114,6 @@ async fn boot() -> Harness {
         .await
         .expect("create oidc user");
 
-    // Seed the vault: one non-secret + one secret field.
     let key = Arc::new(CredentialsKey::from_bytes([0x5au8; 32]));
     let url_sealed = encrypt(&key, "https://dav.example.com/cal/").expect("seal url");
     let pwd_sealed = encrypt(&key, "s3cr3t-p4ss").expect("seal password");
@@ -140,7 +135,6 @@ async fn boot() -> Harness {
         .await
         .expect("upsert vault rows");
 
-    // Flip the privacy toggle on so the export must carry it.
     store
         .for_user(user_id)
         .preferences()
@@ -268,12 +262,10 @@ async fn export_with_correct_password_returns_preferences_integrations_blueprint
     assert_eq!(resp.status(), reqwest::StatusCode::OK);
     let body: serde_json::Value = resp.json().await.unwrap();
 
-    // Privacy + LLM preferences come back with the seeded values.
     let prefs = &body["preferences"];
     assert_eq!(prefs["share_location_enabled"], true);
     assert_eq!(prefs["share_timezone_enabled"], false);
     assert_eq!(prefs["reply_language"], "fr");
-    // f32 round-trip: compare with tolerance, not exact equality.
     let temp = prefs["temperature"]
         .as_f64()
         .expect("temperature is a number");

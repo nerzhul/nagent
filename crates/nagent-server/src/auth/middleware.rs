@@ -243,7 +243,6 @@ mod tests {
             .create("alice@example.com", "Alice", "local", Some(b"dummy"))
             .await
             .unwrap();
-        // Mint a session row.
         let session = store
             .admin()
             .sessions
@@ -260,7 +259,6 @@ mod tests {
             .clone()
             .expect("create_session must mint a plaintext token");
 
-        // Cookie path.
         let cookie = format!("{}={}", cfg.auth.cookie_name(), session_token);
         let app = make_router(state.clone());
         let resp = app
@@ -278,7 +276,6 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
         assert_eq!(body["email"], "alice@example.com");
 
-        // Bearer path.
         let app = make_router(state.clone());
         let resp = app
             .oneshot(
@@ -299,7 +296,6 @@ mod tests {
         let state = AuthState::new(store.clone(), cfg.clone());
         let app = make_router(state.clone());
 
-        // Missing cookie + bearer → 401 with WWW-Authenticate.
         let resp = app
             .oneshot(
                 HttpRequest::builder()
@@ -312,7 +308,6 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
         assert!(resp.headers().contains_key(header::WWW_AUTHENTICATE));
 
-        // Malformed bearer (not a UUID) → 401.
         let app = make_router(state.clone());
         let resp = app
             .oneshot(
@@ -326,7 +321,6 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
-        // Bearer pointing at a non-existent session → 401.
         let app = make_router(state.clone());
         let bogus = uuid::Uuid::new_v4();
         let resp = app
@@ -351,7 +345,6 @@ mod tests {
             .create("bob@example.com", "Bob", "local", Some(b"dummy"))
             .await
             .unwrap();
-        // 1-second TTL then sleep past expiry.
         let session = store
             .admin()
             .sessions
@@ -416,7 +409,6 @@ mod tests {
             )
             .layer(from_fn_with_state(state.clone(), require_auth_middleware))
             .with_state(state);
-        // POST without CSRF → 403.
         let cookie = format!("{}={}", cfg.auth.cookie_name(), session_token);
         let resp = router
             .clone()
@@ -431,7 +423,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-        // POST with WRONG CSRF → 403.
         let resp = router
             .clone()
             .oneshot(
@@ -446,7 +437,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-        // POST with correct CSRF → 200.
         let resp = router
             .clone()
             .oneshot(
@@ -461,7 +451,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        // GET with no CSRF → 200 (CSRF only checked on state changers).
         let resp = router
             .clone()
             .oneshot(
@@ -478,7 +467,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK, "GET must not require CSRF");
-        // Bearer skips CSRF — same POST without header but with Bearer.
         let resp = router
             .oneshot(
                 HttpRequest::builder()

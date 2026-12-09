@@ -52,8 +52,6 @@ async fn wildcard_bind_accepts_loopback_host_header() {
     let url = start_wildcard_bind_server().await;
     let client = reqwest::Client::new();
 
-    // `Host: 127.0.0.1:8080` — what a browser on
-    // http://127.0.0.1:8080 sends. Must NOT be 421.
     let resp = client
         .get(format!("{url}/api/features"))
         .header(header::HOST, "127.0.0.1:8080")
@@ -67,7 +65,6 @@ async fn wildcard_bind_accepts_loopback_host_header() {
         resp.status()
     );
 
-    // `Host: localhost:8080` keeps working as before.
     let resp = client
         .get(format!("{url}/api/features"))
         .header(header::HOST, "localhost:8080")

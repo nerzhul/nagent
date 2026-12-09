@@ -8,18 +8,6 @@ import {
   closeSlashMenu,
 } from "/static/chat/slash.js";
 
-// 6c-4: `#chat-form` is a Vue mount. The template reproduces the
-// shell markup with the same ids/classes (textarea, attach button +
-// file input, model select + combo host, location pill, record
-// button, send/stop) so the imperative modules that wire those ids
-// (composer-attachments.js, chat/location.js, chat.js audio init,
-// chat-model-combo.js) keep working — they look the elements up after
-// this mount (script order: this file loads before them). Slash menu
-// is a `v-for` component driven by `slashState`. Send/stop go out as
-// document CustomEvents (`nagent:composer-send` / `nagent:composer-stop`)
-// handled once by chat.js; stream state arrives via the existing
-// `chat-stream-state` event.
-
 const SlashMenu = {
   props: ["state"],
   emits: ["pick"],
@@ -192,9 +180,7 @@ function mountComposerView() {
     hostEl.addEventListener("submit", onSubmit);
   }
   mountApp(el, ComposerView);
-  // The mount replaces #chat-form's children with the Vue template, so
-  // any app mounted on a child before this point (e.g. the model combo)
-  // is left on a detached node. Tell late mounts the fresh DOM is ready.
+
   window.dispatchEvent(new CustomEvent("nagent:composer-mounted"));
 }
 

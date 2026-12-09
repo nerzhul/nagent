@@ -16,7 +16,6 @@ use uuid::Uuid;
 use crate::error::Error;
 use crate::pool::AnyPool;
 
-/// One row of the `sandboxes` table.
 #[derive(Debug, Clone)]
 pub struct SandboxRow {
     pub id: Uuid,
@@ -65,7 +64,6 @@ impl Sandboxes {
         }
     }
 
-    /// Scope every per-row method to a single `user_id`.
     pub fn for_user(&self, user_id: Uuid) -> ScopedSandboxes {
         ScopedSandboxes {
             inner: self.clone(),
@@ -113,7 +111,6 @@ impl Sandboxes {
         }
     }
 
-    /// All roots owned by `user_id` (for the per-user disk-quota walk).
     pub async fn roots_for_user(&self, user_id: Uuid) -> Result<Vec<String>, Error> {
         match self {
             Sandboxes::Sqlite(s) => s.roots_for_user(user_id).await,
@@ -122,7 +119,6 @@ impl Sandboxes {
     }
 }
 
-/// Per-user scoped view over [`Sandboxes`].
 #[derive(Debug, Clone)]
 pub struct ScopedSandboxes {
     inner: Sandboxes,

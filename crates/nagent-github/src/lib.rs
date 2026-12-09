@@ -116,9 +116,7 @@ pub enum GithubError {
 /// and is passed explicitly to every [`GithubClient::get`] call.
 #[derive(Debug, Clone)]
 pub struct GithubConfig {
-    /// Per-request connect+read timeout in milliseconds.
     pub timeout_ms: u64,
-    /// Hard cap on the `limit` argument of every list call.
     pub max_items: usize,
     /// Cap on issue / PR / file bodies the LLM ever sees (bytes).
     /// Longer values are truncated with a marker. The dashboard

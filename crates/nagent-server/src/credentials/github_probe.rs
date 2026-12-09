@@ -54,7 +54,6 @@ use crate::auth::error::AuthError;
 use crate::config::agents::GithubConfig;
 use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
 
-/// Request body for the GitHub probe.
 #[derive(Debug, Deserialize)]
 pub struct ProbeGithubBody {
     /// The personal access token to validate. Never logged,
@@ -62,7 +61,6 @@ pub struct ProbeGithubBody {
     pub personal_access_token: String,
 }
 
-/// JSON shape returned by the probe on success.
 #[derive(Debug, Serialize)]
 pub struct ProbeGithubResponse {
     pub ok: bool,
@@ -72,7 +70,6 @@ pub struct ProbeGithubResponse {
     pub name: Option<String>,
     pub avatar_url: Option<String>,
     pub html_url: Option<String>,
-    /// Plan name (`"free"`, `"pro"`, …) when GitHub returned one.
     pub plan: Option<String>,
 }
 
@@ -85,7 +82,6 @@ fn error_response(status: StatusCode, message: String) -> Response {
     (status, Json(ProbeErrorBody { error: message })).into_response()
 }
 
-/// Handler: validate the supplied PAT against `GET {base_url}/user`.
 pub async fn probe_github(
     State(state): State<ProbeState<GithubConfig>>,
     axum::Extension(user): axum::Extension<AuthUser>,

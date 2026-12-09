@@ -18,13 +18,6 @@ import {
 } from "/static/chat/text.js";
 import { renderStoryPreviewCard } from "/static/chat/slash.js";
 
-// Tool-call rendering cluster (6c-2): tool entries under the per-bubble
-// footer, the inline approval card + deny popover, the paused-round UI,
-// and the weather / story-preview widgets. Cross-module calls (stream
-// state, session id, bubble buttons) go through the `chatRuntime.deps`
-// wiring table filled by chat.js at boot, so this module has no
-// circular imports.
-
 const setStreamState = (...a) => chatRuntime.deps.setStreamState(...a);
 const enqueueTurn = (...a) => chatRuntime.deps.enqueueTurn(...a);
 const streamReply = (...a) => chatRuntime.deps.streamReply(...a);
@@ -32,9 +25,6 @@ const activeSessionId = () => chatRuntime.deps.activeSessionId();
 const ensureReplayButton = (...a) => chatRuntime.deps.ensureReplayButton(...a);
 function inflight() { return chatRuntime.inflight; }
 
-// 6c-3: the committed-bubble approval card dispatches this event; one
-// listener here routes it to the decision path (which updates the
-// history row AND the live store record so the view re-renders).
 if (!document.__nagentToolDecisionWired) {
   document.__nagentToolDecisionWired = true;
   document.addEventListener("nagent:tool-decision", (e) => {
@@ -57,9 +47,6 @@ function closeDenyReasonPopover() {
   document
     .querySelectorAll(".chat-approval-card__deny-popover")
     .forEach((el) => {
-      // Only the legacy imperatively-created popover carries `_cleanup`;
-      // the ApprovalCard's own popover is vdom-owned (Teleport) and must
-      // not be removed from under Vue.
       if (typeof el._cleanup !== "function") return;
       el._cleanup();
       el.remove();
@@ -148,8 +135,7 @@ function openDenyReasonPopover(anchorEl, onConfirm) {
 
 export function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, args }) {
   if (!assistantEl) return null;
-  // Replace any prior card for the same tool call (the `tool_result`
-  // event can re-fire on rehydration; we don't want stacked cards).
+
   const existing = assistantEl.querySelector(
     `.chat-approval-card[data-tool-id="${CSS.escape(toolCallId)}"]`,
   );
@@ -158,11 +144,10 @@ export function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, 
   card.className = "chat-approval-card";
   card.dataset.toolId = toolCallId;
   card.dataset.state = "pending";
-  // The prompt payload carries a danger level; default to "low" so a
-  // missing field still produces a visible (neutral) card.
+
   const danger = (prompt && prompt.danger) || "low";
   card.dataset.danger = danger;
-  // Header line: icon + title + tool-name chip.
+
   const header = document.createElement("div");
   header.className = "chat-approval-card__header";
   const icon = document.createElement("span");
@@ -178,15 +163,14 @@ export function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, 
   header.appendChild(title);
   header.appendChild(toolChip);
   card.appendChild(header);
-  // Body — the human-readable explanation from the agent.
+
   if (prompt && prompt.body) {
     const body = document.createElement("p");
     body.className = "chat-approval-card__body";
     body.textContent = prompt.body;
     card.appendChild(body);
   }
-  // Arguments (collapsed by default — the card stays compact and the
-  // curious user can still inspect the call).
+
   if (args && Object.keys(args).length > 0) {
     const argsDetails = document.createElement("details");
     argsDetails.className = "chat-approval-card__args";
@@ -199,7 +183,7 @@ export function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, 
     argsDetails.appendChild(argsPre);
     card.appendChild(argsDetails);
   }
-  // Three action buttons — green / blue / red, matching the modal.
+
   const buttons = document.createElement("div");
   buttons.className = "chat-approval-card__buttons";
   const allow = document.createElement("button");
@@ -238,22 +222,16 @@ export function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, 
   buttons.appendChild(forever);
   buttons.appendChild(deny);
   card.appendChild(buttons);
-  // Post-decision summary line (hidden until the card flips to
-  // `[data-state="decided"]`).
+
   const result = document.createElement("span");
   result.className = "chat-approval-card__result";
   card.appendChild(result);
-  // Track on the bubble so `applyMarkdown`'s innerHTML reset can
-  // re-mount the card (same pattern as `_weatherCards`). Drop any
-  // replaced card from the tracker first so it is not re-mounted.
+
   assistantEl._approvalCards = (assistantEl._approvalCards || []).filter(
     (c) => c !== existing && c.dataset.toolId !== toolCallId,
   );
   assistantEl._approvalCards.push(card);
-  // Insert just before the replay button so the visual flow reads
-  // [tool trace] → [approval card] → [weather card] → [🔊]. When the
-  // assistant bubble has no replay button yet (e.g. a paused round
-  // that the user is still staring at), append to the tail.
+
   const replayBtn = assistantEl.querySelector(".chat-message-replay");
   if (replayBtn) {
     assistantEl.insertBefore(card, replayBtn);
@@ -503,12 +481,6 @@ export function appendToolBubble(
   entry._statusEl = statusEl;
   entry._argsPre = argsPre;
 
-  // Back-compat: many older paths still look up
-  // `details.chat-message__tool-usage[data-tool-id]`. The new entry
-  // carries both class names (see above) so those lookups continue
-  // to find the entry. The wrapper element returned today is the
-  // entry itself (NOT the assistant bubble footer), matching the
-  // previous contract of the function.
   if (assistantEl && !assistantEl._toolUsageEls) {
     assistantEl._toolUsageEls = [];
   }
@@ -564,7 +536,7 @@ export function resolveToolBubble(
       )
     : [];
   for (const entry of entries) {
-    const div = entry; // back-compat alias — old code reads "div"
+    const div = entry; 
     const statusEl = entry._statusEl || entry.querySelector(".chat-tool-status");
     const captionEl = entry._captionEl || entry.querySelector(".chat-tool-caption");
     const resultPre = entry._resultPre || entry.querySelector(".chat-tool-result pre");
@@ -581,11 +553,7 @@ export function resolveToolBubble(
     if (captionEl) {
       captionEl.textContent = describeTool(name, guessArgs(entry), summary);
     }
-    // If the user already decided on this tool (the entry carries a
-    // `data-decision` attribute stamped by `sendPermissionDecision`),
-    // honour that label instead of letting the synthetic
-    // `ok=false` deny result flip the entry to "errored". A denied
-    // tool is a user choice, not a tool error.
+
     const priorDecision = entry.dataset.decision || decision;
     if (needs_approval && !priorDecision) {
       entry.dataset.state = "needs-approval";
@@ -600,14 +568,6 @@ export function resolveToolBubble(
     }
 
     if (needs_approval && prompt && !priorDecision) {
-      // Render the inline approval card as a direct child of the
-      // assistant bubble so the user does not have to expand a
-      // collapsed tool trace to see the pending decision. The
-      // three buttons route through `sendPermissionDecision`,
-      // which dispatches the matching sentinel and collapses
-      // the card. `guessArgs` reads back the JSON arguments from
-      // the parent assistant `tool_calls[]` history row so the
-      // card can show what the agent is about to do.
       const assistantEl = findAssistantBubble(entry);
       if (assistantEl) {
         appendApprovalCard(assistantEl, {
@@ -618,9 +578,6 @@ export function resolveToolBubble(
         });
       }
     } else {
-      // On tool error, no prose is going to stream after the tool
-      // result, so collapse the wrapper now rather than waiting for
-      // stream end.
       if (!ok) {
         entry.open = false;
         const assistantEl = findAssistantBubble(entry);
@@ -636,12 +593,7 @@ export function resolveToolBubble(
         const data = parseWeatherPayload(content);
         if (data) {
           const mode = detectWeatherMode(data);
-          // The widget needs a "parent" node to anchor under;
-          // today that was the inner `.chat-tool-bubble` div.
-          // For back-compat we pass the entry itself (the new
-          // layout's analogue). `renderWeatherWidget` walks up to
-          // find the assistant bubble via `.closest(".chat-assistant")`,
-          // so any node inside the bubble works.
+
           renderWeatherWidget(div, data, mode);
           const inf = inflight();
           if (inf && inf.sessionId === sessionId) {
@@ -742,10 +694,7 @@ export function sendPermissionDecision(toolCallId, toolName, kind, reason = null
       ? `[DENY:${toolCallId}|${cleanReason}]`
       : `[DENY:${toolCallId}]`;
   } else return;
-  // Stamp the user's decision on the tool entry so the matching
-  // `tool_result` event can preserve the decision label instead of
-  // flipping the entry to "errored" when the synthetic deny result
-  // arrives with `ok=false`.
+
   const entry = messagesEl().querySelector(
     `.chat-message__tool-entry[data-tool-id="${CSS.escape(toolCallId)}"], ` +
     `.chat-message__tool-usage[data-tool-id="${CSS.escape(toolCallId)}"]`,
@@ -758,29 +707,11 @@ export function sendPermissionDecision(toolCallId, toolName, kind, reason = null
       : kind === "always" ? "approved-always"
       : kind === "permanent" ? "approved-permanent" : "approved";
   }
-  // Flip the inline approval card to its decided state so the
-  // user sees an immediate visual confirmation. The card's
-  // buttons are hidden by CSS once `[data-state="decided"]` is
-  // set, so a double-click cannot dispatch two decisions.
+
   setApprovalCardState(toolCallId, kind, toolName, reason);
-  // Clear the streaming UI in case the user clicked before the
-  // `round_paused` SSE frame landed (or on a build where the
-  // frame races the click). The loader and `--streaming` class
-  // are removed here too, so a stale "..." never lingers after a
-  // decision. `clearRoundPaused` is a no-op when no pause is
-  // active, so calling it unconditionally is safe.
+
   clearRoundPaused();
-  // Bypass `sendTypedMessage` / `submitUserTurn` so the sentinel
-  // does NOT render a user bubble. The decision is already
-  // visible on the tool entry's collapsed summary (the
-  // `setApprovalCardState` flip above), so a second "✓ Action
-  // approved" bubble would be a pure duplicate. The server
-  // still receives the sentinel verbatim — `streamReply` posts
-  // the raw text to `/v1/chat/completions`, and the server-side
-  // parser (`llm::permission::parse_decision_prefix`) drives
-  // the matching action. The LLM's follow-up reply (a one-line
-  // "OK" or the tool's result) lands in a fresh assistant
-  // bubble, which is the only chat-level feedback the user sees.
+
   const sid = activeSessionId();
   if (!sid) return;
   const h = loadHistory(sid);
@@ -800,19 +731,19 @@ export function sendPermissionDecision(toolCallId, toolName, kind, reason = null
 export function openApprovalModal(prompt, toolCallId, toolName) {
   const dialog = document.getElementById("chat-approval-modal");
   if (!dialog) return;
-  // Populate the modal from the cached prompt payload.
+
   const titleEl = dialog.querySelector(".chat-approval-modal__title");
   const bodyEl = dialog.querySelector(".chat-approval-modal__body");
   if (titleEl) titleEl.textContent = prompt.title;
   if (bodyEl) bodyEl.textContent = prompt.body;
-  // Danger level is carried in the prompt payload.
+
   const dangerEl = dialog.querySelector(".chat-approval-modal__danger");
   if (dangerEl) {
     dangerEl.textContent = prompt.danger;
   }
   dialog.classList.add("dialog");
   dialog.classList.add("chat-approval-modal");
-  // Set the data attributes the render handlers read.
+
   dialog.dataset.promptTitle = prompt.title;
   dialog.dataset.promptBody = prompt.body;
   dialog.dataset.danger = prompt.danger;
@@ -824,8 +755,7 @@ export function openApprovalModal(prompt, toolCallId, toolName) {
     "✓ Always for this session";
   dialog.querySelector(".chat-approval-modal__button--deny").textContent =
     "✕ Deny";
-  // Set the entry to pending before dispatching so the buttons are
-  // visible and the modal stays open.
+
   const entry = document.querySelector(
     `.details.chat-message__tool-entry[data-tool-id="${CSS.escape(toolCallId)}"]`
   );
@@ -833,8 +763,7 @@ export function openApprovalModal(prompt, toolCallId, toolName) {
     entry.dataset.state = "pending";
     dialog.classList.add("dialog");
   }
-  // Wire the three buttons to sendPermissionDecision and close on
-  // ESC / backdrop click.
+
   const closeBtn = dialog.querySelector(".chat-approval-modal__button--deny");
   if (closeBtn) {
     closeBtn.addEventListener("click", () => {
@@ -845,11 +774,7 @@ export function openApprovalModal(prompt, toolCallId, toolName) {
       });
     });
   }
-  // The ESC key is handled by the browser's dialog default behavior
-  // (close when the user presses Escape). We also intercept the
-  // backdrop click so that the modal closes and a plain DENY
-  // decision is sent (the deny button itself opens the reason
-  // popover via its own listener above).
+
   dialog.addEventListener("click", (e) => {
     if (e.target === dialog) {
       sendPermissionDecision(toolCallId, toolName, "deny");
@@ -861,13 +786,7 @@ export function applyRoundPaused(evt) {
   root.dataset.paused = "true";
   store.chat.paused = true;
   store.chat.pauseReason = (evt && evt.reason) || "";
-  // The server pauses on the FIRST gated call and silently drops the
-  // other tool_calls of the round (tool_loop.rs "dropped silently").
-  // Those entries would stay `data-state="pending"` forever, keeping
-  // a stale "N awaiting approval" in the footer even after
-  // the user decides — mark them cancelled and refresh the count.
-  // The gated entry itself is already "needs-approval" (its
-  // tool_result frame arrived just before this one) and is skipped.
+
   const streamingAssistant = messagesEl().querySelector(
     ".chat-message.chat-assistant.chat-message--streaming",
   );
@@ -882,14 +801,7 @@ export function applyRoundPaused(evt) {
       });
     updateToolsSummaryLabel(streamingAssistant._toolsFooterEl);
   }
-  // The assistant bubble is mid-stream when the round halts: the
-  // tool loop returned before the LLM could write a single token,
-  // so the `.chat-loader` (the bouncing "…") sits inside the
-  // bubble forever. The model isn't thinking — the round is
-  // parked on the approval card. Strip the loader, drop the
-  // `--streaming` class (so the replay / regenerate buttons
-  // re-attach naturally when the next round lands), and clear
-  // the streaming pill so the status row falls back to idle.
+
   const assistantEl = messagesEl().querySelector(
     ".chat-message.chat-assistant.chat-message--streaming",
   );
@@ -899,10 +811,6 @@ export function applyRoundPaused(evt) {
     ensureReplayButton(assistantEl);
   }
   setStreamState(null);
-  // The paused pill and the `--paused` class on the last user bubble are
-  // rendered by the vdom (chat-messages-view.js) from `store.chat.paused`
-  // — never add/remove them imperatively here: the bubbles are Vue-owned
-  // and detaching a vdom node crashes the next patch.
 }
 
 export function clearRoundPaused() {
@@ -910,14 +818,7 @@ export function clearRoundPaused() {
   delete root.dataset.paused;
   store.chat.paused = false;
   store.chat.pauseReason = "";
-  // Symmetric with `applyRoundPaused`: strip the per-bubble loader
-  // and the `--streaming` class so a stale "..." never lingers
-  // after the user resolves the pause (whether by clicking a
-  // decision button or by typing a new question). The next round
-  // either drops the bubble (if the decision denies and the LLM
-  // writes a short acknowledgment) or re-enters the streaming
-  // path (if the decision approves and the tool runs), and both
-  // paths expect a clean bubble.
+
   const assistantEl = messagesEl().querySelector(
     ".chat-message.chat-assistant.chat-message--streaming",
   );
@@ -930,60 +831,33 @@ export function clearRoundPaused() {
 
 export function renderWeatherWidget(parentEl, data, mode) {
   if (!parentEl || !messagesEl().contains(parentEl)) return null;
-  // Walk up to the enclosing tool `<details>` so the card can be
-  // inserted as a SIBLING of the trace, not as a child. The
-  // selector is intentionally broad (entry, legacy tool-usage, and
-  // the inner `.chat-tool-bubble` div from older layouts) so a
-  // back-compat alias or a stale call site still finds
-  // the bubble. The literal substring
-  // `parentEl.closest("details.chat-message__tool-usage")` is what
-  // the static_assets tests assert on; keep it as the FIRST token
-  // on its own line so the substring stays byte-for-byte.
+
   const details = parentEl.closest("details.chat-message__tool-usage")
     || parentEl.closest("details.chat-message__tool-entry")
     || parentEl.closest(".chat-tool-bubble");
   const assistantEl = details?.parentElement?.closest(".chat-assistant");
   if (!assistantEl) {
-    // No enclosing assistant bubble — bail. Shouldn't happen for a
-    // live tool bubble, but a test fixture could pass a detached one.
     return null;
   }
-  // Idempotency: if a previous render already attached a card to
-  // this assistant bubble (e.g. a session rehydration racing the
-  // live stream), replace it in place rather than stacking
-  // duplicates. The card is no longer the next sibling of the
-  // tool-bubble div, so we look it up by tracked reference instead.
+
   const tracked = (assistantEl._weatherCards || []).find((c) => c && c.isConnected);
   if (tracked) tracked.remove();
   const card = buildWeatherCard(data, mode);
   if (!card) return null;
-  // Insert as a sibling of the tool trace <details>, before the
-  // replay button so the visual flow reads: [prose/hint] → [tool
-  // trace] → [weather card] → [🔊]. The card stays visible when the
-  // tool trace is collapsed because it sits OUTSIDE the `<details>`.
-  // Fall back to a plain appendChild if the replay button isn't
-  // mounted yet (e.g. when called from a rehydration pass before
-  // `ensureReplayButton` has run on a freshly-rehydrated bubble).
+
   const replayBtn = assistantEl.querySelector(".chat-message-replay");
   if (replayBtn) {
     assistantEl.insertBefore(card, replayBtn);
   } else {
     assistantEl.appendChild(card);
   }
-  // Track the card so `applyMarkdown`'s `innerHTML = ""` reset can
-  // re-mount it after every streaming tick. The array grows with
-  // each new tool call that has a widget; multiple cards in a
-  // single assistant bubble (e.g. weather + calculate) stay in the
-  // order they were rendered.
+
   if (!assistantEl._weatherCards) assistantEl._weatherCards = [];
   assistantEl._weatherCards.push(card);
   messagesEl().scrollTop = messagesEl().scrollHeight;
   return card;
 }
 
-// Builds the weather card element (6c-3: also mounted by the
-// `WeatherCard` component in chat-messages-view.js for committed
-// bubbles — single source of truth for the markup).
 export function buildWeatherCard(data, mode) {
   const location = data?.location || {};
   const current = data?.current || null;
@@ -992,9 +866,6 @@ export function buildWeatherCard(data, mode) {
   const card = document.createElement("div");
   card.className = `chat-weather-card chat-weather-card--${mode}`;
 
-  // Header line: city · as-of · date. Always present so the card is
-  // scannable even when the forecast is empty (e.g. an unexpected
-  // empty `forecast[]` from the upstream).
   const header = document.createElement("div");
   header.className = "chat-weather-card__header";
   const cityEl = document.createElement("span");
@@ -1015,9 +886,6 @@ export function buildWeatherCard(data, mode) {
   }
   card.appendChild(header);
 
-  // Hero block: only in current mode. Skipped for historical / pure
-  // forecast queries where we don't have a now-cast — the days strip
-  // tells the whole story there.
   if (mode === "current" && current) {
     const hero = document.createElement("div");
     hero.className = "chat-weather-card__hero";
@@ -1036,10 +904,7 @@ export function buildWeatherCard(data, mode) {
     condEl.textContent = safeStr(current.condition) || "—";
     body.appendChild(condEl);
     hero.appendChild(body);
-    // Meta row beneath the hero: feels-like, humidity, UV.
-    // Wind gets its own dedicated row below — it's the second-most
-    // asked field after the temperature and visually combining it
-    // with humidity/UV made it easy to miss.
+
     const metaEl = document.createElement("div");
     metaEl.className = "chat-weather-card__meta";
     const feelsItem = makeMetaItem("Feels like", `${safeNum(current.feels_like_c)} °C`);
@@ -1056,21 +921,18 @@ export function buildWeatherCard(data, mode) {
     card.appendChild(hero);
     if (metaEl.childElementCount > 0) card.appendChild(metaEl);
 
-    // Dedicated wind row — visually prominent so a glance tells the
-    // user the conditions include wind speed and direction. The
-    // arrow rotates to match the compass heading.
     if (current.wind_kmh) {
       const windEl = document.createElement("div");
       windEl.className = "chat-weather-card__wind";
       const windIcon = document.createElement("span");
       windIcon.className = "chat-weather-card__wind-icon";
-      windIcon.textContent = "\u{1F32C}"; // 🌬
+      windIcon.textContent = "\u{1F32C}"; 
       windEl.appendChild(windIcon);
       const dir = safeStr(current.wind_dir);
       if (dir && cardinalToDegrees(dir) != null) {
         const arrow = document.createElement("span");
         arrow.className = "chat-weather-card__wind-dir";
-        arrow.textContent = "\u2191"; // ↑
+        arrow.textContent = "\u2191"; 
         arrow.setAttribute("style", `transform: rotate(${cardinalToDegrees(dir)}deg); display:inline-block;`);
         windEl.appendChild(arrow);
       }
@@ -1088,9 +950,6 @@ export function buildWeatherCard(data, mode) {
     }
   }
 
-  // Day strip: always shown (up to 3 days) when forecast[] is non-empty.
-  // Even in historical mode the strip renders the single matching day so
-  // the layout doesn't shift between modes.
   if (days.length > 0) {
     const strip = document.createElement("div");
     strip.className = "chat-weather-card__days";
@@ -1152,9 +1011,6 @@ export function setAssistantToolPending(assistantEl, loading) {
   if (!assistantEl) return;
   const placeholder = assistantEl.querySelector(".chat-message__tool-loading");
   if (loading) {
-    // While tools run, the thinking must not dominate the bubble:
-    // collapse the reasoning `<details>` (it stays visible as a pill
-    // via the CSS exemption and can be re-expanded with one click).
     const reasoning = assistantEl.querySelector(".chat-message__reasoning");
     if (reasoning) reasoning.open = false;
     if (placeholder) return;
@@ -1163,8 +1019,7 @@ export function setAssistantToolPending(assistantEl, loading) {
     el.className = "chat-message__tool-loading";
     el.textContent = "Preparing the response\u2026";
     assistantEl.appendChild(el);
-    // Tracked so `applyMarkdown`'s innerHTML reset can re-mount it
-    // while the pending state is active (cleared on the way out).
+
     assistantEl._toolLoadingEl = el;
     return;
   }
@@ -1182,38 +1037,22 @@ export function findAssistantBubble(el) {
 }
 
 export function finalizeAssistantForToolResult(toolBubble, assistantEl) {
-  // When called from `resolveToolBubble`, the tool trace is a
-  // `<details>` wrapper; `assistantEl` is its closest `.chat-assistant`
-  // ancestor. When called from `streamReply`'s finally block with the
-  // raw `.chat-tool-bubble` div from a previous layout, fall back to
-  // the upward walk.
   if (!assistantEl) {
     assistantEl = findAssistantBubble(toolBubble);
   }
   if (!assistantEl) return;
   setAssistantToolPending(assistantEl, false);
   const text = (assistantEl.textContent || "").trim();
-  // "Short" = non-empty, single line, ≤ 120 chars. The threshold is
-  // intentionally generous — anything that fits comfortably on one
-  // line is kept so the user sees a real acknowledgment.
+
   const isShort = text.length > 0 && text.length <= 120 && !text.includes("\n");
   if (isShort) {
     messagesEl().scrollTop = messagesEl().scrollHeight;
     return;
   }
   assistantEl.classList.add("chat-message--weather-replaced");
-  // Decision C from the tool-footer plan: when the prose has been
-  // replaced by a renderable widget (today: only the weather card),
-  // mark the bubble as "widget-only" so CSS hides the 🔊 TTS
-  // replay button. There is no prose to speak. The class is
-  // renderable-tool-agnostic so future widgets get the same
-  // treatment automatically.
+
   assistantEl.classList.add("chat-message--widget-only");
-  // The weather card IS the answer, so the assistant's prose
-  // (preamble + ack) has to go. We can't blindly wipe every child
-  // any more — the bubble now hosts the inlined tool trace
-  // `<details>`, the weather card itself, and the replay button.
-  // Collect the children to keep, then drop the rest.
+
   const keep = new Set();
   for (const child of Array.from(assistantEl.children)) {
     if (child.classList?.contains("chat-message__tool-usage")
@@ -1228,12 +1067,7 @@ export function finalizeAssistantForToolResult(toolBubble, assistantEl) {
   const hint = document.createElement("span");
   hint.className = "chat-message__weather-hint";
   hint.textContent = "\u{1F324} Details below.";
-  // Insert the hint directly before the weather card so the visible
-  // flow reads: [tool trace] → ["Details below."] → [weather
-  // card] → [🔊]. The user explicitly asked for the card to come
-  // after the hint — appending at the end would push the card above
-  // the hint, which inverts the contract. Falls back to appendChild
-  // when no card is present (the hint then sits just above the 🔊).
+
   const card = assistantEl.querySelector(".chat-weather-card");
   if (card) {
     assistantEl.insertBefore(hint, card);

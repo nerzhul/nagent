@@ -123,9 +123,6 @@ const FEATURED_KINDS = ["openai", "anthropic", "mistral"];
 
 const apiClient = useApi();
 
-// Object-body convention: useApi serializes `body`, sets the JSON content
-// type, adds the CSRF header on mutating verbs, and surfaces the server
-// `error` field in the thrown message.
 function api(method, uri, body) {
   return apiClient.request(uri, { method, body });
 }
@@ -180,7 +177,7 @@ function parseVisible(raw) {
     const v = JSON.parse(raw);
     if (v === "all") return null;
     if (Array.isArray(v)) return v;
-  } catch (_) { /* fall through */ }
+  } catch (_) {   }
   return null;
 }
 
@@ -189,7 +186,7 @@ function visibleModelsLabel(raw) {
     const v = JSON.parse(raw);
     if (v === "all") return "all models";
     if (Array.isArray(v)) return v.length === 0 ? "no models" : `${v.length} selected`;
-  } catch (_) { /* fall through */ }
+  } catch (_) {   }
   return raw;
 }
 

@@ -177,22 +177,14 @@ impl DocumentStore {
         &self.inner.db
     }
 
-    /// Maximum number of characters the agent returns per read.
-    /// Resolved from `[documents].max_extracted_chars` at boot.
     pub fn max_extracted_chars(&self) -> usize {
         self.inner.max_extracted_chars
     }
 
-    /// Maximum number of pages one range-mode `read_document`
-    /// call may return. Resolved from
-    /// `[documents].max_pages_per_call` at boot.
     pub fn max_pages_per_call(&self) -> u32 {
         self.inner.max_pages_per_call
     }
 
-    /// Maximum number of total characters one range-mode
-    /// `read_document` call may return. Resolved from
-    /// `[documents].max_page_chars_per_call` at boot.
     pub fn max_page_chars_per_call(&self) -> usize {
         self.inner.max_page_chars_per_call
     }
@@ -226,8 +218,6 @@ pub type UuidLike = uuid::Uuid;
 
 pub use storage::{DEFAULT_EXTENSION, DiskLayout, path_for_uuid};
 
-/// Re-export so the integration tests can wire the agent without
-/// reaching into the `agent` submodule.
 // `ReadDocumentAgent` lives in `nagent-agents` (plan 4.C). Re-export
 // here so any code that previously imported it via `crate::documents::`
 // keeps compiling. Gated on the cargo feature.

@@ -198,7 +198,6 @@ impl ScopedDocuments {
         self.user_id
     }
 
-    /// List every document for `(user, session)`.
     pub async fn list_for_session(
         &self,
         session_id: Uuid,
@@ -218,7 +217,6 @@ impl ScopedDocuments {
         }
     }
 
-    /// Look up a document by UUID within `(user, session)`.
     pub async fn get_for_session(
         &self,
         id: Uuid,
@@ -229,8 +227,6 @@ impl ScopedDocuments {
             .await
     }
 
-    /// Look up a document by UUID + user (download path; no
-    /// session scope).
     pub async fn get_by_id(&self, id: Uuid) -> Result<Option<DocumentRow>, DocumentError> {
         self.inner.get_by_id(id, self.user_id, None).await
     }
@@ -262,7 +258,6 @@ impl ScopedDocuments {
         }
     }
 
-    /// Insert a fresh row. `session_id` is the chat-session binding.
     #[allow(clippy::too_many_arguments)]
     pub async fn insert(
         &self,
@@ -292,8 +287,6 @@ impl ScopedDocuments {
             .await
     }
 
-    /// Delete a row scoped by `(user, session)`. Returns the on-disk
-    /// path so the caller can unlink the file.
     pub async fn delete(
         &self,
         id: Uuid,

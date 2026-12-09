@@ -29,7 +29,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dashmap::DashMap;
 
-/// Outcome of a [`WsConcurrency::try_admit`] call.
 #[derive(Debug, PartialEq, Eq)]
 pub enum AdmitDecision {
     /// The upgrade is allowed and the slots have been reserved.
@@ -55,9 +54,7 @@ struct WsConcurrencyInner {
     /// boot, kept here so the counter has no dependency on the
     /// outer `Config`.
     global_cap: usize,
-    /// Configured per-IP cap (`ws_max_per_ip`).
     per_ip_cap: usize,
-    /// Current count of active WebSocket sessions.
     global_count: AtomicUsize,
     /// Per-IP active-session counters. The map key is the source
     /// IP as resolved through [`crate::rate_limit::resolve_client_ip`]
@@ -110,10 +107,7 @@ impl WsConcurrency {
                 break;
             }
         }
-        // Global slot reserved. Now check the per-IP cap if a peer
-        // address is known.
         if let Some(addr) = ip {
-            // Loop on the per-IP counter the same way.
             loop {
                 let entry = self
                     .inner
@@ -183,18 +177,14 @@ impl WsConcurrency {
             .retain(|_, v| v.load(Ordering::Relaxed) > 0);
     }
 
-    /// Configured global cap. Exposed for tests / `/api/version`.
     pub fn global_cap(&self) -> usize {
         self.inner.global_cap
     }
 
-    /// Configured per-IP cap. Exposed for tests / `/api/version`.
     pub fn per_ip_cap(&self) -> usize {
         self.inner.per_ip_cap
     }
 
-    /// Current global slot usage. Exposed for tests and the
-    /// `/metrics` endpoint (S-10).
     pub fn global_in_use(&self) -> usize {
         self.inner.global_count.load(Ordering::Relaxed)
     }
@@ -243,7 +233,6 @@ mod tests {
         // Second session from the same IP hits the per-IP cap
         // and rolls back the global slot it reserved.
         assert_eq!(c.try_admit(Some(remote_v4())), AdmitDecision::PerIpFull);
-        // The first admitted session still holds its slot.
         assert_eq!(c.global_in_use(), 1, "first slot still held");
         c.release_with_ip(remote_v4());
         assert_eq!(c.global_in_use(), 0);
@@ -258,8 +247,6 @@ mod tests {
             AdmitDecision::Admitted
         );
         assert_eq!(c.try_admit(Some(remote_v6())), AdmitDecision::GlobalFull);
-        // Global is at cap; releasing one slot allows the next
-        // admission.
         c.release_with_ip(remote_v4());
         assert_eq!(c.try_admit(Some(remote_v6())), AdmitDecision::Admitted);
         c.release_with_ip(remote_v4_other());
@@ -282,8 +269,8 @@ mod tests {
         let c = WsConcurrency::new(2, 1);
         assert_eq!(c.try_admit(Some(remote_v4())), AdmitDecision::Admitted);
         c.release_with_ip(remote_v4());
-        c.release_with_ip(remote_v4()); // no underflow
-        c.release_global(); // no underflow
+        c.release_with_ip(remote_v4());
+        c.release_global();
         assert_eq!(c.global_in_use(), 0);
     }
 

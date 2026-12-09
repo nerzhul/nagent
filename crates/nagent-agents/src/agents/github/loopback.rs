@@ -650,11 +650,9 @@ async fn list_issues_filters_pull_requests_and_caps_body() {
     assert!(issue["body"].as_str().unwrap().ends_with("…[truncated]"));
 }
 
-// ------------------------------------------------------------------
 // Plan 1795894436141 §1 loopback: the nine project-analysis tools
 // against the fixture (pagination, diff Accept header, caps,
 // merged comments, input validation before any network call).
-// ------------------------------------------------------------------
 
 #[tokio::test]
 async fn pr_files_walks_pages_until_a_short_page_and_caps_patches() {
@@ -953,7 +951,6 @@ async fn pr_reviews_cap_the_body() {
     assert!(review["body"].as_str().unwrap().ends_with("…[truncated]"));
 }
 
-// ------------------------------------------------------------------
 // Multi-account loopback (plan 1795793328177 §8): a fixture that
 // answers differently per `Authorization` header, so each token
 // maps to its own persona. Asserts the fan-out hits each account
@@ -961,7 +958,6 @@ async fn pr_reviews_cap_the_body() {
 // without failing the call, merged results are tagged + deduped,
 // and repo→account resolution caches (one 404 per account per
 // repo).
-// ------------------------------------------------------------------
 
 const TOKEN_A: &str = "ghp_fanout_token_a_aaaaaaaaaaaa";
 const TOKEN_BAD: &str = "ghp_fanout_token_bad_cccccccccc";
@@ -1170,7 +1166,6 @@ async fn fanout_all_hits_each_account_with_its_own_token_and_merges() {
         !out.contains(TOKEN_BAD) && !out.contains(TOKEN_A) && !out.contains(TEST_TOKEN),
         "AGENTS.md §6: no token may appear in the response; got {out}"
     );
-    // Each account was called with its own token.
     let reqs = fx.requests();
     let auths: Vec<&String> = reqs.iter().map(|(_, a)| a).collect();
     assert!(auths.contains(&&format!("Bearer {TEST_TOKEN}")));
@@ -1338,11 +1333,9 @@ async fn single_account_call_uses_that_accounts_token() {
     assert_eq!(last.1, format!("Bearer {TOKEN_A}"));
 }
 
-// ------------------------------------------------------------------
 // Plan 1795894436141 residual §1: two-tier cache (L1 + persistent
 // L2), ETag revalidation (304 free / 200 refresh), rate-limit
 // short-circuit, per-account L2 isolation.
-// ------------------------------------------------------------------
 
 /// In-memory `GithubCacheStore` for the two-tier cache tests.
 type StoreKey = (uuid::Uuid, String, String, String);

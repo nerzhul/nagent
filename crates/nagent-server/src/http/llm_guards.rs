@@ -12,10 +12,6 @@
 //!   `ConnectInfo`.
 //! - [`llm_auth_middleware`] — the bearer-token gate driven by
 //!   [`crate::config::LlmAuthMode`] / [`crate::config::LlmConfig::inbound_auth_key`].
-//!
-//! Moved out of `lib.rs` as part of the architecture restructuring of the architecture
-//! refactor so `build_router` (itself moved to [`crate::http::build_router`])
-//! stays a pure composition function.
 
 use std::net::SocketAddr;
 use std::sync::Arc;

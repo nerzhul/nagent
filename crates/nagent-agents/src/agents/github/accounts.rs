@@ -131,23 +131,19 @@ pub async fn resolve_account(
     cfg: &GithubAgentConfig,
     account_arg: Option<&str>,
 ) -> Result<Account, AgentError> {
-    // 1. explicit arg (`"all"` is handled by the caller via
-    //    [`all_accounts`], never here)
     if let Some(name) = account_arg
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != ALL_ACCOUNTS)
     {
         return account_by_name(ctx, cfg, name).await;
     }
-    // 2. default_account field
+    // fall through to "default" when the stored name no longer
+    // resolves (e.g. the account was deleted without repointing)
     if let Some(name) = vault_default_account(ctx).await
         && let Ok(acc) = account_by_name(ctx, cfg, &name).await
     {
         return Ok(acc);
     }
-    // fall through to "default" when the stored name no longer
-    // resolves (e.g. the account was deleted without repointing)
-    // 3. "default"
     account_by_name(ctx, cfg, DEFAULT_ACCOUNT_NAME).await
 }
 

@@ -366,7 +366,6 @@ mod tests {
         cfg.db.url = url.clone();
         cfg.db.max_connections = 1;
 
-        // First "process": write 5 events.
         let store1 = connect_db(&cfg).await;
         store1.migrate().await.expect("store 1 migrate");
         for i in 0..5 {

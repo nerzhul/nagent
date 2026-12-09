@@ -23,7 +23,6 @@ impl ListReposAgent {
     }
 }
 
-/// Project one repo object into the LLM-facing row.
 fn project_repo(r: &Value) -> Value {
     json!({
         // `id` feeds the `account: "all"` dedupe (merge_tagged).

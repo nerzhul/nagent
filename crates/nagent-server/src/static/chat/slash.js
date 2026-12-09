@@ -2,12 +2,6 @@ import { reactive } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { currentSlashToken } from "/static/chat/text.js";
 import { markdownToHtml } from "/static/vue-components.js";
 
-// Slash-command menu for the composer (6c-4): the menu itself is a
-// `v-for` component in chat-composer-view.js; this module owns the
-// reactive state + the input matching logic. `applySlashMatch` writes
-// the textarea value directly and re-syncs the composer's v-model via
-// a `nagent:composer-set-text` event.
-
 let sendTypedFn = () => {};
 export function initSlashCommands(deps) {
   sendTypedFn = deps.sendTyped;
@@ -86,7 +80,6 @@ export function updateSlash(input) {
   });
 }
 
-// Returns true when the key was consumed by the menu.
 export function slashKeydown(e) {
   if (!slashState.open || slashState.matches.length === 0) return false;
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {

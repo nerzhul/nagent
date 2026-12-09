@@ -82,7 +82,6 @@ fn x_account_service_def_is_registered_when_feature_on() {
     let svc = reg.get("x_account").expect("x_account must be registered");
     assert_eq!(svc.id, "x_account");
     assert_eq!(svc.icon, "𝕏");
-    // The six locked fields must all be present.
     let keys: Vec<&str> = svc.fields.iter().map(|f| f.key).collect();
     assert!(keys.contains(&"access_token"));
     assert!(keys.contains(&"refresh_token"));
@@ -113,8 +112,6 @@ fn x_timeline_descriptor_is_in_table_when_feature_on() {
         }
     }
     assert!(found, "x_timeline must be registered in AGENT_DESCRIPTORS");
-    // The descriptor's build closure must produce an agent
-    // whose name() matches the descriptor id.
     let cfgs = AgentConfigs::default();
     let pool = nagent_agents::egress::EgressPool::new();
     for d in AGENT_DESCRIPTORS {
@@ -171,15 +168,10 @@ fn audit_event_kinds_for_x_oauth_are_stable() {
         "credential_oauth_x_disconnected",
     ];
     for kind in kinds {
-        // The kinds are non-empty and lowercase with a stable
-        // suffix (`_x_…`); the grep-friendly prefix is
-        // `credential_oauth_x_`.
         assert!(kind.starts_with("credential_oauth_x_"));
         assert!(kind.is_ascii());
         assert!(!kind.is_empty());
     }
-    // The expected kinds list is the canonical one — the
-    // handler code must produce these literal strings.
     let _event = NewAuthEvent {
         user_id: Some(uuid::Uuid::new_v4()),
         kind: "credential_oauth_x_connected".to_string(),
@@ -217,8 +209,5 @@ fn audit_event_kinds_for_x_oauth_are_stable() {
         "https://example.com",
     )
     .expect("valid config + public_url must build the refresh client");
-    // The accessor returns the live OAuth2 client; a refactor
-    // that drops it would force `callback_handler` to build
-    // its own (and lose the shared `refresh` instance).
     let _oauth = client.oauth_client();
 }

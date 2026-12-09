@@ -26,7 +26,6 @@ pub struct LlmRequest {
     pub max_tokens: Option<u32>,
 }
 
-/// Output of one node execution.
 #[derive(Debug, Clone)]
 pub struct NodeOutput {
     pub text: String,
@@ -58,7 +57,6 @@ pub struct RunCtx {
     /// Effective write capability inside the sandbox (global lock ??
     /// user pref ?? default true).
     pub sandbox_write: bool,
-    /// Effective exec capability inside the sandbox.
     pub sandbox_exec: bool,
 }
 
@@ -108,7 +106,6 @@ pub enum RunEvent {
     },
 }
 
-/// Final run result: every node's output (capped) + warnings.
 #[derive(Debug, Clone, Default)]
 pub struct RunResult {
     pub outputs: BTreeMap<String, NodeOutput>,
@@ -123,7 +120,6 @@ pub enum RuntimeError {
     Deadline,
 }
 
-/// The outside world for the engine.
 #[async_trait]
 pub trait Runtime: Send + Sync {
     /// Extra `input.*` node descriptors this runtime provides
@@ -140,7 +136,6 @@ pub trait Runtime: Send + Sync {
         ctx: &RunCtx,
     ) -> Result<NodeOutput, RuntimeError>;
 
-    /// Execute one single-shot LLM call.
     async fn run_llm(&self, req: LlmRequest, ctx: &RunCtx) -> Result<NodeOutput, RuntimeError>;
 
     /// v2: ask whether `call` may run without human approval. `Ok(None)`

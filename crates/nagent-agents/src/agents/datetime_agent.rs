@@ -24,9 +24,6 @@ use serde_json::{Value, json};
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::config::DateTimeAgentConfig;
 
-/// Build of the `get_datetime` agent. Stateless — the constructor
-/// only stores the `chrono-tz` resolution table, which is itself
-/// stateless.
 #[derive(Clone)]
 pub struct DateTimeAgent;
 
@@ -43,9 +40,6 @@ impl Default for DateTimeAgent {
 }
 
 impl DateTimeAgent {
-    /// Construct a new agent. There is no configuration knob in v1 —
-    /// the agent is a thin wrapper over `chrono::Utc::now()` and the
-    /// bundled IANA timezone database.
     pub fn new() -> Self {
         Self
     }
@@ -109,9 +103,6 @@ impl Agent for DateTimeAgent {
                 })
             }
             Some(tz_str) => {
-                // Resolve the IANA name. `chrono_tz::Tz::from_str` is
-                // the supported entry point and returns an
-                // `InvalidIANAName`-style error for unknown zones.
                 let tz: Tz = tz_str.parse().map_err(|_| {
                     AgentError::InvalidArguments(format!(
                         "unknown IANA timezone `{tz_str}` (expected e.g. Europe/Paris, \
@@ -139,8 +130,6 @@ impl Agent for DateTimeAgent {
     }
 }
 
-// ---- Argument parsing ----------------------------------------------------
-
 #[derive(Debug, Default)]
 struct ParsedArgs {
     timezone: Option<String>,
@@ -157,8 +146,6 @@ fn parse_args(args: &Value) -> Result<ParsedArgs, AgentError> {
         .filter(|s| !s.is_empty());
     Ok(ParsedArgs { timezone })
 }
-
-// ---- Tests ---------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

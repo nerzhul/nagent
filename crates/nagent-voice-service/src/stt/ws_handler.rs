@@ -55,9 +55,6 @@ pub async fn ws_upgrade(
     headers: HeaderMap,
     peer: Option<ConnectInfo<SocketAddr>>,
 ) -> impl IntoResponse {
-    // Browser origin check (fail-closed for browsers: an Origin
-    // header that is not in [auth].allowed_origins is rejected;
-    // non-browser clients send no Origin and pass).
     if !state.auth.origin_allowed(&headers) {
         warn!(
             event = "ws.upgrade.rejected",
@@ -71,7 +68,6 @@ pub async fn ws_upgrade(
             .into_response();
     }
 
-    // JWT auth from the query string.
     let token = query.get("token").cloned();
     let Some(token) = token else {
         warn!(
@@ -132,7 +128,6 @@ fn unauthorized() -> axum::response::Response {
         .into_response()
 }
 
-/// Reserve a concurrency slot and run the upgrade, or answer 503.
 fn admit(
     ws: WebSocketUpgrade,
     stt: Arc<SttState>,
@@ -164,7 +159,6 @@ fn admit(
     }
 }
 
-/// `503 + Retry-After: 1` when the WS concurrency caps are saturated.
 fn ws_concurrency_full_response() -> axum::response::Response {
     let mut resp = (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -180,7 +174,6 @@ fn ws_concurrency_full_response() -> axum::response::Response {
     resp
 }
 
-/// Per-connection task: loops between inbound frames and outbound messages.
 pub async fn ws_connection(
     socket: WebSocket,
     stt: Arc<SttState>,
@@ -216,11 +209,9 @@ pub async fn ws_connection(
 
     loop {
         tokio::select! {
-            // ---- Inbound from the client ------------------------------------
             inbound = ws_rx.next() => {
                 match inbound {
                     Some(Ok(Message::Binary(buf))) => {
-                        // Consume one STT token per inbound WS frame.
                         if let Err(e) = limiter.check_opt(peer_ip) {
                             warn!(
                                 event = "ws.frame.rejected",
@@ -298,7 +289,6 @@ pub async fn ws_connection(
                 }
             }
 
-            // ---- Outbound from the server -----------------------------------
             outbound = outbound_rx.recv() => {
                 match outbound {
                     Some(OutboundMessage::Payload(p)) => {
@@ -324,8 +314,6 @@ pub async fn ws_connection(
         }
     }
 
-    // Connection ended — remove ourselves from the map and release the
-    // WebSocket concurrency slot reserved at the HTTP upgrade.
     unregister(&stt.sessions, session_id);
     match peer_ip {
         Some(ip) => stt.ws_concurrency.release_with_ip(ip),
@@ -334,7 +322,6 @@ pub async fn ws_connection(
     info!(%session_id, "ws connection closed");
 }
 
-/// Decode an inbound frame and dispatch it.
 async fn handle_inbound(
     stt: &Arc<SttState>,
     limits: &Arc<LimitsSection>,

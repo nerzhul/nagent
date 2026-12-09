@@ -13,7 +13,6 @@ use uuid::Uuid;
 use crate::error::Error;
 use crate::pool::AnyPool;
 
-/// One row of `llm_internal_override` for a given user.
 #[derive(Debug, Clone)]
 pub struct LlmInternalOverride {
     pub visible_models: String,
@@ -34,7 +33,6 @@ impl LlmInternalOverrideStore {
         }
     }
 
-    /// Scope every per-row method to a single `user_id`.
     pub fn for_user(&self, user_id: Uuid) -> ScopedLlmInternalOverride {
         ScopedLlmInternalOverride {
             inner: self.clone(),
@@ -64,7 +62,6 @@ impl LlmInternalOverrideStore {
     }
 }
 
-/// Per-user scoped view over [`LlmInternalOverrideStore`].
 #[derive(Debug, Clone)]
 pub struct ScopedLlmInternalOverride {
     inner: LlmInternalOverrideStore,

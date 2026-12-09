@@ -633,7 +633,6 @@ pub(crate) fn cap_text(value: &Value, cap: usize) -> Value {
     }
 }
 
-/// Extract `login` from a GitHub `user` object.
 pub(crate) fn login_of(v: &Value) -> Value {
     v.get("user")
         .and_then(|u| u.get("login"))
@@ -641,7 +640,6 @@ pub(crate) fn login_of(v: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// Extract the label names from a GitHub `labels` array.
 pub(crate) fn label_names(v: &Value) -> Vec<Value> {
     v.get("labels")
         .and_then(|l| l.as_array())

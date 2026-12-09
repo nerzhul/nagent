@@ -143,7 +143,6 @@ impl Agent for ListInboxAgent {
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
         let req = parse_args(&args, self.cfg.max_messages_per_call)?;
         let config = build_imap_config(ctx).await?;
-        // Hostname allow-list check — fail-closed when empty.
         if self.allowlist.is_empty() || !host_matches_allowlist(&config.host, &self.allowlist) {
             return Err(AgentError::SandboxDenied(format!(
                 "host `{}` is not in the email allowlist (set `EMAIL_ALLOWLIST` on the server)",

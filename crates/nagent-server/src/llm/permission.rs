@@ -41,9 +41,8 @@ use uuid::Uuid;
 /// seconds in practice; the TTL is a safety net for a user who abandoned
 /// the chat mid-approval and came back later. Older entries are
 /// evicted lazily on every store access.
-const PENDING_TTL: Duration = Duration::from_secs(300); // 5 min
+const PENDING_TTL: Duration = Duration::from_secs(300);
 
-/// One outstanding approval request surfaced to the chat UI.
 #[derive(Debug, Clone)]
 pub struct PendingApproval {
     pub tool_name: String,
@@ -51,27 +50,29 @@ pub struct PendingApproval {
     pub created_at: Instant,
 }
 
-/// Per-session state: pending approvals + persistent overrides.
 #[derive(Debug, Default)]
 pub(crate) struct SessionPermissionState {
     pub pending: HashMap<String, PendingApproval>,
     pub session_overrides: HashSet<String>,
 }
 
-/// Decision parsed from the start of a user message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DecisionPrefix {
-    /// Approve a single pending tool call.
-    Approve { tool_call_id: String },
-    /// Approve every future call of the named tool within this session.
-    ApproveAlways { tool_name: String },
+    Approve {
+        tool_call_id: String,
+    },
+    ApproveAlways {
+        tool_name: String,
+    },
     /// Approve every future call of the named tool, persistently
     /// (per-user `tool_permissions` row — plan 1796470390095). Only
     /// honoured when the tool exists in the registry, the operator
     /// kill-switch is on, and the agent has not opted out via
     /// `Agent::allow_permanent_override`; otherwise degrades to
     /// `ApproveAlways` (session-only).
-    ApprovePermanent { tool_name: String },
+    ApprovePermanent {
+        tool_name: String,
+    },
     /// Cancel a pending tool call; the LLM sees a denial tool_result.
     /// `reason` carries the optional free-text explanation the user
     /// picked in the deny popover, so the LLM can learn why the
@@ -175,10 +176,6 @@ pub(crate) fn parse_decision_prefix(text: &str) -> Option<(DecisionPrefix, &str)
 /// input is capped at the same value so client and server agree.
 const MAX_DENY_REASON_LEN: usize = 500;
 
-/// Normalise a raw deny reason: strip control characters (a reason
-/// must stay a single line), trim, and truncate to
-/// [`MAX_DENY_REASON_LEN`] chars. Empty after trimming → `None`
-/// (plain deny, backward compatible).
 fn sanitize_reason(raw: &str) -> Option<String> {
     let stripped: String = raw.chars().filter(|c| !c.is_control()).collect();
     let trimmed = stripped.trim();
@@ -189,9 +186,6 @@ fn sanitize_reason(raw: &str) -> Option<String> {
     Some(reason)
 }
 
-/// Compose the denial `tool_result` content the LLM sees. With a
-/// reason the message carries it so the model can adapt; without one
-/// it stays the historical one-liner.
 fn deny_message(reason: &Option<String>) -> String {
     match reason {
         Some(r) => format!("Utilisateur a refusé l'opération. Raison : {r}"),
@@ -472,13 +466,10 @@ impl std::fmt::Debug for PermissionStore {
 }
 
 impl PermissionStore {
-    /// Construct a fresh empty store. Cheap; call once at boot.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Insert (or replace) a pending approval for the given session
-    /// and tool call id. Lazy-evicts expired entries on every call.
     pub fn set_pending(
         &self,
         session_id: Uuid,
@@ -499,8 +490,6 @@ impl PermissionStore {
         );
     }
 
-    /// Pop a pending entry by tool call id. Returns `None` if the
-    /// entry is missing or expired.
     pub fn take_pending(&self, session_id: Uuid, tool_call_id: &str) -> Option<PendingApproval> {
         let mut guard = self.inner.lock().expect("permission store poisoned");
         let state = guard.entry(session_id).or_default();
@@ -521,10 +510,6 @@ impl PermissionStore {
             .and_then(|s| s.pending.get(tool_call_id).cloned())
     }
 
-    /// Record a session-wide override for the given tool name. Any
-    /// future call to that tool in the same session will be allowed
-    /// without an approval card (the tool loop's bypass path checks
-    /// this set before consulting `Agent::requires_confirmation`).
     pub fn add_override(&self, session_id: Uuid, tool_name: String) {
         let mut guard = self.inner.lock().expect("permission store poisoned");
         let state = guard.entry(session_id).or_default();
@@ -532,8 +517,6 @@ impl PermissionStore {
         state.session_overrides.insert(tool_name);
     }
 
-    /// `true` iff the session has a stored override for the given
-    /// tool. Called from the tool loop's bypass path.
     pub fn has_override(&self, session_id: Uuid, tool_name: &str) -> bool {
         let guard = self.inner.lock().expect("permission store poisoned");
         guard
@@ -542,8 +525,6 @@ impl PermissionStore {
             .unwrap_or(false)
     }
 
-    /// Wipe every entry (pending + overrides) for the session. Called
-    /// on session mint and explicit reset.
     #[allow(dead_code)]
     pub fn clear_session(&self, session_id: Uuid) {
         let mut guard = self.inner.lock().expect("permission store poisoned");
@@ -670,14 +651,10 @@ pub(crate) fn shape_permission_body(
             Some(new_body)
         }
         DecisionPrefix::ApproveAlways { tool_name: _ } => {
-            // The caller has already persisted the session
-            // override. The LLM just acks the decision.
             ensure_servable_tail(new_messages);
             Some(new_body)
         }
         DecisionPrefix::ApprovePermanent { tool_name: _ } => {
-            // The caller persisted the permanent grant (or degraded
-            // to session-only); same wire shape as ApproveAlways.
             ensure_servable_tail(new_messages);
             Some(new_body)
         }
@@ -768,16 +745,6 @@ fn rewrite_refusal_after_approval(new_messages: &mut [serde_json::Value], tool_n
     }
 }
 
-/// Drive the permission intercept on the chat-completion body.
-///
-/// Inspects the last user message for a decision sentinel; on hit:
-/// 1. Emits the matching `tool_call` (if APPROVE) and `tool_result`
-///    SSE frames into the response channel.
-/// 2. Mutates the body so the synthetic tool round reaches the LLM
-///    on the next round.
-///
-/// Returns `Some((new_body, pre_frames))` when a sentinel was found,
-/// or `None` when the last user message was a regular message.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_permission_intercept(
     body: &serde_json::Value,
@@ -830,8 +797,6 @@ pub(crate) async fn run_permission_intercept(
             let pending = match pending {
                 Some(p) => p,
                 None => {
-                    // Stale / unknown id: surface an error so the
-                    // LLM can re-prompt the user.
                     splice_tool_result(
                         new_messages,
                         &tool_call_id,
@@ -871,8 +836,6 @@ pub(crate) async fn run_permission_intercept(
                     return Some((new_body, frames));
                 }
             };
-            // Emit `tool_call` SSE so the chat UI updates the
-            // footer pill to a "running" state for this entry.
             let args_str = serde_json::to_string(&pending.args).unwrap_or_else(|_| "{}".into());
             frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_call_event(
                 &tool_call_id,
@@ -997,8 +960,6 @@ pub(crate) async fn run_permission_intercept(
                     }
                 }
             }
-            // The current session benefits immediately, whether or
-            // not the grant persisted.
             if let Some(sid) = session_id {
                 permission_store.add_override(sid, tool_name.clone());
             }

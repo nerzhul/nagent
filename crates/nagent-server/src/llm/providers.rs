@@ -61,13 +61,10 @@ pub const PROVIDER_KINDS: [&str; 5] = [
 /// kind / base_url / copy never drift from the server.
 #[derive(Debug, Serialize)]
 pub struct ProviderCatalogEntry {
-    /// Featured card id / form prefill kind.
     pub id: &'static str,
     pub label: &'static str,
-    /// Empty for `openai_compatible` — the user supplies it.
     pub base_url: &'static str,
     pub editable_base_url: bool,
-    /// Placeholder text for the API key field.
     pub key_hint: &'static str,
     pub docs_url: &'static str,
 }
@@ -150,7 +147,6 @@ pub struct ProviderJson {
     pub kind: String,
     pub base_url: String,
     pub default_model: String,
-    /// Raw JSON text: `"all"` or `["model-id", …]`.
     pub visible_models: String,
     pub enabled: bool,
     pub has_api_key: bool,
@@ -170,11 +166,6 @@ fn row_to_json(row: &LlmProviderRow, has_api_key: bool) -> ProviderJson {
     }
 }
 
-/// The `internal` provider projected from the live
-/// [`crate::config::LlmConfig`] plus the runtime override
-/// (`llm_internal_override`: `visible_models` display filter + the
-/// `enabled` soft switch). The boot TOML `visible_models` is the
-/// fallback when no override row exists yet.
 async fn internal_to_json(state: &Arc<AppState>, user_id: uuid::Uuid) -> ProviderJson {
     let (kind, base_url, default_model, cfg_visible, has_api_key) = match state.llm.as_ref() {
         Some(llm) => {
@@ -221,8 +212,6 @@ async fn internal_to_json(state: &Arc<AppState>, user_id: uuid::Uuid) -> Provide
     }
 }
 
-/// `visible_models` on the wire: either the string `"all"` or a JSON
-/// array of model ids. Normalised to raw JSON text for storage.
 fn normalize_visible_models(v: serde_json::Value) -> Result<String, AuthError> {
     match v {
         serde_json::Value::String(s) => {
@@ -246,7 +235,6 @@ pub struct ProviderBody {
     pub kind: String,
     pub base_url: String,
     pub default_model: String,
-    /// `"all"` or `["model-id", …]`.
     #[serde(default = "default_visible_models")]
     pub visible_models: serde_json::Value,
     #[serde(default = "default_enabled")]
@@ -389,7 +377,6 @@ async fn delete_api_key(
     Ok(())
 }
 
-/// `GET /api/llm/providers` — `internal` first, then the caller's.
 pub async fn list_providers(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
@@ -416,7 +403,6 @@ pub async fn list_providers(
     Ok(Json(json!({ "providers": providers })))
 }
 
-/// `POST /api/llm/providers` — register a user provider.
 pub async fn create_provider(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
@@ -433,7 +419,6 @@ pub async fn create_provider(
     Ok((StatusCode::CREATED, Json(json!(row_to_json(&row, has)))).into_response())
 }
 
-/// `PATCH /api/llm/providers/:name` — partial update (rename allowed).
 pub async fn update_provider(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
@@ -677,7 +662,6 @@ async fn move_api_key(
     Ok(())
 }
 
-/// `DELETE /api/llm/providers/:name` — 204; also drops the vault key.
 pub async fn delete_provider(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,

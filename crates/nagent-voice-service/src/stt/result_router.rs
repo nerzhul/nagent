@@ -17,13 +17,10 @@ use stt_core::InferResponse;
 use crate::stt::session::{OutboundMessage, SessionMap, outbound_for};
 use stt_proto::{FinalTranscript, Segment};
 
-/// Result router task.
 #[derive(Debug)]
 pub struct ResultRouter;
 
 impl ResultRouter {
-    /// Spawn a task that drains `rx` and forwards each result to the
-    /// owning session.
     pub fn spawn(
         map: SessionMap,
         mut rx: mpsc::Receiver<InferResponse>,
@@ -49,7 +46,6 @@ impl ResultRouter {
             duration_ms: _,
         } = resp;
 
-        // Strip empty segments into the wire format expected by clients.
         let wire_segments: Vec<Segment> = segments;
 
         let payload = stt_proto::Payload::Final(FinalTranscript {
@@ -71,8 +67,6 @@ impl ResultRouter {
     }
 }
 
-/// Helper used by tests / future code to construct a `ResultRouter`-style
-/// mapper from a session ID + payload without spawning a task.
 pub async fn send_to_session(
     map: &SessionMap,
     session_id: Uuid,

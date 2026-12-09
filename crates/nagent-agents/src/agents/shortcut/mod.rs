@@ -323,11 +323,6 @@ pub(crate) fn cap_text(value: &Value, cap: usize) -> Value {
     }
 }
 
-// `find_member`, `mention_name_of`, `name_of_member`,
-// `label_names` and `project_story` are re-exported from
-// `nagent_shortcut` at the top of this module — see the block
-// right after `pub use client::ShortcutClient;`.
-
 #[cfg(test)]
 mod tests;
 

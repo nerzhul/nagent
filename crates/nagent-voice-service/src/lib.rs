@@ -78,9 +78,8 @@ pub async fn build_stt_state(cfg: &config::VoiceServiceConfig) -> anyhow::Result
     }))
 }
 
-/// Build the backend selected by `[stt].backend`. The whisper-rs
-/// backend is always compiled in; `mock` is a runtime choice for
-/// tests and smoke runs without a model file.
+/// The whisper-rs backend is always compiled in; `mock` is a runtime
+/// choice for tests and smoke runs without a model file.
 async fn build_backend(
     cfg: &config::VoiceServiceConfig,
 ) -> anyhow::Result<Arc<dyn WhisperBackend>> {

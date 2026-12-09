@@ -23,7 +23,6 @@ use super::{
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
-/// `local_read_file` agent. Holds the shared sandbox + caps.
 #[derive(Clone)]
 pub struct ReadFileAgent {
     inner: LocalFs,
@@ -127,8 +126,6 @@ impl Agent for ReadFileAgent {
             )));
         }
 
-        // The sandbox: lexical check → symlink-component check →
-        // canonicalise + confine inside the root.
         let target = sandbox.resolve_target(&root, &path_arg)?;
 
         let meta = std::fs::metadata(&target)

@@ -439,8 +439,6 @@ impl FromRef<Arc<AppState>> for agents::AgentRegistryNewtype {
     }
 }
 
-// ----- Newtype wrappers for the Arc<LocalType> extractors ------------------
-//
 // These exist solely to satisfy Rust's orphan rule: `impl FromRef<…> for
 // Arc<LocalType>` is rejected because both `FromRef` (foreign) and `Arc`
 // (foreign) wrap a local type. Wrapping the Arc in a local newtype turns

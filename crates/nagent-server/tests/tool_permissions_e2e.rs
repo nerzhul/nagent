@@ -41,9 +41,6 @@ struct Harness {
     bearer: String,
 }
 
-/// Boot a two-user harness: `harness.bearer` is user A; user B's
-/// bearer is returned separately for the isolation check.
-/// `kill_switch` toggles `config.llm.allow_permanent_tool_permissions`.
 async fn boot_with(kill_switch: bool) -> (Harness, nagent_db::Db, Uuid, String) {
     let store = temp_store("tp_e2e").await;
     let user_a = store
@@ -155,19 +152,14 @@ async fn call(
 async fn list_revoke_and_isolation() {
     let (h, store, user_a, bearer_b) = boot().await;
 
-    // Unauthenticated → 401.
     let (status, _body) = call(&h, "GET", "/api/tool-permissions", None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    // Empty list for a fresh user.
     let (status, body) = call(&h, "GET", "/api/tool-permissions", Some(&h.bearer)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 0);
     assert_eq!(body["data"].as_array().unwrap().len(), 0);
 
-    // Grant two tools directly through the scoped repo (the chat-path
-    // grant via `[APPROVE_PERMANENT:…]` is covered by the
-    // permission.rs unit tests).
     assert!(
         store
             .for_user(user_a)
@@ -185,7 +177,6 @@ async fn list_revoke_and_isolation() {
             .unwrap()
     );
 
-    // List shows both rows with the wire shape the Settings tab needs.
     let (status, body) = call(&h, "GET", "/api/tool-permissions", Some(&h.bearer)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 2);
@@ -200,7 +191,6 @@ async fn list_revoke_and_isolation() {
     assert!(body["data"][0]["created_at"].as_str().is_some());
     assert!(body["data"][0]["id"].as_str().is_some());
 
-    // Cross-user: user B sees nothing and cannot revoke A's grant.
     let (status, body) = call(&h, "GET", "/api/tool-permissions", Some(&bearer_b)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 0);
@@ -221,7 +211,6 @@ async fn list_revoke_and_isolation() {
             .unwrap()
     );
 
-    // Revoke as A → 204, then the row is gone (second DELETE → 404).
     let (status, _body) = call(
         &h,
         "DELETE",
@@ -247,7 +236,6 @@ async fn list_revoke_and_isolation() {
             .unwrap()
     );
 
-    // Invalid tool name in the path → 400 (never reaches the SQL).
     let (status, _body) = call(
         &h,
         "DELETE",
@@ -261,7 +249,6 @@ async fn list_revoke_and_isolation() {
 #[tokio::test]
 async fn kill_switch_mounts_nothing() {
     let (h, store, user_a, _bearer_b) = boot_with(true).await;
-    // Even with a grant row present, the kill-switch router is empty.
     assert!(
         store
             .for_user(user_a)

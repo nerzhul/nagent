@@ -39,10 +39,6 @@ use super::storage::DiskLayout;
 use crate::auth::error::AuthError as DocumentError;
 use nagent_db::documents::DocumentError as DbDocumentError;
 
-/// Translate a `nagent_db::documents::DocumentError` into the
-/// route-level [`DocumentRouteError::Db`] variant. Goes through
-/// `AuthError` so the existing `IntoResponse` mapping (500 with
-/// a sanitised message) keeps working unchanged.
 impl From<DbDocumentError> for DocumentRouteError {
     fn from(e: DbDocumentError) -> Self {
         DocumentRouteError::Db(e.into())
@@ -167,10 +163,6 @@ impl std::fmt::Debug for DocumentHandlerState {
     }
 }
 
-// ---- Error mapping -------------------------------------------------------
-
-/// Errors surfaced by the route handlers. Mapped to HTTP statuses
-/// by the `IntoResponse` impl below.
 #[derive(Debug, thiserror::Error)]
 pub enum DocumentRouteError {
     #[error("missing X-Chat-Session-Id header")]
@@ -249,8 +241,6 @@ impl IntoResponse for DocumentRouteError {
         (status, msg).into_response()
     }
 }
-
-// ---- Header parsing ------------------------------------------------------
 
 /// `X-Chat-Session-Id` header name. Lowercase per the SSE/header
 /// spec — axum's `TypedHeader` is case-insensitive but we look up
@@ -601,7 +591,6 @@ fn pages_total_chars(pages_dir: &std::path::Path) -> std::io::Result<u64> {
         let entry = entry?;
         let path = entry.path();
         if path.extension().and_then(|s| s.to_str()) == Some("bin") {
-            // Skip meta.bin — it's a JSON index, not a page.
             if path.file_name().and_then(|s| s.to_str()) == Some("meta.bin") {
                 continue;
             }
@@ -800,8 +789,6 @@ fn sanitise_for_disposition(name: &str) -> String {
         .collect()
 }
 
-/// Re-export so the agent module can call into the storage layer
-/// without going through a third module. Cheap to inline.
 pub use super::extract as _extract_re_export;
 
 #[cfg(test)]

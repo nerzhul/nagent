@@ -1,27 +1,3 @@
-// nagent — Discussion-mode composer file attachments.
-//
-// Owns the paperclip / drag-and-drop affordance on `#chat-form`:
-//   - opens the OS file picker when the paperclip is clicked;
-//   - accepts `*.pdf`, `*.txt`, `*.md`, `*.log` dropped on the
-//     form or on the chip tray itself;
-//   - uploads each file in the background via the same
-//     `POST /v1/documents` endpoint the sidebar Documents panel
-//     uses, then renders a per-file chip in the tray;
-//   - on submit, returns a `consumeOnSend()` payload carrying an
-//     LLM-side system block (listing each staged document id) and
-//     a per-bubble attachments array (for chip re-render on
-//     history hydration).
-//
-// Per-session isolation: the module clears its pending slots on
-// every `app-shell-mounted` event (a fresh login re-clones the
-// shell template), and exposes a `reset()` hook so `chat.js` can
-// drop pending uploads when the user switches sessions mid-stage.
-//
-// Cross-surface parity: a successful composer upload triggers
-// `Documents.refresh()` so the sidebar list reflects the new row;
-// the chip tray and the sidebar share the per-session document
-// store on the server side.
-
 import {
   uploadFileInBackground,
   MAX_FILE_BYTES,
@@ -31,15 +7,6 @@ import * as Documents from "/static/documents.js";
 import { getServerSessionId } from "/static/chat.js";
 import { showToast } from "/static/vue-support.js";
 
-// `feature()` reads the page-level registry `chat.js` populates
-// from `/api/features`. We prefer the function-form reader
-// (`__nagentFeature`) because it is a closure over the live
-// `nagentFeatures` binding — it always returns the current
-// value. The `__nagentFeatures` object form is also live (see
-// `chat.js:3657` which installs it as a getter) but the function
-// form is the canonical reader and avoids one property lookup.
-// Falling back to the object form keeps legacy builds working
-// until they're upgraded.
 const feature = () => {
   if (typeof window.__nagentFeature === "function") {
     return Boolean(window.__nagentFeature("documents"));
@@ -47,11 +14,6 @@ const feature = () => {
   return Boolean(window.__nagentFeatures?.documents);
 };
 
-// `pending` is the source of truth for staged uploads. Each slot
-// starts as `{ status: "uploading" }` and transitions to `"done"`
-// (with `id` / `serverName` populated) or `"error"` (with
-// `error` set). `consumeOnSend()` only ships the `done` slots;
-// `reset()` / session switches drop everything in flight.
 const pending = [];
 let uidCounter = 0;
 let mounted = false;
@@ -75,13 +37,7 @@ function guessMime(name) {
   return "text/plain";
 }
 
-
-
 function resolveTray() {
-  // Re-resolve the tray element from the DOM on every read so a
-  // shell re-mount (logout → login) cannot leave `trayEl`
-  // pointing at an orphan node. `getElementById` is cheap and
-  // the read is bounded to the single DOM lookup.
   return document.getElementById("chat-attach-chips");
 }
 
@@ -90,8 +46,7 @@ function notify() {
   if (!tray) return;
   trayEl = tray;
   renderTray();
-  // Reveal the tray the moment a slot lands; keep it hidden
-  // when the user removes the last chip.
+
   tray.toggleAttribute("hidden", !feature() || pending.length === 0);
 }
 
@@ -201,10 +156,7 @@ async function stageFile(file) {
     slot.id = doc.id;
     slot.status = "done";
     slot.serverName = doc.name;
-    // Mirror the upload into the sidebar Documents panel so the
-    // same file appears in both surfaces. `Documents.refresh`
-    // short-circuits when the documents feature is off, so this
-    // is a no-op in the disabled-while-staged edge case.
+
     Documents.refresh?.();
   } catch (e) {
     slot.status = "error";
@@ -217,9 +169,7 @@ async function stageFile(file) {
 function consumeOnSend() {
   const ready = pending.filter((p) => p.status === "done" && p.id);
   const inFlight = pending.filter((p) => p.status !== "done");
-  // Keep in-flight + errored slots in the tray; the user can wait
-  // for the upload to finish or `×` them. Only the slots that
-  // actually made it to the server ride along on this turn.
+
   pending.length = 0;
   pending.push(...inFlight);
   notify();
@@ -258,7 +208,7 @@ function renderChips(containerEl, summaries) {
     const meta = document.createElement("span");
     meta.className = "chat-attach-chip-meta";
     meta.textContent = humanSize(s.size_bytes);
-    // Historical chips are display-only — no remove button.
+
     li.append(badge, label, meta);
     frag.append(li);
   }
@@ -276,25 +226,14 @@ function applyGate() {
   if (!btn || !tray) return;
   const on = feature();
   btn.toggleAttribute("hidden", !on);
-  // Keep the tray hidden when no file is staged even if the
-  // feature is on, so the empty tray doesn't take layout space.
+
   tray.toggleAttribute("hidden", !on || pending.length === 0);
   trayEl = tray;
 }
 
-// `wireOnce` is called from every `app-shell-mounted` event
-// (the shell re-clones on every logout → login). The
-// `_wiredForm` reference is the form element we attached the
-// drop-zone listeners to; if it's been replaced by a fresh
-// mount, re-bind to the new form/tray. This avoids the
-// "stale listener on an orphan node" failure mode that
-// would otherwise drop drag-and-drop after the first
-// logout/login cycle.
 let _wiredForm = null;
 function wireOnce() {
   if (typeof window.File === "undefined" || typeof window.FormData === "undefined") {
-    // Pre-File-API browsers can't upload; bail silently. The
-    // paperclip stays hidden via the feature gate.
     return;
   }
   const form = document.getElementById("chat-form");
@@ -303,7 +242,6 @@ function wireOnce() {
   const tray = document.getElementById("chat-attach-chips");
   if (!form || !btn || !input || !tray) return;
   if (_wiredForm === form) {
-    // Same form node, listeners are already bound.
     trayEl = tray;
     mounted = true;
     return;
@@ -321,14 +259,10 @@ function wireOnce() {
     const files = Array.from(input.files || []);
     if (!files.length) return;
     for (const f of files) stageFile(f);
-    // Reset so re-picking the same file fires `change` again.
+
     input.value = "";
   });
 
-  // Drop zone: `#chat-form` (the natural target) and the tray
-  // itself (so a drop above the form still lands). Both
-  // handlers bail when the feature is off or the drop carries
-  // no file (e.g. a text drag).
   for (const region of [form, tray]) {
     region.addEventListener("dragover", (e) => {
       if (!isEnabled()) return;
@@ -337,9 +271,6 @@ function wireOnce() {
       region.classList.add("is-dragover");
     });
     region.addEventListener("dragleave", (e) => {
-      // Only clear when the pointer leaves the region itself,
-      // not its children — otherwise the highlight flickers as
-      // the cursor crosses chip boundaries.
       if (e.target === region) region.classList.remove("is-dragover");
     });
     region.addEventListener("drop", (e) => {
@@ -352,10 +283,6 @@ function wireOnce() {
     });
   }
 
-  // Grey the paperclip + tray while a turn is inflight, so the
-  // user can't `×` a chip and re-add it during the same turn's
-  // streaming phase. `chat.js` dispatches this `CustomEvent` from
-  // every `setStreamingUi(true|false)` call site.
   window.addEventListener("chat-stream-state", (e) => {
     streaming = e.detail?.streaming === true;
     btn.toggleAttribute("disabled", streaming);
@@ -368,10 +295,6 @@ window.addEventListener("app-shell-mounted", () => {
   applyGate();
 });
 
-// Chip remove buttons rendered by the Vue tray
-// (`composer-attachments-view.js`) dispatch this document-level event;
-// guarded by a window expando because `document` survives shell
-// re-clones and must not be bound twice.
 if (!window.__nagentAttachRemoveWired) {
   window.__nagentAttachRemoveWired = true;
   document.addEventListener("nagent:attach-remove", (e) => {
@@ -385,9 +308,7 @@ if (!window.__nagentAttachRemoveWired) {
 if (window.__nagentSubscribeFeatures) {
   window.__nagentSubscribeFeatures(applyGate);
 }
-// Eager run in case the features arrived before this module
-// loaded (the same race the documents module handles at
-// `documents.js:201-212`).
+
 applyGate();
 
 window.__nagentAttachments = {

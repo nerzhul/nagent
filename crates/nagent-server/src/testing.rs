@@ -184,13 +184,11 @@ impl AppStateBuilder {
         Self::new()
     }
 
-    /// Wire the LLM proxy.
     pub fn with_llm(mut self, client: LlmClient) -> Self {
         self.llm = Some(client);
         self
     }
 
-    /// Wire the agent registry.
     pub fn with_agents(mut self, registry: AgentRegistry) -> Self {
         self.agents = Some(registry);
         self
@@ -213,7 +211,6 @@ impl AppStateBuilder {
         self
     }
 
-    /// Wire the credentials resolver + key.
     pub fn with_credential_resolver(
         mut self,
         resolver: Arc<CredentialResolver>,
@@ -224,32 +221,26 @@ impl AppStateBuilder {
         self
     }
 
-    /// Override the per-user integrations registry.
     pub fn with_services(mut self, services: Arc<ServiceRegistry>) -> Self {
         self.services = Some(services);
         self
     }
 
-    /// Wire the document store.
     pub fn with_documents(mut self, store: crate::documents::DocumentStore) -> Self {
         self.documents = Some(store);
         self
     }
 
-    /// Wire the chat-sessions binding handle.
     pub fn with_chat_sessions(mut self, sessions: crate::chat::sessions::ChatSessions) -> Self {
         self.chat_sessions = Some(sessions);
         self
     }
 
-    /// Override the per-minute LLM rate-limit cap.
     pub fn with_llm_rate_per_min(mut self, per_min: u32) -> Self {
         self.llm_rate_per_min = Some(per_min);
         self
     }
 
-    /// Build the [`AppState`]. Consumes the builder; call the
-    /// `with_*` setters first.
     pub fn build(self) -> Arc<AppState> {
         let llm_rate = self
             .llm_rate_per_min
@@ -361,9 +352,6 @@ impl Default for AppStateBuilder {
     }
 }
 
-/// Top-level convenience: returns a builder configured with the
-/// integration-test defaults (`for_tests`). Equivalent to
-/// `AppStateBuilder::for_tests()` but shorter at the call site.
 pub fn app_state() -> AppStateBuilder {
     AppStateBuilder::for_tests()
 }

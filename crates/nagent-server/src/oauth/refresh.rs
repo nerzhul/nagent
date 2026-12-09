@@ -7,11 +7,8 @@
 //! trait lets each backend implement its own refresh call while
 //! keeping the high-level "use this credential" path identical.
 //!
-//!  ships the trait, the [`TokenSet`] / [`RefreshTokenError`]
-//! types, and unit tests that exercise the dispatch logic without
-//! performing any real HTTP round-trips. The OIDC impl will land
-//! in  alongside the rest of the OIDC backend; the X impl will
-//! land with the agent itself.
+//! This module ships the trait, the [`TokenSet`] / [`RefreshTokenError`]
+//! types, and unit tests only — no real HTTP round-trips happen here.
 
 use std::time::Duration;
 
@@ -25,9 +22,7 @@ pub struct TokenSet {
     /// refresh tokens (some do not, and the client must re-authorise
     /// instead).
     pub refresh_token: Option<String>,
-    /// Token lifetime. trusts the provider's value;  
-    /// subtract a small safety margin so a long-running agent does
-    /// not race the expiry.
+    /// Token lifetime, as trusted from the provider's value.
     pub expires_in: Duration,
     /// Space-separated scope string, as returned in the token
     /// response. Optional — some providers omit the field.
@@ -35,10 +30,8 @@ pub struct TokenSet {
 }
 
 impl TokenSet {
-    /// True when the access token's lifetime has elapsed.
-    /// callers should re-authorise (or call
-    /// [`RefreshTokenClient::refresh`]) rather than rely on this
-    /// signal alone;   add a safety margin.
+    /// True when the access token's lifetime has elapsed; callers
+    /// should then re-authorise or call [`RefreshTokenClient::refresh`].
     pub fn is_expired(&self, now: Duration) -> bool {
         now >= self.expires_in
     }

@@ -19,7 +19,6 @@ use super::{LocalFs, display_root, ok, parse_common, resolve_root_arg, root_para
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
-/// `local_delete_file` agent. Holds the shared sandbox + caps.
 #[derive(Clone)]
 pub struct DeleteFileAgent {
     inner: LocalFs,
@@ -130,7 +129,6 @@ impl Agent for DeleteFileAgent {
             ));
         }
 
-        // Full four-layer resolution (the target must exist).
         let target = sandbox.resolve_target(&root, &path_arg)?;
         // A symlink final component is refused even when
         // follow_symlinks = true: never delete through a symlink.
@@ -261,7 +259,6 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
-        // The symlink AND its target are untouched.
         assert!(tmp.0.join("link.txt").symlink_metadata().is_ok());
         assert!(tmp.0.join("keep.txt").exists());
     }

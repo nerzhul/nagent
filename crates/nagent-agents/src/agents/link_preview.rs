@@ -66,7 +66,6 @@ pub struct LinkPreview {
     pub site_name: String,
 }
 
-/// Build of the `link_preview` agent.
 #[derive(Clone)]
 pub struct LinkPreviewAgent {
     cfg: WebFetchAgentConfig,
@@ -168,7 +167,6 @@ impl Agent for LinkPreviewAgent {
                 parsed.scheme()
             )));
         }
-        // SSRF pre-flight — same mapping as `web_fetch`.
         if let Err(e) = self.egress.validate(&url).await {
             return Err(match e {
                 EgressError::Scheme(s) => {
@@ -230,8 +228,6 @@ impl Agent for LinkPreviewAgent {
     }
 }
 
-// ---- HTML meta extraction -------------------------------------------------
-//
 // Dependency-free scanner over the first SCAN_WINDOW bytes. It
 // collects every `<meta …>` tag's attributes plus the `<title>`
 // text, then applies the Open Graph → Twitter → plain-HTML
@@ -244,8 +240,8 @@ pub fn extract_link_preview(html: &str, base_url: &str) -> LinkPreview {
     let window = &html[..html.len().min(SCAN_WINDOW)];
     let lower = window.to_ascii_lowercase();
 
-    let mut og: Vec<(String, String)> = Vec::new(); // (property, content)
-    let mut twitter: Vec<(String, String)> = Vec::new(); // (name, content)
+    let mut og: Vec<(String, String)> = Vec::new();
+    let mut twitter: Vec<(String, String)> = Vec::new();
     let mut description: Option<String> = None;
     let mut title_tag: Option<String> = None;
 
@@ -452,8 +448,6 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     out
 }
 
-// ---- Tests ---------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,7 +529,7 @@ mod tests {
 
     #[test]
     fn truncates_long_fields_on_char_boundary() {
-        let long = "héllo".repeat(200); // é is 2 bytes
+        let long = "héllo".repeat(200);
         let html =
             format!("<html><head><meta property=\"og:title\" content=\"{long}\"/></head></html>");
         let p = extract_link_preview(&html, "https://example.com/");

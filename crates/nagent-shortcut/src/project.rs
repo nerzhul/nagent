@@ -278,13 +278,12 @@ pub fn find_team<'a>(teams: &'a Value, query: &str) -> Option<&'a Value> {
     }
     let arr = teams.as_array()?;
     arr.iter().find(|t| {
-        t.get("id").and_then(|v| v.as_str()).is_some_and(|id| {
-            // UUIDs are case-insensitive hex+dash; compare lowered.
-            id.to_lowercase() == q
-        }) || t
-            .get("name")
+        t.get("id")
             .and_then(|v| v.as_str())
-            .is_some_and(|n| n.to_lowercase() == q)
+            .is_some_and(|id| id.to_lowercase() == q)
+            || t.get("name")
+                .and_then(|v| v.as_str())
+                .is_some_and(|n| n.to_lowercase() == q)
             || t.get("mention_name")
                 .and_then(|v| v.as_str())
                 .is_some_and(|m| normalize_handle(m) == q)
@@ -365,7 +364,6 @@ mod tests {
                 "https://gitlab.com/x/y/-/merge_requests/3".to_string(),
             ]
         );
-        // Missing sections degrade to an empty list.
         assert!(story_pull_request_urls(&json!({"id": 1})).is_empty());
     }
 
@@ -409,7 +407,6 @@ mod tests {
         let m = find_member(&members, Some("@JANE")).unwrap();
         assert_eq!(mention_name_of(m), json!("jane"));
         assert!(find_member(&members, Some("nobody")).is_none());
-        // No handle + multi-member list is ambiguous.
         assert!(find_member(&members, None).is_none());
         let single = json!([{"profile": {"mention_name": "solo"}}]);
         assert!(find_member(&single, None).is_some());

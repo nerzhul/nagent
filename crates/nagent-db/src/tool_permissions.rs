@@ -32,7 +32,6 @@ impl ToolPermissions {
         }
     }
 
-    /// Scope every per-row method to a single `user_id`.
     pub fn for_user(&self, user_id: Uuid) -> ScopedToolPermissions {
         ScopedToolPermissions {
             inner: self.clone(),
@@ -40,7 +39,6 @@ impl ToolPermissions {
         }
     }
 
-    /// Every permanently-allowed tool of the user, newest first.
     pub async fn list(&self, user_id: Uuid) -> Result<Vec<ToolPermissionRow>, Error> {
         match self {
             ToolPermissions::Sqlite(s) => s.list(user_id).await,
@@ -48,7 +46,6 @@ impl ToolPermissions {
         }
     }
 
-    /// `true` iff the user has a permanent grant for `tool_name`.
     pub async fn has(&self, user_id: Uuid, tool_name: &str) -> Result<bool, Error> {
         match self {
             ToolPermissions::Sqlite(s) => s.has(user_id, tool_name).await,
@@ -77,7 +74,6 @@ impl ToolPermissions {
     }
 }
 
-/// Per-user scoped view over [`ToolPermissions`].
 #[derive(Debug, Clone)]
 pub struct ScopedToolPermissions {
     inner: ToolPermissions,

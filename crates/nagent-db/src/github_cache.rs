@@ -50,9 +50,6 @@ impl GithubCache {
         }
     }
 
-    /// Upsert one entry. `ON CONFLICT … DO UPDATE` keeps a re-fetch
-    /// (or a 200 revalidation) on an existing key to a single
-    /// statement on both engines.
     pub async fn put(&self, entry: &NewGithubCacheEntry) -> Result<(), Error> {
         match self {
             GithubCache::Sqlite(s) => s.put(entry).await,
@@ -86,10 +83,6 @@ impl GithubCache {
         }
     }
 
-    /// Delete every row whose `expires_at` is before `now`. Used
-    /// by the periodic sweeper so the table does not grow forever
-    /// on long-lived deployments. Returns the number of rows
-    /// removed.
     pub async fn delete_expired(&self, now: chrono::DateTime<chrono::Utc>) -> Result<u64, Error> {
         match self {
             GithubCache::Sqlite(s) => s.delete_expired(now).await,

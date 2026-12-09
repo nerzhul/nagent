@@ -322,11 +322,8 @@ fn is_user_calendar_rejects_collection_variants() {
     assert!(!is_user_calendar(
         "<d:collection/><c:calendar/><c:calendar-collection/>"
     ));
-    // Schedule inbox.
     assert!(!is_user_calendar("<d:collection/><c:schedule-inbox/>"));
-    // Schedule outbox.
     assert!(!is_user_calendar("<d:collection/><c:schedule-outbox/>"));
-    // Plain DAV collection (no <c:calendar/> at all).
     assert!(!is_user_calendar("<d:collection/>"));
 }
 
@@ -661,7 +658,6 @@ fn basic_auth_header_value() {
         username: "alice".into(),
         password: "s3cr3t".into(),
     };
-    // The header value is the base64 of "alice:s3cr3t".
     let expected = format!(
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode(b"alice:s3cr3t")

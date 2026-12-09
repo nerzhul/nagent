@@ -193,7 +193,6 @@ where
     F: FnOnce(OwnedSemaphorePermit) -> R + Send + 'static,
     R: Send + 'static,
 {
-    // 1. Queue gate: try once, fail fast on saturation.
     let queue_permit = if let Some(BoundedQueue {
         semaphore,
         max_waiters,
@@ -208,7 +207,6 @@ where
         None
     };
 
-    // 2. Concurrency permit: optional timeout, otherwise wait.
     let permit = if let Some(timeout) = config.timeout {
         match tokio::time::timeout(timeout, config.semaphore.acquire_owned()).await {
             Ok(Ok(p)) => p,
@@ -223,10 +221,8 @@ where
             .map_err(|_| RunError::Closed)?
     };
 
-    // 3. Release the queue slot now that we hold the concurrency permit.
     drop(queue_permit);
 
-    // 4. Spawn blocking and await the join.
     let join = tokio::task::spawn_blocking(move || f(permit)).await?;
     Ok(join)
 }

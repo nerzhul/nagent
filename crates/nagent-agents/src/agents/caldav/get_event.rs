@@ -137,7 +137,6 @@ impl Agent for GetEventAgent {
             std::str::from_utf8(&bytes).unwrap_or(""),
             &client.principal,
         )?;
-        // Match the UID; if found, return the event.
         let matched = events.into_iter().find(|e| e.uid == req.uid);
         if let Some(e) = matched {
             return Ok(serde_json::to_string(&json!({

@@ -1,12 +1,6 @@
 import { ref, computed, nextTick, watch, onMounted, onUnmounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
-// Shared model picker: a pill button opening a filterable, provider-grouped
-// dropdown. Two binding modes: select-driven (chat composer — pass the hidden
-// <select> that carries options and value; picking writes select.value and
-// dispatches "change" on it) and prop-driven (blueprint inspector — pass
-// :groups + :value and listen to "change"; an inert shim stands in for the
-// select). `idPrefix` keeps DOM ids unique when several instances coexist.
 export const ModelCombo = {
   props: ["select", "groups", "value", "idPrefix"],
   emits: ["change"],
@@ -44,12 +38,6 @@ export const ModelCombo = {
     watch(() => props.groups, (raw) => { if (raw) setGroups(raw); }, { immediate: true });
     watch(() => props.value, (v) => { if (!props.select) selected.value = v || ""; });
 
-    // `select.value` is a plain DOM property, not a reactive dep — a
-    // computed reading only it would evaluate once and never again
-    // (the button stayed "(no models)" while the dropdown highlight,
-    // driven by the `selected` ref, updated fine). Read through
-    // `selected`, which `sync()` / `pick()` keep in step with the
-    // select, and fall back to the raw select value.
     const label = computed(() => {
       const v = selected.value || select.value;
       if (!v) return "(no models)";
@@ -136,14 +124,8 @@ export const ModelCombo = {
   },
 };
 
-// Runtime handle for other views (blueprint inspector): the component is
-// exposed here instead of being statically imported, so a view module can
-// never be taken down by a link error on this module's exports.
 window.__nagentModelComboComponent = ModelCombo;
 
-// Chat binding: the combo reads/writes the hidden #chat-model select so
-// chat.js keeps working unchanged; the imperative handle stays a singleton
-// because only the chat instance owns a real select.
 const ChatModelCombo = {
   components: { ModelCombo },
   props: ["select"],
@@ -161,19 +143,12 @@ const ChatModelCombo = {
 function mountModelCombo() {
   const select = document.getElementById("chat-model");
   if (!select) return;
-  // Shell scripts are cloned nodes, so they do not run in document
-  // order: this module can evaluate before chat-composer-view.js, whose
-  // mount replaces #chat-form's children with the Vue template. Mounting
-  // now would attach the combo to a node that mount is about to discard
-  // (the pill then renders empty). Wait for the composer app instead.
+
   const form = document.getElementById("chat-form");
   if (form && !form.__vue_app__) return;
   mountApp("#chat-model-combo", ChatModelCombo, { select });
 }
 
-// 6c-5: the Vue combo is the only model picker — the legacy
-// chat/model-combo.js fallback is deleted. Callers (chat.js loadModels,
-// chat/render.js model-not-found swap) go through here.
 export function syncModelButton() {
   window.__nagentModelCombo?.sync();
 }

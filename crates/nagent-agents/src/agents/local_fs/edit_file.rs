@@ -31,7 +31,6 @@ use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 /// stays readable.
 const CONFIRM_PREVIEW_CHARS: usize = 256;
 
-/// `local_edit_file` agent. Holds the shared sandbox + caps.
 #[derive(Clone)]
 pub struct EditFileAgent {
     inner: LocalFs,
@@ -185,8 +184,6 @@ impl Agent for EditFileAgent {
             )));
         }
 
-        // Read-side confinement: the file must already exist and
-        // stay inside the root.
         let target = sandbox.resolve_target(&root, &path_arg)?;
 
         let meta = std::fs::metadata(&target)

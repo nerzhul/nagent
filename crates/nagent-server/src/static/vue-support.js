@@ -1,11 +1,5 @@
 import { createApp, ref, watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
 
-// Reactive localStorage ref: reads once on creation (JSON round-trip
-// when the default is not a string, raw string otherwise so legacy
-// keys like `nagent.mode = "transcript"` or `"1"`/`"0"` keep their
-// exact on-disk format), writes back on every change. All storage
-// access is try/catch'd — private mode / disabled storage degrades
-// to an in-memory ref instead of throwing.
 export function useLocalStorage(key, defaultValue) {
   const isJson = typeof defaultValue !== "string";
   let initial = defaultValue;
@@ -21,18 +15,11 @@ export function useLocalStorage(key, defaultValue) {
   watch(value, (v) => {
     try {
       localStorage.setItem(key, isJson ? JSON.stringify(v) : String(v));
-    } catch (_e) { /* storage unavailable: keep the in-memory value */ }
+    } catch (_e) {   }
   });
   return value;
 }
 
-// One composable for the `setStatus(text, cls)` pattern duplicated in
-// ~12 files: two refs plus a watcher that paints the element. `mode:
-// "class"` (default) writes `className = "status " + cls` (app.js /
-// audio.js shape); `mode: "data"` writes `dataset.state` instead
-// (blueprint-editor.js / shortcut-stories.js shape). The element is
-// re-queried on every write so the composable survives shell
-// re-clones and Vue mounts replacing the node.
 export function useStatus(elOrId, { mode = "class", initial = "", initialState = "" } = {}) {
   const text = ref(initial);
   const state = ref(initialState);
@@ -56,10 +43,7 @@ export function mountApp(selector, rootComponent, props = {}) {
   const el = typeof selector === "string" ? document.querySelector(selector) : selector;
   if (!el) return null;
   if (el.__vue_app__) return el.__vue_app__;
-  // When auth.js re-clones the app shell (logout/login), the mount points
-  // are fresh elements: the previous app on the old (now detached) element
-  // must be unmounted, otherwise it keeps reacting to shared stores and
-  // patches stale vnodes (null component / null parent crashes).
+
   const key = typeof selector === "string" ? selector : (el.id ? "#" + el.id : null);
   if (key) {
     const prev = mountedByKey.get(key);
@@ -79,9 +63,6 @@ export function isAuthenticated() {
   return currentUser() != null;
 }
 
-// Only plain objects are JSON-serialized; FormData / Blob / string /
-// ArrayBuffer bodies pass through untouched (the browser sets the
-// multipart boundary itself for FormData).
 function isJsonBody(body) {
   return body !== undefined && body !== null && typeof body === "object"
     && !(body instanceof FormData) && !(body instanceof Blob)
@@ -171,9 +152,6 @@ export function closeModal(dialogEl) {
   if (dialogEl?.open) dialogEl.close();
 }
 
-// Lazy per-key `useLocalStorage` cache for imperative (non-component)
-// modules that read/write many keys through generic helpers — one ref
-// per key, created on first use, persisted by its own watcher.
 const lsRefCache = new Map();
 export function lsRef(key, defaultValue) {
   let r = lsRefCache.get(key);
@@ -196,8 +174,6 @@ export function formatDateTime(iso) {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
 }
 
-// Upstream URLs (GitHub `html_url`, Shortcut `app_url`, link-preview
-// `final_url`) are untrusted: only https URLs may become an `href`.
 export function safeHttpsUrl(url) {
   if (typeof url !== "string" || !url) return null;
   try {
@@ -209,8 +185,6 @@ export function safeHttpsUrl(url) {
   }
 }
 
-// Single page-level toast: console always, plus the chat status pill
-// for errors so the message is actually visible to the user.
 export function showToast(message, level = "info") {
   if (level === "error") console.warn("[toast]", message);
   else console.info("[toast]", message);
@@ -224,8 +198,6 @@ export function showToast(message, level = "info") {
   }
 }
 
-// Globals for classic (non-module) scripts, which cannot `import`:
-// same pattern as `window.nagentMarkdown` in vue-components.js.
 window.nagentApi = useApi();
 window.showToast = showToast;
 window.nagentUi = { showToast, formatDate, formatDateTime, safeHttpsUrl, lsRef, useStatus, useLocalStorage };

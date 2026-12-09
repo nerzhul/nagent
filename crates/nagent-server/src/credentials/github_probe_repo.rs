@@ -95,7 +95,6 @@ impl ProbeConfig for GithubProbeRepoConfig {
     }
 }
 
-/// Request body for the repo probe.
 #[derive(Debug, Deserialize)]
 pub struct ProbeRepoBody {
     /// `"owner/repo"` to check access for. Validated before any
@@ -103,9 +102,8 @@ pub struct ProbeRepoBody {
     pub repo: String,
 }
 
-/// JSON shape returned by the probe on success. `account` is the
-/// name of the configured account that could read the repo (plan
-/// 1795793328177) — a name, never a token.
+/// `account` is the name of the configured account that could read
+/// the repo (plan 1795793328177) — a name, never a token.
 #[derive(Debug, Serialize)]
 pub struct ProbeRepoResponse {
     pub ok: bool,
@@ -122,9 +120,6 @@ fn error_response(status: StatusCode, message: String) -> Response {
     (status, Json(ProbeErrorBody { error: message })).into_response()
 }
 
-/// Per-route state: the probe plumbing (config + audit store),
-/// the credentials key to decrypt the vault PAT, and the shared
-/// wire client (built once at router construction).
 #[derive(Clone)]
 pub struct GithubProbeRepoState {
     pub probe: ProbeState<GithubProbeRepoConfig>,
@@ -328,7 +323,6 @@ pub async fn probe_repo(
         }
     };
     let full = format!("{owner}/{repo}");
-    // Try every account, default first; first success wins.
     let mut first_auth_err: Option<GithubError> = None;
     let mut saw_404 = false;
     for (name, token) in &accounts {

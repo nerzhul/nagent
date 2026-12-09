@@ -301,7 +301,6 @@ pub fn extract_shortcut_story_ids(text: &str) -> Vec<u64> {
     while i < b.len() {
         let prev_word = i > 0 && is_word_byte(b[i - 1]);
         let c = b[i];
-        // URL form: …shortcut.com/<ws>/story/<id>
         if i + HOST.len() <= b.len() && b[i..i + HOST.len()].eq_ignore_ascii_case(HOST) {
             let mut j = i + HOST.len();
             if j < b.len() && b[j] == b'/' {
@@ -325,7 +324,6 @@ pub fn extract_shortcut_story_ids(text: &str) -> Vec<u64> {
             i += HOST.len();
             continue;
         }
-        // `sc-123` / `sc123`
         if !prev_word
             && (c == b's' || c == b'S')
             && i + 2 < b.len()
@@ -343,7 +341,6 @@ pub fn extract_shortcut_story_ids(text: &str) -> Vec<u64> {
                 continue;
             }
         }
-        // legacy `ch123`
         if !prev_word
             && (c == b'c' || c == b'C')
             && i + 2 < b.len()
@@ -612,7 +609,6 @@ mod tests {
         let small = project_file_change(&raw, 1_000);
         assert_eq!(small["patch_truncated"], false);
         assert_eq!(small["patch"].as_str().unwrap().len(), 100);
-        // A missing patch degrades to null, not a panic.
         let no_patch = project_file_change(&json!({"filename": "a"}), 10);
         assert_eq!(no_patch["patch"], Value::Null);
         assert_eq!(no_patch["patch_truncated"], false);
@@ -634,8 +630,6 @@ mod tests {
         assert_eq!(c["message"], "feat: x");
         assert_eq!(c["author"], "octo");
         assert_eq!(c["authored_at"], "2026-01-01T00:00:00Z");
-        // No login on the author object → falls back to the
-        // commit author name.
         let no_login = json!({"sha": "d", "commit": {"message": "m", "author": {"name": "Octo"}}});
         assert_eq!(project_pr_commit(&no_login)["author"], "Octo");
     }
@@ -689,7 +683,6 @@ mod tests {
         assert_eq!(t["truncated"], true);
         assert_eq!(t["entries"][0]["path"], "src");
         assert_eq!(t["entries"][1]["size"], 12);
-        // Upstream-side truncation is surfaced even under the cap.
         let up = json!({"truncated": true, "tree": [{"path": "a", "type": "blob"}]});
         let t2 = project_tree_entries(&up, 100);
         assert_eq!(t2["truncated"], true);
@@ -742,36 +735,28 @@ mod tests {
             extract_shortcut_story_ids("see https://app.shortcut.com/my-ws/story/555 and sc-7"),
             vec![555, 7]
         );
-        // Branch-style references.
         assert_eq!(
             extract_shortcut_story_ids("feature/sc-321-fix-thing"),
             vec![321]
         );
-        // Dedup, order of first appearance.
         assert_eq!(
             extract_shortcut_story_ids("sc-9 then ch9 then sc-9"),
             vec![9]
         );
-        // No false positives inside words.
         assert!(extract_shortcut_story_ids("discuss123 scales 100").is_empty());
-        // `sc-123abc` is not a story ref (digit run glued to letters).
         assert!(extract_shortcut_story_ids("sc-123abc").is_empty());
         assert!(extract_shortcut_story_ids("").is_empty());
     }
 
     #[test]
     fn is_shortcut_app_comment_matches_the_bot_only() {
-        // Raw upstream shape.
         let bot = json!({"user": {"login": "shortcut[bot]", "type": "Bot"}, "body": "…"});
         assert!(is_shortcut_app_comment(&bot));
         let human = json!({"user": {"login": "shortcut-fan", "type": "User"}, "body": "…"});
         assert!(!is_shortcut_app_comment(&human));
-        // A bot that is not Shortcut.
         let other = json!({"user": {"login": "dependabot[bot]", "type": "Bot"}});
         assert!(!is_shortcut_app_comment(&other));
         assert!(!is_shortcut_app_comment(&json!({})));
-        // Projected shape (project_issue_comment): user is the login
-        // string, type moved to user_type.
         let projected = project_issue_comment(&bot, 1024);
         assert_eq!(projected["user"], "shortcut[bot]");
         assert!(is_shortcut_app_comment(&projected));

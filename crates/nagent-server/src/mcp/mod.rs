@@ -77,8 +77,6 @@ impl std::fmt::Debug for McpState {
     }
 }
 
-/// Build the [`McpState`] for boot. `None` when agents are disabled
-/// or the `mcp-agent` feature is off.
 pub fn build_mcp_state(registry: &AgentRegistry, cfg: &nagent_agents::McpAgentConfig) -> McpState {
     McpState {
         registry: registry.clone(),
@@ -145,7 +143,6 @@ pub async fn register_operator_servers(state: &McpState) {
     }
 }
 
-/// Outcome of one server registration.
 #[derive(Debug)]
 pub struct Registration {
     pub server_name: String,
@@ -650,10 +647,6 @@ pub fn unregister_user_server(
         .clients
         .invalidate(&format!("user:{user_id}:{server_name}"));
 }
-
-// ---------------------------------------------------------------------------
-// Per-user server source (McpServerSource impl over nagent-db)
-// ---------------------------------------------------------------------------
 
 /// [`McpServerSource`] backed by the `mcp_servers` table. Installed
 /// process-wide at boot (same pattern as the email wire impls).

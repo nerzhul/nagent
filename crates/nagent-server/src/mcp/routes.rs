@@ -45,7 +45,6 @@ use crate::auth::session::AuthUser;
 use crate::config::agents::is_valid_mcp_server_name;
 use crate::mcp::{McpState, register_user_server, unregister_user_server};
 
-/// Max length of a server URL accepted on the wire.
 const MAX_URL_BYTES: usize = nagent_db::mcp_servers::MAX_MCP_URL_BYTES;
 
 /// JSON shape of one `mcp_servers` row as returned by the API (the
@@ -75,7 +74,6 @@ fn row_to_json(row: &nagent_db::McpServerRow, has_token: bool) -> McpServerJson 
     }
 }
 
-/// Request body for `POST /v1/mcp/servers` and `PUT …/:name`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct McpServerBody {
     pub name: String,
@@ -231,7 +229,6 @@ async fn validate_url(url: &str, cfg: &nagent_agents::McpAgentConfig) -> Result<
     Ok(())
 }
 
-/// Extract the `McpState` from `AppState` (feature-gated field).
 fn mcp_state(state: &Arc<AppState>) -> Result<McpState, AuthError> {
     state
         .mcp
@@ -239,14 +236,10 @@ fn mcp_state(state: &Arc<AppState>) -> Result<McpState, AuthError> {
         .ok_or_else(|| AuthError::Internal("mcp subsystem not enabled (mcp-agent feature)".into()))
 }
 
-/// The BM25 router, when the LLM proxy is enabled.
 fn router_of(state: &Arc<AppState>) -> Option<Arc<nagent_agents::tools_router::ToolsRouter>> {
     state.llm.as_ref().and_then(|l| l.tools_router.clone())
 }
 
-/// Store (or clear) the bearer token in the vault under
-/// `mcp_<name>` / `access_token`. `None` token = leave the stored
-/// row untouched.
 async fn store_token(
     state: &Arc<AppState>,
     user_id: uuid::Uuid,
@@ -279,7 +272,6 @@ async fn store_token(
     Ok(())
 }
 
-/// Whether the vault already holds a token for `mcp_<name>`.
 async fn has_token(state: &Arc<AppState>, user_id: uuid::Uuid, server_name: &str) -> bool {
     let Some(auth) = state.auth.as_ref() else {
         return false;
@@ -294,7 +286,6 @@ async fn has_token(state: &Arc<AppState>, user_id: uuid::Uuid, server_name: &str
         .is_some()
 }
 
-/// Drop the vault token for `mcp_<name>`.
 async fn drop_token(
     state: &Arc<AppState>,
     user_id: uuid::Uuid,
@@ -312,7 +303,6 @@ async fn drop_token(
     Ok(())
 }
 
-/// Resolve the saved bearer token (vault) for a server.
 async fn saved_token(
     state: &Arc<AppState>,
     user_id: uuid::Uuid,

@@ -108,7 +108,6 @@ impl Tasks {
     }
 }
 
-/// Per-user scoped view over [`Tasks`].
 #[derive(Debug, Clone)]
 pub struct ScopedTasks {
     inner: Tasks,

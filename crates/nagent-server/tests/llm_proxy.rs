@@ -78,8 +78,6 @@ async fn spawn_mock_upstream(
     format!("http://{addr}")
 }
 
-/// Build a full stt-server with the LLM proxy enabled and pointing at
-/// `upstream_url`.
 async fn start_test_server_with_llm(
     upstream_url: String,
     api_key: Option<String>,
@@ -90,10 +88,6 @@ async fn start_test_server_with_llm(
     start_test_server_with_llm_and_system_prompt(upstream_url, api_key, None).await
 }
 
-/// Same as [`start_test_server_with_llm`] but lets the caller set the
-/// admin-configured system prompt (used by the new
-/// `proxy_prepends_default_system_prompt_when_configured` /
-/// `proxy_is_passthrough_when_system_prompt_unset` tests).
 async fn start_test_server_with_llm_and_system_prompt(
     upstream_url: String,
     api_key: Option<String>,
@@ -156,8 +150,6 @@ async fn start_test_server_with_llm_and_system_prompt(
     (url, on_request)
 }
 
-/// Build a stt-server with `LLM_ENABLED=false`. The `/v1/*` routes
-/// are never registered, so the chat view sees a clean 404.
 async fn start_test_server_disabled() -> String {
     let state = app_state().build();
 
@@ -178,9 +170,6 @@ async fn start_test_server_disabled() -> String {
     url
 }
 
-/// Compose a SSE body string from the given events. Each event is
-/// emitted as a complete `data: …\n\n` frame, terminated by the
-/// OpenAI-compatible `data: [DONE]\n\n` sentinel.
 fn sse_body(events: &[&str]) -> String {
     let mut body = String::new();
     for e in events {
@@ -221,7 +210,6 @@ async fn forwards_sse_chunks_verbatim() {
             .unwrap_or_default(),
         "text/event-stream"
     );
-    // Defeat buffering hint must be set.
     assert_eq!(
         resp.headers()
             .get("x-accel-buffering")
@@ -233,7 +221,6 @@ async fn forwards_sse_chunks_verbatim() {
     let expected = sse_body(&events);
     assert_eq!(body, expected);
 
-    // Content-Type was forwarded.
     let captured_headers = captured.lock().await.take().expect("captured headers");
     let upstream_ct = captured_headers
         .get(header::CONTENT_TYPE)
@@ -244,7 +231,6 @@ async fn forwards_sse_chunks_verbatim() {
         "upstream should see Content-Type: application/json, got `{upstream_ct}`"
     );
 
-    // Authorization must NOT be forwarded when the server has no key.
     assert!(
         captured_headers.get(header::AUTHORIZATION).is_none(),
         "proxy must not inject an Authorization header when OLLAMA_API_KEY is unset"
@@ -428,9 +414,6 @@ async fn disabled_returns_404_on_v1_routes() {
     assert_eq!(models.status(), StatusCode::NOT_FOUND);
 }
 
-/// Mock upstream that captures the *request body* alongside the
-/// headers so tests can assert on `messages[0]` after the proxy
-/// prepends the admin-configured system prompt.
 async fn spawn_capturing_upstream(
     body: String,
 ) -> (
@@ -546,19 +529,6 @@ async fn proxy_is_passthrough_when_system_prompt_unset() {
     assert_eq!(messages[0]["content"], "hi");
 }
 
-// ---- Ollama-native knobs (`ollama_num_predict`, `ollama_num_ctx`) ----------
-//
-// Mirrors the `start_test_server_with_llm_and_system_prompt` helper
-// shape so we can exercise the `LLM_OLLAMA_NUM_PREDICT` and
-// `LLM_OLLAMA_NUM_CTX` knobs end-to-end without depending on the
-// system-prompt knob. The fields are passed through to the upstream
-// body under `options.num_predict` / `options.num_ctx` respectively.
-
-/// Same as [`start_test_server_with_llm_and_system_prompt`] but
-/// lets the caller pick `ollama_num_predict` directly so the
-/// body-merge path can be exercised end-to-end. Returns the chat
-/// URL plus the upstream-side body capture (the only thing these
-/// tests need to assert on).
 async fn start_test_server_with_llm_ollama_predict(
     upstream_url: String,
     ollama_num_predict: Option<u32>,
@@ -615,10 +585,6 @@ async fn start_test_server_with_llm_ollama_predict(
     (url, on_body)
 }
 
-/// Same as [`start_test_server_with_llm_ollama_predict`] but for
-/// the `ollama_num_ctx` knob. Kept distinct from the predict helper
-/// even though they look symmetric so a future change to one knob
-/// does not silently affect the other's tests.
 async fn start_test_server_with_llm_ollama_ctx(
     upstream_url: String,
     ollama_num_ctx: Option<u32>,
@@ -805,18 +771,6 @@ async fn proxy_does_not_inject_ollama_num_ctx_when_unset() {
     );
 }
 
-// ---- Inbound auth gate (P0 — Auth on the LLM proxy) ------------------------
-//
-// Mirrors the structure of `start_test_server_with_llm_and_system_prompt`
-// but lets the caller pick `auth_mode` + `inbound_auth_key` directly so
-// we can exercise the bearer path end-to-end without an upstream that
-// cares about auth.
-
-/// Same as [`start_test_server_with_llm_and_system_prompt`] but lets
-/// the caller pick `auth_mode` + `inbound_auth_key` so the bearer
-/// path can be exercised end-to-end. The function takes the LLM config
-/// fields by value (rather than rebuilding the whole `ServerConfig`)
-/// to keep the helper close to the existing one.
 async fn start_test_server_with_llm_auth(
     upstream_url: String,
     auth_mode: nagent_server::config::LlmAuthMode,
@@ -903,8 +857,6 @@ async fn bearer_mode_rejects_request_without_auth_header() {
         StatusCode::UNAUTHORIZED,
         "missing Authorization header must produce 401"
     );
-    // The standard `WWW-Authenticate: Bearer` hint must accompany
-    // the 401 so SDKs and curl surface a useful error.
     assert_eq!(
         resp.headers()
             .get(header::WWW_AUTHENTICATE)
@@ -960,11 +912,6 @@ async fn bearer_mode_rejects_wrong_key() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bearer_mode_accepts_matching_key() {
-    // Happy path: the right key reaches the upstream. We assert on
-    // the upstream captured header map to confirm the request
-    // actually went through (and that no `Authorization` was added
-    // by the proxy — `inbound_auth_key` is for inbound gating, the
-    // outbound `api_key` stays unset for this test).
     let captured = Arc::new(tokio::sync::Mutex::new(None::<axum::http::HeaderMap>));
     let upstream_url = spawn_mock_upstream(sse_body(&["ok"]), Arc::clone(&captured)).await;
     let (url, _) = start_test_server_with_llm_auth(
@@ -996,10 +943,6 @@ async fn bearer_mode_accepts_matching_key() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn forward_mode_ignores_inbound_auth_header() {
-    // The default mode (`forward`) keeps the historical behaviour:
-    // the proxy never inspects the inbound `Authorization` header and
-    // forwards any value the client sent untouched (we don't add one
-    // either, since `api_key` is unset).
     let captured = Arc::new(tokio::sync::Mutex::new(None::<axum::http::HeaderMap>));
     let upstream_url = spawn_mock_upstream(sse_body(&["ok"]), Arc::clone(&captured)).await;
     let (url, _) = start_test_server_with_llm_auth(
@@ -1119,11 +1062,6 @@ async fn bearer_mode_accepts_lowercase_scheme() {
 // how to bump the upstream's `num_ctx` / `-c` so the auto-
 // continue fallback rarely needs to fire in practice.
 
-/// Spawn a mock upstream that always returns a reasoning-only
-/// truncation (`finish_reason: "length"`, no `delta.content`).
-/// The proxy must close the stream after this single response
-/// when `llm_max_auto_continues = 0`, and after N+1 responses
-/// when `llm_max_auto_continues = N`.
 async fn spawn_always_truncates_upstream(
     captured: Arc<tokio::sync::Mutex<Vec<serde_json::Value>>>,
 ) -> String {
@@ -1162,17 +1100,11 @@ async fn spawn_always_truncates_upstream(
     format!("http://{addr}")
 }
 
-/// With `llm_max_auto_continues = 0`, reasoning-only truncation
-/// closes the stream after a single round: no follow-up request,
-/// no SSE error event, the user sees the reasoning text in the
-/// chat UI's `<details>` block and can ask for a continuation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tool_loop_closes_on_truncation_when_auto_continues_disabled() {
     let captured: Arc<tokio::sync::Mutex<Vec<serde_json::Value>>> =
         Arc::new(tokio::sync::Mutex::new(Vec::new()));
     let upstream_url = spawn_always_truncates_upstream(captured.clone()).await;
-    // The default fixture sets `llm_max_auto_continues: 0`,
-    // i.e. the heuristic is disabled.
     let (url, _) = start_test_server_with_llm(upstream_url, None).await;
 
     let resp = reqwest::Client::new()
@@ -1208,14 +1140,6 @@ async fn tool_loop_closes_on_truncation_when_auto_continues_disabled() {
     );
 }
 
-/// With `llm_max_auto_continues > 0` and the upstream truncating
-/// on round 0, the loop appends a "please continue" user message
-/// and re-requests. The new helper builds a server with
-/// `llm_max_auto_continues = 3` and a mock upstream that
-/// truncates on round 0 then produces a visible answer with
-/// `finish_reason: "stop"` on round 1. The client must see the
-/// reasoning from round 0, the answer from round 1, and the
-/// stream must end with `[DONE]`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer() {
     let captured: Arc<tokio::sync::Mutex<Vec<serde_json::Value>>> =
@@ -1236,7 +1160,6 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
                     let round = captured.lock().await.len();
                     captured.lock().await.push(parsed);
                     let body = if round == 0 {
-                        // Round 0: reasoning-only truncation.
                         "event: message\n\
                          data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":\
                          {\"role\":\"assistant\",\"reasoning\":\"thinking hard\"},\
@@ -1246,7 +1169,6 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
                          data: [DONE]\n\n"
                             .to_string()
                     } else {
-                        // Round 1: visible answer + stop.
                         "event: message\n\
                          data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":\
                          {\"role\":\"assistant\",\"content\":\"Done.\"},\
@@ -1275,8 +1197,6 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
     });
     let upstream_url = format!("http://{addr}");
 
-    // Build a server with `llm_max_auto_continues = 3` so the
-    // single auto-continue round is well within the cap.
     let llm_cfg = LlmConfig {
         enabled: true,
         base_url: upstream_url,
@@ -1334,19 +1254,14 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.text().await.expect("body");
 
-    // The reasoning from round 0 must reach the client so the
-    // chat UI can render it in the `<details>` block.
     assert!(
         body.contains("thinking hard"),
         "reasoning text from the truncated round must reach the client; got: {body}"
     );
-    // The visible answer from round 1 must also reach the
-    // client.
     assert!(
         body.contains("Done."),
         "visible answer from the auto-continue round must reach the client; got: {body}"
     );
-    // The stream closes cleanly.
     assert!(
         body.contains("data: [DONE]"),
         "stream must end with [DONE] after the auto-continue; got: {body}"
@@ -1356,9 +1271,6 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
         "auto-continue within the cap must not surface an error; got: {body}"
     );
 
-    // The auto-continue round 1 must carry a "please continue"
-    // user message so the model knows to resume. Inspect the
-    // second upstream call's body.
     let calls = captured.lock().await.clone();
     assert_eq!(
         calls.len(),
@@ -1379,10 +1291,6 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
         last_content.contains("continue") || last_content.contains("finish"),
         "auto-continue user prompt must ask for a continuation; was `{last_content}`"
     );
-    // The message just before the last must be the empty-content
-    // assistant partial turn (the upstream saw the truncation
-    // and we did not re-feed the reasoning as assistant
-    // content).
     let second_last = &messages[messages.len() - 2];
     assert_eq!(second_last["role"], "assistant");
     assert!(
@@ -1407,10 +1315,6 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
 // the assertions can verify the discovered set stays live on
 // round 2.
 
-/// Mock upstream that drives the LLM/tool loop. Round 0: capture
-/// the `tools=[]` then emit a `search_tools` call. Round 1:
-/// capture the `tools=[]` then emit a `get_weather` call. The
-/// final `finish_reason: "stop"` closes the stream.
 async fn spawn_tool_search_round_trip_upstream(
     captured_bodies: Arc<tokio::sync::Mutex<Vec<serde_json::Value>>>,
     first_call: Arc<Once>,
@@ -1425,25 +1329,17 @@ async fn spawn_tool_search_round_trip_upstream(
                     .unwrap_or_else(|_| serde_json::json!({}));
                 captured_bodies.lock().await.push(parsed.clone());
 
-                // Decide which tool call to emit based on the
-                // round: the first upstream request we see must
-                // call `search_tools` (the LLM has the message
-                // but no schema for the right agent yet); the
-                // second must call `get_weather` (the LLM now
-                // has the schema from `search_tools`).
                 let mut is_first = false;
                 first_call.call_once(|| {
                     is_first = true;
                 });
                 let sse_body = if is_first {
-                    // Round 0: emit a `search_tools` call.
                     "event: message\n\
                      data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n\
                      data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"search_tools\",\"arguments\":\"{\\\"query\\\":\\\"weather\\\",\\\"top_k\\\":3}\"}}]},\"finish_reason\":null}]}\n\n\
                      data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n\
                      data: [DONE]\n\n"
                 } else {
-                    // Round 1: emit a `get_weather` call by name.
                     "event: message\n\
                      data: {\"id\":\"2\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n\
                      data: {\"id\":\"2\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_2\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"location\\\":\\\"Paris\\\"}\"}}]},\"finish_reason\":null}]}\n\n\
@@ -1469,10 +1365,6 @@ async fn spawn_tool_search_round_trip_upstream(
     format!("http://{addr}")
 }
 
-/// Helper that builds the test server with the LLM proxy + a real
-/// agent registry (so `search_tools` and `get_weather` are
-/// available). Mirrors `start_test_server_with_llm` but adds the
-/// agent registry wiring.
 async fn start_test_server_with_llm_and_agents(upstream_url: String) -> String {
     use nagent_agents::AgentConfigs;
     let llm_cfg = LlmConfig {
@@ -1553,12 +1445,6 @@ async fn start_test_server_with_llm_and_agents(upstream_url: String) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tool_search_round_trip() {
-    // The mock upstream records the body of every request so we
-    // can assert on the round-0 `tools=[]` shape (must include
-    // `search_tools`) and on the round-1 `messages` history
-    // (the assistant `tool_calls` + the `role: "tool"`
-    // `search_tools` result + the assistant `tool_calls` for
-    // `get_weather`).
     let captured_bodies: Arc<tokio::sync::Mutex<Vec<serde_json::Value>>> =
         Arc::new(tokio::sync::Mutex::new(Vec::new()));
     let first_call = Arc::new(Once::new());
@@ -1577,7 +1463,6 @@ async fn tool_search_round_trip() {
         .expect("post");
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.text().await.expect("body");
-    // Stream must close cleanly with [DONE].
     assert!(
         body.contains("data: [DONE]"),
         "stream must end with [DONE]; got: {body}"
@@ -1590,10 +1475,6 @@ async fn tool_search_round_trip() {
         bodies.len()
     );
 
-    // Round 0: the `tools=[]` must include `search_tools` (the
-    // helper always prepends it). The BM25 router is not wired
-    // in this test fixture, so router pre-selection does not
-    // contribute; the only entry is `search_tools` itself.
     let round0_body0 = bodies[0].clone();
     let round0_tools = round0_body0["tools"].as_array().unwrap_or_else(|| {
         panic!("upstream received no `tools` array on round 0; body[0] = {round0_body0}")
@@ -1611,19 +1492,6 @@ async fn tool_search_round_trip() {
         "round 0 must include `search_tools` in tools=[]; got: {round0_names:?}"
     );
 
-    // Round 1: the LLM was instructed to call `get_weather` on
-    // round 1; the dispatch happens server-side (no upstream
-    // call for the `get_weather` agent itself), but the
-    // conversation history is forwarded. The captured body[1]
-    // `messages` array should include the synthetic assistant
-    // `tool_calls` for `search_tools` and the `role: "tool"`
-    // result for `search_tools` (the previous round's
-    // dispatch). The LLM in this round emits a `get_weather`
-    // call; the tool loop dispatches it server-side and the
-    // SSE stream surfaces it to the chat UI as an
-    // `event: tool_call` with `name: "get_weather"`. We assert
-    // on the chat-UI-side stream here so the test catches a
-    // regression where the dispatch path silently no-ops.
     if let Some(round1_messages) = bodies.get(1).and_then(|b| b["messages"].as_array()) {
         let saw_search_tools_call = round1_messages.iter().any(|m| {
             m.get("role").and_then(|r| r.as_str()) == Some("assistant")
@@ -1644,11 +1512,6 @@ async fn tool_search_round_trip() {
             "round 1 messages must include an assistant tool_calls[] entry for `search_tools`"
         );
     }
-    // The chat-UI-facing SSE stream must surface the
-    // `get_weather` dispatch: the tool loop emits a synthetic
-    // `event: tool_call` followed by an `event: tool_result`
-    // when the LLM emits a tool call. Verify on the response
-    // body captured earlier.
     let sse_seen_weather_call = body.contains("\"name\":\"get_weather\"");
     assert!(
         sse_seen_weather_call,
@@ -1664,8 +1527,6 @@ async fn tool_search_round_trip() {
 // `nagent/<version>` User-Agent — while `provider = "ollama"` keeps
 // today's `options.*` behaviour exactly (regression guard).
 
-/// Base `[llm]` config for provider tests, pointed at a mock
-/// upstream. Callers tweak `provider` / knobs per test.
 fn provider_test_cfg(upstream_url: String, provider: LlmProvider) -> LlmConfig {
     LlmConfig {
         enabled: true,
@@ -1701,8 +1562,6 @@ fn provider_test_cfg(upstream_url: String, provider: LlmProvider) -> LlmConfig {
     }
 }
 
-/// Start a test server with a caller-supplied `[llm]` config (no
-/// agents) and return its base URL.
 async fn start_test_server_with_llm_cfg(llm_cfg: LlmConfig) -> String {
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1725,9 +1584,6 @@ async fn start_test_server_with_llm_cfg(llm_cfg: LlmConfig) -> String {
     url
 }
 
-/// POST a minimal streaming chat request (with a stray Ollama-native
-/// `options` object on the body so the stripping assertion is
-/// meaningful) and return the upstream-captured headers + body.
 async fn post_chat_and_capture(
     chat_url: &str,
     on_request: Arc<tokio::sync::Mutex<Option<axum::http::HeaderMap>>>,
@@ -1773,13 +1629,11 @@ async fn provider_mistral_strips_options_sets_max_tokens_bearer_and_user_agent()
     );
     assert_eq!(body["max_tokens"], Value::from(2048));
     assert_eq!(body["model"], "mistral-small-latest");
-    // Outbound bearer comes from the mistral api_key.
     let auth = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert_eq!(auth, "Bearer sk-mistral-test");
-    // Every upstream request carries the nagent User-Agent.
     let ua = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
@@ -1945,10 +1799,6 @@ async fn models_list_parses_mistral_shaped_catalog() {
     );
 }
 
-/// Mock upstream speaking recorded Mistral SSE: round 0 emits an
-/// indexed `tool_calls` delta for `get_datetime` split across three
-/// chunks, round 1 emits content + a trailing `usage` chunk with
-/// `finish_reason: "stop"`.
 async fn spawn_mistral_tool_round_trip_upstream(
     captured_bodies: Arc<tokio::sync::Mutex<Vec<Value>>>,
     first_call: Arc<Once>,
@@ -2001,8 +1851,6 @@ async fn spawn_mistral_tool_round_trip_upstream(
     format!("http://{addr}")
 }
 
-/// Like [`start_test_server_with_llm_and_agents`] but takes a full
-/// caller-supplied `[llm]` config (provider knobs included).
 async fn start_test_server_with_llm_cfg_and_agents(llm_cfg: LlmConfig) -> String {
     use nagent_agents::AgentConfigs;
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
@@ -2034,11 +1882,6 @@ async fn start_test_server_with_llm_cfg_and_agents(llm_cfg: LlmConfig) -> String
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mistral_recorded_tool_call_round_trips_through_tool_loop() {
-    // A recorded Mistral stream (indexed `tool_calls` delta split
-    // across chunks + trailing `usage` chunk) must round-trip
-    // through `run_tool_loop`'s accumulator into one complete
-    // `get_datetime` dispatch, and round 1's forwarded body must
-    // still be provider-adapted (no `options`, `max_tokens` present).
     let captured_bodies: Arc<tokio::sync::Mutex<Vec<Value>>> =
         Arc::new(tokio::sync::Mutex::new(Vec::new()));
     let first_call = Arc::new(Once::new());
@@ -2088,8 +1931,6 @@ async fn mistral_recorded_tool_call_round_trips_through_tool_loop() {
             "round {i} body must carry max_tokens"
         );
     }
-    // Round 1 must carry the tool history: assistant tool_calls +
-    // the role:"tool" result for call_m1.
     let round1_messages = bodies[1]["messages"].as_array().expect("messages");
     let saw_tool_result = round1_messages
         .iter()

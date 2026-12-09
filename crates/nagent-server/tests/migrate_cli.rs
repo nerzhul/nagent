@@ -47,9 +47,6 @@ mod tests {
 
     #[tokio::test]
     async fn status_fresh_db_lists_all_as_pending() {
-        // No `_sqlx_migrations` table yet → the helper swallows the
-        // "no such table" error and returns an empty applied set.
-        // `pending` must contain every known migration.
         let cfg = test_config("fresh");
         let store = connect_db(&cfg).await;
         let status = store.migration_status().await.expect("status");
@@ -66,7 +63,6 @@ mod tests {
             !status.pending.is_empty(),
             "fresh DB must have pending migrations"
         );
-        // Sanity: the known migrations are pending.
         let pending_versions: Vec<i64> = status.pending.iter().map(|r| r.version).collect();
         assert!(pending_versions.contains(&1));
         assert!(pending_versions.contains(&2));
@@ -87,7 +83,6 @@ mod tests {
             .expect("at least one migration must have applied");
         assert!(after_first.pending.is_empty());
 
-        // Second call must be a no-op — sqlx skips applied migrations.
         store.migrate().await.expect("second migrate");
         let after_second = store.migration_status().await.unwrap();
         assert_eq!(after_second.highest_applied, Some(highest));
@@ -101,13 +96,6 @@ mod tests {
         store.migrate().await.expect("migrate");
         let status = store.migration_status().await.unwrap();
         let highest = status.highest_applied.expect("at least one migration");
-        // The migration set is `0001_init`, `0002_credentials`,
-        // `0003_uploaded_documents`, `0004_chat_sessions`,
-        // `0005_session_tokens`, `0006_user_preferences` today.
-        // We assert the high-level shape (every applied row has a
-        // positive version, the highest equals the row count, and
-        // the versions are contiguous from 1) so adding new
-        // migrations does not silently break this test.
         assert!(!status.applied.is_empty());
         assert_eq!(status.applied.len() as i64, highest);
         assert!(status.pending.is_empty());
@@ -118,10 +106,6 @@ mod tests {
 
     #[tokio::test]
     async fn revert_to_un_does_one_step() {
-        // Apply all, then revert to the second-highest version
-        // (keeping every other migration applied). The status
-        // diff must reflect exactly one migration going from
-        // `applied` to `pending`.
         let cfg = test_config("revert_one");
         let store = connect_db(&cfg).await;
         store.migrate().await.expect("migrate");
@@ -140,9 +124,6 @@ mod tests {
 
     #[tokio::test]
     async fn revert_to_zero_un_does_all_steps() {
-        // Apply all, then revert to 0 (sqlx semantics: undo every
-        // applied migration). After this, status must report zero
-        // applied, every migration pending.
         let cfg = test_config("revert_all");
         let store = connect_db(&cfg).await;
         store.migrate().await.expect("migrate");
@@ -160,10 +141,6 @@ mod tests {
 
     #[tokio::test]
     async fn revert_then_reapply_round_trip() {
-        // Apply → revert the latest → re-apply → status must match
-        // the original post-apply state (pending = 0, applied =
-        // {1..N}). Catches the "checksum mismatch after re-applying
-        // the same SQL" class of regressions.
         let cfg = test_config("roundtrip");
         let store = connect_db(&cfg).await;
         store.migrate().await.expect("migrate");

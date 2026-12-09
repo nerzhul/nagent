@@ -22,10 +22,7 @@ pub const TEXT_MIME: &str = "text/plain";
 
 /// MIME marker the upload route uses to sniff a PDF. Re-exported
 /// here so route / agent code that needs to branch on the MIME
-/// does not have to hard-code the string. Mirrors the historical
-/// `PDF_MIME` constant — kept under the old name so the route
-/// layer's `sniff_mime` helper and the `DocumentSource` impl can
-/// keep the same call pattern.
+/// does not have to hard-code the string.
 pub const PDF_MIME: &str = "application/pdf";
 
 /// Legacy `pdf-extract` bounded-pool call. Today only the
@@ -105,9 +102,6 @@ pub fn extract_text(bytes: &[u8], extension: &str) -> Result<ExtractionResult, E
     )))
 }
 
-/// Successful extraction payload. Returned to the route handler
-/// which writes the relevant fields into the `uploaded_documents`
-/// row.
 #[derive(Debug, Clone)]
 pub struct ExtractionResult {
     pub text: String,
@@ -115,8 +109,6 @@ pub struct ExtractionResult {
     pub mime: String,
 }
 
-/// Errors surfaced by [`extract_text`]. Mapped to HTTP statuses at
-/// the route layer.
 #[derive(Debug, thiserror::Error)]
 pub enum ExtractionError {
     /// The MIME / extension is one the server does not know how

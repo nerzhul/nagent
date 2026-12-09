@@ -105,7 +105,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         security_headers::nosniff_layer(),
     );
 
-    // ----- Public subtree (no auth required) -----------------------------
     // These endpoints stay reachable even when `auth.enabled = true`
     // so the browser can load the login page, fetch its assets,
     // submit credentials, and have ops tooling (health probes,
@@ -133,7 +132,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         ));
     }
 
-    // ----- Protected subtree (auth required when enabled) ----------------
     // Each subsystem contributes its own `mount_*` helper that returns
     // a Router pre-wrapped in the shared CORS / rate-limit / bearer-auth
     // envelope (when applicable). The global `RequireAuth` layer is
@@ -176,8 +174,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         protected = protected.merge(mount_chat_sessions(state.clone()));
     }
 
-    // ----- Plan S-1: HTTP transport guardrails ---------------------------
-    //
     // Two `tower-http` layers wrap the protected subtree:
     //
     // - `DefaultBodyLimit::max(body_limit_bytes)` rejects oversized
@@ -203,8 +199,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     );
     let protected = protected.layer(s1_layers);
 
-    // ----- Plan S-2: Origin / Host middleware -----------------------------
-    //
     // The middleware validates `Origin` on every state-changing route
     // (POST/PUT/PATCH/DELETE) and `Host` on every request. GET /
     // HEAD / OPTIONS are exempt from the Origin check (the browser
@@ -214,7 +208,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         origin_guard::origin_guard_middleware,
     ));
 
-    // ----- Auth subtree  --------------------------------------------
     // When `auth.enabled = true`:
     // - login routes (`/api/auth/login/*`) live in `public` so they
     // are reachable without a session;
@@ -379,16 +372,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .with_state(state)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Per-subsystem mount helpers
-// ---------------------------------------------------------------------------
-//
-// Each helper returns a `Router<Arc<AppState>>` already wrapped in the
-// shared envelope (CORS allow-list, per-IP rate limit, bearer-auth gate)
-// when one applies. The envelope is factored out into
-// [`v1_envelope`] so the four `/v1/*` subtrees (LLM, agents, documents,
-// chat-sessions) share one CORS / rate-limit / bearer-auth wiring.
 
 /// Wrap a Router with the shared `/v1/*` envelope: bearer-auth gate
 /// (driven by the operator-configured `[llm]` block), per-IP rate

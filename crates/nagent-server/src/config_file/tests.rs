@@ -216,26 +216,20 @@ fn merge_takes_later_over_earlier() {
     )
     .unwrap();
     let merged = merge_toml_configs(&earlier, &later);
-    // bind_addr only set in earlier → kept.
     let server = merged.server.expect("server section present after merge");
     assert_eq!(server.bind_addr.as_deref(), Some("127.0.0.1:1111"));
-    // llm_per_min in both → later wins.
     let rates = server.rate_limits.expect("rate_limits merged");
     assert_eq!(rates.llm_per_min, Some(30));
 
     let agents = merged.agents.expect("agents section present after merge");
-    // enabled only in earlier → kept.
     assert_eq!(agents.enabled, Some(true));
     let llm = merged.llm.expect("llm section present after merge");
-    // llm_max_tool_rounds only in later → taken from later.
     assert_eq!(llm.llm_max_tool_rounds, Some(7));
 
     let wf = agents
         .web_fetch
         .expect("web_fetch section present after merge");
-    // allow_public in both → later wins.
     assert_eq!(wf.allow_public, Some(true));
-    // max_bytes only in earlier → kept.
     assert_eq!(wf.max_bytes, Some(1024));
 }
 
@@ -384,11 +378,8 @@ fn merge_takes_later_over_earlier_for_auth() {
     .unwrap();
     let merged = merge_toml_configs(&earlier, &later);
     let auth = merged.auth.expect("auth section present after merge");
-    // enabled only in earlier → kept.
     assert_eq!(auth.enabled, Some(true));
-    // backends in both → later wins.
     assert_eq!(auth.backends, Some(vec!["local".into(), "oidc".into()]));
-    // session_ttl_days in both → later wins.
     assert_eq!(auth.session_ttl_days, Some(30));
     let pwd = auth.password.expect("auth.password merged");
     assert_eq!(pwd.min_password_length, Some(12), "later wins");

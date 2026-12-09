@@ -58,7 +58,6 @@ const MAX_UPSTREAM_BYTES: usize = 128 * 1024;
 /// leave room for the `/entries/en/` path prefix.
 const MAX_WORD_LEN: usize = 100;
 
-/// Build of the `dictionary` agent.
 #[derive(Clone)]
 pub struct DictionaryAgent {
     cfg: DictionaryAgentConfig,
@@ -82,7 +81,6 @@ impl Default for DictionaryAgent {
 }
 
 impl DictionaryAgent {
-    /// Build the agent with its own connection pool.
     pub fn new(cfg: DictionaryAgentConfig) -> Self {
         let egress = EgressClient::new(egress_config_for(&cfg));
         Self { cfg, egress }
@@ -162,8 +160,6 @@ impl Agent for DictionaryAgent {
     }
 }
 
-// ---- URL builder ---------------------------------------------------------
-
 /// Build the `/entries/en/{word}` URL against the configured base.
 /// The word is percent-encoded so spaces become `%20` and accented
 /// characters (rare but legal in loan-words) stay as UTF-8 bytes.
@@ -187,8 +183,6 @@ fn url_encode_path_segment(s: &str) -> String {
     }
     out
 }
-
-// ---- HTTP helper ---------------------------------------------------------
 
 async fn fetch_json(egress: &EgressClient, url: &str) -> Result<Value, AgentError> {
     let resp = egress
@@ -236,8 +230,6 @@ async fn fetch_json(egress: &EgressClient, url: &str) -> Result<Value, AgentErro
         .map_err(|e| AgentError::AgentFailed(format!("upstream JSON parse: {e}")))
 }
 
-// ---- Payload shaping -----------------------------------------------------
-
 /// Trim the upstream entries document to the fields the LLM
 /// actually needs. The upstream returns an array; we fold every
 /// entry into a single `meanings` array so the LLM sees one
@@ -270,7 +262,6 @@ fn shape_payload(body: &Value, requested_word: &str) -> Result<Value, AgentError
         .unwrap_or(requested_word)
         .to_string();
 
-    // Prefer the first non-empty phonetic across the entries.
     let phonetic = entries
         .iter()
         .flat_map(|e| {
@@ -287,9 +278,6 @@ fn shape_payload(body: &Value, requested_word: &str) -> Result<Value, AgentError
         })
         .unwrap_or_default();
 
-    // Flatten all `meanings` arrays, deduplicating by
-    // `(partOfSpeech, definition)`. Keep at most two definitions
-    // per part of speech to keep the bubble readable.
     let mut meanings: Vec<Value> = Vec::new();
     let mut synonyms: Vec<String> = Vec::new();
     let mut seen_synonyms: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -343,7 +331,6 @@ fn shape_payload(body: &Value, requested_word: &str) -> Result<Value, AgentError
                     break;
                 }
             }
-            // Collect meaning-level synonyms (deduped, case-folded).
             if let Some(syns) = m.get("synonyms").and_then(|s| s.as_array()) {
                 for s in syns {
                     if let Some(s) = s.as_str() {
@@ -426,8 +413,6 @@ fn build_summary(payload: &Value, requested_word: &str) -> String {
     format!("{word} — {}", truncate(&first, 120))
 }
 
-// ---- Argument parsing ----------------------------------------------------
-
 #[derive(Debug)]
 struct ParsedArgs {
     word: String,
@@ -471,8 +456,6 @@ fn parse_args(args: &Value) -> Result<ParsedArgs, AgentError> {
 fn is_allowed_char(ch: char) -> bool {
     matches!(ch, 'A'..='Z' | 'a'..='z' | '-' | '\'' | ' ')
 }
-
-// ---- Tests ---------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -543,7 +526,6 @@ mod tests {
 
     #[test]
     fn shape_payload_keeps_word_phonetic_meanings_synonyms() {
-        // Mirrors the upstream payload for "hello".
         let body = json!([{
             "word": "hello",
             "phonetics": [
@@ -581,7 +563,6 @@ mod tests {
             payload["meanings"][0]["definitions"][0]["example"],
             "Hello, everyone."
         );
-        // synonyms flat-list, deduped, case-folded
         assert_eq!(payload["synonyms"][0], "greeting");
     }
 
@@ -757,7 +738,6 @@ mod tests {
 
     #[test]
     fn parse_args_rejects_disallowed_chars() {
-        // Digits, punctuation other than `'` and `-`, non-ASCII.
         for bad in ["hell0", "hello!", "héllo", "hello;", "héllo"] {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let agent = DictionaryAgent::default();

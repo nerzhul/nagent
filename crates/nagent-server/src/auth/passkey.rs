@@ -158,8 +158,6 @@ fn encode_base64url(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-// ---- Registration ceremony -------------------------------------------------
-
 #[derive(Debug, Serialize)]
 pub struct StartRegisterResponse {
     pub state_token: String,
@@ -256,7 +254,7 @@ pub async fn register_finish_handler(
     // byte comparison.
     let passkey_json = serde_json::to_vec(&passkey)
         .map_err(|e| AuthError::Internal(format!("serialise passkey: {e}")))?;
-    let _ = passkey_json; // stored as separate column in a future PR
+    let _ = passkey_json;
     require_admin_store_from_auth(&state)?
         .passkeys
         .insert(NewPasskeyRecord {
@@ -291,8 +289,6 @@ pub async fn register_finish_handler(
         .into_response())
 }
 
-// ---- Login ceremony --------------------------------------------------------
-
 #[derive(Debug, Serialize)]
 pub struct StartAuthResponse {
     pub state_token: String,
@@ -304,7 +300,7 @@ pub async fn login_start_handler(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Result<Response, AuthError> {
     let inner = require_passkey_state_from_auth(&state)?;
-    let _ = addr; // available for the audit row + rate-limit hook
+    let _ = addr;
     let (car, skr) = inner
         .webauthn
         .start_discoverable_authentication()

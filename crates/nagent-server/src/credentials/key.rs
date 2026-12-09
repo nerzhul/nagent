@@ -136,9 +136,6 @@ impl fmt::Debug for CredentialsKey {
     }
 }
 
-// `Clone` is derived above; the clone is a fresh `SecretBox` so the
-// raw bytes are independent (SecretBox::Clone re-wraps).
-
 impl Serialize for CredentialsKey {
     fn serialize<S: serde::Serializer>(&self, _ser: S) -> Result<S::Ok, S::Error> {
         // Keys must never serialise. Returning `Ok(())` would silently
@@ -225,7 +222,6 @@ mod tests {
             std::env::set_var(name, &value);
         }
         let k = CredentialsKey::from_env(name).expect("happy path");
-        // Sanity: the key bytes match what we set.
         assert_eq!(k.as_bytes(), &[0u8; 32]);
         unsafe {
             std::env::remove_var(name);

@@ -185,11 +185,9 @@ fn provider_body(name: &str) -> serde_json::Value {
 async fn llm_providers_crud_vault_and_isolation() {
     let h = boot().await;
 
-    // Unauthenticated → 401.
     let (status, _) = call(&h, "GET", "/api/llm/providers", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    // List starts with the internal provider only.
     let (status, body) = call(&h, "GET", "/api/llm/providers", None, Some(&h.bearer)).await;
     assert_eq!(status, StatusCode::OK);
     let providers = body["providers"].as_array().expect("providers array");
@@ -197,7 +195,6 @@ async fn llm_providers_crud_vault_and_isolation() {
     assert_eq!(providers[0]["id"], "internal");
     assert_eq!(providers[0]["scope"], "internal");
 
-    // Reserved id rejected.
     let (status, _) = call(
         &h,
         "POST",
@@ -208,7 +205,6 @@ async fn llm_providers_crud_vault_and_isolation() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Bad kind rejected.
     let mut bad_kind = provider_body("perso");
     bad_kind["kind"] = serde_json::json!("google");
     let (status, _) = call(
@@ -221,7 +217,6 @@ async fn llm_providers_crud_vault_and_isolation() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Bad visible_models rejected.
     let mut bad_vis = provider_body("perso");
     bad_vis["visible_models"] = serde_json::json!("everything");
     let (status, _) = call(
@@ -234,7 +229,6 @@ async fn llm_providers_crud_vault_and_isolation() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Create → 201, api_key write-only (has_api_key true, key absent).
     let (status, body) = call(
         &h,
         "POST",
@@ -256,7 +250,6 @@ async fn llm_providers_crud_vault_and_isolation() {
         "the plaintext key must not appear anywhere in the response"
     );
 
-    // The vault row exists encrypted; the plaintext is not stored raw.
     let user_a = h
         .store
         .admin()
@@ -282,7 +275,6 @@ async fn llm_providers_crud_vault_and_isolation() {
         "ciphertext must not contain the plaintext key"
     );
 
-    // Duplicate name → 409.
     let (status, _) = call(
         &h,
         "POST",
@@ -293,7 +285,6 @@ async fn llm_providers_crud_vault_and_isolation() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // List now shows internal + the user provider.
     let (status, body) = call(&h, "GET", "/api/llm/providers", None, Some(&h.bearer)).await;
     assert_eq!(status, StatusCode::OK);
     let providers = body["providers"].as_array().expect("providers array");
@@ -350,7 +341,6 @@ async fn llm_providers_crud_vault_and_isolation() {
             .is_none()
     );
 
-    // Patch on internal → 400.
     let (status, _) = call(
         &h,
         "PATCH",
@@ -361,7 +351,6 @@ async fn llm_providers_crud_vault_and_isolation() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Delete → 204 and the vault key is gone.
     let (status, _) = call(
         &h,
         "DELETE",
@@ -381,7 +370,6 @@ async fn llm_providers_crud_vault_and_isolation() {
             .is_none()
     );
 
-    // Delete again → 404.
     let (status, _) = call(
         &h,
         "DELETE",
@@ -393,9 +381,6 @@ async fn llm_providers_crud_vault_and_isolation() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// The featured-provider catalog + the generic `openai_compatible`
-/// kind: the catalog route serves four entries with no key material,
-/// and a custom endpoint can be created without an api_key.
 #[tokio::test]
 async fn provider_catalog_and_openai_compatible_kind() {
     let h = boot().await;
@@ -436,7 +421,6 @@ async fn provider_catalog_and_openai_compatible_kind() {
     assert_eq!(created["kind"], "openai_compatible");
     assert_eq!(created["has_api_key"], false);
 
-    // Duplicate name → 409, kind-independent.
     let mut dup = provider_body("my-vllm");
     dup["kind"] = serde_json::json!("openai_compatible");
     dup["base_url"] = serde_json::json!("http://127.0.0.1:8000/v1");
@@ -507,7 +491,6 @@ async fn resolve_upstream_routes_to_user_provider() {
     let app = StdArc::new(state);
     let auth = app.auth.as_ref().expect("auth");
 
-    // Register a user provider + its vault key directly.
     let row = auth
         .store
         .for_user(user_a)
@@ -548,7 +531,6 @@ async fn resolve_upstream_routes_to_user_provider() {
         session_token_hash: [0u8; nagent_db::SESSION_HASH_BYTES],
     };
 
-    // No header, bare model → internal.
     let headers = axum::http::HeaderMap::new();
     let r = resolve_upstream(
         app.llm.as_ref(),
@@ -563,8 +545,6 @@ async fn resolve_upstream_routes_to_user_provider() {
     assert_eq!(r.cfg.base_url, "http://127.0.0.1:11434");
     assert_eq!(r.model, "llama3.1");
 
-    // Header selects the user provider; its key is decrypted and its
-    // base_url wins.
     let mut headers = axum::http::HeaderMap::new();
     headers.insert(
         LLM_PROVIDER_HEADER,
@@ -592,7 +572,6 @@ async fn resolve_upstream_routes_to_user_provider() {
         "ResolvedUpstream Debug must not leak the api key: {dbg}"
     );
 
-    // `provider/model` full id selects the provider and strips the prefix.
     let headers = axum::http::HeaderMap::new();
     let r = resolve_upstream(
         app.llm.as_ref(),
@@ -606,7 +585,6 @@ async fn resolve_upstream_routes_to_user_provider() {
     assert_eq!(r.provider_id, "perso");
     assert_eq!(r.model, "gpt-4o-mini");
 
-    // Unknown provider → 400-shaped error, no panic.
     let mut headers = axum::http::HeaderMap::new();
     headers.insert(
         LLM_PROVIDER_HEADER,
@@ -623,9 +601,6 @@ async fn resolve_upstream_routes_to_user_provider() {
     .expect_err("unknown provider must fail");
     assert!(err.to_string().contains("ghost"));
 
-    // The generic `openai_compatible` kind resolves onto
-    // `LlmProvider::OpenAiCompatible` with the row's own base_url and
-    // works with no vault key at all (self-hosted endpoints).
     auth.store
         .for_user(user_a)
         .llm_providers()
@@ -740,7 +715,6 @@ async fn internal_override_edit_disable_and_enforce() {
         bearer_b: String::new(),
     };
 
-    // Default: internal enabled, visible_models "all".
     let (status, body) = call(&h, "GET", "/api/llm/providers", None, Some(&h.bearer)).await;
     assert_eq!(status, StatusCode::OK);
     let internal = &body["providers"][0];
@@ -759,7 +733,6 @@ async fn internal_override_edit_disable_and_enforce() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Restrict visible_models.
     let (status, body) = call(
         &h,
         "PATCH",
@@ -772,7 +745,6 @@ async fn internal_override_edit_disable_and_enforce() {
     assert_eq!(body["visible_models"], "[\"mistral-small-latest\"]");
     assert_eq!(body["enabled"], true);
 
-    // Persisted in the override table.
     let ov = store
         .for_user(user_a)
         .llm_internal_override()
@@ -783,7 +755,6 @@ async fn internal_override_edit_disable_and_enforce() {
     assert_eq!(ov.visible_models, "[\"mistral-small-latest\"]");
     assert!(ov.enabled);
 
-    // Disable internal → resolve_upstream rejects it.
     let (status, body) = call(
         &h,
         "PATCH",
@@ -838,7 +809,6 @@ async fn internal_override_edit_disable_and_enforce() {
     .expect_err("header-selected disabled internal must not resolve");
     assert!(err.to_string().contains("disabled"));
 
-    // Re-enable → resolves again.
     let (status, _) = call(
         &h,
         "PATCH",
@@ -945,7 +915,6 @@ async fn llm_disabled_keeps_user_providers_alive() {
         session_token_hash: [0u8; nagent_db::SESSION_HASH_BYTES],
     };
 
-    // Internal is rejected even though the proxy itself is wired.
     let headers = axum::http::HeaderMap::new();
     let err = resolve_upstream(
         state.llm.as_ref(),
@@ -961,7 +930,6 @@ async fn llm_disabled_keeps_user_providers_alive() {
         "unexpected error: {err}"
     );
 
-    // The user provider still resolves through the same proxy.
     let mut headers = axum::http::HeaderMap::new();
     headers.insert(
         LLM_PROVIDER_HEADER,
@@ -980,8 +948,6 @@ async fn llm_disabled_keeps_user_providers_alive() {
     assert_eq!(r.cfg.base_url, "https://api.openai.com/v1");
 }
 
-/// Spawn a mock upstream that answers `GET /v1/models` with a fixed
-/// status + JSON body. Returns the bare base url (`http://127.0.0.1:port`).
 async fn spawn_models_upstream(status: StatusCode, body: &'static str) -> String {
     let app = axum::Router::new().route(
         "/v1/models",
@@ -1040,7 +1006,6 @@ async fn probe_and_list_models_surface_upstream_failure() {
         "the api key must never appear in the error body"
     );
 
-    // Unreachable upstream → 502 as well, not a fallback list.
     let (status, body) = call(
         &h,
         "POST",
@@ -1055,7 +1020,6 @@ async fn probe_and_list_models_surface_upstream_failure() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(body["error"].as_str().is_some());
 
-    // Healthy upstream → the real model list, verbatim.
     let upstream_ok = spawn_models_upstream(
         StatusCode::OK,
         r#"{"object":"list","data":[{"id":"llama3.1"},{"id":"qwen3"}]}"#,
@@ -1075,9 +1039,6 @@ async fn probe_and_list_models_surface_upstream_failure() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["models"], serde_json::json!(["llama3.1", "qwen3"]));
 
-    // Same contract for a saved provider: GET .../providers/:name/models
-    // 502s when its upstream is down, instead of returning
-    // [default_model].
     let mut p = provider_body("perso-ollama");
     p["kind"] = serde_json::json!("ollama");
     p["base_url"] = serde_json::json!(upstream_401);
@@ -1095,7 +1056,6 @@ async fn probe_and_list_models_surface_upstream_failure() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(body["error"].as_str().unwrap_or("").contains("401"));
 
-    // And the happy path for a saved provider returns the upstream list.
     let mut p = provider_body("perso-ok");
     p["kind"] = serde_json::json!("ollama");
     p["base_url"] = serde_json::json!(upstream_ok);

@@ -15,8 +15,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-// ---- Session primitives --------------------------------------------------
-
 /// Length (in bytes) of the random session token. 32 bytes = 256
 /// bits of entropy, comfortably above the OWASP 2025 guidance
 /// for session identifiers.
@@ -54,7 +52,6 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
-    /// Move the plaintext session token out of the record.
     pub fn take_plaintext_token(&mut self) -> Option<String> {
         self.plaintext_token.take()
     }
@@ -72,7 +69,6 @@ pub fn new_session_token() -> (String, SessionTokenHash) {
     (encoded, hash)
 }
 
-/// SHA-256 of `bytes`.
 pub fn sha256_of(bytes: &[u8]) -> SessionTokenHash {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -82,8 +78,6 @@ pub fn sha256_of(bytes: &[u8]) -> SessionTokenHash {
     hash
 }
 
-/// Base64url-no-pad-decode the wire-format session token into the
-/// raw 32 bytes the hash is computed over.
 pub fn decode_session_token(token: &str) -> Option<[u8; SESSION_TOKEN_BYTES]> {
     let raw = URL_SAFE_NO_PAD.decode(token).ok()?;
     if raw.len() != SESSION_TOKEN_BYTES {
@@ -94,15 +88,12 @@ pub fn decode_session_token(token: &str) -> Option<[u8; SESSION_TOKEN_BYTES]> {
     Some(out)
 }
 
-/// Generate a CSRF token: 32 bytes of OS RNG, hex-encoded.
 pub fn new_csrf_token() -> String {
     use rand::RngCore;
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     hex::encode(bytes)
 }
-
-// ---- Row types owned by the repositories --------------------------------
 
 /// Public-facing user record. Mirrors the row in the `users` table
 /// minus the password hash (which stays inside the store).
@@ -118,7 +109,6 @@ pub struct AuthUserRecord {
     pub password_hash: Option<Vec<u8>>,
 }
 
-/// Parameters for `passkeys::insert_passkey`.
 #[derive(Debug, Clone)]
 pub struct NewPasskeyRecord {
     pub id: Uuid,
@@ -130,7 +120,6 @@ pub struct NewPasskeyRecord {
     pub aaguid: Option<Vec<u8>>,
 }
 
-/// Passkey row returned by `passkeys::get_by_credential_id`.
 #[derive(Debug, Clone)]
 pub struct PasskeyRecord {
     pub id: Uuid,
@@ -141,7 +130,6 @@ pub struct PasskeyRecord {
     pub transports: String,
 }
 
-/// Parameters for `events::record`.
 #[derive(Debug, Clone, Default)]
 pub struct NewAuthEvent {
     pub user_id: Option<Uuid>,
@@ -168,15 +156,12 @@ impl NewAuthEvent {
     }
 }
 
-/// One row from the `user_credentials` table.
 #[derive(Debug, Clone)]
 pub struct UserCredentialRow {
     pub nonce: Vec<u8>,
     pub ciphertext: Vec<u8>,
 }
 
-// ---- Memory row primitives ------------------------------------------------
-//
 // Plaintext view of the `memories` table (plan 1791267136806).
 // `value_nonce` / `value_ciphertext` and `notes_nonce` /
 // `notes_ciphertext` are AES-256-GCM outputs; the encryption key
@@ -245,7 +230,6 @@ pub struct NewMemoryRequest {
     pub source_kind: String,
 }
 
-/// Per-user UI preferences.
 #[derive(Debug, Clone)]
 pub struct UserPreferences {
     pub share_location_enabled: bool,
@@ -307,8 +291,6 @@ pub struct UserPreferencesUpdate {
     pub sandbox_exec: Option<bool>,
 }
 
-// ---- Document row -------------------------------------------------------
-
 /// Subset of the `uploaded_documents` row the agent needs. Keeps
 /// the DB layer's UUID / RFC 3339 string handling out of the
 /// higher-level agent module.
@@ -328,8 +310,6 @@ pub struct DocumentRow {
     pub pages_dir: Option<std::path::PathBuf>,
 }
 
-// ---- Blueprints + tasks (plan 1796228370881, replaces saved_prompts) ----
-
 /// One row of the `blueprints` table: a user-authored node graph
 /// (UE5/Comfy-style pipeline) stored as JSON in `graph`.
 #[derive(Debug, Clone)]
@@ -345,8 +325,6 @@ pub struct BlueprintRow {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Parameters for [`crate::blueprints::Blueprints::create`] / `update`.
-/// `graph` is the raw JSON text.
 #[derive(Debug, Clone)]
 pub struct NewBlueprint {
     pub name: String,
@@ -362,7 +340,6 @@ pub struct TaskRow {
     pub id: Uuid,
     pub name: String,
     pub blueprint_id: Uuid,
-    /// JSON object text (`{}` when empty).
     pub params: String,
     /// Sandbox attached to the task (plan 1796759253278, migration
     /// 0025). Resolved at run time; precedence task > chat session.
@@ -372,14 +349,11 @@ pub struct TaskRow {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Parameters for [`crate::tasks::Tasks::create`] / `update`.
 #[derive(Debug, Clone)]
 pub struct NewTask {
     pub name: String,
     pub blueprint_id: Uuid,
-    /// JSON object text of stored input values (`{}` when empty).
     pub params: String,
-    /// Sandbox attached to the task (plan 1796759253278).
     pub sandbox_id: Option<Uuid>,
 }
 
@@ -407,14 +381,11 @@ pub struct BlueprintRunRow {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
-/// Parameters for [`crate::blueprints::Blueprints::start_run`].
 #[derive(Debug, Clone)]
 pub struct NewBlueprintRun {
     pub blueprint_id: Uuid,
     pub inputs: String,
-    /// See [`BlueprintRunRow::source`]; defaults to `"manual"`.
     pub source: String,
-    /// See [`BlueprintRunRow::schedule_id`].
     pub schedule_id: Option<Uuid>,
 }
 
@@ -438,8 +409,6 @@ pub struct RecentRunRow {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
-// ---- Per-user MCP servers (plan 1796030114001 phase 2) -----------------
-
 /// One row of the `mcp_servers` table: a user-registered remote MCP
 /// server. The bearer token is NOT here — it lives in the credentials
 /// vault under service `mcp_<name>`, field `access_token`.
@@ -457,8 +426,6 @@ pub struct McpServerRow {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Parameters for [`crate::mcp_servers::McpServers::create`] /
-/// `update`. `tool_allowlist` is the raw JSON array text.
 #[derive(Debug, Clone)]
 pub struct NewMcpServer {
     pub name: String,
@@ -467,8 +434,6 @@ pub struct NewMcpServer {
     pub enabled: bool,
     pub tool_allowlist: String,
 }
-
-// ---- Per-user permanent tool permissions (plan 1796470390095) -----------
 
 /// One row of the `tool_permissions` table: a tool the user
 /// permanently allowed from the approval card ("Toujours autoriser",
@@ -480,8 +445,6 @@ pub struct ToolPermissionRow {
     pub tool_name: String,
     pub created_at: DateTime<Utc>,
 }
-
-// ---- Per-user LLM providers (plan 1796220971384 phase 1) ----------------
 
 /// One row of the `llm_providers` table. The API key is NOT stored
 /// here — it lives in the credentials vault under service
@@ -501,8 +464,6 @@ pub struct LlmProviderRow {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Parameters for [`crate::llm_providers::LlmProviders::create`] /
-/// `update`. `visible_models` is the raw JSON text (`"all"` or an array).
 #[derive(Debug, Clone)]
 pub struct NewLlmProvider {
     pub name: String,
@@ -512,8 +473,6 @@ pub struct NewLlmProvider {
     pub visible_models: String,
     pub enabled: bool,
 }
-
-// ---- GitHub L2 cache (plan 1795894436141 residual §1) ------------------
 
 /// One row of the `github_cache` table — the persistent second
 /// tier of the GitHub response cache, keyed by
@@ -551,8 +510,6 @@ pub struct NewGithubCacheEntry {
     pub expires_at: DateTime<Utc>,
 }
 
-// ---- AuthUser (request identity) ---------------------------------------
-
 /// Public-facing identity attached to every authenticated request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthUser {
@@ -580,16 +537,12 @@ pub enum SessionSource {
     Bearer,
 }
 
-// ---- Migration primitives ---------------------------------------------
-
-/// One row of the migration status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationRow {
     pub version: i64,
     pub description: String,
 }
 
-/// Snapshot of the migration state at one point in time.
 #[derive(Debug, Clone, Default)]
 pub struct MigrationStatus {
     pub applied: Vec<MigrationRow>,
@@ -598,18 +551,14 @@ pub struct MigrationStatus {
 }
 
 impl MigrationStatus {
-    /// True when at least one migration is pending.
     pub fn has_pending(&self) -> bool {
         !self.pending.is_empty()
     }
 
-    /// True when no migration is applied (fresh DB).
     pub fn is_empty(&self) -> bool {
         self.applied.is_empty()
     }
 }
-
-// ---- Schedules + headless approvals (migration 0023) ------------------
 
 /// One row of the `schedules` table: a cron schedule bound to one
 /// task (plan 1796658886857 Axis 3). `next_run_at` is the supervisor's
@@ -633,8 +582,6 @@ pub struct ScheduleRow {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Parameters for [`crate::schedules::Schedules::create`] / `update`.
-/// `next_run_at` is computed by the caller from `cron`.
 #[derive(Debug, Clone)]
 pub struct NewSchedule {
     pub task_id: Uuid,
@@ -662,7 +609,6 @@ pub struct PendingApprovalRow {
     pub created_at: DateTime<Utc>,
 }
 
-/// Parameters for [`crate::pending_approvals::PendingApprovals::create`].
 #[derive(Debug, Clone)]
 pub struct NewPendingApproval {
     pub run_id: Uuid,

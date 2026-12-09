@@ -238,8 +238,6 @@ impl Agent for WeatherAgent {
     }
 }
 
-// ---- Mode selection ------------------------------------------------------
-
 /// Pick the request mode from the LLM-supplied `days` + `date`. The
 /// precedence is:
 ///
@@ -294,8 +292,6 @@ fn today_utc() -> NaiveDate {
     Utc::now().date_naive()
 }
 
-// ---- URL builder ---------------------------------------------------------
-
 fn build_url(base_url: &str, api_key: &str, location: &str, mode: Mode) -> String {
     let q = url_encode(location);
     let key = url_encode(api_key);
@@ -331,8 +327,6 @@ fn build_url(base_url: &str, api_key: &str, location: &str, mode: Mode) -> Strin
         }
     }
 }
-
-// ---- HTTP helper ---------------------------------------------------------
 
 async fn fetch_json(egress: &EgressClient, url: &str) -> Result<Value, AgentError> {
     let resp = egress
@@ -381,8 +375,6 @@ async fn fetch_json(egress: &EgressClient, url: &str) -> Result<Value, AgentErro
     serde_json::from_slice(&bytes)
         .map_err(|e| AgentError::AgentFailed(format!("upstream JSON parse: {e}")))
 }
-
-// ---- Payload shaping ------------------------------------------------------
 
 fn build_payload(body: &Value, mode: Mode, include_hourly: bool) -> Result<Value, AgentError> {
     let location = body
@@ -513,8 +505,6 @@ fn shape_hour(hour: &Value) -> Value {
     })
 }
 
-// ---- Number formatting ---------------------------------------------------
-
 fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
@@ -522,8 +512,6 @@ fn round1(v: f64) -> f64 {
 fn round4(v: f64) -> f64 {
     (v * 10_000.0).round() / 10_000.0
 }
-
-// ---- Argument parsing ----------------------------------------------------
 
 #[derive(Debug)]
 struct ParsedArgs {
@@ -563,8 +551,6 @@ fn parse_args(args: &Value) -> Result<ParsedArgs, AgentError> {
     })
 }
 
-// ---- Misc helpers --------------------------------------------------------
-
 /// Minimal URL form-encoder. We avoid `url::form_urlencoded` to keep
 /// the `url` crate from leaking into this module's public surface
 /// for one call site — and the inputs here are city names + an API
@@ -596,8 +582,6 @@ fn truncate(s: &str, max_chars: usize) -> String {
     }
     s[..end].to_string()
 }
-
-// ---- Tests ---------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -761,7 +745,6 @@ mod tests {
 
     #[test]
     fn build_url_history_for_past_date() {
-        // Pick a date safely before today.
         let past = today_utc()
             .checked_sub_signed(chrono::Duration::days(30))
             .unwrap();

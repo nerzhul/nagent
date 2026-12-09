@@ -186,7 +186,6 @@ impl Agent for ListEventsAgent {
             std::str::from_utf8(&bytes).unwrap_or(""),
             &client.principal,
         )?;
-        // Apply the cap.
         let cap = req.max_events.unwrap_or(self.cfg.max_events);
         if events.len() > cap {
             events.truncate(cap);

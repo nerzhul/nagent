@@ -43,11 +43,6 @@ fn source_unavailable(ctx: &UserContext) -> AgentError {
     }
 }
 
-// ============================================================================
-// memory_store
-// ============================================================================
-
-/// Persist one fact for the calling user.
 #[derive(Clone)]
 pub struct MemoryStoreAgent;
 
@@ -68,7 +63,6 @@ impl MemoryStoreAgent {
         Self
     }
 
-    /// Uniform constructor for the static factory table.
     pub fn from_config(_cfg: MemoryAgentConfig) -> Self {
         Self::new()
     }
@@ -194,10 +188,6 @@ impl Agent for MemoryStoreAgent {
         .expect("json encode"))
     }
 }
-
-// ============================================================================
-// memory_recall
-// ============================================================================
 
 /// Return up to `recalled_top_k` decrypted memories matching the
 /// supplied filters. The LLM uses this when the auto-injected
@@ -326,10 +316,6 @@ impl Agent for MemoryRecallAgent {
     }
 }
 
-// ============================================================================
-// memory_list
-// ============================================================================
-
 /// List metadata-only rows for the calling user. The LLM uses this
 /// when asked "what have you stored for me?". The returned rows do
 /// NOT include the encrypted `value` field (the auto-prompt path
@@ -438,10 +424,6 @@ impl Agent for MemoryListAgent {
     }
 }
 
-// ============================================================================
-// memory_forget
-// ============================================================================
-
 /// Forget one memory by id. Destructive in the UX sense (the row
 /// disappears), even though `memory_store` could re-create it:
 /// the plan §2.3 contract is `NeedsConfirmation` so the chat UI
@@ -530,10 +512,6 @@ impl Agent for MemoryForgetAgent {
         .expect("json encode"))
     }
 }
-
-// ============================================================================
-// Argument parsing
-// ============================================================================
 
 #[derive(Debug)]
 struct StoreArgs {
@@ -710,10 +688,6 @@ fn parse_forget_args(args: &Value) -> Result<ForgetArgs, AgentError> {
     })?;
     Ok(ForgetArgs { memory_id })
 }
-
-// ============================================================================
-// Tests
-// ============================================================================
 
 #[cfg(test)]
 mod tests {

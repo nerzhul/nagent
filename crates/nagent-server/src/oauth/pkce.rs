@@ -2,9 +2,7 @@
 //!
 //! Used by the OIDC backend and (in the future) the X-timeline
 //! agent to bind an authorization request to the same client that
-//! redeems the code, so a stolen `code` alone is useless. only
-//! needs the primitives — the wire calls in
-//! [`crate::auth::oidc`] land in .
+//! redeems the code, so a stolen `code` alone is useless.
 
 use base64::Engine;
 use rand::RngCore;
@@ -21,8 +19,6 @@ fn b64url() -> base64::engine::general_purpose::GeneralPurpose {
     base64::engine::general_purpose::URL_SAFE_NO_PAD
 }
 
-/// Pair of PKCE primitives returned by [`PkcePair::generate`]. Both
-/// halves are 86-character base64-URL strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PkcePair {
     /// Plaintext verifier. Sent to the IdP on the token request
@@ -41,16 +37,12 @@ pub struct PkcePair {
 pub struct PkceVerifier(String);
 
 impl PkceVerifier {
-    /// Borrow the underlying string.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
 impl PkcePair {
-    /// Generate a fresh verifier S256 challenge. Each call
-    /// returns a unique pair backed by OS-RNG bytes
-    /// (`rand::rngs::OsRng`).
     pub fn generate() -> Self {
         let mut bytes = [0u8; VERIFIER_LEN];
         rand::rngs::OsRng.fill_bytes(&mut bytes);
@@ -62,9 +54,6 @@ impl PkcePair {
         }
     }
 
-    /// Compute the S256 challenge for a given verifier. Exposed so
-    /// tests can check the encoding round-trip without spinning up
-    /// OS-RNG.
     pub fn challenge_from_verifier(verifier: &PkceVerifier) -> String {
         challenge_from_verifier(verifier)
     }

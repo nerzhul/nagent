@@ -47,8 +47,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // chat round. Skipped when `llm.enabled = false`.
     cfg.llm.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
 
-    // ---- Auth subsystem --------------------------------------------------
-    //
     // `auto_bootstrap` runs the migrations and (when the auth
     // backend is sqlite) creates the first admin. Errors here are
     // fatal — a half-broken auth DB on a server that expects it
@@ -94,8 +92,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         tracing::info!("passkey backend ready");
     }
 
-    // ---- Documents -------------------------------------------------------
-    //
     // Build the `DocumentStore` whenever the cargo feature is on AND
     // `documents.enabled = true` AND the auth DB is reachable (the
     // documents table lives in the auth DB so `auth_store` must be
@@ -188,7 +184,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         info!(url = %ext.url, "external voice service configured ([voice.external])");
     }
 
-    // ---- HTTP router prep ------------------------------------------------
     if !cfg.bind_addr.ip().is_loopback() && cfg.trusted_proxies.cidrs.is_empty() {
         warn!(
             bind_addr = %cfg.bind_addr,
@@ -216,7 +211,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         );
     }
 
-    // ---- LLM client + per-LLM rate limiter -------------------------------
     // The proxy is always wired: `llm.enabled = false` only disables
     // the instance-wide `internal` provider (resolve_upstream rejects
     // it); per-user providers registered through /api/llm/providers
@@ -269,8 +263,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             tool_debug_log,
         })
     };
-    // ---- Per-user credentials resolver ----------------------------------
-    //
     // Required when `auth.enabled` AND at least one agent is
     // registered — the boot fails loudly otherwise so a
     // misconfigured deployment does not silently lose the ability
@@ -317,7 +309,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         agents::github_cache_store::install_global_cache_store(db);
     }
 
-    // ---- Agent registry ---------------------------------------------------
     let agents = agents::build_registry(
         &cfg.agents,
         documents_state.as_ref().map(|d| d.store.clone()),
@@ -391,8 +382,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         Some(agents)
     };
 
-    // ---- ServiceRegistry ------------------------------------------------
-    //
     // Build the static `ServiceRegistry` from the per-feature
     // service catalog. Each per-feature entry is gated on the
     // matching cargo feature so a build without the feature has
@@ -476,7 +465,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         _ => None,
     };
 
-    // ---- Compose AuthState ----------------------------------------------
     // Capture clones BEFORE the move so the LLM memory builder
     // (which runs after this closure) can share the key + DB.
     let auth_credentials_key_for_memory = credentials_key.clone();
@@ -500,8 +488,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         }
     });
 
-    // ---- Patch LlmState with the per-user memory source ----------------
-    //
     // Plan 1791267136806 §7.6: the source is built AFTER
     // `credentials_key` so it can share the encryption key with
     // the per-user vault. The `disable_key` sentinel leaves the

@@ -71,8 +71,6 @@ impl std::fmt::Debug for CredentialResolver {
 }
 
 impl CredentialResolver {
-    /// Build a new resolver. `request_ip` / `request_user_agent`
-    /// are optional and end up on the audit row only.
     pub fn new(
         db: nagent_db::Db,
         key: Arc<CredentialsKey>,

@@ -161,7 +161,6 @@ mod tests {
         assert!(token_expires_within(&in_30s, 60));
         assert!(token_expires_within(&past, 60));
         assert!(!token_expires_within(&in_120s, 60));
-        // Unparseable → false (reactive 401 path still covers it).
         assert!(!token_expires_within("not-a-date", 60));
         assert!(!token_expires_within("", 60));
     }

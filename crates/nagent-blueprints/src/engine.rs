@@ -244,7 +244,6 @@ impl Engine {
                 })
             }
             NodeCategory::Output => {
-                // output.text: passthrough of the single `in` port.
                 let incoming = graph.incoming(&node.id);
                 let text = incoming
                     .get("in")
@@ -468,11 +467,8 @@ mod tests {
         assert!(result.outputs.contains_key("out"));
         let llm_out = &result.outputs["llm"].text;
         assert!(llm_out.contains("model=internal/demo"));
-        // External input was fence-wrapped when injected.
         assert!(llm_out.contains("<untrusted_input>\nEXTERNAL DATA\n</untrusted_input>"));
-        // output.text passed the llm output through.
         assert_eq!(result.outputs["out"].text, llm_out.clone());
-        // Event order: started src, output src, started llm, …
         let kinds: Vec<&str> = events
             .iter()
             .map(|e| match e {

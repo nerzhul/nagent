@@ -21,11 +21,8 @@ use crate::llm::client::LlmError;
 use crate::llm::providers::{INTERNAL_PROVIDER_ID, vault_service};
 use crate::state::{AuthState, LlmState};
 
-/// Header carrying the explicit provider id for one request.
 pub const LLM_PROVIDER_HEADER: &str = "x-llm-provider";
 
-/// Split a `provider/model` full id into its two halves. A bare
-/// model id yields `(None, model)`.
 pub fn split_full_id(model: &str) -> (Option<&str>, &str) {
     match model.split_once('/') {
         Some((provider, rest)) if !provider.is_empty() && !rest.is_empty() => {
@@ -35,9 +32,6 @@ pub fn split_full_id(model: &str) -> (Option<&str>, &str) {
     }
 }
 
-/// The upstream a single request will be forwarded to: a complete
-/// [`LlmConfig`] resolved for the selected provider, plus the
-/// provider id and the bare model id (full id stripped).
 pub struct ResolvedUpstream {
     pub cfg: LlmConfig,
     pub provider_id: String,
@@ -89,13 +83,6 @@ pub fn filter_visible(models: Vec<String>, visible_models_raw: &str) -> Vec<Stri
     }
 }
 
-/// Resolve the upstream for one `/v1/chat/completions` request.
-///
-/// `model` is the raw `model` field of the request body (may be a
-/// `provider/model` full id). The header wins over the full id when
-/// both are present. `user_id` is `None` on the `auth.enabled = false`
-/// path — user providers are then unavailable and only `internal`
-/// resolves.
 pub async fn resolve_upstream(
     llm: Option<&LlmState>,
     auth: Option<&AuthState>,
@@ -155,7 +142,6 @@ pub async fn resolve_upstream(
         });
     }
 
-    // User provider: needs the auth backend and an authenticated user.
     let (auth, uid) = match (auth, user_id) {
         (Some(a), Some(u)) => (a, u),
         _ => {

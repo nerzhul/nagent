@@ -1,40 +1,8 @@
-// nagent STT — Transcript mode frontend.
-//
-// The actual audio capture pipeline (VAD, WebSocket, voice graph,
-// wire-protocol codec) lives in `audio.js` and is shared with
-// Discussion mode. This file is only responsible for wiring the
-// Transcript-mode DOM (`#record-btn`, `#lang-select`, `#translate-check`,
-// `#download-btn`, `#download-menu`, `#status`, `#backend-info`,
-// `#transcript-list`) on top of an `AudioCapture` instance.
-//
-// Export (SRT / VTT / JSON / TXT) is owned by this file because the
-// per-line `segments[]` carrying `t0_ms` / `t1_ms` is captured here
-// when `appendLine` runs; downstream modules never see the raw wire
-// payload.
-//
-// The voice oscilloscope is a shared widget (createScope +
-// AudioCapture), but each mode mounts its own DOM instance — clicking
-// Record in either view drives its own oscilloscope, scoped to the
-// active view's layout. The Transcript-mode instance lives at the top
-// of the transcript view (`#voice-graph-transcript`); the
-// Discussion-mode instance is appended inline as a voice bubble
-// inside `#chat-messages` (see `chat.js`).
-
 import { AudioCapture } from "/static/audio.js";
 import { preselectFromBrowser } from "/static/lang-preselect.js";
 import { lsRef } from "/static/vue-support.js";
 
-// `build.rs` substitutes the literal string in the assignment below
-// with the 16-char frontend hash computed at compile time. The
-// placeholder is intentionally long and unique so it cannot collide
-// with any other identifier or string in this file (the substitution
-// is a global string replace). The constant is stable for the
-// lifetime of the loaded bundle; a reload that picks up a new build
-// picks up a new value. See `maybeShowUpdateBanner` for the
-// comparison logic.
-const __nagentSelfFrontendVersion = "9c26edb41cb6e703";
-
-// ---- DOM --------------------------------------------------------------------
+const __nagentSelfFrontendVersion = "64146a9e010351c8";
 
 const $ = (id) => document.getElementById(id);
 const recordBtn   = $("record-btn");
@@ -54,14 +22,8 @@ const updateBanner        = $("update-banner");
 const updateBannerReload  = $("update-banner-reload");
 const updateBannerDismiss = $("update-banner-dismiss");
 
-const transcript = []; // { text, lang, ts, latencyMs?, segments: [{ text, t0_ms, t1_ms }] }
-//
-// Cumulative audio-offset tracker for SRT/VTT export. Each FinalTranscript
-// carries `segments[]` whose `t0_ms`/`t1_ms` are relative to the *start
-// of the audio chunk that produced them*, not the start of the whole
-// recording session. SRT/VTT captions need a global offset, so we bump
-// this counter by the longest segment in the previous chunk on every
-// arrival. Reset to 0 on `clearTranscript` (a fresh recording session).
+const transcript = []; 
+
 let cumulativeOffsetMs = 0;
 
 function appendLine(text, lang, latencyMs, segments) {
@@ -70,16 +32,13 @@ function appendLine(text, lang, latencyMs, segments) {
     typeof latencyMs === "number" && Number.isFinite(latencyMs) && latencyMs >= 0
       ? formatLatency(latencyMs)
       : null;
-  // The list itself is rendered by the Vue mount (transcript-view.js).
+
   window.__nagentTranscript?.push({ text, lang, ts, latencyLabel });
   downloadBtn.disabled = false;
   downloadBtn.hidden = false;
   if (downloadMenu) downloadMenu.removeAttribute("disabled");
   clearBtn.disabled = false;
 
-  // Promote segments to absolute timestamps by adding the running
-  // offset. We keep the original relative timings on `rel_*` so the
-  // JSON export can show both views if it ever needs to.
   const segs = Array.isArray(segments) ? segments : [];
   const absoluteSegments = segs.map((s) => ({
     text: s.text,
@@ -96,10 +55,6 @@ function appendLine(text, lang, latencyMs, segments) {
     segments: absoluteSegments,
   });
 
-  // Bump the cumulative offset by the chunk's last segment end so the
-  // next chunk's captions start where this one finished. Empty chunks
-  // (transcript from a tool error or no_speech frame) keep the
-  // counter untouched.
   if (segs.length > 0) {
     const chunkEndMs = segs.reduce(
       (acc, s) => (typeof s.t1_ms === "number" && s.t1_ms > acc ? s.t1_ms : acc),
@@ -110,8 +65,6 @@ function appendLine(text, lang, latencyMs, segments) {
 }
 
 async function clearTranscript() {
-  // Confirmation guards against accidental clicks — clearing is
-  // destructive and the transcript is not persisted to disk.
   if (!(await window.nagentConfirm("Clear the transcript?"))) return;
   transcript.length = 0;
   cumulativeOffsetMs = 0;
@@ -127,16 +80,8 @@ function formatLatency(ms) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-// ---- Locale-aware defaults --------------------------------------------------
-
-// Preselect the transcript-mode language from the browser locale if it
-// matches one of the options; otherwise keep "Auto-detect" (empty value).
 preselectFromBrowser(langSelect);
 
-// ---- Toolbar wiring ---------------------------------------------------------
-
-// Inactivity-watchdog toggle, persisted through the shared lsRef
-// (raw "true"/"false" string key, same on-disk format as before).
 const INACTIVITY_PREF_KEY = "nagent.audio.inactivityEnabled";
 const inactivityPref = lsRef(INACTIVITY_PREF_KEY, "true");
 inactivityCk.checked = inactivityPref.value !== "false";
@@ -145,8 +90,6 @@ inactivityCk.addEventListener("change", () => {
 });
 
 clearBtn.addEventListener("click", clearTranscript);
-
-// ---- Audio pipeline --------------------------------------------------------
 
 new AudioCapture({
   buttonEl: recordBtn,
@@ -167,34 +110,10 @@ new AudioCapture({
   },
 });
 
-// ---- Authentication --------------------------------------------------------
-//
-// The auth pill lives in the sidebar footer and is rendered by the
-// `#app-sidebar` Vue app (app-sidebar.js), which reads
-// `window.nagentAuth` on mount. The boot-time probe, the login form,
-// and the shell mount/unmount lifecycle stay in `auth.js` (loaded
-// directly in the body, outside the app-shell template); the
-// `nagent:logout` event dispatched by the sidebar app makes `auth.js`
-// tear down the shell + re-open the forced login modal.
-
-// ---- Version drift detection ------------------------------------------------
-
-// Drift-check poll cadence. 5 minutes is frequent enough that a
-// half-day session catches a server rebuild within a few minutes of
-// landing on the dashboard, while keeping the background chatter
-// against `/api/version` low enough to be invisible in production
-// logs. Tighten this only if a use case (e.g. backgrounded dev tab
-// that needs an immediate prompt) demands it.
 const VERSION_POLL_MS = 5 * 60 * 1000;
 let versionPollId = 0;
 
 async function fetchSelfVersion() {
-  // The header display always reflects the latest version on disk
-  // (the `Cache-Control: no-cache` fetch guarantees it). This is
-  // purely cosmetic -- the drift check below uses the baked-in
-  // `__nagentSelfFrontendVersion` constant, which is stable for the
-  // lifetime of the loaded bundle. See `maybeShowUpdateBanner` for
-  // why the two paths are deliberately separated.
   try {
     const r = await fetch("/static/version.txt", { cache: "no-store" });
     if (!r.ok) throw new Error(`status ${r.status}`);
@@ -225,19 +144,6 @@ async function fetchServerVersion() {
   }
 }
 
-// Show the "new version available, please reload" banner when the
-// hash baked into the loaded bundle no longer matches the hash the
-// server is currently advertising.
-//
-// We deliberately do NOT compare against the `/static/version.txt`
-// fetch stored in `frontendVersionSelf.textContent`, because both
-// that value and `/api/version`'s `frontend` field come from the
-// same on-disk file and are therefore always equal -- which made the
-// previous version of this check tautological and the prompt never
-// fired. The baked-in `__nagentSelfFrontendVersion`, by contrast, is
-// frozen for the lifetime of the bundle and only updates on reload,
-// so it lets a stale tab detect that the server has been rebuilt
-// under it.
 function maybeShowUpdateBanner(serverFrontend) {
   if (typeof serverFrontend !== "string" || !serverFrontend) return;
   const show = __nagentSelfFrontendVersion !== serverFrontend;
@@ -259,31 +165,14 @@ if (updateBannerDismiss) {
   if (!versionPollId) {
     versionPollId = setInterval(fetchServerVersion, VERSION_POLL_MS);
   }
-  // The auth pill is rendered by the sidebar Vue app from
-  // `window.nagentAuth` (owned by `auth.js`, which ran before this
-  // module was cloned into the DOM).
+
   window.__nagentSidebar?.refreshAuth?.();
 })();
-
-// ---- Export (SRT / VTT / JSON / TXT) ----------------------------------------
-//
-// Caption exports reuse the per-chunk `segments[]` carrying absolute
-// `t0_ms`/`t1_ms` (see `cumulativeOffsetMs` above) so a player can
-// jump directly to any line. `.txt` is the historical flat log used
-// by `Download .txt` and stays untouched for backwards compatibility.
-//
-// The button is a `<details>`-based dropdown so we don't ship a
-// popover library; clicking outside the menu closes it via the
-// `toggle` event the browser fires when the `<summary>` is re-
-// activated.
 
 function pad2(n) {
   return n < 10 ? `0${n}` : `${n}`;
 }
 
-/// Format `ms` as a SRT/VTT-friendly `HH:MM:SS,mmm` (SRT) or
-/// `HH:MM:SS.mmm` (VTT) timestamp. Hours are always two digits
-/// because all three formats require it.
 function formatSrtTimestamp(ms) {
   const totalMs = Math.max(0, Math.round(ms));
   const hours = Math.floor(totalMs / 3_600_000);
@@ -294,16 +183,9 @@ function formatSrtTimestamp(ms) {
 }
 
 function formatVttTimestamp(ms) {
-  // VTT uses a dot instead of a comma for the millisecond separator
-  // (WebVTT spec). Everything else is identical to SRT.
   return formatSrtTimestamp(ms).replace(",", ".");
 }
 
-/// Build the SRT body. Iterates over every segment in every line so
-/// captions line up with the actual audio timestamps — collapsing
-/// to a single cue per `FinalTranscript` would lose intra-chunk
-/// structure (rare but legal: whisper can emit multiple segments
-/// from one chunk).
 function buildSrt() {
   const cues = [];
   let index = 1;
@@ -316,8 +198,7 @@ function buildSrt() {
       index += 1;
     }
   }
-  // SRT spec mandates a trailing newline; players misbehave on
-  // truncated files.
+
   return cues.join("\n") + (cues.length > 0 ? "\n" : "");
 }
 
@@ -331,16 +212,12 @@ function buildVtt() {
       );
     }
   }
-  // WebVTT requires the `WEBVTT` magic on the first line. A blank
-  // line separates the header from the cues.
+
   const body = cues.join("\n");
   return body.length > 0 ? `WEBVTT\n\n${body}\n` : "WEBVTT\n\n";
 }
 
 function buildJson() {
-  // Plain JSON serialization of the in-memory transcript. The shape
-  // mirrors what `app.js` keeps internally so a future CLI importer
-  // can round-trip the file without surprises.
   const payload = {
     version: 1,
     segments: transcript.flatMap((line) =>
@@ -365,9 +242,6 @@ function buildJson() {
 }
 
 function buildTxt() {
-  // Historical flat format kept byte-for-byte compatible with the
-  // pre-SRT/VTT download button: `<wall-clock> [<lang>] (<latency>)
-  // <text>`, one line per `FinalTranscript`.
   return (
     transcript
       .map((l) => {
@@ -403,24 +277,16 @@ if (downloadMenu) {
     if (!target) return;
     e.preventDefault();
     exportAs(target.dataset.format);
-    // Collapse the <details> after the click so the menu behaves
-    // like a normal dropdown (one-shot pick → close).
+
     downloadMenu.removeAttribute("open");
   });
 }
 
-// Keep the historical `Download .txt` button (now hidden in the UI but
-// still bound for back-compat with any third-party clicker that
-// remembers the old id). Calls into the dropdown exporter.
 downloadBtn.addEventListener("click", () => exportAs("txt"));
 
-/// Programmatically trigger the `.txt` export. Used by the
-/// `Ctrl+S` keyboard shortcut and any future export affordance.
 function exportCurrentTranscript() {
   if (transcript.length === 0) return;
   exportAs("txt");
 }
 
-// Expose for other modules (e.g. keyboard-shortcut wiring in the
-// future, or integration tests that simulate the shortcut).
 globalThis.__nagentExportTranscript = exportCurrentTranscript;

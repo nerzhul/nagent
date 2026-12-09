@@ -30,7 +30,6 @@ pub async fn run(map: SessionMap, idle_timeout: Duration) {
     }
 }
 
-/// One pass over the session map.
 pub fn sweep(map: &SessionMap, idle_timeout: Duration) {
     let idle_ms = idle_timeout.as_millis() as u64;
     let mut to_remove: Vec<Uuid> = Vec::new();

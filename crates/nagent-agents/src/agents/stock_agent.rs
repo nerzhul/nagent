@@ -89,7 +89,6 @@ const DEFAULT_EXCHANGE: &str = "US";
 /// whitespace; multi-word entries accept either a single normalised
 /// space or multiple internal spaces.
 const KNOWN_COMPANIES: &[(&str, &str)] = &[
-    // ---- France (Euronext Paris) ----
     ("atos", "ATO.PA"),
     ("atos origin", "ATO.PA"),
     ("lvmh", "MC.PA"),
@@ -139,7 +138,6 @@ const KNOWN_COMPANIES: &[(&str, &str)] = &[
     ("veolia", "VIE.PA"), // VIE = Veolia Environnement on Paris; ambiguous with Vivendi which is also VIE on some sources. Use Vivendi's full name.
     ("alstom", "ALO.PA"),
     ("edenred", "EDEN.PA"),
-    // ---- Germany (Frankfurt) ----
     ("siemens", "SIE.DE"),
     ("sap", "SAP.DE"),
     ("allianz", "ALV.DE"),
@@ -147,18 +145,15 @@ const KNOWN_COMPANIES: &[(&str, &str)] = &[
     ("vw", "VOW3.DE"),
     ("bmw", "BMW.DE"),
     ("basf", "BAS.DE"),
-    // ---- UK (London) ----
     ("shell", "SHEL.L"),
     ("bp", "BP.L"),
     ("astrazeneca", "AZN.L"),
     ("astra zeneca", "AZN.L"),
     ("unilever", "ULVR.L"),
     ("hsbc", "HSBA.L"),
-    // ---- Italy (Milan) ----
     ("eni", "ENI.MI"),
     ("enel", "ENEL.MI"),
     ("intesa sanpaolo", "ISP.MI"),
-    // ---- US big-tech (so "Apple" / "Microsoft" etc. also Just Work) ----
     ("apple", "AAPL.US"),
     ("microsoft", "MSFT.US"),
     ("nvidia", "NVDA.US"),
@@ -171,7 +166,6 @@ const KNOWN_COMPANIES: &[(&str, &str)] = &[
     ("ibm", "IBM.US"),
 ];
 
-/// Build of the `get_stock_quote` agent.
 #[derive(Clone)]
 pub struct StockAgent {
     /// Plan R5: shared hardened HTTP client.
@@ -200,7 +194,6 @@ impl StockAgent {
         Self::from_config(StockAgentConfig::default())
     }
 
-    /// Uniform constructor for the static factory table.
     pub fn from_config(cfg: StockAgentConfig) -> Self {
         let egress = EgressClient::new(egress_config_for(&cfg));
         Self { egress }
@@ -264,17 +257,12 @@ impl Agent for StockAgent {
     async fn invoke(&self, _ctx: &UserContext, args: Value) -> Result<String, AgentError> {
         let req = parse_args(&args)?;
 
-        // Step 1: static company-name shortcut. When the user
-        // typed a known company name, we land on the right ticker
-        // (with its exchange already attached).
         let resolved_input = if let Some(known) = resolve_known_company(&req.ticker) {
             known.to_string()
         } else {
             normalise_ticker(&req.ticker)
         };
 
-        // Step 2 + 3: try the resolved ticker, with multi-exchange
-        // fallback when the primary doesn't return data.
         let tried_ref = tried_symbols(&resolved_input);
         let (body, resolved_ticker) = fetch_with_fallback(&self.egress, &resolved_input).await?;
         let payload = parse_stooq_csv(&body, &resolved_ticker)?;
@@ -289,8 +277,6 @@ impl Agent for StockAgent {
         .expect("json encode"))
     }
 }
-
-// ---- Step 1: known-company shortcut --------------------------------------
 
 /// Look the user input up in the static [`KNOWN_COMPANIES`] table.
 /// Returns the canonical Stooq ticker when a match is found (with
@@ -329,8 +315,6 @@ fn collapse_whitespace(s: &str) -> String {
     out.trim_end().to_string()
 }
 
-// ---- Step 2: ticker normalisation ---------------------------------------
-
 /// Uppercase + ensure an exchange suffix. Bare `AAPL` becomes
 /// `AAPL.US`. Tickers that already carry a suffix (`AIR.PA`,
 /// `MC.PA`, `SAP.DE`, …) pass through untouched.
@@ -355,8 +339,6 @@ fn url_encode(s: &str) -> String {
     }
     out
 }
-
-// ---- Step 3: multi-exchange fallback ------------------------------------
 
 /// Return the list of Stooq tickers the agent will (or did) try, in
 /// order. The first entry is the implied/explicit exchange
@@ -438,8 +420,6 @@ async fn fetch_with_fallback(
     )))
 }
 
-// ---- HTTP helper ---------------------------------------------------------
-
 async fn fetch_csv(egress: &EgressClient, url: &str) -> Result<String, AgentError> {
     let resp = egress
         .inner()
@@ -499,8 +479,6 @@ fn is_no_data(body: &str) -> bool {
     }
     false
 }
-
-// ---- CSV parsing ---------------------------------------------------------
 
 /// Parse the two-row Stooq CSV. Returns the structured payload or a
 /// clear error for the "no data" cases.
@@ -603,8 +581,6 @@ fn round4(v: f64) -> f64 {
     (v * 10_000.0).round() / 10_000.0
 }
 
-// ---- Argument parsing ----------------------------------------------------
-
 #[derive(Debug)]
 struct ParsedArgs {
     ticker: String,
@@ -656,8 +632,6 @@ fn truncate(s: &str, max_chars: usize) -> String {
     }
     s[..end].to_string()
 }
-
-// ---- Tests ---------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -716,7 +690,6 @@ mod tests {
         // LVMH's Stooq ticker is `MC.PA` (Moët-Chandon alias).
         assert_eq!(resolve_known_company("LVMH"), Some("MC.PA"));
         assert_eq!(resolve_known_company("lvmh"), Some("MC.PA"));
-        // Multibyte word with apostrophe.
         assert_eq!(resolve_known_company("L'Oréal"), Some("OR.PA"));
         assert_eq!(resolve_known_company("loreal"), Some("OR.PA"));
         assert_eq!(resolve_known_company("L'Oreal"), Some("OR.PA"));
@@ -724,8 +697,6 @@ mod tests {
 
     #[test]
     fn resolve_known_company_handles_us_big_tech() {
-        // Even when the user types the company name, the shortcut
-        // puts us on the right ticker on the first round-trip.
         assert_eq!(resolve_known_company("Apple"), Some("AAPL.US"));
         assert_eq!(resolve_known_company("Apple"), Some("AAPL.US"));
         assert_eq!(resolve_known_company("microsoft"), Some("MSFT.US"));
@@ -754,9 +725,6 @@ mod tests {
 
     #[test]
     fn tried_symbols_explicit_pa_lists_pa_first_then_rest() {
-        // When the user pinned the exchange, that exchange goes first;
-        // the rest of the European fallbacks follow, and `.US` is
-        // appended last (for OTC listings).
         let tried = tried_symbols("ATO.PA");
         assert_eq!(tried[0], "ATO.PA");
         assert!(tried.contains(&"ATO.L".to_string()));
@@ -766,7 +734,6 @@ mod tests {
             tried.last().unwrap() == "ATO.US",
             "US fallback should be last: {tried:?}"
         );
-        // No duplicates: every entry is unique.
         let mut seen = std::collections::HashSet::new();
         for t in &tried {
             assert!(seen.insert(t.clone()), "duplicate ticker {t} in {tried:?}");
@@ -775,23 +742,17 @@ mod tests {
 
     #[test]
     fn tried_symbols_bare_lists_us_first_then_fallbacks() {
-        // The bare-ticker path: try `.US` first, then the European
-        // exchanges in order. Order matters — the first hit wins.
         let tried = tried_symbols("ATOS");
         assert_eq!(tried[0], "ATOS.US");
         assert!(tried.contains(&"ATOS.PA".to_string()));
         assert!(tried.contains(&"ATOS.L".to_string()));
         assert!(tried.contains(&"ATOS.DE".to_string()));
         assert!(tried.contains(&"ATOS.MI".to_string()));
-        // `.US` is the first entry; it does not get re-appended
-        // at the end. Total length is 1 (US) + the fallback list.
         assert_eq!(tried.len(), 1 + FALLBACK_EXCHANGES.len());
     }
 
     #[test]
     fn tried_symbols_for_us_already_suffixed_does_not_duplicate_us() {
-        // If for some reason the resolved input already has `.US`,
-        // the trailing `.US` fallback must not be added again.
         let tried = tried_symbols("AAPL.US");
         let count_us = tried.iter().filter(|t| t.ends_with(".US")).count();
         assert_eq!(count_us, 1, "duplicate .US entry: {tried:?}");

@@ -67,9 +67,6 @@ async fn fresh_store() -> Arc<nagent_db::Db> {
     Arc::new(store)
 }
 
-/// Build an `Arc<ChatMessages>` bound to a freshly-minted
-/// session for `user_id`. Returns the handle AND the
-/// `session_id` so the caller can build URL paths.
 async fn build_handle(store: Arc<nagent_db::Db>, user_id: Uuid) -> (ChatMessages, Uuid) {
     let chat_sessions =
         nagent_server::chat::sessions::ChatSessions::new(store.admin().chat_sessions);
@@ -111,8 +108,6 @@ async fn edit_with_stale_version_returns_version_mismatch() {
     let mid = append(&messages, session_id, user, "user", "hello")
         .await
         .unwrap();
-    // The repo contract: edit with stale version returns
-    // VersionMismatch. The route layer maps that to 409.
     let err = messages
         .for_user(user)
         .edit(session_id, mid, "second", 99)
@@ -145,7 +140,6 @@ async fn regenerate_drops_last_assistant_row() {
         .delete(session_id, last.0)
         .await
         .unwrap();
-    // After the drop, only the user row remains.
     let list = messages.for_user(user).list(session_id).await.unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].role, "user");
@@ -162,7 +156,6 @@ async fn scoped_view_cannot_reach_other_users_session() {
     append(&messages, session_id, alice, "user", "secret")
         .await
         .unwrap();
-    // Bob's scoped view must see zero rows for Alice's session.
     let list = messages.for_user(bob).list(session_id).await.unwrap();
     assert_eq!(list.len(), 0, "Bob must not see Alice's session");
 }
@@ -230,8 +223,6 @@ async fn fork_copies_prefix_into_a_newly_bound_session() {
     let m3 = append(&messages, session_id, user, "user", "q2")
         .await
         .unwrap();
-    // The fork route's two-step contract: mint + bind a new
-    // session, then fork_into the parent prefix.
     let new_session = Uuid::new_v4();
     messages.bind_session(user, new_session).await.unwrap();
     let copied = messages
@@ -245,8 +236,6 @@ async fn fork_copies_prefix_into_a_newly_bound_session() {
     assert_eq!(forked[0].content, "q1");
     assert_eq!(forked[0].ordinal, 1);
     assert_ne!(forked[0].id, m1);
-    // Parent untouched; unknown cutoff id is NotFound (404 at
-    // the route layer).
     assert_eq!(
         messages
             .for_user(user)

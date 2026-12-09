@@ -77,7 +77,6 @@ pub async fn list_memories_handler(
     Ok(Json(json!({ "data": data, "count": rows.len() })).into_response())
 }
 
-/// Path payload for `DELETE /api/memories/:id`.
 #[derive(Debug, Deserialize)]
 pub struct MemoryIdPath {
     pub id: String,

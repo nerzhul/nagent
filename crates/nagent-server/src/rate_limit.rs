@@ -56,7 +56,6 @@ pub enum RateLimitError {
     },
 }
 
-/// Configuration knob for [`RateLimiter`].
 #[derive(Debug, Clone, Copy)]
 pub struct RateLimitPolicy {
     /// Maximum number of cells the bucket can hold per minute, and
@@ -107,7 +106,6 @@ impl std::fmt::Debug for RateLimiter {
 }
 
 impl RateLimiter {
-    /// Construct a new limiter with the given per-minute budget.
     pub fn new(policy: RateLimitPolicy) -> Self {
         Self {
             inner: Arc::new(RateLimiterInner {
@@ -157,9 +155,6 @@ impl RateLimiter {
         }
     }
 
-    /// Returns the configured `tokens_per_minute` budget. Useful for
-    /// the `/api/version`-style introspection we may add later; right
-    /// now it exists for the test suite.
     pub fn tokens_per_minute(&self) -> u32 {
         self.inner.policy.tokens_per_minute
     }
@@ -178,11 +173,6 @@ impl RateLimiter {
     }
 }
 
-/// Loopback predicate.
-///
-/// IPv4 loopback is `127.0.0.0/8` (any address starting with `127.`).
-/// IPv6 loopback is `::1`. Anything else is treated as a remote
-/// address and subject to the bucket.
 fn is_loopback(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_loopback(),
@@ -232,24 +222,19 @@ pub fn resolve_client_ip(
     peer
 }
 
-/// Shared limiter for the LLM proxy.
 pub type LlmRateLimiter = RateLimiter;
 
 impl RateLimitPolicy {
-    /// Build an LLM proxy policy from the configured `llm_per_min`.
     pub fn llm(per_min: u32) -> Self {
         Self::new(per_min)
     }
 
-    /// Build an inbound-webhook policy from the configured
-    /// `webhooks_per_min` (plan 1796658886857 Axis 3 §3.4 item 1).
+    /// Inbound-webhook policy (plan 1796658886857 Axis 3 §3.4 item 1).
     pub fn webhooks(per_min: u32) -> Self {
         Self::new(per_min)
     }
 }
 
-/// Helper used by tests / callers that hold a `SocketAddr` and want to
-/// extract the IP half.
 pub fn ip_from_socket(addr: std::net::SocketAddr) -> IpAddr {
     addr.ip()
 }
@@ -373,8 +358,6 @@ mod tests {
             "fully refilled idle buckets should be evicted"
         );
     }
-
-    // ---- security plan #5: trusted-proxies / X-Forwarded-For -------------
 
     fn trusted_with(cidrs: &[&str]) -> crate::config::TrustedProxiesConfig {
         let out = crate::config::TrustedProxiesConfig {

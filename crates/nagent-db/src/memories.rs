@@ -123,10 +123,6 @@ impl Memories {
     }
 }
 
-/// Per-user scoped view over [`Memories`].
-///
-/// Per-row methods do not take a `user_id` argument; the filter is
-/// fixed at construction.
 #[derive(Debug, Clone)]
 pub struct ScopedMemories {
     inner: Memories,
@@ -138,13 +134,10 @@ impl ScopedMemories {
         self.user_id
     }
 
-    /// Store one memory. Dedup-by-value: replaces the existing row
-    /// when `(user_id, subject, predicate)` already matches.
     pub async fn upsert(&self, req: NewMemoryRequest) -> Result<Uuid, Error> {
         self.inner.upsert(self.user_id, req).await
     }
 
-    /// Recall up to `limit` rows. See [`Memories::recall`].
     pub async fn recall(
         &self,
         subject: Option<&str>,
@@ -157,13 +150,10 @@ impl ScopedMemories {
             .await
     }
 
-    /// List metadata for the bound user. See [`Memories::list_meta`].
     pub async fn list_meta(&self, limit: usize) -> Result<Vec<MemoryMeta>, Error> {
         self.inner.list_meta(self.user_id, limit).await
     }
 
-    /// Forget one memory. Returns the affected-row count; `Ok(0)`
-    /// means either "no such row" or "another user's row".
     pub async fn forget(&self, id: Uuid) -> Result<u64, Error> {
         self.inner.forget(self.user_id, id).await
     }

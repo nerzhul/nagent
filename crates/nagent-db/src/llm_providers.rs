@@ -19,8 +19,6 @@ use crate::error::Error;
 use crate::pool::AnyPool;
 use crate::types::{LlmProviderRow, NewLlmProvider};
 
-/// Map a sqlx unique-constraint violation to [`Error::Conflict`]
-/// (same detection as `mcp_servers::conflict_if_unique_violation`).
 fn conflict_if_unique_violation(err: sqlx::Error, name: &str) -> Error {
     if let sqlx::Error::Database(db_err) = &err {
         let code = db_err.code().map(|c| c.to_string());
@@ -36,7 +34,6 @@ fn conflict_if_unique_violation(err: sqlx::Error, name: &str) -> Error {
     Error::Database(err)
 }
 
-/// Max length of a provider base URL accepted by the HTTP layer.
 pub const MAX_LLM_PROVIDER_URL_BYTES: usize = 2048;
 
 #[derive(Debug, Clone)]
@@ -53,7 +50,6 @@ impl LlmProviders {
         }
     }
 
-    /// Scope every per-row method to a single `user_id`.
     pub fn for_user(&self, user_id: Uuid) -> ScopedLlmProviders {
         ScopedLlmProviders {
             inner: self.clone(),
@@ -77,7 +73,6 @@ impl LlmProviders {
         }
     }
 
-    /// Count the caller's providers (used by the per-user cap).
     pub async fn count(&self, user_id: Uuid) -> Result<i64, Error> {
         match self {
             LlmProviders::Sqlite(s) => s.count(user_id).await,
@@ -85,7 +80,6 @@ impl LlmProviders {
         }
     }
 
-    /// Returns [`Error::Conflict`] when the name is already taken.
     pub async fn create(
         &self,
         user_id: Uuid,
@@ -97,8 +91,6 @@ impl LlmProviders {
         }
     }
 
-    /// Replace the provider named `name`. `Ok(None)` when absent or
-    /// foreign-owned.
     pub async fn update(
         &self,
         user_id: Uuid,
@@ -111,8 +103,6 @@ impl LlmProviders {
         }
     }
 
-    /// Delete the provider named `name`. Returns the rows removed
-    /// (0 = absent or foreign-owned).
     pub async fn delete(&self, user_id: Uuid, name: &str) -> Result<u64, Error> {
         match self {
             LlmProviders::Sqlite(s) => s.delete(user_id, name).await,
@@ -121,7 +111,6 @@ impl LlmProviders {
     }
 }
 
-/// Per-user scoped view over [`LlmProviders`].
 #[derive(Debug, Clone)]
 pub struct ScopedLlmProviders {
     inner: LlmProviders,

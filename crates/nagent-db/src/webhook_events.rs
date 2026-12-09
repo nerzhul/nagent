@@ -97,8 +97,6 @@ impl WebhookEvents {
         }
     }
 
-    /// Attach the parsed event name, repo full name and resolved owner
-    /// to an existing delivery row.
     pub async fn attach(
         &self,
         source: &str,
@@ -113,7 +111,6 @@ impl WebhookEvents {
         }
     }
 
-    /// Fetch one delivery row (tests + future worker).
     pub async fn get(
         &self,
         source: &str,

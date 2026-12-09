@@ -30,8 +30,6 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const TEST_TOKEN: &str = "ghp_dash_e2e_token_0123456789abcdef";
-/// Shortcut API token seeded into the `shortcut` vault service for
-/// the per-PR story-link endpoint tests.
 const SC_TEST_TOKEN: &str = "sc_dash_e2e_token_0123456789abcdef";
 
 async fn connect_db(cfg: &nagent_server::config::AuthConfig) -> nagent_db::Db {
@@ -61,10 +59,6 @@ async fn temp_store() -> nagent_db::Db {
     store.migrate().await.expect("migrate");
     store
 }
-
-// ---------------------------------------------------------------------------
-// Loopback GitHub API fixture
-// ---------------------------------------------------------------------------
 
 struct Fixture {
     addr: std::net::SocketAddr,
@@ -97,8 +91,6 @@ impl Fixture {
         Self::start_with_router(paged, route).await
     }
 
-    /// Loopback mock for the Shortcut API (used by the per-PR
-    /// story-link endpoint test — same wire pattern as `route`).
     async fn start_shortcut() -> Self {
         Self::start_with_router(false, shortcut_route).await
     }
@@ -239,7 +231,6 @@ fn route(target: &str, paged: bool, extra: bool) -> (u16, &'static str, String) 
                 })
                 .unwrap_or(0);
             let repos: Vec<serde_json::Value> = match page {
-                // Full page of 100 own repos.
                 1 => (0..100)
                     .map(|i| {
                         repo_json(
@@ -250,8 +241,6 @@ fn route(target: &str, paged: bool, extra: bool) -> (u16, &'static str, String) 
                         )
                     })
                     .collect(),
-                // Short page: one outside-collaborator private repo
-                // and one org private repo.
                 2 => vec![
                     repo_json(
                         "secretcorp/billing",
@@ -277,9 +266,6 @@ fn route(target: &str, paged: bool, extra: bool) -> (u16, &'static str, String) 
                 {"login": "acme", "avatar_url": "https://avatars.example/acme"}
             ])),
         ),
-        // The single "everything the token can read" list: own repo,
-        // an org-member private repo, and an outside-collaborator
-        // private repo of an org that is NOT in /user/orgs.
         "/user/repos" => (
             200,
             "OK",
@@ -394,9 +380,6 @@ fn route(target: &str, paged: bool, extra: bool) -> (u16, &'static str, String) 
                 "body": "the body",
             })),
         ),
-        // PR #11 — the per-PR /ci and /shortcut endpoints' target:
-        // title + branch reference sc-42, head sha9 (whose check-runs
-        // answer failure below).
         "/repos/octo/hello/pulls/11" => (
             200,
             "OK",
@@ -443,7 +426,6 @@ fn route(target: &str, paged: bool, extra: bool) -> (u16, &'static str, String) 
                 }
             ])),
         ),
-        // CI check-runs per head SHA (used by ?enrich=true).
         "/repos/octo/hello/commits/sha9/check-runs" => (
             200,
             "OK",
@@ -479,7 +461,6 @@ fn route(target: &str, paged: bool, extra: bool) -> (u16, &'static str, String) 
                 "statuses": [{"state": "pending", "context": "ci/tests"}]
             })),
         ),
-        // octo/secret and anything else → 404 (no access / missing)
         _ => (
             404,
             "Not Found",
@@ -488,8 +469,6 @@ fn route(target: &str, paged: bool, extra: bool) -> (u16, &'static str, String) 
     }
 }
 
-/// Route table for the loopback **Shortcut** API mock: story 42 has
-/// PR octo/hello#11 attached (→ `verified: true`), story 99 does not.
 fn shortcut_route(target: &str, _paged: bool, _extra: bool) -> (u16, &'static str, String) {
     let path = target.split('?').next().unwrap_or(target);
     let json = |v: serde_json::Value| v.to_string();
@@ -532,13 +511,6 @@ fn shortcut_route(target: &str, _paged: bool, _extra: bool) -> (u16, &'static st
     }
 }
 
-// ---------------------------------------------------------------------------
-// App boot
-// ---------------------------------------------------------------------------
-
-/// Boot a test app wired with auth + the github ServiceDef, the
-/// loopback fixture as `[agents.github].base_url`, and (when
-/// `seed_vault`) the PAT + dashboard fields in the vault.
 async fn boot_dashboard_app(
     fx: &Fixture,
     seed_vault: bool,
@@ -546,13 +518,6 @@ async fn boot_dashboard_app(
     boot_app(fx, None, seed_vault).await
 }
 
-/// Boot the test app like [`boot_dashboard_app`], optionally also
-/// wiring the loopback Shortcut mock (`shortcut_fx`): the
-/// `[agents.shortcut]` base URL / allowlist point at it, the
-/// `SHORTCUT_SERVICE` is registered, and (when `seed_vault`) an
-/// `api_token` is seeded into the `shortcut` vault service — that is
-/// what makes the per-PR `/shortcut` endpoint report
-/// `configured: true` and verify stories against the mock.
 async fn boot_app(
     fx: &Fixture,
     shortcut_fx: Option<&Fixture>,
@@ -729,16 +694,11 @@ async fn body_json(resp: axum::response::Response) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn probe_repo_ok_404_400_and_missing_token() {
     let fx = Fixture::start().await;
     let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
 
-    // Accessible repo → 200 with the projected summary.
     let resp = post_json(
         app.clone(),
         &bearer,
@@ -752,7 +712,6 @@ async fn probe_repo_ok_404_400_and_missing_token() {
     assert_eq!(body["repo"]["full_name"], "octo/hello");
     assert_eq!(body["repo"]["default_branch"], "main");
 
-    // Inaccessible / missing repo → 404 with the no-access message.
     let resp = post_json(
         app.clone(),
         &bearer,
@@ -771,7 +730,6 @@ async fn probe_repo_ok_404_400_and_missing_token() {
     );
     assert!(!err.contains(TEST_TOKEN), "no token in the 404 body");
 
-    // Malformed repo → 400 before any network call.
     let before = fx.requests().len();
     let resp = post_json(
         app.clone(),
@@ -787,7 +745,6 @@ async fn probe_repo_ok_404_400_and_missing_token() {
         "a malformed repo must be rejected before any network call"
     );
 
-    // No saved PAT → 400 "not configured".
     let (app2, bearer2, _s2) = boot_dashboard_app(&fx, false).await;
     let resp = post_json(
         app2,
@@ -806,10 +763,6 @@ async fn prs_list_aggregates_filters_and_isolates_repo_errors() {
     let fx = Fixture::start().await;
     let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
 
-    // Full aggregation: the two non-draft PRs across hello+world,
-    // sorted by updated_at desc (world's PR is the newest); the
-    // draft #9 stays out of the default list and octo/secret is
-    // isolated in repo_errors instead of failing the list.
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
@@ -830,7 +783,6 @@ async fn prs_list_aggregates_filters_and_isolates_repo_errors() {
     assert_eq!(errs[0]["repo"], "octo/secret");
     assert_eq!(errs[0]["status"], 404);
 
-    // ?include_drafts=true opts the draft #9 back in.
     let resp = get(
         app.clone(),
         &bearer,
@@ -849,7 +801,6 @@ async fn prs_list_aggregates_filters_and_isolates_repo_errors() {
         .expect("draft PR must be listed when include_drafts=true");
     assert_eq!(draft["draft"], true);
 
-    // ?repo= filter to one configured repo.
     let resp = get(
         app.clone(),
         &bearer,
@@ -869,7 +820,6 @@ async fn prs_list_aggregates_filters_and_isolates_repo_errors() {
             .all(|p| p["repo"] == "octo/hello")
     );
 
-    // ?repo= on an unconfigured repo → 400.
     let resp = get(
         app.clone(),
         &bearer,
@@ -878,7 +828,6 @@ async fn prs_list_aggregates_filters_and_isolates_repo_errors() {
     .await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 
-    // Invalid state → 400.
     let resp = get(
         app.clone(),
         &bearer,
@@ -887,7 +836,6 @@ async fn prs_list_aggregates_filters_and_isolates_repo_errors() {
     .await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 
-    // Missing PAT → 400 on the list endpoint too.
     let (app2, bearer2, _s2) = boot_dashboard_app(&fx, false).await;
     let resp = get(app2, &bearer2, "/api/integrations/github/prs").await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
@@ -898,7 +846,6 @@ async fn prs_enrich_attaches_cached_ci_status() {
     let fx = Fixture::start().await;
     let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
 
-    // Without ?enrich the rows carry no `ci` key.
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
@@ -910,10 +857,6 @@ async fn prs_enrich_attaches_cached_ci_status() {
             .all(|p| p.get("ci").is_none())
     );
 
-    // With ?enrich=true each returned row carries a ci object:
-    // world#3 → pending (status-API fallback), hello#9 → failure,
-    // hello#7 → success; the url points at the PR's /checks tab.
-    // `include_drafts=true` keeps the draft #9 in the enriched set.
     let resp = get(
         app.clone(),
         &bearer,
@@ -942,8 +885,6 @@ async fn prs_enrich_attaches_cached_ci_status() {
             .ends_with("/pull/7/checks")
     );
 
-    // CI lookups are cached per (repo, sha): a second enriched call
-    // must not re-hit the check-runs endpoints.
     let ci_calls = |fx: &Fixture| {
         fx.requests()
             .iter()
@@ -971,9 +912,6 @@ async fn prs_refresh_bypasses_cache_and_open_list_drops_merged() {
     let fx = Fixture::start().await;
     let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
 
-    // state=open drops rows flagged merged, even when a (stale)
-    // cached page carries one (#5); the draft #9 is dropped too
-    // because ?include_drafts is not set.
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
@@ -988,15 +926,11 @@ async fn prs_refresh_bypasses_cache_and_open_list_drops_merged() {
         "draft PRs are hidden unless include_drafts=true"
     );
 
-    // A plain call is served from the response cache: flipping the
-    // fixture (an 11th PR appears upstream) does not change it.
     fx.set_extra_pr(true);
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
     let body = body_json(resp).await;
     assert_eq!(body["data"]["count"], 2, "within TTL the cache answers");
 
-    // ?refresh=true skips the cache read and writes the fresh page
-    // through.
     let resp = get(
         app.clone(),
         &bearer,
@@ -1014,7 +948,6 @@ async fn prs_refresh_bypasses_cache_and_open_list_drops_merged() {
             .any(|p| p["number"] == 11)
     );
 
-    // The next plain call sees the refreshed cache (write-through).
     let resp = get(app.clone(), &bearer, "/api/integrations/github/prs").await;
     let body = body_json(resp).await;
     assert_eq!(
@@ -1043,7 +976,6 @@ async fn pr_detail_endpoint_is_gated_on_configured_repos() {
     assert_eq!(pr["comments"], 4);
     assert_eq!(pr["body"], "the body");
 
-    // Repo not in dashboard_repos → 400 (never reaches upstream).
     let before = fx.requests().len();
     let resp = get(
         app.clone(),
@@ -1054,7 +986,6 @@ async fn pr_detail_endpoint_is_gated_on_configured_repos() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     assert_eq!(fx.requests().len(), before);
 
-    // Configured but inaccessible repo → upstream 404 surfaces as 404.
     let resp = get(
         app.clone(),
         &bearer,
@@ -1069,8 +1000,6 @@ async fn pr_ci_endpoint_composes_detail_and_check_runs() {
     let fx = Fixture::start().await;
     let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
 
-    // PR #11's head sha9 has one success + one failure check run →
-    // the per-PR endpoint answers `failure` with the /checks URL.
     let resp = get(
         app.clone(),
         &bearer,
@@ -1085,7 +1014,6 @@ async fn pr_ci_endpoint_composes_detail_and_check_runs() {
     assert_eq!(body["data"]["repo"], "octo/hello");
     assert_eq!(body["data"]["number"], 11);
 
-    // Repo not in dashboard_repos → 400 (never reaches upstream).
     let before = fx.requests().len();
     let resp = get(
         app.clone(),
@@ -1137,8 +1065,6 @@ async fn pr_shortcut_endpoint_detects_and_verifies_stories() {
         "human (non-app) comments must not contribute candidates"
     );
 
-    // Second call is served from the composed cache: no new upstream
-    // hits on either mock.
     let gh_before = fx.requests().len();
     let sc_before = sc.requests().len();
     let resp = get(
@@ -1151,7 +1077,6 @@ async fn pr_shortcut_endpoint_detects_and_verifies_stories() {
     assert_eq!(fx.requests().len(), gh_before, "github mock re-hit");
     assert_eq!(sc.requests().len(), sc_before, "shortcut mock re-hit");
 
-    // Repo not in dashboard_repos → 400.
     let resp = get(
         app.clone(),
         &bearer,
@@ -1166,9 +1091,6 @@ async fn pr_shortcut_endpoint_degrades_when_shortcut_not_configured() {
     let fx = Fixture::start().await;
     let (app, bearer, _state) = boot_dashboard_app(&fx, true).await;
 
-    // No `shortcut` vault rows: the endpoint still reports the
-    // GitHub-side candidates (title / branch / app comment), all
-    // unverified, with configured=false.
     let resp = get(
         app,
         &bearer,
@@ -1235,7 +1157,6 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
             .any(|(l, _)| l.starts_with("GET /orgs/"))
     );
 
-    // Private outside-collaborator repo of another org is listed.
     let resp = get(
         app.clone(),
         &bearer,
@@ -1249,7 +1170,6 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     assert_eq!(body["data"]["repos"][0]["full_name"], "secretcorp/billing");
     assert_eq!(body["data"]["repos"][0]["private"], true);
 
-    // Org repos (private included).
     let resp = get(
         app.clone(),
         &bearer,
@@ -1261,8 +1181,6 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     assert_eq!(body["data"]["count"], 1);
     assert_eq!(body["data"]["repos"][0]["full_name"], "acme/api");
 
-    // Own repos only (filtered by owner.login); the archived
-    // octo/legacy is hidden by default.
     let resp = get(
         app.clone(),
         &bearer,
@@ -1274,8 +1192,6 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     assert_eq!(body["data"]["count"], 1);
     assert_eq!(body["data"]["repos"][0]["full_name"], "octo/hello");
 
-    // ?include_archived=true surfaces the archived repo (and keeps
-    // the non-archived one), cached under a distinct key.
     let resp = get(
         app.clone(),
         &bearer,
@@ -1301,7 +1217,6 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
         .unwrap();
     assert_eq!(legacy["archived"], true);
 
-    // Invalid owner name → 400 before any network call.
     let before = fx.requests().len();
     let resp = get(
         app.clone(),
@@ -1312,8 +1227,6 @@ async fn owners_and_owner_repos_endpoints_back_the_picker() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     assert_eq!(fx.requests().len(), before);
 
-    // Owner the PAT cannot see → 200 with an empty list (GitHub
-    // enforces visibility upstream; nothing to 404 on).
     let resp = get(
         app.clone(),
         &bearer,
@@ -1347,8 +1260,6 @@ async fn owners_pagination_walks_pages_until_short_page_and_caches() {
             .unwrap_or("<missing>")
     };
     assert_eq!(via("octo"), "self");
-    // secretcorp only exists on page 2 of /user/repos: the walk must
-    // have reached it.
     assert_eq!(via("secretcorp"), "repo");
 
     let user_repo_calls = |fx: &Fixture| {
@@ -1367,8 +1278,6 @@ async fn owners_pagination_walks_pages_until_short_page_and_caches() {
     );
     let calls_after_owners = calls.len();
 
-    // Per-owner view reuses the cached merged list: no new upstream
-    // call, and all 100 page-1 repos are visible for octo.
     let resp = get(
         app.clone(),
         &bearer,
@@ -1385,7 +1294,6 @@ async fn owners_pagination_walks_pages_until_short_page_and_caches() {
         "the per-owner view must reuse the cached page walk"
     );
 
-    // The page-2 private repos are reachable through their owners.
     let resp = get(
         app.clone(),
         &bearer,

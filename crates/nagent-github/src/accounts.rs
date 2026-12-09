@@ -63,7 +63,6 @@ pub struct AccountDef {
     pub orgs: Vec<String>,
 }
 
-/// Max number of orgs selectable per account.
 pub const MAX_ORGS_PER_ACCOUNT: usize = 64;
 
 /// Validate + dedupe (case-insensitive) a list of org logins.
@@ -396,8 +395,6 @@ mod tests {
 
     #[test]
     fn parse_accounts_normalizes_orgs_and_tolerates_missing() {
-        // missing orgs key → empty; provided orgs are validated +
-        // deduped case-insensitively.
         let blob = format!(
             concat!(
                 "[{{\"name\": \"a\", \"token\": \"{TOK_A}\"}}, ",
@@ -413,12 +410,10 @@ mod tests {
             parsed[1].orgs,
             vec!["Exoscale".to_string(), "acme".to_string()]
         );
-        // invalid org name → error naming the index, no token leak
         let bad = format!("[{{\"name\": \"a\", \"token\": \"{TOK_A}\", \"orgs\": [\"a..b\"]}}]");
         let err = parse_accounts(&bad, 8).unwrap_err();
         assert!(err.to_string().contains("orgs[0]"));
         assert!(!err.to_string().contains(TOK_A));
-        // non-array orgs → error
         let bad = format!("[{{\"name\": \"a\", \"token\": \"{TOK_A}\", \"orgs\": \"acme\"}}]");
         let err = parse_accounts(&bad, 8).unwrap_err();
         assert!(err.to_string().contains("must be an array"));
@@ -481,8 +476,6 @@ mod tests {
             orgs: Vec::new(),
         }]);
         let arr = format!("[{},{}]", blob, blob);
-        // parse with max_accounts = 1 must fail; the blob itself
-        // carries the token so the error must not echo it.
         let err = parse_accounts(&arr, 1).unwrap_err();
         assert!(err.to_string().contains("max_accounts"));
         assert!(!err.to_string().contains(TOK_A));
@@ -490,7 +483,6 @@ mod tests {
 
     #[test]
     fn parse_accounts_rejects_bad_name_charset_dupes_and_empty_token() {
-        // bad charset
         let err = parse_accounts(
             &format!("[{{\"name\": \"Bad Name\", \"token\": \"{TOK_A}\"}}]"),
             8,
@@ -498,21 +490,18 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("accounts[0].name"));
         assert!(!err.to_string().contains(TOK_A));
-        // reserved name
         let err = parse_accounts(
             &format!("[{{\"name\": \"default\", \"token\": \"{TOK_A}\"}}]"),
             8,
         )
         .unwrap_err();
         assert!(err.to_string().contains("reserved"));
-        // duplicate names
         let one = format!(
             "[{{\"name\": \"a\", \"token\": \"{TOK_A}\"}}, {{\"name\": \"a\", \"token\": \"{TOK_B}\"}}]"
         );
         let err = parse_accounts(&one, 8).unwrap_err();
         assert!(err.to_string().contains("duplicated"));
         assert!(!err.to_string().contains(TOK_A) && !err.to_string().contains(TOK_B));
-        // empty token
         let err = parse_accounts("[{\"name\": \"a\", \"token\": \"  \"}]", 8).unwrap_err();
         assert!(err.to_string().contains("must not be empty"));
     }
@@ -530,7 +519,6 @@ mod tests {
             {"id": 2, "full_name": "octo/only-a", "pushed_at": "2026-03-01T00:00:00Z"},
         ]);
         let b = json!([
-            // same upstream id via the second token → dropped
             {"id": 1, "full_name": "octo/shared", "pushed_at": "2026-02-01T00:00:00Z"},
             {"id": 3, "full_name": "clientb/repo", "pushed_at": "2026-02-15T00:00:00Z"},
         ]);
@@ -549,7 +537,6 @@ mod tests {
         assert_eq!(merged[0]["account"], "default");
         assert_eq!(merged[1]["full_name"], "clientb/repo");
         assert_eq!(merged[1]["account"], "client-b");
-        // the shared id keeps the FIRST occurrence (default account)
         assert_eq!(merged[2]["full_name"], "octo/shared");
         assert_eq!(merged[2]["account"], "default");
         assert_eq!(merged[2]["pushed_at"], "2026-01-01T00:00:00Z");

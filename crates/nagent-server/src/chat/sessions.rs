@@ -94,18 +94,12 @@ impl std::fmt::Debug for ChatSessions {
 }
 
 impl ChatSessions {
-    /// Build a `ChatSessions` from the `ChatSessions` repository
-    /// already owned by [`crate::AppState::chat_sessions`]'s
-    /// underlying `AuthStore`.
     pub fn new(repo: nagent_db::chat_sessions::ChatSessions) -> Self {
         Self {
             inner: Arc::new(ChatSessionsInner { repo }),
         }
     }
 
-    /// Bind `session_id` to `user_id` in the `chat_sessions`
-    /// table. The browser calls this through
-    /// `POST /v1/chat/session` (the server mints the UUID).
     pub async fn bind(&self, session_id: Uuid, user_id: Uuid) -> Result<(), ChatSessionError> {
         self.inner.repo.bind(session_id, user_id).await
     }
@@ -173,8 +167,6 @@ pub async fn mint_handler(
     // across page reloads until the server rejects it with 403
     // (e.g. logout from another tab).
     let id = uuid::Uuid::new_v4();
-    // Use the scoped accessor so the binding cannot target a
-    // different user .
     state.sessions.for_user(user.id).bind(id).await?;
     Ok(axum::Json(ChatSessionResponse { id }))
 }
@@ -185,8 +177,6 @@ mod tests {
 
     #[test]
     fn not_bound_error_carries_ids_in_message() {
-        // Sanity: the variant carries enough info to drive the
-        // IntoResponse impl + surface a useful diagnostic.
         let session = Uuid::nil();
         let user = Uuid::parse_str("01234567-89ab-cdef-0123-456789abcdef").unwrap();
         let e = ChatSessionError::NotBound(session, user);

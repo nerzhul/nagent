@@ -55,7 +55,6 @@ pub fn bm25_scores(query: &str, docs: &[String]) -> Vec<(usize, f64)> {
     let tokenised: Vec<Vec<String>> = docs.iter().map(|d| tokenise(d)).collect();
     let avg_dl = tokenised.iter().map(|t| t.len()).sum::<usize>() as f64 / n_docs as f64;
 
-    // Document frequency per term, for IDF.
     let mut df: HashMap<&str, u32> = HashMap::new();
     for tokens in &tokenised {
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();

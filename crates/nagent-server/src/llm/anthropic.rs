@@ -22,10 +22,8 @@ use serde_json::{Value, json};
 use crate::config::{LlmConfig, LlmProvider};
 use crate::llm::sse::UpstreamByteStream;
 
-/// Anthropic API version header sent on every translated request.
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 
-/// Which wire protocol the resolved provider speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WireFormat {
     OpenAi,
@@ -39,7 +37,6 @@ pub(crate) fn wire_format(cfg: &LlmConfig) -> WireFormat {
     }
 }
 
-/// Upstream URL for a chat completion under the resolved provider.
 pub(crate) fn request_url(cfg: &LlmConfig) -> String {
     match wire_format(cfg) {
         WireFormat::OpenAi => crate::llm::provider::upstream_url(&cfg.base_url, "chat/completions"),
@@ -100,7 +97,6 @@ pub(crate) fn to_anthropic_body(body: &Value) -> Value {
         }
     }
 
-    // System messages → top-level `system` (concatenated).
     let mut system_parts: Vec<String> = Vec::new();
     let mut messages: Vec<Value> = Vec::new();
     for m in obj
@@ -151,7 +147,6 @@ pub(crate) fn to_anthropic_body(body: &Value) -> Value {
                 messages.push(json!({ "role": "assistant", "content": blocks }));
             }
             _ => {
-                // user (or unknown): keep text / image blocks.
                 let content = match m.get("content") {
                     Some(Value::String(s)) => Value::String(s.clone()),
                     Some(Value::Array(parts)) => Value::Array(
@@ -213,7 +208,6 @@ pub(crate) fn to_anthropic_body(body: &Value) -> Value {
     Value::Object(out)
 }
 
-/// Extract the text of a message's `content` (string or text blocks).
 fn content_text(m: &Value) -> Option<String> {
     match m.get("content") {
         Some(Value::String(s)) => Some(s.clone()),
@@ -241,9 +235,7 @@ fn content_to_string(v: &Value) -> String {
     }
 }
 
-/// Wrap an upstream byte stream so an Anthropic SSE event stream is
-/// rewritten into OpenAI `chat.completion.chunk` frames. Identity for
-/// every non-Anthropic provider.
+/// Identity for every non-Anthropic provider.
 pub(crate) fn wrap_stream(
     stream: UpstreamByteStream,
     cfg: &LlmConfig,
@@ -259,7 +251,6 @@ struct AnthropicTranslator {
     inner: UpstreamByteStream,
     model: String,
     buf: String,
-    /// Pending tool_use block: (id, name, accumulated input JSON).
     pending_tool: Option<(String, String, String)>,
     tool_index: u32,
     done: bool,
@@ -292,8 +283,6 @@ impl AnthropicTranslator {
         format!("data: {payload}\n\n")
     }
 
-    /// Translate one complete Anthropic SSE frame (`event: …\ndata: …`)
-    /// into zero or more OpenAI frames.
     fn translate_frame(&mut self, raw: &str) -> String {
         let mut event = String::new();
         let mut data = String::new();
@@ -407,13 +396,10 @@ impl Stream for AnthropicTranslator {
     ) -> std::task::Poll<Option<Self::Item>> {
         use std::task::Poll;
         loop {
-            // Drain complete frames from the buffer first.
             while let Some(pos) = self.buf.find("\n\n") {
                 let raw: String = self.buf.drain(..pos + 2).collect();
                 let out = self.translate_frame(&raw);
                 if !out.is_empty() {
-                    // Push the remainder back and yield the translated
-                    // bytes; the buffer keeps whatever followed.
                     return Poll::Ready(Some(Ok(bytes::Bytes::from(out))));
                 }
             }
@@ -426,7 +412,6 @@ impl Stream for AnthropicTranslator {
                 }
                 Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(e))),
                 Poll::Ready(None) => {
-                    // Flush any trailing partial frame.
                     if !self.buf.trim().is_empty() {
                         let raw = std::mem::take(&mut self.buf);
                         let out = self.translate_frame(&raw);

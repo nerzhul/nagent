@@ -26,13 +26,6 @@ import {
 import { TIMEZONE_ENABLED_KEY } from "/static/chat-sessions.js";
 import { preselectFromBrowser } from "/static/lang-preselect.js";
 
-// Location / timezone / memory / reply-language / LLM-defaults UI
-// cluster (6c-2). Owns the Settings-tab controls that the Discussion
-// request builder reads (`maybeBuildLocationBlock` /
-// `maybeBuildTimezoneBlock` are consumed by chat/stream.js through the
-// deps table). No imports from the other chat clusters — this module
-// is a leaf.
-
 const locationPill      = () => $("chat-location-pill");
 const locationPillText  = () => $("chat-location-pill-text");
 const locationAdvBox    = () => $("chat-location-advanced");
@@ -208,10 +201,6 @@ export function renderLocationUi() {
   const inSecureContext = (typeof window !== "undefined"
     && window.isSecureContext !== false);
 
-  // The composer pill (#chat-location-pill, next to the model picker)
-  // is the single location entry point: visible whenever geolocation
-  // could work (secure context), it shows the opt-in label until a
-  // position is cached, then the cached accuracy/age.
   const hasLoc = !!cached;
   if (locationPill()) {
     locationPill().hidden = !inSecureContext;
@@ -333,10 +322,6 @@ export async function refreshLocationOnBoot() {
   renderLocationUi();
 }
 
-// The composer pill is the single location entry point: with no
-// cached position the click runs the geolocation opt-in (same as
-// the old footer button did); once a position is cached the click
-// opens the Settings tab's Privacy & context section.
 export async function handleLocationPillClick() {
   if (!loadCachedLocation()) {
     await handleShareLocationClick();
@@ -451,10 +436,7 @@ export function wireLocationControlsOnce() {
     ?.addEventListener("change", handleTimezoneToggleChange);
   document.getElementById("chat-reply-language")
     ?.addEventListener("change", handleReplyLanguageChange);
-  // When the Vue island (settings-llm.js mount on `.settings-llm-defaults`)
-  // owns `#chat-system` / `#chat-temperature` / `#settings-llm-reset` via
-  // v-model, it also owns persistence — wiring the imperative handlers
-  // on top would double-save on every keystroke.
+
   if (!window.__nagentLlmDefaults) {
     document.getElementById("chat-system")
       ?.addEventListener("input", handleSystemInput);

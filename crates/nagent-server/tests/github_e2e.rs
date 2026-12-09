@@ -28,7 +28,6 @@ use uuid::Uuid;
 
 const TEST_TOKEN: &str = "ghp_e2e_token_0123456789abcdef";
 
-/// The eleven tool names registered by the `github-agent` feature.
 const GITHUB_TOOLS: &[&str] = &[
     "github_me",
     "github_list_repos",
@@ -206,10 +205,6 @@ fn route(path: &str) -> (u16, &'static str, String) {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Registry / ServiceDef shape tests
-// ---------------------------------------------------------------------------
-
 #[test]
 fn agent_registry_contains_exactly_twenty_two_github_tools() {
     use nagent_agents::AgentRegistry;
@@ -307,8 +302,6 @@ fn github_service_def_shape() {
 
 #[test]
 fn descriptor_build_matches_ids() {
-    // Mirrors the agents-crate invariant at the server boundary:
-    // every github descriptor builds an agent with a matching name.
     use nagent_agents::AgentRegistry;
     use nagent_agents::config::AgentConfigs;
     use nagent_agents::egress::EgressPool;
@@ -325,13 +318,6 @@ fn descriptor_build_matches_ids() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Full HTTP flow against the loopback fixture
-// ---------------------------------------------------------------------------
-
-/// Boot a test app wired with auth + the github ServiceDef + an
-/// agent registry pointed at the loopback fixture, then drive the
-/// PUT → probe → invoke → list flow over HTTP.
 #[tokio::test]
 async fn put_probe_invoke_list_flow_against_loopback() {
     use nagent_agents::ServiceRegistry;
@@ -343,9 +329,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
     let key = Arc::new(CredentialsKey::from_bytes([0x2bu8; 32]));
     let resolver = CredentialResolver::new(auth_store.clone(), key.clone(), None, None);
 
-    // Seed a user + session; the test authenticates with
-    // `Authorization: Bearer <session token>` (bearer requests
-    // skip the CSRF check).
     let user_id = auth_store
         .admin()
         .users
@@ -363,7 +346,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         session.plaintext_token.clone().expect("plaintext token")
     );
 
-    // Agent registry pointed at the loopback fixture.
     let mut cfgs = nagent_agents::config::AgentConfigs::default();
     cfgs.github.base_url = fx.base_url();
     cfgs.github.allowlist = vec!["127.0.0.1".to_string()];
@@ -387,7 +369,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         max_connections: 1,
         auto_migrate: true,
     };
-    // The probe reads `state.config.agents.github`.
     Arc::make_mut(&mut builder.config).agents.github.base_url = fx.base_url();
     Arc::make_mut(&mut builder.config).agents.github.allowlist = vec!["127.0.0.1".to_string()];
     let services = Arc::new(ServiceRegistry::new(&[GITHUB_SERVICE]));
@@ -424,8 +405,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         .layer(auth_layer)
         .with_state(state.clone());
 
-    // 1. PUT the PAT + username into the vault through the
-    //    `github` ServiceDef flow.
     let resp = app
         .clone()
         .oneshot(
@@ -449,8 +428,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NO_CONTENT, "PUT credentials");
 
-    // 2. Probe: POST /api/integrations/github/probe → GET /user
-    //    on the fixture → {login: "octo", …}.
     let resp = app
         .clone()
         .oneshot(
@@ -480,7 +457,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         "AGENTS.md §6: probe response must not contain the PAT; got {probe_text}"
     );
 
-    // 3. Direct invoke: POST /v1/agents/github_list_repos/invoke.
     let resp = app
         .clone()
         .oneshot(
@@ -512,7 +488,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         !invoke_text.contains(TEST_TOKEN),
         "AGENTS.md §6: invoke response must not contain the PAT"
     );
-    // The fixture saw the Bearer header on both upstream calls.
     for (_, auth) in fx.requests() {
         assert_eq!(auth, format!("Bearer {TEST_TOKEN}"));
     }
@@ -521,7 +496,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         "probe + invoke both hit the fixture"
     );
 
-    // 4. GET /v1/agents lists the twenty-two github tools.
     let resp = app
         .clone()
         .oneshot(
@@ -597,8 +571,6 @@ async fn probe_is_fail_closed_and_redacted() {
         max_connections: 1,
         auto_migrate: true,
     };
-    // Empty allowlist → fail-closed. (Default GithubConfig has
-    // ["api.github.com"]; force empty here.)
     Arc::make_mut(&mut builder.config).agents.github.allowlist = Vec::new();
     let services = Arc::new(ServiceRegistry::new(&[GITHUB_SERVICE]));
     let state = builder

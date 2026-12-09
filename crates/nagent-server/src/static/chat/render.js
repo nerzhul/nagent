@@ -49,14 +49,6 @@ import {
   renderMathInDom,
 } from "/static/vue-components.js";
 
-// Render cluster (6c-2/6c-3): the markdown pipeline for the streaming
-// island, the record-driven bubble actions (copy / edit / fork /
-// regenerate — routed from the view's CustomEvents by chat.js), and the
-// store-driven message list (`appendBubble` pushes a record into
-// `store.chat.messages`; `chat-messages-view.js` renders the keyed v-for
-// composed of sub-components). Cross-module calls go through
-// `chatRuntime.deps` (wired by chat.js).
-
 const replayMessage = (...a) => chatRuntime.deps.replayMessage(...a);
 const activeSessionId = () => chatRuntime.deps.activeSessionId();
 const enqueueTurn = (...a) => chatRuntime.deps.enqueueTurn(...a);
@@ -137,17 +129,7 @@ function decorateCodeBlocks(root) {
   }
 }
 
-// Imperative markdown render for the streaming island only: the
-// committed bubbles render through the `Markdown` component in the
-// view, but the island's vnode has no children, so per-token
-// `innerHTML` writes here never fight the vdom. The re-attach block
-// below only matters for the island (6c-3 replaces it with bubble
-// sub-components).
 export function applyMarkdown(bubbleEl, text) {
-  // Cache the raw markdown source on the bubble so the A9 copy
-  // button always has the latest text after a streaming
-  // re-render that wiped innerHTML. Stored on the element
-  // itself (not a child) so the cache survives the reset.
   bubbleEl._rawText = text;
   bubbleEl.innerHTML = markdownToHtml(text);
   decorateSafeLinks(bubbleEl);
@@ -210,11 +192,6 @@ export function ensureReplayButton(bubbleEl) {
   return btn;
 }
 
-// 6c-3: bubble actions are record-driven — the messages view dispatches
-// `nagent:message-action` / `nagent:message-edit` CustomEvents (one
-// delegated click listener on the host) and chat.js routes them here.
-// No DOM expandos, no per-bubble listeners on committed bubbles.
-
 export function copyMessageById(messageId) {
   const rec = findViewMessage(messageId);
   if (!rec) return false;
@@ -258,8 +235,7 @@ export function cancelEditById(messageId) {
   if (!rec) return;
   rec.editing = false;
   rec.editError = "";
-  // Re-read the persisted record so the cancel path shows whatever is
-  // on disk (an edit committed from another tab shows up here).
+
   const sid = rec.sessionId || store.chat.sessionId;
   const h = loadHistory(sid);
   const histRec = h.find((m) => m.id === messageId);
@@ -288,10 +264,7 @@ export async function commitEditById(messageId, newText) {
     h[idx].version = updated.version;
     const truncated = h.slice(0, idx + 1);
     saveHistory(sessionId, truncated);
-    // The await above can resolve after the user switched to another
-    // session — only re-render / re-queue when this session is still
-    // the one on screen, otherwise the old session's bubbles would
-    // bleed into the new chat's pane.
+
     if (store.chat.sessionId === sessionId) {
       reloadActiveSessionIntoStore(sessionId);
       enqueueTurn(() => streamReply(sessionId, trimmed));
@@ -364,10 +337,7 @@ export async function regenerateLastAssistant() {
     inf.controller.abort();
     await new Promise((r) => setTimeout(r, 0));
   }
-  // Drop the last assistant from local history FIRST so the
-  // user sees immediate visual feedback AND the upcoming
-  // `streamReply` (which bails when the last history entry is
-  // not a user turn) sees a clean tail.
+
   const h = loadHistory(sid);
   let removedAny = false;
   for (let i = h.length - 1; i >= 0; i--) {
@@ -398,9 +368,6 @@ export async function regenerateLastAssistant() {
       throw new Error(`regenerate failed: HTTP ${resp.status} ${body}`);
     }
   } catch (e) {
-    // Non-fatal: the local delete above already cleared the
-    // bubble, and the next streamReply will POST a fresh
-    // assistant turn so the table stays consistent.
     console.warn("chat.js: regenerate HTTP failed; local delete already applied", e);
   }
   for (let i = h.length - 1; i >= 0; i--) {
@@ -412,9 +379,6 @@ export async function regenerateLastAssistant() {
   }
 }
 
-// Schedule a markdown re-render of `bubbleEl` for the next animation
-// frame. If a render is already pending, the call is a no-op — the
-// pending render will use the latest `accumulated` text by closure.
 export function scheduleMarkdownRender(bubbleEl, getText) {
   if (bubbleEl.dataset.mdPending === "1") return;
   bubbleEl.dataset.mdPending = "1";
@@ -423,15 +387,6 @@ export function scheduleMarkdownRender(bubbleEl, getText) {
     applyMarkdown(bubbleEl, getText());
   });
 }
-
-// ---- Store-driven message list ---------------------------------------------
-//
-// 6c-2/6c-3: `appendBubble` no longer appends DOM — it builds a view
-// record and pushes it into `store.chat.messages` (the keyed v-for
-// source of truth); `chat-messages-view.js` renders it as a composition
-// of bubble sub-components. The streaming assistant reply is the
-// exception: `beginStream` parks it in `store.chat.streaming` (the
-// imperative island) so per-token renders never re-patch the list.
 
 export function beginStream(sessionId, model) {
   const id = mintMessageId();
@@ -494,16 +449,11 @@ export function appendBubble(role, text, {
     }
     renderSessionList();
     refreshExportMenuVisibility(activeSessionId());
-    // Fire-and-forget mirror to the server (the localStorage
-    // copy stays the source of truth until the round-trip
-    // returns; a transient failure is retried on the next
-    // page load via the migration shim).
+
     appendMessageToServer(sid, {
       id, role, content: text, model,
     }).then((assignedId) => {
       if (assignedId && assignedId !== id) {
-        // Server minted a different id: update the store record +
-        // the history row so the next read uses the server id.
         const rec = findViewMessage(id);
         if (rec) rec.id = assignedId;
         const h = loadHistory(sid);
@@ -532,10 +482,6 @@ export function appendError(text) {
   scrollMessagesToBottom();
 }
 
-// Load a session's history into the store. The view's watcher fires on
-// the `rev` bump; the keyed v-for re-renders the bubbles from the
-// records, so this function itself only owns the data swap (plus the
-// export-menu affordance, which does not need the bubble DOM).
 export function renderHistory(sessionId) {
   loadSessionIntoStore(sessionId);
   refreshExportMenuVisibility(activeSessionId() || sessionId);
@@ -641,14 +587,11 @@ async function pickModelAndRetry(buttonEl, sessionId, requestedModelId) {
   })();
   if (lastUserIdx < 0) return;
   const userText = history[lastUserIdx].content || "";
-  // Drop the picker bubble — its content was diagnostic only. When
-  // it is the streaming island, clear the island through the store.
+
   const bubble = buttonEl.closest(".chat-message");
   if (bubble && bubble === window.__nagentChatMessages?.streamEl?.()) {
     setStreaming(null);
   } else if (bubble) {
-    // Committed bubbles are vdom-owned — never remove() them (detaching a
-    // Vue node crashes the next patch); splice the record from the store.
     const mid = bubble.getAttribute("data-message-id");
     const rec = mid ? findViewMessage(mid) : null;
     if (rec) {
@@ -659,10 +602,6 @@ async function pickModelAndRetry(buttonEl, sessionId, requestedModelId) {
   await streamReply(sessionId, userText);
 }
 
-// The Discussion-mode voice oscilloscope (§4.10) lives as a direct
-// child of `#chat-messages`; the Vue view captures the element before
-// mount and re-pins it to the end after every render, so this helper
-// only matters for imperative appends outside the v-for.
 export function ensureInlineVoiceGraphAtEnd() {
   const host = document.getElementById("chat-messages");
   if (!host) return;
@@ -703,7 +642,7 @@ export async function maybeFetchLinkPreview(sessionId, messageId, text) {
   }
   if (!preview || typeof preview !== "object") return;
   if (!preview.title && !preview.description && !preview.site_name) return;
-  // The view renders the card from `rec.linkPreview` — no DOM writes.
+
   const history = loadHistory(sessionId);
   const idx = history.findIndex((m) => m.id === messageId);
   if (idx !== -1) {

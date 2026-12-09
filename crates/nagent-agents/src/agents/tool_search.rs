@@ -82,7 +82,6 @@ impl ToolSearchAgent {
         }
     }
 
-    /// Uniform constructor for the static factory table.
     pub fn from_config(config: ToolSearchAgentConfig) -> Self {
         Self {
             config,
@@ -266,10 +265,6 @@ fn parse_args(args: &Value, default_top_k: usize) -> Result<ParsedArgs, AgentErr
     }
     Ok(ParsedArgs { query, top_k })
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

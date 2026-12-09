@@ -33,7 +33,6 @@ pub enum Tag {
 }
 
 impl Tag {
-    /// Try to convert a raw byte into a [`Tag`].
     pub fn from_u8(byte: u8) -> Option<Self> {
         match byte {
             0x01 => Some(Self::AudioFrame),
@@ -52,7 +51,7 @@ impl Tag {
 /// Single audio segment emitted by the client after client-side VAD.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioFrame {
-    /// Mono PCM Float32 LE samples, 16 kHz. Length is `n_samples`.
+    /// Mono PCM Float32 LE samples, 16 kHz.
     pub samples: Vec<f32>,
 }
 
@@ -131,7 +130,6 @@ pub struct BackendInfo {
     pub gpu_backend: String,
 }
 
-/// Errors produced by the codec.
 #[derive(Debug, thiserror::Error)]
 pub enum CodecError {
     #[error("frame is empty")]
@@ -142,7 +140,6 @@ pub enum CodecError {
     Postcard(#[from] postcard::Error),
 }
 
-/// All payload types that can travel over the wire.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Payload {
     Audio(AudioFrame),
@@ -156,7 +153,6 @@ pub enum Payload {
 }
 
 impl Payload {
-    /// The tag byte that prefixes this payload on the wire.
     pub fn tag(&self) -> Tag {
         match self {
             Self::Audio(_) => Tag::AudioFrame,
@@ -170,8 +166,6 @@ impl Payload {
         }
     }
 
-    /// Deserialize the trailing bytes of a frame into the variant struct
-    /// selected by `tag`.
     fn from_tagged(tag: Tag, tail: &[u8]) -> Result<Self, CodecError> {
         let payload = match tag {
             Tag::AudioFrame => Self::Audio(postcard::from_bytes(tail)?),
@@ -213,7 +207,6 @@ pub fn encode_frame(payload: &Payload) -> Result<Vec<u8>, CodecError> {
     Ok(buf)
 }
 
-/// Convenience wrapper: encode a specific payload variant.
 pub fn encode<T: Into<Payload>>(payload: T) -> Result<Vec<u8>, CodecError> {
     encode_frame(&payload.into())
 }

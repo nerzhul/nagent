@@ -116,7 +116,6 @@ impl Credentials {
     }
 }
 
-/// Per-user scoped view over [`Credentials`].
 #[derive(Debug, Clone)]
 pub struct ScopedCredentials {
     inner: Credentials,
@@ -139,13 +138,10 @@ impl ScopedCredentials {
         self.inner.upsert(self.user_id, service_id, fields).await
     }
 
-    /// Remove every configured field for one `(user, service)`.
     pub async fn delete_service(&self, service_id: &str) -> Result<u64, Error> {
         self.inner.delete_service(self.user_id, service_id).await
     }
 
-    /// Insert-or-update the supplied fields without touching the
-    /// service's other rows — see [`Credentials::merge_fields`].
     pub async fn merge_fields(
         &self,
         service_id: &str,
@@ -156,8 +152,6 @@ impl ScopedCredentials {
             .await
     }
 
-    /// Delete only the listed fields of one `(user, service)` —
-    /// see [`Credentials::delete_fields`].
     pub async fn delete_fields(
         &self,
         service_id: &str,
@@ -168,14 +162,10 @@ impl ScopedCredentials {
             .await
     }
 
-    /// List every `field_key` currently configured for
-    /// `(user, service)`. Used by `GET /api/integrations/:id`.
     pub async fn list_field_keys(&self, service_id: &str) -> Result<Vec<String>, Error> {
         self.inner.list_field_keys(self.user_id, service_id).await
     }
 
-    /// Fetch the `(nonce, ciphertext)` row for `(user, service,
-    /// field)`. Returns `None` when the field is not configured.
     pub async fn fetch(
         &self,
         service_id: &str,

@@ -442,7 +442,6 @@ mod tests {
         assert!(!token_needs_refresh(Some(&future), now));
         assert!(token_needs_refresh(Some(&soon), now));
         assert!(token_needs_refresh(Some(&past), now));
-        // Missing / malformed values never trigger a refresh.
         assert!(!token_needs_refresh(None, now));
         assert!(!token_needs_refresh(Some(""), now));
         assert!(!token_needs_refresh(Some("not-a-date"), now));

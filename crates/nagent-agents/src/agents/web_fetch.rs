@@ -357,8 +357,6 @@ impl WebFetchAgent {
     }
 }
 
-// ---- Argument parsing ----------------------------------------------------
-
 #[derive(Debug, Default)]
 struct ParsedArgs {
     url: String,
@@ -386,17 +384,6 @@ fn parse_args(args: &Value) -> Result<ParsedArgs, AgentError> {
         timeout_ms,
     })
 }
-
-// ---- Network policy ------------------------------------------------------
-//
-// `is_addr_allowed` and `host_matches_allowlist` now live in
-// `crate::agents::egress`  so every network agent shares
-// the same SSRF policy. `host_matches_allowlist` is already
-// imported at the module head (line 50); the test module below
-// imports `is_addr_allowed` so the unit tests that exercise the
-// predicate directly can reach it.
-
-// ---- HTML / text handling ------------------------------------------------
 
 /// Extract `(title, markdown)` from a (possibly malformed) HTML body.
 ///
@@ -442,7 +429,6 @@ fn extract_html_text(html: &str) -> (String, String) {
             i += 1;
             continue;
         }
-        // Parse the tag.
         let end = lower_bytes[i..]
             .iter()
             .position(|&b| b == b'>')
@@ -458,9 +444,7 @@ fn extract_html_text(html: &str) -> (String, String) {
             .find(|c: char| c.is_whitespace() || c == '/' || c == '>')
             .unwrap_or(lower_raw.trim_start().len());
         let tag = lower_raw.trim_start()[..tag_name_end].trim();
-        let self_closing = raw.trim_end().ends_with('/');
 
-        // Handle structural tags.
         match tag {
             "title" => {
                 in_title = true;
@@ -578,13 +562,9 @@ fn extract_html_text(html: &str) -> (String, String) {
             in_title = false;
         }
 
-        if self_closing {
-            // no children
-        }
         i = post_tag_i;
     }
 
-    // Trim trailing whitespace and collapse 3+ blank lines into 2.
     let mut cleaned = String::with_capacity(out.len());
     let mut blanks = 0usize;
     for line in out.lines() {
@@ -625,7 +605,6 @@ fn attr_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
         let end = rest.find(quote as char)?;
         Some(&rest[..end])
     } else {
-        // Bareword value — read until whitespace or `>`.
         let end = after
             .find(|c: char| c.is_whitespace() || c == '>')
             .unwrap_or(after.len());
@@ -662,8 +641,6 @@ fn format_bytes(n: usize) -> String {
         format!("{:.1} {}", size, UNITS[unit])
     }
 }
-
-// ---- Tests ---------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

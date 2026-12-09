@@ -22,9 +22,6 @@
 
 use nagent_db::NewAuthEvent;
 
-/// A short URL-extraction helper used by the integration
-/// tests to strip the `http://` prefix from a wiremock URI
-/// before matching it against the operator's allowlist.
 fn host_of(uri: &str) -> String {
     uri.trim_start_matches("http://")
         .trim_start_matches("https://")
@@ -40,10 +37,6 @@ fn host_of_strips_scheme() {
     assert_eq!(host_of("https://cloud.example.com"), "cloud.example.com");
 }
 
-/// Audit row schema for the probe endpoint, exercised
-/// directly via `nagent_db::Events::record`. Validates the
-/// `_host:<host>` companion row the probe writes alongside
-/// the outcome row.
 #[test]
 fn probe_audit_schema_is_grep_friendly() {
     use nagent_server::probe::ProbeOutcome;
@@ -59,26 +52,17 @@ fn probe_audit_schema_is_grep_friendly() {
         ProbeOutcome::UpstreamError,
         ProbeOutcome::BadRequest,
     ] {
-        // The as_str() output is the audit kind suffix.
-        // The full kind is `caldav_probe_<suffix>`. Every
-        // suffix is lowercase + underscore (no spaces,
-        // no hyphens that break grep).
         let s = outcome.as_str();
         assert!(!s.is_empty());
         assert!(s.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
     }
 }
 
-/// Verify the probe-state newtype compiles with the
-/// `CalDavConfig` impl. Catches a future regression where
-/// the `ProbeConfig` trait loses a method signature.
 #[test]
 fn caldav_config_implements_probe_config() {
     use nagent_server::config::agents::CalDavConfig;
     use nagent_server::probe::ProbeConfig;
     let cfg = CalDavConfig::default();
-    // The five trait methods. Touching each one ensures
-    // the trait surface is stable.
     assert_eq!(cfg.service_id(), "caldav");
     assert_eq!(cfg.audit_kind_prefix(), "caldav_probe");
     let _ = cfg.allowlist();
@@ -86,9 +70,6 @@ fn caldav_config_implements_probe_config() {
     let _ = cfg.max_body_bytes();
 }
 
-/// The audit row shape used by `write_probe_audit` includes
-/// `target_service = "caldav"` so an operator can filter
-/// audit rows by service.
 #[test]
 fn audit_row_target_service_is_caldav() {
     let ev = NewAuthEvent {
@@ -145,9 +126,6 @@ fn allowlist_suffix_glob_matches_subdomains() {
     ));
 }
 
-/// `host_of` is the same helper the probe handler uses to
-/// strip a wiremock URI down to the bare host for the
-/// allowlist match. Pin the contract.
 #[test]
 fn host_of_handles_ipv4_with_port() {
     let host = host_of("http://127.0.0.1:9999");
@@ -160,11 +138,6 @@ fn host_of_handles_https_no_port() {
     assert_eq!(host, "cloud.example.com");
 }
 
-/// Cross-user isolation: two `UserContext`s with different
-/// `user_id` values cannot see each other's secrets through
-/// the same resolver. The test relies on the agents crate
-/// helper that the chat agents use to build their
-/// `CalDavClient` per-call.
 #[test]
 fn user_context_user_id_is_scoped_per_request() {
     use nagent_agents::UserContext;
@@ -179,12 +152,6 @@ fn user_context_user_id_is_scoped_per_request() {
     );
 }
 
-/// The CalDAV LLM tool surface is exactly three agents.
-/// `caldav_list_calendars`, `caldav_update_event`, and
-/// `caldav_delete_event` must not exist as LLM-callable
-/// tools. The check below calls `AgentRegistry::iter` and
-/// asserts the only CalDAV-prefixed tools are the five
-/// legitimate ones (list / get / create / update / delete).
 #[test]
 fn agent_registry_contains_exactly_five_caldav_tools() {
     use nagent_agents::AgentRegistry;

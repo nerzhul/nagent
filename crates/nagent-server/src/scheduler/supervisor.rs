@@ -144,10 +144,9 @@ async fn run_scheduled(
 /// Shared launch path for the `run-now` route and the supervisor:
 /// resolve the task (blueprint + graph + stored params), then start a
 /// run with the given trigger. `permit` comes from the caller's
-/// semaphore (background slots for the scheduler, interactive slots
-/// for run-now? — no: run-now is a manual trigger but goes through
-/// the background semaphore so it cannot bypass the headless budget;
-/// see `routes::run_now_handler`).
+/// semaphore — both the supervisor and `run-now` draw from the
+/// background slots, so a manual trigger cannot bypass the headless
+/// budget (see `routes::run_now_handler`).
 pub(crate) async fn launch_task_run(
     store: &nagent_db::Db,
     user_id: Uuid,

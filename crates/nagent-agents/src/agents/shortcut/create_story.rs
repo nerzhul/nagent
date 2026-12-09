@@ -600,7 +600,6 @@ impl Agent for CreateStoryAgent {
         let tasks = parse_tasks(&args)?;
         let link = parse_link(&args)?;
 
-        // 1. Template resolution.
         let templates = load_templates(ctx).await?;
         let template = match args.get("template").and_then(|v| v.as_str()) {
             Some(t) if !t.trim().is_empty() => {
@@ -623,7 +622,6 @@ impl Agent for CreateStoryAgent {
             _ => None,
         };
 
-        // 2. story_type: arg > template > ask the user (never guess).
         let story_type = parse_enum(&args, "story_type", STORY_TYPES, "")?;
         let story_type = if !story_type.is_empty() {
             story_type
@@ -646,7 +644,6 @@ impl Agent for CreateStoryAgent {
             ));
         };
 
-        // 3. Description: arg > template (with placeholder substitution).
         let description = match args.get("description").and_then(|v| v.as_str()) {
             Some(d) if !d.trim().is_empty() => d.trim().to_string(),
             _ => template
@@ -655,20 +652,15 @@ impl Agent for CreateStoryAgent {
                 .unwrap_or_default(),
         };
 
-        // 4. Labels: template + args, merged.
         let labels = merge_labels(template, parse_labels(&args)?);
 
-        // 5. Team → group_id.
         let team_arg = args.get("team").and_then(|v| v.as_str());
         let (group_id, team_info) = resolve_team(&self.client, ctx, team_arg).await?;
 
-        // 6. Project → project_id (explicit arg only; no saved default).
         let project_id = parse_optional_id(&args, "project_id")?;
 
-        // 7. Owner → owner_ids (the caller's own member).
         let owner_id = resolve_owner_id(&self.client, ctx).await;
 
-        // 8. Epic: explicit arg, else BM25 auto-classification.
         let epic_id_arg = parse_optional_id(&args, "epic_id")?;
         let auto_epic = args
             .get("auto_epic")
@@ -690,11 +682,6 @@ impl Agent for CreateStoryAgent {
         };
         let epic_id = epic_id_arg.or(auto_epic_id);
 
-        // 9. Workflow state: explicit arg > saved
-        //    `default_workflow_state` > first `unstarted` state of
-        //    the saved `default_workflow` (by position) > omitted
-        //    entirely (Shortcut then uses the team's default initial
-        //    state).
         let workflow_state_arg = parse_optional_id(&args, "workflow_state_id")?;
         let default_workflow = load_default_workflow(ctx).await?;
         let (workflow_state_id, workflow_state_info) = if let Some(id) = workflow_state_arg {
@@ -835,8 +822,6 @@ impl Agent for CreateStoryAgent {
         // (and refreshed once on 401) before the POST ships.
         let story = self.client.create_story(ctx, &body).await?;
 
-        // 10. Writes invalidate the cached story lists so the next
-        // `shortcut_list_backlog` / dashboard poll re-fetches.
         self.client
             .cache_invalidate_prefix(ctx.user_id(), "api_list_stories");
         self.client
@@ -964,8 +949,6 @@ mod tests {
             json!(["feature", "bug", "chore"])
         );
         assert_eq!(schema["properties"]["auto_epic"]["default"], true);
-        // The description must tell the LLM to write the story
-        // content in the configured Shortcut language.
         let desc = agent.description();
         assert!(
             desc.contains("configured Shortcut language"),
@@ -1113,7 +1096,6 @@ mod tests {
             }
             other => panic!("expected NeedsConfirmation, got {other:?}"),
         }
-        // Session override stays allowed (trait default).
         assert!(agent.allow_session_override());
     }
 }

@@ -1,18 +1,3 @@
-// nagent — Sandboxes tab + composer pill (plan 1796759253278).
-//
-// Per-user filesystem dev sandboxes, CRUD-only in v1 (no file
-// explorer, no preview). The tab is gated on the `/api/features`
-// `sandboxes` flag (server `[sandboxes].enabled`) via
-// `__nagentMode.setSandboxesEnabled`, same pattern as the Stories /
-// PRs tabs.
-//
-// The composer pill (`#chat-sandbox-wrap` next to the model picker)
-// persists the selection server-side on the chat session
-// (`PATCH /v1/chat/session/:sid {sandbox}`) and `chat/stream.js`
-// sends it as `body.sandbox` (id only, never a path) on every turn.
-// If the selected sandbox is deleted, the pill falls back to
-// "No sandbox".
-
 import { getServerSessionId } from "/static/chat/server-session.js";
 import { subscribeFeatures, feature } from "/static/chat/features.js";
 
@@ -21,12 +6,12 @@ const GH_ACCOUNTS_PATH = "/api/integrations/github/accounts";
 const reposPath = (id) => `${LIST_PATH}/${encodeURIComponent(id)}/repos`;
 const clonePath = (id) => `${LIST_PATH}/${encodeURIComponent(id)}/clone`;
 
-let sandboxes = [];          // [{id, name, root, size_bytes, created_at}]
+let sandboxes = [];          
 let enabled = false;
-let cachedSessionId = null;  // server session id the pill state was loaded for
-let selectedId = "";         // currently selected sandbox id ("" = none)
-let ghAccounts = null;       // cached [{name, username, is_default}] from the accounts endpoint
-const openDetails = new Set(); // sandbox ids whose repos/clone panel is open
+let cachedSessionId = null;  
+let selectedId = "";         
+let ghAccounts = null;       
+const openDetails = new Set(); 
 
 const $ = (id) => document.getElementById(id);
 
@@ -79,8 +64,6 @@ function escapeHtml(s) {
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
   ));
 }
-
-// ---- list rendering --------------------------------------------------------
 
 function renderList() {
   const tbody = $("sandbox-list");
@@ -152,8 +135,6 @@ function renderList() {
     }
   }
 }
-
-// ---- repos panel: clone form + cloned-repo list (plan 1796827409303) -------
 
 function buildDetailRow(sb) {
   const tr = document.createElement("tr");
@@ -308,8 +289,7 @@ async function cloneRepo(sb, values, form) {
     message = `Clone failed${detail}`;
     isError = true;
   }
-  // Set after the refreshes: refreshSandboxes() re-renders the open
-  // detail row, which would wipe a status set beforehand.
+
   setDetailStatus(sb, message, isError);
   if (submit) submit.disabled = false;
 }
@@ -452,15 +432,12 @@ async function deleteSandbox(sb) {
   }
 }
 
-// ---- CRUD actions ----------------------------------------------------------
-
 async function refreshSandboxes() {
   const body = await apiFetch(LIST_PATH, "GET");
   sandboxes = (body && body.data) || [];
   renderList();
   renderPillOptions();
-  // A deleted selection falls back to "No sandbox" (and is persisted
-  // on the session best-effort).
+
   if (selectedId && !sandboxes.some((s) => s.id === selectedId)) {
     selectedId = "";
     renderPill();
@@ -472,8 +449,6 @@ async function createSandbox(name) {
   await apiFetch(LIST_PATH, "POST", { name });
   await refreshSandboxes();
 }
-
-// ---- composer pill ---------------------------------------------------------
 
 function renderPillOptions() {
   const sel = $("chat-sandbox");
@@ -523,9 +498,6 @@ async function persistSessionSandbox(idOrNull) {
   cachedSessionId = sid;
 }
 
-/// Sandbox id to send as `body.sandbox` on the next chat turn
-/// (`null` = none). Refreshes the cached session selection when the
-/// active server session changed.
 export async function currentSandboxIdForSend() {
   if (!enabled) return null;
   const sid = await getServerSessionId();
@@ -534,15 +506,6 @@ export async function currentSandboxIdForSend() {
   return selectedId || null;
 }
 
-// ---- wiring ----------------------------------------------------------------
-
-// The composer pill lives inside `#chat-form`, which is a Vue mount
-// (chat-composer-view.js): the mount replaces the form's children, so
-// `#chat-sandbox` only exists in its final form after
-// `nagent:composer-mounted`. Wire on that event (plus a direct call
-// for the already-mounted case); the `__nagentWired` expando is
-// per-element, so the pre-mount node and the post-mount node are each
-// wired exactly once.
 function wirePill() {
   const sel = $("chat-sandbox");
   if (!sel || sel.__nagentWired) return;
@@ -560,13 +523,6 @@ function wirePill() {
   renderPill();
 }
 
-// `#sandbox-create-form` lives inside `#app-shell-template`, which
-// auth.js clones into `#app-root` only on `app-shell-mounted` — at
-// module load time the form is not in the document yet, so the
-// submit wiring must re-run when the shell lands. The
-// `__nagentWired` expando is per-element: the pre-mount node and
-// each post-clone node are wired exactly once (same pattern as the
-// composer pill above).
 function wireCreateForm() {
   const form = $("sandbox-create-form");
   if (!form || form.__nagentWired) return;

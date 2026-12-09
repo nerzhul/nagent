@@ -41,8 +41,6 @@ pub struct OidcConfig {
 }
 
 impl OidcConfig {
-    /// Stub: always returns Ok so the file is at least parseable.
-    /// Production wiring is deferred to a follow-up.
     pub fn is_valid(&self) -> bool {
         !self.issuer.is_empty() && !self.client_id.is_empty() && !self.redirect_url.is_empty()
     }
@@ -143,9 +141,6 @@ pub async fn build_state(
     })
 }
 
-// Helper used by `AuthError::Internal` formatting — keeps the
-// `let _ = session` pattern that the original implementation
-// required for cookie construction visible to future maintainers.
 #[allow(dead_code)]
 fn _silence_session_import() {
     let _ = session::new_csrf_token;

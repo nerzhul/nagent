@@ -23,7 +23,7 @@ async fn fresh_store() -> (DocumentStore, nagent_db::Db) {
 
 #[allow(dead_code)]
 async fn fresh_store_with_keys(key: Option<Arc<CredentialsKey>>) -> (DocumentStore, nagent_db::Db) {
-    let _ = key; // forward-compat: callers that opt into encryption pass the key
+    let _ = key;
     let cfg = AuthConfig {
         enabled: true,
         backends: vec![],
@@ -47,7 +47,6 @@ async fn fresh_store_with_keys(key: Option<Arc<CredentialsKey>>) -> (DocumentSto
     let store = nagent_db::Db::connect(&opts)
         .await
         .expect("sqlite in-memory store must connect");
-    // Run the migrations so `uploaded_documents` exists.
     store.migrate().await.expect("migrations must run");
     let doc_store = DocumentStore::new(
         store.clone(),
@@ -124,7 +123,6 @@ async fn read_document_happy_path_returns_extracted_text() {
     assert!(parsed["data"]["text"].as_str().unwrap().contains("Hello"));
     assert_eq!(parsed["data"]["truncated"], false);
 
-    // Clean up the cache dir.
     let _ = std::fs::remove_dir_all(&cache_dir);
 }
 
@@ -136,10 +134,8 @@ async fn read_document_happy_path_returns_extracted_text() {
 /// `pdf_extract`'s "Invalid file trailer" check).
 fn build_minimal_pdf(text: &str) -> Vec<u8> {
     use std::fmt::Write;
-    // Compose the body first so we can measure each object
-    // header's byte offset for the `xref` table.
     let mut head = String::new();
-    head.push_str("%PDF-1.4\n%\u{e2}\u{e3}\u{cf}\u{d3}\n"); // binary marker
+    head.push_str("%PDF-1.4\n%\u{e2}\u{e3}\u{cf}\u{d3}\n");
 
     let mut offsets: Vec<usize> = Vec::with_capacity(5);
     offsets.push(head.len());
@@ -323,9 +319,6 @@ async fn read_document_pdf_round_trips_through_extractor() {
             "round-trip.pdf",
             "application/pdf",
             pdf_bytes.len() as u64,
-            // Upload-route would have written the real extracted
-            // count; for the regression we just need a sensible
-            // placeholder so the row insert does not error.
             25,
             None,
             file_path.to_string_lossy().as_ref(),
@@ -356,7 +349,6 @@ async fn read_document_pdf_round_trips_through_extractor() {
          re-extract, got: {text:?}"
     );
 
-    // Clean up the cache dir.
     let _ = std::fs::remove_dir_all(&cache_dir);
 }
 
@@ -431,7 +423,6 @@ async fn read_document_other_session_scope_is_unknown() {
         err,
         nagent_server::agents::AgentError::InvalidArguments(_)
     ));
-    // Session A CAN see it.
     let ok = agent
         .invoke(
             &ctx_with_session(session_a),
@@ -464,8 +455,6 @@ async fn read_document_file_missing_on_disk_returns_agent_failed() {
     ));
     std::fs::create_dir_all(cache_dir.join("ab/cd")).unwrap();
     let file_path = cache_dir.join("ab/cd").join(format!("{doc_id}.txt"));
-    // Create + delete so the DB row has a path but the file is
-    // already gone.
     std::fs::write(&file_path, "vanishing").unwrap();
     std::fs::remove_file(&file_path).unwrap();
 
@@ -528,19 +517,10 @@ async fn read_document_without_session_id_returns_invalid_arguments() {
 
 #[tokio::test]
 async fn read_document_truncates_long_text() {
-    // Build a fresh store with a tiny max_extracted_chars cap.
-    // We use the same `fresh_store` helper so the migrations run
-    // automatically; only the cap differs.
     let (base_store, _auth) = fresh_store().await;
     let short_store = DocumentStore::new(
         {
-            // Same underlying AuthStore handle, just wrapped with
-            // a tiny cap so the truncation path fires.
-            // SAFETY: we re-derive a small `AuthStore` from the
-            // helper by re-using the `_auth` (which we drop the
-            // wider-cap handle from).
             let _ = base_store;
-            // Get a fresh auth store for the truncated doc.
             let cfg = AuthConfig {
                 enabled: true,
                 backends: vec![],
@@ -642,10 +622,6 @@ async fn read_document_invalid_page_range_is_rejected() {
             json!({ "name": Uuid::new_v4().to_string(), "page_range": "abc" }),
         )
         .await;
-    // The unknown-doc check fires first; we just want to make
-    // sure the page_range validation doesn't crash. The error is
-    // either InvalidArguments (unknown doc) or a clear
-    // page-range message.
     assert!(err.is_err());
 }
 
@@ -733,11 +709,6 @@ async fn read_document_resolves_filename_to_uploaded_doc() {
     let session_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     let doc_id = Uuid::new_v4();
-    // Seed a row AND a stub file on disk so the legacy read
-    // path can decode the bytes — the row-level fields (size,
-    // page count, original_name) are what the filename path
-    // resolves on, the file contents are what the read pipeline
-    // returns.
     let tmp = std::env::temp_dir().join(format!(
         "nagent-filename-resolve-{}-{}",
         std::process::id(),
@@ -773,7 +744,6 @@ async fn read_document_resolves_filename_to_uploaded_doc() {
 
     let ctx = ctx_with_session_and_user(session_id, user_id);
 
-    // 1) UUID lookup still works (existing contract preserved).
     let by_uuid = agent
         .invoke(&ctx, json!({ "name": doc_id.to_string() }))
         .await
@@ -783,7 +753,6 @@ async fn read_document_resolves_filename_to_uploaded_doc() {
         "UUID lookup payload must include the doc UUID; got: {by_uuid}"
     );
 
-    // 2) Filename lookup returns the SAME row.
     let by_name = agent
         .invoke(&ctx, json!({ "name": "report.txt" }))
         .await
@@ -863,7 +832,6 @@ async fn read_document_blocks_cross_user_reads() {
     let agent = ReadDocumentAgent::new(Arc::new(nagent_server::agents::StoreDocumentSource::new(
         doc_store, None, None,
     )));
-    // user B tries to read user A's doc via the same session.
     let ctx = UserContext::for_chat_session(
         user_b,
         ServiceRegistry::empty().into_arc(),
@@ -879,7 +847,6 @@ async fn read_document_blocks_cross_user_reads() {
         err,
         nagent_server::agents::AgentError::InvalidArguments(_)
     ));
-    // user A CAN read its own doc.
     let ctx_a = UserContext::for_chat_session(
         user_a,
         ServiceRegistry::empty().into_arc(),
@@ -939,7 +906,6 @@ async fn read_document_blocks_disk_path_escape() {
     std::fs::create_dir_all(&outside_dir).unwrap();
     let outside_file = outside_dir.join("secret.txt");
     std::fs::write(&outside_file, "TOP SECRET").unwrap();
-    // Symlink inside cache_dir pointing outside.
     let link = cache_dir.join("ab/cd/escape.txt");
     std::os::unix::fs::symlink(&outside_file, &link).unwrap();
 
@@ -1008,16 +974,10 @@ const FIVE_STEPS_PDF: &[u8] = include_bytes!("fixtures/five_steps_perform_2009.p
 
 #[tokio::test]
 async fn read_document_real_pdf_with_malformed_cmap_extracts_cleanly() {
-    // Sanity check: the fixture is the expected PDF.
     let doc = lopdf::Document::load_mem(FIVE_STEPS_PDF).expect("load");
     let pages = doc.get_pages();
     assert_eq!(pages.len(), 55, "fixture must be 55 pages");
 
-    // Drive the real `pages::extract_pages` path — the same one
-    // the upload route runs in production. Every page must extract
-    // to real text (no `UNREADABLE_PAGE_MARKER`), proving that
-    // pdf-extract's `adobe-cmap-parser` recovers the CMap lopdf
-    // 0.34 chokes on.
     let key = CredentialsKey::from_bytes([0x77; 32]);
     let tmp = std::env::temp_dir().join(format!(
         "nagent-doc-real-pdf-{}-{}",
@@ -1049,7 +1009,6 @@ async fn read_document_real_pdf_with_malformed_cmap_extracts_cleanly() {
         "preview should contain real document content, got: {preview:?}"
     );
 
-    // The page blobs decrypt to real text, not the unreadable marker.
     let text =
         nagent_server::documents::pages::read_pages(&dir, &key, 1, 1).expect("read must decrypt");
     assert!(
@@ -1110,9 +1069,6 @@ async fn read_document_pdf_returns_real_page_count() {
         .expect("PDF read must succeed");
     let parsed: serde_json::Value = serde_json::from_str(&result).expect("json");
     let summary = parsed["summary"].as_str().expect("summary");
-    // The summary must contain the real page count (1 page, not
-    // "?") because the per-page store sets `page_count` at
-    // extract time.
     assert!(
         summary.contains("1 pages"),
         "expected summary to show 1 pages, got: {summary}"
@@ -1125,11 +1081,6 @@ async fn read_document_pdf_returns_real_page_count() {
 
 #[tokio::test]
 async fn read_document_pdf_page_range_returns_only_target_pages() {
-    // Bypass the lopdf extractor (see `upload_pdf` doc for the
-    // rationale): seed the per-page store with a single page so
-    // the range-mode wire shape can be exercised end-to-end.
-    // The unit test in `pages.rs` covers the multi-page lopdf
-    // round-trip.
     let pdf_bytes = build_minimal_pdf("range-mode-page-body");
     let key = Arc::new(CredentialsKey::from_bytes([0x42; 32]));
     let (doc_store, _auth) = fresh_store_with_keys(Some(key.clone())).await;
@@ -1192,8 +1143,6 @@ async fn read_document_pdf_page_range_returns_only_target_pages() {
 
 #[tokio::test]
 async fn read_document_pdf_page_range_exceeds_cap_is_rejected() {
-    // Per-call cap is 1 — even a 2-page range must be rejected
-    // with InvalidArguments so the LLM gets a recoverable hint.
     let pdf_bytes = build_minimal_pdf("range-cap-test");
     let key = Arc::new(CredentialsKey::from_bytes([0x33; 32]));
     let (doc_store, _auth) = fresh_store_with_keys(Some(key.clone())).await;
@@ -1214,8 +1163,6 @@ async fn read_document_pdf_page_range_exceeds_cap_is_rejected() {
     )
     .await;
 
-    // Re-build a store with `max_pages_per_call = 1` so the cap
-    // path fires.
     let capped_store = DocumentStore::new(
         doc_store.db().clone(),
         100_000,
@@ -1351,7 +1298,6 @@ async fn read_document_overview_reports_unreadable_pages() {
     let session_id = Uuid::new_v4();
     let doc_id = Uuid::new_v4();
 
-    // Build the per-page store on disk + insert the row.
     let cache_dir = std::env::temp_dir().join(format!(
         "nagent-doc-unreadable-{}-{}",
         std::process::id(),
@@ -1371,7 +1317,6 @@ async fn read_document_overview_reports_unreadable_pages() {
             .unwrap_or("doc")
     ));
     std::fs::create_dir_all(&pages_root).unwrap();
-    // Write the unreadable-page marker as the only page.
     let sealed = nagent_server::credentials::crypto::encrypt(
         &key,
         nagent_server::documents::pages::UNREADABLE_PAGE_MARKER,
@@ -1382,7 +1327,6 @@ async fn read_document_overview_reports_unreadable_pages() {
     combined.extend_from_slice(&sealed.nonce);
     combined.extend_from_slice(&sealed.ciphertext);
     std::fs::write(&page_path, &combined).unwrap();
-    // And the meta.bin that says "1 page, 1 unreadable".
     let meta = nagent_server::documents::pages::PagesIndex::Indexed {
         page_count: 1,
         unreadable_pages: 1,
@@ -1441,8 +1385,6 @@ async fn read_document_overview_reports_unreadable_pages() {
         "hint must point at the root cause: {hint}"
     );
 
-    // A range-mode call on the unreadable page must also surface
-    // a clearer hint so the LLM does not loop on it.
     let result = agent
         .invoke(
             &ctx,

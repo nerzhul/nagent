@@ -27,10 +27,6 @@ const CLIENT_TOKEN: &str = "ghp_client_token_0000000000000002";
 const BAD_TOKEN: &str = "ghp_bad_token_00000000000000000003";
 const ALL_TOKENS: &[&str] = &[DEFAULT_TOKEN, CLIENT_TOKEN, BAD_TOKEN];
 
-// ---------------------------------------------------------------------------
-// Loopback fixture — routes per `Authorization: Bearer <token>`
-// ---------------------------------------------------------------------------
-
 struct Fixture {
     addr: std::net::SocketAddr,
     requests: Arc<Mutex<Vec<(String, String)>>>,
@@ -273,10 +269,6 @@ fn route(target: &str, auth: &str) -> (u16, &'static str, String, Vec<(String, S
     }
 }
 
-// ---------------------------------------------------------------------------
-// App boot
-// ---------------------------------------------------------------------------
-
 async fn temp_store() -> nagent_db::Db {
     let cfg = nagent_server::config::AuthConfig {
         enabled: true,
@@ -309,9 +301,6 @@ struct Harness {
     user_id: Uuid,
 }
 
-/// Boot a test app with auth + the github ServiceDef + accounts / api
-/// / probe-repo routers mounted, the loopback fixture as
-/// `[agents.github].base_url`, and `max_accounts` configurable.
 async fn boot(fx: &Fixture, max_accounts: usize, seed_vault: bool) -> Harness {
     use nagent_agents::ServiceRegistry;
     use nagent_agents::github_service::GITHUB_SERVICE;
@@ -510,8 +499,6 @@ async fn send(
     (status, json)
 }
 
-/// Read + decrypt one vault row straight from the store (test-side
-/// inspection of what the endpoints persisted).
 async fn vault_plaintext(h: &Harness, field: &str) -> Option<String> {
     use secrecy::ExposeSecret;
     let row = h
@@ -533,17 +520,12 @@ async fn vault_plaintext(h: &Harness, field: &str) -> Option<String> {
     Some(plain.expose_secret().to_string())
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn accounts_crud_masking_and_refusals() {
     let fx = Fixture::start().await;
     let h = boot(&fx, 8, true).await;
     let mut seen = Seen::new();
 
-    // GET with only the default PAT: one "default" account, token-free.
     let (status, body) = get(&h, &mut seen, "/api/integrations/github/accounts").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["default_account"], "default");
@@ -557,7 +539,6 @@ async fn accounts_crud_masking_and_refusals() {
         "the accounts list must never carry a token (AGENTS.md §6)"
     );
 
-    // Add a named account — the fixture answers /user per token.
     let (status, body) = send(
         &h,
         &mut seen,
@@ -573,7 +554,6 @@ async fn accounts_crud_masking_and_refusals() {
     assert_eq!(body["account"]["username"], "clientbot");
     assert_eq!(body["account"]["scopes"], "repo");
 
-    // GET now lists both; still token-free.
     let (status, body) = get(&h, &mut seen, "/api/integrations/github/accounts").await;
     assert_eq!(status, StatusCode::OK);
     let names: Vec<&str> = body["accounts"]
@@ -584,7 +564,6 @@ async fn accounts_crud_masking_and_refusals() {
         .collect();
     assert_eq!(names, ["default", "client-a"]);
 
-    // Re-POST the same name → update.
     let (status, body) = send(
         &h,
         &mut seen,
@@ -596,7 +575,6 @@ async fn accounts_crud_masking_and_refusals() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["updated"], true);
 
-    // Invalid names / empty token / bad token.
     let (status, _) = send(
         &h,
         &mut seen,
@@ -644,7 +622,6 @@ async fn accounts_crud_masking_and_refusals() {
         "401 hint surfaces: {body}"
     );
 
-    // DELETE "default" is refused.
     let (status, _) = send(
         &h,
         &mut seen,
@@ -655,7 +632,6 @@ async fn accounts_crud_masking_and_refusals() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Point default_account at client-a, then refuse to delete it.
     let (status, _) = send(
         &h,
         &mut seen,
@@ -682,7 +658,6 @@ async fn accounts_crud_masking_and_refusals() {
         "cannot delete the default account"
     );
 
-    // Repoint to default, then delete succeeds.
     let (status, _) = send(
         &h,
         &mut seen,
@@ -705,7 +680,6 @@ async fn accounts_crud_masking_and_refusals() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["accounts"].as_array().unwrap().len(), 1);
 
-    // Deleting an unknown name → 404.
     let (status, _) = send(
         &h,
         &mut seen,
@@ -722,7 +696,6 @@ async fn accounts_crud_masking_and_refusals() {
 #[tokio::test]
 async fn accounts_cap_is_enforced() {
     let fx = Fixture::start().await;
-    // max_accounts = 2 → two extra accounts fit, the third is refused.
     let h = boot(&fx, 2, true).await;
     let mut seen = Seen::new();
 
@@ -750,7 +723,6 @@ async fn accounts_cap_is_enforced() {
         body["error"].as_str().unwrap().contains("max_accounts"),
         "cap error names the limit, not the blob: {body}"
     );
-    // Updating an existing name still works at the cap.
     let (status, body) = send(
         &h,
         &mut seen,
@@ -771,7 +743,6 @@ async fn prs_dashboard_aggregates_across_accounts_with_account_filter() {
     let h = boot(&fx, 8, true).await;
     let mut seen = Seen::new();
 
-    // Add the client account through the dedicated endpoint.
     let (status, body) = send(
         &h,
         &mut seen,
@@ -782,7 +753,6 @@ async fn prs_dashboard_aggregates_across_accounts_with_account_filter() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Default (?account=all): both repos resolve, rows tagged.
     let (status, body) = get(&h, &mut seen, "/api/integrations/github/prs").await;
     assert_eq!(status, StatusCode::OK, "{}", body);
     assert_eq!(body["data"]["account"], "all");
@@ -794,13 +764,9 @@ async fn prs_dashboard_aggregates_across_accounts_with_account_filter() {
         .collect();
     assert_eq!(by_repo.get("octo/hello"), Some(&"default"));
     assert_eq!(by_repo.get("client/api"), Some(&"client-a"));
-    // Merged by updated_at desc: client PR (11-26) before default (11-24).
     assert_eq!(prs[0]["repo"], "client/api");
     assert_eq!(prs[1]["repo"], "octo/hello");
 
-    // The fan-out really used per-account tokens: the fixture saw the
-    // client token on /repos/client/api and the default token on
-    // /repos/octo/hello.
     let reqs = fx.requests();
     assert!(
         reqs.iter()
@@ -815,7 +781,6 @@ async fn prs_dashboard_aggregates_across_accounts_with_account_filter() {
         "default repo must be fetched with the default token: {reqs:?}"
     );
 
-    // ?account=client-a narrows to the client account.
     let (status, body) = get(
         &h,
         &mut seen,
@@ -829,7 +794,6 @@ async fn prs_dashboard_aggregates_across_accounts_with_account_filter() {
     assert_eq!(prs[0]["repo"], "client/api");
     assert_eq!(prs[0]["account"], "client-a");
 
-    // ?account=default narrows to the default account.
     let (status, body) = get(
         &h,
         &mut seen,
@@ -848,7 +812,6 @@ async fn prs_dashboard_aggregates_across_accounts_with_account_filter() {
     let err = body["error"].as_str().unwrap();
     assert!(err.contains("nope") && err.contains("client-a") && err.contains("default"));
 
-    // Owners endpoints take ?account= too.
     let (status, body) = get(&h, &mut seen, "/api/integrations/github/owners").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = get(&h, &mut seen, "/api/integrations/github/owners?account=all").await;
@@ -884,8 +847,6 @@ async fn probe_repo_records_the_owning_account() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // The client repo is invisible to the default token: the probe
-    // must fan out and record client-a as the owner.
     let (status, body) = send(
         &h,
         &mut seen,
@@ -899,14 +860,12 @@ async fn probe_repo_records_the_owning_account() {
     assert_eq!(body["account"], "client-a");
     assert_eq!(body["repo"]["full_name"], "client/api");
 
-    // The mapping is persisted into the `github.repo_accounts` blob.
     let blob = vault_plaintext(&h, "repo_accounts")
         .await
         .expect("repo_accounts row");
     let map: serde_json::Value = serde_json::from_str(&blob).unwrap();
     assert_eq!(map["client/api"], "client-a", "persisted map: {blob}");
 
-    // The default repo resolves to the default account.
     let (status, body) = send(
         &h,
         &mut seen,
@@ -967,7 +926,6 @@ async fn accounts_blob_is_stored_encrypted() {
         !raw.contains(CLIENT_TOKEN) && !raw.contains("client-a"),
         "the stored blob must be AES-256-GCM ciphertext, not plaintext JSON"
     );
-    // And it decrypts to valid JSON with the entry.
     let blob = vault_plaintext(&h, "accounts").await.expect("decrypt");
     let defs = nagent_github::parse_accounts(&blob, 8).expect("parse");
     assert_eq!(defs.len(), 1);
@@ -1007,7 +965,6 @@ async fn accounts_orgs_selection_and_probe_orgs() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    // Add an account WITH an org selection (deduped case-insensitively).
     let (status, body) = send(
         &h,
         &mut seen,
@@ -1022,7 +979,6 @@ async fn accounts_orgs_selection_and_probe_orgs() {
     assert_eq!(status, StatusCode::OK, "add with orgs: {body}");
     assert_eq!(body["account"]["orgs"], serde_json::json!(["ClientOrg"]));
 
-    // GET lists the orgs on the row.
     let (status, body) = get(&h, &mut seen, "/api/integrations/github/accounts").await;
     assert_eq!(status, StatusCode::OK);
     let acc = body["accounts"]
@@ -1066,7 +1022,6 @@ async fn accounts_orgs_selection_and_probe_orgs() {
     let defs = nagent_github::parse_accounts(&blob, 8).expect("parse");
     assert_eq!(defs[0].orgs, vec!["otherorg".to_string()]);
 
-    // Neither token nor orgs → 400. Invalid org name → 400.
     let (status, _) = send(
         &h,
         &mut seen,
@@ -1095,8 +1050,6 @@ async fn owners_union_mode_lists_selected_orgs_and_routes_repos_to_their_account
     let h = boot(&fx, 8, true).await;
     let mut seen = Seen::new();
 
-    // Select orgs for the default account through the generic PUT
-    // (`default_orgs` is a declared, echoed field).
     let (status, _) = send(
         &h,
         &mut seen,
@@ -1107,7 +1060,6 @@ async fn owners_union_mode_lists_selected_orgs_and_routes_repos_to_their_account
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    // Named account serving the clientorg org.
     let (status, _) = send(
         &h,
         &mut seen,
@@ -1147,8 +1099,6 @@ async fn owners_union_mode_lists_selected_orgs_and_routes_repos_to_their_account
     assert_eq!(entry("clientorg")["account"], "client-a");
     assert_eq!(owners.len(), 3);
 
-    // Repos of clientorg resolve to the client-a account → the
-    // upstream /user/repos call carries CLIENT_TOKEN.
     let (status, body) = get(
         &h,
         &mut seen,
@@ -1164,7 +1114,6 @@ async fn owners_union_mode_lists_selected_orgs_and_routes_repos_to_their_account
         fx.requests()
     );
 
-    // The caller's own login resolves to the default account.
     let (status, _) = get(&h, &mut seen, "/api/integrations/github/owners/octo/repos").await;
     assert_eq!(status, StatusCode::OK);
     assert!(
@@ -1175,7 +1124,6 @@ async fn owners_union_mode_lists_selected_orgs_and_routes_repos_to_their_account
         "self repos must be fetched with the default token"
     );
 
-    // An org no account selected → 404, no upstream call.
     let before = fx.requests().len();
     let (status, body) = get(
         &h,
@@ -1190,7 +1138,6 @@ async fn owners_union_mode_lists_selected_orgs_and_routes_repos_to_their_account
         "no upstream call for an uncovered org"
     );
 
-    // Explicit ?account= still forces one account (live list).
     let (status, body) = get(
         &h,
         &mut seen,

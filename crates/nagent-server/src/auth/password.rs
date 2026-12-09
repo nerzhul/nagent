@@ -159,8 +159,6 @@ pub async fn verify_password_bounded(
     .map_err(AuthError::Internal)
 }
 
-// ---- HTTP handlers ---------------------------------------------------------
-
 /// `POST /api/auth/login/password` — body:
 /// `{ "email": "...", "password": "..." }`.
 ///
@@ -514,7 +512,6 @@ mod tests {
         let hash = hash_password("hunter2", 19_456, 2, 1).expect("hash must succeed");
         assert!(verify_password("hunter2", &hash).expect("verify"));
         assert!(!verify_password("hunter3", &hash).expect("verify"));
-        // Stored as bytes — verify_password accepts a slice.
         assert!(!verify_password("", &hash).expect("verify"));
     }
 
@@ -530,7 +527,6 @@ mod tests {
 
     #[test]
     fn argon2_verify_rejects_garbage_input() {
-        // Garbage that does not parse as a PHC string.
         assert!(verify_password("hunter2", b"not-a-phc-string").is_err());
     }
 }

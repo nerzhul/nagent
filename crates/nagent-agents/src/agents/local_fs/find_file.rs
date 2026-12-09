@@ -26,13 +26,11 @@ use super::{
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
-/// Default cap on the number of matches returned.
 const DEFAULT_MAX_MATCHES: usize = 1000;
 /// Hard bound on collected matches during the walk, so the mtime
 /// sort stays memory-bounded on huge trees (the walk stops there).
 const HARD_COLLECT_CAP: usize = 10_000;
 
-/// `local_find` agent. Holds the shared sandbox + caps.
 #[derive(Clone)]
 pub struct FindFileAgent {
     inner: LocalFs,
@@ -136,8 +134,6 @@ impl Agent for FindFileAgent {
             mtime_secs: u64,
         }
 
-        // Iterative DFS; collect matches until the hard cap so the
-        // mtime sort below stays bounded.
         let mut matches: Vec<Match> = Vec::new();
         let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.clone(), String::new(), 0)];
         let mut skipped_symlink = 0usize;
@@ -208,8 +204,6 @@ impl Agent for FindFileAgent {
                     }
                     continue;
                 }
-                // Regular file — basename glob applies here. Binary
-                // files are included by name.
                 if !glob_match(pattern, name_str) {
                     continue;
                 }
@@ -224,7 +218,6 @@ impl Agent for FindFileAgent {
             }
         }
 
-        // Most recently modified first.
         matches.sort_by(|a, b| b.mtime_secs.cmp(&a.mtime_secs).then(a.rel.cmp(&b.rel)));
         let collected = matches.len();
         let truncated = collected > max || walk_stopped_early;
@@ -361,7 +354,6 @@ mod tests {
     async fn find_sorts_by_mtime_desc() {
         let tmp = Tmp::new();
         std::fs::write(tmp.0.join("old.txt"), "old\n").unwrap();
-        // Ensure a different mtime.
         std::thread::sleep(std::time::Duration::from_millis(1100));
         std::fs::write(tmp.0.join("new.txt"), "new\n").unwrap();
         let a = agent(&tmp.0);

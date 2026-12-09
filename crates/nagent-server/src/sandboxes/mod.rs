@@ -272,8 +272,8 @@ pub async fn resolve_for_chat(
 }
 
 /// A sandbox resolved for a task/chat run (plan 1796759253278):
-/// canonical root + effective capabilities (global lock ?? user pref
-/// ?? default true).
+/// canonical root + effective capabilities (global config, else the
+/// user pref, else default true).
 #[derive(Debug, Clone)]
 pub struct ResolvedSandbox {
     pub root: PathBuf,

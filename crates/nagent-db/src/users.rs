@@ -18,8 +18,6 @@ use crate::error::Error;
 use crate::pool::AnyPool;
 use crate::types::AuthUserRecord;
 
-/// Backend-agnostic users repository. Dispatch matches the
-/// pattern used by the legacy [`crate::auth::store::AuthStore`].
 #[derive(Debug, Clone)]
 pub enum Users {
     Sqlite(sqlite::SqliteUsers),
@@ -27,7 +25,6 @@ pub enum Users {
 }
 
 impl Users {
-    /// Bind the repository to a shared pool.
     pub fn new(pool: &AnyPool) -> Self {
         match pool {
             AnyPool::Sqlite(p) => Self::Sqlite(sqlite::SqliteUsers::new(p.clone())),
@@ -71,8 +68,6 @@ impl Users {
         }
     }
 
-    /// Update the local password hash for an existing user.
-    /// Returns the updated row count.
     pub async fn set_password(&self, user_id: Uuid, password_hash: &[u8]) -> Result<u64, Error> {
         match self {
             Users::Sqlite(s) => s.set_password(user_id, password_hash).await,
@@ -90,7 +85,6 @@ impl Users {
         }
     }
 
-    /// Delete a user by email. Returns the deleted user id if any.
     pub async fn delete_by_email(&self, email: &str) -> Result<Option<Uuid>, Error> {
         match self {
             Users::Sqlite(s) => s.delete_by_email(email).await,
@@ -108,8 +102,6 @@ impl Users {
         }
     }
 
-    /// List all users, optionally filtered by `provider` prefix.
-    /// Used by `auth list-users`.
     pub async fn list(&self, provider_prefix: Option<&str>) -> Result<Vec<AuthUserRecord>, Error> {
         match self {
             Users::Sqlite(s) => s.list(provider_prefix).await,
@@ -118,13 +110,7 @@ impl Users {
     }
 }
 
-// ---- Per-engine implementations -----------------------------------------
-
 pub(crate) mod sqlite {
-    //! SQLite implementation of [`super::Users`]. Owns the SQL
-    //! previously embedded in
-    //! [`crate::auth::db_sqlite`].
-
     use chrono::{DateTime, Utc};
     use sqlx::{Row, SqlitePool};
     use uuid::Uuid;
@@ -132,7 +118,6 @@ pub(crate) mod sqlite {
     use crate::error::Error;
     use crate::types::AuthUserRecord;
 
-    /// Cheap to clone — the underlying pool is `Arc`-backed.
     #[derive(Clone, Debug)]
     pub struct SqliteUsers {
         pub pool: SqlitePool,
@@ -291,9 +276,6 @@ pub(crate) mod sqlite {
 }
 
 pub(crate) mod postgres {
-    //! Postgres implementation of [`super::Users`]. Owns the SQL
-    //! previously embedded in [`crate::auth::db_postgres`].
-
     use chrono::{DateTime, Utc};
     use sqlx::{PgPool, Row};
     use uuid::Uuid;
@@ -301,7 +283,6 @@ pub(crate) mod postgres {
     use crate::error::Error;
     use crate::types::AuthUserRecord;
 
-    /// Cheap to clone — the underlying pool is `Arc`-backed.
     #[derive(Clone, Debug)]
     pub struct PgUsers {
         pub pool: PgPool,
@@ -454,8 +435,6 @@ pub(crate) mod postgres {
             .unwrap_or_else(|_| Utc::now())
     }
 }
-
-// ---- Tests ---------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

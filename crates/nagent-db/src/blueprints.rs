@@ -18,7 +18,6 @@ use crate::error::Error;
 use crate::pool::AnyPool;
 use crate::types::{BlueprintRow, BlueprintRunRow, NewBlueprint, NewBlueprintRun, RecentRunRow};
 
-/// Map a sqlx unique-constraint violation to [`Error::Conflict`].
 fn conflict_if_unique_violation(err: sqlx::Error, name: &str) -> Error {
     if let sqlx::Error::Database(db_err) = &err {
         let code = db_err.code().map(|c| c.to_string());
@@ -34,10 +33,8 @@ fn conflict_if_unique_violation(err: sqlx::Error, name: &str) -> Error {
     Error::Database(err)
 }
 
-/// Max size of the stored graph JSON accepted by the HTTP layer.
 pub const MAX_GRAPH_BYTES: usize = 256 * 1024;
 
-/// Max size of one run's stored result JSON.
 pub const MAX_RUN_RESULT_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone)]
@@ -115,8 +112,6 @@ impl Blueprints {
         }
     }
 
-    // -- runs ------------------------------------------------------------
-
     pub async fn start_run(
         &self,
         user_id: Uuid,
@@ -184,7 +179,6 @@ impl Blueprints {
         }
     }
 
-    /// Delete the oldest runs of `blueprint_id` beyond `keep` rows.
     pub async fn prune_runs(
         &self,
         user_id: Uuid,
@@ -198,7 +192,6 @@ impl Blueprints {
     }
 }
 
-/// Per-user scoped view over [`Blueprints`].
 #[derive(Debug, Clone)]
 pub struct ScopedBlueprints {
     inner: Blueprints,

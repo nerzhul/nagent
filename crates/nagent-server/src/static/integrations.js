@@ -1,36 +1,6 @@
-// Per-user credentials + server-side agent catalogue UI.
-//
-// The drawer is a single flat list with two flavours of rows:
-//
-// 1. **Agents** (top half) — every server-side tool the LLM can call,
-//    fetched from `/v1/agents`. These are *informational*: the server
-//    ships them preconfigured, the user does not need to fill any
-//    field. Listing them here gives the user a single place to audit
-//    what the chat can actually do, rather than the separate banner
-//    that only mentions names.
-//
-// 3. **Per-user integrations** (bottom half) — `ServiceDef` entries
-//    that DO need per-user credentials, fetched from
-//    `/api/integrations`. Each row carries a "Configure" / "Edit"
-//    button that opens the modal PUT/DELETE flow. CSRF tokens come
-//    from `window.nagentAuth.csrfHeaders()` so the same middleware
-//    that protects every other mutating request also covers us.
-//
-// Auth gate: `/api/integrations*` routes are behind `RequireAuth`
-// and return 401 for anonymous clients. `/v1/agents` is anonymous
-// (same envelope shape — see `chat.js::loadAgentsBanner`). The
-// section is hidden until `window.nagentAuth.getUser()` returns a
-// user, and the open/close listener refreshes the list on toggle.
-
 const SECTION_ID = "chat-integrations";
 const LIST_ID = "chat-integrations-list";
-// Settings tab surface (plan 1790963194218 §2.7). Same data
-// as the chat-coupled drawer, but rendered with the
-// "settings-section" visual weight so users find the
-// "Configure CalDAV" affordance without digging through the
-// Discussion view's Advanced disclosure. The chat drawer
-// stays for the chat-coupled "I can ask the model about X"
-// hint; the Settings tab is the setup entry point.
+
 import { useApi } from "/static/vue-support.js";
 import { mountProbeResults } from "/static/integrations-editor-view.js";
 
@@ -44,11 +14,6 @@ function isAuthed() {
 }
 
 function setSectionVisible(visible) {
-  // `#chat-integrations` is only one section of the environment drawer:
-  // hiding it would leave the dialog openable with an empty body, so
-  // the gate moves to the header button that opens it. The drawer is
-  // closed when the section disappears so a stale panel cannot stay
-  // on screen.
   const el = document.getElementById(SECTION_ID);
   if (el) el.hidden = !visible;
   const trigger = document.getElementById("chat-env-btn");
@@ -71,16 +36,6 @@ async function fetchIntegrations() {
   }
 }
 
-// Fetch a single integration summary, including the decrypted
-// `value` for every non-`Password` field whose `echo_on_edit` flag
-// is `true`. The list endpoint (`GET /api/integrations`)
-// returns no `value` to keep the list cheap — the integrations page
-// only needs `configured` + per-field `filled` to render the
-// settings page. The edit modal does need the saved plaintexts
-// (at minimum the calendar URL for CalDAV) so we re-fetch via
-// the per-id endpoint the moment the user clicks Edit. 404 falls
-// back to `null` so the caller can show a clean "service no
-// longer available" message instead of a raw HTTP error.
 async function fetchIntegration(id) {
   try {
     return await api.get(`/api/integrations/${encodeURIComponent(id)}`);
@@ -90,10 +45,6 @@ async function fetchIntegration(id) {
   }
 }
 
-// The chat drawer list (`#chat-integrations-list`) is rendered by the
-// Vue app in `chat-integrations-drawer.js`; renderList only owns the
-// section visibility and hands the fetched rows over through the
-// `integrations-refresh` event.
 async function renderList() {
   if (!document.getElementById(LIST_ID)) return;
   if (!isAuthed()) {
@@ -116,24 +67,9 @@ async function renderList() {
   document.dispatchEvent(new CustomEvent("integrations-refresh", { detail: { services: data } }));
 }
 
-// ---------------------------------------------------------------------------
-// CalDAV setup-only probe (plan 1790963194218 §2.7).
-//
-// `POST /api/integrations/caldav/probe-calendars` authenticates against
-// the principal URL the user pasted and returns the discovered
-// `<C:calendar/>` resources. The UI lets the user pick one and
-// auto-fills the `url` field with the chosen calendar's href so the
-// chat agents target the right collection.
-// ---------------------------------------------------------------------------
 const CALDAV_SERVICE_ID = "caldav";
 const PROBE_PATH = "/api/integrations/caldav/probe-calendars";
 
-// Plan 1791566269874 — IMAP / SMTP probe endpoints. The wire
-// layer is a follow-up commit (Phases 3 + 5) so v1 returns a
-// 503 with a clear "wire layer not implemented in v1" body;
-// the UI still surfaces a "Test connection" button so the
-// user gets the affordance today and the same affordance will
-// light up the real probe once the wire layer lands.
 const PROBE_PATH_EMAIL_IMAP = "/api/integrations/email_imap/probe";
 const PROBE_PATH_EMAIL_SMTP = "/api/integrations/email_smtp/probe";
 const GITHUB_SERVICE_ID = "github";
@@ -141,10 +77,6 @@ const PROBE_PATH_GITHUB = "/api/integrations/github/probe";
 const SHORTCUT_SERVICE_ID = "shortcut";
 const PROBE_PATH_SHORTCUT = "/api/integrations/shortcut/probe";
 
-// One-line subtitle per service. Sets the user's mental
-// model before they read the field labels. Falls back to a
-// generic "encrypted at rest" line so future ServiceDefs
-// don't render a bare title.
 const MODAL_SUBTITLES = {
   caldav:
     "Connect your personal calendar (Nextcloud, Radicale, Fastmail, iCloud, …). Read + add events only — edit/delete are out of scope for v1.",
@@ -163,9 +95,6 @@ const MODAL_SUBTITLES = {
 const SHORTCUT_OAUTH_START = "/api/auth/login/shortcut/start";
 const SHORTCUT_OAUTH_DISCONNECT = "/api/auth/login/shortcut/disconnect";
 
-// Reads `features.shortcut_oauth` from `GET /api/features` (a fresh
-// fetch per editor open is fine — the integrations drawer opens
-// rarely).
 async function shortcutOauthEnabled() {
   try {
     const body = await api.get("/api/features");
@@ -175,13 +104,6 @@ async function shortcutOauthEnabled() {
   }
 }
 
-// "Connect with Shortcut" / "Disconnect" OAuth buttons in the
-// Shortcut editor. The connect button is a plain navigation to the
-// `/start` route (the browser follows the 302 to Shortcut's
-// authorize page and comes back to our `/callback`). The
-// disconnect button POSTs and reloads so the status pill flips
-// back. Only rendered when the operator enabled
-// `[shortcut_oauth]` (`features.shortcut_oauth === true`).
 async function attachShortcutOauthButtons(form, actions, svc) {
   if (!(await shortcutOauthEnabled())) return;
   const fieldValue = (key) => (svc.fields || []).find((f) => f.key === key)?.value || "";
@@ -216,9 +138,7 @@ async function attachShortcutOauthButtons(form, actions, svc) {
     });
     row.appendChild(disconnect);
   }
-  // Read-only status line for the redirect-managed OAuth fields
-  // (access_token / refresh_token / expiry / … are collected by the
-  // callback, never typed here).
+
   const status = document.createElement("span");
   status.className = "chat-integration-oauth-hint";
   if (oauthOn) {
@@ -231,8 +151,6 @@ async function attachShortcutOauthButtons(form, actions, svc) {
   form.insertBefore(row, actions);
 }
 
-// Surface the OAuth callback redirect (`?shortcut_connected=…` /
-// `?shortcut_error=…`) as a one-shot banner, then clean the URL.
 function showShortcutOauthResultBanner() {
   const params = new URLSearchParams(location.search);
   const connected = params.get("shortcut_connected");
@@ -253,15 +171,6 @@ function showShortcutOauthResultBanner() {
   anchor.parentElement.insertBefore(banner, anchor);
 }
 
-// "Default group" dropdown: the rendered `default_team` text input
-// becomes a hidden input (still submitted by the generic PUT as the
-// raw `{"id","name"}` JSON), and a custom button + popover list the
-// workspace groups with their icon (`display_icon.url`, projected
-// as `icon_url`). Data comes from `GET /api/integrations/shortcut/teams`
-// (vault token) or, before the token is saved, from
-// `POST /api/integrations/shortcut/probe-teams` with the token typed
-// in the form. A native <select> is not used because it cannot render
-// images inside its options.
 function attachShortcutGroupSelect(form) {
   const input = form.querySelector('[data-key="default_team"]');
   if (!input || input.tagName !== "INPUT") return;
@@ -383,7 +292,6 @@ function attachShortcutGroupSelect(form) {
         const body = await api.get("/api/integrations/shortcut/teams").catch(() => null);
         loaded = (body && body.data && body.data.teams) || [];
       } catch {
-        // fall through to the typed-token probe
       }
       if (!loaded || !loaded.length) {
         const token = getTypedToken();
@@ -393,7 +301,7 @@ function attachShortcutGroupSelect(form) {
         }
       }
       groups = loaded || [];
-      // Re-select the saved group on the button label.
+
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
@@ -412,16 +320,6 @@ function attachShortcutGroupSelect(form) {
   load();
 }
 
-
-
-// "Default workflow" dropdown: the rendered `default_workflow` text
-// input becomes a hidden input (still submitted by the generic PUT as
-// the raw `{"id","name"}` JSON), and a custom button + popover lists the
-// workspace workflows. Data comes from
-// `GET /api/integrations/shortcut/workflows` (vault token, `data.workflows`)
-// or, before the token is saved, from
-// `POST /api/integrations/shortcut/probe-workflows` (`body.workflows`).
-// The state dropdown below is scoped to the workflow chosen here.
 function attachShortcutWorkflowSelect(form) {
   const input = form.querySelector('[data-key="default_workflow"]');
   if (!input || input.tagName !== "INPUT") return;
@@ -535,7 +433,6 @@ function attachShortcutWorkflowSelect(form) {
         const body = await api.get("/api/integrations/shortcut/workflows").catch(() => null);
         loaded = (body && body.data && body.data.workflows) || [];
       } catch {
-        // fall through to the typed-token probe
       }
       if (!loaded || !loaded.length) {
         const token = getTypedToken();
@@ -563,15 +460,6 @@ function attachShortcutWorkflowSelect(form) {
   load();
 }
 
-
-// "Default workflow state" dropdown: the rendered
-// `default_workflow_state` text input becomes a hidden input (still
-// submitted by the generic PUT as the raw `{"id","name","category"}`
-// JSON), and a custom button + popover lists the workspace workflow
-// states. Data comes from `GET /api/integrations/shortcut/workflows`
-// (vault token) or, before the token is saved, from
-// `POST /api/integrations/shortcut/probe-workflows` with the token
-// typed in the form. Reuses the `sc-group-select-*` styles.
 function attachShortcutWorkflowStateSelect(form) {
   const input = form.querySelector('[data-key="default_workflow_state"]');
   if (!input || input.tagName !== "INPUT") return;
@@ -621,8 +509,7 @@ function attachShortcutWorkflowStateSelect(form) {
   };
 
   let states = [];
-  // Scope the list to the workflow picked in the `default_workflow`
-  // dropdown above (each flattened state carries `workflow_id`).
+
   const selectedWorkflowId = () => {
     const wfInput = form.querySelector('[data-key="default_workflow"]');
     if (!wfInput || !wfInput.value) return null;
@@ -712,7 +599,6 @@ function attachShortcutWorkflowStateSelect(form) {
         const body = await api.get("/api/integrations/shortcut/workflows").catch(() => null);
         loaded = (body && body.data && body.data.states) || [];
       } catch {
-        // fall through to the typed-token probe
       }
       if (!loaded || !loaded.length) {
         const token = getTypedToken();
@@ -722,7 +608,7 @@ function attachShortcutWorkflowStateSelect(form) {
         }
       }
       states = loaded || [];
-      // Re-select the saved state on the button label.
+
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
@@ -741,7 +627,6 @@ function attachShortcutWorkflowStateSelect(form) {
   load();
 }
 
-
 function attachShortcutTemplatesEditor(form) {
   const field = form.querySelector('[data-key="story_templates"]');
   if (!field || field.tagName !== "INPUT") return;
@@ -756,10 +641,6 @@ function attachShortcutTemplatesEditor(form) {
   field.replaceWith(ta);
 }
 
-// The probe handler never returns 401 — auth rejections from
-// CalDAV are mapped to 502 with the upstream body verbatim. useApi
-// surfaces the JSON `error` field on any non-2xx, and never includes
-// the request payload (which carries the password) in the error.
 async function probeCalendars(principalUrl, username, password) {
   const body = await api.post(PROBE_PATH, {
     principal_url: principalUrl,
@@ -791,15 +672,11 @@ function renderProbeResults(container, calendars, urlField) {
 }
 
 function attachCalDavDiscover(form, modal) {
-  // Pull the three fields the probe needs out of the form.
   const urlField = form.querySelector('input[data-key="url"]');
   const usernameField = form.querySelector('input[data-key="username"]');
   const passwordField = form.querySelector('input[data-key="password"]');
   if (!urlField || !usernameField || !passwordField) return;
 
-  // The URL field is now wrapped in a `.chat-integration-input-group`
-  // by `buildFormField`; we drop the discover button into that
-  // group so the layout reads as a single "URL + action" row.
   const urlGroup = urlField.parentElement;
   if (!urlGroup || !urlGroup.classList.contains("chat-integration-input-group")) {
     return;
@@ -810,9 +687,6 @@ function attachCalDavDiscover(form, modal) {
   discoverBtn.textContent = "Discover";
   urlGroup.appendChild(discoverBtn);
 
-  // Status + results live in a container that we insert right
-  // after the URL field group. Keeps the affordance visually
-  // attached to the URL row without crowding the input.
   const discoverStatus = document.createElement("span");
   discoverStatus.className = "chat-integration-discover-status";
   discoverStatus.setAttribute("role", "status");
@@ -825,20 +699,11 @@ function attachCalDavDiscover(form, modal) {
   );
 
   discoverBtn.addEventListener("click", async () => {
-    // Disable the button while the probe is in flight so a
-    // double-click cannot fire two concurrent requests.
     discoverBtn.disabled = true;
     discoverStatus.textContent = "Probing…";
     discoverStatus.dataset.state = "pending";
     results.replaceChildren();
     try {
-      // The probe needs the principal URL (where the user is
-      // authenticated), not the calendar collection URL. The
-      // `help` text on the URL field says "Use the 'Discover'
-      // button on this form to probe the server and pick the
-      // calendar you want" — the field is initially the
-      // principal URL the user pastes; once they pick a
-      // calendar we overwrite it with the collection href.
       const calendars = await probeCalendars(
         urlField.value.trim(),
         usernameField.value,
@@ -859,55 +724,15 @@ function attachCalDavDiscover(form, modal) {
   });
 }
 
-// ---------------------------------------------------------------------------
-// IMAP / SMTP probe (plan 1791566269874 §1.2 + §2.2).
-//
-// Mirrors `attachCalDavDiscover` so the email connectors get a
-// "Test connection" affordance next to the host field. The
-// probe is read-only — it does NOT save anything to the
-// vault. The user must still hit Save to persist the values;
-// the test only validates the credentials against the
-// operator's `[email].allowlist` + the upstream host / port /
-// TLS posture so a misconfigured row surfaces a clear error
-// BEFORE the user has committed to it.
-//
-// v1 status: the wire layer is a follow-up commit, so the
-// endpoint returns 503 with a clear "wire layer not
-// implemented in v1" body. The button still surfaces the
-// affordance so the UI is stable across the wire-layer
-// follow-up; the same code path lights up automatically
-// when the real probe lands.
-// ---------------------------------------------------------------------------
-// Probe POSTs carry credentials in the payload; the shared useApi
-// error path only ever surfaces the server's `error` field or the
-// HTTP status — never the request body (AGENTS.md §6).
 async function probeEmail(path, payload) {
   return await api.post(path, payload);
 }
 
-// Plan 1791566269874 — IMAP / SMTP probe affordance. The
-// `Test connection` button sits in the actions row (next
-// to Cancel + Save), the status / result panel sits in a
-// card above the actions row. The `tls_mode` field is a
-// `<select>`; when the user changes the TLS mode, the
-// port field is auto-filled with the canonical default
-// for that mode + protocol (993 / 143 for IMAP, 465 / 587
-// for SMTP) so a user who is not familiar with the port
-// matrix does not have to look it up. The auto-fill only
-// kicks in when the port field is empty OR matches one of
-// the other modes' defaults — a custom port is preserved.
-
-/// Default ports per (protocol, tls_mode) tuple.
 const EMAIL_DEFAULT_PORTS = {
   email_imap: { implicit: 993, starttls: 143, none: 143 },
   email_smtp: { implicit: 465, starttls: 587, none: 587 },
 };
 
-/// Set of canonical port values per protocol. Used by
-/// the TLS→port auto-fill to decide whether a stale
-/// port value is a leftover from another mode (and
-/// therefore safe to overwrite) or a custom value the
-/// user typed (and therefore preserved).
 const EMAIL_KNOWN_PORTS = Object.fromEntries(
   Object.entries(EMAIL_DEFAULT_PORTS).map(([proto, by_mode]) => [
     proto,
@@ -915,14 +740,6 @@ const EMAIL_KNOWN_PORTS = Object.fromEntries(
   ]),
 );
 
-/// Wire the TLS→port auto-fill. The `tls_mode` field
-/// is a `<select>` with `data-key="tls_mode"`; the
-/// `port` field is a number input with `data-key="port"`.
-/// On every `change` event we look at the current
-/// port: if it is empty or matches one of the *other*
-/// modes' defaults, we replace it with the new mode's
-/// canonical default; otherwise we leave the custom
-/// value alone.
 function attachEmailPortAutofill(form, serviceId) {
   const tls = form.querySelector('[data-key="tls_mode"]');
   const port = form.querySelector('[data-key="port"]');
@@ -942,11 +759,6 @@ function attachEmailPortAutofill(form, serviceId) {
 }
 
 function attachEmailTestButton(form, modal, actions, serviceId) {
-  // The probe needs host / port / username / password /
-  // tls_mode (and `from_address` for SMTP). Pull them
-  // out of the form by `data-key` so a future
-  // ServiceDef that re-orders the fields does not have
-  // to re-thread this helper.
   const field = (key) => form.querySelector(`[data-key="${key}"]`);
   const host = field("host");
   const port = field("port");
@@ -956,23 +768,11 @@ function attachEmailTestButton(form, modal, actions, serviceId) {
   const fromAddress = field("from_address");
   if (!host || !port || !username || !password || !tlsMode) return;
 
-  // The `actions` row is passed in directly so the
-  // function fails fast if the caller forgot to build
-  // it first (the previous version looked it up via
-  // `modal.querySelector` and silently bailed when the
-  // row was not yet in the DOM — that's how the v1
-  // button disappeared from the rendered modal).
   if (!actions) {
     console.warn("attachEmailTestButton: missing actions element");
     return;
   }
 
-  // Insert the "Test connection" button right BEFORE
-  // the Cancel button. The Cancel button is tagged
-  // with `data-action="cancel"` so the lookup is
-  // unambiguous — using `querySelector("button.ghost")`
-  // would also match the test button once it's in the
-  // DOM, creating a circular `insertBefore` no-op.
   const cancelBtn = actions.querySelector('[data-action="cancel"]');
   const testBtn = document.createElement("button");
   testBtn.type = "button";
@@ -984,26 +784,6 @@ function attachEmailTestButton(form, modal, actions, serviceId) {
     actions.appendChild(testBtn);
   }
 
-  // Status + result container live ABOVE the actions row,
-  // not next to the host field. The full-width layout
-  // means a multi-line error message can wrap without
-  // breaking the form's visual rhythm, and the user reads
-  // the status AFTER scrolling past the form — the same
-  // "footer-style" affordance every other settings modal
-  // uses.
-  // Status + result container live ABOVE the actions row,
-  // not next to the host field. The full-width layout
-  // means a multi-line error message can wrap without
-  // breaking the form's visual rhythm, and the user reads
-  // the status AFTER scrolling past the form — the same
-  // "footer-style" affordance every other settings modal
-  // uses.
-  //
-  // The panel is created LAZILY on the first probe —
-  // creating it up-front would leave an empty bordered
-  // "results" container visible before the user clicks
-  // the button (the empty-bar bug the v1.1 screenshot
-  // caught).
   let probePanel = null;
   let status = null;
   let results = null;
@@ -1029,21 +809,12 @@ function attachEmailTestButton(form, modal, actions, serviceId) {
   const label = serviceId === "email_smtp" ? "SMTP" : "IMAP";
 
   testBtn.addEventListener("click", async () => {
-    // Disable the button while the probe is in flight so a
-    // double-click cannot fire two concurrent requests. The
-    // user can re-enable it by editing any field.
     testBtn.disabled = true;
     const panel = ensureProbePanel();
     panel.status.textContent = `Testing ${label} connection…`;
     panel.status.dataset.state = "pending";
     panel.results.replaceChildren();
-    // Build the request body from the form's current
-    // values. The server-side validator checks the host /
-    // port / allowlist / TLS posture and replies with a
-    // structured error; the catch below surfaces the
-    // server's `error` field verbatim so a misconfigured
-    // `[email].allowlist` or a bad host surfaces a clear
-    // message rather than a generic "probe failed".
+
     const portNum = parseInt(port.value, 10);
     if (!host.value.trim() || !Number.isFinite(portNum) || portNum <= 0) {
       testBtn.disabled = false;
@@ -1091,11 +862,6 @@ function attachEmailTestButton(form, modal, actions, serviceId) {
   });
 }
 
-/// Render the list of mailboxes the IMAP probe discovered.
-/// Each row shows the mailbox name + an `EXISTS` count when
-/// the server returned one. Empty / failure states are
-/// handled by the caller (the status line already says
-/// "no mailboxes" / "probe failed").
 function renderProbeMailboxList(container, mailboxes) {
   if (!container.__probeMounted) {
     container.__probeMounted = true;
@@ -1112,18 +878,10 @@ function renderProbeMailboxList(container, mailboxes) {
   });
 }
 
-// The PAT travels in the request body only; useApi's error path
-// surfaces just the server `error` field or the HTTP status.
 async function probeGithub(personalAccessToken) {
   return await api.post(PROBE_PATH_GITHUB, { personal_access_token: personalAccessToken });
 }
 
-// Plan 1795686864347 — the GitHub `dashboard_repos` field is managed
-// through the dedicated repo picker (github-repo-picker.js): it lists
-// the orgs the saved PAT belongs to and lets the user tick repos.
-// The field itself stays a hidden input holding the JSON array so the
-// generic form submit still picks it up unchanged; the button opens
-// the picker, which saves through its own PUT and syncs this input.
 function attachGithubReposPickerButton(form) {
   const field = form.querySelector('[data-key="dashboard_repos"]');
   if (!field) return;
@@ -1146,19 +904,10 @@ function attachGithubReposPickerButton(form) {
   }
 }
 
-// Plan 1795793328177 — the GitHub `accounts` vault field is a
-// multi-token JSON blob managed ONLY through the dedicated endpoints
-// below (GET/POST /api/integrations/github/accounts, DELETE
-// …/accounts/:name). The generic form submit never carries the blob
-// (`accounts` is in `managed_fields`), and tokens are write-only in
-// this UI: never pre-filled, never echoed back (AGENTS.md §6).
 const GITHUB_ACCOUNTS_PATH = "/api/integrations/github/accounts";
 const GITHUB_PROBE_ORGS_PATH = "/api/integrations/github/probe-orgs";
 const GITHUB_OWNERS_PATH = "/api/integrations/github/owners";
 
-// Live org logins visible to one configured account (used to feed the
-// org checkbox list of that account). `?account=<name>` returns the
-// account's live owner list; self is excluded.
 async function fetchGithubOwnerOrgLogins(account) {
   const body = await githubAccountsApi(
     `${GITHUB_OWNERS_PATH}?account=${encodeURIComponent(account)}`,
@@ -1170,9 +919,6 @@ async function fetchGithubOwnerOrgLogins(account) {
     .map((o) => o.login);
 }
 
-// Render a checkbox list of org logins into `container`; `selected`
-// pre-checks. `onChange(picked)` fires on every toggle with the
-// current selection (original casing preserved).
 function renderOrgCheckboxes(container, available, selected, onChange) {
   container.replaceChildren();
   const selectedLower = new Set((selected || []).map((s) => s.toLowerCase()));
@@ -1200,9 +946,6 @@ function renderOrgCheckboxes(container, available, selected, onChange) {
   emit();
 }
 
-// Object-body convention: useApi serializes `body` and sets the JSON
-// content type itself. Errors surface the server `error` field or the
-// HTTP status, never the request payload (which may carry a token).
 async function githubAccountsApi(path, options) {
   return await api.request(path, options);
 }
@@ -1211,18 +954,7 @@ async function fetchGithubAccounts() {
   return await githubAccountsApi(GITHUB_ACCOUNTS_PATH, { method: "GET" });
 }
 
-// Renders the "Connected accounts" section of the GitHub editor:
-// the account list (name, @login, scopes, default badge) with
-// add / edit-token / remove per account, plus the "Default account"
-// selector. The selector replaces the plain `default_account` text
-// input inside the form so the generic submit persists it through
-// the normal PUT; everything token-shaped goes through the dedicated
-// endpoints above.
 function attachGithubAccountsSection(form, actions, _svc) {
-  // Swap the rendered `default_account` text input for a <select>
-  // fed by the accounts endpoint. The submit handler walks every
-  // form control with a data-key, so the select keeps that key and
-  // rides the generic PUT.
   const defaultInput = form.querySelector('[data-key="default_account"]');
   const defaultSelect = document.createElement("select");
   defaultSelect.name = "default_account";
@@ -1231,21 +963,14 @@ function attachGithubAccountsSection(form, actions, _svc) {
   if (defaultInput && defaultInput.closest(".chat-integration-field")) {
     defaultInput.replaceWith(defaultSelect);
     if (!defaultInput.value) {
-      // Unset: pre-select "default" once options arrive.
     } else {
       defaultSelect.dataset.saved = defaultInput.value;
     }
   } else {
-    // Field missing from the ServiceDef (older server): still render
-    // the section, just without the selector swap.
     form.appendChild(defaultSelect);
   }
   if (window.nagentCombo) window.nagentCombo.enhance(defaultSelect, { filter: true });
 
-  // Same swap for `default_orgs`: the declared Text input becomes a
-  // hidden input carrying the JSON array (so the generic submit ships
-  // it), plus a checkbox list fed by the default account's live
-  // owner list. The checkboxes write the hidden input on every change.
   const defaultOrgsInput = form.querySelector('[data-key="default_orgs"]');
   let defaultOrgsHidden = null;
   if (defaultOrgsInput && defaultOrgsInput.closest(".chat-integration-field")) {
@@ -1271,7 +996,6 @@ function attachGithubAccountsSection(form, actions, _svc) {
   list.className = "gh-accounts-list";
   section.appendChild(list);
 
-  // Add-account row: name + write-only token input.
   const addRow = document.createElement("div");
   addRow.className = "gh-accounts-add";
   const nameInput = document.createElement("input");
@@ -1299,8 +1023,6 @@ function attachGithubAccountsSection(form, actions, _svc) {
   addRow.appendChild(addBtn);
   section.appendChild(addRow);
 
-  // Org checkboxes for the account being added (fed by probe-orgs
-  // with the token typed above).
   const addOrgsBox = document.createElement("div");
   addOrgsBox.className = "gh-org-picker";
   section.appendChild(addOrgsBox);
@@ -1410,11 +1132,6 @@ function attachGithubAccountsSection(form, actions, _svc) {
         top.appendChild(label);
         li.appendChild(top);
 
-        // Org editor for this account: checkboxes fed by the account's
-        // live owner list. For "default" the pick writes the hidden
-        // `default_orgs` input (saved by the generic form submit); for
-        // named accounts a Save button POSTs {name, orgs} without a
-        // token (the saved token is kept).
         const orgsEditor = document.createElement("div");
         orgsEditor.className = "gh-org-picker";
         orgsEditor.hidden = true;
@@ -1486,15 +1203,11 @@ function attachGithubAccountsSection(form, actions, _svc) {
         const controls = document.createElement("div");
         controls.className = "gh-accounts-row-controls";
         if (acc.name === "default") {
-          // The "default" account IS the personal access token
-          // field above; the accounts endpoint refuses to
-          // overwrite it, so no token input here.
           const note = document.createElement("span");
           note.className = "gh-accounts-note";
           note.textContent = "Token = the personal access token field above.";
           controls.appendChild(note);
         } else {
-          // Edit = replace the token for this account (write-only).
           const editToken = document.createElement("input");
           editToken.type = "password";
           editToken.placeholder = "new token (write-only)";
@@ -1557,8 +1270,6 @@ function attachGithubAccountsSection(form, actions, _svc) {
         list.appendChild(li);
       }
     } catch (e) {
-      // The accounts endpoint is only mounted with the github-agent
-      // feature; on older servers the section just shows the error.
       setStatus(e.message, "error");
     }
   }
@@ -1573,8 +1284,7 @@ function attachGithubAccountsSection(form, actions, _svc) {
     addBtn.disabled = true;
     try {
       const body = { name, token };
-      // Only send `orgs` when the user actually loaded the org list —
-      // otherwise an update would silently clear a saved selection.
+
       if (addOrgsAvailable.length) body.orgs = [...addOrgsSelected];
       await githubAccountsApi(GITHUB_ACCOUNTS_PATH, {
         method: "POST",
@@ -1598,8 +1308,6 @@ function attachGithubAccountsSection(form, actions, _svc) {
   renderAccounts();
 }
 
-// Tokens travel in the request body only; useApi's error path surfaces
-// just the server `error` field or the HTTP status, never the payload.
 async function probeShortcut(apiToken, username, accessToken) {
   return await api.post(
     PROBE_PATH_SHORTCUT,
@@ -1609,10 +1317,6 @@ async function probeShortcut(apiToken, username, accessToken) {
   );
 }
 
-// Wires the "Test connection" button for the Shortcut editor and
-// returns a `showStatus(text, state)` handle on the probe panel so
-// the caller can also display the identity loaded from the vault
-// (see `loadShortcutIdentity` below).
 function attachShortcutTestButton(form, actions) {
   const tokenField = form.querySelector('[data-key="api_token"]');
   const oauthTokenField = form.querySelector('[data-key="access_token"]');
@@ -1687,17 +1391,12 @@ function attachShortcutTestButton(form, actions) {
   };
 }
 
-// When the Shortcut integration is already configured, load the
-// saved identity from the vault (`GET /api/integrations/shortcut/me`,
-// a pure-API endpoint that reads the token server-side): pre-fill the
-// mention-name field and show "Connected as @jane". The API token is
-// never echoed — only the mention name, same as the probe response.
 async function loadShortcutIdentity(form, actions, svc, probe) {
   if (!svc.configured || !probe) return;
   const usernameField = form.querySelector('[data-key="username"]');
   try {
     const body = await api.get("/api/integrations/shortcut/me").catch(() => null);
-    if (!body) return; // not configured / token rejected — stay quiet
+    if (!body) return; 
     const mention = body?.data?.mention_name;
     if (!mention) return;
     const name = body.data.name ? ` — ${body.data.name}` : "";
@@ -1776,12 +1475,6 @@ function attachGithubTestButton(form, actions) {
   });
 }
 
-// Async wrapper around `openEditor`. Opens the drawer immediately
-// in a loading state so the Edit click always gets visible feedback,
-// then refetches the single integration summary (which decrypts the
-// `echo_on_edit` fields) and pre-fills the open form in place. The
-// list endpoint never populates `field.value` so we cannot reuse
-// the row we already have on hand.
 async function openIntegrationEditor(svc) {
   const handle = await openEditor(svc, { loading: true });
   if (!handle) return;
@@ -1790,17 +1483,11 @@ async function openIntegrationEditor(svc) {
     const fetched = await fetchIntegration(svc.id);
     if (fetched) fresh = fetched;
   } catch (e) {
-    // Network / 5xx — fall back to the list-row snapshot so the
-    // user can still edit (they just won't see the saved URL
-    // until the network recovers). Surface the error to the
-    // console so an operator debugging the page gets a signal.
     console.error(`failed to refetch integration ${svc.id}:`, e);
   }
   handle.prefill(fresh);
   handle.setLoading(false);
-  // Focus the first control only once the real values are in —
-  // focusing a loading field would invite typing into a control
-  // the refetch is about to overwrite.
+
   const first = handle.form.querySelector("input, select, textarea");
   if (first && handle.isOpen()) first.focus();
 }
@@ -1839,10 +1526,7 @@ async function openEditor(svc, opts = {}) {
   const finishClose = () => {
     if (!overlay.isConnected) return;
     overlay.remove();
-    // The host is a persistent body-level Vue mount: it must go back
-    // into the document (hidden), never be detached — a detached host
-    // is invisible to `getElementById`, so the next openEditor would
-    // bail out with a null hook while the refetch still runs.
+
     document.body.appendChild(host);
     host.hidden = true;
     if (previouslyFocused && typeof previouslyFocused.focus === "function") {
@@ -1897,8 +1581,6 @@ async function openEditor(svc, opts = {}) {
   const form = hook.getForm();
   const actions = form ? form.querySelector(".chat-integration-actions") : null;
 
-  // Per-service imperative widgets (probe buttons, OAuth, pickers,
-  // …) attach after the Vue-rendered fields are in the DOM.
   if (svc.id === CALDAV_SERVICE_ID) {
     attachCalDavDiscover(form, drawer);
   }
@@ -1943,9 +1625,6 @@ async function openEditor(svc, opts = {}) {
   };
 }
 
-// The persistent editor host (integrations-editor-view.js) dispatches
-// these document-level events; guarded by window expandos because
-// `document` survives shell re-clones and must not be bound twice.
 if (!window.__nagentIntegrationEditorEventsWired) {
   window.__nagentIntegrationEditorEventsWired = true;
   document.addEventListener("nagent:integration-submit", async (e) => {
@@ -2001,10 +1680,6 @@ async function deleteCredentials(serviceId) {
 }
 
 function bindOpenRefresh() {
-  // The integration rows used to live in a `<details>` and refreshed on
-  // its `toggle` event. They now sit in the environment drawer
-  // (`#chat-env`), which is a plain dialog, so the refresh is driven by
-  // the drawer controller's `draweropen` event instead.
   document.addEventListener("draweropen", (e) => {
     if (e?.detail?.name !== "env") return;
     renderList();
@@ -2012,12 +1687,6 @@ function bindOpenRefresh() {
 }
 
 function refreshOnAuthChange() {
-  // `auth.js` toggles `nagentAuth.getUser()` whenever a login /
-  // logout / probe completes. We poll once a second for the first
-  // few seconds so a cold reload after auth has settled still
-  // surfaces the section. Cheap (a getter + a single boolean
-  // compare) and stops itself once the section has been shown at
-  // least once.
   let attempts = 0;
   const tick = () => {
     attempts += 1;
@@ -2036,9 +1705,6 @@ bindOpenRefresh();
 refreshOnAuthChange();
 showShortcutOauthResultBanner();
 
-// The Settings-tab list (`#settings-integrations-list`) is rendered by
-// the Vue app in `settings-integrations.js`; this handle lets its rows
-// open the same imperative editor drawer implemented above.
 window.__nagentIntegrations = {
   openEditor: openIntegrationEditor,
   renderList,

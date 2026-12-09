@@ -97,7 +97,6 @@ impl std::fmt::Debug for ShortcutApiState {
     }
 }
 
-/// Query string for the story list.
 #[derive(Debug, Deserialize)]
 pub struct ListStoriesQuery {
     /// Free-form Shortcut search text from the dashboard's search
@@ -261,12 +260,9 @@ async fn vault_auth_optional(
     }
 }
 
-/// Cache tool names for the raw `GET /members` / `GET /workflows`
-/// payloads the `defaults` endpoint resolves against.
 const DEFAULTS_MEMBERS_CACHE_TOOL: &str = "api_defaults_members";
 const DEFAULTS_WORKFLOWS_CACHE_TOOL: &str = "api_defaults_workflows";
 
-/// Fetch a raw API list through the client's per-user cache.
 async fn cached_raw_get(
     client: &ShortcutClient,
     auth: &ShortcutAuth,
@@ -344,7 +340,6 @@ pub async fn defaults(
 
     let mut warnings: Vec<String> = Vec::new();
 
-    // group ← saved default_team ({"id","name"}).
     let group = match vault_field_opt(&state, user.id, "default_team").await {
         Some(text) => match nagent_shortcut::parse_default_team(&text) {
             Ok(Some(t)) => serde_json::json!({ "id": t.id, "name": t.name }),
@@ -357,7 +352,6 @@ pub async fn defaults(
         None => Value::Null,
     };
 
-    // workflow ← saved default_workflow ({"id","name"}).
     let workflow = match vault_field_opt(&state, user.id, "default_workflow").await {
         Some(text) => match nagent_shortcut::parse_default_workflow(&text) {
             Ok(Some(w)) => serde_json::json!({ "id": w.id, "name": w.name }),
@@ -424,7 +418,6 @@ pub async fn defaults(
         }
     }
 
-    // owner ← saved username matched against GET /members.
     let mut owner = Value::Null;
     if let Some(username) = vault_field_opt(&state, user.id, "username").await
         && !username.trim().is_empty()
@@ -465,7 +458,6 @@ pub async fn defaults(
         }
     }
 
-    // language ← saved language field (null when unset or "auto").
     let language = match vault_field_opt(&state, user.id, "language").await {
         Some(text) if !text.trim().is_empty() && text.trim() != "auto" => {
             Value::String(text.trim().to_string())
@@ -473,7 +465,6 @@ pub async fn defaults(
         _ => Value::Null,
     };
 
-    // templates ← saved story_templates (JSON array).
     let templates = match vault_field_opt(&state, user.id, "story_templates").await {
         Some(text) => match nagent_shortcut::parse_templates(&text) {
             Ok(arr) => Value::Array(arr),

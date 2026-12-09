@@ -23,7 +23,6 @@ pub fn topo_order(graph: &Graph) -> Result<Vec<String>, String> {
             .or_default()
             .push(e.to.as_str());
     }
-    // Ready set ordered by node index for determinism.
     let index_of: HashMap<&str, usize> = graph
         .nodes
         .iter()

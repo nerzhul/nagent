@@ -174,27 +174,22 @@ mod tests {
 
     #[test]
     fn env_var_beats_toml_for_primitives() {
-        // env Some, toml Some → env wins
         assert_eq!(
             resolve_primitive(Some("99"), Some(8usize), 32usize, "TEST_KNOB").unwrap(),
             99
         );
-        // env None, toml Some → toml wins
         assert_eq!(
             resolve_primitive(None, Some(8usize), 32usize, "TEST_KNOB").unwrap(),
             8
         );
-        // env None, toml None → default wins
         assert_eq!(
             resolve_primitive(None, None::<usize>, 32usize, "TEST_KNOB").unwrap(),
             32
         );
-        // env Some, toml None → env wins
         assert_eq!(
             resolve_primitive(Some("99"), None::<usize>, 32usize, "TEST_KNOB").unwrap(),
             99
         );
-        // Invalid env value is an error, not a silent default.
         let err = resolve_primitive(Some("not-a-number"), Some(8usize), 32usize, "TEST_KNOB")
             .unwrap_err();
         match err {
@@ -205,17 +200,14 @@ mod tests {
 
     #[test]
     fn opt_string_helpers_handle_empty_env() {
-        // env non-empty → wins over TOML
         assert_eq!(
             resolve_opt_string(Some("env-key"), Some("toml-key")),
             Some("env-key".to_string())
         );
-        // env empty → treated as unset, TOML wins
         assert_eq!(
             resolve_opt_string(Some(""), Some("toml-key")),
             Some("toml-key".to_string())
         );
-        // env unset, TOML unset → None
         assert_eq!(resolve_opt_string(None, None), None);
     }
 
@@ -262,7 +254,6 @@ mod tests {
 
     #[test]
     fn csv_helper_trims_and_dedups_blanks() {
-        // env wins over TOML; splits + trims + drops empties
         assert_eq!(
             resolve_csv(
                 Some("a, b , ,c"),
@@ -271,7 +262,6 @@ mod tests {
             ),
             vec!["a".to_string(), "b".to_string(), "c".to_string()]
         );
-        // env unset → TOML wins
         assert_eq!(
             resolve_csv(
                 None,
@@ -280,7 +270,6 @@ mod tests {
             ),
             vec!["x".to_string(), "y".to_string()]
         );
-        // both unset → default wins
         assert_eq!(
             resolve_csv(None, None, vec!["d1".into(), "d2".into()]),
             vec!["d1".to_string(), "d2".to_string()]

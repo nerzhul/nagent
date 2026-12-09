@@ -87,8 +87,6 @@ struct UnitDef {
     from_celsius: Option<fn(f64) -> f64>,
 }
 
-/// Build of the `unit_convert` agent. Stateless — the unit table is
-/// `const` and shared across all invocations.
 #[derive(Clone)]
 pub struct UnitConvertAgent {
     cfg: UnitConvertAgentConfig,
@@ -190,8 +188,6 @@ impl Agent for UnitConvertAgent {
         .expect("json encode"))
     }
 }
-
-// ---- Core conversion ----------------------------------------------------
 
 #[derive(Debug)]
 struct ConvertResult {
@@ -333,8 +329,6 @@ fn unique_category(
     )))
 }
 
-// ---- Unit table ---------------------------------------------------------
-
 struct TableEntry {
     category: Category,
     aliases: &'static [&'static str],
@@ -392,7 +386,6 @@ static KELVIN: UnitDef = UnitDef {
 /// Aliases use the normalised form (lowercase, no trailing `s`).
 /// Symbols are folded by [`normalise`] before lookup.
 const UNIT_TABLE: &[TableEntry] = &[
-    // ---- Length (base = metre) ----
     TableEntry {
         category: Category::Length,
         aliases: &["km", "kilometre"],
@@ -465,7 +458,6 @@ const UNIT_TABLE: &[TableEntry] = &[
             ..LINEAR
         },
     },
-    // ---- Mass (base = kilogram) ----
     TableEntry {
         category: Category::Mass,
         aliases: &["kg", "kilogram"],
@@ -514,7 +506,6 @@ const UNIT_TABLE: &[TableEntry] = &[
             ..LINEAR
         },
     },
-    // ---- Volume (base = litre) ----
     TableEntry {
         category: Category::Volume,
         aliases: &["l", "litre"],
@@ -603,7 +594,6 @@ const UNIT_TABLE: &[TableEntry] = &[
             ..LINEAR
         },
     },
-    // ---- Time (base = second) ----
     TableEntry {
         category: Category::Time,
         aliases: &["ns", "nanosecond"],
@@ -660,7 +650,6 @@ const UNIT_TABLE: &[TableEntry] = &[
             ..LINEAR
         },
     },
-    // ---- Data (base = byte, binary multiples) ----
     TableEntry {
         category: Category::Data,
         aliases: &["b", "byte"],
@@ -741,7 +730,6 @@ const UNIT_TABLE: &[TableEntry] = &[
             ..LINEAR
         },
     },
-    // ---- Speed (base = m/s) ----
     TableEntry {
         category: Category::Speed,
         aliases: &["m/s", "metrepersecond", "mps"],
@@ -782,7 +770,6 @@ const UNIT_TABLE: &[TableEntry] = &[
             ..LINEAR
         },
     },
-    // ---- Area (base = m²) ----
     TableEntry {
         category: Category::Area,
         aliases: &["m2", "squaremetre"],
@@ -839,7 +826,6 @@ const UNIT_TABLE: &[TableEntry] = &[
             ..LINEAR
         },
     },
-    // ---- Temperature (special-cased) ----
     TableEntry {
         category: Category::Temperature,
         aliases: &["celsius"],
@@ -856,8 +842,6 @@ const UNIT_TABLE: &[TableEntry] = &[
         def: &KELVIN,
     },
 ];
-
-// ---- Argument parsing ----------------------------------------------------
 
 #[derive(Debug)]
 struct ParsedArgs {
@@ -924,8 +908,6 @@ fn format_number(v: f64) -> String {
     }
 }
 
-// ---- Tests ---------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -976,7 +958,6 @@ mod tests {
 
     #[test]
     fn lookup_returns_all_matching_categories() {
-        // A clear unambiguous symbol resolves to exactly one entry.
         let hits = lookup("km").unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0, Category::Length);
@@ -1004,7 +985,6 @@ mod tests {
 
     #[test]
     fn convert_km_to_miles_round_trips() {
-        // 1 km → miles → km should be a no-op up to rounding.
         let one_way = convert(1.0, "km", "mile").unwrap();
         let back = convert(one_way.value, "mile", "km").unwrap();
         assert!((back.value - 1.0).abs() < 1e-6);
@@ -1014,7 +994,6 @@ mod tests {
 
     #[test]
     fn convert_miles_to_km_realistic() {
-        // 12 miles in km is the canonical chat-user question.
         let out = convert(12.0, "mile", "km").unwrap();
         // 12 * 1.609344 = 19.312128 km, rounded to 6 dp.
         assert!((out.value - 19.312128).abs() < 1e-6);
@@ -1036,8 +1015,6 @@ mod tests {
 
     #[test]
     fn convert_mib_to_mb_uses_binary_factor() {
-        // The binary prefix surfaces when the user explicitly asks
-        // for it. 1 MiB = 2^20 B = 1.048576 MB.
         let out = convert(1.0, "MiB", "MB").unwrap();
         assert!((out.value - 1.048576).abs() < 1e-6);
     }

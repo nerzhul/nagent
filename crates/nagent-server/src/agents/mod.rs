@@ -500,7 +500,7 @@ impl StoreDocumentSource {
         row: &nagent_db::DocumentRow,
         page_range: Option<PageRange>,
     ) -> Result<DocumentPayload, AgentError> {
-        let _ = page_range; // ignored for non-PDF rows
+        let _ = page_range;
         let cache_dir = self.store.cache_dir();
         let bytes = match crate::documents::storage::safe_disk_read(&row.disk_path, cache_dir) {
             Ok(b) => b,
@@ -806,8 +806,6 @@ pub fn build_registry(
     registry
 }
 
-// ---- Server-side *Config → agents crate *Config adapters ------------------
-//
 // The server-side runtime structs are deliberately identical in shape
 // to the agents crate's plain structs; the `From` impls below let
 // `build_registry` convert the lot with a single `.into()` per field.

@@ -422,10 +422,6 @@ pub async fn disconnect_handler(
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
-// ---------------------------------------------------------------------------
-// Wire helpers
-// ---------------------------------------------------------------------------
-
 struct XTokenResponse {
     access_token: String,
     refresh_token: Option<String>,

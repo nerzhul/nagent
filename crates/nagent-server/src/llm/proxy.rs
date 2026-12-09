@@ -76,13 +76,10 @@ struct ChatRequest {
 /// (`read_document`, `caldav_*`, `x_timeline`, …) — see
 /// [`run_tool_loop`] for the user-scoping consequences.
 ///
-/// an `AuthUser` into the request extensions (production path
-/// when `auth.enabled = true`). `None` when the route is reached
-/// without auth (the `auth.enabled = false` trust boundary, or
-/// direct integration tests). The per-round `UserContext` uses
-/// `Uuid::nil()` when the extension is missing — see
-/// `run_tool_loop` for the user-scoping consequences (per-user
-/// agents surface a clear tool error).
+/// `auth_user` is `None` on the `auth.enabled = false` trust boundary
+/// or in direct integration tests; the per-round `UserContext` then
+/// uses `Uuid::nil()` (per-user agents surface a clear tool error —
+/// see [`run_tool_loop`]).
 // Axum handler: each `State`/extractor is its own parameter, so the
 // 10-argument signature is imposed by the framework's extractor
 // stack, not by a design smell.
@@ -105,9 +102,6 @@ pub async fn chat_completions(
     let req: ChatRequest = serde_json::from_slice(&body)
         .map_err(|e| LlmError::BadRequest(format!("invalid json body: {e}")))?;
 
-    // The proxy only exists to stream; refuse non-streaming requests so
-    // a misconfigured client does not accidentally block on a full
-    // generation.
     match req.stream {
         Some(true) => {}
         Some(false) => {
@@ -166,8 +160,6 @@ pub async fn chat_completions(
         }
     }
 
-    // Override `model` with the configured fallback without disturbing
-    // the rest of the user's payload (messages, temperature, etc.).
     let mut forward_body = serde_json::from_slice::<Value>(&body)
         .map_err(|e| LlmError::BadRequest(format!("invalid json body: {e}")))?;
     if let Some(obj) = forward_body.as_object_mut() {
@@ -184,30 +176,7 @@ pub async fn chat_completions(
     // here; the tool loop below reuses the same `forward_body` for
     // every round, so the prepend propagates automatically.
     inject_default_system_prompt(&mut forward_body, cfg.system_prompt.as_deref());
-    // Provider-aware body adaptation: on `provider = "ollama"` the
-    // admin-configured `ollama_num_predict` / `ollama_num_ctx` (env
-    // `LLM_OLLAMA_NUM_PREDICT` / `LLM_OLLAMA_NUM_CTX`, TOML
-    // `[llm].ollama_num_predict` / `[llm].ollama_num_ctx`) are merged
-    // as `options.num_predict` / `options.num_ctx`; on every other
-    // provider the Ollama-native `options` object is stripped and the
-    // generic `[llm].max_tokens` (env `LLM_MAX_TOKENS`) — or
-    // `ollama_num_predict` as an alias — is injected as top-level
-    // `max_tokens`. The merge is done before any tool-loop round so
-    // every round (auto-continues included) carries the same shape;
-    // the tool loop re-applies the same adapter per round. A no-op
-    // when the operator has not opted in.
     adapt_request_body(&mut forward_body, &cfg);
-    // Inject the per-user reply-language block (after the admin
-    // prompt so the admin's instructions stay authoritative at
-    // `messages[0]`). The block is server-prepended because the
-    // user's preference lives in the `user_preferences` row and the
-    // browser intentionally does NOT send it on every request —
-    // sending it server-side keeps the wire shape minimal and lets
-    // the admin kill-switch (`LLM_ALLOW_USER_REPLY_LANGUAGE`)
-    // decide whether to keep or drop the hint before it reaches the
-    // upstream model. Skipped on the anonymous / `auth.enabled =
-    // false` path (no AuthUser, no AuthState) — falls back to the
-    // default "match the user's input language" behaviour.
     if let (Some(axum::Extension(user)), Some(auth_arc)) =
         (auth_user.as_ref(), auth_state.0.as_ref())
     {
@@ -309,26 +278,8 @@ pub async fn chat_completions(
             }
         }
     }
-    // Admin kill-switch: when the operator has set
-    // `LLM_ALLOW_USER_LOCATION=false`, strip the browser-injected
-    // location block (matched on the exact `User's approximate
-    // location:` prefix) before it ever reaches the upstream model.
-    // Runs after the admin prompt injection so the admin block
-    // always survives; the tool loop reuses `forward_body` so the
-    // strip persists across rounds.
     strip_user_location_if_disabled(&mut forward_body, cfg.allow_user_location);
-    // Same kill-switch treatment for the timezone block: when
-    // `LLM_ALLOW_USER_TIMEZONE=false`, strip the browser-injected
-    // block matched on the exact `The user's local timezone is`
-    // prefix. The two kill-switches are independent so operators can
-    // forbid one without touching the other.
     strip_user_timezone_if_disabled(&mut forward_body, cfg.allow_user_timezone);
-    // Same kill-switch treatment for the per-user reply-language
-    // block: when `LLM_ALLOW_USER_REPLY_LANGUAGE=false`, strip the
-    // server-injected block matched on the exact `The user's
-    // preferred reply language is` prefix. The three kill-switches
-    // are independent so operators can forbid one without touching
-    // the others.
     strip_user_reply_language_if_disabled(&mut forward_body, cfg.allow_user_reply_language);
     // Plan 1791267136806 §1.5: the fourth kill-switch. When
     // `LLM_ALLOW_USER_MEMORY=false`, strip the
@@ -337,11 +288,6 @@ pub async fn chat_completions(
     // independent; an operator may forbid one without touching
     // the others.
     strip_user_memories_if_disabled(&mut forward_body, cfg.allow_user_memory);
-    // Same kill-switch treatment for the per-user Shortcut
-    // story-language block: when `LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false`,
-    // strip the server-injected block matched on the exact `The user's
-    // Shortcut story-writing language is` prefix. Independent from the
-    // four other kill-switches.
     strip_user_shortcut_language_if_disabled(&mut forward_body, cfg.allow_user_shortcut_language);
 
     // Plan 1796759253278: optional per-request dev sandbox. The
@@ -397,10 +343,6 @@ pub async fn chat_completions(
                     Some(std::sync::Arc::new(crate::sandboxes::QuotaSource {
                         state: sb_state.clone(),
                     }));
-                // The hint enumerates only the `local_*` tools actually
-                // registered in this build — naming an unregistered tool
-                // would push the LLM to emit a call the serving layer
-                // rejects as undeclared.
                 let registered_names: Vec<String> = agents
                     .0
                     .as_ref()
@@ -433,15 +375,6 @@ pub async fn chat_completions(
         }
     }
 
-    // Round 0 `tools=[]`. No router pre-selection source yet (discovery
-    // store is empty for a fresh session) and the LLM hasn't invoked
-    // anything, so the helper ships `search_tools` + the pinned set.
-    // When a dev sandbox is attached (resolved above), the read-only
-    // `local_*` tools are pinned so the sandbox hint never names a tool
-    // this request does not declare — the serving layer rejects
-    // undeclared calls and returns them as plain text. Subsequent
-    // rounds re-run the helper in `run_tool_loop` with the live router
-    // + discovered set + the same pinned set.
     if let Some(obj) = forward_body.as_object_mut() {
         let pinned: &[&str] = if sandbox_attach.is_some() {
             SANDBOX_PINNED_LOCAL_TOOLS
@@ -534,10 +467,6 @@ pub async fn chat_completions(
     }
     let agents = agents.0.clone().map(|arc| (*arc).clone());
 
-    // Channel that drives the response body. The tool-loop coroutine
-    // pushes either upstream `data:` chunks (verbatim) or locally
-    // synthesised `event: tool_call` / `event: tool_result` chunks
-    // into this channel; axum streams them to the client.
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(8);
 
     let http = llm.http.clone();
@@ -920,7 +849,6 @@ pub(crate) fn build_tools_for_round_opts(
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut out: Vec<Value> = Vec::new();
 
-    // 1. search_tools first (unless the anti-loop guard removed it).
     if include_search_tools && let Some(st) = registry.get(nagent_agents::SEARCH_TOOLS_NAME) {
         seen.insert(st.name().to_string());
         out.push(json!({
@@ -933,11 +861,6 @@ pub(crate) fn build_tools_for_round_opts(
         }));
     }
 
-    // 1b. Pinned tools (e.g. the read-only `local_*` set while a dev
-    // sandbox is attached): always declared so a system hint naming
-    // them never produces a rejected-as-undeclared call. Names not in
-    // the registry are skipped — a build without the feature simply
-    // pins nothing.
     for name in pinned {
         if !seen.insert(name.to_string()) {
             continue;
@@ -954,10 +877,6 @@ pub(crate) fn build_tools_for_round_opts(
         }
     }
 
-    // 2. Router pre-selection. `router == None` when agents
-    // were built without a router wired in (the
-    // `search_tools` feature off path, or the boot path
-    // skipped it).
     if let Some(router) = router {
         let pre_selected = router.pre_select(latest_user_msg, 5);
         for name in pre_selected {
@@ -977,7 +896,6 @@ pub(crate) fn build_tools_for_round_opts(
         }
     }
 
-    // 3. Discovered set (per-session).
     if let Some(sid) = chat_session_id {
         for name in discovered.snapshot(sid) {
             if !seen.insert(name.clone()) {
@@ -999,12 +917,6 @@ pub(crate) fn build_tools_for_round_opts(
     out
 }
 
-/// Merge a permission-decision pre-frame stream with the main
-/// tool-loop stream by draining the pre-frames first, then the
-/// tool-loop frames. The pre-stream always closes before main is
-/// touched (the caller drops its sender after pushing the
-/// pre-frames), so a simple sequential drain suffices. The
-/// spawned task ends when both channels close.
 fn merge_pre_then_loop(
     pre: tokio::sync::mpsc::Receiver<Result<Bytes, std::io::Error>>,
     main: tokio::sync::mpsc::Receiver<Result<Bytes, std::io::Error>>,
@@ -1013,13 +925,11 @@ fn merge_pre_then_loop(
     tokio::spawn(async move {
         let mut pre = pre;
         let mut main = main;
-        // Drain the pre-stream first.
         while let Some(item) = pre.recv().await {
             if tx.send(item).await.is_err() {
                 return;
             }
         }
-        // Then drain the main stream.
         while let Some(item) = main.recv().await {
             if tx.send(item).await.is_err() {
                 return;
@@ -1330,9 +1240,6 @@ mod build_tools_for_round_tests {
             nagent_agents::SEARCH_TOOLS_NAME,
             "search_tools must be the first entry"
         );
-        // The router excludes `search_tools` from its index, so
-        // the only path it lands in `out` is the helper's
-        // unconditional prepend.
         assert!(n.contains(&"get_weather".to_string()));
     }
 
@@ -1349,7 +1256,6 @@ mod build_tools_for_round_tests {
             &[],
         );
         let n = names(&out);
-        // search_tools first, then the router hit.
         assert_eq!(n[0], nagent_agents::SEARCH_TOOLS_NAME);
         assert_eq!(n[1], "get_weather");
     }
@@ -1371,7 +1277,6 @@ mod build_tools_for_round_tests {
         );
         let n = names(&out);
         assert_eq!(n[0], nagent_agents::SEARCH_TOOLS_NAME);
-        // Router hit + discovered.
         assert!(n.contains(&"get_weather".to_string()));
         assert!(n.contains(&"calculate".to_string()));
     }
@@ -1382,9 +1287,6 @@ mod build_tools_for_round_tests {
         let router = Arc::new(ToolsRouter::from_registry(&reg));
         let sid = uuid::Uuid::new_v4();
         let discovered = DiscoveredTools::new();
-        // The router hit already includes get_weather; the
-        // discovered set adds the same name. The result must
-        // still be de-duplicated.
         discovered.add(sid, "get_weather");
         let out = build_tools_for_round(
             Some(&reg),
@@ -1415,8 +1317,6 @@ mod build_tools_for_round_tests {
             &[],
         );
         let n = names(&out);
-        // search_tools is always first; the router contributes
-        // nothing on an empty query.
         assert_eq!(n, vec![nagent_agents::SEARCH_TOOLS_NAME.to_string()]);
     }
 
@@ -1432,8 +1332,6 @@ mod build_tools_for_round_tests {
             &[],
         );
         let n = names(&out);
-        // No router means no pre-selection; the only entry is
-        // the meta-tool itself.
         assert_eq!(n, vec![nagent_agents::SEARCH_TOOLS_NAME.to_string()]);
     }
 
@@ -1445,17 +1343,13 @@ mod build_tools_for_round_tests {
             Some(&reg),
             Some(&router),
             &DiscoveredTools::new(),
-            // `None` for chat_session_id: the discovered set
-            // does not contribute.
             None,
             "weather in Paris",
             &[],
         );
         let n = names(&out);
         assert_eq!(n[0], nagent_agents::SEARCH_TOOLS_NAME);
-        // The router still hits.
         assert!(n.contains(&"get_weather".to_string()));
-        // No "calculate" / unknown tool names leaked in.
         assert!(!n.contains(&"calculate".to_string()));
     }
 
@@ -1468,10 +1362,6 @@ mod build_tools_for_round_tests {
 
     #[test]
     fn pinned_tools_are_declared_even_without_router_hit() {
-        // Sandbox-session round 0: an empty query means the router
-        // contributes nothing, but the pinned read-only local_* tools
-        // must still be declared so every name the sandbox hint can
-        // mention is callable in this request.
         let reg = registry(vec![search_tools_agent(), local_grep()]);
         let router = Arc::new(ToolsRouter::from_registry(&reg));
         let out = build_tools_for_round(
@@ -1489,9 +1379,6 @@ mod build_tools_for_round_tests {
 
     #[test]
     fn pinned_tools_dedup_and_unregistered_are_skipped() {
-        // `local_grep` is both pinned and a router hit → exactly one
-        // entry. `local_exec` is pinned but not registered in this
-        // build → skipped, never emitted as a ghost schema.
         let reg = registry(vec![search_tools_agent(), local_grep()]);
         let router = Arc::new(ToolsRouter::from_registry(&reg));
         let out = build_tools_for_round(

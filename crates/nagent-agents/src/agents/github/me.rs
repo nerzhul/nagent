@@ -20,7 +20,6 @@ impl MeAgent {
     }
 }
 
-/// Project one `GET /user` payload into the LLM-facing profile row.
 fn project_me(raw: &Value) -> Value {
     json!({
         "login": raw.get("login"),

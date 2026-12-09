@@ -10,7 +10,6 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    /// Underlying database error.
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
     /// A TEXT-shaped column could not be parsed as a UUID. Should
@@ -19,14 +18,10 @@ pub enum Error {
     /// schema drifts.
     #[error("invalid uuid in database column: {0}")]
     InvalidUuid(#[from] uuid::Error),
-    /// The caller violated a server-side invariant (e.g. wrong
-    /// nonce length).
     #[error("bad request: {0}")]
     BadRequest(String),
-    /// The supplied value is already taken.
     #[error("conflict: {0}")]
     Conflict(String),
-    /// Internal misconfiguration.
     #[error("internal: {0}")]
     Internal(String),
 }

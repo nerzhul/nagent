@@ -19,7 +19,6 @@ use super::{
 use crate::LocalFsAgentConfig;
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
-/// `local_list_files` agent. Holds the shared sandbox + caps.
 #[derive(Clone)]
 pub struct ListFilesAgent {
     inner: LocalFs,
@@ -119,7 +118,6 @@ impl Agent for ListFilesAgent {
         let follow = self.inner.cfg.follow_symlinks;
 
         // Iterative DFS so a deep tree cannot blow the stack.
-        // Each stack item: (absolute dir, root-relative dir, depth).
         let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.clone(), String::new(), 0)];
         let mut entries: Vec<Value> = Vec::new();
         let mut skipped_binary = 0usize;
@@ -211,7 +209,6 @@ impl Agent for ListFilesAgent {
                     }
                     continue;
                 }
-                // Regular file — the glob filter applies here.
                 if !glob_matches(&parsed.glob, &rel) {
                     continue;
                 }
@@ -229,7 +226,6 @@ impl Agent for ListFilesAgent {
             }
         }
 
-        // Stable, path-sorted output.
         entries.sort_by(|a, b| {
             a.get("path")
                 .and_then(|v| v.as_str())
@@ -256,7 +252,6 @@ impl Agent for ListFilesAgent {
     }
 }
 
-/// `true` when `glob` is absent or matches `rel`.
 fn glob_matches(glob: &Option<String>, rel: &str) -> bool {
     match glob {
         None => true,

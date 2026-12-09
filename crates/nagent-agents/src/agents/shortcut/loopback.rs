@@ -72,8 +72,6 @@ impl Fixture {
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
-                    // Read headers, then exactly `content-length`
-                    // body bytes so POST payloads are captured too.
                     let header_end = loop {
                         match sock.read(&mut chunk).await {
                             Ok(0) => break None,
@@ -647,7 +645,6 @@ async fn get_story_caps_description_and_includes_comments() {
             .ends_with("…[truncated]")
     );
     assert_eq!(parsed["data"]["comments"][0]["text"], "looks good");
-    // Two upstream calls: the story + its comments.
     assert_eq!(fx.requests().len(), 2);
 }
 
@@ -697,8 +694,6 @@ async fn create_story_applies_template_default_team_owner_and_auto_epic() {
     assert_eq!(m["auto"], true);
     assert_eq!(m["epic_id"], 7, "BM25 must pick the Mobile app epic");
 
-    // Exactly one POST reached upstream, carrying the token,
-    // and its body has the resolved group/owner/epic/labels.
     let reqs = fx.requests();
     let posts: Vec<_> = reqs
         .iter()
@@ -745,7 +740,6 @@ async fn create_story_preview_returns_payload_and_posts_nothing() {
     let ctx = test_ctx();
     let agent = super::create_story::CreateStoryAgent::new(client);
 
-    // Preview needs no confirmation; the real call still does.
     let preview_args = json!({"name": "Crash at login", "story_type": "bug", "preview": true});
     assert!(
         agent
@@ -786,7 +780,6 @@ async fn create_story_preview_returns_payload_and_posts_nothing() {
             .contains("preview=false")
     );
 
-    // The resolution reads happened, but NO write reached upstream.
     let reqs = fx.requests();
     let posts: Vec<_> = reqs
         .iter()
@@ -919,7 +912,6 @@ async fn create_story_derives_state_from_default_workflow() {
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["data"]["workflow"]["id"], 500000002);
     assert_eq!(v["data"]["workflow"]["source"], "default_workflow");
-    // First unstarted state of workflow 500000002 by position.
     assert_eq!(v["data"]["workflow_state"]["id"], 500000011);
     assert_eq!(v["data"]["workflow_state"]["source"], "default_workflow");
     let sent: Value = serde_json::from_str(&fx.bodies()[0]).unwrap();
@@ -984,7 +976,6 @@ async fn create_story_echoes_saved_writing_language() {
     assert_eq!(v["data"]["language"]["value"], "fr");
     assert_eq!(v["data"]["language"]["label"], "French");
     assert_eq!(v["data"]["language"]["source"], "settings");
-    // The story content still goes upstream verbatim.
     let sent: Value = serde_json::from_str(&fx.bodies()[0]).unwrap();
     assert_eq!(sent["name"], "Crash au login sur mobile");
 }
@@ -1040,12 +1031,10 @@ async fn create_story_explicit_workflow_state_arg_wins_over_saved_default() {
     assert_eq!(sent["workflow_state_id"], 500000009);
 }
 
-// ------------------------------------------------------------------
 // OAuth auth-mode tests: bearer selection, proactive refresh on a
 // stale expiry, one-shot 401→refresh→retry, and refresh rejection.
 // The refresh endpoint URL comes from SHORTCUT_OAUTH_TOKEN_URL,
 // so these tests serialize on a lock to avoid env races.
-// ------------------------------------------------------------------
 
 // tokio Mutex so the guard can be held across `.await` without
 // tripping clippy::await_holding_lock.
@@ -1160,7 +1149,6 @@ async fn auth_prefers_oauth_bearer_over_api_token() {
         reqs[0].1, "Bearer fresh_access_token",
         "OAuth access token must be sent as a bearer, not as Shortcut-Token"
     );
-    // No refresh happened (token is fresh).
     assert!(!reqs.iter().any(|(l, _)| l.starts_with("POST /oauth/token")));
     clear_oauth_env();
 }

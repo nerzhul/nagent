@@ -45,9 +45,6 @@ struct Harness {
     bearer: String,
 }
 
-/// Boot a two-user harness: `harness.bearer` is user A; the second
-/// bearer is returned separately for the isolation check.
-/// `mcp_cfg` controls the egress posture of the mounted MCP state.
 async fn boot_with(
     mcp_cfg: nagent_agents::McpAgentConfig,
 ) -> (Harness, nagent_db::Db, Uuid, String) {
@@ -112,10 +109,6 @@ async fn boot_with(
 
     let registry = nagent_agents::AgentRegistry::empty();
     let mcp_state = nagent_server::mcp::build_mcp_state(&registry, &mcp_cfg);
-    // Process-wide singleton: install exactly once per test binary
-    // (the source only reads the DB, so sharing it across the two
-    // harnesses of this file is fine). `Once` because the two tests
-    // run on parallel threads.
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(|| {
         nagent_server::mcp::DbMcpServerSource::install(store.clone());
@@ -148,9 +141,6 @@ async fn boot_with(
     )
 }
 
-/// Permissive test posture: loopback allowed so the CRUD path can be
-/// exercised against an unroutable endpoint (discovery is
-/// best-effort and reports `discovery_error`).
 async fn boot() -> (Harness, nagent_db::Db, Uuid, String) {
     let mcp_cfg = nagent_agents::McpAgentConfig {
         allow_public: true,
@@ -213,16 +203,13 @@ fn server_body(name: &str, url: &str) -> serde_json::Value {
 async fn mcp_servers_crud_conflict_and_isolation() {
     let (h, _store, _user_a, bearer_b) = boot().await;
 
-    // Unauthenticated → 401.
     let (status, _body) = call(&h, "GET", "/v1/mcp/servers", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    // Empty list.
     let (status, body) = call(&h, "GET", "/v1/mcp/servers", None, Some(&h.bearer)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 0);
 
-    // Bad name slug.
     let (status, _body) = call(
         &h,
         "POST",
@@ -233,9 +220,6 @@ async fn mcp_servers_crud_conflict_and_isolation() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Create with no `enabled` in the body → active by default:
-    // discovery runs (and fails against the discard port — the row is
-    // still saved and `discovery_error` is set).
     let (status, body) = call(
         &h,
         "POST",
@@ -257,10 +241,8 @@ async fn mcp_servers_crud_conflict_and_isolation() {
         body.get("discovery_error").is_some(),
         "unreachable endpoint must report discovery_error: {body}"
     );
-    // The token never appears in the response body.
     assert!(!body.to_string().contains("test-token-123"));
 
-    // Duplicate name → 409.
     let (status, _body) = call(
         &h,
         "POST",
@@ -271,7 +253,6 @@ async fn mcp_servers_crud_conflict_and_isolation() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // List shows one row; the other user sees zero.
     let (status, body) = call(&h, "GET", "/v1/mcp/servers", None, Some(&h.bearer)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 1);
@@ -280,8 +261,7 @@ async fn mcp_servers_crud_conflict_and_isolation() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 0, "cross-user isolation");
 
-    // The other user cannot see or delete A's server (404, not 403 —
-    // no existence oracle).
+    // 404, not 403 — no existence oracle.
     let (status, _body) = call(
         &h,
         "DELETE",
@@ -292,8 +272,6 @@ async fn mcp_servers_crud_conflict_and_isolation() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Update: rename + explicitly disable → no discovery runs, zero
-    // tools. Token kept when omitted.
     let (status, body) = call(
         &h,
         "PUT",
@@ -317,7 +295,6 @@ async fn mcp_servers_crud_conflict_and_isolation() {
         "a disabled server must not run discovery: {body}"
     );
 
-    // Update without `enabled` → keeps the stored (disabled) value.
     let (status, body) = call(
         &h,
         "PUT",
@@ -336,7 +313,6 @@ async fn mcp_servers_crud_conflict_and_isolation() {
         "absent `enabled` keeps the stored value"
     );
 
-    // Re-enable → discovery runs again (unreachable → error).
     let (status, body) = call(
         &h,
         "PUT",
@@ -357,9 +333,6 @@ async fn mcp_servers_crud_conflict_and_isolation() {
         "an enabled server runs discovery (unreachable → error): {body}"
     );
 
-    // Probe against the unreachable endpoint → 400 with the failure
-    // recorded in the audit row; the error body never leaks the
-    // token.
     let (status, body) = call(
         &h,
         "POST",
@@ -375,11 +348,6 @@ async fn mcp_servers_crud_conflict_and_isolation() {
     );
     assert!(!body.to_string().contains("test-token-123"));
 
-    // Audit rows exist for the probe, without the token.
-    // (Checked indirectly: the response must not carry it, and the
-    // events table has no credential column by design.)
-
-    // Delete → 204, then GET is empty and the vault token is gone.
     let (status, _body) = call(
         &h,
         "DELETE",
@@ -393,7 +361,6 @@ async fn mcp_servers_crud_conflict_and_isolation() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 0);
 
-    // Deleting again → 404.
     let (status, _body) = call(
         &h,
         "DELETE",

@@ -1385,9 +1385,6 @@ fn merge_toml_allowed_origins(
         (None, None) => None,
         (Some(e), None) => Some(e.clone()),
         (None, Some(l)) => Some(l.clone()),
-        // Later wins per-key (same shape as every other merge
-        // helper): operator-provided entries override the
-        // system-file default.
         (Some(e), Some(l)) => Some(TomlAllowedOriginsConfig {
             origins: l.origins.clone().or_else(|| e.origins.clone()),
         }),

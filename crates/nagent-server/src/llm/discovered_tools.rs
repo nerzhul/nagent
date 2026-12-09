@@ -22,8 +22,6 @@ use std::sync::{Arc, Mutex};
 
 use uuid::Uuid;
 
-/// Per-session tool-discovery store.
-///
 /// Cheap to clone (`Arc` inside) so it lives directly on
 /// `AppState`. The mutex (sync) is enough — every operation is a
 /// handful of `HashSet` insertions, microseconds; an async lock
@@ -44,16 +42,10 @@ impl std::fmt::Debug for DiscoveredTools {
 }
 
 impl DiscoveredTools {
-    /// Construct a fresh empty store. Cheap; call once at boot.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Record that `tool` was successfully invoked (or surfaced
-    /// via `search_tools`) during `session_id`'s conversation.
-    /// Idempotent: re-adding the same name is a no-op so the
-    /// tool loop can call this every round without bloating the
-    /// set.
     pub fn add(&self, session: Uuid, tool: &str) {
         if tool.is_empty() {
             return;
@@ -62,9 +54,6 @@ impl DiscoveredTools {
         guard.entry(session).or_default().insert(tool.to_string());
     }
 
-    /// Snapshot the names discovered for `session_id`, in
-    /// insertion order where `HashSet` preserves it. Empty when
-    /// the session has not discovered anything yet.
     pub fn snapshot(&self, session: Uuid) -> Vec<String> {
         let guard = self.inner.lock().expect("discovered_tools poisoned");
         guard
@@ -73,9 +62,6 @@ impl DiscoveredTools {
             .unwrap_or_default()
     }
 
-    /// Wipe every entry for `session_id`. Called on session
-    /// mint and explicit reset, mirroring
-    /// [`super::permission::PermissionStore::clear_session`].
     #[allow(dead_code)]
     pub fn clear_session(&self, session_id: Uuid) {
         let mut guard = self.inner.lock().expect("discovered_tools poisoned");

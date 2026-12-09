@@ -20,11 +20,6 @@ use crate::config::LlmConfig;
 /// safe regardless.
 pub const CHAT_SESSION_HEADER: &str = "x-chat-session-id";
 
-/// Shared, cheaply-clonable HTTP client.
-///
-/// `reqwest::Client` wraps an `Arc` internally, so cloning it for every
-/// request keeps the connection pool hot across consecutive messages in
-/// the same chat session.
 #[derive(Clone, Debug)]
 pub struct LlmClient {
     pub(crate) http: reqwest::Client,
@@ -78,10 +73,6 @@ pub(crate) fn bearer_header(api_key: Option<&str>) -> Option<(HeaderName, Header
     Some((header::AUTHORIZATION, hv))
 }
 
-/// Errors surfaced by the LLM proxy.
-///
-/// `IntoResponse` maps each variant to the most informative status code
-/// without leaking internal details to the browser.
 #[derive(Debug, thiserror::Error)]
 pub enum LlmError {
     #[error("chat proxy is disabled on this server")]
@@ -123,7 +114,6 @@ impl IntoResponse for LlmError {
             LlmError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
             LlmError::Upstream { status, body } => {
                 let mut resp = (status, body).into_response();
-                // Make sure the browser does not cache an upstream error.
                 resp.headers_mut()
                     .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
                 resp
@@ -162,8 +152,6 @@ impl IntoResponse for LlmError {
                     .header(header::CACHE_CONTROL, "no-store")
                     .body(axum::body::Body::from(body))
                     .expect("static response builder is valid");
-                // Surface the friendly type to client-side log
-                // aggregators via the response extension header.
                 resp.headers_mut()
                     .entry(HeaderName::from_static("x-error-type"))
                     .or_insert(HeaderValue::from_static("model_not_found"));
@@ -223,8 +211,6 @@ pub(crate) fn detect_model_not_found(
     let kind = err.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let code = err.get("code").and_then(|v| v.as_str()).unwrap_or("");
 
-    // Case 1: Ollama — `type == "not_found_error"` AND message
-    // contains `model '<name>' not found`. Extract the quoted name.
     if kind == "not_found_error" {
         if let Some(name) = message
             .as_deref()
@@ -241,8 +227,6 @@ pub(crate) fn detect_model_not_found(
         }
     }
 
-    // Case 2: OpenAI — `code == "model_not_found"`, or `param ==
-    // "model"` with a "does not exist" / "not found" message.
     if code == "model_not_found" {
         let name = message
             .as_deref()
@@ -270,8 +254,6 @@ pub(crate) fn detect_model_not_found(
     None
 }
 
-/// Pull the model name out of `model 'foo' not found` (single-quoted
-/// Ollama format). Returns `None` for any other shape.
 fn extract_single_quoted_model_name(s: &str) -> Option<String> {
     let start = s.find("model '")? + "model '".len();
     let rest = &s[start..];
@@ -284,8 +266,6 @@ fn extract_single_quoted_model_name(s: &str) -> Option<String> {
     }
 }
 
-/// Pull the model name out of `model "foo" not found` (double-quoted
-/// variant some Ollama builds use).
 fn extract_double_quoted_model_name(s: &str) -> Option<String> {
     let start = s.find("model \"")? + "model \"".len();
     let rest = &s[start..];
@@ -336,7 +316,6 @@ mod tests_detect {
 
     #[test]
     fn ignores_unrelated_404() {
-        // A 404 with no model-not-found signal — must NOT match.
         let body = r#"{"error":{"message":"endpoint not found","type":"not_found_error"}}"#;
         assert!(detect_model_not_found(StatusCode::NOT_FOUND, body).is_none());
     }

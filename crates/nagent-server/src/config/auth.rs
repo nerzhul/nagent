@@ -352,7 +352,7 @@ impl AuthConfig {
             // until the first login attempt.
             for kind in &backends {
                 match kind {
-                    AuthBackendKind::Local => { /* password config has sane defaults */ }
+                    AuthBackendKind::Local => {}
                     AuthBackendKind::Oidc => {
                         let oidc = AuthOidcConfig::from_toml(toml.oidc.as_ref())?;
                         if oidc.issuer.is_empty() {
@@ -788,7 +788,6 @@ mod tests {
             crate::config::Config::from_env_with_toml(Some(&base)).expect("clamp must not error");
         assert_eq!(cfg.auth.session_ttl_days, 90, "91 must clamp to 90");
 
-        // 7 / 1 / 90 all pass through unchanged.
         for ok in [1_u32, 7, 90] {
             base.auth.as_mut().unwrap().session_ttl_days = Some(ok);
             let cfg = crate::config::Config::from_env_with_toml(Some(&base))
@@ -1055,13 +1054,10 @@ mod tests {
 
     #[test]
     fn pg_env_requires_host_username_password_and_valid_port() {
-        // No PG_HOST → no composition.
         let read = env_reader(&[("PG_USERNAME", "u"), ("PG_PASSWORD", "p")]);
         assert!(postgres_url_from_pg_env(&read).is_none());
-        // Missing password → None.
         let read = env_reader(&[("PG_HOST", "h"), ("PG_USERNAME", "u")]);
         assert!(postgres_url_from_pg_env(&read).is_none());
-        // Non-numeric port → None.
         let read = env_reader(&[
             ("PG_HOST", "h"),
             ("PG_USERNAME", "u"),
@@ -1096,7 +1092,6 @@ mod tests {
         // sqlite backend must NOT pick up PG_* (the URL is a file path).
         let url = resolve_db_url(None, "sqlite", &read);
         assert!(url.is_empty());
-        // postgres backend composes from PG_*.
         let url = resolve_db_url(None, "postgres", &read);
         assert_eq!(url, "postgres://u:p@pg:5432/nagent");
     }

@@ -2043,7 +2043,6 @@ async fn vendor_assets_carry_short_max_age_placeholder() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn if_none_match_round_trips_to_304() {
     let base = serve_once().await;
-    // Fetch once to grab the ETag, then refetch with `If-None-Match`.
     // Plan R8a: the second response must be `304 Not Modified` and
     // must NOT carry a body, so the browser uses its cached copy
     // verbatim.

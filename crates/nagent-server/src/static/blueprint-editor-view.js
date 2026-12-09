@@ -109,8 +109,7 @@ function mountBpEditorView() {
   mountApp("#bp-palette", BpPalette);
   mountApp("#bp-editor-status", BpStatus);
   mountApp("#bp-editor-title", BpTitle);
-  // Resolved at mount time (all modules have evaluated by then) so the
-  // inspector never hard-depends on another module's export at link time.
+
   BpInspector.components = { ModelCombo: window.__nagentModelComboComponent || null };
   mountApp("#bp-inspector", BpInspector);
 }

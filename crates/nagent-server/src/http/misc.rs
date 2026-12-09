@@ -1,11 +1,5 @@
 //! Public misc handlers — `/`, `/static/*`, `/healthz`,
 //! `/api/version`.
-//!
-//! These used to live in `stt::ws_handler` when the STT pipeline was
-//! the only thing the server did. They never depended on the STT
-//! state, so they moved here (plan 1791998742957): this binary has no
-//! `stt` module at all but still needs the index page, the static
-//! assets and the health probe.
 
 use axum::extract::Path;
 use axum::http::{HeaderMap, StatusCode};
@@ -28,7 +22,6 @@ pub async fn index_handler(headers: HeaderMap) -> impl IntoResponse {
     crate::http::static_assets::serve("index.html", headers.get(axum::http::header::IF_NONE_MATCH))
 }
 
-/// Static handler for `/static/*`. Path is the remainder after `/static/`.
 pub async fn static_path_handler(
     Path(path): Path<String>,
     headers: HeaderMap,

@@ -53,7 +53,6 @@ pub enum AuthError {
     #[error("database error: {0}")]
     Database(nagent_db::Error),
     /// Cryptographic / hashing error (argon2, base64, etc.).
-    /// Cryptographic / hashing error (argon2, base64, etc.).
     #[error("crypto error: {0}")]
     Crypto(String),
     /// Bounded blocking pool saturated (plan R1a): the queue is

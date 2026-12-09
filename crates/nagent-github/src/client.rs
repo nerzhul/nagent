@@ -297,8 +297,6 @@ impl GithubClient {
         }
     }
 
-    // ---- Two-tier (L1 + persistent L2) cache -----------------------------
-
     /// Two-tier read: L1 first, then the persistent L2 store. A
     /// **live** L2 row (regardless of its etag) is served and
     /// repopulates L1. L2 is skipped entirely when
@@ -382,8 +380,6 @@ impl GithubClient {
                 .await;
         }
     }
-
-    // ---- Rate-limit tracking (per account) --------------------------------
 
     /// Short-circuit: when the tracked `X-RateLimit-Remaining` for
     /// `(user_id, account)` is 0 and the reset is still in the

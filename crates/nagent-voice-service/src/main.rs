@@ -10,8 +10,6 @@ use tracing_subscriber::EnvFilter;
 
 use nagent_voice_service::{build_stt_state, config, router::build_router, state::VoiceState};
 
-/// Standalone STT + TTS inference service for the nagent split
-/// deployment.
 #[derive(Debug, Parser)]
 #[command(name = "nagent-voice-service", version, about)]
 struct Cli {

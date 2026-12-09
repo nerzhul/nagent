@@ -77,16 +77,6 @@ pub fn strip_user_location_if_disabled(forward_body: &mut Value, allow: bool) {
     });
 }
 
-/// Drop the ephemeral `The user's local timezone is` system message
-/// the browser prepends when the admin has switched the feature off.
-///
-/// Behaviour mirrors [`strip_user_location_if_disabled`]: defaults to
-/// `true`, runs after [`crate::llm::prompt::inject_default_system_prompt`],
-/// strict prefix match, and only inspects string-typed `content` so a
-/// future multimodal prompt isn't accidentally dropped. Splitting the
-/// two strip helpers keeps the kill-switches independent — an admin
-/// who wants location but not timezone (or vice versa) gets exactly
-/// that.
 pub fn strip_user_timezone_if_disabled(forward_body: &mut Value, allow: bool) {
     if allow {
         return;
@@ -112,17 +102,6 @@ pub fn strip_user_timezone_if_disabled(forward_body: &mut Value, allow: bool) {
     });
 }
 
-/// Drop the ephemeral `The user's preferred reply language is`
-/// system message the server prepends when the admin has switched the
-/// feature off.
-///
-/// Behaviour mirrors [`strip_user_location_if_disabled`]: defaults
-/// to `true`, runs after [`crate::llm::prompt::inject_default_system_prompt`],
-/// strict prefix match, and only inspects string-typed `content`
-/// so a future multimodal prompt isn't accidentally dropped. The
-/// three strip helpers stay independent — an admin who wants
-/// location but not timezone (or the reply language) gets exactly
-/// that.
 pub fn strip_user_reply_language_if_disabled(forward_body: &mut Value, allow: bool) {
     if allow {
         return;
@@ -183,14 +162,6 @@ pub fn strip_user_memories_if_disabled(forward_body: &mut Value, allow: bool) {
     });
 }
 
-/// Drop the per-user Shortcut story-language system message
-/// (`USER_SHORTCUT_LANGUAGE_MARKER`) when the kill-switch is forced
-/// (`LLM_ALLOW_USER_SHORTCUT_LANGUAGE=false`).
-///
-/// Behaviour mirrors [`strip_user_reply_language_if_disabled`]:
-/// defaults to `true`, strict prefix match on string-typed `content`
-/// of `role: system` messages only, and never touches the other
-/// marker blocks — the kill-switches stay independent.
 pub fn strip_user_shortcut_language_if_disabled(forward_body: &mut Value, allow: bool) {
     if allow {
         return;
@@ -222,11 +193,6 @@ mod tests {
     use serde_json::json;
 
     fn body_with_loc_marker() -> Value {
-        // Hand-built payload matching what `chat.js` would send when
-        // the user has shared their location: admin system prompt
-        // (already prepended by `inject_default_system_prompt`),
-        // followed by the browser-injected location block, then the
-        // user's actual turn.
         json!({
             "messages": [
                 { "role": "system", "content": "admin prompt" },
@@ -241,9 +207,6 @@ mod tests {
 
     #[test]
     fn strip_user_location_keeps_block_when_allowed() {
-        // Default-on path: the kill-switch flag is `true`, the
-        // browser-injected block survives so the LLM can use it for
-        // location-relative queries.
         let mut body = body_with_loc_marker();
         let snapshot = body.clone();
         strip_user_location_if_disabled(&mut body, true);
@@ -252,9 +215,6 @@ mod tests {
 
     #[test]
     fn strip_user_location_drops_only_the_marker_block_when_disabled() {
-        // Kill-switch path: the marker-prefixed system message is
-        // dropped, but the admin prompt (different prefix) and the
-        // user turn both survive untouched.
         let mut body = body_with_loc_marker();
         strip_user_location_if_disabled(&mut body, false);
         let messages = body["messages"].as_array().expect("messages array");
@@ -266,8 +226,6 @@ mod tests {
 
     #[test]
     fn strip_user_location_is_a_noop_without_marker_block() {
-        // The body never carried a location block (user hasn't shared
-        // any). The helper must not mutate the body in either mode.
         let mut body = json!({
             "messages": [
                 { "role": "system", "content": "admin" },
@@ -281,9 +239,6 @@ mod tests {
 
     #[test]
     fn strip_user_location_does_not_touch_non_system_or_multimodal_messages() {
-        // Defensive: a non-string `content` (OpenAI multimodal parts)
-        // is left alone, and only `role: system` messages are
-        // inspected.
         let mut body = json!({
             "messages": [
                 {
@@ -309,13 +264,6 @@ mod tests {
     }
 
     fn body_with_tz_marker() -> Value {
-        // Hand-built payload matching what `chat.js` would send when
-        // the user has opted in to the browser-timezone opt-in: admin
-        // system prompt (already prepended by
-        // `inject_default_system_prompt`), followed by the
-        // browser-injected timezone block, then the user's actual
-        // turn. The location block is omitted here — the two
-        // strip helpers must be independently correct.
         json!({
             "messages": [
                 { "role": "system", "content": "admin prompt" },
@@ -334,9 +282,6 @@ mod tests {
 
     #[test]
     fn strip_user_timezone_keeps_block_when_allowed() {
-        // Default-on path: the kill-switch flag is `true`, the
-        // browser-injected block survives so the LLM can answer
-        // time-relative queries in the user's zone.
         let mut body = body_with_tz_marker();
         let snapshot = body.clone();
         strip_user_timezone_if_disabled(&mut body, true);
@@ -345,9 +290,6 @@ mod tests {
 
     #[test]
     fn strip_user_timezone_drops_only_the_marker_block_when_disabled() {
-        // Kill-switch path: the marker-prefixed system message is
-        // dropped, but the admin prompt (different prefix) and the
-        // user turn both survive untouched.
         let mut body = body_with_tz_marker();
         strip_user_timezone_if_disabled(&mut body, false);
         let messages = body["messages"].as_array().expect("messages array");
@@ -359,9 +301,6 @@ mod tests {
 
     #[test]
     fn strip_user_timezone_is_a_noop_without_marker_block() {
-        // The body never carried a timezone block (user hasn't
-        // opted in). The helper must not mutate the body in either
-        // mode.
         let mut body = json!({
             "messages": [
                 { "role": "system", "content": "admin" },
@@ -375,11 +314,6 @@ mod tests {
 
     #[test]
     fn strip_user_timezone_does_not_touch_non_system_or_multimodal_messages() {
-        // Defensive: a non-string `content` (OpenAI multimodal parts)
-        // is left alone, and only `role: system` messages are
-        // inspected. Mirrors the location-block guard so a future
-        // multimodal prompt isn't accidentally dropped by the
-        // kill-switch.
         let mut body = json!({
             "messages": [
                 {
@@ -433,13 +367,6 @@ mod tests {
     }
 
     fn body_with_reply_language_marker() -> Value {
-        // Hand-built payload matching what the proxy emits when the
-        // authenticated user has set `reply_language = "fr"` on the
-        // `user_preferences` row: admin system prompt (already
-        // prepended by `inject_default_system_prompt`), followed by
-        // the proxy-injected reply-language block, then the user's
-        // actual turn. The location + timezone blocks are omitted so
-        // this test exercises the reply-language helper in isolation.
         json!({
             "messages": [
                 { "role": "system", "content": "admin prompt" },
@@ -490,11 +417,6 @@ mod tests {
 
     #[test]
     fn strip_user_reply_language_does_not_touch_non_system_or_multimodal_messages() {
-        // Defensive: a non-string `content` (OpenAI multimodal parts)
-        // is left alone, and only `role: system` messages are
-        // inspected. Mirrors the location / timezone guards so a
-        // future multimodal prompt isn't accidentally dropped by the
-        // kill-switch.
         let mut body = json!({
             "messages": [
                 {
@@ -555,10 +477,6 @@ mod tests {
     }
 
     fn body_with_shortcut_language_marker() -> Value {
-        // Hand-built payload matching what the proxy emits when the
-        // authenticated user has saved `language = "en"` on the
-        // shortcut integration: admin system prompt, then the
-        // proxy-injected story-language block, then the user's turn.
         json!({
             "messages": [
                 { "role": "system", "content": "admin prompt" },
@@ -609,8 +527,6 @@ mod tests {
 
     #[test]
     fn strip_user_shortcut_language_does_not_touch_non_system_or_multimodal_messages() {
-        // Defensive: non-string `content` (OpenAI multimodal parts) is
-        // left alone, and only `role: system` messages are inspected.
         let mut body = json!({
             "messages": [
                 {

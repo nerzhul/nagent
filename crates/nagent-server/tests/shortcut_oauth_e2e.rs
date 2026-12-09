@@ -68,16 +68,7 @@ fn shortcut_oauth_redirect_url_joins_public_url() {
 
 #[test]
 fn build_state_gates_on_enabled_and_client_id() {
-    // No store/key needed for the `None` cases: build_state checks
-    // the gate before touching them. We can't easily build a Db
-    // here, so only the negative paths are exercised; the positive
-    // path is covered by app boot in the shortcut e2e suite.
     let cfg = Arc::new(ShortcutOAuthConfig::default());
-    // enabled=false, client_id empty → None. build_state would need
-    // a Db only past the gate; the gate returns first, but the
-    // signature requires the args — pass dummies via a helper that
-    // is only reached when the gate passes. To keep this test
-    // DB-free we assert the gate predicate directly instead.
     assert!(!(cfg.enabled && !cfg.client_id.is_empty()));
     let cfg_on = Arc::new(ShortcutOAuthConfig {
         enabled: true,
@@ -85,7 +76,7 @@ fn build_state_gates_on_enabled_and_client_id() {
         ..Default::default()
     });
     assert!(cfg_on.enabled && !cfg_on.client_id.is_empty());
-    let _ = build_state; // referenced so the import is not dead
+    let _ = build_state;
 }
 
 #[test]
@@ -127,8 +118,6 @@ fn token_response_parse_keeps_permission_id_and_tolerates_missing() {
 
 #[test]
 fn audit_event_kinds_for_shortcut_oauth_are_stable() {
-    // Same contract as the X flow: the kind strings are greppable
-    // and the provider is `oauth_shortcut`.
     for kind in [
         "credential_oauth_shortcut_connected",
         "credential_oauth_shortcut_disconnected",
@@ -159,7 +148,6 @@ fn oauth_field_keys_match_the_service_def() {
             "OAUTH_FIELD_KEYS entry `{key}` missing from the shortcut ServiceDef"
         );
     }
-    // The non-OAuth rows must NOT be in the disconnect list.
     for key in [
         "api_token",
         "username",
@@ -211,10 +199,6 @@ fn toml_shortcut_oauth_section_parses() {
 
 #[test]
 fn shortcut_oauth_env_overrides_toml() {
-    // env > TOML > default, same precedence as every other section.
-    // Set the env var, parse with an empty overlay, unset again.
-    // Tests in this binary run multi-threaded, so guard with a
-    // lock shared by the env-touching tests in this file.
     // SAFETY: all env access in this test is serialized through ENV_LOCK.
     let _g = ENV_LOCK.lock().unwrap();
     unsafe { std::env::set_var("SHORTCUT_OAUTH_CLIENT_ID", "env-client") };
@@ -224,7 +208,6 @@ fn shortcut_oauth_env_overrides_toml() {
     unsafe { std::env::remove_var("SHORTCUT_OAUTH_ENABLED") };
     assert!(cfg.enabled);
     assert_eq!(cfg.client_id, "env-client");
-    // Untouched knobs keep their documented defaults.
     assert_eq!(cfg.token_url, "https://app.shortcut.com/oauth/token");
     assert_eq!(
         cfg.authorize_url,

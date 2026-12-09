@@ -21,14 +21,6 @@ import { getTtsSettings, sanitizeForTts } from "/static/chat/tts.js";
 import { createLiveReasoningBlock } from "/static/chat/reasoning.js";
 import { currentSandboxIdForSend } from "/static/sandboxes-view.js";
 
-// Stream cluster (6c-2): the SSE reply loop, the turn queue, the
-// in-flight handle (kept in `chatRuntime`, not in the reactive store —
-// AbortController cannot be proxied), and the status pill. The
-// assistant reply renders into the imperative island
-// (`store.chat.streaming`); at stream end the whole session is reloaded
-// into the store so the final render patches through the vdom once.
-// Cross-module calls go through `chatRuntime.deps` (wired by chat.js).
-
 const appendBubble = (...a) => chatRuntime.deps.appendBubble(...a);
 const appendError = (...a) => chatRuntime.deps.appendError(...a);
 const beginStream = (...a) => chatRuntime.deps.beginStream(...a);
@@ -56,10 +48,8 @@ const modelEl = () => $("chat-model");
 const systemEl = () => $("chat-system");
 const tempEl = () => $("chat-temperature");
 
-// ---- Status pill -----------------------------------------------------------
-
 let lastAudioStatus = { text: "idle", cls: "idle" };
-let lastStreamState = null; // null when no reply in flight, else { text, cls }
+let lastStreamState = null; 
 export function renderStatus() {
   const { text, cls } = lastStreamState ?? lastAudioStatus;
   store.chat.statusText = text;
@@ -75,18 +65,11 @@ export function setStreamState(state) {
 }
 
 export function setStreamingUi(streaming) {
-  // 6c-4: the composer view binds send/stop visibility and the input
-  // disabled state from this event; the DOM toggles here would fight
-  // the vdom bindings on the Vue-rendered buttons.
   if (!streaming) inputEl().focus();
   window.dispatchEvent(new CustomEvent("chat-stream-state", {
     detail: { streaming: streaming === true },
   }));
 }
-
-// ---- Turn queue --------------------------------------------------------------
-// Serialize user turns so a reply never overlaps another reply. The
-// queue lives in `chatRuntime.turnQueue` (plain Promise, not reactive).
 
 export function enqueueTurn(fn) {
   chatRuntime.turnQueue = chatRuntime.turnQueue.then(fn, fn);
@@ -96,30 +79,18 @@ export function resetTurnQueue() {
   chatRuntime.turnQueue = Promise.resolve();
 }
 
-// ---- Streaming reply ---------------------------------------------------------
-
 export async function streamReply(sessionId, userText, opts = {}) {
-  // A queued turn (approval sentinel, edit-regenerate) can start after
-  // the user switched to another session — never stream into a pane
-  // that no longer shows this session.
   if (sessionId !== activeSessionId()) return;
   const serverSid = await getServerSessionId();
-  // Build the request from the captured history (the user turn was
-  // already appended by `submitUserTurn`, so the last entry IS the
-  // new user message — we re-include it explicitly so we don't depend
-  // on history-load timing).
+
   const history = loadHistory(sessionId);
   const last = history[history.length - 1];
   const tailIsUserTurn = Boolean(last && last.role === "user");
-  if (!tailIsUserTurn && userText == null) return; // nothing to reply to
+  if (!tailIsUserTurn && userText == null) return; 
   const earlier = tailIsUserTurn ? history.slice(0, -1) : history;
 
   const model = modelEl().value || undefined;
-  // Park the in-flight assistant reply in the imperative island: the
-  // view renders an empty streaming bubble and exposes it through
-  // `window.__nagentChatMessages.streamEl()`; per-token markdown writes
-  // go to that element only (P1), and the final render swaps it for a
-  // committed bubble through the vdom once (P2).
+
   beginStream(sessionId, model);
   const assistantEl = await streamElFor();
   if (!assistantEl) return;
@@ -150,16 +121,13 @@ export async function streamReply(sessionId, userText, opts = {}) {
     ...toWireMessages(earlier),
     { role: "user", content: userText != null ? userText : last.content },
   ];
-  // The location block is *ephemeral*: it travels only in the
-  // request payload for this turn and is never written back to the
-  // session history.
+
   const locBlock = maybeBuildLocationBlock();
   if (locBlock) messages.unshift(locBlock);
-  // Same ephemerality rule as the location block: the timezone is
-  // recomputed on every turn and never persisted into the history.
+
   const tzBlock = maybeBuildTimezoneBlock();
   if (tzBlock) messages.unshift(tzBlock);
-  // Ephemeral attachments hint (composer's staged documents).
+
   if (opts.attachmentsHint) {
     messages.unshift({ role: "system", content: opts.attachmentsHint });
   }
@@ -167,17 +135,13 @@ export async function streamReply(sessionId, userText, opts = {}) {
   const temperature = parseFloat(tempEl().value);
   if (Number.isFinite(temperature)) body.temperature = temperature;
   if (model) body.model = model;
-  // Plan 1796759253278: attach the session's dev sandbox (id only —
-  // the server resolves + ownership-checks it and strips the key
-  // before forwarding upstream).
+
   const sandboxId = await currentSandboxIdForSend();
   if (sandboxId) body.sandbox = sandboxId;
 
   let accumulated = "";
   let accumulatedReasoning = "";
-  // The reasoning pill is created on the first `delta.reasoning` and is
-  // kept in a local handle: re-reading it from the DOM on every token
-  // would restart its pulse animation and lose the live counter.
+
   let reasoningTrace = null;
   const streamStartedAt = Date.now();
   let finalSource = "";
@@ -215,7 +179,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
         let dataPayload = "";
         for (const line of raw.split("\n")) {
           if (!line) continue;
-          if (line.startsWith(":")) continue; // SSE comment
+          if (line.startsWith(":")) continue; 
           if (line.startsWith("event:")) {
             currentEventName = line.slice(6).trim();
             continue;
@@ -301,8 +265,6 @@ export async function streamReply(sessionId, userText, opts = {}) {
             scrollMessagesToBottom();
           }
           if (contentDelta.length > 0) {
-            // The answer started: the reasoning pill stops "Thinking…"
-            // and freezes the duration it took, like a settled turn.
             if (reasoningTrace) reasoningTrace.settle();
             if (!streamingStarted) {
               streamingStarted = true;
@@ -318,7 +280,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
             scrollMessagesToBottom();
             if (tts) tts.feed(sanitizeForTts(contentDelta));
           }
-        } catch (_e) { /* skip malformed line */ }
+        } catch (_e) {   }
       }
     }
     finalSource = accumulated;
@@ -369,13 +331,11 @@ export async function streamReply(sessionId, userText, opts = {}) {
         console.warn("weather finalizer failed:", e);
       }
     }
-    // Persist the raw markdown source (or the error/stopped marker)
-    // into the session the request was started against.
+
     const targetSessionId = inf?.sessionId || sessionId;
     const h = loadHistory(targetSessionId);
     const assistantMessageId = mintMessageId();
-    // The pill's duration is persisted with the trace so a reload shows
-    // "Thought for 9s" instead of the generic "Reasoning" label.
+
     const reasoningMs = accumulatedReasoning
       ? Math.max(0, Date.now() - streamStartedAt)
       : undefined;
@@ -423,10 +383,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
     chatRuntime.inflight = null;
     setStreamState(null);
     setStreamingUi(false);
-    // Swap the imperative island for the committed bubble through the
-    // vdom once: reload the session into the store (picks up the
-    // tool-call rows persisted mid-stream too) when the streamed
-    // session is still the one on screen.
+
     if (targetSessionId === activeSessionId()) {
       reloadActiveSessionIntoStore(targetSessionId);
     } else {
@@ -434,8 +391,6 @@ export async function streamReply(sessionId, userText, opts = {}) {
     }
   }
 }
-
-// ---- User turn entry points --------------------------------------------------
 
 export async function submitUserTurn(sessionId, text) {
   const trimmed = (text || "").trim();

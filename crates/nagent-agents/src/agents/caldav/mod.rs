@@ -246,7 +246,7 @@ fn ical_escape(s: &str) -> String {
             ';' => out.push_str("\\;"),
             ',' => out.push_str("\\,"),
             '\n' => out.push_str("\\n"),
-            '\r' => {} // drop CR; LF handled above
+            '\r' => {}
             _ => out.push(ch),
         }
     }
@@ -565,9 +565,6 @@ fn truncate_str(s: &str) -> String {
     out
 }
 
-// ===========================================================================
-// XML helpers — streaming reader over `quick-xml`
-// ===========================================================================
 //
 // PROPFIND / REPORT multistatus bodies are parsed with `quick-xml`.
 // Elements are matched on their **local name** (namespace prefix
@@ -642,7 +639,6 @@ fn walk_multistatus(xml: &str, base: &Url) -> MultistatusWalk {
     let mut home_set_depth = 0usize;
     let mut resourcetype_depth = 0usize;
     let mut cur = ResponseRecord::new();
-    // (depth of the captured element, target, buffer)
     let mut capture: Option<(usize, Capture, String)> = None;
     // Permissive: a malformed document ends the walk and keeps the
     // partial results collected so far.
@@ -884,9 +880,6 @@ fn resolve_href(href: &str, principal: &Url) -> String {
     }
 }
 
-// ===========================================================================
-// iCalendar helpers (RFC 5545 subset via the `icalendar` crate)
-// ===========================================================================
 //
 // The `icalendar` 0.11 `parser` module does the structural
 // parsing (`parser::read_components` over the unfolded body);
@@ -927,8 +920,6 @@ fn unfold(ical: &str) -> String {
     for raw_line in ical.split('\n') {
         let line = strip_line_terminator_artifacts(raw_line);
         if let Some(rest) = line.strip_prefix(' ').or_else(|| line.strip_prefix('\t')) {
-            // Continuation: drop the leading whitespace and
-            // append without a separator.
             out.push_str(rest);
         } else if !out.is_empty() {
             out.push('\n');
@@ -1059,7 +1050,6 @@ fn event_from_component(
         dt_end,
         description: prop(comp, "DESCRIPTION").map(|p| ical_unescape(p.val.as_str())),
         location: prop(comp, "LOCATION").map(|p| ical_unescape(p.val.as_str())),
-        // Raw RRULE value, surfaced verbatim without expansion.
         rrule: prop(comp, "RRULE").map(|p| p.val.as_str().to_string()),
     })
 }
@@ -1186,10 +1176,6 @@ fn parse_duration(raw: &str) -> Option<chrono::Duration> {
     Some(chrono::Duration::days(days) + chrono::Duration::seconds(total_secs))
 }
 
-// ===========================================================================
-// Wire-format XML builders
-// ===========================================================================
-
 /// Build the `PROPFIND` request body used by the probe endpoint
 /// to discover the user's calendars. Asks for everything the
 /// discovery chain (RFC 4791 §5.2, RFC 5397) needs in one
@@ -1273,9 +1259,6 @@ pub fn extract_events_from_multistatus(
     Ok(events)
 }
 
-// ===========================================================================
-// Sub-modules (LLM-callable agents).
-// ===========================================================================
 //
 // Each submodule implements one `Agent` trait; the static
 // factory table in `agents.rs` registers all five of them.

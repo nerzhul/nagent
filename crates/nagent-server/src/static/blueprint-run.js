@@ -25,10 +25,6 @@
   let running = false;
   let mirrorTasks = null;
 
-  // When a task run is launched with { stay: true } (from the tasks
-  // view), every SSE step/result is mirrored as a document-level
-  // `nagent:task-run` CustomEvent so the tasks view can render the
-  // live run without navigating to the blueprints view.
   function mirrorTaskRun(phase, detail) {
     if (!mirrorTasks) return;
     document.dispatchEvent(new CustomEvent("nagent:task-run", {
@@ -36,8 +32,6 @@
     }));
   }
 
-  // JSON calls go through the shared window.nagentApi (vue-support.js);
-  // the SSE run stream below keeps its own raw fetch + reader.
   function csrfHeaders() {
     return window.nagentAuth?.csrfHeaders?.() || {};
   }
@@ -46,10 +40,6 @@
     return window.nagentApi.request(path, options);
   }
 
-  // Markdown -> sanitized HTML lives in the shared pipeline
-  // (vue-components.js, exposed as window.nagentMarkdown because this
-  // is a classic script): marked (gfm + breaks) -> DOMPurify, with the
-  // escaped-plain-text fallback when the vendor bundles are missing.
   function renderMarkdown(text) {
     return window.nagentMarkdown?.markdownToHtml(text) ?? String(text || "");
   }
@@ -277,8 +267,6 @@
     }
     lastOutputText = parts.map((p) => p.text).join("\n\n---\n\n");
     if (window.__nagentBlueprintRunView) {
-      // `html` is pre-sanitized by renderMarkdown (marked + DOMPurify)
-      // — the only content ever fed to the view's `v-html`.
       const viewParts = parts.map((p) => ({
         label: nodeLabel(bp, p.node.id),
         format: p.format,
@@ -350,7 +338,7 @@
       try {
         const errBody = await resp.json();
         if (errBody && typeof errBody.error === "string") msg = errBody.error;
-      } catch (_e) { /* keep status */ }
+      } catch (_e) {   }
       throw new Error(msg);
     }
     const reader = resp.body.getReader();
@@ -564,9 +552,6 @@
   if (els.sendBtn) els.sendBtn.addEventListener("click", sendOutput);
   if (els.historyClose) els.historyClose.addEventListener("click", () => { if (els.history) els.history.hidden = true; });
 
-  // History rows rendered by the Vue mount (blueprint-run-view.js)
-  // dispatch these document-level events; guarded by window expandos
-  // because `document` survives shell re-clones.
   if (!window.__nagentBpRunEventsWired) {
     window.__nagentBpRunEventsWired = true;
     document.addEventListener("nagent:bp-run-view", (e) => {

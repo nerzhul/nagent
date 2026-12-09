@@ -90,9 +90,6 @@ impl Sessions {
         }
     }
 
-    /// Number of sessions currently held by `user_id`. Used by
-    /// the scoped view and by tests that assert on session
-    /// lifecycle.
     pub async fn count_for_user(&self, user_id: Uuid) -> Result<u64, Error> {
         match self {
             Sessions::Sqlite(s) => s.count_for_user(user_id).await,
@@ -115,18 +112,14 @@ pub struct ScopedSessions {
 }
 
 impl ScopedSessions {
-    /// `user_id` this view is bound to.
     pub fn user_id(&self) -> Uuid {
         self.user_id
     }
 
-    /// Delete every session for the scoped user. Returns the number
-    /// of rows removed.
     pub async fn delete_all(&self) -> Result<u64, Error> {
         self.inner.delete_for_user(self.user_id).await
     }
 
-    /// Count sessions currently held by the scoped user.
     pub async fn count(&self) -> Result<u64, Error> {
         self.inner.count_for_user(self.user_id).await
     }

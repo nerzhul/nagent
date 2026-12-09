@@ -34,10 +34,6 @@ use uuid::Uuid;
 use crate::egress::EgressPool;
 use crate::services::{ServiceDef, ServiceRegistry};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
 /// Errors surfaced by [`Agent::invoke`].
 ///
 /// Mapped to HTTP responses by the proxy / direct-invoke routes so
@@ -88,10 +84,6 @@ pub enum AgentError {
     #[error("rate limited by upstream: {hint}")]
     RateLimited { hint: String },
 }
-
-// ---------------------------------------------------------------------------
-// Capability traits
-// ---------------------------------------------------------------------------
 
 /// What an agent needs from the auth subtree to read a per-user
 /// secret. The crate boundary must not let agents see the raw DB
@@ -540,10 +532,6 @@ pub struct MemoryMeta {
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-// ---------------------------------------------------------------------------
-// Confirmation metadata
-// ---------------------------------------------------------------------------
-
 /// Outcome of [`Agent::requires_confirmation`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -558,15 +546,10 @@ pub enum ConfirmationDecision {
 }
 
 impl ConfirmationDecision {
-    /// `true` when the call is allowed without an extra step.
     pub fn is_allowed(&self) -> bool {
         matches!(self, ConfirmationDecision::Allow)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Agent trait
-// ---------------------------------------------------------------------------
 
 /// One registered chat agent.
 ///
@@ -682,10 +665,6 @@ pub trait Agent: Send + Sync {
     /// agents that never need it.
     fn wire_router(&self, _router: std::sync::Arc<crate::tools_router::ToolsRouter>) {}
 }
-
-// ---------------------------------------------------------------------------
-// UserContext
-// ---------------------------------------------------------------------------
 
 /// Per-call context handed to every [`Agent::invoke`]. Cheap to
 /// construct (the `SecretCache` allocates one DashMap); the `Drop`
@@ -968,7 +947,6 @@ impl UserContext {
         self.user_id
     }
 
-    /// Look up a service by id.
     pub fn service_def(&self, id: &str) -> Option<&'static ServiceDef> {
         self.services.get(id)
     }
@@ -1075,10 +1053,6 @@ impl Drop for UserContext {
         self.cache.zeroize();
     }
 }
-
-// ---------------------------------------------------------------------------
-// AgentRegistry
-// ---------------------------------------------------------------------------
 
 /// Registry of every agent exposed by this server.
 ///
@@ -1285,12 +1259,10 @@ impl AgentRegistry {
             .collect()
     }
 
-    /// Number of registered agents.
     pub fn len(&self) -> usize {
         self.inner.read_agents().len()
     }
 
-    /// Whether the registry has no agents.
     pub fn is_empty(&self) -> bool {
         self.inner.read_agents().is_empty()
     }
@@ -1308,10 +1280,6 @@ pub struct AgentSummary {
     pub requires_confirmation: bool,
 }
 
-// ---------------------------------------------------------------------------
-// Static agent descriptor table
-// ---------------------------------------------------------------------------
-//
 // One line per agent. Adding a new agent is:
 //
 // 1. create `crates/nagent-agents/src/agents/<name>.rs`,
@@ -2270,10 +2238,6 @@ mod descriptor_table_tests;
 /// agent added to the registry is forced to think about it.
 #[cfg(test)]
 mod confirmation_invariant_tests;
-
-// ---------------------------------------------------------------------------
-// Sub-modules
-// ---------------------------------------------------------------------------
 
 /// Per-request plaintext credential cache. Lives inside
 /// [`UserContext`]; same shape as the historical server-side cache.

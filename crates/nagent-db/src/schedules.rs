@@ -135,8 +135,6 @@ impl Schedules {
         }
     }
 
-    // -- supervisor (admin context) ---------------------------------------
-
     /// Enabled schedules whose `next_run_at` is due at or before
     /// `now`, oldest first. Unscoped on purpose: the boot supervisor
     /// iterates across users, exactly like the documents purge job.
@@ -167,7 +165,6 @@ impl Schedules {
     }
 }
 
-/// Per-user scoped view over [`Schedules`].
 #[derive(Debug, Clone)]
 pub struct ScopedSchedules {
     inner: Schedules,

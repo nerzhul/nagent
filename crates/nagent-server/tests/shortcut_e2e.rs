@@ -28,9 +28,6 @@ use uuid::Uuid;
 
 const TEST_TOKEN: &str = "sc_e2e_token_0123456789abcdef";
 
-/// The thirteen tool names registered by the `shortcut-agent`
-/// feature (ten read-only + `shortcut_list_teams` +
-/// `shortcut_list_templates` + the `shortcut_create_story` write).
 const SHORTCUT_TOOLS: &[&str] = &[
     "shortcut_me",
     "shortcut_list_workflows",
@@ -327,10 +324,6 @@ fn route(path: &str) -> (u16, &'static str, String) {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Registry / ServiceDef shape tests
-// ---------------------------------------------------------------------------
-
 #[test]
 fn agent_registry_contains_exactly_thirteen_shortcut_tools() {
     use nagent_agents::AgentRegistry;
@@ -414,7 +407,6 @@ fn shortcut_service_def_shape() {
         assert!(!f.required);
         assert!(!f.echo_on_edit, "{key} must never be echoed on edit");
     }
-    // The informational OAuth rows are plain text, optional, echoed.
     for key in [
         "token_expires_at",
         "token_scope",
@@ -434,8 +426,6 @@ fn shortcut_service_def_shape() {
     assert_eq!(username.kind, FieldKind::Text);
     assert!(username.required);
     assert!(!username.echo_on_edit, "username is credential-adjacent");
-    // The stories-dashboard toggle: a checkbox, optional, echoed
-    // back on edit (not a secret — wire format "true"/"false").
     let dashboard = svc
         .fields
         .iter()
@@ -456,9 +446,6 @@ fn shortcut_service_def_shape() {
         assert!(!f.required);
         assert!(f.echo_on_edit);
     }
-    // The writing-language dropdown: a Select field backed by the
-    // shared LANGUAGE_OPTIONS list, optional, echoed back on edit
-    // (not a secret).
     let language = svc
         .fields
         .iter()
@@ -512,13 +499,6 @@ fn descriptor_build_matches_ids() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Full HTTP flow against the loopback fixture
-// ---------------------------------------------------------------------------
-
-/// Boot a test app wired with auth + the shortcut ServiceDef + an
-/// agent registry pointed at the loopback fixture, then drive the
-/// PUT → probe → invoke → list flow over HTTP.
 #[tokio::test]
 async fn put_probe_invoke_list_flow_against_loopback() {
     use nagent_agents::ServiceRegistry;
@@ -550,7 +530,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         session.plaintext_token.clone().expect("plaintext token")
     );
 
-    // Agent registry pointed at the loopback fixture.
     let mut cfgs = nagent_agents::config::AgentConfigs::default();
     cfgs.shortcut.base_url = fx.base_url();
     cfgs.shortcut.allowlist = vec!["127.0.0.1".to_string()];
@@ -574,7 +553,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         max_connections: 1,
         auto_migrate: true,
     };
-    // The probe reads `state.config.agents.shortcut`.
     Arc::make_mut(&mut builder.config).agents.shortcut.base_url = fx.base_url();
     Arc::make_mut(&mut builder.config).agents.shortcut.allowlist = vec!["127.0.0.1".to_string()];
     let services = Arc::new(ServiceRegistry::new(&[SHORTCUT_SERVICE]));
@@ -611,8 +589,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         .layer(auth_layer)
         .with_state(state.clone());
 
-    // 1. PUT the API token + username into the vault through the
-    //    `shortcut` ServiceDef flow.
     let resp = app
         .clone()
         .oneshot(
@@ -636,9 +612,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NO_CONTENT, "PUT credentials");
 
-    // 2. Probe: POST /api/integrations/shortcut/probe → GET
-    //    /members on the fixture → member matched by `username` →
-    //    {mention_name: "jane", …}.
     let resp = app
         .clone()
         .oneshot(
@@ -668,7 +641,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         "AGENTS.md §6: probe response must not contain the token; got {probe_text}"
     );
 
-    // 2b. Probe with an unknown mention name → 502, token redacted.
     let resp = app
         .clone()
         .oneshot(
@@ -702,7 +674,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         "AGENTS.md §6: probe error must not contain the token; got {text}"
     );
 
-    // 3. Direct invoke: POST /v1/agents/shortcut_list_backlog/invoke.
     let resp = app
         .clone()
         .oneshot(
@@ -738,7 +709,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         !invoke_text.contains(TEST_TOKEN),
         "AGENTS.md §6: invoke response must not contain the token"
     );
-    // The fixture saw the Shortcut-Token header on both upstream calls.
     for (_, token) in fx.requests() {
         assert_eq!(token, TEST_TOKEN);
     }
@@ -760,7 +730,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         "no request may hit the non-existent /members/me route; got {:?}",
         fx.requests()
     );
-    // The backlog invoke hit the search endpoint with the default query.
     assert!(
         fx.requests()
             .iter()
@@ -770,7 +739,6 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         fx.requests()
     );
 
-    // 4. GET /v1/agents lists the ten shortcut tools.
     let resp = app
         .clone()
         .oneshot(
@@ -894,14 +862,6 @@ async fn probe_is_fail_closed_and_redacted() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Pure-API stories dashboard endpoints (GET /api/integrations/shortcut/stories…)
-// ---------------------------------------------------------------------------
-
-/// Boot a test app with auth + credentials routes + the shortcut API
-/// dashboard routes, all pointed at the loopback fixture, with the
-/// token + username + `show_dashboard` flag already in the vault.
-/// Returns the app, the bearer header and the app state.
 async fn boot_dashboard_app(fx: &Fixture) -> (axum::Router, String, Arc<nagent_server::AppState>) {
     boot_dashboard_app_with_seed(
         fx,
@@ -914,9 +874,6 @@ async fn boot_dashboard_app(fx: &Fixture) -> (axum::Router, String, Arc<nagent_s
     .await
 }
 
-/// Same as [`boot_dashboard_app`] but seeds caller-chosen vault
-/// fields — used to exercise the OAuth bearer path
-/// (`access_token` instead of `api_token`).
 async fn boot_dashboard_app_with_seed(
     fx: &Fixture,
     seed_fields: serde_json::Value,
@@ -983,7 +940,6 @@ async fn boot_dashboard_app_with_seed(
         .layer(auth_layer)
         .with_state(state.clone());
 
-    // Seed the vault: token + username + the dashboard checkbox ON.
     let resp = app
         .clone()
         .oneshot(
@@ -1009,8 +965,6 @@ async fn boot_dashboard_app_with_seed(
 /// `owner:<mention_name>` query, list with an explicit query,
 /// story detail with full description + comments, 404 on unknown
 /// id — and no response ever carries the token (AGENTS.md §6).
-/// Plain GET helper for the dashboard test: bearer-authenticated,
-/// empty body, returns the raw response.
 async fn get(app: axum::Router, bearer: &str, uri: &str) -> axum::response::Response {
     app.oneshot(
         HttpRequest::builder()
@@ -1055,10 +1009,8 @@ async fn defaults_endpoint_resolves_saved_shortcut_defaults() {
     let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
     let data = &body["data"];
     assert_eq!(data["configured"], true);
-    // group carries both the UUID (API arg) and the display name.
     assert_eq!(data["group"]["id"], "team-uuid-1");
     assert_eq!(data["group"]["name"], "Engineering");
-    // owner resolved from the saved `username` against /members.
     assert_eq!(data["owner"]["id"], "12345678-9012-3456-7890-123456789012");
     assert_eq!(data["owner"]["mention_name"], "jane");
     assert_eq!(data["owner"]["name"], "Jane Doe");
@@ -1125,8 +1077,6 @@ async fn stories_dashboard_endpoints_against_loopback() {
         };
     }
 
-    // 0. The `show_dashboard` checkbox round-trips through
-    //    GET /api/integrations/shortcut (echo_on_edit path).
     let resp = get!("/api/integrations/shortcut");
     assert_eq!(resp.status(), StatusCode::OK);
     let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
@@ -1216,14 +1166,12 @@ async fn stories_dashboard_endpoints_against_loopback() {
         "false",
         "checkbox was updated"
     );
-    // …and the dashboard still works with the preserved token.
     let resp = get(app.clone(), &bearer, "/api/integrations/shortcut/stories").await;
     assert_eq!(
         resp.status(),
         StatusCode::OK,
         "list must still work after partial PUT"
     );
-    // An empty-fields PUT is a documented no-op: nothing wiped.
     let resp = app
         .clone()
         .oneshot(
@@ -1251,8 +1199,6 @@ async fn stories_dashboard_endpoints_against_loopback() {
             .unwrap_or_else(|| panic!("field {key} present"));
         assert_eq!(f["filled"], true, "empty PUT must not wipe {key}");
     }
-    // The optional write-path fields ship empty until the user sets
-    // them; an empty PUT must not invent values either.
     for key in ["default_team", "story_templates"] {
         let f = fields
             .iter()
@@ -1314,7 +1260,6 @@ async fn stories_dashboard_endpoints_against_loopback() {
         fx.requests()
     );
 
-    // 2b. `include_done=true` drops the `!is:done` term.
     let resp = get!("/api/integrations/shortcut/stories?include_done=true");
     assert_eq!(resp.status(), StatusCode::OK);
     let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
@@ -1344,7 +1289,6 @@ async fn stories_dashboard_endpoints_against_loopback() {
         "!is:archived !is:done owner:john is:started"
     );
 
-    // 3. Story detail: full description + comments, two upstream calls.
     let resp = get!("/api/integrations/shortcut/stories/101");
     assert_eq!(resp.status(), StatusCode::OK, "detail must succeed");
     let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
@@ -1397,7 +1341,6 @@ async fn stories_dashboard_endpoints_against_loopback() {
         "a failed comments fetch degrades to an empty list"
     );
 
-    // 4. Unknown story → 404 with a JSON error, no token.
     let resp = get!("/api/integrations/shortcut/stories/999999");
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
@@ -1650,7 +1593,6 @@ async fn probe_teams_lists_workspace_teams_without_vault() {
         );
     let app = probe_teams_routes.layer(auth_layer).with_state(state);
 
-    // No vault token is saved at all: the body token drives the call.
     let resp = app
         .clone()
         .oneshot(
@@ -1692,7 +1634,6 @@ async fn probe_teams_lists_workspace_teams_without_vault() {
         fx.requests()
     );
 
-    // Empty token → 400, and no upstream call happens.
     let before = fx.requests().len();
     let resp = app
         .oneshot(
@@ -1725,8 +1666,6 @@ async fn probe_teams_lists_workspace_teams_without_vault() {
 
 const TEST_OAUTH_TOKEN: &str = "oauth_access_token_e2e_xyz";
 
-/// With `access_token` (and no `api_token`) in the vault, the
-/// dashboard teams endpoint sends the bearer header upstream.
 #[tokio::test]
 async fn dashboard_uses_bearer_when_oauth_access_token_saved() {
     let fx = Fixture::start().await;
@@ -1772,8 +1711,6 @@ async fn dashboard_uses_bearer_when_oauth_access_token_saved() {
     );
 }
 
-/// The probe-teams endpoint accepts `access_token` in the body and
-/// sends it as a bearer upstream.
 #[tokio::test]
 async fn probe_teams_accepts_oauth_access_token_in_body() {
     let fx = Fixture::start().await;
@@ -1865,7 +1802,6 @@ async fn probe_teams_accepts_oauth_access_token_in_body() {
     let text = String::from_utf8_lossy(&body_bytes);
     assert!(!text.contains(TEST_OAUTH_TOKEN));
 
-    // Both fields at once → 400 (ambiguous), no upstream call.
     let before = fx.requests().len();
     let resp = app
         .oneshot(

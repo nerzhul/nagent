@@ -1,35 +1,9 @@
-// nagent — GitHub "PRs" dashboard tab.
-//
-// Shows the top-menu "PRs" tab only when the GitHub integration has
-// the "Show my PRs dashboard" checkbox ticked (GET
-// /api/integrations/github → field `show_dashboard`). The PR table
-// comes from the pure-API endpoint
-//   GET /api/integrations/github/prs?repo=&state=open&limit=
-// which reads the caller's vault token and the configured
-// `dashboard_repos` list server-side — the LLM is never involved in
-// this view.
-//
-// The "CI status" and "Stories" checkboxes do NOT reload the list:
-// each row is enriched progressively through the per-PR endpoints
-//   GET /api/integrations/github/prs/:owner/:repo/:number/ci
-//   GET /api/integrations/github/prs/:owner/:repo/:number/shortcut
-// (a small concurrency pool, each row's badge updates as its answer
-// arrives) so the table stays visible while the statuses stream in.
-// The Story column shows the Shortcut stories linked to the PR —
-// detected from the title (`sc-123`), the branch name, and the
-// Shortcut app's comments, then verified against the story itself
-// when the Shortcut integration is configured.
-//
-// Classic deferred script (like mode.js / shortcut-stories.js): the
-// mode toggle is exposed as `window.__nagentMode`.
-
 (function () {
   "use strict";
 
   const LIST_PATH = "/api/integrations/github/prs";
   const INTEGRATION_PATH = "/api/integrations/github";
-  // Plan 1795793328177: the named GitHub accounts behind the
-  // cross-account `?account=` filter dropdown.
+
   const ACCOUNTS_PATH = "/api/integrations/github/accounts";
 
   const els = {
@@ -46,33 +20,23 @@
     table: document.getElementById("prs-table"),
   };
 
-  // True when the tab is visible; drives whether we fetch at all.
   let tabVisible = false;
-  // The filters the currently-rendered table was loaded with, so the
-  // Refresh button re-runs the same query.
+
   let currentRepo = "";
   let currentState = "open";
-  // `?account=` filter: "all" (cross-account aggregation, the
-  // server default) or one named account.
+
   let currentAccount = "all";
-  // Whether to enrich rows with CI status / Shortcut story links.
-  // Opt-in checkboxes; when on, each row is fetched progressively via
-  // the per-PR endpoints and its badge updates in place — the list is
-  // never hidden behind a loader for this.
+
   let enrichCi = false;
   let enrichStories = false;
   let includeDrafts = false;
-  // The rows of the last successful load, so header clicks can
-  // re-sort client-side without refetching.
+
   let lastRows = [];
-  // Current client-side sort: { key, dir } — null means "server
-  // order" (updated_at desc).
+
   let sortSpec = null;
-  // Generation counter: bumped on every re-render / toggle so stale
-  // in-flight enrichment answers are discarded.
+
   let enrichGen = 0;
-  // Base status line + per-kind progress notes ("CI 3/12"), composed
-  // by renderStatusLine.
+
   let baseStatus = { message: "", state: "" };
   const progressNotes = {};
 
@@ -90,13 +54,8 @@
     els.status.dataset.state = notes ? "pending" : baseStatus.state;
   }
 
-  // Network guard for every dashboard call: a 20 s timeout plus an
-  // optional caller AbortSignal (superseded loads are cancelled), so
-  // a hung upstream can never wedge the view.
   const FETCH_TIMEOUT_MS = 20_000;
 
-  // Fetch mechanics come from the shared window.nagentApi (vue-support.js);
-  // only the 20 s timeout + caller-signal plumbing stays local.
   async function apiFetch(path, signal) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
@@ -113,8 +72,6 @@
     }
   }
 
-  // --- Tab visibility -----------------------------------------------------
-
   async function dashboardEnabled() {
     try {
       const svc = await apiFetch(INTEGRATION_PATH);
@@ -122,8 +79,6 @@
       const field = (svc.fields || []).find((f) => f.key === "show_dashboard");
       return !!field && field.value === "true";
     } catch (e) {
-      // Not logged in / server without the github-agent feature:
-      // the tab simply stays hidden.
       return false;
     }
   }
@@ -137,9 +92,6 @@
     if (on) prefetchStoriesPromptInputs();
   }
 
-  // --- Rendering ----------------------------------------------------------
-
-  // Shared date + https-URL guards live in window.nagentUi (vue-support.js).
   const safeHttpsUrl = (url) => window.nagentUi.safeHttpsUrl(url);
 
   function rowKey(pr) {
@@ -205,12 +157,6 @@
       + `Answer in the user's chat language.`;
   }
 
-  // Registered agent names, fetched once from /v1/agents. The native
-  // `shortcut_*` agents are an opt-in cargo feature (off by default),
-  // so in a default build the Shortcut tools only exist as
-  // `mcp_shortcut_*` from the user's MCP server; hardcoding the
-  // native names made the LLM call an unregistered name ("unknown
-  // agent"). shortcutToolName resolves whichever variant is live.
   let agentNamesPromise = null;
   function fetchAgentNames() {
     if (!agentNamesPromise) {
@@ -295,12 +241,6 @@
     shortcutToolName("create_story").then((name) => fetchAgentSchema(name));
   }
 
-  // The prompt embeds everything the row already knows (title,
-  // branch, labels, CI, linked stories) so the LLM never has to call
-  // a github_* read tool, and it is restricted to at most one
-  // template-list call plus one story-create preview per draft —
-  // no exploratory tool search. Tool names are resolved against the
-  // live registry (see shortcutToolName above).
   async function storiesPromptFor(pr) {
     const templatesTool = await shortcutToolName("list_templates");
     const createTool = await shortcutToolName("create_story");
@@ -486,9 +426,6 @@
     });
   }
 
-  // The CI column is only shown while the "CI status" checkbox is
-  // ticked; the class on the table lets CSS hide both the header
-  // cell and every row cell.
   function syncEnrichToView() {
     window.__nagentPrs?.setEnrich({ ci: enrichCi, stories: enrichStories });
   }
@@ -511,14 +448,6 @@
     window.__nagentPrs?.setRows(rows);
     document.dispatchEvent(new CustomEvent("nagent:badges-refresh"));
   }
-
-  // --- Progressive per-row enrichment (CI / Shortcut stories) -------
-  //
-  // Ticking "CI status" / "Stories" must not reload the whole table:
-  // each row is fetched through its own per-PR endpoint with a small
-  // concurrency pool, and the row's badge is swapped in place as the
-  // answer arrives. `enrichGen` discards answers from a superseded
-  // run (re-render, toggle off, new load).
 
   const ENRICH_CONCURRENCY = 4;
 
@@ -607,9 +536,6 @@
     if (els.filter.__comboApi) els.filter.__comboApi.refresh();
   }
 
-  // Populate the account filter from GET …/accounts ("all" plus one
-  // option per configured account name). Tokens are never part of
-  // that response (AGENTS.md §6).
   async function renderAccountFilter() {
     if (!els.account) return;
     const previous = currentAccount || "all";
@@ -633,8 +559,6 @@
       currentAccount = els.account.value;
       if (els.account.__comboApi) els.account.__comboApi.refresh();
     } catch {
-      // Endpoint absent (older server / feature off): keep the
-      // single "all" option already in the markup.
       if (!els.account.options.length) {
         const all = document.createElement("option");
         all.value = "all";
@@ -646,16 +570,7 @@
     }
   }
 
-  // --- List ---------------------------------------------------------------
-  //
-  // SWR + single-flight: when rows are already on screen, a reload
-  // (tab re-entry, filter change, Refresh) keeps them visible and only
-  // shows a "Refreshing…" note — the table is never blanked. One
-  // in-flight request per query key; a newer load aborts the older
-  // one, and a generation counter stops a stale response from
-  // rendering over a newer one.
-
-  let listInFlight = null; // { key, promise }
+  let listInFlight = null; 
   let listAbort = null;
   let listGen = 0;
 
@@ -684,12 +599,10 @@
         if (currentRepo) q.set("repo", currentRepo);
         q.set("state", currentState || "open");
         q.set("limit", "50");
-        // Cross-account aggregation is the server default; send the
-        // filter explicitly so a named account narrows the list.
+
         q.set("account", currentAccount || "all");
         if (includeDrafts) q.set("include_drafts", "true");
-        // Refresh bypasses the server-side response cache so a
-        // just-merged PR disappears immediately.
+
         if (refresh) q.set("refresh", "true");
         const body = await apiFetch(`${LIST_PATH}?${q.toString()}`, signal);
         if (gen !== listGen) return;
@@ -705,8 +618,7 @@
           : "";
         setStatus(`${data.count || 0} of ${data.total ?? data.count ?? 0} pull requests${errNote}`, "ok");
         prefetchStoriesPromptInputs();
-        // CI / story enrichment runs per row on top of the fresh list,
-        // without another full reload.
+
         kickEnrichments(refresh === true);
       } catch (e) {
         if (gen !== listGen || signal.aborted) return;
@@ -718,8 +630,6 @@
               ? e.message
               : `Failed to load pull requests: ${e.message}`;
         if (hadRows) {
-          // Keep the stale rows on screen; the failure only shows in
-          // the status line.
           setStatus(msg, "error");
         } else {
           showTableError(msg);
@@ -734,8 +644,6 @@
       if (listInFlight && listInFlight.promise === promise) listInFlight = null;
     }
   }
-
-  // --- Wiring -------------------------------------------------------------
 
   function onSortClick(th) {
     const key = th.dataset.sort;
@@ -760,7 +668,7 @@
   }
 
   function init() {
-    if (!els.tbody) return; // view markup missing — nothing to do
+    if (!els.tbody) return; 
 
     document.addEventListener("modechange", (e) => {
       if (e.detail && e.detail.mode === "prs" && tabVisible) {
@@ -768,13 +676,9 @@
       }
     });
 
-    // Re-evaluate tab visibility whenever an integration is saved or
-    // removed in the Settings view; if the PRs dashboard itself was
-    // what changed (repo picker save), reload the table too.
     document.addEventListener("integrationsupdated", (e) => {
       refreshTabVisibility();
       if (tabVisible && (!e.detail || !e.detail.service || e.detail.service === "github")) {
-        // Account add/remove changes the filter options too.
         renderAccountFilter().then(() => loadList());
       }
     });
@@ -811,9 +715,7 @@
     if (els.enrich) {
       els.enrich.addEventListener("change", () => {
         enrichCi = els.enrich.checked;
-        // Show/hide the CI column with the checkbox, then enrich (or
-        // clear) the currently rendered rows in place — no full list
-        // reload, the table stays visible.
+
         applyCiColumnVisibility();
         if (!enrichCi) cancelEnrichments();
         renderTable();
@@ -842,16 +744,11 @@
       }
     }
 
-    // The CI column starts hidden (checkbox unticked by default).
     applyCiColumnVisibility();
     refreshTabVisibility();
     renderAccountFilter();
   }
 
-  // Row action buttons rendered by the Vue table (github-prs-view.js)
-  // dispatch this document-level event; guarded by a window expando
-  // because `document` survives shell re-clones and must not be bound
-  // twice.
   if (!window.__nagentPrsActionWired) {
     window.__nagentPrsActionWired = true;
     document.addEventListener("nagent:prs-action", (e) => {

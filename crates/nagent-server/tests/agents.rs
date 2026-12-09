@@ -40,8 +40,6 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::routing::{get, post};
-// stt_core is no longer imported here — the phase-5.B test
-// builder creates the backend + worker pool internally.
 use nagent_agents::DictionaryAgentConfig;
 use nagent_agents::ServiceRegistry;
 use nagent_agents::WikipediaAgentConfig;
@@ -80,7 +78,6 @@ fn test_ctx() -> UserContext {
     UserContext::for_tests(uuid::Uuid::new_v4(), Arc::new(ServiceRegistry::empty()))
 }
 
-/// Spawn a tiny HTTP server with the given axum Router.
 async fn spawn_router(app: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -106,10 +103,6 @@ async fn spawn_static_page_server(body: String, content_type: &'static str) -> S
     format!("http://{addr}/page")
 }
 
-/// Spawn a loopback WeatherAPI fixture that serves the same canned
-/// body for every endpoint (forecast and history). Returns the base
-/// URL the agent's `WeatherConfig::base_url` should point at — the
-/// agent appends `/v1/forecast.json` / `/v1/history.json`.
 #[cfg(feature = "weather-agent")]
 async fn spawn_weatherapi_fixture(body: serde_json::Value) -> String {
     // The fixture decides its own status code from the payload
@@ -270,8 +263,6 @@ fn make_server_cfg(upstream_url: String) -> ServerConfig {
     }
 }
 
-// ---- 1. /v1/agents list ----
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agents_list_returns_web_fetch_when_feature_enabled() {
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
@@ -384,8 +375,6 @@ async fn agent_schema_returns_the_tool_parameters() {
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
 }
 
-// ---- 2. /v1/agents/:name/invoke ----
-
 #[cfg(feature = "web-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn web_fetch_invoke_succeeds_against_loopback() {
@@ -420,7 +409,7 @@ async fn web_fetch_adaptive_retry_fetches_larger_pages() {
     // needing to second-guess the page size.
     let page = format!(
         "<html><head><title>Big</title></head><body>{}</body></html>",
-        "x".repeat(80_000) // 80 KB of body text
+        "x".repeat(80_000)
     );
     let page_url = spawn_static_page_server(page, "text/html; charset=utf-8").await;
 
@@ -431,8 +420,6 @@ async fn web_fetch_adaptive_retry_fetches_larger_pages() {
     };
     let agent = WebFetchAgent::new(cfg.into());
 
-    // LLM asks for 10 KB. Page is 80 KB. Agent must retry until it
-    // fits inside the server cap (default 2 MiB).
     let args = serde_json::json!({"url": page_url, "max_bytes": 10_000});
     let result = agent
         .invoke(&test_ctx(), args)
@@ -440,9 +427,6 @@ async fn web_fetch_adaptive_retry_fetches_larger_pages() {
         .expect("adaptive retry should converge");
     let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
     assert_eq!(parsed["title"], "Big");
-    // The cleaned text is ~80 KB of `x`s — verify at least some of
-    // it survived the round-trip (the markdown trim caps at
-    // MAX_TEXT_CHARS=100 KB which is enough headroom).
     let text = parsed["text"].as_str().unwrap();
     assert!(
         text.len() >= 70_000,
@@ -458,16 +442,12 @@ async fn web_fetch_adaptive_retry_caps_at_server_limit() {
     // surfaces a hard error rather than looping forever. The page
     // here is bigger than the operator-set cap so the retry policy
     // must trip on the very first overflow.
-    let page = "x".repeat(200_000); // 200 KB body
+    let page = "x".repeat(200_000);
     let page_url = spawn_static_page_server(page, "text/html; charset=utf-8").await;
 
     let cfg = WebFetchConfig {
         allow_public: true,
         allowlist: vec!["*".into()],
-        // Server cap is 50 KB. Page is 200 KB. The doubling loop
-        // reaches 50 KB on the third iteration; the very next
-        // overflow must trip the `next <= budget` guard and
-        // surface a hard AgentFailed.
         max_bytes: 50 * 1024,
         ..WebFetchConfig::default()
     };
@@ -521,16 +501,6 @@ async fn web_fetch_invoke_invalid_args_400s() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-// ---- 3. Tool-loop end-to-end ----
-
-/// Fake upstream that:
-/// - Round 1: streams a fragmented `tool_calls` delta (name, then
-///   arguments split across chunks), then `finish_reason:
-/// "tool_calls"`. Captures the request body so the test can
-///   assert the `tools` field was injected.
-/// - Round 2: returns a normal text reply (no tool calls) with
-///   `finish_reason: "stop"`. The proxy should forward this to the
-///   client verbatim and exit.
 async fn spawn_tool_call_upstream(
     captured: Arc<tokio::sync::Mutex<Vec<serde_json::Value>>>,
 ) -> String {
@@ -545,7 +515,6 @@ async fn spawn_tool_call_upstream(
                 captured.lock().await.push(parsed);
 
                 let body = if round == 0 {
-                    // Round 1: emit fragmented tool_calls, then finish.
                     concat!(
                         "event: message\n",
                         "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Let me fetch that for you.\\n\"},\"finish_reason\":null}]}\n\n",
@@ -560,7 +529,6 @@ async fn spawn_tool_call_upstream(
                         "data: [DONE]\n\n",
                     ).to_string()
                 } else {
-                    // Round 2: final assistant reply.
                     concat!(
                         "event: message\n",
                         "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Done.\"},\"finish_reason\":null}]}\n\n",
@@ -624,8 +592,6 @@ async fn tool_loop_dispatches_and_completes() {
     assert_eq!(resp.status(), StatusCode::OK);
 
     let body = resp.text().await.unwrap();
-    // The proxy should have emitted the tool_call + tool_result
-    // events with the LLM-emitted id and the registered agent name.
     assert!(
         body.contains("event: tool_call"),
         "missing event: tool_call in {body}"
@@ -662,8 +628,6 @@ async fn tool_loop_dispatches_and_completes() {
          stream on `[DONE]` and drop the tool_result frame. body={body}"
     );
 
-    // The upstream should have been called twice (round 1 with the
-    // tool_calls finish, round 2 with the final reply).
     let captured = captured.lock().await;
     assert_eq!(captured.len(), 2, "expected 2 upstream calls");
     // Round 1: request must carry the injected `tools` array. Since
@@ -755,12 +719,8 @@ async fn tool_loop_aborts_after_max_rounds() {
         body.contains("event: error") && body.contains("agent loop exceeded"),
         "expected event: error with 'agent loop exceeded' in {body}"
     );
-    // The loop must terminate; `data: [DONE]` always closes the
-    // stream.
     assert!(body.contains("data: [DONE]"));
 }
-
-// ---- 4. datetime_agent end-to-end ----
 
 #[cfg(feature = "datetime-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -815,17 +775,9 @@ async fn datetime_agent_invoke_endpoint_returns_400_for_bad_timezone() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-// ---- 5. weather_agent end-to-end ----
-
 #[cfg(feature = "weather-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn weather_agent_parses_weatherapi_fixture() {
-    // Point the agent at a loopback axum server that returns a
-    // canned WeatherAPI-style response. The agent's base_url is
-    // configurable through `WeatherConfig`, which is what makes
-    // this kind of end-to-end test possible (the previous
-    // Open-Meteo-based agent hardcoded its host and could not be
-    // tested this way).
     let canned = serde_json::json!({
         "location": {
             "name": "Paris", "region": "Ile-de-France", "country": "France",
@@ -923,8 +875,6 @@ async fn weather_agent_caps_days_to_fourteen() {
 #[cfg(feature = "weather-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn weather_agent_missing_api_key_is_a_clear_error() {
-    // The most common deployment failure. The agent must point
-    // at the signup URL rather than 401-ing confusingly.
     let agent = WeatherAgent::new(WeatherConfig::default().into());
     let err = agent
         .invoke(&test_ctx(), serde_json::json!({"location": "Paris"}))
@@ -938,8 +888,6 @@ async fn weather_agent_missing_api_key_is_a_clear_error() {
         other => panic!("expected AgentFailed with config hint, got {other:?}"),
     }
 }
-
-// ---- 6. stock_agent end-to-end ----
 
 #[cfg(feature = "stock-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -983,7 +931,6 @@ async fn stock_agent_rejects_invalid_ticker() {
         nagent_server::agents::AgentError::InvalidArguments(_) => {}
         other => panic!("expected InvalidArguments, got {other:?}"),
     }
-    // Length check: anything over 40 chars is rejected up-front.
     let err = agent
         .invoke(&test_ctx(), serde_json::json!({"ticker": "x".repeat(41)}))
         .await
@@ -1012,8 +959,6 @@ async fn stock_agent_invoke_endpoint_returns_400_for_bad_ticker() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-// ---- 7. calculate_agent end-to-end ----
-
 #[cfg(feature = "calculate-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn calculate_agent_evaluates_arithmetic() {
@@ -1035,9 +980,6 @@ async fn calculate_agent_evaluates_arithmetic() {
 #[cfg(feature = "calculate-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn calculate_agent_invoke_endpoint_returns_400_for_invalid_chars() {
-    // End-to-end: a bad expression hits the deny-list at the parser
-    // gate, the agent returns `InvalidArguments`, and the proxy
-    // surfaces it as 400.
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
     let state = make_app_state(cfg, None, Some(agents));
@@ -1053,12 +995,9 @@ async fn calculate_agent_invoke_endpoint_returns_400_for_invalid_chars() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-// ---- 8. unit_convert_agent end-to-end ----
-
 #[cfg(feature = "unit-convert-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unit_convert_agent_converts_miles_to_km() {
-    // The canonical chat-user case. 12 mi × 1.609344 = 19.312128 km.
     let agent = UnitConvertAgent::new(nagent_server::config::UnitConvertConfig::default().into());
     let result = agent
         .invoke(
@@ -1096,11 +1035,6 @@ async fn unit_convert_agent_rejects_cross_category() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-// ---- 9. wikipedia_agent end-to-end ----
-
-/// Spawn a loopback fixture that serves a canned summary response
-/// for every `/page/summary/{title}` URL. The agent's
-/// `WikipediaConfig::base_url` is pointed at this server.
 #[cfg(feature = "wikipedia-agent")]
 async fn spawn_wikipedia_summary_fixture(body: serde_json::Value) -> String {
     let app = Router::new().route(
@@ -1296,11 +1230,6 @@ async fn wikipedia_agent_invoke_endpoint_returns_400_for_missing_title() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-// ---- 10. dictionary_agent end-to-end ----
-
-/// Spawn a loopback fixture that serves a canned dictionary entry
-/// for every `/entries/en/{word}` URL. The agent's
-/// `DictionaryConfig::base_url` is pointed at this server.
 #[cfg(feature = "dictionary-agent")]
 async fn spawn_dictionary_entries_fixture(body: serde_json::Value) -> String {
     let app = Router::new().route(
@@ -1330,7 +1259,6 @@ async fn spawn_dictionary_entries_fixture(body: serde_json::Value) -> String {
 #[cfg(feature = "dictionary-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dictionary_agent_parses_entries_fixture() {
-    // Mirrors the upstream payload for "hello".
     let canned = serde_json::json!([{
         "word": "hello",
         "phonetics": [
@@ -1395,8 +1323,6 @@ async fn dictionary_agent_invoke_endpoint_returns_400_for_missing_word() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-// ---- 10. tools-schema injection across all registered agents ----
-
 /// Regression guard: every registered agent must contribute a
 /// `tools` entry to the upstream chat-completion request. The
 /// existing `tool_loop_dispatches_and_completes` test pins this for
@@ -1448,8 +1374,6 @@ async fn tools_schema_includes_every_registered_agent() {
     }
 }
 
-// ---- 11. reasoning-only truncation auto-continue (plan R8 follow-up) ----
-//
 // Regression guard for the "bubble stuck on reasoning" UX bug
 // (qwen3.5 with reasoning on, DeepSeek-R1, …). The upstream
 // emits a long stream of `delta.reasoning` chunks followed by
@@ -1461,18 +1385,6 @@ async fn tools_schema_includes_every_registered_agent() {
 // client receives the visible reply as a continuation of the
 // same SSE stream.
 
-/// Fake upstream modelling a `finish_reason: "length"` round
-/// followed by a successful continuation:
-///
-/// - Round 1: emits `delta.role: "assistant"` + a long
-///   `delta.reasoning` chain and ends with
-///   `finish_reason: "length"` (no content).
-/// - Round 2: emits the visible `delta.content` answer and ends
-///   with `finish_reason: "stop"`.
-///
-/// Round-2 captures the request body so the test can assert the
-/// auto-continue appended a "please continue" user message and the
-/// partial assistant turn.
 #[cfg(feature = "web-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tool_loop_auto_continues_after_reasoning_truncation() {
@@ -1504,19 +1416,11 @@ async fn tool_loop_auto_continues_after_reasoning_truncation() {
     assert_eq!(resp.status(), StatusCode::OK);
 
     let body = resp.text().await.unwrap();
-    // The continuation round must surface the visible answer to
-    // the client verbatim. If the auto-continue logic didn't
-    // fire, the body would only contain the reasoning chain
-    // and `[DONE]` without the answer.
     assert!(
         body.contains("Done."),
         "client did not receive the visible answer (auto-continue did not fire?): {body}"
     );
 
-    // Round-2 (the continuation) must have appended a user
-    // message asking the model to finish, plus an empty-content
-    // assistant partial turn so the upstream sees the
-    // conversation history correctly.
     let captured = captured.lock().await;
     assert_eq!(
         captured.len(),
@@ -1527,7 +1431,6 @@ async fn tool_loop_auto_continues_after_reasoning_truncation() {
     let messages = captured[1]["messages"]
         .as_array()
         .expect("round-2 messages array");
-    // The last message must be the auto-continue user prompt.
     let last = messages.last().expect("messages array non-empty");
     let last_role = last["role"].as_str().unwrap_or("");
     let last_content = last["content"].as_str().unwrap_or("");
@@ -1539,8 +1442,6 @@ async fn tool_loop_auto_continues_after_reasoning_truncation() {
         last_content.contains("continue") || last_content.contains("finish"),
         "auto-continue user prompt must ask for a continuation (was `{last_content}`)"
     );
-    // The message just before the last must be the empty-content
-    // assistant partial turn.
     let second_last = &messages[messages.len() - 2];
     let second_last_role = second_last["role"].as_str().unwrap_or("");
     assert_eq!(
@@ -1591,7 +1492,6 @@ async fn spawn_reasoning_truncation_upstream(
                     s.push_str("data: [DONE]\n\n");
                     s
                 } else {
-                    // Round 2: visible answer after auto-continue.
                     concat!(
                         "event: message\n",
                         "data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Done.\"},\"finish_reason\":null}]}\n\n",

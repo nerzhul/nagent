@@ -25,8 +25,7 @@ export async function appendMessageToServer(_sessionId, msg) {
       content: msg.content,
       model: msg.model || null,
       reasoning: msg.reasoning || undefined,
-      // Stored so the reasoning pill keeps "Thought for 9s" after a
-      // reload instead of falling back to a bare "Reasoning" label.
+
       reasoning_ms: msg.reasoningMs ?? undefined,
     }),
   });

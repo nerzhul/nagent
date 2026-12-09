@@ -32,7 +32,6 @@ use std::sync::Mutex;
 
 use serde_json::{Map, Value, json};
 
-/// Marker written in place of any sensitive field value.
 pub const REDACTED: &str = "<redacted>";
 
 /// Lowercased substrings that mark an object key as sensitive.
@@ -53,15 +52,11 @@ const REDACT_KEY_HINTS: &[&str] = &[
     "credential",
 ];
 
-/// `true` when an object key looks like it carries a credential.
 fn key_is_sensitive(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     REDACT_KEY_HINTS.iter().any(|hint| k.contains(hint))
 }
 
-/// Recursively replace every sensitive-keyed value with
-/// [`REDACTED`]. Arrays and nested objects recurse; non-string leaves
-/// pass through untouched.
 pub fn redact_value(v: &Value) -> Value {
     match v {
         Value::Object(map) => Value::Object(
@@ -80,9 +75,6 @@ pub fn redact_value(v: &Value) -> Value {
     }
 }
 
-/// Truncate a string to at most `max` bytes on a char boundary,
-/// appending a visible marker so truncation is obvious when reading
-/// the log. `max == 0` is treated as 1 so the marker still fits.
 fn truncate_str(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
@@ -97,9 +89,6 @@ fn truncate_str(s: &str, max: usize) -> String {
     out
 }
 
-/// Redact + truncate a whole JSON value: the transformation applied
-/// to every caller-supplied extra field before it enters the log.
-/// Objects and arrays recurse so nested payloads are truncated too.
 fn sanitize(v: &Value, max_field_bytes: usize) -> Value {
     match redact_value(v) {
         Value::String(s) => Value::String(truncate_str(&s, max_field_bytes)),
@@ -196,9 +185,6 @@ impl ToolDebugLog {
     }
 }
 
-/// Extract the tool names of a `tools=[]` array (or any JSON value
-/// shaped like one) for the `round_begin` event — names only, the
-/// schemas stay out of the log to keep lines small.
 pub fn tool_names(value: &Value) -> Vec<String> {
     value
         .as_array()
@@ -215,8 +201,6 @@ pub fn tool_names(value: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Build a JSON object from an iterator of key/value pairs (small
-/// helper so call sites stay one-liners).
 pub fn obj(pairs: Vec<(&str, Value)>) -> Value {
     Value::Object(
         pairs
@@ -258,11 +242,7 @@ mod tests {
         let t = truncate_str(&s, 10);
         assert!(t.ends_with("…[truncated]"));
         assert!(t.len() < s.len());
-        // The cut must not split a multi-byte char: the prefix is
-        // valid UTF-8 by construction, and shorter than the cap +
-        // marker.
         assert!(t.len() <= 10 + "…[truncated]".len());
-        // Short strings pass through untouched.
         assert_eq!(truncate_str("hello", 4096), "hello");
     }
 
@@ -296,7 +276,6 @@ mod tests {
         assert_eq!(line["user_id"], uid.to_string());
         assert_eq!(line["round"], 2);
         assert!(line["ts"].as_str().unwrap().ends_with('Z'));
-        // Redaction + truncation applied to the extra payload.
         assert_eq!(line["payload"]["access_token"], REDACTED);
         assert!(
             line["payload"]["body"]
@@ -304,7 +283,6 @@ mod tests {
                 .unwrap()
                 .ends_with("…[truncated]")
         );
-        // Unix mode 0600 on the created file.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

@@ -293,10 +293,6 @@ pub async fn list_accounts(
         });
     }
     for def in vault_account_defs(&state, user.id).await.map_err(|resp| {
-        // Convert the Response into an AuthError-shaped 400 via the
-        // handler's Ok(resp) path — simplest is to return it as the
-        // response; do that by mapping to a marker. We instead just
-        // surface a 400 here.
         let _ = resp;
         AuthError::BadRequest(
             "the saved github.accounts blob is invalid; re-add the accounts".into(),

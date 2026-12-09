@@ -19,20 +19,6 @@ import {
 import { renderStoryPreviewCard } from "/static/chat/slash.js";
 import { toolIcon, truncateSummary, detectWeatherMode } from "/static/chat/text.js";
 
-// 6c-3: `#chat-messages` is a keyed `v-for` over `store.chat.messages`
-// where each committed bubble is composed of sub-components from
-// `vue-components.js` (Markdown content, ReasoningDetails, ToolsFooter,
-// ApprovalCard, widget cards, MessageActions, EditMessageForm). Actions
-// are a single delegated click listener on the host (data-action) that
-// re-dispatches document CustomEvents handled once by chat.js /
-// chat/tools.js — no per-bubble addEventListener. The streaming reply
-// stays an imperative island (`store.chat.streaming` + `ref="streamEl"`):
-// per-token writes go to that element only, and the final render swaps
-// it for a committed bubble through the vdom once. The inline
-// voice-graph section is captured before mount and re-appended after
-// every render so it stays the last child (its AudioCapture reference
-// survives).
-
 let hostEl = null;
 let savedVoiceGraph = null;
 const streamEl = ref(null);
@@ -127,7 +113,7 @@ function storyPreviews(m) {
       try {
         const parsed = JSON.parse(e.result);
         if (parsed && parsed.data && parsed.data.preview === true) out.push(parsed.data);
-      } catch (_e) { /* not a story payload */ }
+      } catch (_e) {   }
     }
   }
   return out;

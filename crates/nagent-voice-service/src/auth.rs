@@ -24,8 +24,6 @@ use nagent_support::jwt::{self, JwtClaims, JwtError, JwtValidation};
 
 use crate::config::AuthSection;
 
-/// Resolved auth state shared by the WS upgrade and the HTTP
-/// bearer middleware.
 #[derive(Clone)]
 pub struct AuthState {
     secret: Arc<Vec<u8>>,
@@ -64,9 +62,8 @@ impl AuthState {
         }
     }
 
-    /// Verify a JWT and return its claims. `exp` is required, `aud`
-    /// and `iss` must match the configured values, and the leeway
-    /// absorbs clock skew.
+    /// `exp` is required, `aud` and `iss` must match the configured
+    /// values, and the leeway absorbs clock skew.
     pub fn verify(&self, token: &str) -> Result<JwtClaims, JwtError> {
         jwt::decode_hs256(
             token,
@@ -80,14 +77,11 @@ impl AuthState {
         )
     }
 
-    /// Extract `Bearer <token>` from the `Authorization` header.
     pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
         let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
         raw.strip_prefix("Bearer ")
     }
 
-    /// Extract the `token` query parameter from a raw query string
-    /// (`token=<jwt>&…`). Used by the WS upgrade.
     pub fn ws_token(query: Option<&str>) -> Option<String> {
         let query = query?;
         for pair in query.split('&') {
@@ -113,7 +107,6 @@ impl AuthState {
         self.allowed_origins.iter().any(|o| o == origin)
     }
 
-    /// The CORS allowlist, as header values.
     pub fn cors_origins(&self) -> Vec<axum::http::HeaderValue> {
         self.allowed_origins
             .iter()

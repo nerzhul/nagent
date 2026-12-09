@@ -376,8 +376,6 @@ impl PageRange {
     }
 }
 
-// ---- Internal helpers ----------------------------------------------------
-
 fn page_path(dir: &Path, page: u32) -> PathBuf {
     dir.join(format!("page-{page:04}.bin"))
 }

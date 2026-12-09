@@ -6,8 +6,6 @@ const LIST_PATH = "/api/blueprints";
 
 const api = useApi();
 
-// Object-body convention: useApi serializes `body` and sets the JSON
-// content type itself; callers pass plain objects.
 const apiFetch = (path, options) => api.request(path, options);
 
 const BlueprintsView = {

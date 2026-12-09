@@ -268,14 +268,12 @@ impl ImapClient {
     }
 }
 
-// ---------------------------------------------------------------------------
 // IMAP response → LLM-facing types. The `imap` crate gives us
 // a typed `Envelope` (with parsed `Address` lists) and
 // `Fetch` (with `envelope()`, `text()`, `flags()` accessors)
 // so we do not have to hand-roll any parser. These helpers
 // just project the typed IMAP values into the agents-crate
 // `EmailSummary` / `EmailMessage` shapes.
-// ---------------------------------------------------------------------------
 
 /// Project a `Fetch` (the typed IMAP response) into the
 /// agents-crate `EmailSummary` shape. The `imap` crate's

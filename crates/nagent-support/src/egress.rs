@@ -538,8 +538,6 @@ impl EgressPool {
     }
 }
 
-// ---- Network policy (shared) --------------------------------------------
-
 /// IPv4 ranges that are never egress targets, regardless of
 /// `allow_public`: loopback, link-local, "this network" (0.0.0.0/8,
 /// which also covers the unspecified address), carrier-grade NAT,
@@ -638,8 +636,6 @@ pub(crate) fn truncate_body(s: &str, max_chars: usize) -> String {
     out
 }
 
-// ---- Tests ---------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -708,17 +704,14 @@ mod tests {
             true
         ));
         assert!(!is_addr_allowed(IpAddr::V6(Ipv6Addr::LOCALHOST), true));
-        // fc00::/7 — ULA
         assert!(!is_addr_allowed(
             IpAddr::V6(Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 1)),
             true
         ));
-        // fe80::/10 — link-local
         assert!(!is_addr_allowed(
             IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1)),
             true
         ));
-        // ::ffff:127.0.0.1 — IPv4-mapped loopback
         assert!(!is_addr_allowed(
             IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0x7f00, 1)),
             true
@@ -736,7 +729,6 @@ mod tests {
 
     #[test]
     fn sandbox_blocklist_boundaries() {
-        // CGNAT 100.64.0.0/10 edges.
         assert!(!is_addr_allowed(
             IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
             true
@@ -753,7 +745,6 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(100, 128, 0, 1)),
             true
         ));
-        // 172.16.0.0/12 edges.
         assert!(!is_addr_allowed(
             IpAddr::V4(Ipv4Addr::new(172, 31, 255, 255)),
             true
@@ -766,18 +757,15 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(172, 32, 0, 1)),
             true
         ));
-        // Multicast / broadcast.
         assert!(!is_addr_allowed(
             IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),
             true
         ));
         assert!(!is_addr_allowed(IpAddr::V4(Ipv4Addr::BROADCAST), true));
-        // IPv6 multicast.
         assert!(!is_addr_allowed(
             IpAddr::V6(Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1)),
             true
         ));
-        // IPv4-mapped public: allowed only when public is allowed.
         let mapped_public = IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0x0808, 0x0808));
         assert!(is_addr_allowed(mapped_public, true));
         assert!(!is_addr_allowed(mapped_public, false));
@@ -794,8 +782,6 @@ mod tests {
         assert!(cfg.timeout_ms >= MIN_TIMEOUT_MS);
         assert!(cfg.max_bytes >= 1024);
     }
-
-    // ---- User-Agent stamping ---------------------------------------------
 
     #[test]
     fn with_user_agent_stamps_configured_header_on_shared_client_requests() {

@@ -177,7 +177,6 @@ mod tests {
     fn tampered_ciphertext_fails_decrypt() {
         let k = key(0x33);
         let mut sealed = encrypt(&k, "secret").unwrap();
-        // Flip a single bit in the ciphertext.
         if let Some(b) = sealed.ciphertext.get_mut(0) {
             *b ^= 0x01;
         }

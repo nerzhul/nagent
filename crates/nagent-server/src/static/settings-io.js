@@ -12,8 +12,6 @@ function csrf() {
   return window.nagentAuth?.csrfHeaders?.() || {};
 }
 
-// The status line is rendered by the Vue mount (settings-io-view.js);
-// the `el` argument is kept for call-site compatibility but unused.
 function setStatus(_el, text) {
   window.__nagentSettingsIo?.setStatus(text);
 }
@@ -40,13 +38,6 @@ async function collectBlueprintsAndTasks() {
   return { blueprints, tasks };
 }
 
-// Fetch the server-side part of the export (preferences incl. the
-// privacy toggles, integrations with decrypted vault fields, blueprints
-// and tasks). The export is password-gated server-side
-// (POST /api/me/settings/export) because the integrations section
-// contains credentials in clear text — required to migrate to
-// another instance. Returns null when auth is disabled (the route
-// is not mounted); the caller falls back to a local-only export.
 async function fetchServerExport(password) {
   const resp = await fetch("/api/me/settings/export", {
     method: "POST",
@@ -55,7 +46,7 @@ async function fetchServerExport(password) {
     headers: { "Content-Type": "application/json", ...csrf() },
     body: JSON.stringify({ password }),
   });
-  if (resp.status === 404) return null; // auth disabled build
+  if (resp.status === 404) return null; 
   if (resp.status === 401 || resp.status === 403) {
     const err = new Error("incorrect password");
     err.code = "bad_password";
@@ -92,8 +83,6 @@ function downloadPayload(payload, statusEl) {
   );
 }
 
-// Local-only export for auth-disabled builds (no vault exists there,
-// so there are no integration secrets to gate).
 async function handleExportLocalOnly(statusEl) {
   setStatus(statusEl, "Exporting…");
   const flags = currentFlags();
@@ -115,11 +104,6 @@ async function handleExportLocalOnly(statusEl) {
   downloadPayload(payload, statusEl);
 }
 
-// Password-gated export: the dialog is a Vue island
-// (settings-export-view.js) that dispatches `nagent:settings-export-submit`
-// with the typed password; the fetch flow lives in the document-level
-// listener below. Fall back to the imperative dialog when the island
-// is absent.
 function handleExport(statusEl) {
   if (!window.nagentAuth) {
     return handleExportLocalOnly(statusEl);
@@ -263,9 +247,6 @@ async function importOneTask(t) {
   return resp.ok;
 }
 
-// Restore one integration's fields into this instance's vault
-// (PUT re-encrypts with this instance's credentials key). Unknown
-// services / unknown fields answer 400 and are counted as refused.
 async function importOneIntegration(serviceId, fields) {
   const resp = await fetch(`/api/integrations/${encodeURIComponent(serviceId)}/credentials`, {
     method: "PUT",
@@ -369,10 +350,6 @@ function wireSettingsIoOnce() {
   });
 }
 
-// The export / import buttons are rendered by the Vue mount
-// (`settings-io-view.js`) and dispatch these document-level events;
-// guarded by window expandos because `document` survives shell
-// re-clones and must not be bound twice.
 if (!window.__nagentSettingsIoEventsWired) {
   window.__nagentSettingsIoEventsWired = true;
   const statusEl = () => document.getElementById("settings-io-status");

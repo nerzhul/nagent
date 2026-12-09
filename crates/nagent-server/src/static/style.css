@@ -30,10 +30,7 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   --line-height-body: 1.6;
-  /* Shared motion tokens for every popup (integration drawer,
-   * confirm dialog, shortcuts modal) so they all move with the
-   * same soft ease-out curve and the same in/out durations.
-   * `prefers-reduced-motion` (bottom of this file) collapses both. */
+
   --ease-spring-out: cubic-bezier(0.16, 1, 0.3, 1);
   --dur-pop-in: 340ms;
   --dur-pop-out: 240ms;
@@ -181,10 +178,6 @@ body {
   padding: 0.15rem 0;
 }
 
-/* Author `display` rules beat the user-agent `[hidden]` rule, so
- * re-assert it: without this, the Sign in / Sign out buttons stay
- * visible regardless of the `hidden` binding (the exact bug where a
- * logged-in user still saw "Sign in" next to the logout button). */
 .auth-pill[hidden],
 .sidebar-foot .auth-pill-action[hidden] {
   display: none;
@@ -304,10 +297,6 @@ h1 {
   border-radius: 0;
 }
 
-/* The Stories tab carries `hidden` until the Shortcut dashboard
- * checkbox is on; the `display: inline-flex` below would otherwise
- * beat the user-agent `[hidden]` rule, so re-assert it here (same
- * specificity trap as the `#view-*[hidden]` rule above). */
 #mode-toggle > button[hidden] {
   display: none;
 }
@@ -344,10 +333,6 @@ h1 {
   display: none;
 }
 
-/* Tab-bar icon (Settings tab only — Transcript / Discussion stay
- * text-only per the plan's "no risk on working tabs" rationale).
- * Sized in `em` so the icon scales with the button's font-size and
- * the tab-bar height is unchanged by adding it. */
 .mode-icon {
   width: 1em;
   height: 1em;
@@ -496,9 +481,6 @@ button {
   transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
 }
 
-/* Tactile press feedback on every button: a barely-there scale-down
- * while the button is held. Specific buttons (record, send, attach)
- * keep their own, more specific `:active` transforms. */
 button:active:not(:disabled) {
   transform: scale(0.97);
 }
@@ -513,15 +495,6 @@ button:disabled {
   cursor: not-allowed;
 }
 
-/* Button variants. The base `button` rule above gives every
- * button the same neutral look; the three variants below
- * separate the visual hierarchy so the user sees which action
- * is the primary CTA, which is a quiet cancel, and which is a
- * destructive remove. The Save button in the configure modal
- * uses `.primary` (the validation / positive action); Cancel
- * uses `.ghost` (quiet, doesn't compete for attention);
- * Remove uses `.danger` (red, visually isolated so a fat-finger
- * double-click is harder to land). */
 button.primary,
 button.ghost,
 button.danger {
@@ -535,8 +508,7 @@ button.primary {
   border-color: var(--accent);
 }
 button.primary:hover:not(:disabled) {
-  /* Slightly lighter accent on hover for affordance; the
-   * contrast with the dark text stays AA. */
+
   background: var(--accent-soft);
   border-color: var(--accent-soft);
 }
@@ -547,9 +519,7 @@ button.primary:disabled {
 }
 
 button.ghost {
-  /* Transparent over the panel background so Cancel visually
-   * recedes behind the primary CTA. Border stays so the
-   * button keeps its hit area. */
+
   background: transparent;
   color: var(--fg-mute);
   border-color: var(--border);
@@ -566,8 +536,7 @@ button.danger {
   border-color: var(--error);
 }
 button.danger:hover:not(:disabled) {
-  /* Slightly lighter red on hover so the user knows the click
-   * registered; same contrast story. */
+
   background: var(--danger-btn);
   border-color: var(--danger-btn);
 }
@@ -625,11 +594,6 @@ select, input[type="checkbox"] {
 .status.recording { color: var(--ok); border-color: var(--ok); }
 .status.error { color: var(--error); border-color: var(--error); }
 
-/* `loading` and `connecting` both render with a small CSS spinner so
- * the user has a clear "something is happening" signal while waiting
- * for the VAD model, the WebSocket handshake, or a slow LLM cold
- * start. The spinner is `currentColor` so it inherits the accent hue
- * declared below. */
 .status.loading,
 .status.connecting {
   color: var(--accent);
@@ -665,9 +629,7 @@ select, input[type="checkbox"] {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.75rem 1rem 0.5rem;
-  /* Animate the show/hide transition driven by `.is-hidden`.
-     Opacity + max-height keeps the surrounding layout from jumping
-     while the rest of the view reflows. */
+
   max-height: 240px;
   opacity: 1;
   overflow: hidden;
@@ -684,15 +646,6 @@ select, input[type="checkbox"] {
   pointer-events: none;
 }
 
-/* Inline (Discussion-mode) variant. The voice bubble is mounted
- * inside `#chat-messages`, a flex column with `gap: 0.75rem`. The
- * `max-height: 0` collapse on the base `.is-hidden` rule still leaves
- * the element in the flex flow, which the parent gap applies to —
- * leaving a phantom 0.75rem below the last visible message even when
- * the widget is fully hidden. Switch the inline variant to
- * `display: none` so it drops out of the flex flow entirely. We lose
- * the smooth max-height transition on this instance; the show/hide
- * is instant, which is fine for a transient recording affordance. */
 .voice-graph.voice-graph--inline.is-hidden {
   display: none;
 }
@@ -734,14 +687,6 @@ select, input[type="checkbox"] {
   background: var(--ok);
 }
 
-/* Both voice-graph instances share the same widget markup. Apply the
- * common sizing rules (canvas height, max-width container) to the
- * shared `voice-graph` class so the rules do not have to be
- * duplicated per mode. The Transcript-mode instance sits at the top
- * of the transcript view and uses the wider max-width; the inline
- * (Discussion-mode) variant — appended inside `#chat-messages` —
- * uses a narrower max-width so it visually fits the conversation
- * width. */
 .voice-graph canvas {
   display: block;
   width: 100%;
@@ -761,18 +706,6 @@ select, input[type="checkbox"] {
   width: 8rem;
 }
 
-/* Inline voice bubble: a visually distinct card that lives at the
- * end of `#chat-messages`. The base `.voice-graph` background is
- * `--bg-elev` — the same colour as `#chat-messages`'s background —
- * so without an override the inline bubble blends into its parent
- * and looks invisible. We override to the darker `--bg` (matching
- * the assistant-bubble style) and add an accent-coloured left
- * border so the user reads it as part of the chat family. The
- * bubble centres horizontally inside the conversation column via
- * `align-self: center`. Sticky positioning keeps it pinned to the
- * bottom of the chat-messages scroll container so the user can
- * keep typing in `#chat-input` while watching the waveform
- * (§4.10). */
 .voice-graph.voice-graph--inline {
   max-width: 460px;
   margin: 0.5rem auto 0;
@@ -785,19 +718,7 @@ select, input[type="checkbox"] {
   position: sticky;
   bottom: 0;
   z-index: 1;
-  /* Flex children are shrinkable by default (`flex-shrink: 1`) and
-   * `#chat-messages` is a flex column whose total content regularly
-   * exceeds the `max-height: 65vh` cap. Without this guard, the
-   * flex algorithm compresses the widget down to the height of its
-   * tallest unbreakable child (the voice-graph-header pill) and
-   * clips the canvas — exactly the regression the user reported:
-   * "le widget… il n'est plus assez haut et on perd une partie du
-   * contenu à l'affichage". `flex-shrink: 0` keeps the widget at
-   * its natural ~122px so the canvas is fully visible. The cost —
-   * the widget always reserves its full height inside the scroll
-   * container — is intentional: sticky bottom then keeps it pinned
-   * to the visible bottom edge and the conversation scrolls behind
-   * it (see docs/ui_features.md §4.10). */
+
   flex-shrink: 0;
 }
 
@@ -876,29 +797,12 @@ select, input[type="checkbox"] {
   .controls { gap: 0.5rem; }
 }
 
-/* ---- Discussion mode ---------------------------------------------------- */
-
 .view {
   max-width: 1104px;
   margin: 0 auto;
   padding: 1rem 1.5rem 4rem;
 }
 
-/* Hide the inactive mode's `<main>` when `hidden` is set on it by
- * `applyMode()`. Specificity is *deliberately* raised to (1, 1, 0)
- * via the ID so it beats both:
- *   - `#view-discussion { display: flex; ... }` (specificity 1, 0, 0)
- *     below — without the ID selector, the flex display wins and
- *     the Discussion view stays visible after the user clicks the
- *     Transcript tab;
- *   - the global `main { display: block; }` rule at line ~145
- *     (specificity 0, 0, 1) which also beats the user-agent
- *     `[hidden] { display: none }` rule. That second case bit
- *     `#view-settings` after the settings-tab-rework commit
- *     (f60b7c8) — the Settings view had no `display` override so
- *     the global `display: block` won and `[hidden]` was a no-op.
- *     Adding `#view-settings[hidden]` to this rule restores the
- *     tab behaviour for every mode. */
 #view-welcome[hidden],
 #view-transcript[hidden],
 #view-discussion[hidden],
@@ -909,15 +813,6 @@ select, input[type="checkbox"] {
 #view-prs[hidden],
 #view-sandboxes[hidden]   { display: none; }
 
-/* Discussion mode needs a wider canvas than the default `.view`
- * cap (920px) — the 260px sidebar eats into that, leaving the chat
- * main column cramped on a typical desktop viewport. We override
- * the max-width to 1725px (the original ~1500px widened by 15% after
- * user feedback that the chat bubbles felt too narrow) so the main
- * area comfortably exceeds 50% of the viewport on any screen
- * ≥ 1024px wide, while still capping on huge monitors so individual
- * lines don't get unwieldy to read. The sidebar stays at a fixed
- * 260px, so the whole 225px gain goes to the message column. */
 #view-discussion {
   max-width: 1725px;
 }
@@ -934,15 +829,6 @@ select, input[type="checkbox"] {
   max-width: 1500px;
 }
 
-/* ---- Discussion mode layout ----------------------------------------------
- *
- * `#view-discussion` holds `.chat-main` and nothing else: the documents
- * panel, the integration rows and the speech controls all moved into
- * right-hand drawers (`#chat-docs`, `#chat-env`, `#chat-sheet`) opened
- * from the header, so the conversation gets the full width of the view
- * instead of losing a fixed 260px rail on every screen. The chat session
- * list lives in `#app-sidebar` under `.sidebar-chats`.
- */
 #view-discussion {
   display: flex;
   flex-direction: column;
@@ -1052,13 +938,7 @@ select, input[type="checkbox"] {
 }
 
 .chat-header {
-  /* Stays pinned while the conversation scrolls: the LLM status pill
-   * and the export / settings controls are the two things a reader
-   * still needs at the bottom of a long answer, and scrolling back up
-   * for them loses the place. `position: sticky` (not `fixed`) keeps
-   * the header inside `.chat-main`, so it never overlaps the sidebar
-   * and disappears with the view. The translucent fill + blur let the
-   * turns fade out underneath instead of being sharply clipped. */
+
   position: sticky;
   top: 0;
   z-index: 6;
@@ -1108,13 +988,6 @@ select, input[type="checkbox"] {
   font-size: 0.85rem;
 }
 
-/* Voice record button: sits in the chat form, to the left of the
- * send button. Same footprint as send/stop so swapping states
- * doesn't reflow the row. The icon swaps via CSS based on the
- * `data-state` attribute that AudioCapture sets — mic when idle,
- * stop square when recording — so we don't need a JS-side icon
- * swap. A subtle pulse on the recording state signals the mic is
- * live without being distracting. */
 #chat-record-btn {
   flex: 0 0 auto;
   width: 2.4rem;
@@ -1146,17 +1019,10 @@ select, input[type="checkbox"] {
   cursor: not-allowed;
 }
 
-/* Icon swap: mic visible by default, stop square visible while
- * recording. Using a sibling selector means the JS layer doesn't
- * have to touch the DOM to change the icon — AudioCapture already
- * flips the `data-state` attribute. */
 #chat-record-btn .chat-record-icon-stop { display: none; }
 #chat-record-btn[data-state="recording"] .chat-record-icon-mic { display: none; }
 #chat-record-btn[data-state="recording"] .chat-record-icon-stop { display: block; }
 
-/* Recording state: red background + pulsing ring so the user can
- * tell at a glance that the mic is live. The pulse is a single
- * slow ease-out so it reads as "active" rather than "alert". */
 #chat-record-btn[data-state="recording"] {
   background: var(--error);
   border-color: var(--error);
@@ -1470,13 +1336,6 @@ select, input[type="checkbox"] {
   margin-left: auto;
 }
 
-/* Geolocation: composer pill, placed in the prompt-bar action row
- * right after the model picker. It is the single location entry
- * point: with no cached position the click runs the geolocation
- * opt-in; once a position is cached it shows the accuracy/age and
- * opens the Settings tab's Privacy section on click (see
- * `handleLocationPillClick` in chat/location.js). Muted / border
- * treatment so it never competes with the primary send button. */
 .chat-location-pill {
   display: inline-flex;
   align-items: center;
@@ -1503,18 +1362,6 @@ select, input[type="checkbox"] {
   flex: 0 0 auto;
 }
 
-/* ---- Conversation surface ---------------------------------------------
- * The transcript is no longer a boxed panel: it reads as one continuous
- * column of turns on an open canvas, the assistant as borderless prose
- * and the user as a quiet tinted bubble on the right. Turning the panel
- * into a plain scroll region is what buys the breathing room — the
- * previous 1.25rem box padding plus a 10px radius put a frame around
- * every conversation, which made long answers read like a log viewer.
- *
- * The reading column is capped (`--chat-read`) so a wide monitor does
- * not produce 200-character lines; the cap is on the messages, not on
- * the view, so the composer can stay wider than the text.
- */
 .chat-messages {
   --chat-read: 60rem;
   background: transparent;
@@ -1530,58 +1377,37 @@ select, input[type="checkbox"] {
   font-family: var(--font-sans);
   font-size: 0.95rem;
 }
-/* Every turn is centred on the reading column, except the user's: that
- * one is the only element that should hug an edge, so it is pushed to
- * the right of the column (`margin-left: auto`, not `margin-inline:
- * auto`, which would keep it centred). */
+
 .chat-messages > * {
   width: 100%;
   max-width: var(--chat-read);
   margin-inline: auto;
 }
 .chat-messages > .chat-user {
-  /* `fit-content` keeps a short "ok" hugging its text instead of
-   * stretching across the column; the auto left margin is what pins it
-   * to the right edge of the reading column. */
+
   width: fit-content;
   margin-left: auto;
   margin-right: 0;
 }
 
-/* One turn. No fill, no frame: the space *between* turns does the
- * grouping, which is what makes a long conversation read as a
- * conversation instead of a stack of cards. */
 .chat-message {
   padding: 0.1rem 0;
   border-radius: 14px;
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.6;
-  /* `position: relative` anchors the per-bubble affordances (replay,
-   * copy, edit, regenerate) to the bubble's corner. */
+
   position: relative;
 }
 
-/* Assistant bubbles rendered as markdown need `white-space: normal`
- * so headings, paragraphs, and lists reflow correctly — the base
- * `pre-wrap` would otherwise render the raw `## Heading` source as
- * literal text. The `--markdown` modifier is set by chat.js when the
- * bubble content came from the LLM (vs. user input or an error). */
 .chat-message--markdown {
   white-space: normal;
 }
 
-/* The two voices of the conversation. The assistant answers on the
- * open page — no card, no accent stripe — so long markdown reads like a
- * document. The user turn keeps a bubble because it is a discrete
- * utterance, tinted with the accent at low opacity so it stays quiet
- * next to a multi-paragraph reply. */
 .chat-user {
   width: fit-content;
   min-width: 4rem;
-  /* Capped against the reading column (`--chat-read`, inherited from
-   * `.chat-messages`), not the viewport, so a short question never
-   * grows into a full-width paragraph on a wide monitor. */
+
   max-width: min(38rem, 82%);
   padding: 0.6rem 0.95rem;
   background: color-mix(in srgb, var(--accent) 13%, var(--bg-elev));
@@ -1596,12 +1422,6 @@ select, input[type="checkbox"] {
   padding-right: 2.6rem;
 }
 
-/* ---- Markdown styling for assistant bubbles ----------------------------
- * Scoped under `.chat-assistant` so user bubbles (plain text) keep their
- * bubble look without ever being parsed as markdown. Spacing is loosened
- * relative to the old boxed layout: with no frame around the reply, the
- * rhythm between paragraphs and headings is the only thing separating
- * one thought from the next. */
 .chat-assistant > :first-child { margin-top: 0; }
 .chat-assistant > :last-child  { margin-bottom: 0; }
 
@@ -1635,9 +1455,6 @@ select, input[type="checkbox"] {
 .chat-assistant li { margin: 0.25em 0; }
 .chat-assistant li > p { margin: 0.25em 0; }
 
-/* GitHub-flavored task lists: `<input type="checkbox" disabled>` is
- * what marked emits for `- [ ] todo` / `- [x] done`. The `disabled`
- * keeps the user from toggling them inside the chat. */
 .chat-assistant li > input[type="checkbox"] {
   margin-right: 0.4em;
   vertical-align: -0.15em;
@@ -1695,9 +1512,6 @@ select, input[type="checkbox"] {
   text-decoration-color: var(--accent);
 }
 
-/* GFM tables: marked emits `<table>` with `<thead>` / `<tbody>`.
- * The bubble's small width can overflow narrow tables — let the user
- * scroll horizontally instead of wrapping. */
 .chat-assistant table {
   border-collapse: collapse;
   margin: 0.5em 0;
@@ -1717,14 +1531,6 @@ select, input[type="checkbox"] {
   font-weight: 600;
 }
 
-/* KaTeX renders live in assistant bubbles. KaTeX's own stylesheet
- * mostly uses `currentColor`, so it inherits the bubble's foreground,
- * but we still need to:
- *   - cap the inline font size so a `\Huge` doesn't blow up the bubble;
- *   - make sure display blocks ($$...$$ / \[...\]) have breathing room
- *     and scroll horizontally when they overflow the bubble width;
- *   - inherit color on the `.katex` root so SVG strokes match the
- *     theme even if the bubble's text color changes. */
 .chat-assistant .katex {
   color: inherit;
   font-size: 1.05em;
@@ -1735,18 +1541,12 @@ select, input[type="checkbox"] {
   overflow-y: hidden;
   padding: 0.2em 0;
 }
-/* When `throwOnError: false` is set, KaTeX renders invalid LaTeX in
- * red text inside a `.katex-error` span. We use the existing error
- * palette so it reads as a problem rather than decoration. */
+
 .chat-assistant .katex .katex-error {
   color: var(--error);
   border-bottom: 1px dotted var(--error);
 }
 
-/* Inline bouncing-dots loader rendered inside the assistant bubble
- * while we wait for the LLM's first token (covers the Ollama cold
- * start, which can take 30s+ on a freshly-pulled model). Replaces an
- * empty bubble, which the user reported looked like a frozen UI. */
 .chat-loader {
   display: inline-flex;
   align-items: center;
@@ -1778,14 +1578,6 @@ select, input[type="checkbox"] {
   background: color-mix(in srgb, var(--error) 8%, transparent);
 }
 
-/* ---- Model-not-found picker -------------------------------------------
- * Bubble shown when the upstream rejects the chat request because
- * the requested model id is unknown (Ollama `model 'X' not found`,
- * OpenAI `model_not_found`). The proxy reshapes the upstream 404
- * into `{ error: { type: "model_not_found", param, available } }`;
- * chat.js parses that envelope and renders this picker so the user
- * can swap to a model the upstream actually serves with a single
- * click. */
 .chat-model-not-found {
   display: flex;
   flex-direction: column;
@@ -1844,12 +1636,6 @@ select, input[type="checkbox"] {
   color: var(--muted);
 }
 
-/* ---- Tool bubbles ------------------------------------------------------
- * Each `event: tool_call` / `event: tool_result` pair from the LLM
- * proxy renders as one of these under the in-flight assistant
- * message. Running state uses the same spinner palette as the
- * status pill; OK / error swap the spinner for a glyph + summary so
- * the user sees the agent's outcome at a glance. */
 .chat-tool-bubble {
   display: inline-flex;
   align-items: center;
@@ -1888,7 +1674,7 @@ select, input[type="checkbox"] {
   flex: 0 0 auto;
   color: var(--fg-mute);
 }
-/* Running: spinner on the right so the user sees the agent is busy. */
+
 .chat-tool-bubble--running .chat-tool-status {
   display: inline-flex;
   align-items: center;
@@ -1905,7 +1691,7 @@ select, input[type="checkbox"] {
   animation: status-spin 0.8s linear infinite;
   flex-shrink: 0;
 }
-/* OK / error states: green tick or red warning. */
+
 .chat-tool-bubble--ok {
   border-color: var(--ok);
 }
@@ -1919,12 +1705,6 @@ select, input[type="checkbox"] {
   color: var(--error);
 }
 
-/* ---- Collapsible tool usage (`<details>` wrapper) ------------------------
- * The tool trace is inlined inside the assistant bubble as a native
- * `<details>` element so the user can collapse it by default once the
- * reply settles (see `appendToolBubble` in chat.js). The `<summary>`
- * is a compact pill — icon + tool name + status — and the body is the
- * full `.chat-tool-bubble` rendered above. */
 .chat-message__tool-usage {
   margin: 0.4rem 0 0.1rem 0;
   display: block;
@@ -1978,28 +1758,11 @@ select, input[type="checkbox"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* When expanded, drop the top border on the inner tool bubble so the
- * two pieces (summary pill + detail row) read as one connected block. */
+
 .chat-message__tool-usage[open] > .chat-tool-bubble {
   margin-top: 0.25rem;
 }
 
-/* ---- Weather widget ------------------------------------------------------
- * Rendered under the `get_weather` tool bubble as a compact structured
- * card so the user gets the answer at a glance instead of scanning
- * prose. Built with createElement/textContent only (no innerHTML), so
- * the city / condition strings stay text-safe even if the upstream
- * ever returns unexpected characters.
- *
- * Layout:
- *   - header: city · as-of local time · (forecast date when not current)
- *   - hero: icon + temp + condition + meta row (current mode only)
- *   - details row: prominent wind line with direction arrow
- *   - day strip: 3 columns of weekday + icon + hi/lo + precip %
- *
- * Width and indent mirror the existing tool bubble so the card reads
- * as part of the same cluster. Colors come from the `:root` palette;
- * no new tokens introduced. */
 .chat-weather-card {
   align-self: flex-start;
   margin: 0.15rem 0 0.6rem 1.5rem;
@@ -2007,7 +1770,7 @@ select, input[type="checkbox"] {
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
   border-radius: 10px;
-  /* Subtle elevation: lighter top, deeper bottom. No new tokens. */
+
   background: linear-gradient(180deg, var(--bg-elev) 0%, var(--bg) 100%);
   font-family: var(--font-sans);
   font-size: 0.95rem;
@@ -2103,8 +1866,7 @@ select, input[type="checkbox"] {
   color: var(--fg);
   font-family: var(--font-mono);
 }
-/* Wind gets a dedicated row so the user sees it at a glance — it's
- * the second-most-asked field after temperature. */
+
 .chat-weather-card__wind {
   display: flex;
   align-items: center;
@@ -2121,8 +1883,7 @@ select, input[type="checkbox"] {
   font-size: 1.4rem;
   line-height: 1;
   display: inline-block;
-  /* Rotate the up-arrow to match the wind direction. CSS writes the
-   * rotation per instance via inline style. */
+
   transition: transform 200ms ease;
 }
 .chat-weather-card__wind-value {
@@ -2177,9 +1938,7 @@ select, input[type="checkbox"] {
   color: var(--accent);
   font-weight: 600;
 }
-/* Below ~520px the 3-column strip fits poorly — collapse to a vertical
- * stack so each day has its own line. The hero keeps its icon+text grid
- * because it stays readable down to ~280px. */
+
 @media (max-width: 520px) {
   .chat-weather-card__days {
     grid-template-columns: 1fr;
@@ -2190,11 +1949,6 @@ select, input[type="checkbox"] {
   }
 }
 
-/* ---- Suppressed assistant bubble (weather) ------------------------------
- * When `get_weather` returns successfully, replace the assistant prose
- * with this compact italic hint pointing at the card. Persistence stays
- * untouched (the full prose is still in localStorage) — only the
- * visual rendering changes so the user gets a clean widget-as-answer. */
 .chat-message--weather-replaced.chat-assistant {
   padding: 0.35rem 0.75rem;
   background: transparent;
@@ -2208,36 +1962,10 @@ select, input[type="checkbox"] {
   white-space: normal;
 }
 
-/* ---- Widget-only bubble (no prose to speak) ----------------------------
- * When the assistant's prose has been replaced by a renderable widget
- * (today: only the weather card), the per-bubble 🔊 TTS replay button
- * would otherwise sit on top of a 4-word italic stub. Hide it
- * entirely; the bubble has no body to speak. The class name is
- * renderable-tool-agnostic so future widgets (future plans) get the
- * same treatment without code changes. The class is only added by
- * `finalizeAssistantForToolResult` after `chat-message--streaming`
- * has been removed, so the streaming-state CSS gate already lifted. */
 .chat-message--widget-only > .chat-message-replay {
   display: none;
 }
 
-/* ---- Compact tools footer ---------------------------------------------
- * Replaces the previous per-tool `<details>` stack with a single
- * collapsible footer pinned at the bottom of the assistant bubble.
- * The footer holds one entry per tool call (`chat-message__tool-entry`);
- * the summary line shows the icon, name, status, and a human-readable
- * caption. JSON args / result live behind nested toggles so the user
- * sees a clean line by default and dives into the payload on demand.
- *
- * Visual contract: full-bubble-width, muted mono summary, slightly
- * indented to align with the prose. The footer summary is the same
- * muted chip look as the previous per-tool summary, so existing
- * users see a familiar pill at the bottom of the bubble.
- *
- * The footer is created lazily on the first `tool_call` event (see
- * `ensureToolsFooter` in chat.js) and survives the per-tick
- * `innerHTML = ""` reset in `applyMarkdown` via the bubble's
- * `_toolsFooterEl` tracker (mirroring `_weatherCards`). */
 .chat-message__tools-summary {
   display: block;
   margin: 0.5rem 0 0.2rem;
@@ -2293,7 +2021,6 @@ select, input[type="checkbox"] {
   padding: 0.3rem 0;
 }
 
-/* Per-entry summary: icon + name + status badge + human caption. */
 .chat-message__tool-entry {
   margin: 0 0.4rem;
   padding: 0;
@@ -2342,31 +2069,6 @@ select, input[type="checkbox"] {
   color: var(--error);
 }
 
-/* ---- Inline approval card ---------------------------------------------
- * Surfaced on a tool entry when the underlying agent returned
- * `ConfirmationDecision::NeedsConfirmation`. Three actions:
- *   - ✓ Autoriser             (this call only)
- *   - ✓ Toujours pour cette session (session-wide override)
- *   - ✕ Refuser               (cancel)
- *
- * Variants: --danger-low (default, neutral border),
- * --danger-medium (amber), --danger-high (red, ⛔ icon). The card lives
- * INSIDE the entry `<details>`, not as a sibling of the bubble, so
- * it never escapes the per-entry collapse and never stacks on top of
- * the bubble's 🔊 button.
- *
- * Buttons muted in [data-state="pending"] (the click handler flips
- * this AFTER dispatching the sentinel user message). */
-/* Chat approval modal — the legacy `<dialog>` fallback. The primary
- * surface is the inline `.chat-approval-card` (see below) that lives
- * as a direct child of the assistant bubble so the user does not have
- * to expand a collapsed tool trace to see the prompt. The dialog is
- * kept as a no-JS / accessibility fallback and still receives the
- * three coloured action buttons.
- *
- * Danger levels: Low for email_send, memory_*, web_fetch; Medium for
- * x_timeline, read_document, get_weather, calculate, wikipedia,
- * dictionary, stock, unit_convert, datetime; High for email_*. */
 .chat-approval-modal {
   display: none;
   position: relative;
@@ -2410,9 +2112,7 @@ select, input[type="checkbox"] {
   cursor: not-allowed;
   opacity: 0.5;
 }
-/* Outlined style: coloured border + matching text, transparent
- * background. Quieter than a fully-filled button so the three
- * variants sit comfortably next to each other on the dark theme. */
+
 .chat-approval-modal__button--allow {
   border-color: var(--ok);
   color: var(--ok);
@@ -2420,8 +2120,7 @@ select, input[type="checkbox"] {
 .chat-approval-modal__button--allow:hover {
   background: color-mix(in srgb, var(--ok) 18%, transparent);
 }
-/* Blue — session-wide allow. Kept on a distinct hue so a quick glance
- * tells the user this is a broader, persistent authorisation. */
+
 .chat-approval-modal__button--always {
   border-color: var(--accent);
   color: var(--accent);
@@ -2429,7 +2128,7 @@ select, input[type="checkbox"] {
 .chat-approval-modal__button--always:hover {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
-/* Red — destructive / cancel. */
+
 .chat-approval-modal__button--deny {
   border-color: var(--error);
   color: var(--error);
@@ -2438,20 +2137,6 @@ select, input[type="checkbox"] {
   background: color-mix(in srgb, var(--error) 18%, transparent);
 }
 
-/* ---- Inline approval card (primary surface) -----------------------------
- * Renders as a direct child of the assistant bubble — NOT inside the
- * per-tool `<details>` trace — so the user always sees the pending
- * decision in the main chat scroll. Sits between the tool entry and
- * the assistant's prose / replay button, with a coloured left border
- * keyed on the prompt's danger level.
- *
- * The card is created lazily on the first `needs_approval` tool
- * result (`appendApprovalCard` in chat.js) and torn down — or
- * collapsed to a one-line summary — on the matching decision click
- * (`sendPermissionDecision`). The `[data-state]` attribute drives the
- * visual transition; the three buttons route through
- * `sendPermissionDecision` which dispatches the sentinel.
- */
 .chat-approval-card {
   position: relative;
   margin: 0.6rem 0;
@@ -2539,10 +2224,7 @@ select, input[type="checkbox"] {
   font-weight: 500;
   transition: background-color 0.1s ease;
 }
-/* Outlined variants: coloured border + matching text, transparent
- * background. The :hover state tints the background with a low-alpha
- * mix of the same hue so the button feels responsive without
- * flashing a solid block of colour. */
+
 .chat-approval-card__button--allow {
   border-color: var(--ok);
   color: var(--ok);
@@ -2579,9 +2261,7 @@ select, input[type="checkbox"] {
   cursor: not-allowed;
   opacity: 0.5;
 }
-/* Post-decision collapse: a single line summarising the user's choice
- * so the chat scroll keeps a visible trail of who authorised what
- * without leaving the full three-button card open. */
+
 .chat-approval-card[data-state="decided"] {
   flex-direction: row;
   align-items: center;
@@ -2660,17 +2340,6 @@ select, input[type="checkbox"] {
   margin-top: 0.2rem;
 }
 
-/* Round paused (plan 1791834996882). The tool loop halted on
- * the first gated call and is waiting for the user to click a
- * decision button on the inline approval card. We mark the most
- * recent user bubble with `--paused` and render a small pill,
- * AND we set `data-paused="true"` on the chat root so the
- * textarea + send button go mute (no pointer events). The
- * streaming UI is not active in this state — the user is not
- * driving a round; the LLM is.
- *
- * The pill rides a dashed left border that reuses the same
- * `--accent` as the approval card so the eye links the two. */
 .chat-message--paused {
   border-left: 3px dashed var(--accent);
   padding-left: 0.6rem;
@@ -2741,28 +2410,10 @@ select, input[type="checkbox"] {
   word-break: break-word;
 }
 
-/* ---- Pending-tool assistant bubble -------------------------------------
- * While a tool runs, the assistant's streamed prose is hidden via
- * `display: none` so the user doesn't see "let me check the weather…"
- * stealing focus from the eventual widget. The original children
- * stay in the DOM — only the `.chat-message__tool-loading` placeholder
- * is visible — so the prose can stream back into view cleanly when
- * the tool resolves.
- *
- * The exemption list keeps the tool footer, the weather card, the
- * approval card, and the reasoning pill visible while the rest of
- * the bubble (prose) stays hidden. The footer stays visible so the
- * user sees the tool running; the approval card stays visible so the
- * buttons stay interactive while the LLM streams the post-tool
- * preamble; the reasoning `<details>` stays visible as a collapsed
- * pill so the thinking is hidden during tool use but one click away
- * for debugging ("masqué qu'on peut afficher"). */
 .chat-message--tool-pending > :not(.chat-message__tool-loading):not(.chat-message__tools-summary):not(.chat-approval-card):not(.chat-weather-card):not(.chat-message__reasoning) {
   display: none;
 }
-/* Tool entries silently dropped when the round paused on another
- * gated call — dimmed so the stale "pending" look does not read as
- * an actionable authorization request. */
+
 .chat-message__tool-entry[data-state="cancelled"] {
   opacity: 0.55;
 }
@@ -2773,11 +2424,6 @@ select, input[type="checkbox"] {
   padding: 0.2rem 0;
 }
 
-/* Agents-available hint line, fetched once on Discussion mount
- * (or once per visibility-flip). Hidden by default — the JS
- * unhides it only when GET /v1/agents returns at least one entry.
- * It lives in the Settings tab header; the accent stripe separates
- * it from the section rail below. */
 .chat-agents-banner {
   margin: 0.4rem 0 0.6rem;
   padding: 0.4rem 0.6rem;
@@ -2791,10 +2437,6 @@ select, input[type="checkbox"] {
   font-weight: 600;
 }
 
-/* Geolocation controls inside the Advanced panel. The wrapper uses
- * the [hidden] HTML attribute to gate visibility (rendered by
- * `renderLocationUi` in chat.js) — same hide rule pattern as the
- * other `[hidden]` controls, so CSS specificity is not a concern. */
 .chat-location-advanced {
   margin-top: 0.7rem;
   padding-top: 0.6rem;
@@ -2841,10 +2483,6 @@ select, input[type="checkbox"] {
   word-break: break-word;
 }
 
-/* Browser-timezone controls inside the Advanced panel. Mirrors the
- * location block styling so the two opt-ins read as siblings; the
- * wrapper is not gated by `[hidden]` because timezone is always
- * available (no permission / no cache to acquire). */
 .chat-timezone-advanced {
   margin-top: 0.7rem;
   padding-top: 0.6rem;
@@ -2880,13 +2518,6 @@ select, input[type="checkbox"] {
   word-break: break-word;
 }
 
-/*
- * Plan 1791267136806 §7.10: long-term memory Settings tab card.
- * The toggle follows the location / timezone rhythm (label +
- * status). The metadata list is a simple `<ul>` so the renderer
- * stays vanilla-DOM and the per-row Forget button can attach
- * listeners without a framework. No new design tokens.
- */
 .chat-memory-advanced {
   margin-top: 0.7rem;
   padding-top: 0.6rem;
@@ -2962,11 +2593,6 @@ select, input[type="checkbox"] {
   font-style: italic;
 }
 
-/* Composer. One rounded capsule holding the textarea and its actions,
- * sized to the same reading column as the conversation and pinned under
- * it, so the eye travels in a straight line between what was asked and
- * what is being typed. Focus is shown on the capsule, not on the
- * textarea, so the whole control reads as a single field. */
 #chat-form {
   display: flex;
   gap: 0.35rem;
@@ -2986,22 +2612,14 @@ select, input[type="checkbox"] {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16),
               0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
-/* Right-aligned action cluster (attach + record + send/stop).
- * Keep it as a sub-flex so the icon buttons always hug the textarea's
- * right edge, with the primary send action visually distinct (filled
- * accent background) and the secondary actions (paperclip, mic)
- * sharing the same ghost treatment.
- */
+
 #chat-form > .chat-attach-btn,
 #chat-form > #chat-record-btn,
 #chat-form > #chat-send,
 #chat-form > #chat-stop {
   margin-left: 0;
 }
-/* Spacing between successive action buttons only — the first
- * one in the cluster gets the auto margin so the whole cluster
- * pushes to the right.
- */
+
 #chat-form > .chat-attach-btn:not(:first-of-type),
 #chat-form > #chat-record-btn:not(:first-of-type),
 #chat-form > #chat-send:not(:first-of-type),
@@ -3015,13 +2633,6 @@ select, input[type="checkbox"] {
   margin-left: auto;
 }
 
-/* Document-attach surface. The paperclip button mirrors the
- * location-share button's ghost treatment; the chip tray sits
- * between `#chat-messages` and `#chat-form` so it stays visible
- * while the user types. Per-bubble chips (when the user has
- * already attached files for this turn) reuse the same visual
- * primitives. Both surfaces are gated by the documents feature
- * flag — `composer-attachments.js` toggles `hidden`. */
 .chat-attach-btn {
   flex: 0 0 auto;
   width: 2.4rem;
@@ -3052,12 +2663,7 @@ select, input[type="checkbox"] {
   opacity: 0.4;
   cursor: not-allowed;
 }
-/* Sized to match the location button's pin emoji so the
- * paperclip + mic + send + stop all read as the same family
- * at 1.2rem. The colour-emoji font hint is the standard
- * cross-platform order; the trailing sans-serif fallback
- * keeps a (less colourful) glyph visible on systems without
- * any colour-emoji font installed. */
+
 .chat-attach-btn .chat-attach-icon {
   width: 1.2rem;
   height: 1.2rem;
@@ -3077,9 +2683,6 @@ select, input[type="checkbox"] {
   pointer-events: none;
 }
 
-/* Drop-zone highlight — same dashed-accent treatment the
- * sidebar Documents panel uses for its `.is-dragover` state
- * (`#chat-form` and the tray itself are both drop targets). */
 #chat-form.is-dragover,
 .chat-attach-chips.is-dragover {
   outline: 2px dashed var(--accent);
@@ -3087,11 +2690,6 @@ select, input[type="checkbox"] {
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
-/* Per-file chip. Reused by the live composer tray and by the
- * historical per-bubble chip row (`renderChips` in
- * `composer-attachments.js`). The `--uploading` and `--error`
- * variants tweak the border colour so the user can tell at a
- * glance which slots still need attention. */
 .chat-attach-chip {
   display: inline-flex;
   align-items: center;
@@ -3124,10 +2722,7 @@ select, input[type="checkbox"] {
   letter-spacing: 0.05em;
   color: var(--fg-on-accent);
 }
-/* Per-mime badge colours. Match the existing
- * `.documents-item-mime--*` palette (`style.css:3127-3134`) so
- * a doc looks the same whether it lives in the sidebar row or
- * the composer chip. */
+
 .chat-attach-chip-mime--pdf { background: var(--danger-strong); }
 .chat-attach-chip-mime--txt { background: var(--chip-txt); }
 .chat-attach-chip-mime--md  { background: var(--chip-md); }
@@ -3149,11 +2744,6 @@ select, input[type="checkbox"] {
 }
 .chat-attach-chip-remove:hover { color: var(--accent); }
 
-/* Per-bubble chip row (rendered by `chat.js#appendBubble` for
- * user bubbles that carry an `attachments` array). The row is
- * always the last child of the bubble so the text node stays
- * first; the parent `--has-attachments` class is what keeps
- * the user bubble flex-aligned the same way. */
 .chat-message--has-attachments .chat-message-attachments {
   list-style: none;
   padding: 0.4rem 0 0;
@@ -3227,11 +2817,6 @@ select, input[type="checkbox"] {
 
 #chat-input:disabled { opacity: 0.6; }
 
-/* Send / Stop buttons: square icon buttons that sit on the right of
- * the textarea. Same footprint so swapping send→stop during a
- * streaming reply doesn't reflow the row. The send icon is a paper
- * plane, the stop icon is a filled square — both inline SVG so they
- * inherit `currentColor` and scale crisply at any button size. */
 #chat-send,
 #chat-stop {
   flex: 0 0 auto;
@@ -3364,15 +2949,10 @@ select, input[type="checkbox"] {
   .sidebar-foot .version-line { display: none; }
   .sidebar-foot .auth-pill { width: auto; }
   #sidebar-collapse-btn { align-self: auto; }
-  /* Assistant turns keep the full column (their right gutter holds the
-   * affordances); only the user bubble needs a cap on a phone. */
+
   .chat-user { max-width: 92%; }
 }
 
-/* Text-to-Speech sub-panel of the chat settings drawer (§4.3). Hidden
- * until the master `#chat-tts-check` checkbox is on (chat.js toggles
- * the `[hidden]` attribute). The drawer already provides the surface,
- * so this block only draws a divider above the voice options. */
 .chat-tts-settings {
   margin: 0.6rem 0 0;
   padding: 0.75rem 0 0;
@@ -3409,13 +2989,6 @@ select, input[type="checkbox"] {
   margin-top: 0.6rem;
 }
 
-/* Per-user integrations rows, in the Discussion view. One row per
- * registered service with an icon, label, status pill, and a
- * Configure / Edit button. The editor drawer
- * (`.chat-integration-drawer`) is a child of `<body>` so its z-index
- * can sit above the chat surface without the parent's overflow
- * clipping it. The same services are configured from Settings →
- * Integrations. */
 .chat-integrations {
   margin-top: 0.6rem;
 }
@@ -3437,21 +3010,17 @@ select, input[type="checkbox"] {
   gap: 0.5rem;
 }
 .chat-integration-row--agent {
-  /* Agent rows are informational: stack the description under the
-     icon / label / status / button slot, and dim the row slightly
-     so the configurable per-user rows below stay visually primary. */
+
   flex-wrap: wrap;
   opacity: 0.85;
 }
 .chat-integration-row--agent .chat-integration-edit--agent {
-  /* Reserve the button slot so the description text below aligns
-     across rows. The placeholder span carries no label, just keeps
-     the row's flex geometry identical to a configurable row. */
+
   width: 5rem;
 }
 .chat-integration-description {
   flex-basis: 100%;
-  margin: 0.2rem 0 0 1.9rem; /* align with .chat-integration-label */
+  margin: 0.2rem 0 0 1.9rem;  
   font-size: 0.85em;
   opacity: 0.7;
 }
@@ -3467,8 +3036,7 @@ select, input[type="checkbox"] {
   opacity: 0.75;
 }
 .chat-integration-status--agent {
-  /* "Server-side tool" pill is a quieter label than the
-     Configured / Not configured pill for per-user integrations. */
+
   font-style: italic;
 }
 .chat-integration-edit {
@@ -3482,8 +3050,7 @@ select, input[type="checkbox"] {
 .chat-integration-overlay {
   position: fixed;
   inset: 0;
-  /* Frosted-glass backdrop: dim + blur the page behind instead of
-   * a flat grey veil, so the drawer reads as a floating layer. */
+
   background: rgba(0, 0, 0, 0.35);
   -webkit-backdrop-filter: blur(14px) saturate(1.5);
   backdrop-filter: blur(14px) saturate(1.5);
@@ -3499,7 +3066,7 @@ select, input[type="checkbox"] {
   background: var(--chat-modal-bg, var(--bg-elev));
   color: var(--chat-modal-fg, var(--fg));
   border-left: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
-  /* Soft diffuse shadow instead of one hard directional edge. */
+
   box-shadow: -24px 0 80px rgba(0, 0, 0, 0.35), -4px 0 24px rgba(0, 0, 0, 0.25);
   display: flex;
   flex-direction: column;
@@ -3521,9 +3088,7 @@ select, input[type="checkbox"] {
 @keyframes chat-integration-slide-in {
   from { transform: translateX(24px); opacity: 0; }
 }
-/* Exit animation, toggled by the `is-closing` class the JS adds in
- * `close()` so the drawer slides back out instead of vanishing.
- * `prefers-reduced-motion` collapses both to ~0ms. */
+
 .chat-integration-overlay.is-closing {
   animation: chat-integration-fade-out var(--dur-pop-out) ease-in forwards;
 }
@@ -3568,8 +3133,7 @@ select, input[type="checkbox"] {
   appearance: none;
   background: transparent;
   border: 1px solid transparent;
-  /* Round, compact hit area — the macOS-style circular close
-   * button. Grid centering keeps the "×" glyph optically centered. */
+
   width: 30px;
   height: 30px;
   border-radius: 999px;
@@ -3599,8 +3163,7 @@ select, input[type="checkbox"] {
   min-height: 0;
   overflow-y: auto;
   padding: 1.2rem 1.6rem 1.4rem;
-  /* Fade the top edge so long forms (GitHub accounts, Shortcut
-   * templates) hint at scrollable content above. */
+
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--mask) 14px);
   mask-image: linear-gradient(to bottom, transparent 0, var(--mask) 14px);
 }
@@ -3615,11 +3178,7 @@ select, input[type="checkbox"] {
   flex-direction: column;
   gap: 1rem;
 }
-/* Loading state while `openIntegrationEditor` refetches the single
- * integration (the saved `echo_on_edit` values): the form dims and
- * ignores input so the user cannot type into fields that the
- * refetch is about to pre-fill. The spinner sits in the drawer
- * header next to the title. */
+
 .chat-integration-form.is-loading {
   opacity: 0.55;
   pointer-events: none;
@@ -3651,9 +3210,7 @@ select, input[type="checkbox"] {
   flex-direction: column;
   gap: 0.45rem;
 }
-/* Checkbox fields (feature toggles like the Shortcut stories
- * dashboard) read better as a single row: box first, label
- * text after, no uppercase label treatment. */
+
 .chat-integration-field-checkbox {
   flex-direction: row;
   flex-wrap: wrap;
@@ -3667,7 +3224,7 @@ select, input[type="checkbox"] {
   letter-spacing: normal;
   opacity: 1;
 }
-/* The help text drops to its own line under the box+label row. */
+
 .chat-integration-field-checkbox > small {
   flex-basis: 100%;
 }
@@ -3679,10 +3236,7 @@ select, input[type="checkbox"] {
   flex: none;
 }
 .chat-integration-field > span {
-  /* Field label. Sits well above the input so the two never
-   * visually merge; uppercase + smaller tracking gives a
-   * clear "this is a label" affordance without competing
-   * with the input text. */
+
   font-size: 0.72rem;
   font-weight: 600;
   text-transform: uppercase;
@@ -3693,12 +3247,7 @@ select, input[type="checkbox"] {
 .chat-integration-field input,
 .chat-integration-field select,
 .chat-integration-field textarea {
-  /* Generous vertical padding keeps the field easy to scan
-   * and gives the user enough room to type / verify long
-   * URLs and tokens without crowding. The same shape is
-   * shared by `<select>` so a dropdown reads as a sibling
-   * of the surrounding text inputs rather than a foreign
-   * OS-native control. */
+
   padding: 0.65rem 0.75rem;
   border-radius: 0.4rem;
   border: 1px solid var(--chat-input-border, var(--border));
@@ -3720,8 +3269,7 @@ select, input[type="checkbox"] {
 .chat-integration-field textarea:focus {
   outline: none;
   border-color: var(--chat-accent-fg, var(--accent-soft));
-  /* Slightly wider, softer ring than the old 3px/0.18 — reads as a
-   * glow rather than a hard outline. */
+
   box-shadow: 0 0 0 4px rgba(138, 180, 255, 0.22);
 }
 .chat-integration-field textarea.chat-integration-templates {
@@ -3731,71 +3279,35 @@ select, input[type="checkbox"] {
   resize: vertical;
 }
 
-/* `<select>` dropdown chevron + native-chrome strip (plan
- * 1791566269874 follow-up). The browser's default arrow +
- * the OS's open-dropdown chrome look out of place against
- * the rest of the form; we strip them with `appearance:
- * none` and draw a chevron via a tiny inline SVG background
- * image. The arrow sits on the right edge with enough
- * padding that the selected text never overlaps it. The
- * `option` element is browser-rendered so the dropdown
- * itself keeps OS-native colours / fonts (theming the
- * open dropdown is intentionally not done — every major
- * browser ships its own picker, and forcing a custom
- * dropdown panel is a much bigger UX surface than this
- * single field warrants). */
 .chat-integration-field select {
-  /* `appearance: none` strips the OS-default chevron. The
-   * `text-overflow: clip` keeps long labels from bleeding
-   * into the chevron when the placeholder is showing. */
+
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
   text-overflow: clip;
-  /* Extra right padding makes room for the chevron so the
-   * selected text never overlaps the icon. `2.25rem` is
-   * roughly the chevron's diameter plus a comfortable
-   * breathing margin. */
+
   padding-right: 2.25rem;
-  /* Center the chevron on the right edge. The SVG is a 12px
-   * `▼` glyph in the same accent colour as the field's
-   * focus ring so the two share a visual language. The
-   * background is anchored `right center` (default) and
-   * sized `14px` (matches the inline glyph's natural
-   * height for sharp rendering on hi-DPI displays). */
+
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%238ab4ff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><polyline points='3 5 6 8 9 5'/></svg>");
   background-repeat: no-repeat;
   background-position: right 0.85rem center;
   background-size: 12px 12px;
   cursor: pointer;
 }
-/* The disabled placeholder option (the "— pick a value —"
- * line on a brand-new form) is dimmer than the real
- * options so the user can tell at a glance they have not
- * yet chosen anything. The `:invalid` pseudo-class fires
- * when the `<select>` has the empty value, which is the
- * same condition the JS layer uses to skip the field on
- * submit. */
+
 .chat-integration-field select:has(option[value=""]:checked) {
   color: var(--chat-help-fg, var(--fg-mute));
   opacity: 0.7;
 }
 .chat-integration-field small {
-  /* Help text under each field. Slightly dimmer than the
-   * label so the hierarchy is: input (primary) > label
-   * (categorical) > help (contextual). The line-height
-   * matches the input so the row stays compact. */
+
   font-size: 0.8rem;
   line-height: 1.4;
   color: var(--chat-help-fg, var(--fg-mute));
   opacity: 0.85;
 }
 .chat-integration-field .chat-integration-input-group {
-  /* Input + "Discover" button on the same row when the
-   * service exposes a probe flow (currently CalDAV only). The
-   * button sits inside the field block, not the actions row,
-   * so the discovery flow reads as part of the URL input
-   * step. */
+
   display: flex;
   align-items: stretch;
   gap: 0.5rem;
@@ -3806,14 +3318,7 @@ select, input[type="checkbox"] {
   min-width: 0;
 }
 .chat-integration-drawer-docs {
-  /* Operator-facing setup guide link. Sits between the
-   * subtitle and the form so the user spots it before they
-   * start typing — the form fields below assume the user has
-   * read the matching walkthrough (CalDAV's Nextcloud /
-   * Radicale / Fastmail / iCloud specifics, the X Developer
-   * app registration flow). High-contrast accent on dark
-   * backgrounds; dotted underline gives a clear link
-   * affordance without the visual weight of a solid line. */
+
   align-self: flex-start;
   margin: -0.25rem 0 0.5rem;
   font-size: 0.85em;
@@ -3849,17 +3354,9 @@ select, input[type="checkbox"] {
   flex: 1;
 }
 
-/* CalDAV "Discover" affordance (plan 1790963194218 §2.7).
- *
- * The discover button sits inline with the URL input (inside
- * `.chat-integration-input-group`); the status line + result
- * list live in a column below the URL row, attached to the
- * same field block so the visual grouping reads as "URL +
- * discovery" without disrupting the rest of the form. */
 .chat-integration-input-group > button {
   flex-shrink: 0;
-  /* Match the input height so the button doesn't make the
-   * row taller than the other form fields. */
+
   padding: 0 0.85rem;
   border-radius: 0.4rem;
   border: 1px solid var(--chat-input-border, var(--border-strong));
@@ -3897,23 +3394,10 @@ select, input[type="checkbox"] {
   color: var(--chat-help-fg, var(--fg-mute));
 }
 .chat-integration-discover-status[data-state="idle"] {
-  /* Idle = no probe has run yet. Keep the line invisible
-   * (preserves the row's min-height) so the modal does not
-   * flash a "Testing…" placeholder before the user clicks
-   * the button. The colour matches the input border so
-   * the line reads as "neutral padding" rather than a
-   * stray empty status. */
+
   color: var(--chat-input-border, var(--border));
 }
 
-/* Plan 1791566269874 — the email "Test connection"
- * affordance is a full-width panel above the actions row
- * (NOT next to the host field, which is what the first
- * pass of this affordance did). The panel hosts the status
- * line + the discovered-mailboxes list; the button itself
- * lives in the actions row next to Cancel + Save, the
- * standard "review before committing" UX every settings
- * modal uses. */
 .chat-integration-probe-panel {
   display: flex;
   flex-direction: column;
@@ -4018,15 +3502,6 @@ select, input[type="checkbox"] {
   font-style: italic;
 }
 
-/* Settings tab integration rows (plan 1790963194218 §2.7).
- *
- * The same per-user services are rendered twice: once in
- * the chat-coupled drawer (where users spot "I can ask the
- * model about CalDAV") and once in the Settings tab (where
- * users look for things to *configure*). The Settings tab
- * copy uses a card-style row with a primary CTA on the
- * "Not configured" path so the "Configure CalDAV" affordance
- * is the obvious next click. */
 .settings-integrations-list {
   list-style: none;
   padding: 0;
@@ -4062,10 +3537,6 @@ select, input[type="checkbox"] {
   flex-shrink: 0;
 }
 
-/* ---- Settings > MCP tab (plan 1796030114001) ----------------------- */
-/* URL-first add form: the endpoint field is the primary input (like
-   "paste the MCP URL, press Add"), name + auth live one row below or
-   inside the Advanced details. */
 .mcp-server-add-form {
   margin: 0.6rem 0 1rem 0;
   border: 1px solid var(--chat-input-border, var(--border));
@@ -4197,21 +3668,10 @@ select, input[type="checkbox"] {
   margin: 0;
 }
 
-/* Per-message replay button. Renders inside each assistant bubble,
- * top-right corner, hidden by default until the user enables TTS
- * (see `refreshReplayButtonVisibility` in chat.js). When clicked,
- * it fetches the full sanitised bubble text in one round-trip and
- * plays it via the TtsPlayer.speak() path -- no per-sentence
- * streaming, so playback is gap-free and the audio duration is
- * predictable. */
 .chat-message-replay[hidden] {
   display: none;
 }
-/* Per-bubble replay button stays hidden while the assistant bubble
- * is still being rendered (`chat-message--streaming` is set on the
- * bubble at the start of `streamReply` and removed in its `finally`
- * block). Historical bubbles are rehydrated without the class, so
- * the button shows immediately on reload. */
+
 .chat-message--streaming > .chat-message-replay {
   display: none;
 }
@@ -4241,15 +3701,7 @@ select, input[type="checkbox"] {
   outline: 2px solid var(--accent, var(--accent-soft));
   outline-offset: 2px;
 }
-/* Icon swap: the speaker (idle) and stop-square (playing)
- * SVGs are both baked into the button by `ensureReplayButton`.
- * The playing class hides the idle path and shows the
- * playing path so the user sees an unambiguous "click to
- * stop" affordance while audio is playing. The earlier
- * "tint the speaker and keep it" approach left the button
- * looking empty on dark themes (the dark speaker on a blue
- * background had too little contrast).
- */
+
 .chat-message-replay .chat-message-replay-icon-idle { display: block; }
 .chat-message-replay .chat-message-replay-icon-playing { display: none; }
 .chat-message-replay--playing .chat-message-replay-icon-idle { display: none; }
@@ -4259,41 +3711,12 @@ select, input[type="checkbox"] {
   background: var(--accent, var(--accent-soft));
   border-color: var(--accent, var(--accent-soft));
 }
-/* The assistant bubble needs `position: relative` so the absolute
- * replay button anchors to its top-right corner. */
+
 .chat-message.chat-assistant {
   position: relative;
   padding-right: 2.4rem;
 }
 
-/* ---- A1 / A3 / A9 per-bubble affordances -------------------------------
- *
- * Four affordances live in the top-right corner of every chat
- * bubble:
- *
- *   🔊 replay (pre-existing): every assistant bubble. Hidden
- *                  on widget-only / streaming bubbles.
- *   📋 copy (A9):  assistant bubbles only — copies the latest
- *                  raw markdown.
- *   ✎  edit (A3):  user bubbles only. Click swaps the bubble's
- *                  textContent for a `<textarea>` + Save / Cancel
- *                  buttons; Save PATCHes the server with the
- *                  optimistic-concurrency `version` and truncates
- *                  every later message so the next LLM turn sees
- *                  a clean state.
- *   ↻  regenerate (A3): only on the LAST assistant bubble. Click
- *                  POSTs to `/v1/chat/session/:sid/regenerate` and
- *                  re-streams the reply through `streamReply`.
- *
- * Visibility model (plan 1791464974103 §6 + the §6 v2
- * "hover-only" feedback the user requested): all four buttons
- * are *hover-only* with a small fade-in (180ms ease). They
- * stay in the DOM and the layout, but stay at `opacity: 0`
- * until the bubble gains hover / focus-within. The two-tier
- * gate (CSS for streaming, JS for the widget-only case) and
- * the body-level feature gate still apply on top of the
- * hover state.
- */
 .chat-message-copy,
 .chat-message-edit-pencil,
 .chat-message-fork,
@@ -4311,12 +3734,7 @@ select, input[type="checkbox"] {
   color: var(--muted);
   cursor: pointer;
   padding: 0;
-  /* Default: invisible. The bubble hover / focus-within rule
-   * below fades the button in (180ms ease — short enough to
-   * feel instant, long enough to read as a deliberate fade).
-   * `color` / `border-color` / `background` are kept on the
-   * shorter 120ms transition so the hover colour swap stays
-   * snappy relative to the opacity ramp. */
+
   opacity: 0;
   transition:
     opacity 180ms ease,
@@ -4324,12 +3742,7 @@ select, input[type="checkbox"] {
     border-color 120ms ease,
     background 120ms ease;
 }
-/* Fade in on bubble hover / keyboard focus-within. The
- * `:focus-within` arm is what surfaces a button after the
- * user tabs into it (e.g. screen reader, keyboard-only
- * navigation): the bubble stays "focused" while the button
- * inside holds the focus, so the fade stays at opacity 1
- * until focus leaves. */
+
 .chat-message:hover .chat-message-copy,
 .chat-message:focus-within .chat-message-copy,
 .chat-message:hover .chat-message-edit-pencil,
@@ -4350,13 +3763,7 @@ select, input[type="checkbox"] {
   color: var(--text);
   border-color: var(--text);
 }
-/* Copy-button flash feedback (A9): the click handler swaps
- * the SVG path to a check mark + adds one of these classes
- * for ~1.4s. The flash must override the default opacity:0
- * so the user sees the confirmation even if their cursor
- * has moved off the bubble. The `:focus-within` arm covers
- * the "user clicked but the click also focused the button"
- * case. */
+
 .chat-message-copy--flash-ok,
 .chat-message-copy--flash-fail,
 .chat-message:focus-within .chat-message-copy--flash-ok,
@@ -4382,13 +3789,7 @@ select, input[type="checkbox"] {
   outline-offset: 2px;
   opacity: 1;
 }
-/* Position the four affordances on the right edge of the
- * bubble, stacked vertically so the row never collides with
- * the prose. The assistant bubble carries replay + copy +
- * (sometimes) regenerate; the user bubble carries the
- * single edit pencil. Both bubbles have the same right-edge
- * anchor — the topmost button (replay / edit) sits at the
- * very corner, the next one (copy) drops 2.4rem down. */
+
 .chat-message-replay { top: 0.5rem; right: 0.5rem; }
 .chat-message-copy { top: 2.7rem; right: 0.5rem; }
 .chat-message-fork { top: 4.9rem; right: 0.5rem; }
@@ -4409,19 +3810,11 @@ select, input[type="checkbox"] {
 .chat-message--widget-only > .chat-message-fork,
 .chat-message--widget-only > .chat-message-regenerate,
 .chat-message--widget-only > .chat-message-replay { display: none; }
-/* Hide the edit + copy + regenerate affordances when the
- * server-side `chat_messages` table is not wired
- * (`features.chat_messages = false`). The body class is
- * flipped by `applyFeatureGates` in `chat.js`. */
+
 body.chat-messages-disabled .chat-message-copy,
 body.chat-messages-disabled .chat-message-edit-pencil,
 body.chat-messages-disabled .chat-message-regenerate { display: none; }
 
-/* Defence-in-depth for the runtime STT/TTS kill switches.
- * The JS sets `[hidden]` on the canonical elements through
- * `applyFeatureGates()`; the body-level classes are a second
- * gate for any element that ships with `display:` rules that
- * beat `[hidden]` (none today, but the safety net is cheap). */
 body.stt-disabled .voice-graph,
 body.stt-disabled .chat-record-btn,
 body.stt-disabled .chat-audio { display: none !important; }
@@ -4429,17 +3822,6 @@ body.tts-disabled #chat-tts-label,
 body.tts-disabled .chat-tts-settings,
 body.tts-disabled .chat-message-replay { display: none !important; }
 
-/* Inline edit form: rendered inside the user bubble when the
- * pencil is clicked. The form is intentionally compact:
- * a single-column textarea on top (the dominant element),
- * a single footer row underneath with a keyboard hint on
- * the left + two compact text-style buttons on the right.
- * The earlier chunky `Cancel` + `Save & resubmit` primary
- * buttons pushed the bubble wider than the message it was
- * editing; the new pattern is closer to GitHub's
- * issue-edit form (keyboard hint for discoverability, two
- * small text buttons for the click affordance).
- */
 .chat-message-edit-form {
   display: flex;
   flex-direction: column;
@@ -4478,11 +3860,7 @@ body.tts-disabled .chat-message-replay { display: none !important; }
   color: var(--fg-mute);
   letter-spacing: 0.01em;
   margin: 0;
-  /* Sits ABOVE the button row so the action cluster stays
-   * visually tight (one row, no inline glyphs splitting the
-   * buttons). `user-select: none` so the hint text never
-   * gets selected when the user is selecting the bubble's
-   * textContent. */
+
   user-select: none;
 }
 .chat-message-edit-btn {
@@ -4525,27 +3903,12 @@ body.tts-disabled .chat-message-replay { display: none !important; }
   color: var(--error);
 }
 
-/* Inline error inside the export menu. Shown when the
- * formatter throws (e.g. clipboard blocked, file write
- * denied). The class is opt-in: a future A11y pass can
- * surface the same label through `aria-live`.
- */
 .download-menu-list .chat-export-error {
   padding: 0.4rem 0.8rem;
   color: var(--error);
   font-size: 0.85rem;
 }
 
-/* ---- Transcript-mode export dropdown ---------------------------------------
- *
- * Native `<details>` element used as a lightweight popover so we can
- * ship a four-item menu without a custom widget layer. The wrapper
- * sits inline with the other toolbar buttons (Download ▾) and opens
- * a small absolutely-positioned list below it. The `[disabled]`
- * attribute on the `<details>` blocks the summary click and removes
- * the cursor affordance — matching the legacy single-button contract
- * (the menu was hidden until the first transcript line arrived).
- */
 .download-menu {
   position: relative;
   display: inline-block;
@@ -4568,8 +3931,7 @@ body.tts-disabled .chat-message-replay { display: none !important; }
   font-family: inherit;
   display: inline-block;
 }
-/* Hide the default disclosure triangle on every browser. We render
- * our own ▾ glyph in the summary text. */
+
 .download-menu > .download-menu-summary::-webkit-details-marker {
   display: none;
 }
@@ -4609,16 +3971,6 @@ body.tts-disabled .chat-message-replay { display: none !important; }
   color: var(--accent);
 }
 
-/* ---- Keyboard-shortcuts help modal ----------------------------------------
- *
- * Full-viewport dim backdrop + centred card. Built on top of the
- * native `hidden` attribute + `role="dialog"` so screen readers
- * announce it correctly. Click on the dim backdrop (or the close
- * button, or `Esc`) dismisses the modal.
- *
- * The shortcut keys themselves reuse the `<kbd>` element styled
- * below so the legend reads as a real key cap instead of inline text.
- */
 .shortcuts-modal {
   position: fixed;
   inset: 0;
@@ -4626,9 +3978,7 @@ body.tts-disabled .chat-message-replay { display: none !important; }
   display: flex;
   align-items: center;
   justify-content: center;
-  /* Frosted backdrop, same treatment as the integration overlay.
-   * The fade-in replays every time `hidden` is removed because the
-   * `display: none` below resets the animation. */
+
   background: rgba(0, 0, 0, 0.35);
   -webkit-backdrop-filter: blur(14px) saturate(1.5);
   backdrop-filter: blur(14px) saturate(1.5);
@@ -4650,7 +4000,7 @@ body.tts-disabled .chat-message-replay { display: none !important; }
   font-size: 0.95rem;
   animation: shortcuts-modal-pop-in var(--dur-pop-in) var(--ease-spring-out);
 }
-/* Exit animation, toggled by shortcuts.js before it sets `hidden`. */
+
 .shortcuts-modal.is-closing {
   animation: shortcuts-modal-fade-out var(--dur-pop-out) ease-in forwards;
 }
@@ -4820,7 +4170,6 @@ kbd {
   color: var(--fg-mute);
   font-size: 0.78rem;
 }
-/* ---- Auth pill + login modal (PR1) -------------------------------------- */
 
 .auth-pill {
   display: inline-flex;
@@ -4853,7 +4202,7 @@ kbd {
 }
 
 .auth-pill-logout {
-  /* subtle variant — same look as auth-pill-action */
+
 }
 
 .login-modal {
@@ -4942,20 +4291,9 @@ kbd {
   cursor: not-allowed;
 }
 
-/* Portal mode: the server has `auth.enabled = true` and the user is
-   anonymous, so every protected endpoint 401s. The login modal is
-   the only thing the user can interact with until they authenticate.
-   Hide the Cancel button (the JS also adds `login-modal--forced` to
-   the dialog and intercepts the `cancel` event to re-open the modal
-   on ESC). The dialog's `::backdrop` already blocks pointer events
-   to the rest of the page, so the chat UI is naturally inert. */
 .login-modal--forced .login-cancel {
   display: none;
 }
-
-/* ---------------------------------------------------------------
-   Documents panel (Discussion-mode sidebar).
-   --------------------------------------------------------------- */
 
 .documents-panel {
   margin-top: 0.75rem;
@@ -5043,11 +4381,7 @@ kbd {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  /* The filename span is also rendered with an explicit
-   * middle-ellipsis variant from `truncateNameIfOverflowing`
-   * in `documents.js`; the browser fallback above only fires
-   * when the JS path doesn't run (e.g. early paint, no
-   * requestAnimationFrame available). */
+
 }
 
 .documents-item-mime {
@@ -5058,10 +4392,7 @@ kbd {
   letter-spacing: 0.05em;
   color: var(--fg-on-accent);
 }
-/* Palette unified with the composer chip tray (see
- * `.chat-attach-chip-mime--*` below) so the same file shows
- * the same badge across the sidebar and the composer
- * surface. */
+
 .documents-item-mime--pdf {
   background: var(--danger-strong);
 }
@@ -5100,11 +4431,6 @@ kbd {
   font-style: italic;
 }
 
-/* Drag-over highlight. The browser fires `dragenter` on every
-   child element which would otherwise flicker the highlight
-   off; the JS toggles `is-dragover` on dragover / dragleave of
-   the panel root only, so a single class keeps the cue
-   stable while the user moves the file over the children. */
 .documents-panel.is-dragover {
   outline: 2px dashed var(--accent, var(--accent-soft));
   outline-offset: 2px;
@@ -5112,19 +4438,6 @@ kbd {
   border-radius: 6px;
 }
 
-/* --- Reasoning trace -----------------------------------------------------
- * `delta.reasoning` chunks from reasoning-capable models (qwen3.5 with
- * reasoning, DeepSeek-R1, o1/o3, …) are routed to this pill, above the
- * answer. It is one calm inline row rather than a boxed block: a
- * sparkle, the live thought line (or "Thought for 9s" once the answer
- * started), the live counter, a chevron. Collapsed by default; the
- * chain-of-thought only appears when the reader asks for it.
- *
- * The DOM is built by `chat/reasoning.js` (streaming island) and by
- * the `ReasoningDetails` component in `vue-components.js` (committed
- * bubbles) — identical markup, so the stream→vdom hand-over does not
- * move anything.
- */
 .chat-message__reasoning {
   display: block;
   margin: 0 0 0.55rem;
@@ -5198,9 +4511,7 @@ kbd {
 .chat-message__reasoning[open] > summary .rz__chev {
   transform: rotate(90deg);
 }
-/* Live: the sparkle breathes while the model is still thinking, and the
- * label takes the softer shimmer treatment so a long wait reads as
- * "working" rather than "frozen". */
+
 .chat-message__reasoning[data-live="true"] .rz__spark {
   animation: rz-breathe 1.7s ease-in-out infinite;
 }
@@ -5241,10 +4552,6 @@ kbd {
   from { opacity: 0; transform: translateY(-3px); }
 }
 
-/* Reasoning-only fallback marker — emitted when the model produced
- * only chain-of-thought and never emitted a `content` reply
- * (typical for a reasoning model truncated by a length cap).
- */
 .chat-message__reasoning-only-note {
   margin: 0;
   color: var(--fg-mute);
@@ -5252,20 +4559,6 @@ kbd {
   font-size: 0.9rem;
 }
 
-/* ---- Settings tab ------------------------------------------------------
- *
- * Top-level view reachable via the gear-icon tab in `#mode-toggle`.
- * llama.cpp-style 2-column layout (plan: settings-shell-rework):
- * a fixed-width left navigation rail (`#settings-nav`) listing the
- * sections, and a scrollable right pane (`#settings-pane`) that
- * shows only the active `.settings-section`. mode.js wires the
- * sub-nav state via `data-section` ↔ `data-section-page`.
- */
-/* The Settings view is exactly one viewport tall (border-box, so the
- * `.view` padding is included) and never grows the page: the pane is
- * the scroll region. Without the fixed height, `.settings-shell`'s
- * min-height + header + `.view` padding summed to ~100vh + 18px and
- * produced a slight page scrollbar even when everything was visible. */
 #view-settings {
   height: 100%;
   display: flex;
@@ -5282,11 +4575,6 @@ kbd {
   margin: 0 0 0.5rem;
 }
 
-/* 2-column shell: rail on the left, pane on the right. On narrow
- * viewports the rail collapses to icons-only (kept above the pane
- * via `flex-wrap`). The shell fills the remaining viewport below the
- * header so the pane becomes the scroll region instead of the whole
- * page jumping on section switch. */
 .settings-shell {
   display: flex;
   flex-wrap: wrap;
@@ -5296,10 +4584,6 @@ kbd {
   min-height: 0;
 }
 
-/* Left rail. Mirrors llama.cpp's compact "icon + label" tabs:
- * muted text, subtle hover background, accent stripe on the active
- * item. Width fits the longest label ("Integrations") with padding
- * so the rail does not resize as labels load. */
 .settings-nav {
   flex: 0 0 180px;
   display: flex;
@@ -5358,10 +4642,6 @@ kbd {
   opacity: 1;
 }
 
-/* Right pane. `min-width: 0` lets flex children shrink below their
- * intrinsic content width (otherwise long textareas force the pane
- * to overflow). The pane itself is the scroll region on tall
- * layouts; the rail stays sticky. */
 .settings-pane {
   flex: 1 1 320px;
   min-width: 0;
@@ -5373,12 +4653,6 @@ kbd {
   gap: 0.75rem;
 }
 
-/* Each `.settings-section` is one paged view inside `.settings-pane`.
- * Sections are full-width cards with the same surface as the chat
- * sidebar so the layout reads as "nav rail + content card". The
- * original `border-bottom` dividers are gone — sections no longer
- * stack, so dividers were visually noisy. Inner dividers between
- * rows (`.settings-row`) keep their own top borders for rhythm. */
 .settings-section {
   padding: 1rem 1.25rem;
   background: var(--bg-elev);
@@ -5390,11 +4664,6 @@ kbd {
   display: none;
 }
 
-/* Section heading + help line. Title mirrors the `.chat-tts-settings-title`
- * pattern (uppercase, muted) so the visual rhythm matches the
- * Advanced disclosure it replaced. Help line keeps the same
- * `--fg-mute` colour as the rest of the app.
- */
 .settings-section-title {
   margin: 0 0 0.4rem;
   font-size: 0.85rem;
@@ -5410,12 +4679,6 @@ kbd {
   color: var(--fg-mute);
 }
 
-/* Per-row wrapper inside a `.settings-section`. Provides vertical
- * rhythm for the rows that used to live in the chat's Advanced
- * disclosure (reply-language picker, timezone, location, system
- * prompt, temperature) so they all sit on the same rhythm without
- * each one redefining its own margins.
- */
 .settings-row {
   display: block;
   margin-top: 0.7rem;
@@ -5431,11 +4694,6 @@ kbd {
   border-top: none;
 }
 
-/* Reset-to-defaults button sits below the LLM rows so it does not
- * break the row rhythm. Uses the existing `.ghost` button class so
- * it inherits the same look-and-feel as the other "destructive"
- * actions (Refresh my location, Forget my location).
- */
 #settings-llm-reset {
   margin-top: 1rem;
 }
@@ -5454,9 +4712,6 @@ kbd {
   min-height: 1em;
 }
 
-/* Password gate for the settings export (plan C7): the export file
- * carries the integration credentials in clear text, so the dialog
- * warns explicitly before asking for the account password. */
 .settings-export-dialog {
   display: none;
   position: relative;
@@ -5509,11 +4764,6 @@ kbd {
   margin-top: 0.8rem;
 }
 
-/* Narrow viewports: rail goes horizontal and full-width above the
- * pane. Sticky positioning is dropped so the rail does not leave
- * a phantom gap above the pane on short screens. The compact
- * layout also trims the icon-only fallback to keep the rail from
- * wrapping on small phones. */
 @media (max-width: 720px) {
   #view-settings {
     height: auto;
@@ -5542,23 +4792,6 @@ kbd {
   }
 }
 
-/* =====================================================================
- * llama.cpp-inspired redesign (Plan 1791919024804, Phases 2-6)
- * =====================================================================
- * These rules override the original 4100-line stylesheet to bring the
- * UI closer to llama.cpp's modern, clean aesthetic: larger body text,
- * generous spacing, clear heading hierarchy in assistant bubbles, and
- * a less noisy tool trace. They come last in the file so they win the
- * cascade without removing any original rule.
- */
-
-/* ---- Phase 3: Header & Layout ----
- * One reading column for the whole Discussion view: the transcript and
- * the composer share `--chat-read` instead of each picking its own
- * width, so the eye travels straight from a question to the next one
- * being typed. `.chat-messages > *` centres every turn on that column;
- * the composer caps itself the same way in `#chat-form`.
- */
 .chat-messages {
   --chat-read: 60rem;
   max-width: none;
@@ -5579,16 +4812,6 @@ kbd {
   padding: 0 0.9rem;
 }
 
-/* ---- Phase 4: Message Bubbles & Markdown Content ----
- * The assistant answers on the open page — no card, no accent stripe —
- * so a long markdown reply reads like a document rather than a chat
- * log entry. The user turn keeps a bubble because it is a discrete
- * utterance. These selectors intentionally reuse the original class
- * names (`.chat-message`, `.chat-assistant`, …) so the JS layer keeps
- * working without changes. */
-
-/* Assistant: borderless prose, with a right gutter reserved for the
- * hover-revealed affordances (copy / replay / fork). */
 .chat-assistant {
   background: transparent;
   border: 0;
@@ -5597,8 +4820,6 @@ kbd {
   line-height: 1.65;
 }
 
-/* User bubble: quiet accent tint, tighter corner on the side facing the
- * assistant so the two voices stay visually distinct without a box. */
 .chat-user {
   padding: 0.6rem 0.95rem;
   font-size: 0.95rem;
@@ -5606,8 +4827,6 @@ kbd {
   border-radius: 16px 16px 4px 16px;
 }
 
-/* Assistant markdown headings: generous, tight-leading, so the section
- * hierarchy carries the structure the missing frame used to. */
 .chat-assistant h1,
 .chat-assistant h2,
 .chat-assistant h3,
@@ -5630,7 +4849,6 @@ kbd {
   margin: 0.75em 0;
 }
 
-/* Lists: comfortable spacing, accent bullets. */
 .chat-assistant ul,
 .chat-assistant ol {
   margin: 0.65em 0;
@@ -5644,16 +4862,11 @@ kbd {
   color: var(--accent);
 }
 
-/* Strong text picks up the accent so the reader's eye lands on key
- * terms, matching llama.cpp's recipe-style "**250 g de farine**"
- * pattern. */
 .chat-assistant strong {
   color: var(--fg);
   font-weight: 600;
 }
 
-/* Code blocks: darker surface, softer and rounder, with the copy button
- * floating inside the top-right corner. */
 .chat-assistant pre {
   position: relative;
   margin: 0.9em 0;
@@ -5719,23 +4932,11 @@ kbd {
   border-radius: 4px;
 }
 
-/* Inline `<em>` for section labels like *Ingrédients* gets a
- * subtle italic + muted treatment so it reads as a label, not body. */
 .chat-assistant em {
   color: var(--fg-mute);
   font-style: italic;
 }
 
-/* ---- Phase 5: Tool Trace Consolidation ----
- * The original `.chat-message__tool-usage` renders one `<details>`
- * per tool call, which produces a wall of identical "1 outil
- * utilisé ▾" rows in the current UI. The plan calls for a
- * consolidated footer; the JS layer that creates these is in
- * `chat.js` and is out of scope for a CSS-only pass. Until the
- * consolidation lands, we make each individual trace smaller and
- * quieter so the wall of rows reads as a single visual element:
- * muted border, compact padding, small font. The user can still
- * expand any row to inspect the payload. */
 .chat-message__tool-usage {
   margin: 0.3rem 0 0;
 }
@@ -5753,7 +4954,6 @@ kbd {
   background: var(--bg-elev-2);
 }
 
-/* Per-tool bubble inside the trace: even more compact. */
 .chat-tool-bubble {
   margin: 0.15rem 0 0.15rem 0.5rem;
   padding: 0.3rem 0.6rem;
@@ -5766,7 +4966,6 @@ kbd {
   padding: 0.75rem 0;
 }
 
-/* Send / stop buttons: icon-only, larger hit area, subtle hover. */
 #chat-send,
 #chat-stop {
   width: 2.5rem;
@@ -5774,9 +4973,6 @@ kbd {
   border-radius: 10px;
 }
 
-/* ---- Responsive: keep the conversation column readable on mobile.
- * The original layout already collapses to a single column below
- * 768px; we just tighten the message padding on small screens. */
 @media (max-width: 640px) {
   .chat-messages {
     padding: 1.25rem 0.85rem;
@@ -5791,19 +4987,6 @@ kbd {
   }
 }
 
-/* ---- Action buttons (llama.cpp style) ----
- * The original rules style copy/edit/regenerate/replay as 2rem round
- * circles with a heavy `bg-elev` background. llama.cpp uses a
- * quieter row of small rectangular buttons (📋 ✏️ 🔊 🗑) with a
- * subtle border and no background fill. We override the visual
- * treatment while preserving the existing hover-reveal (opacity 0 →
- * 1) and flash / playing-state logic that chat.js relies on.
- *
- * The buttons are repositioned to sit in a tight row at the
- * top-right of the bubble, with consistent spacing, so the
- * affordance group reads as one element rather than four floating
- * circles. We also add `top: 0.5rem` matching the original so
- * nothing shifts vertically. */
 .chat-message-copy,
 .chat-message-edit-pencil,
 .chat-message-fork,
@@ -5815,18 +4998,10 @@ kbd {
   border: 1px solid var(--border-refined);
   background: transparent;
   color: var(--fg-mute);
-  /* Tighter spacing so the four buttons form a single visual group.
-   * The original used a wider gap (2.5rem between centers); the
-   * new gap lets the buttons sit shoulder-to-shoulder like
-   * llama.cpp's action row. */
+
   margin-left: 0.25rem;
 }
 
-/* Hover state: subtle background tint + accent border, matching
- * the refined accent token. We do NOT change `opacity` here because
- * the original :hover/:focus-within rules above already fade the
- * buttons in from opacity 0 — we only override the *visual* rest
- * state. */
 .chat-message-copy:hover,
 .chat-message-edit-pencil:hover,
 .chat-message-fork:hover,
@@ -5837,25 +5012,6 @@ kbd {
   color: var(--fg);
 }
 
-/* ---- Per-message metadata bar (llama.cpp style) ----
- * llama.cpp renders a small metadata row at the top of each
- * assistant message: 👤 model · ⏱ 0.1s · 📊 713.68 tokens/s.
- *
- * chat.js does not currently inject this element per bubble, so
- * the CSS is a no-op until a follow-up change adds
- * `<div class="chat-message-meta">…</div>` inside each assistant
- * bubble. The structure expected:
- *
- *   <div class="chat-message-meta">
- *     <span class="chat-message-meta__item">👤 ggml-org/gemma-4-12b</span>
- *     <span class="chat-message-meta__sep">·</span>
- *     <span class="chat-message-meta__item">⏱ 0.1s</span>
- *     <span class="chat-message-meta__sep">·</span>
- *     <span class="chat-message-meta__item">📊 713.68 tokens/s</span>
- *   </div>
- *
- * When the JS is wired up, the bar will render as a single quiet
- * line above the assistant prose, matching llama.cpp's reference. */
 .chat-message-meta {
   display: flex;
   align-items: center;
@@ -5887,32 +5043,6 @@ kbd {
   user-select: none;
 }
 
-/* =====================================================================
- * llama.cpp-style sticky prompt (Plan 1791919024804)
- * =====================================================================
- * The reference screenshot shows a single rounded container that:
- *   - sticks to the bottom of the viewport while messages scroll
- *   - has a subtle border and a backdrop-blur so the prose fades
- *     behind it instead of being clipped
- *   - houses the textarea, the attach "+" button, and the action
- *     icons (mic, send) in one tight row
- *
- * The original `#chat-form` is a plain flex row with no sticky
- * positioning and a hard top border. The override here preserves
- * the existing JS contract (textarea, attach button, record button,
- * send/stop) but reskins the container and makes it stick to the
- * bottom of the chat column so the prompt is always reachable.
- *
- * `position: sticky` (not `fixed`) is intentional: the form stays
- * inside `.chat-main`'s flex column, so on tall viewports the
- * natural document flow still applies and the form only sticks once
- * the user scrolls past it. The chat column itself caps the
- * sticky behaviour to the conversation area.
- */
-
-/* The form becomes a rounded capsule that pins to the bottom of
- * `.chat-main`, with a translucent fill so messages scrolling
- * underneath fade out gracefully instead of being abruptly clipped. */
 #chat-form {
   position: sticky;
   bottom: 1.25rem;
@@ -5928,23 +5058,18 @@ kbd {
   border-radius: 24px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
   z-index: 5;
-  /* Backdrop blur where supported; falls back to the tinted fill above.
-   * Keeps the form readable when messages scroll underneath. */
+
   backdrop-filter: blur(10px) saturate(1.2);
   -webkit-backdrop-filter: blur(10px) saturate(1.2);
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
-/* The focused capsule is the focus ring: the textarea has no border of
- * its own, so the whole control has to read as one field. */
+
 #chat-form:focus-within {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border-refined));
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.26),
               0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-/* The textarea is the dominant element. Strip its own border (the
- * container has one now) and give it a comfortable, modern editor
- * feel: large placeholder, 1.5 line-height, vertical-only resize. */
 #chat-input {
   flex: 1 1 auto;
   min-height: 1.75rem;
@@ -5968,11 +5093,6 @@ kbd {
   outline: none;
 }
 
-/* The action buttons inside the form sit in a tight cluster on the
- * right. We override their sizing to a compact 2rem square with
- * subtle rounding, matching the reference's icon-only style. The
- * attach button uses the same treatment (it's the "+" on the left
- * in llama.cpp's reference). */
 #chat-form > .chat-attach-btn,
 #chat-form > #chat-record-btn,
 #chat-form > #chat-send,
@@ -5987,22 +5107,18 @@ kbd {
   align-items: center;
   justify-content: center;
 }
-/* Tighten the gap between successive action buttons so the cluster
- * reads as one element. */
+
 #chat-form > .chat-attach-btn + #chat-record-btn,
 #chat-form > #chat-record-btn + #chat-send,
 #chat-form > #chat-record-btn + #chat-stop {
   margin-left: 0.15rem;
 }
-/* The first action button (paperclip) gets a small left padding
- * instead of an auto margin so it sits at the left edge of the
- * container, matching llama.cpp's "+" placement. */
+
 #chat-form > .chat-attach-btn:first-of-type {
   margin-left: 0;
   margin-right: 0.15rem;
 }
-/* Send button: keep the accent fill so it stays the primary CTA,
- * but soften the radius to match the container. */
+
 #chat-send {
   background: var(--accent);
   color: var(--bg);
@@ -6013,8 +5129,6 @@ kbd {
   border-color: var(--accent-2);
 }
 
-/* The attach button: ghost style, no fill, subtle border. It sits
- * quietly until the user hovers. */
 #chat-form > .chat-attach-btn {
   color: var(--fg-mute);
   background: transparent;
@@ -6026,17 +5140,10 @@ kbd {
   border-color: var(--border-refined);
 }
 
-/* Ensure the messages container has enough bottom padding so the
- * last message is never hidden behind the sticky form. The form is
- * roughly 3.5rem tall plus a 1.25rem bottom offset, so we reserve
- * ~5.5rem of breathing room. */
 .chat-messages {
   padding-bottom: 5.5rem;
 }
 
-/* On mobile, the form takes more horizontal space relative to the
- * container, so we tighten the padding and let the textarea stay
- * the dominant element. */
 @media (max-width: 640px) {
   #chat-form {
     border-radius: 12px;
@@ -6051,25 +5158,6 @@ kbd {
   }
 }
 
-/* =====================================================================
- * Prompt bar v2 — textarea on top, button row below
- * (llama.cpp-style, Plan 1791919024804)
- * =====================================================================
- * The previous override made the prompt a single horizontal row.
- * llama.cpp stacks the textarea above a compact button row so the
- * typing surface dominates the container. The model selector also
- * lives in that bottom row, next to the mic and send.
- *
- * Layout strategy: keep `flex-direction: row` on the form (so the
- * buttons sit side-by-side) and force the textarea onto its own
- * line by giving it `flex-basis: 100%`. With `flex-wrap: wrap` the
- * textarea wraps to a full-width row, then the action buttons flow
- * naturally on the second line as a horizontal sub-row. An earlier
- * attempt used `flex-direction: column` which placed every child
- * on its own line (3 stacked rows in the screenshot) — the wrap
- * approach gives the two-row visual we want while keeping the
- * buttons horizontal.
- */
 #chat-form {
   flex-direction: row;
   flex-wrap: wrap;
@@ -6078,11 +5166,6 @@ kbd {
   padding: 0.6rem 0.7rem;
 }
 
-/* The textarea owns the top row. `flex-basis: 100%` forces a wrap
- * so the textarea always sits on its own line, full container
- * width — the capsule then reads as "write here, act below",
- * without a divider line: the softer type and the extra leading
- * already separate the two rows. */
 #chat-input {
   order: 0;
   flex: 0 0 100%;
@@ -6094,10 +5177,6 @@ kbd {
   margin: 0;
 }
 
-/* The action buttons form a horizontal sub-row on the second
- * line. They stay inline because the parent is now row-direction
- * (not column), and the textarea's 100% basis pushed them to a
- * new line via flex-wrap. */
 #chat-form > .chat-attach-btn,
 #chat-form > #chat-record-btn,
 #chat-form > #chat-send,
@@ -6115,15 +5194,11 @@ kbd {
   margin-left: 0;
 }
 
-/* First action button (paperclip) sits at the left edge. */
 #chat-form > .chat-attach-btn:first-of-type,
 #chat-form > .chat-attach-btn {
   margin-right: 0.15rem;
 }
 
-/* The model selector is the widest element. Override the 2rem
- * width and let it grow to fit its content, matching llama.cpp's
- * "ggml-org/gemma-4 12B it" pill. */
 #chat-form > .chat-model {
   width: auto;
   height: auto;
@@ -6139,13 +5214,12 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  /* The label text is hidden — the select shows the model name. */
+
 }
 #chat-form > .chat-model .chat-model-label {
   display: none;
 }
-/* Native select chrome is ugly; strip it and let the selected
- * option text show directly. The arrow is reconstructed below. */
+
 #chat-form > .chat-model select {
   appearance: none;
   -webkit-appearance: none;
@@ -6160,14 +5234,11 @@ kbd {
   margin: 0;
   cursor: pointer;
   outline: none;
-  /* Leave room for the custom caret added via ::after. */
+
   padding-right: 0.9rem;
 }
 #chat-form > .chat-model::after {
-  /* Cube icon + caret combo. The cube is a unicode block; the
-   * caret is a small triangle. We use a single pseudo-element
-   * because the label is the only other child and we want a
-   * single visual cue. */
+
   content: "▾";
   position: relative;
   margin-left: 0.15rem;
@@ -6175,9 +5246,7 @@ kbd {
   font-size: 0.7rem;
   pointer-events: none;
 }
-/* The Vue combo button is the visible control inside the pill: the
- * wrap already provides border, background and the ::before/::after
- * glyphs, so the button keeps only its label text. */
+
 #chat-form > .chat-model .chat-model-btn {
   background: transparent;
   border: none;
@@ -6187,30 +5256,24 @@ kbd {
   color: var(--fg);
   cursor: pointer;
 }
-/* The pill sits at the right edge of the form row; anchor the
- * dropdown's right edge to it so a wide option list does not
- * overflow the viewport. */
+
 #chat-form > .chat-model .chat-model-dropdown {
   left: auto;
   right: 0;
 }
-/* Prefix the select with a cube glyph via the label's ::before,
- * matching llama.cpp's "📦 model" pattern. */
+
 #chat-form > .chat-model::before {
   content: "📦";
   font-size: 0.95rem;
   line-height: 1;
   margin-right: 0.1rem;
 }
-/* When the user opens the dropdown, the focused select inherits
- * the accent border on the parent pill. */
+
 #chat-form > .chat-model:focus-within {
   border-color: var(--accent);
   background: var(--bg-elev-2);
 }
 
-/* Send button keeps its accent fill, sized to match the other
- * icons. */
 #chat-send {
   background: var(--accent);
   color: var(--bg);
@@ -6221,24 +5284,10 @@ kbd {
   border-color: var(--accent-2);
 }
 
-/* Push the model pill (and everything after it) to the right
- * end of the button row, so the layout reads as:
- *   [+]  ............  [📦 model]  [🎤]  [➤]
- * The attach button stays anchored to the left, and the
- * model/mic/send cluster floats right. This matches the
- * llama.cpp reference where the primary actions (mic, send)
- * and the model selector group together on the right. */
 #chat-form > .chat-model {
   margin-left: auto;
 }
 
-/* The sandbox pill sits immediately BEFORE the model pill in
- * that right-hand cluster: [sandbox] [model] [location] [mic]
- * [send]. When the sandbox pill is visible it takes the
- * right-float anchor (margin-left: auto) and the model pill
- * snaps next to it; when it is hidden the model pill keeps the
- * anchor from the base rule above, so the feature-off layout is
- * unchanged. */
 #chat-form > #chat-sandbox-wrap {
   margin-left: auto;
 }
@@ -6246,16 +5295,12 @@ kbd {
   margin-left: 0.15rem;
 }
 
-/* The location pill rides in the same right-hand action cluster,
- * immediately after the model pill. Unlike the icon buttons it
- * keeps its own width because it carries a text label. */
 #chat-form > #chat-location-pill {
   order: 1;
   flex: 0 0 auto;
   margin-left: 0.15rem;
 }
 
-/* The attach button: ghost style, no fill, subtle hover. */
 #chat-form > .chat-attach-btn {
   color: var(--fg-mute);
   background: transparent;
@@ -6267,14 +5312,6 @@ kbd {
   border-color: var(--border-refined);
 }
 
-/* The `hidden` attribute must always win, regardless of the
- * `display: inline-flex` we set on the buttons above. The user
- * agent stylesheet's `[hidden] { display: none }` has very low
- * specificity, so we re-state it at id level. The `chat.js`
- * module toggles `hidden` on #chat-send / #chat-stop to swap
- * the primary CTA between "send" and "stop" while the LLM is
- * generating; without this guard the stop button stays visible
- * even when not generating. */
 #chat-send[hidden],
 #chat-stop[hidden],
 #chat-attach-btn[hidden],
@@ -6283,18 +5320,6 @@ kbd {
   display: none !important;
 }
 
-/* =====================================================================
- * Seamless chat surface
- * =====================================================================
- * The conversation is not wrapped in a card: the turns flow directly on
- * the page background inside one reading column, the assistant as
- * borderless prose, the user as a quiet accent-tinted bubble. The
- * sticky composer is the only contained element on the screen.
- *
- * The column is wider than the old 820px cap — long answers, tables and
- * code breathe — while `--chat-read` still stops the lines from getting
- * unwieldy on a 4K display.
- */
 .chat-messages {
   background: transparent;
   border: none;
@@ -6305,21 +5330,10 @@ kbd {
   gap: 1.35rem;
 }
 
-/* Assistant turns stay on the page surface (no card); the user bubble
- * carries the accent tint that separates the two voices. */
 .chat-assistant {
   background: transparent;
 }
 
-/* User bubble: the translucent accent fill is already distinct
- * from both the page background and the assistant surface, so
- * it keeps working unchanged. We just round the corners a touch
- * more (already rounded) and ensure the border stays subtle. */
-
-/* ---- Shortcut stories dashboard (Stories tab) --------------------------
- * Pure-API view backed by /api/integrations/shortcut/stories… — the
- * LLM is never involved. List pane = one button per story; detail
- * pane = sanitized markdown description + comments. */
 .stories-dashboard {
   display: flex;
   flex-direction: column;
@@ -6400,10 +5414,7 @@ kbd {
 .stories-item:focus-visible {
   border-color: var(--chat-accent-fg, var(--accent-soft));
 }
-/* Each list row is the overlay-opening button + a quiet icon-only
- * "↗" link to the story's app_url at the right edge (an <a> cannot
- * nest inside the <button>, so they sit side by side in the row).
- * The icon is borderless/ghost until hover or keyboard focus. */
+
 .stories-item-row {
   display: flex;
   gap: 0.4rem;
@@ -6462,10 +5473,7 @@ kbd {
   font-size: 0.9rem;
   padding: 0.6rem 0;
 }
-/* Story detail opens as a modal overlay on top of the list (same
- * pattern as `.chat-integration-overlay`): backdrop click, the ×
- * button, or Esc closes it. `display: flex` on the overlay would
- * beat the user-agent `[hidden]` rule, so re-assert it here. */
+
 .stories-overlay {
   position: fixed;
   inset: 0;
@@ -6614,8 +5622,6 @@ kbd {
   font-size: 0.88em;
 }
 
-/* GitHub PRs dashboard (plan 1795686864347) — same visual language
- * as the Shortcut stories dashboard above. */
 .prs-dashboard {
   display: flex;
   flex-direction: column;
@@ -6769,8 +5775,6 @@ kbd {
   color: var(--muted-fg, var(--fg-mute));
 }
 
-/* PR number rendered as a quiet mono pill instead of a raw blue
- * link; it gains a border + background on hover/focus. */
 .prs-link {
   color: var(--chat-accent-fg, var(--accent-soft));
   font-family: var(--font-mono, monospace);
@@ -6800,8 +5804,6 @@ kbd {
   display: none;
 }
 
-/* CI badge (only populated when the "CI status" box is ticked and
- * the PR carries a `ci` object). */
 .prs-ci {
   font-size: 0.72rem;
   padding: 0.1rem 0.45rem;
@@ -6834,9 +5836,6 @@ kbd {
   background: var(--chat-input-bg, var(--bg-elev-2));
 }
 
-/* Shortcut story badge (populated when the "Stories" box is ticked:
- * one pill per linked story, green when the PR was verified inside
- * the story, amber when only detected on the GitHub side). */
 .prs-stories {
   display: inline-flex;
   flex-wrap: wrap;
@@ -6875,10 +5874,6 @@ kbd {
   padding: 1rem 0;
 }
 
-/* GitHub dashboard repo picker (plan 1795686864347) — dedicated
- * modal listing the orgs the saved PAT belongs to (left pane) and
- * the selected owner's repos as a checkbox list (right pane);
- * already-subscribed repos render pre-checked. */
 .gh-picker-overlay {
   position: fixed;
   inset: 0;
@@ -6939,10 +5934,6 @@ kbd {
   opacity: 1;
 }
 
-/* Reusable inline loader (PRs table, repo-picker panes, and the
- * pending state of the status lines above). The ring reuses the chat
- * status pill's `status-spin` keyframes and is `currentColor`, so it
- * inherits the muted/accent hue of its container. */
 .nagent-loader {
   display: flex;
   align-items: center;
@@ -7109,12 +6100,6 @@ kbd {
   margin-top: 0.35rem;
 }
 
-/* Plan 1795793328177 — GitHub "Connected accounts" section, rendered
-   as a regular field block inside the integration form (before the
-   actions row). Token inputs are write-only by design (AGENTS.md §6). */
-/* Shortcut "Default group" dropdown: a button showing the current
-   group (icon + name) and a popover list of the workspace groups,
-   each with its icon (display_icon.url) and mention name. */
 .sc-group-select-wrap {
   position: relative;
 }
@@ -8794,23 +7779,6 @@ select {
   top: 2px;
 }
 
-/* =====================================================================
- * Chat settings drawer (`#chat-sheet`)
- * =====================================================================
- * Speech language, translate-to-English and read-aloud used to be
- * printed twice in the Discussion view — a permanent bar above the
- * conversation and again inside the `Advanced` disclosure — which ate
- * vertical space the conversation needed and duplicated a non-repeating
- * choice. They now live in one right-hand drawer, opened by the sliders
- * button of the chat header, matching the drawers already used for
- * integrations, tasks and MCP servers.
- *
- * Both the scrim and the panel stay mounted and are driven by the
- * `data-open` attribute, so entry and exit are *transitions*: closing
- * mid-open retracts from wherever the animation got to instead of
- * restarting from a keyframe. `visibility` flips discretely at the end
- * of each run, which also keeps a closed drawer out of the tab order.
- */
 .chat-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -8843,19 +7811,11 @@ select {
   display: none;
 }
 
-/* The export menu is a `<details>`; its `<summary>` is the icon
- * button. `list-style: none` + the WebKit marker hide drop the
- * disclosure triangle so it reads as a plain button. */
 .chat-icon-menu {
   position: relative;
   display: inline-flex;
 }
-/* A `<summary>` defaults to `display: list-item`, which ignores the
- * flex centering `.chat-icon-btn` sets and keeps the square-ish
- * `list-item` box model — that is why the export button read as a
- * different shape from the settings button next to it. Re-declaring
- * the same inline-flex box makes both buttons identical: same radius,
- * same icon centring. */
+
 .chat-icon-menu > summary {
   list-style: none;
   display: inline-flex;
@@ -8877,8 +7837,7 @@ select {
   opacity: 0.4;
   pointer-events: none;
 }
-/* The menu drops below the button and right-aligns to it, so it never
- * leaves the viewport on a narrow window. */
+
 .chat-icon-menu .download-menu-list {
   position: absolute;
   top: calc(100% + 0.35rem);
@@ -8892,21 +7851,13 @@ select {
   position: fixed;
   inset: 0;
   z-index: 1000;
-  /* The scrim blurs the page through `backdrop-filter`. Any ancestor
-   * or sibling that also composites (the sticky composer's own blur,
-   * the message list's scroll container) would be re-blurred by the
-   * parent stacking context and read as a flat grey band. Isolating
-   * the sheet gives its backdrop one clean layer to sample. */
+
   isolation: isolate;
 }
 .chat-sheet[hidden] {
   display: none;
 }
-/* A drawer that is open must never swallow the chat's hover state on
- * the area it does not cover: the shell spans the viewport, so it is
- * pointer-inert and only its children take input. Without this the
- * full-viewport wrapper sat over the conversation and every hover
- * repainted the page through the scrim. */
+
 .chat-sheet {
   pointer-events: none;
 }
@@ -8952,13 +7903,11 @@ select {
   transform: none;
   visibility: visible;
 }
-/* The documents drawer only lists file chips, so it uses the standard
- * width on phones but a slimmer rail on desktop where a 440px panel
- * would push the conversation into a narrow strip. */
+
 .chat-sheet__panel--narrow {
   width: min(320px, 100vw);
 }
-/* A drawer that mounts already open still slides in from the right. */
+
 @starting-style {
   .chat-sheet[data-open="true"] .chat-sheet__panel {
     transform: translateX(100%);
@@ -9053,13 +8002,7 @@ select {
   color: var(--fg-mute);
   min-width: 0;
 }
-/* The dropdown inside a drawer field. `mountCombo` (vue-components.js)
- * re-hosts the `<select>` inside a `.combo` span and sets `hidden` on
- * it — the `.combo-btn` is the visible control and the select is only
- * the value holder. These rules must therefore style *any* select in
- * the field, but never re-display the hidden one: an author `display`
- * or a `width` on the re-hosted select would paint a second, native
- * dropdown underneath the combo (the "two language pickers" bug). */
+
 .chat-sheet__field .combo {
   display: block;
   width: 100%;
@@ -9120,11 +8063,7 @@ select {
 .chat-sheet__check input[type="checkbox"] {
   accent-color: var(--accent);
 }
-/* The drawer's language block keeps the `.chat-audio` class because the
- * STT feature gate in chat.js hides exactly that one, leaving the
- * read-aloud section visible on a TTS-only server. It is a plain
- * vertical stack here — no card chrome — and each `.chat-sheet__field`
- * inside it owns its own label/control rhythm. */
+
 .chat-sheet .chat-audio {
   display: flex;
   flex-direction: column;
@@ -9155,9 +8094,6 @@ select {
   }
 }
 
-/* ---- Dev sandboxes (plan 1796759253278) ---------------------------------- */
-
-/* Composer pill — same shell as the model picker. */
 .chat-sandbox-wrap {
   display: inline-flex;
 }
@@ -9166,7 +8102,6 @@ select {
   max-width: 10rem;
 }
 
-/* Sandboxes tab. */
 .sandbox-create-form {
   display: inline-flex;
   gap: 0.4rem;

@@ -70,8 +70,6 @@ macro_rules! pg_or_skip {
     };
 }
 
-// ---- users ---------------------------------------------------------------
-
 #[cfg(test)]
 mod users {
     use super::*;
@@ -95,14 +93,12 @@ mod users {
             .expect("row exists");
         assert_eq!(fetched.email, "alice@example.com");
         assert_eq!(fetched.provider, "local");
-        // Case-insensitive duplicate.
         let dup = db
             .admin()
             .users
             .create("ALICE@example.com", "Alice2", "local", Some(b"hash"))
             .await;
         assert!(matches!(dup, Err(crate::Error::Conflict(_))));
-        // get_by_email round-trips.
         let by_email = db
             .admin()
             .users
@@ -111,7 +107,6 @@ mod users {
             .expect("get_by_email")
             .expect("row");
         assert_eq!(by_email.id, id);
-        // set_password + delete + get_by_id is None.
         let affected = db
             .admin()
             .users
@@ -162,8 +157,6 @@ mod users {
     }
 }
 
-// ---- chat_sessions (scoped) ----------------------------------------------
-
 #[cfg(test)]
 mod chat_sessions {
     use super::*;
@@ -181,9 +174,7 @@ mod chat_sessions {
         let scoped = db.for_user(user).chat_sessions();
         let session = Uuid::new_v4();
         scoped.bind(session).await.expect("bind");
-        // First verify succeeds.
         scoped.touch_and_verify(session).await.expect("verify ok");
-        // Second bind by a different user must NOT match.
         let other = db
             .admin()
             .users
@@ -202,12 +193,6 @@ mod chat_sessions {
     }
 }
 
-// ---- preferences (scoped) ----------------------------------------------
-//
-// Plan 4.A: confirm the scoped view drops the `user_id` argument
-// on `get` / `upsert` and that a handler holding one scoped view
-// cannot read or write another user's row.
-
 #[cfg(test)]
 mod preferences {
     use super::*;
@@ -223,7 +208,6 @@ mod preferences {
             .await
             .unwrap();
         let scoped = db.for_user(user).preferences();
-        // First read returns the defaults (no row yet).
         let prefs = scoped.get().await.expect("default prefs");
         assert!(!prefs.share_location_enabled);
         assert!(!prefs.share_timezone_enabled);
@@ -231,7 +215,6 @@ mod preferences {
             prefs.reply_language.is_none(),
             "default reply_language is None (Auto)"
         );
-        // Scoped upsert writes only the bound user's row.
         let updated = scoped
             .upsert(crate::types::UserPreferencesUpdate {
                 share_location_enabled: true,
@@ -381,9 +364,6 @@ mod preferences {
     #[tokio::test]
     #[ignore = "requires NAGENT_TEST_PG_URL; run with --include-ignored in CI"]
     async fn postgres_parity_reply_language_round_trip() {
-        // Same round-trip as the SQLite test above, against a live
-        // Postgres to confirm the SQL shape (`$N` placeholders, the
-        // `EXCLUDED.` references, the nullable TEXT cast) all agree.
         let db = pg_or_skip!();
         let user = db
             .admin()
@@ -437,7 +417,6 @@ mod preferences {
             .unwrap();
         let scoped = db.for_user(user).preferences();
 
-        // Initial write: explicit instructions + explicit temperature.
         let updated = scoped
             .upsert(crate::types::UserPreferencesUpdate {
                 share_location_enabled: false,
@@ -463,7 +442,6 @@ mod preferences {
             Some("Reply concisely.")
         );
         assert_eq!(reread.temperature, Some(0.5));
-        // Booleans untouched.
         assert!(!reread.share_location_enabled);
         assert!(!reread.share_timezone_enabled);
         assert!(!reread.memory_enabled);
@@ -503,10 +481,6 @@ mod preferences {
     #[tokio::test]
     #[ignore = "requires NAGENT_TEST_PG_URL; run with --include-ignored in CI"]
     async fn postgres_parity_llm_settings_round_trip() {
-        // Same round-trip as the SQLite test above, against a live
-        // Postgres to confirm the SQL shape (`$N` placeholders, the
-        // `EXCLUDED.` references, the nullable TEXT + REAL casts) all
-        // agree on the two columns added in migration 0008.
         let db = pg_or_skip!();
         let user = db
             .admin()
@@ -556,11 +530,6 @@ mod preferences {
     }
 }
 
-// ---- passkeys (scoped) -------------------------------------------------
-//
-// Plan 4.A: confirm the scoped view's `list` / `delete_all` only
-// touches the bound user's rows.
-
 #[cfg(test)]
 mod passkeys {
     use super::*;
@@ -582,7 +551,6 @@ mod passkeys {
             .create("bob@example.com", "Bob", "local", Some(b"h"))
             .await
             .unwrap();
-        // Two passkeys for Alice, one for Bob.
         for i in 0..2 {
             db.admin()
                 .passkeys
@@ -672,12 +640,6 @@ mod passkeys {
     }
 }
 
-// ---- sessions (scoped) --------------------------------------------------
-//
-// Plan 4.A: confirm `delete_all` / `count` only touch the bound
-// user's rows. The auth-ceremony operations stay on the unscoped
-// repository because they are keyed by `token_hash`.
-
 #[cfg(test)]
 mod sessions {
     use super::*;
@@ -715,12 +677,9 @@ mod sessions {
         let deleted = alice_scoped.delete_all().await.unwrap();
         assert_eq!(deleted, 3);
         assert_eq!(alice_scoped.count().await.unwrap(), 0);
-        // Bob's session is untouched.
         assert_eq!(db.for_user(bob).sessions().count().await.unwrap(), 1);
     }
 }
-
-// ---- documents (scoped) --------------------------------------------------
 
 #[cfg(test)]
 mod documents {
@@ -757,7 +716,6 @@ mod documents {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, id);
         assert_eq!(listed[0].original_name, "test.txt");
-        // Cross-user isolation: a different user must NOT see the row.
         let other = db
             .admin()
             .users
@@ -773,7 +731,6 @@ mod documents {
                 .expect("get")
                 .is_none()
         );
-        // Delete by the original user returns the disk path.
         let path = docs.delete(id, session).await.expect("delete");
         assert_eq!(path.expect("path").to_string_lossy(), "/tmp/test.txt");
         assert_eq!(docs.count_for_session(session).await.unwrap(), 0);
@@ -782,9 +739,6 @@ mod documents {
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn find_by_original_name_session_scoped_and_most_recent_wins() {
-        // Pin the new filename-lookup path used by `read_document`
-        // when the LLM passes the chat UI attachment filename
-        // instead of the UUID.
         let db = sqlite_db().await;
         let alice = db
             .admin()
@@ -841,7 +795,6 @@ mod documents {
             hit.id, id_new
         );
 
-        // Determinism: a second call must return the same row.
         let hit2 = docs
             .find_by_original_name(session, "report.pdf")
             .await
@@ -849,8 +802,6 @@ mod documents {
             .expect("must hit");
         assert_eq!(hit.id, hit2.id, "filename lookup must be deterministic");
 
-        // Session scope: the same filename in a DIFFERENT session
-        // for the same user must not surface here.
         let other_session = Uuid::new_v4();
         assert!(
             docs.find_by_original_name(other_session, "report.pdf")
@@ -860,8 +811,6 @@ mod documents {
             "filename lookup must be session-scoped"
         );
 
-        // User scope: a different user must never see alice's
-        // document via filename, even with the right session id.
         let bob = db
             .admin()
             .users
@@ -878,8 +827,6 @@ mod documents {
             "filename lookup must be user-scoped"
         );
 
-        // Unknown filename in the right session returns None
-        // (the caller converts that to InvalidArguments).
         assert!(
             docs.find_by_original_name(session, "nope.pdf")
                 .await
@@ -895,7 +842,6 @@ mod documents {
         // does NOT expose it (a per-user route handler must never
         // trigger a global sweep).
         let db = sqlite_db().await;
-        // Insert a row, sweep with a 1ns TTL — the row must come back.
         let user = db
             .admin()
             .users
@@ -931,8 +877,6 @@ mod documents {
     }
 }
 
-// ---- credentials (scoped) ------------------------------------------------
-
 #[cfg(test)]
 mod credentials {
     use super::*;
@@ -948,7 +892,6 @@ mod credentials {
             .await
             .unwrap();
         let creds = db.for_user(user).credentials();
-        // First upsert: store two fields.
         let nonce1 = vec![0xAA; 12];
         let nonce2 = vec![0xBB; 12];
         creds
@@ -970,14 +913,12 @@ mod credentials {
             .expect("row");
         assert_eq!(row.nonce, nonce1);
         assert_eq!(row.ciphertext, vec![1, 2, 3]);
-        // Second upsert replaces all fields atomically.
         creds
             .upsert("github", &[("only".to_string(), nonce1.clone(), vec![9])])
             .await
             .expect("upsert 2");
         let keys = creds.list_field_keys("github").await.expect("list 2");
         assert_eq!(keys, vec!["only".to_string()]);
-        // Cross-user isolation.
         let other = db
             .admin()
             .users
@@ -992,7 +933,6 @@ mod credentials {
                 .expect("fetch")
                 .is_none()
         );
-        // delete_service clears the row.
         let deleted = creds.delete_service("github").await.expect("delete");
         assert_eq!(deleted, 1);
         assert!(
@@ -1056,7 +996,6 @@ mod credentials {
             .expect("fetch")
             .expect("row survives");
         assert_eq!(row.ciphertext, vec![1]);
-        // Merging an existing key updates it in place.
         creds
             .merge_fields(
                 "shortcut",
@@ -1072,7 +1011,6 @@ mod credentials {
         assert_eq!(row.ciphertext, vec![5]);
         assert_eq!(row.nonce, vec![0x55; 12]);
         assert_eq!(creds.list_field_keys("shortcut").await.expect("l").len(), 4);
-        // A bad nonce length is rejected before any write.
         let err = creds
             .merge_fields("shortcut", &[("x".to_string(), vec![0x00; 3], vec![9])])
             .await;
@@ -1112,7 +1050,6 @@ mod credentials {
         let mut keys = creds.list_field_keys("shortcut").await.expect("list");
         keys.sort();
         assert_eq!(keys, vec!["api_token".to_string()]);
-        // Deleting a key that is absent is a no-op, not an error.
         let removed = creds
             .delete_fields("shortcut", &["nope".to_string()])
             .await
@@ -1120,8 +1057,6 @@ mod credentials {
         assert_eq!(removed, 0);
     }
 }
-
-// ---- Postgres parity -----------------------------------------------------
 
 /// Run the full SQLite suite against Postgres when
 /// `NAGENT_TEST_PG_URL` is set . Each test carries
@@ -1249,14 +1184,6 @@ async fn postgres_parity_credentials_scoped() {
     assert_eq!(row.nonce, nonce);
 }
 
-// ---- memories (scoped) ---------------------------------------------------
-//
-// Plan 1791267136806 §3.1: assert the per-user triple table's `upsert` /
-// `recall` / `list_meta` / `forget` paths round-trip the planned SQL
-// shape. The encryption itself is exercised end-to-end in the
-// `nagent-server` integration tests (where the AES-GCM key is
-// available); here we focus on the SQL plumbing.
-
 #[cfg(test)]
 mod memories {
     use super::*;
@@ -1299,7 +1226,6 @@ mod memories {
             .upsert(sample("doctor", "name", b"first", 1.0, ""))
             .await
             .expect("first upsert");
-        // Second upsert with the same (subject, predicate) REPLACES the row.
         let id2 = mem
             .upsert(sample("doctor", "name", b"second", 0.7, ""))
             .await
@@ -1308,7 +1234,6 @@ mod memories {
         let rows = mem.recall(None, None, None, 64).await.expect("recall");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].value_ciphertext, b"second");
-        // Confidence from the second call wins.
         assert!((rows[0].confidence - 0.7).abs() < 1e-5);
     }
 
@@ -1333,7 +1258,6 @@ mod memories {
             .upsert(sample("doctor", "name", b"a-doc", 1.0, ""))
             .await
             .unwrap();
-        // Bob's recall must NOT see Alice's row.
         let bob_rows = db
             .for_user(bob)
             .memories()
@@ -1371,15 +1295,12 @@ mod memories {
             .await
             .unwrap();
 
-        // subject LIKE %doctor% → 1 row
         let r = mem.recall(Some("doctor"), None, None, 64).await.unwrap();
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].subject, "doctor");
-        // predicate LIKE %type% → 1 row
         let r = mem.recall(None, Some("type"), None, 64).await.unwrap();
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].predicate, "type");
-        // tags LIKE %family% → 1 row
         let r = mem.recall(None, None, Some("family"), 64).await.unwrap();
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].subject, "wife");
@@ -1414,7 +1335,6 @@ mod memories {
         }
         let rows = mem.recall(None, None, None, 5).await.unwrap();
         assert_eq!(rows.len(), 5);
-        // First five confidences, descending.
         let confidences: Vec<f32> = rows.iter().map(|r| r.confidence).collect();
         let mut sorted = confidences.clone();
         sorted.sort_by(|a, b| b.partial_cmp(a).unwrap());
@@ -1439,8 +1359,6 @@ mod memories {
         mem.upsert(sample("doctor", "name", b"doc", 1.0, ""))
             .await
             .unwrap();
-        // First recall: the upsert set last_used_at = NULL, so the
-        // row pre-recall has no timestamp.
         let pre = mem
             .list_meta(64)
             .await
@@ -1449,7 +1367,6 @@ mod memories {
             .find(|m| m.subject == "doctor")
             .expect("row");
         assert!(pre.last_used_at.is_none());
-        // After a recall the bumped timestamp is set.
         let _ = mem.recall(None, None, None, 64).await.unwrap();
         let post = mem
             .list_meta(64)
@@ -1487,7 +1404,6 @@ mod memories {
         // but Bob cannot see / delete it.
         let deleted = db.for_user(bob).memories().forget(id).await.unwrap();
         assert_eq!(deleted, 0);
-        // Alice's row is still there.
         let alice_rows = db
             .for_user(alice)
             .memories()
@@ -1495,7 +1411,6 @@ mod memories {
             .await
             .unwrap();
         assert_eq!(alice_rows.len(), 1);
-        // Alice can delete her own row.
         let deleted = db.for_user(alice).memories().forget(id).await.unwrap();
         assert_eq!(deleted, 1);
         let after = db
@@ -1540,8 +1455,6 @@ mod memories {
     }
 }
 
-// ---- github_cache (persistent L2, plan 1795894436141 residual §1) --------
-
 #[cfg(test)]
 mod github_cache {
     use super::*;
@@ -1584,7 +1497,6 @@ mod github_cache {
             .unwrap();
         let cache = &db.admin().github_cache;
 
-        // Miss on an empty table.
         assert!(
             cache
                 .get(alice, "default", "github_me", "h1")
@@ -1606,7 +1518,6 @@ mod github_cache {
         assert_eq!(row.etag.as_deref(), Some("\"v1\""));
         assert_eq!(row.account, "default");
 
-        // Same key, new payload + etag → upsert, not a duplicate row.
         let mut e2 = entry(alice, "default", "github_me", "h1", "{\"ok\":2}");
         e2.etag = Some("\"v2\"".to_string());
         cache.put(&e2).await.unwrap();
@@ -1618,8 +1529,6 @@ mod github_cache {
         assert_eq!(row.payload, "{\"ok\":2}");
         assert_eq!(row.etag.as_deref(), Some("\"v2\""));
 
-        // Per-account and per-user isolation: the same tool+hash
-        // under another account or another user is a distinct row.
         cache
             .put(&entry(alice, "work", "github_me", "h1", "{\"ok\":3}"))
             .await
@@ -1661,8 +1570,6 @@ mod github_cache {
                 .is_none()
         );
 
-        // touch refreshes fetched_at/expires_at without rewriting
-        // the payload; touching a missing key is a no-op (0 rows).
         let later = chrono::Utc::now() + chrono::Duration::minutes(30);
         let touched = cache
             .touch(
@@ -1692,7 +1599,6 @@ mod github_cache {
             .unwrap();
         assert_eq!(touched_missing, 0);
 
-        // delete_expired removes only the expired rows.
         let mut expired = entry(alice, "default", "github_list_repos", "h9", "old");
         expired.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
         cache.put(&expired).await.unwrap();
@@ -1757,7 +1663,6 @@ mod mcp_servers {
         assert_eq!(created.auth_kind, "bearer");
         assert_eq!(created.tool_allowlist, "[\"run\"]");
 
-        // Duplicate name → Conflict (409 at the HTTP layer).
         let dup = db
             .for_user(alice)
             .mcp_servers()
@@ -1768,7 +1673,6 @@ mod mcp_servers {
             "duplicate name must conflict, got {dup:?}"
         );
 
-        // Cross-user invisibility: bob cannot see or delete alice's row.
         assert!(
             db.for_user(bob)
                 .mcp_servers()
@@ -1786,7 +1690,6 @@ mod mcp_servers {
             0
         );
 
-        // Update (incl. rename + allowlist change).
         let mut renamed = req("sandbox2");
         renamed.tool_allowlist = "[]".to_string();
         renamed.enabled = false;
@@ -1864,7 +1767,6 @@ mod mcp_servers {
         assert!(created.enabled);
         assert_eq!(created.visible_models, "\"all\"");
 
-        // Duplicate name → Conflict (409 at the HTTP layer).
         let dup = db
             .for_user(alice)
             .llm_providers()
@@ -1875,7 +1777,6 @@ mod mcp_servers {
             "duplicate name must conflict, got {dup:?}"
         );
 
-        // Cross-user invisibility: bob cannot see or delete alice's row.
         assert!(
             db.for_user(bob)
                 .llm_providers()
@@ -1893,7 +1794,6 @@ mod mcp_servers {
             0
         );
 
-        // Update (incl. rename + visible_models list).
         let mut renamed = req("perso");
         renamed.visible_models = "[\"gpt-4o\"]".to_string();
         renamed.enabled = false;
@@ -1969,8 +1869,6 @@ mod mcp_servers {
     }
 }
 
-// ---- blueprints + tasks (plan 1796228370881, migration 0020) -------------
-
 #[cfg(test)]
 mod blueprints {
     use super::*;
@@ -2025,7 +1923,6 @@ mod blueprints {
             .expect("present");
         assert_eq!(got.id, created.id);
 
-        // Cross-user: invisible (None), not an error.
         assert!(
             db.for_user(bob)
                 .blueprints()
@@ -2110,7 +2007,6 @@ mod blueprints {
             .unwrap();
         assert_eq!(runs.len(), 1);
 
-        // Prune keeps the newest `keep` rows.
         for _ in 0..5 {
             let r = db
                 .for_user(alice)
@@ -2187,7 +2083,6 @@ mod blueprints {
             .await;
         assert!(matches!(dup, Err(crate::Error::Conflict(_))));
 
-        // Deleting the blueprint cascades to the task.
         db.for_user(alice)
             .blueprints()
             .delete("pipe")
@@ -2250,7 +2145,6 @@ mod blueprints {
             .expect("task exists");
         assert_eq!(updated.params, r#"{"t1":{"text":"bye"}}"#);
 
-        // set_params overwrites the stored JSON verbatim.
         let changed = db
             .for_user(alice)
             .tasks()
@@ -2277,8 +2171,6 @@ mod blueprints {
     }
 }
 
-// ---- tool_permissions (plan 1796470390095) -------------------------------
-
 #[cfg(test)]
 mod tool_permissions {
     use super::*;
@@ -2300,7 +2192,6 @@ mod tool_permissions {
             .await
             .unwrap();
 
-        // First grant inserts, second is a no-op returning false.
         assert!(
             db.for_user(alice)
                 .tool_permissions()
@@ -2338,8 +2229,6 @@ mod tool_permissions {
                 .unwrap()
         );
 
-        // Cross-user invisibility: bob neither sees nor can revoke
-        // alice's rows.
         assert!(
             !db.for_user(bob)
                 .tool_permissions()
@@ -2365,7 +2254,6 @@ mod tool_permissions {
                 .any(|r| r.tool_name == "caldav_create_event")
         );
 
-        // List is scoped and carries the row shape.
         let rows = db.for_user(alice).tool_permissions().list().await.unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| !r.id.is_nil()));
@@ -2378,7 +2266,6 @@ mod tool_permissions {
                 .is_empty()
         );
 
-        // Revoke removes exactly the caller's row.
         assert_eq!(
             db.for_user(alice)
                 .tool_permissions()
@@ -2404,8 +2291,6 @@ mod tool_permissions {
         );
     }
 }
-
-// ---- sandboxes (plan 1796759253278, migration 0025) ------------------------
 
 #[cfg(test)]
 mod sandboxes {
@@ -2443,7 +2328,6 @@ mod sandboxes {
         assert_eq!(row.name, "main");
         assert_eq!(row.root, "/srv/base/alice/1");
 
-        // Duplicate (user_id, name) -> Conflict.
         let dup = sbx.create(new_sandbox("main", "/srv/base/alice/2")).await;
         assert!(
             matches!(dup, Err(crate::Error::Conflict(_))),
@@ -2460,7 +2344,6 @@ mod sandboxes {
             vec!["/srv/base/alice/1".to_string()]
         );
 
-        // Cross-user: bob cannot see, resolve, rename or delete alice's row.
         let bob_sbx = db.for_user(bob).sandboxes();
         assert!(bob_sbx.list().await.unwrap().is_empty());
         assert!(bob_sbx.get(row.id).await.unwrap().is_none());
@@ -2468,11 +2351,9 @@ mod sandboxes {
         assert!(bob_sbx.rename(row.id, "stolen").await.unwrap().is_none());
         assert_eq!(bob_sbx.delete(row.id).await.unwrap(), 0);
 
-        // Rename keeps the row, changes the name.
         let renamed = sbx.rename(row.id, "renamed").await.unwrap().unwrap();
         assert_eq!(renamed.name, "renamed");
 
-        // Delete removes the row; a second delete is a no-op.
         assert_eq!(sbx.delete(row.id).await.unwrap(), 1);
         assert!(sbx.get(row.id).await.unwrap().is_none());
         assert_eq!(sbx.delete(row.id).await.unwrap(), 0);
@@ -2502,7 +2383,6 @@ mod sandboxes {
         sessions.set_sandbox(&sid_str, None).await.unwrap();
         assert_eq!(sessions.get_sandbox(&sid_str).await.unwrap(), None);
 
-        // A foreign user cannot attach a sandbox to alice's session.
         let bob_sessions = db.for_user(bob).chat_sessions();
         assert!(
             bob_sessions
@@ -2511,7 +2391,6 @@ mod sandboxes {
                 .is_err()
         );
 
-        // ON DELETE SET NULL: deleting the sandbox detaches the session.
         sessions.set_sandbox(&sid_str, Some(row.id)).await.unwrap();
         db.for_user(alice).sandboxes().delete(row.id).await.unwrap();
         assert_eq!(sessions.get_sandbox(&sid_str).await.unwrap(), None);
@@ -2555,7 +2434,6 @@ mod sandboxes {
             .unwrap();
         assert_eq!(t.sandbox_id, None);
 
-        // ON DELETE SET NULL on tasks.sandbox_id.
         tasks
             .update("review", new_task(Some(row.id)))
             .await
@@ -2593,7 +2471,6 @@ mod sandboxes {
         assert_eq!(p.sandbox_write, Some(true));
         assert_eq!(p.sandbox_exec, Some(false));
 
-        // Persisted across reads.
         let p = prefs.get().await.unwrap();
         assert_eq!(p.sandbox_write, Some(true));
         assert_eq!(p.sandbox_exec, Some(false));

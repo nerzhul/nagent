@@ -40,9 +40,6 @@ use crate::auth::AuthUser;
 use crate::credentials::crypto::{EncryptedSecret, decrypt, encrypt};
 use crate::credentials::key::CredentialsKey;
 
-/// Per-route state. `store` is the shared `nagent_db::Db`; the
-/// handlers reach the per-user `credentials` repository through
-/// `state.store.credentials.for_user(user.id)`.
 #[derive(Clone)]
 pub struct CredentialState {
     pub store: nagent_db::Db,
@@ -240,7 +237,6 @@ pub async fn get_integration(
     Ok(Json(svc.to_summary(&filled, &plaintext)).into_response())
 }
 
-/// Body shape for `PUT /api/integrations/:id/credentials`.
 #[derive(Debug, Deserialize)]
 pub struct PutCredentialsBody {
     /// Map of `field_key → plaintext`. Unknown keys are rejected

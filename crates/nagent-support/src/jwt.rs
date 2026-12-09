@@ -182,8 +182,6 @@ mod tests {
             decode::<serde_json::Value>(token, &DecodingKey::from_secret(&key), &v2).unwrap();
         assert_eq!(data.claims["iss"], "joe");
         assert_eq!(data.claims["exp"], 1_300_819_380);
-        // And through our facade with exp validation disabled via a
-        // token we re-mint: just check our own round trip below.
         let _ = v;
     }
 
@@ -230,7 +228,6 @@ mod tests {
             decode_hs256(&token, secret, &v).unwrap_err(),
             JwtError::Expired
         );
-        // With a leeway larger than the overshoot, it passes.
         let v = JwtValidation {
             leeway_seconds: 7_200,
             ..Default::default()

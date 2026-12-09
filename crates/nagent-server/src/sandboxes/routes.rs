@@ -88,8 +88,6 @@ fn map_err(e: SandboxError) -> AuthError {
     }
 }
 
-// ---- /api/sandboxes --------------------------------------------------------
-
 pub async fn list_handler(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
@@ -213,8 +211,6 @@ pub async fn delete_handler(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-// ---- chat-session sandbox attach -------------------------------------------
-
 #[derive(Debug, Deserialize)]
 pub struct SidPath {
     pub sid: String,
@@ -299,8 +295,6 @@ pub async fn set_session_handler(
         .map_err(|_| AuthError::NotFound)?;
     Ok(Json(json!({ "id": path.sid, "sandbox_id": sandbox_id })).into_response())
 }
-
-// ---- UI clone: POST /api/sandboxes/:id/clone (plan 1796827409303) ----------
 
 #[derive(Debug, Deserialize)]
 pub struct CloneBody {
@@ -524,8 +518,6 @@ pub async fn clone_handler(
     }
 }
 
-// ---- UI repos listing / delete ----------------------------------------------
-
 /// `GET /api/sandboxes/:id/repos` — the git repos under `<root>/git`
 /// with their current branch, remote, short commit and size.
 pub async fn list_repos_handler(
@@ -591,8 +583,6 @@ pub async fn delete_repo_handler(
     record_audit(&store, user.id, "sandbox_repo_delete_ok");
     Ok(StatusCode::NO_CONTENT.into_response())
 }
-
-// ---- router ----------------------------------------------------------------
 
 pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     if state.sandboxes.is_none() {

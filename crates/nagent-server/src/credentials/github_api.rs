@@ -95,7 +95,6 @@ use crate::credentials::crypto::decrypt_row;
 use crate::credentials::key::CredentialsKey;
 use crate::probe::ProbeOutcome;
 
-/// Allowed `state` values for the PR list (clamped server-side).
 const PR_STATES: &[&str] = &["open", "closed", "all"];
 
 /// Per-route state. The `GithubClient` is built once at router
@@ -122,7 +121,6 @@ impl std::fmt::Debug for GithubApiState {
     }
 }
 
-/// Query string for the per-owner repo list.
 #[derive(Debug, Deserialize)]
 pub struct OwnerReposQuery {
     /// Include archived repositories (default false — the picker
@@ -137,7 +135,6 @@ pub struct OwnerReposQuery {
     pub account: Option<String>,
 }
 
-/// Query string for the PR list.
 #[derive(Debug, Deserialize)]
 pub struct ListPrsQuery {
     /// Optional `"owner/repo"` filter; must be one of the
@@ -199,8 +196,6 @@ fn write_api_audit(store: &nagent_db::Db, user_id: Uuid, call: &str, outcome: Pr
     });
 }
 
-/// Read + decrypt one raw `github` vault field. Shared by every
-/// helper below.
 // See `vault_field_in` for why the `Response` error variant is not boxed.
 #[allow(clippy::result_large_err)]
 async fn vault_field(
@@ -380,8 +375,6 @@ async fn vault_default_orgs(state: &GithubApiState, user_id: Uuid) -> Vec<String
     }
 }
 
-/// `(account, orgs)` pairs for every configured account, default
-/// first — the input of [`nagent_github::account_for_owner`].
 // See `vault_field` for why the `Response` error variant is not boxed.
 #[allow(clippy::result_large_err)]
 async fn vault_account_orgs(
@@ -615,7 +608,6 @@ pub async fn list_prs(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     match account_param {
-        // `all` (or absent) — cross-account aggregation.
         None | Some(nagent_github::ALL_ACCOUNTS) => {
             let accounts = match vault_accounts(&state, user.id).await {
                 Ok(a) => a,
@@ -659,7 +651,6 @@ pub async fn list_prs(
                 }
             }
         }
-        // One named account.
         Some(name) => {
             let (account_name, token) = match vault_account_by_name(&state, user.id, name).await {
                 Ok(a) => a,
@@ -769,7 +760,6 @@ pub async fn get_pr(
     }
 }
 
-/// Query string shared by the per-PR enrichment endpoints.
 #[derive(Debug, Deserialize)]
 pub struct PrEnrichQuery {
     /// Skip the response-cache reads for this call (fresh values
@@ -778,7 +768,6 @@ pub struct PrEnrichQuery {
     pub refresh: Option<bool>,
 }
 
-/// Cache-tool name for the composed per-PR Shortcut-link answer.
 const API_PR_SHORTCUT_TOOL: &str = "api_pr_shortcut";
 
 /// Merge the story-id candidates found in the PR title, the head
@@ -1121,7 +1110,6 @@ pub async fn list_owners(
             return Ok(resp);
         }
     };
-    // Which accounts to query.
     let selected: Vec<(String, SecretString)> = match account_param {
         Some(nagent_github::ALL_ACCOUNTS) => accounts,
         Some(name) => match accounts.iter().find(|(n, _)| n.as_str() == name).cloned() {
@@ -1140,7 +1128,6 @@ pub async fn list_owners(
             }
         },
         None => {
-            // Default: the saved `default_account`, else `"default"`.
             let name = vault_default_account_name(&state, user.id).await;
             match accounts.iter().find(|(n, _)| n == &name).cloned() {
                 Some(a) => vec![a],
@@ -1168,7 +1155,6 @@ pub async fn list_owners(
             }
         }
     } else {
-        // `all`: fan out and merge, deduped by login.
         let mut payloads = Vec::new();
         let mut first_err: Option<GithubError> = None;
         for (name, token) in &selected {
@@ -1347,7 +1333,6 @@ pub async fn list_owner_repos(
             }
         };
     }
-    // `all`: fan out and merge, deduped by full_name.
     let mut payloads = Vec::new();
     let mut first_err: Option<GithubError> = None;
     for (name, token) in &selected {

@@ -17,8 +17,6 @@ use nagent_server::testing::app_state;
 use nagent_support::jwt::{self, JwtValidation};
 use tower::ServiceExt;
 
-/// Drive `GET /api/voice/token` against the default test `AppState`
-/// (auth disabled, `[voice.external]` set to a dummy voice service).
 async fn get_voice_token() -> (StatusCode, serde_json::Value) {
     let state = app_state().build();
     let app = build_router(state);
@@ -43,8 +41,6 @@ async fn get_voice_token() -> (StatusCode, serde_json::Value) {
 async fn voice_token_endpoint_returns_external_mode_payload() {
     let (status, body) = get_voice_token().await;
     assert_eq!(status, StatusCode::OK);
-    // No embedded mode anymore: the flag is always false and every
-    // field is populated.
     assert_eq!(body["voice_embedded"], false);
     assert_eq!(body["ws_url"], "ws://127.0.0.1:8081/ws");
     assert_eq!(body["http_url"], "http://127.0.0.1:8081");
@@ -76,8 +72,6 @@ async fn minted_token_verifies_under_the_voice_service_policy() {
     assert_eq!(claims.aud.as_deref(), Some("nagent-voice"));
     assert_eq!(claims.iss.as_deref(), Some("nagent-server"));
     assert_eq!(claims.exp, Some(expires_at));
-    // The token was minted for the anonymous marker (auth disabled in
-    // the test config).
     assert_eq!(claims.sub.as_deref(), Some("anonymous"));
 
     // Wrong secret / audience / expired must all fail — the voice

@@ -14,7 +14,6 @@ use std::time::Duration;
 use nagent_support::ratelimit::{BucketDecision, BucketMap};
 use thiserror::Error;
 
-/// Outcome of a single rate-limit check.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum RateLimitError {
     #[error("rate limit exceeded for {ip}: retry after {retry_after_ms} ms")]
@@ -52,8 +51,8 @@ impl RateLimiter {
         }
     }
 
-    /// Try to consume one cell for `ip`. Loopback bypasses the
-    /// bucket (dev workflow, same as the main server).
+    /// Loopback bypasses the bucket (dev workflow, same as the main
+    /// server).
     pub fn check(&self, ip: IpAddr) -> Result<(), RateLimitError> {
         if is_loopback(ip) {
             return Ok(());

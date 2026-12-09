@@ -94,8 +94,6 @@ pub(crate) fn parse_and_validate_graph(
     Ok(graph)
 }
 
-// ---- blueprint CRUD -------------------------------------------------------
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlueprintBody {
     pub name: String,
@@ -330,8 +328,6 @@ pub async fn duplicate_blueprint_handler(
     Ok((StatusCode::CREATED, Json(blueprint_to_json(&created))).into_response())
 }
 
-// ---- node-type meta --------------------------------------------------------
-
 pub async fn node_types_handler(State(state): State<Arc<AppState>>) -> Result<Response, AuthError> {
     let bp = blueprints_state(&state)?;
     let descriptors = nagent_blueprints::descriptors_with(&*bp.runtime);
@@ -350,8 +346,6 @@ pub async fn node_types_handler(State(state): State<Arc<AppState>>) -> Result<Re
         .collect();
     Ok(Json(json!({ "data": data })).into_response())
 }
-
-// ---- run -------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 pub struct RunBody {
@@ -757,8 +751,6 @@ async fn spawn_run(
         .map_err(|e| AuthError::Internal(format!("sse response: {e}")))
 }
 
-// ---- run history -----------------------------------------------------------
-
 fn run_to_json(r: &nagent_db::BlueprintRunRow) -> Value {
     json!({
         "id": r.id.to_string(),
@@ -885,8 +877,6 @@ pub async fn delete_run_handler(
     }
     Ok((StatusCode::NO_CONTENT, "").into_response())
 }
-
-// ---- tasks -----------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskBody {
@@ -1444,8 +1434,6 @@ pub async fn decide_approval_handler(
     Ok(Json(approval_to_json(&decided)).into_response())
 }
 
-// ---- audit -----------------------------------------------------------------
-
 pub(crate) fn record_audit(store: &nagent_db::Db, user_id: uuid::Uuid, kind: &str) {
     store.admin().events.record(nagent_db::NewAuthEvent {
         user_id: Some(user_id),
@@ -1456,8 +1444,6 @@ pub(crate) fn record_audit(store: &nagent_db::Db, user_id: uuid::Uuid, kind: &st
         user_agent: None,
     });
 }
-
-// ---- router ----------------------------------------------------------------
 
 pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let _ = state;

@@ -53,12 +53,9 @@ fn cors_layer(auth: &AuthState) -> tower_http::cors::CorsLayer {
             axum::http::header::ACCEPT,
         ])
         .allow_credentials(false)
-        // An empty list matches no origin (fail-closed); non-browser
-        // clients are unaffected because they send no `Origin` header.
         .allow_origin(auth.cors_origins())
 }
 
-/// Build the full router around the shared [`VoiceState`].
 pub fn build_router(state: Arc<VoiceState>) -> Router {
     let mut app = Router::new().route("/healthz", get(healthz));
 

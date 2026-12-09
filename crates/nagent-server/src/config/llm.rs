@@ -1036,8 +1036,6 @@ mod tests {
             api_key: Some("sk-test".into()),
             ..LlmConfig::default()
         };
-        // Default provider base_url for mistral is set via default();
-        // override to the canonical one for clarity.
         let cfg = LlmConfig {
             base_url: "https://api.mistral.ai/v1".into(),
             default_model: "mistral-small-latest".into(),

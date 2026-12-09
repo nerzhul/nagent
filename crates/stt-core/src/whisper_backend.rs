@@ -37,7 +37,6 @@ pub struct WhisperRsBackend {
 }
 
 impl WhisperRsBackend {
-    /// Load a ggml-format model from disk and warm the context up.
     pub fn load(model_path: impl AsRef<Path>) -> Result<Self, BackendError> {
         let model_path = model_path.as_ref();
         let model_id = model_path
@@ -322,16 +321,13 @@ mod tests {
 
     #[test]
     fn gpu_brackets_scale_with_model_size() {
-        // Small models (tiny / base) get the highest recommendation.
         assert_eq!(default_recommended_workers("vulkan", 75 * 1024 * 1024), 4);
         assert_eq!(default_recommended_workers("cuda", 200 * 1024 * 1024), 4);
         assert_eq!(default_recommended_workers("hipblas", 400 * 1024 * 1024), 4);
 
-        // Medium models (small / medium) get two contexts.
         assert_eq!(default_recommended_workers("vulkan", 600 * 1024 * 1024), 2);
         assert_eq!(default_recommended_workers("cuda", 1_200 * 1024 * 1024), 2);
 
-        // Large models (large-v2 / large-v3) only fit one context.
         assert_eq!(
             default_recommended_workers("vulkan", 1_500 * 1024 * 1024),
             1

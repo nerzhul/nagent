@@ -58,10 +58,9 @@ use crate::auth::error::AuthError;
 use crate::config::agents::ShortcutConfig;
 use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
 
-/// Request body for the Shortcut probe. Accepts either auth mode:
-/// a classic `api_token` (sent as `Shortcut-Token`) or an OAuth
-/// `access_token` (sent as `Authorization: Bearer`) — exactly one
-/// of the two must be non-empty.
+/// Accepts either auth mode: a classic `api_token` (sent as
+/// `Shortcut-Token`) or an OAuth `access_token` (sent as
+/// `Authorization: Bearer`) — exactly one of the two must be non-empty.
 #[derive(Debug, Deserialize)]
 pub struct ProbeShortcutBody {
     /// The API token to validate. Never logged, never echoed
@@ -78,8 +77,6 @@ pub struct ProbeShortcutBody {
 }
 
 impl ProbeShortcutBody {
-    /// Build the wire credential from the body. `None` when both
-    /// fields are empty or both are set.
     fn auth(&self) -> Option<nagent_shortcut::ShortcutAuth> {
         use secrecy::SecretString;
         let api = self
@@ -104,13 +101,10 @@ impl ProbeShortcutBody {
     }
 }
 
-/// JSON shape returned by the probe on success.
 #[derive(Debug, Serialize)]
 pub struct ProbeShortcutResponse {
     pub ok: bool,
-    /// Shortcut member UUID.
     pub id: String,
-    /// Display name from the member `profile`.
     pub name: Option<String>,
     /// Shortcut `mention_name` (e.g. `"jane"`) — the UI stores
     /// this as the `username` field of the `shortcut` service.
@@ -126,8 +120,6 @@ fn error_response(status: StatusCode, message: String) -> Response {
     (status, Json(ProbeErrorBody { error: message })).into_response()
 }
 
-/// Handler: validate the supplied token against
-/// `GET {base_url}/members` and resolve the member from the list.
 pub async fn probe_shortcut(
     State(state): State<ProbeState<ShortcutConfig>>,
     axum::Extension(user): axum::Extension<AuthUser>,
@@ -356,7 +348,6 @@ pub fn build_shortcut_probe_router(
         .with_state(probe_state)
 }
 
-// ---------------------------------------------------------------------------
 // `POST /api/integrations/shortcut/probe-teams` — setup-only helper
 // listing the workspace's groups (`GET /groups`) with a token
 // supplied in the request body, so the
@@ -365,7 +356,6 @@ pub fn build_shortcut_probe_router(
 // `probe-calendars` picker). Once the token is saved, the pure-API
 // `GET /api/integrations/shortcut/teams` (vault-token variant) takes
 // over. Not an LLM tool.
-// ---------------------------------------------------------------------------
 
 /// Newtype so the teams probe gets its own audit prefix
 /// `shortcut_probe_teams` while sharing the `[agents.shortcut]`
@@ -406,7 +396,6 @@ pub struct ProbeTeamsBody {
 }
 
 impl ProbeTeamsBody {
-    /// Exactly one of the two credentials must be supplied.
     fn auth(&self) -> Option<nagent_shortcut::ShortcutAuth> {
         use secrecy::SecretString;
         let api = self
@@ -431,7 +420,6 @@ impl ProbeTeamsBody {
     }
 }
 
-/// JSON shape returned by the teams probe on success.
 #[derive(Debug, Serialize)]
 pub struct ProbeTeamsResponse {
     pub ok: bool,
@@ -439,8 +427,6 @@ pub struct ProbeTeamsResponse {
     pub teams: Vec<serde_json::Value>,
 }
 
-/// Host of the configured `base_url`, for the `_host:<host>`
-/// audit companion row.
 fn base_url_host(cfg: &ShortcutConfig) -> String {
     Url::parse(&cfg.base_url)
         .ok()
@@ -473,7 +459,6 @@ pub async fn probe_teams(
         .build()
         .map_err(|e| AuthError::Internal(format!("probe client: {e}")))?;
     let client = nagent_shortcut::ShortcutClient::new(wire_cfg, http);
-    // `GET /groups` — the UUID-id entities usable as `group_id`.
     let result = nagent_shortcut::fetch_groups(&client, &auth).await;
     match result {
         Ok(raw) => {
@@ -559,7 +544,6 @@ pub fn build_shortcut_probe_teams_router(
         .with_state(probe_state)
 }
 
-// ---------------------------------------------------------------------------
 // `POST /api/integrations/shortcut/probe-workflows` — setup-only helper
 // listing the workspace's workflow states (`GET /workflows`, flattened)
 // with a token supplied in the request body, so the integrations UI can
@@ -567,7 +551,6 @@ pub fn build_shortcut_probe_teams_router(
 // saved to the vault (same pattern as `probe-teams`). Once the token is
 // saved, the pure-API `GET /api/integrations/shortcut/workflows`
 // (vault-token variant) takes over. Not an LLM tool.
-// ---------------------------------------------------------------------------
 
 /// Newtype so the workflows probe gets its own audit prefix
 /// `shortcut_probe_workflows` while sharing the `[agents.shortcut]`
@@ -609,7 +592,6 @@ pub struct ProbeWorkflowsBody {
 }
 
 impl ProbeWorkflowsBody {
-    /// Exactly one of the two credentials must be supplied.
     fn auth(&self) -> Option<nagent_shortcut::ShortcutAuth> {
         use secrecy::SecretString;
         let api = self
@@ -634,7 +616,6 @@ impl ProbeWorkflowsBody {
     }
 }
 
-/// JSON shape returned by the workflows probe on success.
 #[derive(Debug, Serialize)]
 pub struct ProbeWorkflowsResponse {
     pub ok: bool,
@@ -668,7 +649,6 @@ pub async fn probe_workflows(
         .build()
         .map_err(|e| AuthError::Internal(format!("probe client: {e}")))?;
     let client = nagent_shortcut::ShortcutClient::new(wire_cfg, http);
-    // `GET /workflows` — flatten every workflow's states.
     let result = nagent_shortcut::fetch_workflows(&client, &auth).await;
     match result {
         Ok(raw) => {

@@ -70,14 +70,11 @@ fn agents_github_merges_later_wins() {
         .agents
         .and_then(|a| a.github)
         .expect("merged agents.github");
-    // later wins where both set it.
     assert_eq!(gh.timeout_ms, Some(2_000));
-    // only in later → carried over.
     assert_eq!(
         gh.allowlist.as_deref(),
         Some(&["ghes.example.com".to_string()][..])
     );
-    // only in earlier → kept.
     assert_eq!(gh.max_items, Some(10));
     assert_eq!(
         gh.base_url.as_deref(),

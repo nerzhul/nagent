@@ -39,13 +39,6 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-// ---------------------------------------------------------------------------
-// Stub agents
-// ---------------------------------------------------------------------------
-
-/// A gated stub: every call returns `NeedsConfirmation`. The
-/// integration test verifies the round-halts behaviour by
-/// issuing a tool call to this agent.
 struct GatedStubAgent;
 
 #[async_trait]
@@ -73,10 +66,6 @@ impl Agent for GatedStubAgent {
     }
 }
 
-/// An idempotent stub: every call returns `Allow`. The round-halts
-/// test pairs it with `GatedStubAgent` and asserts this agent's
-/// `invoke` is never called when the round halts on the gated
-/// call first.
 struct IdempotentStubAgent;
 
 #[async_trait]
@@ -100,10 +89,6 @@ impl Agent for IdempotentStubAgent {
         ConfirmationDecision::Allow
     }
 }
-
-// ---------------------------------------------------------------------------
-// Test helpers
-// ---------------------------------------------------------------------------
 
 fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
     nagent_server::Config {
@@ -155,9 +140,6 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
 async fn spawn_upstream_with_two_calls() -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
     let captured: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
     let captured_inner = Arc::clone(&captured);
-    // Round 1 only: emit two tool_calls in one round, no round 2.
-    // The proxy must halt the round on the first gated call and
-    // NEVER trigger a second upstream round.
     let app = Router::new().route(
         "/v1/chat/completions",
         post(move |_headers: axum::http::HeaderMap, body: axum::body::Bytes| {
@@ -200,14 +182,6 @@ async fn spawn_upstream_with_two_calls() -> (String, Arc<Mutex<Vec<serde_json::V
 }
 
 fn registry_with_stubs() -> AgentRegistry {
-    // Start from the default registry so `search_tools` is wired
-    // (the proxy expects at least one tool), then push our stubs.
-    // `AgentRegistry::from_config` honours every enabled feature;
-    // a slim build without `tool-search-agent` would not contribute
-    // any agent, which is the "agents disabled" mode — the proxy
-    // would emit "unknown agent" tool errors. The test relies on
-    // the dev-dep pulling `all-agents` so the search_tools entry
-    // is always present.
     let cfgs = AgentConfigs::default();
     let pool = EgressPool::new();
     let mut registry = AgentRegistry::from_config(&cfgs, true, &pool);
@@ -232,23 +206,8 @@ async fn start_test_server(state: Arc<AppState>) -> String {
     format!("http://{addr}")
 }
 
-// ---------------------------------------------------------------------------
-// Round-halts test
-// ---------------------------------------------------------------------------
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn round_halts_on_first_gated_call() {
-    // Plan 1791834996882 — invariant under test:
-    // 1. The proxy emits exactly ONE `event: tool_call` for the
-    //    gated call. The idempotent call's `tool_call` event is
-    //    never emitted (the loop returns on the gated refusal
-    //    before iterating to the next tc).
-    // 2. The proxy emits `event: tool_result` with
-    //    `needs_approval: true` for the gated call.
-    // 3. The proxy emits `event: round_paused` exactly once.
-    // 4. The stream ends with `data: [DONE]`.
-    // 5. The upstream is called ONCE — the proxy never asks
-    //    Ollama for a continuation round.
     let (upstream_url, captured) = spawn_upstream_with_two_calls().await;
     let cfg = Arc::new(make_server_cfg(upstream_url));
     let registry = registry_with_stubs();
@@ -271,18 +230,10 @@ async fn round_halts_on_first_gated_call() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.text().await.expect("body");
 
-    // 1. Exactly ONE proxy-emitted `event: tool_call` for the
-    //    gated call. The upstream's own SSE `event: message`
-    //    tool_call deltas ride along verbatim (the proxy is a
-    //    pass-through for those), but the proxy must NOT emit
-    //    its own `tool_call` event for the idempotent agent —
-    //    the round halts on the first gated call before the
-    //    loop iterates to the second tc.
-    //
-    // The proxy-emitted `event: tool_call` frame is the one
-    //    whose `data:` payload carries the registered agent's
-    //    `name`. The upstream's `event: message` payload uses
-    //    `function.name` and is unrelated.
+    // The proxy-emitted `event: tool_call` frame is the one whose
+    // `data:` payload carries the registered agent's `name` and an
+    // `"args":` key (set in `sse_tool_call_event`) — the upstream's
+    // own `event: message` deltas use `function.arguments` instead.
     let proxy_tool_call_lines: Vec<&str> = body
         .split("\n\n")
         .filter(|frame| {
@@ -309,7 +260,6 @@ async fn round_halts_on_first_gated_call() {
         proxy_tool_call_lines[0]
     );
 
-    // 2. `needs_approval: true` tool_result for the gated call.
     assert!(
         body.contains("event: tool_result"),
         "missing tool_result event: {body}"
@@ -319,20 +269,17 @@ async fn round_halts_on_first_gated_call() {
         "missing needs_approval=true on the gated call: {body}"
     );
 
-    // 3. `round_paused` event exactly once.
     let round_paused_count = body.matches("event: round_paused").count();
     assert_eq!(
         round_paused_count, 1,
         "expected exactly 1 round_paused event, got {round_paused_count}. body={body}"
     );
 
-    // 4. Stream closes with [DONE].
     assert!(
         body.contains("data: [DONE]"),
         "stream must end with [DONE]; body={body}"
     );
 
-    // 5. Upstream called exactly ONCE — no continuation round.
     let calls = captured.lock().await.clone();
     assert_eq!(
         calls.len(),
@@ -341,9 +288,6 @@ async fn round_halts_on_first_gated_call() {
         calls.len()
     );
 
-    // Sanity: the synthetic wait message (the LLM-facing refusal
-    // notice) is on the wire so the LLM can read it on the next
-    // round and know to wait for the user's decision.
     assert!(
         body.contains("turn is paused"),
         "synthetic wait message missing: {body}"
@@ -364,9 +308,6 @@ fn search_tools_is_registered_and_not_gated() {
         agent.is_some(),
         "search_tools must be in the default registry"
     );
-    // search_tools opts out of the default-deny posture: it is the
-    // meta-tool the LLM uses to discover other tools, so gating it
-    // would force a user click on every catalog query.
     let cfgs = AgentConfigs::default();
     let pool = EgressPool::new();
     let full_registry = AgentRegistry::from_config(&cfgs, true, &pool);
@@ -380,10 +321,6 @@ fn search_tools_is_registered_and_not_gated() {
         "search_tools must NOT be gated (requires_confirmation=false) — it is the tool-discovery interface"
     );
 }
-
-// ---------------------------------------------------------------------------
-// session-override regression
-// ---------------------------------------------------------------------------
 
 /// `email_send`'s `allow_session_override = false` means the
 /// `force_allow` bypass in the tool loop must NOT fire even

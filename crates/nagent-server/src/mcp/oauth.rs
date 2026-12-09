@@ -189,10 +189,6 @@ fn effective_public_url(configured: &str, headers: &HeaderMap) -> Result<String,
     Ok(base)
 }
 
-// ---------------------------------------------------------------------------
-// Discovery (RFC 9728 / RFC 8414) — pure URL builders + HTTP fetches
-// ---------------------------------------------------------------------------
-
 /// RFC 9728 §3.1: the well-known suffix is inserted between the host
 /// and the path — `https://mcp.example.com/mcp` →
 /// `https://mcp.example.com/.well-known/oauth-protected-resource/mcp`,
@@ -504,10 +500,6 @@ fn build_authorize_url(
     Ok(u.to_string())
 }
 
-// ---------------------------------------------------------------------------
-// Vault helpers
-// ---------------------------------------------------------------------------
-
 async fn read_vault_field(
     state: &Arc<AppState>,
     user_id: uuid::Uuid,
@@ -557,10 +549,6 @@ fn audit(state: &Arc<AppState>, user_id: uuid::Uuid, name: &str, kind: &str) {
         });
     }
 }
-
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
 
 fn redirect_to_app(query: &str) -> Response {
     Response::builder()

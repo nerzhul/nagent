@@ -523,7 +523,6 @@ mod tests {
         let app = whoami_router(state.clone());
         let cookie = format!("{}={}", cfg.auth.cookie_name(), session_token);
 
-        // 1. Cookie authenticates BEFORE logout.
         let resp = app
             .clone()
             .oneshot(
@@ -541,10 +540,6 @@ mod tests {
             "cookie must auth before logout"
         );
 
-        // 2. Re-resolve via the middleware path and call
-        // `delete_session(user.session_token_hash)` exactly like
-        // `logout_handler` does (this is the regression for the
-        // pre-fix `delete_session(user.id)` bug).
         let headers = {
             let mut h = axum::http::HeaderMap::new();
             h.insert(axum::http::header::COOKIE, cookie.parse().unwrap());
@@ -569,7 +564,6 @@ mod tests {
             "delete_session(user.session_token_hash) must remove exactly 1 row (the bug pre-fix deleted 0 because user.id was passed)"
         );
 
-        // 3. Same cookie on /api/me must now return 401.
         let resp = app
             .oneshot(
                 HttpRequest::builder()
@@ -609,7 +603,6 @@ mod tests {
         let state = crate::auth::AuthState::new(store.clone(), cfg.clone());
         let app = whoami_router(state.clone());
 
-        // 1. Bearer works before logout.
         let resp = app
             .clone()
             .oneshot(
@@ -630,7 +623,6 @@ mod tests {
             "bearer must auth before logout"
         );
 
-        // 2. Delete via session token hash (the regression).
         let deleted = store
             .admin()
             .sessions
@@ -639,7 +631,6 @@ mod tests {
             .unwrap();
         assert_eq!(deleted, 1);
 
-        // 3. Bearer now 401.
         let resp = app
             .oneshot(
                 HttpRequest::builder()

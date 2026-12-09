@@ -37,11 +37,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-/// Root of `voice.toml`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VoiceServiceConfig {
-    /// Address the HTTP/WS server binds to. `VOICE_BIND_ADDR` wins.
+    /// `VOICE_BIND_ADDR` wins.
     #[serde(default = "default_bind_addr")]
     pub bind_addr: String,
     #[serde(default)]
@@ -348,7 +347,6 @@ impl Default for RateLimitsSection {
     }
 }
 
-/// Errors produced by [`load`].
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("cannot read voice-service config {0}: {1}")]
@@ -400,7 +398,6 @@ pub fn load(path: Option<&Path>) -> Result<VoiceServiceConfig, ConfigError> {
     Ok(cfg)
 }
 
-/// `VOICE_*` env overrides for the container / k8s path.
 fn apply_env_overrides(cfg: &mut VoiceServiceConfig) {
     if let Some(v) = env_opt("VOICE_BIND_ADDR") {
         cfg.bind_addr = v;
@@ -581,7 +578,6 @@ mod tests {
         assert_eq!(cfg.auth.leeway_seconds, 30);
         assert!(cfg.stt.enabled);
         assert_eq!(cfg.server.limits.required_sample_rate, 16_000);
-        // …but the secret is mandatory.
         assert!(matches!(
             validate(&cfg),
             Err(ConfigError::MissingSharedSecret)

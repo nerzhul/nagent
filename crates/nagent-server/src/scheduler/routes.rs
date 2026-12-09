@@ -242,7 +242,6 @@ pub async fn put_schedule_handler(
 
     let cron_expr = validate_cron(&sched_state.cfg, &body.cron)?;
     let now = Utc::now();
-    // validate_cron already proved an occurrence exists.
     let next_run_at = cron_expr
         .next_after(now)
         .ok_or_else(|| AuthError::BadRequest("cron expression has no future occurrence".into()))?;

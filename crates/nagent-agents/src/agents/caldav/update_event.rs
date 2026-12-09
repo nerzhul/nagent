@@ -269,7 +269,6 @@ mod tests {
         assert_eq!(schema["type"], "object");
         let required = schema["required"].as_array().unwrap();
         assert!(required.iter().any(|v| v == "uid"));
-        // Every other field is optional — patch semantics.
         assert_eq!(required.len(), 1);
     }
 

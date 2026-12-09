@@ -1,5 +1,3 @@
-//! Per-user UI preferences repository.
-
 use uuid::Uuid;
 
 use crate::error::Error;
@@ -63,13 +61,10 @@ pub struct ScopedPreferences {
 }
 
 impl ScopedPreferences {
-    /// `user_id` this view is bound to. Surfaced for tests +
-    /// diagnostic logs.
     pub fn user_id(&self) -> Uuid {
         self.user_id
     }
 
-    /// Read the preferences row for the scoped user.
     pub async fn get(&self) -> Result<UserPreferences, Error> {
         self.inner.get(self.user_id).await
     }

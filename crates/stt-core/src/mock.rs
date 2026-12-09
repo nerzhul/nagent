@@ -19,7 +19,6 @@ pub struct MockBackend {
 }
 
 impl MockBackend {
-    /// Build a mock that reports `model_id` as its loaded model.
     pub fn new(model_id: impl Into<String>) -> Self {
         Self {
             model_id: model_id.into(),
@@ -63,12 +62,10 @@ impl WhisperBackend for MockBackend {
     }
 }
 
-/// Trait helper to convert into an `Arc<dyn WhisperBackend>`.
 pub fn into_arc(b: MockBackend) -> Arc<dyn WhisperBackend> {
     Arc::new(b)
 }
 
-// Re-export for convenience.
 pub use into_arc as into_shared;
 
 // Silence "unused" warnings when only some fields are referenced.

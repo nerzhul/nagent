@@ -30,8 +30,6 @@ async fn fresh_store() -> nagent_db::Db {
         csrf_header: "x-csrf-token".into(),
         db: AuthDbConfig {
             backend: "sqlite".into(),
-            // `:memory:` per-connection pool — each test gets its
-            // own fresh DB.
             url: "sqlite::memory:".into(),
             max_connections: 1,
             auto_migrate: true,
@@ -42,19 +40,10 @@ async fn fresh_store() -> nagent_db::Db {
         credentials: Default::default(),
     };
     let store = connect_db(&cfg).await;
-    // Migrations create `chat_sessions` (migration 0004) AND
-    // `users` (the FK target). The users table starts empty;
-    // tests that need a user row call `insert_user_for_test`.
     store.migrate().await.expect("migrations must run");
     store
 }
 
-/// Insert a minimal `users` row so the `chat_sessions.user_id`
-/// FK satisfies. The `password_hash` + `provider` columns are NOT
-/// NULL in the schema; we satisfy them with a dummy argon2 hash +
-/// `"local"` provider. We bypass the typed `create_user` helper
-/// (which mints its own UUID) by writing through the
-/// `AuthStore::sqlite()` accessor.
 async fn insert_user_for_test(store: &nagent_db::Db, user_id: Uuid) {
     use argon2::Argon2;
     use argon2::password_hash::{PasswordHasher, SaltString, rand_core::OsRng};
@@ -105,8 +94,6 @@ async fn touch_and_verify_rejects_never_bound_session() {
     let user_id = Uuid::new_v4();
     insert_user_for_test(&auth, user_id).await;
     let cs = ChatSessions::new(auth.admin().chat_sessions.clone());
-    // Random UUID that was never inserted. The call must surface
-    // `NotBound` so the route layer can map it to 403.
     let err = cs
         .touch_and_verify(Uuid::new_v4(), user_id)
         .await
@@ -131,7 +118,6 @@ async fn touch_and_verify_rejects_session_bound_to_other_user() {
     cs.bind(session_id, user_a)
         .await
         .expect("user A bind must succeed");
-    // user B tries to use session_id minted by A.
     let err = cs
         .touch_and_verify(session_id, user_b)
         .await
@@ -141,9 +127,6 @@ async fn touch_and_verify_rejects_session_bound_to_other_user() {
 
 #[tokio::test]
 async fn bind_is_idempotent_for_same_user() {
-    // Logging out + back in should NOT orphan the binding when
-    // the same user reconnects. Re-binding the same (session_id,
-    // user_id) overwrites `last_seen_at` and is a no-op.
     let auth = fresh_store().await;
     let user_id = Uuid::new_v4();
     insert_user_for_test(&auth, user_id).await;
@@ -160,12 +143,6 @@ async fn bind_is_idempotent_for_same_user() {
 
 #[tokio::test]
 async fn touch_and_verify_refreshes_last_seen_at() {
-    // After a successful touch_and_verify, the row's last_seen_at
-    // MUST be refreshed. We probe this by inspecting the row
-    // directly through a second touch_and_verify call: if the
-    // second call also succeeds (the row is still bound), the
-    // semantics hold. The actual timestamp comparison would be
-    // flake-prone; the spec is enforced by the SQL UPDATE.
     let auth = fresh_store().await;
     let user_id = Uuid::new_v4();
     insert_user_for_test(&auth, user_id).await;

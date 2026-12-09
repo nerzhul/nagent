@@ -72,14 +72,11 @@ fn agents_shortcut_merges_later_wins() {
         .agents
         .and_then(|a| a.shortcut)
         .expect("merged agents.shortcut");
-    // later wins where both set it.
     assert_eq!(sc.timeout_ms, Some(2_000));
-    // only in later → carried over.
     assert_eq!(
         sc.allowlist.as_deref(),
         Some(&["api.app.shortcut.com".to_string()][..])
     );
-    // only in earlier → kept.
     assert_eq!(sc.max_items, Some(10));
     assert_eq!(sc.backlog_query.as_deref(), Some("is:story is:unstarted"));
 }

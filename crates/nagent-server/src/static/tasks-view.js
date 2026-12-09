@@ -38,9 +38,7 @@ const TasksView = {
     const paramsHidden = ref(true);
     const fParams = ref(null);
     const sandbox = reactive({ name: "", blueprint: "", sandboxId: "" });
-    // Plan 1796759253278: dev sandboxes attachable to a task. The
-    // dropdown is only shown when `/api/features` advertises
-    // `sandboxes`.
+
     const sandboxesEnabled = ref(feature("sandboxes"));
     const sandboxesList = ref([]);
 
@@ -464,7 +462,7 @@ const TasksView = {
       sandboxTitle.value = t ? `Edit /${t.name}` : "New task";
       sandbox.name = t ? t.name : "";
       sandbox.blueprint = t ? t.blueprint : (blueprints.value[0] && blueprints.value[0].name) || "";
-      // Plan 1796759253278: prefill the task's attached sandbox.
+
       sandbox.sandboxId = (t && t.sandbox_id) || "";
       loadParamsForBlueprint(sandbox.blueprint, editingParams);
       loadSandboxes();
@@ -492,9 +490,7 @@ const TasksView = {
         setSandboxError("Pick a blueprint — create one in the Blueprints tab first.");
         return;
       }
-      // Plan 1796759253278: `sandbox` attaches a dev sandbox to the
-      // task (resolved + ownership-checked server-side at run time).
-      // Empty string / null = detach.
+
       const body = {
         name,
         blueprint,
@@ -546,9 +542,6 @@ const TasksView = {
       if (tabVisible.value) loadAll(true);
     });
 
-    // Auto-refresh while the panel is visible (the manual Refresh
-    // button was removed): `loadAll()` without `force` early-returns
-    // when the tab is hidden, so the interval is a no-op elsewhere.
     const AUTO_REFRESH_MS = 2 * 60 * 1000;
     let autoRefreshTimer = null;
     onMounted(() => {
@@ -558,8 +551,6 @@ const TasksView = {
       if (autoRefreshTimer) clearInterval(autoRefreshTimer);
     });
 
-    // Keep the sandbox dropdown's availability in sync with the
-    // server's `/api/features` `sandboxes` flag.
     subscribeFeatures((f) => {
       sandboxesEnabled.value = Boolean(f && f.sandboxes);
       if (sandboxesEnabled.value) loadSandboxes();

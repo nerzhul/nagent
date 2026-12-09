@@ -130,8 +130,6 @@ pub struct ScopedChatMessages {
 }
 
 impl ScopedChatMessages {
-    /// `user_id` this view is bound to. Surfaced for tests +
-    /// diagnostic logs that need to echo the binding.
     pub fn user_id(&self) -> Uuid {
         self.user_id
     }
@@ -479,8 +477,6 @@ pub(crate) mod sqlite {
             .bind(message_id.to_string())
             .execute(&self.pool)
             .await?;
-            // Re-read the row so the returned record reflects
-            // the post-update state.
             self.get(user_id, session_id, message_id).await
         }
 
@@ -910,7 +906,6 @@ mod tests {
         assert_eq!(got.reasoning.as_deref(), Some(trace.as_str()));
         let list = messages.list(session).await.expect("list");
         assert_eq!(list[0].reasoning.as_deref(), Some(trace.as_str()));
-        // A user row has no reasoning and stays None.
         let u = messages
             .append(
                 session,
@@ -954,7 +949,6 @@ mod tests {
             .unwrap();
         assert_eq!(updated.version, row.version + 1);
         assert_eq!(updated.content, "second");
-        // Stale version -> VersionMismatch.
         let err = messages
             .edit(session, row.id, "third", row.version)
             .await
@@ -1019,12 +1013,9 @@ mod tests {
             )
             .await
             .unwrap();
-        // Bob's scoped view must see zero rows for the same
-        // session.
         let bob_messages = db.for_user(bob).chat_messages();
         let list = bob_messages.list(session).await.unwrap();
         assert_eq!(list.len(), 0);
-        // And a direct `get` must surface NotFound, never the row.
         let err = bob_messages.get(session, row.id).await.unwrap_err();
         assert!(matches!(err, MessageError::NotFound(_, _)));
     }
@@ -1061,8 +1052,6 @@ mod tests {
                 .unwrap();
             ids.push(rec.id);
         }
-        // Fork at the second message (a1): the copy must contain
-        // q1 + a1 only, with fresh ids and ordinals 1..=2.
         let copied = messages
             .fork_into(source, target, Some(ids[1]))
             .await
@@ -1077,7 +1066,6 @@ mod tests {
         assert_ne!(forked[0].id, ids[0]);
         assert_ne!(forked[1].id, ids[1]);
         assert_eq!(forked[0].version, 1);
-        // The source session is untouched.
         assert_eq!(messages.list(source).await.unwrap().len(), 4);
     }
 
@@ -1167,8 +1155,6 @@ mod tests {
             )
             .await
             .unwrap();
-        // Bob's scoped view sees zero rows in Alice's session, so
-        // the fork copies nothing (and a cutoff id is NotFound).
         let bob_messages = db.for_user(bob).chat_messages();
         let copied = bob_messages.fork_into(source, target, None).await.unwrap();
         assert_eq!(copied, 0);

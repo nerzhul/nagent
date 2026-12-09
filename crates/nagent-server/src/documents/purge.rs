@@ -14,9 +14,6 @@ use crate::auth::error::AuthError;
 use crate::documents::DocumentStore;
 use nagent_db::documents::DocumentError as DbDocumentError;
 
-/// Convert a `nagent_db::documents::DocumentError` into the
-/// server's [`AuthError`] so the route / CLI error mapping stays
-/// intact.
 impl From<DbDocumentError> for AuthError {
     fn from(e: DbDocumentError) -> Self {
         match e {
@@ -94,9 +91,7 @@ pub async fn purge_older_than(
         if let Some(pages_dir) = row.pages_dir.as_ref() {
             match std::fs::remove_dir_all(pages_dir) {
                 Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    // Already gone — nothing to do.
-                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
                     // Best-effort: a leftover pages dir is not
                     // dangerous (the DB row is going away) but it

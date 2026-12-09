@@ -31,7 +31,6 @@ impl std::fmt::Debug for StaticAssets {
     }
 }
 
-/// Guess a MIME type from the file extension.
 pub fn mime_for(path: &str) -> &'static str {
     if path.ends_with(".html") {
         "text/html; charset=utf-8"

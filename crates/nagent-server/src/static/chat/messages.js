@@ -2,13 +2,6 @@ import { store, chatRuntime } from "/static/store.js";
 import { loadHistory, saveHistory } from "/static/chat-sessions.js";
 import { $ } from "/static/chat/dom.js";
 
-// Bridge between the reactive `store.chat.messages` list (rendered by
-// the keyed `v-for` in `chat-messages-view.js`) and the localStorage
-// history in `chat-sessions.js` (which stays the raw persistence
-// layer). The store array is the render source of truth; every
-// mutation path writes both (history for reloads, store for the
-// vdom).
-
 export const messagesEl = () => $("chat-messages");
 
 export function mintMessageId() {
@@ -28,18 +21,6 @@ export function scrollMessagesToBottom() {
   if (el) el.scrollTop = el.scrollHeight;
 }
 
-// Load a session's history into the store, minting ids on legacy rows
-// exactly like the old `renderHistory` did. Replaces the whole array
-// and bumps `rev` so the view re-syncs decorations; also clears any
-// in-flight streaming island (a session switch always tears the
-// stream down first).
-//
-// Consecutive tool rounds of one stream (`assistant` rows with empty
-// content + `tool_calls`, separated only by `role: "tool"` rows) are
-// merged into a single view record: live streaming parks every tool
-// call of the stream in the one island bubble, and rehydrating each
-// history row as its own bubble would split that stack back out at
-// stream end / approval pause.
 export function loadSessionIntoStore(sessionId) {
   let history = loadHistory(sessionId);
   let mintedAny = false;
@@ -56,9 +37,6 @@ export function loadSessionIntoStore(sessionId) {
   const merged = [];
   for (const m of history) {
     if (m.role === "tool") {
-      // Tool-result rows ride on the preceding assistant tool-round
-      // record as `tool_results[tool_call_id]`; the keyed v-for never
-      // renders them directly (the view filters `role: "tool"` out).
       const tcId = m.tool_call_id || "";
       for (let i = merged.length - 1; i >= 0; i -= 1) {
         const prev = merged[i];
@@ -135,19 +113,12 @@ export function loadSessionIntoStore(sessionId) {
   store.chat.rev += 1;
 }
 
-// Push a committed message onto the store list — only when the record
-// belongs to the session currently displayed, so an aborted stream
-// that finishes after a session switch cannot bleed into the new
-// session's view.
 export function pushViewMessage(record) {
   if (!record || !record.sessionId) return;
   if (store.chat.sessionId !== record.sessionId) return;
   store.chat.messages.push(record);
 }
 
-// Replace the store list with the persisted history of `sessionId`
-// (used at stream end so tool-call rows persisted mid-stream appear
-// as bubbles once, through the vdom, instead of per-token wipes).
 export function reloadActiveSessionIntoStore(sessionId) {
   if (store.chat.sessionId !== sessionId) return;
   loadSessionIntoStore(sessionId);

@@ -168,8 +168,6 @@ impl Agent for WikipediaAgent {
     }
 }
 
-// ---- URL builder ---------------------------------------------------------
-
 /// Build the `/page/summary/{title}` URL against the configured base.
 /// The title is percent-encoded so spaces become `%20` and accented
 /// characters stay as UTF-8 bytes (which is what Wikimedia expects).
@@ -198,8 +196,6 @@ fn url_encode_path_segment(s: &str) -> String {
     }
     out
 }
-
-// ---- HTTP helper ---------------------------------------------------------
 
 async fn fetch_json(
     egress: &EgressClient,
@@ -250,8 +246,6 @@ async fn fetch_json(
     serde_json::from_slice(&bytes)
         .map_err(|e| AgentError::AgentFailed(format!("upstream JSON parse: {e}")))
 }
-
-// ---- Payload shaping -----------------------------------------------------
 
 /// Trim the upstream summary document to the four fields the LLM
 /// actually needs. Anything missing is treated as `null` so the
@@ -337,8 +331,6 @@ fn build_summary(payload: &Value, requested_title: &str) -> String {
     format!("{title} — {}", truncate(&first, 80))
 }
 
-// ---- Argument parsing ----------------------------------------------------
-
 #[derive(Debug)]
 struct ParsedArgs {
     title: String,
@@ -372,8 +364,6 @@ fn parse_args(args: &Value) -> Result<ParsedArgs, AgentError> {
     }
     Ok(ParsedArgs { title })
 }
-
-// ---- Tests ---------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

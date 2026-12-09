@@ -24,11 +24,9 @@ pub struct InferRequest {
     pub samples: Arc<Vec<f32>>,
     /// `None` means "auto-detect".
     pub language: Option<String>,
-    /// Translate to English instead of transcribing in source language.
     pub translate: bool,
 }
 
-/// Outcome of a single inference call, sent back to the WS handler.
 #[derive(Debug)]
 pub struct InferResponse {
     pub session_id: Uuid,
@@ -39,10 +37,8 @@ pub struct InferResponse {
     pub duration_ms: u64,
 }
 
-/// A unit of work handed to the [`super::worker::InferenceWorker`].
-///
-/// The worker calls `backend.infer(req)`, then forwards the result through
-/// the `response_tx`. The WS handler awaits the oneshot.
+/// The worker calls `backend.infer(req)`, then forwards the result
+/// through the `response_tx`. The WS handler awaits the oneshot.
 #[derive(Debug)]
 pub struct InferenceJob {
     pub request: InferRequest,

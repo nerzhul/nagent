@@ -93,7 +93,6 @@ pub fn extract_session_token(
             }
         }
     }
-    // 2. Bearer path.
     if let Some(raw) = headers.get(axum::http::header::AUTHORIZATION)
         && let Ok(s) = raw.to_str()
         && let Some(rest) = s

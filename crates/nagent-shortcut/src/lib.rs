@@ -103,9 +103,7 @@ pub enum ShortcutError {
 /// passed explicitly to every [`ShortcutClient::get`] call.
 #[derive(Debug, Clone)]
 pub struct ShortcutConfig {
-    /// Per-request connect+read timeout in milliseconds.
     pub timeout_ms: u64,
-    /// Hard cap on the `limit` argument of every list call.
     pub max_items: usize,
     /// Cap on story/epic descriptions and comment bodies the LLM
     /// ever sees (bytes). Longer values are truncated with a

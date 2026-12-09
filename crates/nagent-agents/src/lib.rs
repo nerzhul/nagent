@@ -64,11 +64,6 @@ pub use config::{
 };
 pub use tools_router::{SEARCH_TOOLS_NAME, ToolsRouter};
 
-// Re-export the `read_document` agent unconditionally so the
-// `DocumentSource` trait + the server's `StoreDocumentSource` impl
-// can reference it without feature-gating every consumer. The agent
-// itself is feature-gated; when the feature is off, this `pub use`
-// refers to a non-existent path. Use a `cfg`-gated re-export instead.
 #[cfg(feature = "read-document-agent")]
 pub use agents::read_document::ReadDocumentAgent;
 // Same pattern for the `search_tools` meta-agent (plan

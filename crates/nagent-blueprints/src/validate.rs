@@ -170,7 +170,6 @@ pub fn validate_graph(
             }
         }
     }
-    // One edge per input port (v1).
     let mut taken: HashSet<(&str, &str)> = HashSet::new();
     for e in &graph.edges {
         if !taken.insert((e.to.as_str(), e.to_port.as_str())) {
@@ -181,7 +180,6 @@ pub fn validate_graph(
             });
         }
     }
-    // Terminal output nodes.
     for n in &graph.nodes {
         let desc = &descriptors[&n.type_];
         if desc.category == NodeCategory::Output && !graph.outgoing(&n.id).is_empty() {
@@ -191,7 +189,6 @@ pub fn validate_graph(
             ));
         }
     }
-    // DAG.
     let order = topo::topo_order(graph).map_err(ValidationError::Cycle)?;
     // Placeholder/edge coherence for template-bearing nodes
     // (`llm.prompt` template string, v2 `tool.*` args JSON leaves).

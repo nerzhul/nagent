@@ -393,7 +393,7 @@ async fn maybe_refresh_oauth(
         _ => return Ok(None),
     };
     if !super::oauth::token_expires_within(expires_raw.expose_secret(), 60) {
-        return Ok(None); // still valid
+        return Ok(None);
     }
     force_refresh_oauth(ctx, service, server_url, cfg).await
 }
@@ -779,7 +779,6 @@ mod tests {
 
     #[test]
     fn confirmation_mapping_follows_annotations() {
-        // destructive → always confirm, no session override
         let a = agent("sandbox", spec("run", false, true, true));
         match a.requires_confirmation(&ctx(), &Value::Null) {
             ConfirmationDecision::NeedsConfirmation { reason } => {
@@ -791,13 +790,11 @@ mod tests {
         assert!(!a.allow_permanent_override());
         assert!(a.untrusted_output());
 
-        // read-only → allow, session override ok
         let ro = agent("sandbox", spec("list", true, false, false));
         assert!(ro.requires_confirmation(&ctx(), &Value::Null).is_allowed());
         assert!(ro.allow_session_override());
         assert!(ro.allow_permanent_override());
 
-        // unannotated (defaults: not read-only) → confirm
         let un = agent("sandbox", spec("mystery", false, false, false));
         assert!(!un.requires_confirmation(&ctx(), &Value::Null).is_allowed());
     }

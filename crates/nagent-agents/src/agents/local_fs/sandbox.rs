@@ -516,20 +516,16 @@ mod tests {
         let root = fx.root.canonicalize().unwrap();
         let extra = fx.tmp.join("outside").canonicalize().unwrap();
         let extended = sb.extend(extra.clone());
-        // The extra root is now an allowed root.
         assert_eq!(
             extended.resolve_root(&extra.to_string_lossy()).unwrap(),
             extra
         );
-        // The original root still works.
         assert_eq!(
             extended.resolve_root(&root.to_string_lossy()).unwrap(),
             root
         );
-        // Extending twice does not duplicate.
         let twice = extended.extend(extra.clone());
         assert_eq!(twice.roots().len(), 2);
-        // The original sandbox is unchanged.
         assert!(sb.resolve_root(&extra.to_string_lossy()).is_err());
     }
 
@@ -547,8 +543,6 @@ mod tests {
             sb.resolve_root(&sibling_canon.to_string_lossy()).is_err(),
             "prefix sibling must not be accepted as a root"
         );
-        // And a path resolving to the sibling is refused by
-        // resolve_target's starts_with check.
         let err = sb.resolve_target(&root, "../root2/x").unwrap_err();
         assert!(matches!(err, AgentError::InvalidArguments(_)));
     }
@@ -560,7 +554,6 @@ mod tests {
         let single = FsSandbox::from_single_root(root.clone());
         assert_eq!(single.roots().len(), 1);
         assert_eq!(single.resolve_root(&root.to_string_lossy()).unwrap(), root);
-        // The parent tmp dir is refused even though it exists.
         let parent = fx.tmp.canonicalize().unwrap();
         assert!(single.resolve_root(&parent.to_string_lossy()).is_err());
     }
@@ -614,11 +607,9 @@ mod tests {
         let t = sb.resolve_new_target(&root, "src/new.rs").unwrap();
         assert!(t.starts_with(&root));
         assert!(t.ends_with("src/new.rs"));
-        // Nested new path: parent does not exist yet.
         let t = sb.resolve_new_target(&root, "a/b/c.txt").unwrap();
         assert!(t.starts_with(&root));
         assert!(t.ends_with("a/b/c.txt"));
-        // Existing file resolves to itself.
         let t = sb.resolve_new_target(&root, "src/main.rs").unwrap();
         assert!(t.ends_with("src/main.rs"));
     }
@@ -647,12 +638,10 @@ mod tests {
         let fx = new_target_fixture();
         let sb = sandbox_for(&fx.root);
         let root = fx.root.canonicalize().unwrap();
-        // link_escape is a symlink to outside: refused as a component.
         let err = sb
             .resolve_new_target(&root, "link_escape/evil.txt")
             .unwrap_err();
         assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
-        // Writing THROUGH an existing inside symlink is refused too.
         let err = sb
             .resolve_new_target(&root, "link_inside/evil.txt")
             .unwrap_err();
@@ -668,7 +657,6 @@ mod tests {
             .resolve_new_target(&root, "link_escape/evil.txt")
             .unwrap_err();
         assert!(matches!(err, AgentError::SandboxDenied(_)), "got {err:?}");
-        // A plain new file under an inside symlink resolves inside.
         let t = sb_follow
             .resolve_new_target(&root, "link_inside/new.rs")
             .unwrap();

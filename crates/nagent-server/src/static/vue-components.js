@@ -10,10 +10,6 @@ import {
 import { safeHostOf } from "/static/chat/text.js";
 import { settledReasoningLabel } from "/static/chat/reasoning.js";
 
-// Shared `<dialog>`-based modal: slots title/body/actions, `open`
-// prop drives showModal()/close(), backdrop click and Esc emit
-// `close`. Used by the settings export dialog (settings-export-view.js)
-// and available to later phases (6c chat approval card, login).
 export const Modal = {
   props: {
     open: { type: Boolean, default: false },
@@ -47,14 +43,6 @@ export const Modal = {
   },
 };
 
-// ---- Shared HTML / markdown pipeline ---------------------------------------
-//
-// Single choke point for anything that reaches the DOM as HTML.
-// `v-html` must only ever be fed through `sanitizeHtml` (DOMPurify);
-// the `SafeHtml` / `Markdown` components below do exactly that.
-// Also exposed as `window.nagentMarkdown` because classic (non-module)
-// scripts like blueprint-run.js / shortcut-stories.js cannot import.
-
 export function escapeHtml(text) {
   return String(text)
     .replace(/&/g, "&amp;")
@@ -66,11 +54,6 @@ export function escapeHtml(text) {
 
 const LATEX_CMD = /\\[a-zA-Z]+/;
 
-// Rewrite `[ ... ]`-wrapped LaTeX into `\\[...\\]` so KaTeX has
-// delimiters to match. The closing-`]` lookahead keeps real markdown
-// links `[label](url)` intact; the single-line pass's lookbehind skips
-// blocks already wrapped by the multi-line pass. Same rules as the
-// historical chat.js implementation.
 export function normalizeMathDelimiters(text) {
   text = text.replace(
     /\[\s*\n([\s\S]*?)\n\s*\](?!\s*\()/g,
@@ -90,8 +73,6 @@ export function sanitizeHtml(html) {
   return escapeHtml(html);
 }
 
-// marked (gfm + breaks) → DOMPurify, the one pipeline every markdown
-// surface must use. Vendor scripts missing → escaped plain text.
 export function markdownToHtml(text) {
   if (!text) return "";
   const normalized = normalizeMathDelimiters(String(text));
@@ -105,9 +86,6 @@ export function markdownToHtml(text) {
   return escapeHtml(normalized).replace(/\n/g, "<br>");
 }
 
-// Force every link inside `root` to open in a new tab. Runs AFTER
-// sanitization on the live DOM so DOMPurify's URL checks are not
-// bypassed for unsafe hrefs.
 export function decorateSafeLinks(root) {
   for (const a of root.querySelectorAll("a[href]")) {
     a.target = "_blank";
@@ -134,8 +112,6 @@ export function renderMathInDom(root) {
   }
 }
 
-// Renders a pre-sanitized HTML string via v-html — the ONLY sanctioned
-// v-html path. `html` is sanitized in a computed, never trust the prop.
 export const SafeHtml = {
   props: {
     html: { type: String, default: "" },
@@ -149,9 +125,6 @@ export const SafeHtml = {
   template: `<component :is="tag" v-html="sanitized"></component>`,
 };
 
-// Markdown source → sanitized HTML → optional KaTeX pass on the live
-// DOM. Absorbs renderMarkdown/applyMarkdown/scheduleMarkdownRender in
-// 6c; until then the imperative callers use `markdownToHtml` directly.
 export const Markdown = {
   props: {
     source: { type: String, default: "" },
@@ -177,18 +150,6 @@ export const Markdown = {
   template: `<component :is="tag" v-html="html"></component>`,
 };
 
-// ---- Chat bubble sub-components (6c-3) --------------------------------------
-// Presentational components rendered by chat-messages-view.js for
-// committed bubbles. Actions leave the component as document-level
-// CustomEvents (`nagent:message-action`, `nagent:message-edit`,
-// `nagent:message-edit-cancel`, `nagent:tool-decision`) that
-// chat/render.js and chat/tools.js handle exactly once — no per-bubble
-// listeners. The streaming island stays imperative (6c-2 design).
-
-// Reasoning pill. Same markup as `createLiveReasoningBlock` in
-// `chat/reasoning.js` (which owns the live streaming island), so the
-// hand-over from the stream to the committed bubble does not move or
-// restyle it: one calm line reading "Thought for 9s ›", collapsed.
 export const ReasoningDetails = {
   props: {
     text: { type: String, default: "" },
@@ -546,11 +507,6 @@ export const AttachmentsTray = {
   template: `<ul class="chat-message-attachments"></ul>`,
 };
 
-// Shared `<details class="download-menu">` dropdown: options as v-for,
-// close-on-outside-click and close-after-pick handled once here.
-// Mount it on a wrapper host (its template root is the <details> itself,
-// so the rendered node carries `menuId`). Option clicks still bubble,
-// so imperative delegated listeners on the details root keep working.
 export const DropdownMenu = {
   props: {
     menuId: { type: String, default: "" },
@@ -593,10 +549,6 @@ export const DropdownMenu = {
   },
 };
 
-// Shared form field: label + control + hint + error, v-model capable.
-// `type: "textarea"` renders a <textarea>; anything else is an <input>.
-// All control attributes are declared props so they do NOT fall through
-// onto the root <label>.
 export const PageHeader = {
   props: {
     title: { type: String, required: true },

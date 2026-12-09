@@ -19,11 +19,6 @@ use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use serde_json::{Value, json};
 
-/// Per-round inner state for the upstream→client loop.
-///
-/// Each round we open a fresh upstream request and drain its SSE byte
-/// stream into the client channel, buffering any `tool_calls` deltas
-/// for the round we just finished.
 pub(crate) struct ToolCallAccumulator {
     /// Buffered tool calls keyed by their `index` field in the SSE
     /// delta. Multiple `index` values are possible when the LLM emits
@@ -142,9 +137,6 @@ pub(crate) async fn drain_upstream_round(
             None => format!("data: {d}\n\n", d = event.data),
         };
         if tx.send(Ok(Bytes::from(frame))).await.is_err() {
-            // Client disconnected mid-stream. Stop processing: the
-            // outer loop will pick up on the dropped channel on the
-            // next iteration.
             return Ok(RoundOutcome {
                 assistant_text,
                 reasoning_chars,
@@ -162,10 +154,6 @@ pub(crate) async fn drain_upstream_round(
                     if let Some(text) = delta.get("content").and_then(|v| v.as_str()) {
                         assistant_text.push_str(text);
                     }
-                    // Reasoning deltas flow through verbatim (see the
-                    // `tx.send` above); we only need the byte total
-                    // here so the tool loop can log how much the
-                    // model thought this round.
                     if let Some(reasoning) = delta.get("reasoning").and_then(|v| v.as_str()) {
                         reasoning_chars += reasoning.len();
                     }
@@ -201,10 +189,6 @@ pub(crate) struct RoundOutcome {
     /// text" — the latter triggers the auto-continue heuristic.
     /// Diagnostic only; never forwarded to the client.
     pub(crate) reasoning_chars: usize,
-    /// `finish_reason` reported on the round's last chunk
-    /// (`"stop"`, `"tool_calls"`, `"length"`, or `"content_filter"`).
-    /// The tool loop reads this to decide whether to dispatch
-    /// agents (any `tool_calls` present) or close the stream.
     pub(crate) finish_reason: Option<String>,
     pub(crate) tool_calls: Vec<PendingToolCall>,
 }
@@ -240,14 +224,11 @@ where
 
     pub(crate) async fn next_event(&mut self) -> Result<Option<SseEvent>, std::io::Error> {
         loop {
-            // Split off the first complete event if we already have one
-            // buffered.
             if let Some(idx) = self.buf.find("\n\n") {
                 let raw = self.buf[..idx].to_string();
                 self.buf.drain(..idx + 2);
                 return Ok(Some(parse_sse_frame(&raw)));
             }
-            // Otherwise wait for more bytes.
             let chunk = match tokio::time::timeout(self.timeout, self.src.next()).await {
                 Ok(Some(Ok(b))) => b,
                 Ok(Some(Err(e))) => {
@@ -257,7 +238,6 @@ where
                     if self.buf.trim().is_empty() {
                         return Ok(None);
                     }
-                    // Flush whatever is left.
                     let raw = std::mem::take(&mut self.buf);
                     return Ok(Some(parse_sse_frame(&raw)));
                 }
@@ -391,14 +371,9 @@ pub(crate) fn sse_round_paused(id: &str, name: &str, reason: &str) -> String {
     format!("event: round_paused\ndata: {payload}\n\n")
 }
 
-/// Public alias so [`crate::llm::proxy`] and
-/// [`crate::llm::tool_loop`] can spell the upstream byte stream
-/// uniformly.
 pub(crate) type UpstreamByteStream =
     std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<Bytes, reqwest::Error>> + Send>>;
 
-/// Comma-separated tool-name list, public alias used by
-/// [`crate::llm::tool_loop`] from inside the `info!` log line.
 pub(crate) fn tool_call_names_pub(tool_calls: &[PendingToolCall]) -> String {
     tool_call_names(tool_calls)
 }
@@ -423,8 +398,6 @@ mod tests {
 
     #[test]
     fn tool_call_names_marks_missing_name_as_unknown() {
-        // Parallel calls where the SSE delta order dropped the `name`
-        // before `arguments`. The log must still be unambiguous.
         let calls = vec![tc(Some("web_fetch")), tc(None), tc(Some("weather"))];
         assert_eq!(tool_call_names(&calls), "web_fetch, <unknown>, weather");
     }
@@ -443,8 +416,6 @@ mod tests {
     /// this must round-trip through `drain_upstream_round` into one
     /// complete tool call — a future Mistral wire drift should fail
     /// here, not in production.
-    /// Frame a list of JSON chunk payloads as a proper SSE byte
-    /// stream (`data: …\n\n` per frame + the `[DONE]` sentinel).
     fn mistral_sse_stream(frames: &[&str]) -> Vec<Result<Bytes, reqwest::Error>> {
         let mut all = String::new();
         for f in frames {
@@ -477,8 +448,6 @@ mod tests {
             .await
             .expect("drain must succeed");
 
-        // The forwarded frames must be the verbatim upstream bytes
-        // minus the swallowed `[DONE]` sentinel.
         let mut forwarded = String::new();
         while let Ok(Ok(b)) = rx.try_recv() {
             forwarded.push_str(&String::from_utf8_lossy(&b));

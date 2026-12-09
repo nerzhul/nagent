@@ -19,7 +19,6 @@ use uuid::Uuid;
 
 use stt_proto::Payload;
 
-/// Outbound message types that can be sent from the server to a client.
 #[derive(Debug, Clone)]
 pub enum OutboundMessage {
     Payload(Payload),
@@ -40,9 +39,7 @@ pub struct SessionState {
     /// never hold an async lock across an `.await` while a DashMap shard
     /// read lock is also held.
     pub language: Mutex<Option<String>>,
-    /// Translate-to-English flag.
     pub translate: AtomicBool,
-    /// Last activity timestamp in milliseconds since the Unix epoch.
     pub last_activity_ms: AtomicU64,
 }
 
@@ -56,53 +53,41 @@ impl SessionState {
         }
     }
 
-    /// Refresh the last-activity timestamp to "now".
     pub fn touch(&self) {
         self.last_activity_ms.store(now_ms(), Ordering::Relaxed);
     }
 
-    /// Returns true if this session has been idle longer than `timeout`.
     pub fn is_idle(&self, timeout_ms: u64) -> bool {
         let last = self.last_activity_ms.load(Ordering::Relaxed);
         let now = now_ms();
         now.saturating_sub(last) >= timeout_ms
     }
 
-    /// Replace the current language override.
     pub fn set_language(&self, lang: Option<String>) {
         if let Ok(mut g) = self.language.lock() {
             *g = lang;
         }
     }
 
-    /// Snapshot the current language override.
     pub fn language(&self) -> Option<String> {
         self.language.lock().ok().and_then(|g| g.clone())
     }
 
-    /// Replace the translate flag.
     pub fn set_translate(&self, v: bool) {
         self.translate.store(v, Ordering::Relaxed);
     }
 
-    /// Snapshot the translate flag.
     pub fn translate(&self) -> bool {
         self.translate.load(Ordering::Relaxed)
     }
 }
 
-/// Shared registry of active sessions.
 pub type SessionMap = Arc<DashMap<Uuid, Arc<SessionState>>>;
 
-/// Construct a fresh [`SessionMap`].
 pub fn new_session_map() -> SessionMap {
     Arc::new(DashMap::new())
 }
 
-/// Register a new session and return its `(id, state)`.
-///
-/// `buffer` is the bounded size of the outbound mpsc channel; once full,
-/// [`SessionState::outbound_tx`] returns `SendError`.
 pub fn register(
     map: &SessionMap,
     _buffer: usize,
@@ -123,7 +108,6 @@ pub fn unregister(map: &SessionMap, id: Uuid) -> Option<Arc<SessionState>> {
     map.remove(&id).map(|(_, v)| v)
 }
 
-/// Look up the outbound sender for a session, if it still exists.
 pub fn outbound_for(map: &SessionMap, id: Uuid) -> Option<mpsc::UnboundedSender<OutboundMessage>> {
     map.get(&id).map(|s| s.outbound_tx.clone())
 }
@@ -146,7 +130,6 @@ mod tests {
         assert!(map.contains_key(&id));
         assert!(unregister(&map, id).is_some());
         assert!(!map.contains_key(&id));
-        // Unregister of an unknown id is a no-op.
         assert!(unregister(&map, id).is_none());
     }
 

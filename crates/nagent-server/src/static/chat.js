@@ -1,30 +1,3 @@
-// nagent — Discussion mode chat UI.
-//
-// 6c-2 split: the messages list is a keyed `v-for` in
-// `chat-messages-view.js` over `store.chat.messages`; this file keeps
-// the shell-side concerns — composer wiring, model picker, feature
-// gates, audio capture, the TTS player + replay, and the boot sequence —
-// and wires the `chatRuntime.deps` table the chat/ modules delegate
-// through. Clusters:
-//   chat/messages.js   store ↔ localStorage bridge (source of truth)
-//   chat/render.js     markdown pipeline, bubble actions, sync pass
-//   chat/stream.js     SSE reply loop, turn queue, status pill
-//   chat/tools.js      tool entries, approval cards, weather widget
-//   chat/sessions.js   session sidebar lifecycle
-//   chat/location.js   location / timezone / memory / LLM-defaults UI
-//
-// Sessions: multiple independent chat threads, each with its own
-// message history, persisted in `localStorage` by `chat-sessions.js`
-// (per-session key `nagent.chat.session.<id>`); the legacy single-history
-// layout is migrated on first boot. The wire format sent to the LLM is
-// unchanged.
-//
-// Audio in Discussion mode: a second `AudioCapture` instance alongside
-// the chat UI. When the user clicks Record, FinalTranscripts are routed
-// as user turns (same path as typed messages) and the assistant reply
-// streams in automatically. As soon as a transcript has been routed
-// into a request, the audio session is torn down.
-
 import { AudioCapture } from "/static/audio.js";
 import { NagentTts } from "/static/tts.js";
 import * as Documents from "/static/documents.js";
@@ -133,8 +106,6 @@ export { readNagentConfig } from "/static/chat/features.js";
 
 initSlashCommands({ sendTyped });
 
-// Wire the cross-module delegate table. Every chat/ module resolves
-// these at call time, so load order between them does not matter.
 Object.assign(chatRuntime.deps, {
   activeSessionId,
   renderHistory,
@@ -170,8 +141,7 @@ Object.assign(chatRuntime.deps, {
   getAudioCapture: () => audioCapture,
   getOrCreateTtsPlayer: () => getOrCreateTtsPlayer(),
 });
-// 6c-3: bubble actions arrive as document CustomEvents dispatched by
-// the messages view's single delegated click listener; route them once.
+
 function wireMessageActionsOnce() {
   if (document.__nagentMessageActionsWired) return;
   document.__nagentMessageActionsWired = true;
@@ -212,8 +182,6 @@ const disabledNoticeEl = () => $("chat-disabled-notice");
 let _modelChangeWired = false;
 let modelsLoaded = false;
 
-// ---- Agents banner + model picker -------------------------------------------
-
 async function loadAgentsBanner() {
   try {
     const r = await fetch("/v1/agents", { cache: "no-store" });
@@ -232,11 +200,6 @@ async function loadAgentsBanner() {
   }
 }
 
-// `loadModels()` reads the model list from the `/api/features` payload
-// (`llm_models` / `llm_model_groups`); no separate `/v1/models` request
-// from the browser. The `disabled` toggle (hide form, show the
-// `#chat-disabled-notice` when the LLM proxy is off) is still owned
-// here — that path keys on `feature("llm")` alone.
 function loadModels() {
   const chatHeaderEl = document.querySelector(".chat-header");
   const voiceGraphEl = document.querySelector(".voice-graph");
@@ -275,9 +238,7 @@ function loadModels() {
         models: (Array.isArray(nagentFeatures.llm_models) ? nagentFeatures.llm_models : [])
           .map((id) => ({ id, full_id: `internal/${id}` })),
       }];
-  // 6c-5: the Vue combo (chat-model-combo.js) is the single picker; the
-  // hidden `<select>` only carries the option list the combo reads its
-  // labels from.
+
   modelEl().innerHTML = "";
   const flat = [];
   if (groups.every((g) => !Array.isArray(g.models) || g.models.length === 0)) {
@@ -316,20 +277,11 @@ function loadModels() {
   modelsLoaded = true;
 }
 
-// ---- Wire up the form -------------------------------------------------------
-//
-// `formEl` & co. are accessor functions — every access (read OR write)
-// re-queries the DOM, so once auth.js clones the template into
-// `#app-root` on `app-shell-mounted`, every later access sees the live
-// element.
-
 function wireFormOnce() {
   const form = document.getElementById("chat-form");
   if (!form || form.__nagentWired) return;
   form.__nagentWired = true;
-  // 6c-4: the composer is a Vue mount (chat-composer-view.js) — submit,
-  // Enter/Escape keys, slash menu and stop are handled there and arrive
-  // here as document CustomEvents.
+
   document.addEventListener("nagent:composer-send", (e) => {
     sendTyped(String(e.detail?.text ?? ""));
   });
@@ -337,8 +289,6 @@ function wireFormOnce() {
   const exportMenu = document.getElementById("chat-export-menu");
   if (exportMenu) {
     exportMenu.addEventListener("click", (e) => {
-      // The menu items are `<button data-format>` (role=menuitem), not
-      // anchors — match both so the click actually reaches the exporter.
       const target = e.target.closest("[data-format]");
       if (!target) return;
       e.preventDefault();
@@ -386,9 +336,7 @@ function applyFeatureGates() {
     const el = document.getElementById(id);
     if (el) el.toggleAttribute("hidden", sttOff);
   }
-  // The Discussion language block moved into the chat settings drawer
-  // (`#chat-sheet`); `.chat-audio` now wraps only that section, so it
-  // hides on its own without taking the TTS section with it.
+
   for (const sel of [".chat-audio", "#view-transcript > .controls"]) {
     const el = document.querySelector(sel);
     if (el) el.toggleAttribute("hidden", sttOff);
@@ -404,9 +352,7 @@ function applyFeatureGates() {
     ttsSettings.toggleAttribute("hidden", ttsOff || !ttsCheck?.checked);
   }
   document.body.classList.toggle("tts-disabled", ttsOff);
-  // A server with neither speech-to-text nor text-to-speech leaves the
-  // drawer with nothing to show, so its trigger goes away entirely
-  // rather than opening an empty panel.
+
   const sheetBtn = document.getElementById("chat-settings-btn");
   if (sheetBtn) sheetBtn.toggleAttribute("hidden", sttOff && ttsOff);
   refreshReplayButtonVisibility();
@@ -444,21 +390,11 @@ document.addEventListener("keydown", (e) => {
   audioCapture?.toggle();
 });
 
-// ---- Audio capture (Discussion mode) ---------------------------------------
-//
-// `AudioCapture` accesses DOM elements in its constructor, and those
-// elements live inside `<template id="app-shell-template">` — null at
-// module load time. Defer construction to `app-shell-mounted` (dispatched
-// by `auth.js` after the template is cloned into `#app-root`). The
-// chat-messages-view mount runs earlier on the same event (its script tag
-// precedes this one), so `voice-graph-discussion` resolves to the
-// Vue-rendered copy of the inline voice-graph bubble.
-
 let audioCapture = null;
 function initAudioCaptureOnce() {
   if (audioCapture) return;
   const buttonEl = document.getElementById("chat-record-btn");
-  if (!buttonEl) return; // shell not mounted yet
+  if (!buttonEl) return; 
   audioCapture = new AudioCapture({
     buttonEl,
     statusEl: null,
@@ -482,8 +418,6 @@ function initAudioCaptureOnce() {
 }
 window.addEventListener("app-shell-mounted", initAudioCaptureOnce);
 initAudioCaptureOnce();
-
-// ---- TTS replay --------------------------------------------------------------
 
 let currentReplayButton = null;
 async function replayMessage(div, btn) {
@@ -528,9 +462,6 @@ async function replayMessage(div, btn) {
   }
 }
 
-// 6c-3: record-driven replay for committed bubbles (the view's
-// MessageActions dispatches `nagent:message-action` with action=replay).
-// Playing state lives in `store.chat.replaying` so the button re-renders.
 async function replayMessageById(messageId) {
   const rec = findViewMessage(messageId);
   if (!rec) return;
@@ -686,11 +617,9 @@ wireSessionListEvents();
 window.addEventListener("app-shell-mounted", wireLocationControlsOnce);
 wireLocationControlsOnce();
 
-// ---- Boot ------------------------------------------------------------------
-
 migrateLegacy();
 initFromStorage();
-activeSessionId(); // validates / falls back / creates, updates sidebar
+activeSessionId(); 
 
 loadAgentsBanner();
 Documents.initDocumentsPanel();
@@ -703,11 +632,6 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-// Mode-toggle abort: when the user clicks the Transcript tab while a
-// chat reply is streaming (or a turn is queued behind it), tear the
-// work down. Symmetric with `switchToSession` / `newSession`: abort
-// the controller, then reset the turn queue. We
-// only act on the way *out* of Discussion.
 document.addEventListener("modechange", (e) => {
   if (e?.detail?.mode === "discussion") {
     if (!modelsLoaded) loadModels();

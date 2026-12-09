@@ -47,9 +47,6 @@ async fn boot(tag: &str) -> (Harness, nagent_db::Db, Uuid) {
     boot_ex(tag, None).await
 }
 
-/// `boot` with an agent registry + `[blueprints].tool_agents`
-/// allowlist injected (v2 `tool.*` node tests, plan 1796658886857
-/// §4.2 P1-2).
 async fn boot_ex(
     tag: &str,
     extra: Option<(nagent_server::agents::AgentRegistry, Vec<String>)>,
@@ -272,7 +269,6 @@ async fn blueprints_crud_conflict_and_validation() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Cycle → 400 with the validator message.
     let cyclic = serde_json::json!({
         "version": 1,
         "nodes": [
@@ -298,7 +294,6 @@ async fn blueprints_crud_conflict_and_validation() {
         "expected cycle error: {body}"
     );
 
-    // Unknown node type → 400.
     let unknown = serde_json::json!({
         "version": 1,
         "nodes": [ { "id": "x", "type": "input.nope", "config": {} } ],
@@ -315,7 +310,6 @@ async fn blueprints_crud_conflict_and_validation() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body.to_string().contains("unknown node type"), "{body}");
 
-    // GET one + PUT rename + DELETE.
     let (status, body) = call(
         &h,
         "GET",
@@ -394,7 +388,6 @@ async fn tasks_crud_references_blueprint() {
     )
     .await;
 
-    // Task pointing at a missing blueprint → 404.
     let (status, _) = call(
         &h,
         "POST",
@@ -518,7 +511,6 @@ async fn run_text_pipeline_streams_sse_and_persists() {
     );
     assert!(raw.contains("[DONE]"), "{raw}");
 
-    // The run is persisted as ok with the output text.
     let (status, body) = call(
         &h,
         "GET",
@@ -566,8 +558,6 @@ async fn run_with_failing_llm_node_persists_failed() {
     )
     .await;
 
-    // The test app has no reachable LLM upstream; the llm node must
-    // fail and the run must be persisted as failed (never panic).
     let (status, raw) = call_raw(
         &h,
         "POST",
@@ -605,7 +595,6 @@ async fn delete_then_recreate_same_name_succeeds() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    // A task and a run reference the blueprint; both cascade on delete.
     let (status, _) = call(
         &h,
         "POST",
@@ -678,7 +667,6 @@ async fn task_params_lifecycle_save_missing_prune_and_run() {
     )
     .await;
 
-    // Save with params: unknown node ids are pruned server-side.
     let (status, body) = call(
         &h,
         "POST",
@@ -696,7 +684,6 @@ async fn task_params_lifecycle_save_missing_prune_and_run() {
     assert!(body["params"].get("ghost").is_none());
     assert_eq!(body["missing_inputs"].as_array().unwrap().len(), 0);
 
-    // A task saved without params is flagged missing its input.
     let (status, body) = call(
         &h,
         "POST",
@@ -730,7 +717,6 @@ async fn task_params_lifecycle_save_missing_prune_and_run() {
     assert_eq!(review["missing_inputs"][0], "t2");
     assert_eq!(review["params"]["t1"]["text"], "stored value");
 
-    // Saving the task with the new input clears the flag.
     let (status, body) = call(
         &h,
         "PUT",
@@ -746,8 +732,6 @@ async fn task_params_lifecycle_save_missing_prune_and_run() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["missing_inputs"].as_array().unwrap().len(), 0);
 
-    // Removing the input node from the blueprint prunes its stored params
-    // from every task of that blueprint.
     let (status, _) = call(
         &h,
         "PUT",
@@ -770,7 +754,6 @@ async fn task_params_lifecycle_save_missing_prune_and_run() {
     assert!(review["params"].get("t2").is_none());
     assert_eq!(review["missing_inputs"].as_array().unwrap().len(), 0);
 
-    // Running the task uses the stored params as input overrides.
     let (status, raw) = call_raw(
         &h,
         "POST",
@@ -796,7 +779,6 @@ async fn task_params_lifecycle_save_missing_prune_and_run() {
     assert_eq!(body["data"][0]["inputs"]["t1"], "stored value");
     assert_eq!(body["data"][0]["status"], "ok");
 
-    // Unknown task → 404.
     let (status, _) = call_raw(
         &h,
         "POST",
@@ -841,8 +823,6 @@ async fn recent_runs_endpoint_lists_runs_across_blueprints_with_names() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // One run through the task (bound to "pipe"), one direct blueprint
-    // run (no task bound to "solo").
     let (status, raw) = call_raw(
         &h,
         "POST",
@@ -887,7 +867,6 @@ async fn recent_runs_endpoint_lists_runs_across_blueprints_with_names() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["count"], 1, "{body}");
 
-    // Another user of the same store sees none of these runs.
     let other_id = store
         .admin()
         .users
@@ -908,7 +887,6 @@ async fn recent_runs_endpoint_lists_runs_across_blueprints_with_names() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["count"], 0, "{body}");
 
-    // Unauthenticated → 401.
     let (status, _) = call(&h, "GET", "/api/tasks/runs", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
@@ -979,7 +957,6 @@ async fn boot_tool(tag: &str, gated: bool) -> (Harness, nagent_db::Db, Uuid) {
     .await
 }
 
-/// Agent with a description longer than the 80-char palette hint cap.
 struct StubLongAgent;
 
 #[async_trait::async_trait]
@@ -1039,9 +1016,6 @@ async fn tool_node_palette_hint_is_truncated() {
     assert!(desc_part.chars().count() <= 80, "{hint}");
 }
 
-/// Registry with stub agents named exactly like the agents used by the
-/// shipped reference blueprints, so the example JSON files can be
-/// validated through the real HTTP surface.
 fn example_registry() -> nagent_server::agents::AgentRegistry {
     let mut registry = nagent_server::agents::AgentRegistry::empty();
     for name in [
@@ -1092,10 +1066,6 @@ async fn shipped_reference_blueprints_validate() {
     }
 }
 
-/// The shipped `daily-digest.json` must validate against the DEFAULT
-/// `[blueprints].tool_agents` allowlist: the integration prefixes
-/// (`github_*` / `email_*` / `caldav_*` / `shortcut_*`) are
-/// default-on, consent stays per-call via parked approvals.
 #[tokio::test]
 async fn daily_digest_validates_with_default_allowlist() {
     let allow = nagent_server::config::BlueprintsConfig::default().tool_agents;
@@ -1172,7 +1142,6 @@ async fn tool_node_descriptor_listed_and_run_allowed_without_approval() {
         "{}",
         tool_desc["hint"]
     );
-    // Non-tool descriptors carry a null schema.
     let llm_desc = body["data"]
         .as_array()
         .unwrap()
@@ -1211,8 +1180,6 @@ async fn tool_node_descriptor_listed_and_run_allowed_without_approval() {
     assert!(raw.contains("[DONE]"), "{raw}");
 }
 
-/// Fire the SSE run without draining the stream (the engine task keeps
-/// running server-side), then return the newest run id.
 async fn fire_run(h: &Harness, name: &str) -> String {
     let req = HttpRequest::builder()
         .method("POST")
@@ -1224,7 +1191,6 @@ async fn fire_run(h: &Harness, name: &str) -> String {
     let resp = h.app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     drop(resp);
-    // The run row is persisted before the engine task starts.
     for _ in 0..50 {
         let (status, body) = call(
             h,
@@ -1306,7 +1272,6 @@ async fn gated_tool_node_parks_then_approve_completes_run() {
     assert_eq!(approval["run_id"], run_id);
     assert!(approval["args_summary"].as_str().unwrap().contains("hello"));
 
-    // Decide: approved → the parked run wakes and completes.
     let (status, body) = call(
         &h,
         "POST",
@@ -1331,7 +1296,6 @@ async fn gated_tool_node_parks_then_approve_completes_run() {
         "{run}"
     );
 
-    // Double-decide is a 409 (the row is no longer pending).
     let (status, _) = call(
         &h,
         "POST",
@@ -1464,7 +1428,6 @@ async fn approval_endpoints_are_scoped_to_the_owner() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Bad decision value → 400.
     let (status, _) = call(
         &h,
         "POST",

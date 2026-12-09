@@ -104,7 +104,6 @@ mod tests {
         assert!(ranked.iter().all(|c| c.id != 9 && c.id != 10));
         assert_eq!(ranked[0].id, 7);
         assert!(ranked[0].score > 0.0);
-        // Auth shares the "login" term so it ranks, but below mobile.
         let auth = ranked.iter().find(|c| c.id == 8).expect("auth ranked");
         assert!(ranked[0].score > auth.score);
     }

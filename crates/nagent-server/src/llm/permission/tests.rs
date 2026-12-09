@@ -12,8 +12,6 @@ fn rewrite_refusal_after_approval_touches_only_matching_tool_rows() {
         json!({"role": "tool", "tool_call_id": "b", "content": "real result"}),
     ];
     rewrite_refusal_after_approval(&mut messages, "github_list_prs");
-    // The matching refusal row is rewritten into an explicit
-    // resume instruction.
     assert!(
         messages[1]["content"]
             .as_str()
@@ -26,9 +24,7 @@ fn rewrite_refusal_after_approval_touches_only_matching_tool_rows() {
             .unwrap()
             .contains("did not run:")
     );
-    // Unrelated tool result untouched.
     assert_eq!(messages[2]["content"], json!("real result"));
-    // The user turn is preserved verbatim.
     assert_eq!(messages[0]["content"], json!("liste les PR"));
 }
 
@@ -85,7 +81,6 @@ fn parse_approve_permanent_rejects_unsafe_names() {
     assert!(parse_decision_prefix("[APPROVE_PERMANENT:has space]").is_none());
     assert!(parse_decision_prefix("[APPROVE_PERMANENT:]").is_none());
     assert!(parse_decision_prefix("[APPROVE_PERMANENT:web_fetch").is_none());
-    // Mid-message occurrence is plain text.
     assert!(parse_decision_prefix("ok [APPROVE_PERMANENT:web_fetch]").is_none());
 }
 
@@ -98,8 +93,6 @@ fn shape_body_approve_permanent_behaves_like_always() {
     ]});
     let out = shape_permission_body(&body, |_| None).unwrap();
     let msgs = out.get("messages").unwrap().as_array().unwrap();
-    // Sentinel-only tail after an assistant message → user nudge
-    // appended, same as ApproveAlways.
     assert_eq!(msgs.len(), 3);
     assert_eq!(msgs[2].get("role").unwrap(), "user");
     assert_eq!(msgs[2].get("content").unwrap(), "Please continue.");
@@ -303,8 +296,6 @@ fn approval_prompt_caldav_list_events() {
     assert!(p.title.contains("calendrier"));
     assert!(p.body.contains("2026-10-05"));
     assert!(p.body.contains("2026-10-19"));
-    // Calendar reads carry the medium-danger accent (the
-    // border + ⚠ icon surface in the chat UI).
     assert_eq!(p.danger, Danger::Medium);
 }
 
@@ -438,8 +429,6 @@ fn shape_body_approve_known_id() {
     };
     let out = shape_permission_body(&body, lookup).unwrap();
     let msgs = out.get("messages").unwrap().as_array().unwrap();
-    // The sentinel-only user message is dropped; only the
-    // assistant + tool pair remains.
     assert_eq!(msgs.len(), 2);
     assert_eq!(msgs[0].get("role").unwrap(), "assistant");
     assert_eq!(msgs[1].get("role").unwrap(), "tool");
@@ -506,9 +495,6 @@ fn shape_body_approve_always_sentinel_only_appends_user_nudge() {
 
 #[test]
 fn shape_body_approve_always_keeps_tool_tail_untouched() {
-    // Normal approval flow: the sentinel follows the `tool` wait
-    // message, so the tail is already servable and no nudge is
-    // appended.
     let body = json!({"messages": [
         {"role":"user","content":"hi"},
         {"role":"assistant","content":"","tool_calls":[
@@ -609,7 +595,6 @@ async fn intercept_approve_permanent_persists_grant_and_session_override() {
     .await
     .expect("sentinel handled");
     let (new_body, _frames) = out;
-    // Persisted per-user grant.
     assert!(
         db.for_user(user)
             .tool_permissions()
@@ -617,9 +602,7 @@ async fn intercept_approve_permanent_persists_grant_and_session_override() {
             .await
             .unwrap()
     );
-    // Session override set too (current session benefits at once).
     assert!(store.has_override(sid, "stub_tool"));
-    // The pause-time refusal row was rewritten into a resume hint.
     let msgs = new_body["messages"].as_array().unwrap();
     let tool_msg = msgs
         .iter()
@@ -662,8 +645,6 @@ async fn intercept_approve_permanent_pinned_tool_degrades_to_session_only() {
     )
     .await
     .expect("sentinel handled");
-    // NOT persisted (agent opted out), but the session override
-    // still applies so the current round can proceed.
     assert!(
         !db.for_user(user)
             .tool_permissions()
@@ -698,7 +679,7 @@ async fn intercept_approve_permanent_kill_switch_off_not_persisted() {
         None,
         store.clone(),
         Some(db.clone()),
-        false, // operator kill-switch off
+        false,
         None,
     )
     .await
@@ -738,7 +719,6 @@ async fn intercept_approve_permanent_unknown_tool_not_persisted() {
     )
     .await
     .expect("sentinel handled");
-    // Unknown tool names are never persisted.
     assert!(
         !db.for_user(user)
             .tool_permissions()

@@ -52,8 +52,6 @@ struct Harness {
     user_id: Uuid,
 }
 
-/// Boot the full router with auth + vault wired and the webhook secret
-/// set; seed the caller's `github.dashboard_repos` with `octo/hello`.
 async fn boot(tag: &str) -> Harness {
     let store = temp_store(tag).await;
     let key = Arc::new(CredentialsKey::from_bytes([0x2bu8; 32]));
@@ -170,7 +168,6 @@ async fn valid_delivery_is_accepted_deduped_and_attributed() {
         hex::encode(<sha2::Sha256 as sha2::Digest>::digest(body.as_bytes()))
     );
 
-    // Replay of the same delivery id → 202 duplicate, no second row.
     let resp = h
         .app
         .clone()
@@ -288,7 +285,6 @@ async fn unknown_source_and_unknown_repo_are_rejected() {
         .await
         .expect("oneshot");
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    // The row is parked but unattributed (no user_id).
     let row = h
         .store
         .admin()
@@ -379,7 +375,6 @@ async fn missing_secret_fails_closed_with_503() {
     Arc::make_mut(&mut builder.config).auth.enabled = true;
     Arc::make_mut(&mut builder.config).auth.backends =
         vec![nagent_server::config::AuthBackendKind::Local];
-    // github_secret stays None.
     let state = builder
         .with_auth(store.clone())
         .with_credential_resolver(Arc::new(resolver), key)
@@ -429,8 +424,6 @@ async fn per_ip_rate_limit_returns_429_with_retry_after() {
     Arc::make_mut(&mut builder.config)
         .rate_limit
         .webhooks_per_min = 2;
-    // Trust loopback as a reverse proxy so X-Forwarded-For is honoured
-    // and the bucket keys on the forwarded (remote) client IP.
     Arc::make_mut(&mut builder.config).trusted_proxies =
         nagent_server::config::TrustedProxiesConfig {
             cidrs: vec!["127.0.0.0/8".parse().expect("cidr")],

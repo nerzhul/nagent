@@ -35,10 +35,6 @@ use nagent_server::testing::app_state;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-/// Build a complete in-process `AppState` with `auth.enabled = true`
-/// and an in-memory sqlite auth DB. These tests never connect a real
-/// WebSocket client because the point of the test is the HTTP
-/// gating, not the (now external) voice pipeline.
 async fn build_state_with_auth() -> Arc<AppState> {
     let auth_cfg = AuthConfig {
         enabled: true,
@@ -71,7 +67,6 @@ async fn public_carve_outs_are_reachable_without_auth() {
     let state = build_state_with_auth().await;
     let app = build_router(state);
 
-    // `/` — serves the login page. Anonymous GET must succeed.
     let resp = app
         .clone()
         .oneshot(HttpRequest::builder().uri("/").body(Body::empty()).unwrap())
@@ -88,8 +83,6 @@ async fn public_carve_outs_are_reachable_without_auth() {
         "/ must serve HTML, got content-type {ct}"
     );
 
-    // `/healthz` — health probe must stay public so ops tooling
-    // can reach it without holding a session cookie.
     let resp = app
         .clone()
         .oneshot(
@@ -102,8 +95,6 @@ async fn public_carve_outs_are_reachable_without_auth() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK, "GET /healthz must be public");
 
-    // `/api/version` — version probe must stay public so the
-    // frontend update banner can detect upgrades without a session.
     let resp = app
         .clone()
         .oneshot(
@@ -120,8 +111,6 @@ async fn public_carve_outs_are_reachable_without_auth() {
         "GET /api/version must be public"
     );
 
-    // `/static/app.js` (or any embedded asset) must stay public
-    // so the login page can load the JS bundle.
     let resp = app
         .clone()
         .oneshot(
@@ -138,11 +127,6 @@ async fn public_carve_outs_are_reachable_without_auth() {
         "GET /static/app.js must be public"
     );
 
-    // `/api/auth/login/password` must be reachable without a
-    // session — otherwise the user cannot log in to *get* a
-    // session. We send a malformed body to avoid exercising the
-    // real login path; what matters here is that the request is
-    // not short-circuited by `RequireAuth`.
     let resp = app
         .clone()
         .oneshot(
@@ -155,8 +139,6 @@ async fn public_carve_outs_are_reachable_without_auth() {
         )
         .await
         .unwrap();
-    // The handler returns 400 (missing fields) — anything but
-    // 401 proves the route is not behind `RequireAuth`.
     assert_ne!(
         resp.status(),
         StatusCode::UNAUTHORIZED,
@@ -215,9 +197,6 @@ async fn api_me_is_401_when_anonymous() {
 async fn api_me_succeeds_with_valid_session_cookie() {
     let state = build_state_with_auth().await;
 
-    // Seed a local user + a session so the test can carry a
-    // real cookie. The auth router is the only consumer of the
-    // user/session rows, so we go through the store directly.
     let auth_store = state
         .auth
         .as_ref()

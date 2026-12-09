@@ -275,11 +275,6 @@ pub fn format_bootstrap_err(e: &anyhow::Error) -> String {
     format!("auth bootstrap failed: {e}")
 }
 
-// Pull `AuthError` into scope so the `?` operator in callers can
-// implicitly convert when they `map_err` a `Result<_, AuthError>`
-// into an `anyhow::Result`. Currently unused — kept here as a
-// deliberate marker so future refactors don't accidentally remove
-// the import.
 #[allow(dead_code)]
 fn _silence_unused(_: AuthError, _: Duration) {}
 
@@ -330,7 +325,6 @@ mod tests {
         let dir = std::env::temp_dir().join("nagent-auth-boot-test");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("{name}.db"));
-        // Force a fresh DB by removing any prior copy.
         let _ = std::fs::remove_file(&path);
         Config {
             bind_addr: "127.0.0.1:0".parse().unwrap(),
@@ -464,14 +458,12 @@ mod tests {
         let p = crate::auth::boot::random_password_for_test(24);
         assert_eq!(p.len(), 24);
         assert!(p.chars().all(|c| c.is_ascii_alphanumeric()));
-        // Two consecutive generations must differ.
         let p2 = crate::auth::boot::random_password_for_test(24);
         assert_ne!(p, p2, "OS RNG must produce distinct passwords");
     }
 
     #[test]
     fn redact_url_passes_sqlite_through() {
-        // Sqlite URLs carry no credentials — must round-trip as-is.
         let url = "sqlite:///home/nerzhul/.local/share/nagent/auth.db?mode=rwc";
         assert_eq!(super::redact_url(url), url);
         assert_eq!(super::redact_url("sqlite::memory:"), "sqlite::memory:");
@@ -488,7 +480,6 @@ mod tests {
             super::redact_url(url),
             "postgres://nagent:***@db.internal:5432/nagent"
         );
-        // No password (e.g. trust auth) — must not be touched.
         assert_eq!(
             super::redact_url("postgres://nagent@db.internal/nagent"),
             "postgres://nagent@db.internal/nagent"
