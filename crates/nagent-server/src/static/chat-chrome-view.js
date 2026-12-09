@@ -13,20 +13,8 @@ const ChatStatus = {
   template: `{{ statusText }}`,
 };
 
-const AgentsBanner = {
-  setup() {
-    watch(() => store.chat.agentsVisible, (v) => {
-      const host = document.getElementById("chat-agents-banner");
-      if (host) host.hidden = !v;
-    }, { immediate: true });
-    return { agentsNames: computed(() => store.chat.agentsNames) };
-  },
-  template: `Agents available: <strong id="chat-agents-banner-names">{{ agentsNames }}</strong> — ask the model to fetch a URL.`,
-};
-
 function mountChatChrome() {
   mountApp("#chat-status", ChatStatus);
-  mountApp("#chat-agents-banner", AgentsBanner);
 }
 
 window.addEventListener("app-shell-mounted", mountChatChrome);

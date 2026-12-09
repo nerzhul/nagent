@@ -328,7 +328,6 @@ function applyFeatureGates() {
     "inactivity-check",
     "voice-graph-transcript",
     "chat-record-btn",
-    "chat-lang-select",
     "chat-translate-check",
     "chat-backend-info",
     "voice-graph-discussion",

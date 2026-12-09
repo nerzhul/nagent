@@ -3432,6 +3432,60 @@ select, input[type="checkbox"] {
   flex-shrink: 0;
 }
 
+.settings-subsection-title {
+  margin: 2rem 0 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted, var(--fg-mute));
+}
+
+.settings-agent-row {
+  border: 1px solid var(--chat-input-border, var(--border));
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  background: var(--chat-input-bg, var(--bg-elev-2));
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.settings-agent-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.settings-agent-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-agent-badge {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--fg-mute);
+}
+
+.settings-agent-description {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--fg-mute);
+}
+
 .mcp-server-add-form {
   margin: 0.6rem 0 1rem 0;
   border: 1px solid var(--chat-input-border, var(--border));
@@ -4472,7 +4526,6 @@ kbd {
 
 .settings-shell {
   display: flex;
-  flex-wrap: wrap;
   gap: 1rem;
   align-items: flex-start;
   flex: 1 1 auto;
@@ -7309,6 +7362,10 @@ dialog.confirm-dialog[open]::backdrop {
   max-width: 100%;
 }
 
+.combo > select[data-combo-enhanced] {
+  display: none !important;
+}
+
 .combo-btn {
   padding: 0.3rem 0.6rem;
   background: var(--bg-elev);
@@ -7964,6 +8021,15 @@ select {
   padding: 0;
   background: transparent;
   border: 0;
+}
+.drawer .chat-audio .drawer__field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
 }
 .drawer .backend-info {
   font-size: 0.75rem;

@@ -969,11 +969,6 @@
     <header class="settings-header">
       <nav class="page-header-crumb" aria-label="Breadcrumb">nagent <span aria-hidden="true">›</span> Settings</nav>
       <h2>Settings</h2>
-
-      <p id="chat-agents-banner" class="chat-agents-banner" hidden>
-        Agents available: <strong id="chat-agents-banner-names"></strong>
-        — ask the model to fetch a URL.
-      </p>
     </header>
 
     <div class="settings-shell">
@@ -1367,6 +1362,31 @@
           <span class="tools-permission-date">{{ formatDate(row.created_at) }}</span>
           <button type="button" class="ghost danger" :disabled="busy === row.tool_name"
                   @click="revoke(row.tool_name)">Revoke</button>
+        </li>
+      </ul>
+
+      <h4 class="settings-subsection-title" id="settings-agents-title">
+        Available agents
+      </h4>
+      <p class="settings-section-help">
+        Server-side tools this instance exposes to the assistant. They are
+        always registered; an agent that requires confirmation still asks
+        before it runs unless you permanently allowed it above.
+      </p>
+      <ul id="settings-agents-list" class="settings-integrations-list settings-agents-list">
+        <li v-if="agentsError" class="settings-integrations-banner">{{ agentsError }}</li>
+        <li v-else-if="agents === null" class="settings-integrations-empty">Loading…</li>
+        <li v-else-if="!agents.length" class="settings-integrations-empty">
+          No agent is enabled on this server.
+        </li>
+        <li v-for="agent in agents" :key="agent.name" class="settings-agent-row"
+            :data-agent-name="agent.name">
+          <div class="settings-agent-head">
+            <code class="settings-agent-name">{{ agent.name }}</code>
+            <span v-if="agent.requires_confirmation" class="settings-agent-badge">asks first</span>
+            <span v-if="agent.untrusted_output" class="settings-agent-badge">untrusted output</span>
+          </div>
+          <p v-if="agent.description" class="settings-agent-description">{{ agent.description }}</p>
         </li>
       </ul>
     </section>

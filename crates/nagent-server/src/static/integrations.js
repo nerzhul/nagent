@@ -149,6 +149,7 @@ async function attachShortcutOauthButtons(form, actions, svc) {
     status.textContent = "OAuth is managed by the redirect flow — no token to paste here.";
   }
   row.appendChild(status);
+  markInjected(row);
   form.insertBefore(row, actions);
 }
 
@@ -779,6 +780,7 @@ function attachEmailTestButton(form, modal, actions, serviceId) {
   testBtn.type = "button";
   testBtn.className = "ghost";
   testBtn.textContent = "Test connection";
+  markInjected(testBtn);
   if (cancelBtn) {
     actions.insertBefore(testBtn, cancelBtn);
   } else {
@@ -792,6 +794,7 @@ function attachEmailTestButton(form, modal, actions, serviceId) {
     if (probePanel) return { status, results };
     probePanel = document.createElement("div");
     probePanel.className = "chat-integration-probe-panel";
+    markInjected(probePanel);
     probePanel.setAttribute("role", "group");
     probePanel.setAttribute("aria-label", "Test connection status");
     status = document.createElement("p");
@@ -898,6 +901,7 @@ function attachGithubReposPickerButton(form) {
     window.__nagentGithubRepoPicker?.open();
   });
   row.appendChild(btn);
+  markInjected(row);
   if (wrap && wrap.parentNode) {
     wrap.parentNode.insertBefore(row, wrap.nextSibling);
   } else {
@@ -985,6 +989,7 @@ function attachGithubAccountsSection(form, actions, _svc) {
 
   const section = document.createElement("div");
   section.className = "chat-integration-field gh-accounts-section";
+  markInjected(section);
   const heading = document.createElement("span");
   heading.textContent = "Connected accounts (extra tokens)";
   section.appendChild(heading);
@@ -1329,6 +1334,7 @@ function attachShortcutTestButton(form, actions) {
   testBtn.type = "button";
   testBtn.className = "ghost";
   testBtn.textContent = "Test connection";
+  markInjected(testBtn);
   if (cancelBtn) {
     actions.insertBefore(testBtn, cancelBtn);
   } else {
@@ -1341,6 +1347,7 @@ function attachShortcutTestButton(form, actions) {
     if (probePanel) return status;
     probePanel = document.createElement("div");
     probePanel.className = "chat-integration-probe-panel";
+    markInjected(probePanel);
     probePanel.setAttribute("role", "group");
     probePanel.setAttribute("aria-label", "Test connection status");
     status = document.createElement("p");
@@ -1421,6 +1428,7 @@ function attachGithubTestButton(form, actions) {
   testBtn.type = "button";
   testBtn.className = "ghost";
   testBtn.textContent = "Test connection";
+  markInjected(testBtn);
   if (cancelBtn) {
     actions.insertBefore(testBtn, cancelBtn);
   } else {
@@ -1433,6 +1441,7 @@ function attachGithubTestButton(form, actions) {
     if (probePanel) return status;
     probePanel = document.createElement("div");
     probePanel.className = "chat-integration-probe-panel";
+    markInjected(probePanel);
     probePanel.setAttribute("role", "group");
     probePanel.setAttribute("aria-label", "Test connection status");
     status = document.createElement("p");
@@ -1505,6 +1514,15 @@ function initialFieldValues(svc, managed) {
     else values[f.key] = typeof f.value === "string" ? f.value : "";
   }
   return values;
+}
+
+function markInjected(el) {
+  el.dataset.injected = "service";
+}
+
+function purgeServiceInjections(form) {
+  if (!form) return;
+  for (const el of form.querySelectorAll('[data-injected="service"]')) el.remove();
 }
 
 async function openEditor(svc, opts = {}) {
@@ -1581,6 +1599,7 @@ async function openEditor(svc, opts = {}) {
 
   const form = hook.getForm();
   const actions = form ? form.querySelector(".chat-integration-actions") : null;
+  purgeServiceInjections(form);
 
   if (svc.id === CALDAV_SERVICE_ID) {
     attachCalDavDiscover(form, drawer);

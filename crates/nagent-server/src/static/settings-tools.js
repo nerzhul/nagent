@@ -14,6 +14,8 @@ const ToolsSettings = {
     const rows = ref(null);
     const banner = ref("");
     const busy = ref("");
+    const agents = ref(null);
+    const agentsError = ref("");
 
     async function load() {
       authed.value = isAuthenticated();
@@ -34,6 +36,16 @@ const ToolsSettings = {
       }
     }
 
+    async function loadAgents() {
+      try {
+        const body = await api.get("/v1/agents");
+        agents.value = Array.isArray(body?.data) ? body.data : [];
+      } catch (e) {
+        agentsError.value = e.message || "Failed to list the available agents.";
+        agents.value = [];
+      }
+    }
+
     async function revoke(toolName) {
       busy.value = toolName;
       banner.value = "";
@@ -48,7 +60,8 @@ const ToolsSettings = {
     }
 
     load();
-    return { authed, rows, banner, busy, revoke, formatDate };
+    loadAgents();
+    return { authed, rows, banner, busy, revoke, formatDate, agents, agentsError };
   },
 };
 
