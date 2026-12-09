@@ -1,6 +1,7 @@
 import { reactive, computed, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi } from "/static/vue-support.js";
 import { Field } from "/static/vue-components.js";
+import { openDrawerRoot, closeDrawerRoot } from "/static/drawer.js";
 import {
   currentFlags,
   defaults as preferenceDefaults,
@@ -245,17 +246,23 @@ function openProviderDrawer(title, subtitle) {
   if (!editorHost) return null;
   const previouslyFocused = document.activeElement;
   const overlay = document.createElement("div");
-  overlay.className = "chat-integration-overlay";
-  const drawer = document.createElement("div");
-  drawer.className = "chat-integration-drawer";
+  overlay.className = "drawer";
+  overlay.hidden = true;
+  overlay.dataset.open = "false";
+  const scrim = document.createElement("button");
+  scrim.type = "button";
+  scrim.className = "drawer__scrim";
+  scrim.tabIndex = -1;
+  scrim.setAttribute("aria-label", "Close");
+  scrim.addEventListener("click", () => close());
+  const drawer = document.createElement("aside");
+  drawer.className = "drawer__panel";
   drawer.setAttribute("role", "dialog");
   drawer.setAttribute("aria-modal", "true");
   drawer.setAttribute("aria-label", title);
 
   let closed = false;
   const finishClose = () => {
-    if (!overlay.isConnected) return;
-    overlay.remove();
     if (previouslyFocused && typeof previouslyFocused.focus === "function") {
       previouslyFocused.focus();
     }
@@ -267,12 +274,7 @@ function openProviderDrawer(title, subtitle) {
     drawerState = null;
     resetForm();
     setStatus("");
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      finishClose();
-      return;
-    }
-    overlay.classList.add("is-closing");
-    setTimeout(finishClose, 260);
+    closeDrawerRoot(overlay, { remove: true, onClosed: finishClose });
   };
   const onKeydown = (e) => {
     if (e.key === "Escape") {
@@ -283,35 +285,36 @@ function openProviderDrawer(title, subtitle) {
   };
   drawerState = { close };
 
-  const head = document.createElement("div");
-  head.className = "chat-integration-drawer-head";
-  const titleRow = document.createElement("div");
-  titleRow.className = "chat-integration-drawer-title-row";
-  const h3 = document.createElement("h3");
-  h3.textContent = title;
-  const subtitleEl = document.createElement("span");
-  subtitleEl.className = "chat-integration-drawer-subtitle";
+  const head = document.createElement("header");
+  head.className = "drawer__head";
+  const headMain = document.createElement("div");
+  const titleEl = document.createElement("h2");
+  titleEl.className = "drawer__title";
+  titleEl.textContent = title;
+  const subtitleEl = document.createElement("p");
+  subtitleEl.className = "drawer__subtitle";
   subtitleEl.textContent = subtitle;
-  h3.appendChild(subtitleEl);
+  headMain.append(titleEl, subtitleEl);
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
-  closeBtn.className = "chat-integration-drawer-close";
+  closeBtn.className = "drawer__close";
   closeBtn.setAttribute("aria-label", "Close");
   closeBtn.textContent = "×";
   closeBtn.addEventListener("click", close);
-  titleRow.append(h3, closeBtn);
-  head.appendChild(titleRow);
+  head.append(headMain, closeBtn);
   drawer.appendChild(head);
 
   const body = document.createElement("div");
-  body.className = "chat-integration-drawer-body";
+  body.className = "drawer__body";
   editorHost.hidden = false;
   body.appendChild(editorHost);
   drawer.appendChild(body);
 
+  overlay.appendChild(scrim);
   overlay.appendChild(drawer);
   document.body.appendChild(overlay);
   document.addEventListener("keydown", onKeydown, true);
+  openDrawerRoot(overlay);
   return { drawer, close };
 }
 

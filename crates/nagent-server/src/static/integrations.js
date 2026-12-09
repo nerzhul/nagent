@@ -3,6 +3,7 @@ const LIST_ID = "chat-integrations-list";
 
 import { useApi } from "/static/vue-support.js";
 import { mountProbeResults } from "/static/integrations-editor-view.js";
+import { openDrawerRoot, closeDrawerRoot } from "/static/drawer.js";
 
 const SETTINGS_LIST_ID = "settings-integrations-list";
 const SETTINGS_SECTION_ID = "settings-integrations";
@@ -1509,10 +1510,19 @@ function initialFieldValues(svc, managed) {
 async function openEditor(svc, opts = {}) {
   const previouslyFocused = document.activeElement;
   const overlay = document.createElement("div");
-  overlay.className = "chat-integration-overlay";
+  overlay.className = "drawer";
+  overlay.hidden = true;
+  overlay.dataset.open = "false";
 
-  const drawer = document.createElement("div");
-  drawer.className = "chat-integration-drawer";
+  const scrim = document.createElement("button");
+  scrim.type = "button";
+  scrim.className = "drawer__scrim";
+  scrim.tabIndex = -1;
+  scrim.setAttribute("aria-label", "Close");
+  scrim.addEventListener("click", () => close());
+
+  const drawer = document.createElement("aside");
+  drawer.className = "drawer__panel";
   drawer.setAttribute("role", "dialog");
   drawer.setAttribute("aria-modal", "true");
   drawer.setAttribute("aria-label", `Configure ${svc.display_name}`);
@@ -1524,9 +1534,6 @@ async function openEditor(svc, opts = {}) {
   let closed = false;
   let loading = !!opts.loading;
   const finishClose = () => {
-    if (!overlay.isConnected) return;
-    overlay.remove();
-
     document.body.appendChild(host);
     host.hidden = true;
     if (previouslyFocused && typeof previouslyFocused.focus === "function") {
@@ -1538,12 +1545,7 @@ async function openEditor(svc, opts = {}) {
     closed = true;
     closeCurrentEditor = null;
     document.removeEventListener("keydown", onKeydown, true);
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      finishClose();
-      return;
-    }
-    overlay.classList.add("is-closing");
-    setTimeout(finishClose, 260);
+    closeDrawerRoot(overlay, { remove: true, onClosed: finishClose });
   };
   const onKeydown = (e) => {
     if (e.key === "Escape") {
@@ -1556,12 +1558,11 @@ async function openEditor(svc, opts = {}) {
 
   drawer.appendChild(host);
   host.hidden = false;
+  overlay.appendChild(scrim);
   overlay.appendChild(drawer);
   document.body.appendChild(overlay);
   document.addEventListener("keydown", onKeydown, true);
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) close();
-  });
+  openDrawerRoot(overlay);
 
   currentSvcId = svc.id;
   editorLoading = loading;

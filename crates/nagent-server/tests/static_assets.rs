@@ -2650,14 +2650,14 @@ async fn combo_rehosted_select_never_paints_a_second_dropdown() {
         .unwrap();
 
     assert!(
-        css.contains(".chat-sheet__field select[hidden]"),
-        "style.css lost the `.chat-sheet__field select[hidden]` guard. \
+        css.contains(".drawer__field select[hidden]"),
+        "style.css lost the `.drawer__field select[hidden]` guard. \
          `mountCombo` hides the native select it re-hosts, and without this \
          rule the drawer paints both the combo button and the raw select — \
          the duplicate language dropdown."
     );
     assert!(
-        css.contains(".chat-sheet__field .combo"),
+        css.contains(".drawer__field .combo"),
         "style.css no longer sizes/thins the `.combo` wrapper inside a drawer \
          field, so the combo button and the label stop sharing one column."
     );
@@ -2838,7 +2838,7 @@ async fn documents_and_integrations_live_in_header_drawers() {
         .await
         .unwrap();
     assert!(
-        css.contains(".chat-sheet__panel--narrow"),
+        css.contains(".drawer__panel--narrow"),
         "style.css lost the narrow drawer variant the documents `#chat-docs` \
          panel declares"
     );

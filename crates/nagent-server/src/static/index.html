@@ -284,20 +284,20 @@
 
   <main id="view-discussion" class="view" hidden>
 
-    <div class="chat-sheet" id="chat-docs" hidden data-open="false">
-      <button class="chat-sheet__scrim" id="chat-docs-scrim" type="button"
+    <div class="drawer" id="chat-docs" hidden data-open="false">
+      <button class="drawer__scrim" id="chat-docs-scrim" type="button"
               tabindex="-1" aria-label="Close documents"></button>
-      <aside class="chat-sheet__panel chat-sheet__panel--narrow" id="chat-docs-panel"
+      <aside class="drawer__panel drawer__panel--narrow" id="chat-docs-panel"
              role="dialog" aria-modal="true" aria-labelledby="chat-docs-title">
-        <header class="chat-sheet__head">
+        <header class="drawer__head">
           <div>
-            <h2 class="chat-sheet__title" id="chat-docs-title">Documents</h2>
-            <p class="chat-sheet__subtitle">Files attached to this conversation. Drop a PDF or text file anywhere on the panel.</p>
+            <h2 class="drawer__title" id="chat-docs-title">Documents</h2>
+            <p class="drawer__subtitle">Files attached to this conversation. Drop a PDF or text file anywhere on the panel.</p>
           </div>
-          <button class="chat-sheet__close" id="chat-docs-close" type="button"
+          <button class="drawer__close" id="chat-docs-close" type="button"
                   aria-label="Close documents" title="Close (Esc)">×</button>
         </header>
-        <div class="chat-sheet__body">
+        <div class="drawer__body">
           <details id="documents-panel" class="documents-panel" open>
             <summary class="documents-panel-summary">
               <span>Attached files</span>
@@ -374,28 +374,28 @@
       </button>
     </header>
 
-    <div class="chat-sheet" id="chat-sheet" hidden data-open="false">
-      <button class="chat-sheet__scrim" id="chat-sheet-scrim" type="button"
+    <div class="drawer" id="chat-sheet" hidden data-open="false">
+      <button class="drawer__scrim" id="chat-sheet-scrim" type="button"
               tabindex="-1" aria-label="Close chat settings"></button>
-      <aside class="chat-sheet__panel" id="chat-sheet-panel" role="dialog"
+      <aside class="drawer__panel" id="chat-sheet-panel" role="dialog"
              aria-modal="true" aria-labelledby="chat-sheet-title">
-        <header class="chat-sheet__head">
+        <header class="drawer__head">
           <div>
-            <h2 class="chat-sheet__title" id="chat-sheet-title">Chat settings</h2>
-            <p class="chat-sheet__subtitle">Language, translation and voice for this conversation view.</p>
+            <h2 class="drawer__title" id="chat-sheet-title">Chat settings</h2>
+            <p class="drawer__subtitle">Language, translation and voice for this conversation view.</p>
           </div>
-          <button class="chat-sheet__close" id="chat-sheet-close" type="button"
+          <button class="drawer__close" id="chat-sheet-close" type="button"
                   aria-label="Close chat settings" title="Close (Esc)">×</button>
         </header>
-        <div class="chat-sheet__body">
-          <section class="chat-sheet__section">
-            <h3 class="chat-sheet__section-title">Speech recognition</h3>
-            <p class="chat-sheet__help">
+        <div class="drawer__body">
+          <section class="drawer__section">
+            <h3 class="drawer__section-title">Speech recognition</h3>
+            <p class="drawer__help">
               Used by the microphone: the language you dictate in, and whether
               the transcript is translated before it reaches the model.
             </p>
             <div class="chat-audio">
-              <label class="chat-sheet__field">
+              <label class="drawer__field">
                 <span class="chat-audio-label">Language</span>
                 <select id="chat-lang-select">
                   <option value="">Auto-detect</option>
@@ -409,45 +409,45 @@
                   <option value="zh">中文</option>
                 </select>
               </label>
-              <label class="chat-sheet__check">
+              <label class="drawer__check">
                 <input type="checkbox" id="chat-translate-check"> Translate to English
               </label>
               <span id="chat-backend-info" class="backend-info"></span>
             </div>
           </section>
 
-          <section class="chat-sheet__section">
-            <h3 class="chat-sheet__section-title">Read aloud</h3>
+          <section class="drawer__section">
+            <h3 class="drawer__section-title">Read aloud</h3>
 
-            <label class="chat-sheet__check" id="chat-tts-label" hidden>
+            <label class="drawer__check" id="chat-tts-label" hidden>
               <input type="checkbox" id="chat-tts-check"> Read response aloud
             </label>
 
             <div id="chat-tts-settings" class="chat-tts-settings" hidden>
-              <label class="chat-sheet__field">
+              <label class="drawer__field">
                 English voice
                 <select id="chat-tts-voice-en">
                   <option value="en_US-lessac-medium">en_US-lessac-medium</option>
                 </select>
               </label>
-              <label class="chat-sheet__field">
+              <label class="drawer__field">
                 French voice
                 <select id="chat-tts-voice-fr">
                   <option value="fr_FR-upmc-medium">fr_FR-upmc-medium</option>
                 </select>
               </label>
 
-              <label class="chat-sheet__field chat-sheet__field--inline">
+              <label class="drawer__field drawer__field--inline">
                 <span>Speed</span>
                 <input id="chat-tts-speed" type="range" min="0.5" max="1.5"
                        step="0.05" value="1.0">
                 <span id="chat-tts-speed-display">1.0x</span>
               </label>
-              <label class="chat-sheet__check">
+              <label class="drawer__check">
                 <input type="checkbox" id="chat-tts-autoplay" checked>
                 Auto-play next response
               </label>
-              <label class="chat-sheet__check">
+              <label class="drawer__check">
                 <input type="checkbox" id="chat-tts-stop-on-send" checked>
                 Stop on new message
               </label>
@@ -477,23 +477,23 @@
       </section>
     </div>
 
-    <div class="chat-sheet" id="chat-env" hidden data-open="false">
-      <button class="chat-sheet__scrim" id="chat-env-scrim" type="button"
+    <div class="drawer" id="chat-env" hidden data-open="false">
+      <button class="drawer__scrim" id="chat-env-scrim" type="button"
               tabindex="-1" aria-label="Close environment"></button>
-      <aside class="chat-sheet__panel" id="chat-env-panel"
+      <aside class="drawer__panel" id="chat-env-panel"
              role="dialog" aria-modal="true" aria-labelledby="chat-env-title">
-        <header class="chat-sheet__head">
+        <header class="drawer__head">
           <div>
-            <h2 class="chat-sheet__title" id="chat-env-title">Environment</h2>
-            <p class="chat-sheet__subtitle">What the assistant can reach from this conversation.</p>
+            <h2 class="drawer__title" id="chat-env-title">Environment</h2>
+            <p class="drawer__subtitle">What the assistant can reach from this conversation.</p>
           </div>
-          <button class="chat-sheet__close" id="chat-env-close" type="button"
+          <button class="drawer__close" id="chat-env-close" type="button"
                   aria-label="Close environment" title="Close (Esc)">×</button>
         </header>
-        <div class="chat-sheet__body">
-          <section class="chat-sheet__section">
-            <h3 class="chat-sheet__section-title">Connected services</h3>
-            <p class="chat-sheet__help">
+        <div class="drawer__body">
+          <section class="drawer__section">
+            <h3 class="drawer__section-title">Connected services</h3>
+            <p class="drawer__help">
               Credentials the assistant may use on your behalf. Keys are
               stored encrypted and never displayed back.
             </p>
@@ -525,7 +525,7 @@
           </template>
         </ul>
             </div>
-            <p class="chat-sheet__help">
+            <p class="drawer__help">
               Manage every service from Settings → Integrations.
             </p>
           </section>
@@ -745,7 +745,7 @@
           </li>
         </ul>
       </section>
-      <div id="tasks-backdrop" class="chat-integration-overlay" :hidden="!sandboxOpen" @click="closeSandbox"></div>
+      <div id="tasks-backdrop" class="scrim" :hidden="!sandboxOpen" @click="closeSandbox"></div>
       <section id="tasks-sandbox" class="tasks-sandbox" :hidden="!sandboxOpen">
           <header class="tasks-sandbox-header">
             <h3 id="tasks-sandbox-title">{{ sandboxTitle }}</h3>
@@ -779,7 +779,7 @@
             <button id="tasks-f-save" type="button" class="primary" @click="saveTask">Save</button>
           </div>
         </section>
-        <div id="tasks-sched-backdrop" class="chat-integration-overlay" :hidden="!schedOpen" @click="closeSchedule"></div>
+        <div id="tasks-sched-backdrop" class="scrim" :hidden="!schedOpen" @click="closeSchedule"></div>
         <section id="tasks-sched-sandbox" class="tasks-sandbox" :hidden="!schedOpen" aria-label="Task schedule">
           <header class="tasks-sandbox-header">
             <h3>Schedule /{{ schedTask ? schedTask.name : "" }}</h3>
@@ -1670,15 +1670,16 @@
   <div id="vue-dialog-host"></div>
   <div id="vue-picker-host"></div>
   <div id="integration-editor-host" hidden>
-    <div class="chat-integration-drawer-head">
-      <div class="chat-integration-drawer-title-row">
-        <h3>{{ title }}<span class="chat-integration-drawer-subtitle">{{ subtitle }}</span></h3>
-        <span class="chat-integration-drawer-spinner" role="status" :hidden="!loading"><span class="chat-integration-sr-only">Loading saved values…</span></span>
-        <button type="button" class="chat-integration-drawer-close" aria-label="Close" @click="onClose">×</button>
+    <header class="drawer__head">
+      <div>
+        <h2 class="drawer__title">{{ title }}</h2>
+        <p class="drawer__subtitle">{{ subtitle }}</p>
+        <a v-if="docsUrl" class="drawer__docs" :href="docsUrl" target="_blank" rel="noopener noreferrer">Setup guide →</a>
       </div>
-      <a v-if="docsUrl" class="chat-integration-drawer-docs" :href="docsUrl" target="_blank" rel="noopener noreferrer">Setup guide →</a>
-    </div>
-    <div class="chat-integration-drawer-body">
+      <span class="drawer__spinner" role="status" :hidden="!loading"><span class="chat-integration-sr-only">Loading saved values…</span></span>
+      <button type="button" class="drawer__close" aria-label="Close" @click="onClose">×</button>
+    </header>
+    <div class="drawer__body">
       <form ref="formEl" class="chat-integration-form" :class="{ 'is-loading': loading }" @submit.prevent="onSubmit">
         <label v-for="f in fields" :key="f.key" class="chat-integration-field"
                :class="{ 'chat-integration-field-checkbox': f.kind === 'checkbox' }">
