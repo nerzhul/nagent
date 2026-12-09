@@ -3505,6 +3505,16 @@ select, input[type="checkbox"] {
   flex-direction: column;
   animation: chat-integration-slide-in var(--dur-pop-in) var(--ease-spring-out);
 }
+#integration-editor-host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+#integration-editor-host[hidden] {
+  display: none;
+}
 @keyframes chat-integration-fade-in {
   from { opacity: 0; }
 }
@@ -9202,4 +9212,59 @@ select {
 .sandbox-empty td {
   color: var(--fg-mute);
   padding: 1rem;
+}
+
+.sandbox-detail-cell {
+  padding: 0.6rem 1rem 1rem;
+  background: var(--bg-elev);
+}
+
+.sandbox-repos-table {
+  margin-bottom: 0.6rem;
+}
+
+.sandbox-repos-table th,
+.sandbox-repos-table td {
+  text-align: left;
+}
+
+.sandbox-repo-remote {
+  max-width: 22rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-mute);
+}
+
+.sandbox-repos-empty td {
+  color: var(--fg-mute);
+}
+
+.sandbox-clone-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.sandbox-clone-form input,
+.sandbox-clone-form select {
+  padding: 0.3rem 0.5rem;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: inherit;
+}
+
+.sandbox-clone-form .sandbox-clone-repo {
+  min-width: 15rem;
+}
+
+.sandbox-clone-form .sandbox-clone-depth {
+  width: 4.5rem;
+}
+
+.sandbox-detail-status {
+  margin: 0.45rem 0 0;
 }

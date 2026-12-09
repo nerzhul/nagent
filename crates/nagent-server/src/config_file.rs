@@ -595,6 +595,30 @@ pub struct TomlSandboxesConfig {
     /// Global lock for the exec capability, same semantics. Env
     /// `SANDBOXES_EXEC_ENABLED`.
     pub exec_enabled: Option<bool>,
+    /// `[sandboxes.git]` — knobs for the Sandboxes-tab GitHub clone
+    /// (`POST /api/sandboxes/:id/clone`, plan 1796827409303).
+    pub git: Option<TomlSandboxesGitConfig>,
+}
+
+/// `[sandboxes.git]` — GitHub clone from the Sandboxes tab (plan
+/// 1796827409303). Mirrors
+/// [`crate::config::sandboxes::SandboxesGitConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlSandboxesGitConfig {
+    /// Hosts the clone may fetch from (the clone URL is rebuilt
+    /// server-side as `https://<host>/<owner>/<repo>.git`, so this
+    /// list is the only way to steer the clone source). Entries may
+    /// carry a port (`ghe.example.com:8443`). Default
+    /// `["github.com"]`. Env `SANDBOXES_GIT_CLONE_HOSTS`
+    /// (comma-separated).
+    pub clone_hosts: Option<Vec<String>>,
+    /// Per-clone timeout in milliseconds (the git child is killed on
+    /// expiry). Env `SANDBOXES_GIT_CLONE_TIMEOUT_MS`. Default 120000.
+    pub clone_timeout_ms: Option<u64>,
+    /// Cap on captured stdout / stderr per stream of one clone.
+    /// Env `SANDBOXES_GIT_MAX_CLONE_OUTPUT_BYTES`. Default 65536.
+    pub max_clone_output_bytes: Option<usize>,
 }
 
 /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1) —
@@ -1247,6 +1271,23 @@ fn merge_toml_sandboxes(
                 .or_else(|| e.git_write_verbs.clone()),
             write_enabled: l.write_enabled.or(e.write_enabled),
             exec_enabled: l.exec_enabled.or(e.exec_enabled),
+            git: merge_toml_sandboxes_git(e.git.as_ref(), l.git.as_ref()),
+        }),
+    }
+}
+
+fn merge_toml_sandboxes_git(
+    earlier: Option<&TomlSandboxesGitConfig>,
+    later: Option<&TomlSandboxesGitConfig>,
+) -> Option<TomlSandboxesGitConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlSandboxesGitConfig {
+            clone_hosts: l.clone_hosts.clone().or_else(|| e.clone_hosts.clone()),
+            clone_timeout_ms: l.clone_timeout_ms.or(e.clone_timeout_ms),
+            max_clone_output_bytes: l.max_clone_output_bytes.or(e.max_clone_output_bytes),
         }),
     }
 }

@@ -16,6 +16,7 @@
 //! [`nagent_db::sandboxes`]. Rows and error strings never carry file
 //! contents (AGENTS.md §6).
 
+pub mod clone;
 pub mod routes;
 
 use std::path::{Path, PathBuf};
@@ -24,6 +25,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::config::SandboxesConfig;
+use crate::credentials::key::CredentialsKey;
 
 /// Hard cap on the directory walk depth when summing sizes (mirrors
 /// the local-fs listing cap).
@@ -37,6 +39,18 @@ pub struct SandboxesState {
     pub cfg: SandboxesConfig,
     /// Canonicalised `base_dir` — every sandbox root must live under it.
     pub base_dir: PathBuf,
+    /// Vault encryption key, needed by the UI clone route
+    /// (`POST /api/sandboxes/:id/clone`, plan 1796827409303) to read
+    /// the caller's GitHub account token. `None` in app states built
+    /// without the credentials framework — the clone route then
+    /// refuses with a clear error.
+    pub credentials_key: Option<Arc<CredentialsKey>>,
+    /// Shared GitHub API client used to probe repo access before a
+    /// clone (same build as the dashboard routes).
+    pub github: nagent_github::GithubClient,
+    /// Cap on named accounts when parsing the `github.accounts`
+    /// blob (mirrors `[agents.github].max_accounts`).
+    pub github_max_accounts: usize,
 }
 
 impl std::fmt::Debug for SandboxesState {
@@ -44,6 +58,11 @@ impl std::fmt::Debug for SandboxesState {
         f.debug_struct("SandboxesState")
             .field("base_dir", &self.base_dir)
             .field("enabled", &self.cfg.enabled)
+            .field(
+                "credentials_key",
+                &self.credentials_key.as_ref().map(|_| "<key>"),
+            )
+            .field("github", &self.github)
             .finish()
     }
 }
@@ -56,16 +75,27 @@ impl std::fmt::Debug for SandboxesState {
 pub fn build_sandboxes_state(
     cfg: &SandboxesConfig,
     store: nagent_db::Db,
+    credentials_key: Option<Arc<CredentialsKey>>,
+    agents_github: &crate::config::agents::GithubConfig,
 ) -> Option<SandboxesState> {
     if !cfg.enabled {
         return None;
     }
     let base_dir = cfg.base_dir.as_ref()?;
     let canonical = base_dir.canonicalize().ok()?;
+    let http = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .pool_max_idle_per_host(8)
+        .build()
+        .ok()?;
+    let github_cfg: nagent_github::GithubConfig = agents_github.clone().into();
     Some(SandboxesState {
         store,
         cfg: cfg.clone(),
         base_dir: canonical,
+        credentials_key,
+        github_max_accounts: github_cfg.max_accounts,
+        github: nagent_github::GithubClient::new(github_cfg, http),
     })
 }
 

@@ -26,14 +26,22 @@ max_total_bytes_per_user = 53687091200  # 50 GiB default
 # they override the per-user preferences entirely
 # write_enabled = true
 # exec_enabled = true
+
+# [sandboxes.git] — GitHub clone from the Sandboxes tab (below):
+# [sandboxes.git]
+# clone_hosts = ["github.com"]   # hosts the clone may fetch from
+# clone_timeout_ms = 120000      # per-clone timeout (git child killed on expiry)
+# max_clone_output_bytes = 65536 # cap on captured stdout/stderr per stream
 ```
 
 Every field also has an env var with the `SANDBOXES_` prefix:
 `SANDBOXES_ENABLED`, `SANDBOXES_BASE_DIR`,
 `SANDBOXES_MAX_TOTAL_BYTES`, `SANDBOXES_ALLOWED_COMMANDS` (comma-
 separated), `SANDBOXES_GIT_WRITE_VERBS` (comma-separated),
-`SANDBOXES_WRITE_ENABLED`, `SANDBOXES_EXEC_ENABLED`. See
-`examples/sandboxes.toml`.
+`SANDBOXES_WRITE_ENABLED`, `SANDBOXES_EXEC_ENABLED`, and for
+`[sandboxes.git]`: `SANDBOXES_GIT_CLONE_HOSTS` (comma-separated),
+`SANDBOXES_GIT_CLONE_TIMEOUT_MS`, `SANDBOXES_GIT_MAX_CLONE_OUTPUT_BYTES`.
+See `examples/sandboxes.toml`.
 
 Fail-closed: `enabled = true` without `base_dir` is a **boot error**.
 When the section is off, the `/api/sandboxes*` routes are unmounted,
@@ -128,6 +136,62 @@ server-resolved `sandbox_id`.
 - Without an active sandbox, `local_exec` behaves exactly as before
   (`[agents.local_exec]` allowlist, read-only git verbs, operator
   `allowed_roots`).
+
+## Cloning GitHub repos from the Sandboxes tab (plan 1796827409303)
+
+The Sandboxes tab can clone a GitHub repo into a sandbox **without an
+LLM turn**: a "Repos" button per sandbox opens a panel with a clone
+form (repo, GitHub account, branch, local dir, depth) and the list of
+already-cloned repos (branch / remote / size / delete).
+
+Routes (auth + CSRF + ownership-checked sandbox id; clone and delete
+additionally require the effective **write** capability):
+
+- `POST /api/sandboxes/:id/clone` — body `{repo, account?, branch?,
+  depth?, dest?}`. Synchronous in v1, bounded by
+  `[sandboxes.git].clone_timeout_ms` (default 120 s). Success →
+  `{ok, dest, remote, branch, commit, size_bytes, …}`; git failure →
+  502 with the (token-scrubbed) stderr tail.
+- `GET /api/sandboxes/:id/repos` — `{data: [{dest, remote, branch,
+  commit, size_bytes}]}` for every git repo under `<root>/git/`.
+- `DELETE /api/sandboxes/:id/repos/:dest` — hard delete of one cloned
+  repo (confined under `<root>/git/`, symlink refused), 204.
+
+Semantics:
+
+- The clone lands in **`<sandbox_root>/git/<dest>`**; `dest` is a
+  single directory name chosen in the form (default = repo name), and
+  the target must not exist or be an empty directory.
+- `repo` accepts `owner/name` or an `https://` URL. The clone URL is
+  **rebuilt server-side** as `https://<host>/<owner>/<repo>.git` with
+  `host` in `[sandboxes.git].clone_hosts` (default `["github.com"]`);
+  userinfo, `file:`, ssh/scp-like and non-allowlisted hosts are
+  refused (anti-exfiltration, same rule as `local_exec`).
+- `account` resolves like the chat tools: explicit name →
+  `github.default_account` → `"default"` (`personal_access_token`).
+  The token is read server-side from the vault and **never** appears
+  in argv, env values, logs, audit rows, errors or the UI (AGENTS.md
+  §6): it is written to a `0600` file in a fresh `0700` temp dir
+  outside the sandbox and handed to git via `GIT_ASKPASS` (the script
+  holds only the file path), with `HOME` pointed at the temp dir,
+  `GIT_CONFIG_NOSYSTEM=1` and `GIT_TERMINAL_PROMPT=0` so no gitconfig
+  or credential helper can persist it. The temp dir is removed on
+  every exit path, and clone output is additionally scrubbed of the
+  token before it reaches the response.
+- Before cloning, the repo is probed with the resolved token
+  (`GET /repos/{owner}/{repo}` through the shared `GithubClient`, so
+  the `[agents.github].allowlist` + egress SSRF pre-flight apply) —
+  this verifies access (private repos included) and yields the
+  default branch when `branch` is omitted.
+- `git clone` runs as a direct argv spawn (no shell), cwd =
+  `<root>/git`, scrubbed child env, `--depth` (UI default 1),
+  per-call timeout and output caps (`[sandboxes.git].max_clone_output_bytes`).
+- Quota: pre-check before the clone and post-check after; if the
+  user's total across all sandboxes passes
+  `[sandboxes].max_total_bytes_per_user`, the cloned directory is
+  removed and the request fails with 409.
+- Audit rows: `sandbox_clone_ok` / `sandbox_clone_failed` /
+  `sandbox_repo_delete_ok` — kind only, never a token.
 
 ## Quota
 

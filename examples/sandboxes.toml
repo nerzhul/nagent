@@ -47,3 +47,25 @@ base_dir = "/srv/nagent-sandboxes"
 #   local-exec-agent    -> local_exec (default OFF)
 # `[sandboxes].enabled` grants the write/exec CAPABILITY inside
 # sandboxes; the features decide whether the tools exist at all.
+
+# [sandboxes.git] — GitHub clone from the Sandboxes tab
+# (POST /api/sandboxes/:id/clone). The clone lands in
+# <sandbox_root>/git/<dest> (dest chosen in the UI, default = repo
+# name) and authenticates with the user's saved GitHub account
+# (default PAT or a named account) — the token is injected via a
+# temporary GIT_ASKPASS and never appears in argv, env, logs or the
+# UI. The clone URL is rebuilt server-side as
+# https://<host>/<owner>/<repo>.git, so this host list is the only
+# way to steer the clone source (entries may carry a port, e.g.
+# "ghe.example.com:8443"). Env: SANDBOXES_GIT_CLONE_HOSTS
+# (comma-separated). Default ["github.com"].
+[sandboxes.git]
+# clone_hosts = ["github.com"]
+
+# Per-clone timeout in milliseconds (the git child is killed on
+# expiry). Env: SANDBOXES_GIT_CLONE_TIMEOUT_MS. Default 120000.
+# clone_timeout_ms = 120000
+
+# Cap on captured stdout/stderr per stream of one clone, bytes.
+# Env: SANDBOXES_GIT_MAX_CLONE_OUTPUT_BYTES. Default 65536.
+# max_clone_output_bytes = 65536

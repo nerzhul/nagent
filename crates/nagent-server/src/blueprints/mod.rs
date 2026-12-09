@@ -70,7 +70,12 @@ pub fn build_blueprints_state(
     // same config + auth DB the app-level state uses (identical inputs
     // → identical state); task runs resolve `tasks.sandbox_id` through
     // it.
-    let sandboxes = crate::sandboxes::build_sandboxes_state(&config.sandboxes, auth.store.clone());
+    let sandboxes = crate::sandboxes::build_sandboxes_state(
+        &config.sandboxes,
+        auth.store.clone(),
+        Some(key.clone()),
+        &config.agents.github,
+    );
     let runtime = Arc::new(runtime::ServerRuntime {
         store: auth.store.clone(),
         key,

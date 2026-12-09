@@ -21,7 +21,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{delete, get, post},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -33,7 +33,10 @@ use crate::auth::middleware::check_csrf;
 use crate::auth::session::AuthUser;
 use axum::Extension as AxumExtension;
 
-use super::{SandboxError, SandboxesState, create_sandbox, delete_sandbox, sandbox_size};
+use super::{
+    SandboxError, SandboxesState, clone, create_sandbox, delete_sandbox, resolve_for_chat,
+    resolve_sandbox, sandbox_size, user_total_bytes,
+};
 
 fn sandboxes_state(state: &Arc<AppState>) -> Result<&SandboxesState, AuthError> {
     state.sandboxes.as_ref().ok_or_else(|| {
@@ -133,7 +136,11 @@ pub struct IdPath {
 }
 
 fn parse_id(p: &IdPath) -> Result<Uuid, AuthError> {
-    Uuid::parse_str(&p.id).map_err(|_| AuthError::BadRequest("invalid sandbox id".into()))
+    parse_uuid(&p.id)
+}
+
+fn parse_uuid(raw: &str) -> Result<Uuid, AuthError> {
+    Uuid::parse_str(raw).map_err(|_| AuthError::BadRequest("invalid sandbox id".into()))
 }
 
 pub async fn get_handler(
@@ -293,6 +300,298 @@ pub async fn set_session_handler(
     Ok(Json(json!({ "id": path.sid, "sandbox_id": sandbox_id })).into_response())
 }
 
+// ---- UI clone: POST /api/sandboxes/:id/clone (plan 1796827409303) ----------
+
+#[derive(Debug, Deserialize)]
+pub struct CloneBody {
+    /// `owner/name` or an `https://<allowed-host>/owner/name[.git]` URL.
+    pub repo: String,
+    /// GitHub account name (`"default"` = the PAT field, a named entry
+    /// of the `github.accounts` blob); absent → `default_account` →
+    /// `"default"`.
+    pub account: Option<String>,
+    pub branch: Option<String>,
+    /// `--depth`; 0 means full clone. UI default 1.
+    pub depth: Option<u32>,
+    /// Local directory under `<sandbox_root>/git/`; default = repo name.
+    pub dest: Option<String>,
+}
+
+/// Tail of a captured stream for the error response (last 2 KiB,
+/// char-boundary safe). Already scrubbed of the token by the caller.
+fn tail2k(s: &str) -> String {
+    if s.len() <= 2048 {
+        s.to_string()
+    } else {
+        s.chars()
+            .rev()
+            .take(2048)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect()
+    }
+}
+
+/// Clone a GitHub repo into `<sandbox_root>/git/<dest>` with the
+/// caller's saved GitHub account. The token is resolved server-side
+/// and injected through a temp `GIT_ASKPASS` — never in argv, env,
+/// logs, audit rows or the response (AGENTS.md §6). Synchronous in v1
+/// (bounded by `[sandboxes.git].clone_timeout_ms`).
+pub async fn clone_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<IdPath>,
+    Json(body): Json<CloneBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_id(&path)?;
+    let Some(resolved) = resolve_sandbox(sb, &store, user.id, id)
+        .await
+        .map_err(map_err)?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    if !resolved.write {
+        return Err(AuthError::Forbidden);
+    }
+    let spec = clone::parse_repo_spec(&body.repo, &sb.cfg.git.clone_hosts)
+        .map_err(AuthError::BadRequest)?;
+    let dest = body
+        .dest
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&spec.default_dest())
+        .to_string();
+    if let Some(b) = body.branch.as_deref() {
+        clone::validate_branch(b).map_err(AuthError::BadRequest)?;
+    }
+    if let Some(d) = body.depth
+        && d > clone::MAX_CLONE_DEPTH
+    {
+        return Err(AuthError::BadRequest(format!(
+            "`depth` must be <= {}",
+            clone::MAX_CLONE_DEPTH
+        )));
+    }
+    let (account_name, token) =
+        match clone::resolve_github_token(sb, user.id, body.account.as_deref()).await {
+            Ok(v) => v,
+            Err(clone::TokenError::NotConfigured) => {
+                return Err(AuthError::BadRequest(
+                    "no GitHub account configured — add one in Settings → Integrations (github)"
+                        .into(),
+                ));
+            }
+            Err(clone::TokenError::UnknownAccount(n)) => {
+                return Err(AuthError::BadRequest(format!(
+                    "unknown GitHub account `{n}`"
+                )));
+            }
+            Err(clone::TokenError::Vault(m)) => {
+                return Err(AuthError::BadRequest(format!(
+                    "the saved github.accounts blob is invalid: {m}"
+                )));
+            }
+        };
+    // Probe access + default branch through the API (egress allowlist
+    // applies inside `GithubClient::get`; the token stays in the header).
+    let repo_json = match sb
+        .github
+        .get(&token, &format!("/repos/{}/{}", spec.owner, spec.repo), &[])
+        .await
+    {
+        Ok(v) => v,
+        Err(nagent_github::GithubError::Upstream { status: 404, .. }) => {
+            record_audit(&store, user.id, "sandbox_clone_failed");
+            return Err(AuthError::BadRequest(format!(
+                "repo {}/{} not found or not accessible with account `{account_name}`",
+                spec.owner, spec.repo
+            )));
+        }
+        Err(nagent_github::GithubError::Unauthorized(_)) => {
+            record_audit(&store, user.id, "sandbox_clone_failed");
+            return Err(AuthError::BadRequest(format!(
+                "GitHub rejected the token of account `{account_name}` (401) — re-add the account"
+            )));
+        }
+        Err(e) => {
+            record_audit(&store, user.id, "sandbox_clone_failed");
+            return Err(AuthError::BadGateway(e.to_string()));
+        }
+    };
+    let default_branch = repo_json
+        .get("default_branch")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let branch = match &body.branch {
+        Some(b) => Some(b.trim().to_string()),
+        None => default_branch,
+    };
+
+    // Confine the clone under <root>/git/.
+    let root = resolved.root;
+    let git_dir = root.join(clone::GIT_DIR_NAME);
+    tokio::fs::create_dir_all(&git_dir)
+        .await
+        .map_err(|e| AuthError::Internal(format!("cannot create git/ dir: {e}")))?;
+    let git_canon = tokio::fs::canonicalize(&git_dir)
+        .await
+        .map_err(|e| AuthError::Internal(format!("cannot canonicalise git/ dir: {e}")))?;
+    if !git_canon.starts_with(&root) {
+        return Err(AuthError::Internal(
+            "sandbox git/ dir escaped the root".into(),
+        ));
+    }
+    let target = clone::resolve_dest(&git_canon, &dest).map_err(AuthError::BadRequest)?;
+    clone::ensure_dest_available(&target).map_err(AuthError::BadRequest)?;
+
+    // Quota pre-check: refuse when already at the cap.
+    let used = user_total_bytes(sb, user.id).await.map_err(map_err)?;
+    if used >= sb.cfg.max_total_bytes_per_user {
+        return Err(AuthError::Conflict(format!(
+            "sandbox quota exceeded: {used} of {} bytes already used across your sandboxes",
+            sb.cfg.max_total_bytes_per_user
+        )));
+    }
+
+    let guard = clone::AskpassGuard::new(&token).map_err(map_err)?;
+    let url = spec.clone_url();
+    let outcome = clone::run_git_clone(&clone::CloneParams {
+        git_dir: &git_canon,
+        url: &url,
+        dest: &dest,
+        branch: branch.as_deref(),
+        depth: body.depth,
+        guard: &guard,
+        timeout_ms: sb.cfg.git.clone_timeout_ms,
+        max_output_bytes: sb.cfg.git.max_clone_output_bytes,
+        token: &token,
+    })
+    .await
+    .map_err(map_err)?;
+
+    if outcome.exit_code == Some(0) {
+        // Quota post-check: over the cap → remove the clone, fail.
+        let total = user_total_bytes(sb, user.id).await.map_err(map_err)?;
+        if total > sb.cfg.max_total_bytes_per_user {
+            let _ = tokio::fs::remove_dir_all(&target).await;
+            record_audit(&store, user.id, "sandbox_clone_failed");
+            return Err(AuthError::Conflict(format!(
+                "sandbox quota exceeded after clone: {total} > {} bytes; the cloned directory was removed",
+                sb.cfg.max_total_bytes_per_user
+            )));
+        }
+        let info = clone::list_repos(&git_canon)
+            .await
+            .into_iter()
+            .find(|r| r.dest == dest);
+        record_audit(&store, user.id, "sandbox_clone_ok");
+        Ok(Json(json!({
+            "ok": true,
+            "sandbox_id": id,
+            "account": account_name,
+            "dest": dest,
+            "remote": spec.clone_url(),
+            "branch": info.as_ref().and_then(|i| i.branch.clone()).or(branch),
+            "commit": info.as_ref().and_then(|i| i.commit.clone()),
+            "size_bytes": info.as_ref().map(|i| i.size_bytes).unwrap_or(0),
+            "depth": body.depth.unwrap_or(0),
+            "duration_ms": outcome.duration_ms,
+        }))
+        .into_response())
+    } else {
+        // git removes its own partial clone on failure; clear a
+        // leftover target just in case.
+        if target.exists() {
+            let _ = tokio::fs::remove_dir_all(&target).await;
+        }
+        record_audit(&store, user.id, "sandbox_clone_failed");
+        Ok((
+            StatusCode::BAD_GATEWAY,
+            Json(json!({
+                "error": "git clone failed",
+                "exit_code": outcome.exit_code,
+                "timed_out": outcome.timed_out,
+                "stderr": tail2k(&outcome.stderr),
+            })),
+        )
+            .into_response())
+    }
+}
+
+// ---- UI repos listing / delete ----------------------------------------------
+
+/// `GET /api/sandboxes/:id/repos` — the git repos under `<root>/git`
+/// with their current branch, remote, short commit and size.
+pub async fn list_repos_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<IdPath>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let id = parse_id(&path)?;
+    let Some(root) = resolve_for_chat(sb, user.id, id).await.map_err(map_err)? else {
+        return Err(AuthError::NotFound);
+    };
+    let repos = match tokio::fs::canonicalize(root.join(clone::GIT_DIR_NAME)).await {
+        Ok(canon) if canon.starts_with(&root) => clone::list_repos(&canon).await,
+        _ => Vec::new(),
+    };
+    let count = repos.len();
+    Ok(Json(json!({ "data": repos, "count": count })).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RepoPath {
+    pub id: String,
+    pub dest: String,
+}
+
+/// `DELETE /api/sandboxes/:id/repos/:dest` — hard-delete one cloned
+/// repo (confined under `<root>/git/`, symlink refused).
+pub async fn delete_repo_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<RepoPath>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let Some(resolved) = resolve_sandbox(sb, &store, user.id, id)
+        .await
+        .map_err(map_err)?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    if !resolved.write {
+        return Err(AuthError::Forbidden);
+    }
+    let root = resolved.root;
+    let Ok(git_canon) = tokio::fs::canonicalize(root.join(clone::GIT_DIR_NAME)).await else {
+        return Err(AuthError::NotFound);
+    };
+    if !git_canon.starts_with(&root) {
+        return Err(AuthError::Internal(
+            "sandbox git/ dir escaped the root".into(),
+        ));
+    }
+    let target =
+        clone::resolve_repo_for_delete(&git_canon, &path.dest).map_err(AuthError::BadRequest)?;
+    tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&target))
+        .await
+        .map_err(|e| AuthError::Internal(format!("delete join error: {e}")))?
+        .map_err(|e| AuthError::Internal(format!("cannot remove repo directory: {e}")))?;
+    record_audit(&store, user.id, "sandbox_repo_delete_ok");
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 // ---- router ----------------------------------------------------------------
 
 pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -306,6 +605,12 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(get_handler)
                 .patch(rename_handler)
                 .delete(delete_handler),
+        )
+        .route("/api/sandboxes/:id/clone", post(clone_handler))
+        .route("/api/sandboxes/:id/repos", get(list_repos_handler))
+        .route(
+            "/api/sandboxes/:id/repos/:dest",
+            delete(delete_repo_handler),
         )
         .route(
             "/v1/chat/session/:sid",

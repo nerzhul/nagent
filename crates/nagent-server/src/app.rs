@@ -570,9 +570,14 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // Per-user subsystem (rows are scoped by user_id), so the state
     // needs the auth DB and is `None` (routes unmounted, feature flag
     // off) without it — same posture as blueprints / webhooks.
-    let sandboxes_state = auth_store
-        .clone()
-        .and_then(|store| crate::sandboxes::build_sandboxes_state(&cfg.sandboxes, store));
+    let sandboxes_state = auth_store.clone().and_then(|store| {
+        crate::sandboxes::build_sandboxes_state(
+            &cfg.sandboxes,
+            store,
+            auth.as_ref().and_then(|a| a.credentials_key.clone()),
+            &cfg.agents.github,
+        )
+    });
 
     Ok(Arc::new(AppState {
         llm,

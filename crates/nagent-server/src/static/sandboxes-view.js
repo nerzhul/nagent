@@ -17,11 +17,16 @@ import { getServerSessionId } from "/static/chat/server-session.js";
 import { subscribeFeatures, feature } from "/static/chat/features.js";
 
 const LIST_PATH = "/api/sandboxes";
+const GH_ACCOUNTS_PATH = "/api/integrations/github/accounts";
+const reposPath = (id) => `${LIST_PATH}/${encodeURIComponent(id)}/repos`;
+const clonePath = (id) => `${LIST_PATH}/${encodeURIComponent(id)}/clone`;
 
 let sandboxes = [];          // [{id, name, root, size_bytes, created_at}]
 let enabled = false;
 let cachedSessionId = null;  // server session id the pill state was loaded for
 let selectedId = "";         // currently selected sandbox id ("" = none)
+let ghAccounts = null;       // cached [{name, username, is_default}] from the accounts endpoint
+const openDetails = new Set(); // sandbox ids whose repos/clone panel is open
 
 const $ = (id) => document.getElementById(id);
 
@@ -112,6 +117,20 @@ function renderList() {
 
     const actionsTd = document.createElement("td");
     actionsTd.className = "sandbox-actions-cell";
+    const reposBtn = document.createElement("button");
+    reposBtn.type = "button";
+    reposBtn.className = "ghost";
+    reposBtn.textContent = openDetails.has(sb.id) ? "Hide repos" : "Repos";
+    reposBtn.title = "Cloned git repos of this sandbox (git/ directory)";
+    reposBtn.addEventListener("click", () => {
+      if (openDetails.has(sb.id)) {
+        openDetails.delete(sb.id);
+      } else {
+        openDetails.add(sb.id);
+        void refreshRepos(sb);
+      }
+      renderList();
+    });
     const renameBtn = document.createElement("button");
     renameBtn.type = "button";
     renameBtn.className = "ghost";
@@ -122,10 +141,255 @@ function renderList() {
     delBtn.className = "ghost danger";
     delBtn.textContent = "Delete";
     delBtn.addEventListener("click", () => deleteSandbox(sb));
+    actionsTd.appendChild(reposBtn);
     actionsTd.appendChild(renameBtn);
     actionsTd.appendChild(delBtn);
     tr.appendChild(actionsTd);
     tbody.appendChild(tr);
+    if (openDetails.has(sb.id)) {
+      tbody.appendChild(buildDetailRow(sb));
+      void refreshRepos(sb);
+    }
+  }
+}
+
+// ---- repos panel: clone form + cloned-repo list (plan 1796827409303) -------
+
+function buildDetailRow(sb) {
+  const tr = document.createElement("tr");
+  tr.className = "sandbox-detail-row";
+  tr.dataset.id = sb.id;
+  const td = document.createElement("td");
+  td.colSpan = 4;
+  td.className = "sandbox-detail-cell";
+
+  const reposTable = document.createElement("table");
+  reposTable.className = "prs-table sandbox-repos-table";
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  for (const h of ["Repo", "Branch", "Remote", "Size", ""]) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = h;
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  reposTable.appendChild(thead);
+  const reposBody = document.createElement("tbody");
+  reposBody.className = "sandbox-repos-list";
+  reposTable.appendChild(reposBody);
+
+  const form = document.createElement("form");
+  form.className = "sandbox-clone-form";
+  const repoInput = document.createElement("input");
+  repoInput.type = "text";
+  repoInput.required = true;
+  repoInput.className = "sandbox-clone-repo";
+  repoInput.placeholder = "owner/repo or https://github.com/owner/repo";
+  repoInput.autocomplete = "off";
+  repoInput.spellcheck = false;
+  repoInput.title = "GitHub repo to clone (owner/repo or full https URL)";
+  const accountSel = document.createElement("select");
+  accountSel.className = "sandbox-clone-account";
+  accountSel.title = "GitHub account whose token is used (private repos need an account with access)";
+  void fillAccounts(accountSel);
+  const branchInput = document.createElement("input");
+  branchInput.type = "text";
+  branchInput.placeholder = "branch (default)";
+  branchInput.autocomplete = "off";
+  branchInput.spellcheck = false;
+  branchInput.title = "Branch to check out; empty = the repo's default branch";
+  const destInput = document.createElement("input");
+  destInput.type = "text";
+  destInput.placeholder = "local dir (repo name)";
+  destInput.autocomplete = "off";
+  destInput.spellcheck = false;
+  destInput.title = "Directory created under this sandbox's git/ (default: the repo name)";
+  const depthInput = document.createElement("input");
+  depthInput.type = "number";
+  depthInput.min = "0";
+  depthInput.value = "1";
+  depthInput.className = "sandbox-clone-depth";
+  depthInput.title = "Clone depth (--depth); 1 = shallow, 0 = full history";
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "primary";
+  submit.textContent = "Clone";
+  form.appendChild(repoInput);
+  form.appendChild(accountSel);
+  form.appendChild(branchInput);
+  form.appendChild(destInput);
+  form.appendChild(depthInput);
+  form.appendChild(submit);
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const repo = repoInput.value.trim();
+    if (!repo) return;
+    const depthRaw = Number(depthInput.value);
+    const depth = Number.isFinite(depthRaw) && depthRaw >= 0 ? Math.floor(depthRaw) : 1;
+    void cloneRepo(sb, {
+      repo,
+      account: accountSel.value || undefined,
+      branch: branchInput.value.trim() || undefined,
+      dest: destInput.value.trim() || undefined,
+      depth,
+    }, form);
+  });
+
+  const status = document.createElement("p");
+  status.className = "prs-status sandbox-detail-status";
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+
+  td.appendChild(reposTable);
+  td.appendChild(form);
+  td.appendChild(status);
+  tr.appendChild(td);
+  return tr;
+}
+
+function detailStatusEl(sb) {
+  return document.querySelector(
+    `tr.sandbox-detail-row[data-id="${CSS.escape(sb.id)}"] .sandbox-detail-status`,
+  );
+}
+
+function setDetailStatus(sb, message, isError) {
+  const el = detailStatusEl(sb);
+  if (!el) return;
+  el.textContent = message || "";
+  el.dataset.state = isError ? "error" : message ? "ok" : "";
+}
+
+async function fillAccounts(select) {
+  if (ghAccounts === null) {
+    try {
+      const body = await apiFetch(GH_ACCOUNTS_PATH, "GET");
+      ghAccounts = (body && body.accounts) || [];
+    } catch (_e) {
+      ghAccounts = [];
+    }
+  }
+  select.textContent = "";
+  if (!ghAccounts.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.disabled = true;
+    opt.textContent = "GitHub not configured";
+    select.appendChild(opt);
+    return;
+  }
+  for (const a of ghAccounts) {
+    const opt = document.createElement("option");
+    opt.value = a.name;
+    const label = a.username ? `${a.name} · ${a.username}` : a.name;
+    opt.textContent = a.is_default ? `${label} (default)` : label;
+    select.appendChild(opt);
+  }
+}
+
+async function cloneRepo(sb, values, form) {
+  const submit = form ? form.querySelector("button[type=\"submit\"]") : null;
+  if (submit) submit.disabled = true;
+  setDetailStatus(sb, `Cloning ${values.repo} into ${sb.name}/git/…`);
+  let message = null;
+  let isError = false;
+  try {
+    const body = await apiFetch(clonePath(sb.id), "POST", values);
+    const size = body.size_bytes != null ? ` — ${fmtSize(body.size_bytes)}` : "";
+    const dur = body.duration_ms != null ? ` in ${(body.duration_ms / 1000).toFixed(1)} s` : "";
+    message = `Cloned ${body.dest} (branch ${body.branch || "?"}) into ${sb.name}/git/${body.dest}${size}${dur}.`;
+    await refreshSandboxes();
+    await refreshRepos(sb);
+  } catch (err) {
+    const detail = err.data && (err.data.stderr || err.data.error)
+      ? `: ${err.data.stderr || err.data.error}`
+      : "";
+    message = `Clone failed${detail}`;
+    isError = true;
+  }
+  // Set after the refreshes: refreshSandboxes() re-renders the open
+  // detail row, which would wipe a status set beforehand.
+  setDetailStatus(sb, message, isError);
+  if (submit) submit.disabled = false;
+}
+
+async function refreshRepos(sb) {
+  const tbody = document.querySelector(
+    `tr.sandbox-detail-row[data-id="${CSS.escape(sb.id)}"] .sandbox-repos-list`,
+  );
+  if (!tbody) return;
+  try {
+    const body = await apiFetch(reposPath(sb.id), "GET");
+    renderRepos(tbody, sb, (body && body.data) || []);
+  } catch (err) {
+    tbody.textContent = "";
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    td.textContent = `Could not load repos: ${err.message}`;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+}
+
+function renderRepos(tbody, sb, repos) {
+  tbody.textContent = "";
+  if (!repos.length) {
+    const tr = document.createElement("tr");
+    tr.className = "sandbox-repos-empty";
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    td.textContent = "No repo cloned yet — use the form below (clones land in this sandbox's git/ directory).";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+  for (const r of repos) {
+    const tr = document.createElement("tr");
+    const destTd = document.createElement("td");
+    const code = document.createElement("code");
+    code.textContent = r.dest;
+    destTd.appendChild(code);
+    tr.appendChild(destTd);
+    const branchTd = document.createElement("td");
+    branchTd.textContent = r.branch || "—";
+    tr.appendChild(branchTd);
+    const remoteTd = document.createElement("td");
+    remoteTd.className = "sandbox-repo-remote";
+    remoteTd.textContent = r.remote || "—";
+    remoteTd.title = r.remote || "";
+    tr.appendChild(remoteTd);
+    const sizeTd = document.createElement("td");
+    sizeTd.textContent = fmtSize(r.size_bytes);
+    tr.appendChild(sizeTd);
+    const actionsTd = document.createElement("td");
+    actionsTd.className = "sandbox-actions-cell";
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "ghost danger";
+    delBtn.textContent = "Delete";
+    delBtn.addEventListener("click", () => deleteRepo(sb, r.dest));
+    actionsTd.appendChild(delBtn);
+    tr.appendChild(actionsTd);
+    tbody.appendChild(tr);
+  }
+}
+
+async function deleteRepo(sb, dest) {
+  const ok = await window.nagentConfirm(
+    `Delete the cloned repo “${dest}” (${sb.name}/git/${dest}) and ALL its files on the server? This is permanent.`,
+    { confirmLabel: "Delete" },
+  );
+  if (!ok) return;
+  setDetailStatus(sb, `Deleting ${dest} from ${sb.name}…`);
+  try {
+    await apiFetch(`${reposPath(sb.id)}/${encodeURIComponent(dest)}`, "DELETE");
+    await refreshSandboxes();
+    await refreshRepos(sb);
+    setDetailStatus(sb, `Deleted ${dest} from ${sb.name}.`);
+  } catch (err) {
+    setDetailStatus(sb, `Could not delete ${dest}: ${err.message}`, true);
   }
 }
 

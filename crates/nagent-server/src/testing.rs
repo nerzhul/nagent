@@ -341,7 +341,12 @@ impl AppStateBuilder {
             }),
             blueprints,
             sandboxes: self.auth_store.clone().and_then(|store| {
-                crate::sandboxes::build_sandboxes_state(&self.config.sandboxes, store)
+                crate::sandboxes::build_sandboxes_state(
+                    &self.config.sandboxes,
+                    store,
+                    self.credentials_key.clone(),
+                    &self.config.agents.github,
+                )
             }),
             config: self.config,
             #[cfg(feature = "mcp-agent")]

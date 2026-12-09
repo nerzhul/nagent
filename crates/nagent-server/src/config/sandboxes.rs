@@ -40,6 +40,47 @@ pub const DEFAULT_SANDBOX_GIT_WRITE_VERBS: &[&str] = &[
 /// Default per-user total disk quota across all sandboxes: 50 GiB.
 pub const DEFAULT_MAX_TOTAL_BYTES_PER_USER: u64 = 50 * 1024 * 1024 * 1024;
 
+/// Hosts the Sandboxes-tab clone (`POST /api/sandboxes/:id/clone`,
+/// plan 1796827409303) may fetch from. The clone URL is always
+/// rebuilt server-side as `https://<host>/<owner>/<repo>.git`, so
+/// this list is the only way to steer the clone source.
+pub const DEFAULT_GIT_CLONE_HOSTS: &[&str] = &["github.com"];
+
+/// Default per-clone timeout, milliseconds (plan 1796827409303).
+pub const DEFAULT_CLONE_TIMEOUT_MS: u64 = 120_000;
+
+/// Default cap on captured stdout / stderr per stream of one clone.
+pub const DEFAULT_MAX_CLONE_OUTPUT_BYTES: usize = 64 * 1024;
+
+/// `[sandboxes.git]` — knobs for the Sandboxes-tab GitHub clone (plan
+/// 1796827409303).
+#[derive(Debug, Clone)]
+pub struct SandboxesGitConfig {
+    /// Hosts the clone may fetch from. Env
+    /// `SANDBOXES_GIT_CLONE_HOSTS` (comma-separated). Default
+    /// `["github.com"]`.
+    pub clone_hosts: Vec<String>,
+    /// Per-clone timeout, milliseconds. Env
+    /// `SANDBOXES_GIT_CLONE_TIMEOUT_MS`. Default 120 000.
+    pub clone_timeout_ms: u64,
+    /// Cap on captured stdout / stderr per stream of one clone.
+    /// Env `SANDBOXES_GIT_MAX_CLONE_OUTPUT_BYTES`. Default 64 KiB.
+    pub max_clone_output_bytes: usize,
+}
+
+impl Default for SandboxesGitConfig {
+    fn default() -> Self {
+        Self {
+            clone_hosts: DEFAULT_GIT_CLONE_HOSTS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            clone_timeout_ms: DEFAULT_CLONE_TIMEOUT_MS,
+            max_clone_output_bytes: DEFAULT_MAX_CLONE_OUTPUT_BYTES,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SandboxesConfig {
     /// Master switch. Env `SANDBOXES_ENABLED`. Default `false`.
@@ -63,6 +104,8 @@ pub struct SandboxesConfig {
     /// Global exec lock: `Some(b)` overrides per-user prefs.
     /// Env `SANDBOXES_EXEC_ENABLED`.
     pub exec_enabled: Option<bool>,
+    /// `[sandboxes.git]` — GitHub clone from the Sandboxes tab.
+    pub git: SandboxesGitConfig,
 }
 
 impl Default for SandboxesConfig {
@@ -81,6 +124,7 @@ impl Default for SandboxesConfig {
                 .collect(),
             write_enabled: None,
             exec_enabled: None,
+            git: SandboxesGitConfig::default(),
         }
     }
 }
@@ -140,6 +184,28 @@ impl SandboxesConfig {
                 toml.exec_enabled,
                 "SANDBOXES_EXEC_ENABLED",
             )?,
+            git: {
+                let git_toml = toml.git.clone().unwrap_or_default();
+                SandboxesGitConfig {
+                    clone_hosts: resolve_csv(
+                        env_opt("SANDBOXES_GIT_CLONE_HOSTS").as_deref(),
+                        git_toml.clone_hosts,
+                        defaults.git.clone_hosts,
+                    ),
+                    clone_timeout_ms: resolve_primitive(
+                        env_opt("SANDBOXES_GIT_CLONE_TIMEOUT_MS").as_deref(),
+                        git_toml.clone_timeout_ms,
+                        defaults.git.clone_timeout_ms,
+                        "SANDBOXES_GIT_CLONE_TIMEOUT_MS",
+                    )?,
+                    max_clone_output_bytes: resolve_primitive(
+                        env_opt("SANDBOXES_GIT_MAX_CLONE_OUTPUT_BYTES").as_deref(),
+                        git_toml.max_clone_output_bytes,
+                        defaults.git.max_clone_output_bytes,
+                        "SANDBOXES_GIT_MAX_CLONE_OUTPUT_BYTES",
+                    )?,
+                }
+            },
         })
     }
 }
@@ -162,6 +228,28 @@ mod tests {
         assert!(cfg.allowed_commands.contains(&"git".to_string()));
         assert!(cfg.git_write_verbs.contains(&"clone".to_string()));
         assert!(!cfg.git_write_verbs.contains(&"push".to_string()));
+        assert_eq!(cfg.git.clone_hosts, vec!["github.com".to_string()]);
+        assert_eq!(cfg.git.clone_timeout_ms, DEFAULT_CLONE_TIMEOUT_MS);
+        assert_eq!(
+            cfg.git.max_clone_output_bytes,
+            DEFAULT_MAX_CLONE_OUTPUT_BYTES
+        );
+    }
+
+    #[test]
+    fn toml_git_subsection_parses() {
+        let toml = crate::config::file::TomlSandboxesConfig {
+            git: Some(crate::config::file::TomlSandboxesGitConfig {
+                clone_hosts: Some(vec!["github.example.com".into()]),
+                clone_timeout_ms: Some(5_000),
+                max_clone_output_bytes: Some(1024),
+            }),
+            ..Default::default()
+        };
+        let cfg = SandboxesConfig::from_env_with_toml(Some(&toml)).unwrap();
+        assert_eq!(cfg.git.clone_hosts, vec!["github.example.com".to_string()]);
+        assert_eq!(cfg.git.clone_timeout_ms, 5_000);
+        assert_eq!(cfg.git.max_clone_output_bytes, 1024);
     }
 
     #[test]

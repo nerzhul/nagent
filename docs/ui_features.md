@@ -166,11 +166,21 @@ or `AudioCapture` — only the DOM anchor changes.
   same pattern as the Stories / PRs tabs, including the
   persisted-mode fallback when the flag turns off.
 - Backed by `GET/POST /api/sandboxes`, `GET/PATCH/DELETE
-  /api/sandboxes/:id`. v1 is CRUD-only: create form
-  (`#sandbox-create-form`), a table (`#sandbox-list`) with name,
+  /api/sandboxes/:id`. The table (`#sandbox-list`) has name,
   size, creation date, inline rename and delete behind
   `window.nagentConfirm` (hard delete server-side). No file
   explorer, no preview.
+- **Repos panel** (plan 1796827409303): a "Repos" button per row
+  expands a detail row with the cloned git repos of that sandbox
+  (`GET /api/sandboxes/:id/repos`: dest, current branch, remote,
+  size, delete behind `window.nagentConfirm` via
+  `DELETE /api/sandboxes/:id/repos/:dest`) and a clone form
+  (`POST /api/sandboxes/:id/clone`: repo `owner/repo` or https URL,
+  GitHub account dropdown fed by `GET /api/integrations/github/accounts`,
+  optional branch, local dir under the sandbox's `git/` — default the
+  repo name — and `--depth`, default 1). The clone authenticates with
+  the saved GitHub account; the token never leaves the server
+  (temp `GIT_ASKPASS`, AGENTS.md §6).
 - **Composer pill** (`#chat-sandbox-wrap` / `#chat-sandbox`, next to
   `#chat-model-wrap` and `#chat-location-pill`): "No sandbox" + one
   entry per sandbox. The choice is persisted server-side on the chat
