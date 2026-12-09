@@ -412,7 +412,9 @@ otherwise). The sandbox lives in
 `crates/nagent-agents/src/agents/local_fs/sandbox.rs` and is
 fail-closed: `allowed_roots` empty = feature disabled **unless**
 `[sandboxes].enabled` (the descriptor table then registers the tools
-for sandbox-only use); the `root` argument must canonicalise to
+for sandbox-only use, and the per-call enabled check accepts the
+active sandbox root via the extended sandbox, so the sandbox path is
+never listed in `allowed_roots`); the `root` argument must canonicalise to
 exactly one allowed root (the active sandbox root is unioned in via
 `FsSandbox::extend`); the `path` argument is validated lexically (no
 `..`, no absolute paths, no components starting with `~` or `$`), checked

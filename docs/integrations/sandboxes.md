@@ -79,8 +79,11 @@ tools (plus `local_find` / `local_grep`); `local-write-agent` adds the
 write/delete tools; `local-exec-agent` adds `local_exec`. When
 `[sandboxes].enabled = true` the `local_*` agents register even with
 an empty `[agents.local_fs].allowed_roots` — they then only work
-inside an active sandbox. The cargo features must still be compiled
-in for the write/exec tools.
+inside an active sandbox. The per-call enabled check runs on the
+*extended* sandbox (operator `allowed_roots` ∪ the active sandbox
+root, `FsSandbox::extend` in `resolve_root_arg`), so the sandbox path
+must NOT be duplicated into `[agents.local_fs].allowed_roots`. The
+cargo features must still be compiled in for the write/exec tools.
 
 A server-side ephemeral system block tells the LLM the active sandbox
 root and that it may omit `root`:

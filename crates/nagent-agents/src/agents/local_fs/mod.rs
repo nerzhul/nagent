@@ -121,7 +121,10 @@ pub(crate) fn parse_common(args: &Value) -> Result<CommonArgs, AgentError> {
 /// sandbox the argument is required. An explicit `root` is validated
 /// against the *extended* sandbox (operator `allowed_roots` ∪ the
 /// active sandbox root), so passing the sandbox root explicitly keeps
-/// working.
+/// working. The "feature disabled" check also runs on the extended
+/// sandbox: with an active dev sandbox its root alone is enough, the
+/// operator does not have to list the sandbox base dir in
+/// [agents.local_fs].allowed_roots.
 pub(crate) fn resolve_root_arg(
     ctx: &crate::agents::UserContext,
     sandbox: &FsSandbox,
@@ -131,6 +134,13 @@ pub(crate) fn resolve_root_arg(
         Some(r) => sandbox.extend(r.to_path_buf()),
         None => sandbox.clone(),
     };
+    if !effective.is_enabled() {
+        return Err(AgentError::AgentFailed(
+            "local-fs is disabled: [agents.local_fs].allowed_roots is empty and no dev \
+             sandbox is active"
+                .into(),
+        ));
+    }
     match root {
         Some(r) => Ok((effective.clone(), effective.resolve_root(r)?)),
         None => match ctx.sandbox_root() {
@@ -144,10 +154,15 @@ pub(crate) fn resolve_root_arg(
     }
 }
 
-/// Shared "feature disabled" guard — the descriptor table refuses
-/// to register the agents when `allowed_roots` is empty, but a
-/// directly-constructed agent (tests, direct invoke) still fails
-/// closed with a clear error instead of reading the whole disk.
+/// "Feature disabled" guard for the no-sandbox path of `local_exec`
+/// (the fs read/write tools check the *effective* sandbox — operator
+/// roots ∪ active dev sandbox root — inside [`resolve_root_arg`]
+/// instead, so an active sandbox root suffices even when
+/// `allowed_roots` is empty). A directly-constructed agent (tests,
+/// direct invoke) still fails closed with a clear error instead of
+/// reading the whole disk. Gated on `local-exec-agent`: it is the
+/// only caller.
+#[cfg(feature = "local-exec-agent")]
 pub(crate) fn ensure_enabled(sandbox: &FsSandbox) -> Result<(), AgentError> {
     if sandbox.is_enabled() {
         Ok(())
@@ -250,7 +265,14 @@ pub(crate) fn roots_description(sandbox: &FsSandbox) -> String {
         .map(|r| format!("`{}`", r.display()))
         .collect::<Vec<_>>()
         .join(", ");
-    format!("One of the operator-configured allowed roots: {list}")
+    if list.is_empty() {
+        // The tools still register when [sandboxes] is on — the
+        // active dev sandbox root is then the only usable root.
+        "No operator-configured allowed roots; only the active dev sandbox root is usable"
+            .to_string()
+    } else {
+        format!("One of the operator-configured allowed roots: {list}")
+    }
 }
 
 /// LLM-facing description of the `root` parameter (plan 1796759253278):
@@ -758,6 +780,58 @@ mod tests {
         let (_e, root3) =
             resolve_root_arg(&ctx(), &sb, Some(&canonical.to_string_lossy())).unwrap();
         assert_eq!(root3, canonical);
+    }
+
+    #[test]
+    fn resolve_root_arg_allows_active_sandbox_with_empty_allowed_roots() {
+        // Operator configured NO allowed_roots ([sandboxes] on, so
+        // the tools still register): with an active dev sandbox the
+        // sandbox root alone must enable the effective sandbox — the
+        // sandbox path must NOT have to be listed in local-fs.
+        let fx = fixture();
+        let empty = FsSandbox::new(&LocalFsAgentConfig::default());
+        assert!(!empty.is_enabled());
+        let canonical = fx.root.canonicalize().unwrap();
+        let c = ctx_with_sandbox(&canonical);
+        let (extended, root) = resolve_root_arg(&c, &empty, None).unwrap();
+        assert_eq!(root, canonical);
+        assert!(extended.is_enabled());
+        assert!(extended.roots().contains(&canonical));
+        // Without an active sandbox the empty config still fails
+        // closed, with or without an explicit root argument.
+        let err = resolve_root_arg(&ctx(), &empty, None).unwrap_err();
+        assert!(err.to_string().contains("disabled"), "got {err}");
+        let err = resolve_root_arg(&ctx(), &empty, Some(&canonical.to_string_lossy())).unwrap_err();
+        assert!(err.to_string().contains("disabled"), "got {err}");
+    }
+
+    #[tokio::test]
+    async fn read_works_in_active_sandbox_with_empty_allowed_roots() {
+        // End-to-end version of the operator complaint: empty
+        // [agents.local_fs].allowed_roots + [sandboxes] enabled —
+        // `root` omitted resolves to the sandbox root and the read
+        // succeeds without any local-fs allowed_roots entry.
+        let fx = fixture();
+        let agent = ReadFileAgent::from_config(LocalFsAgentConfig::default());
+        let canonical = fx.root.canonicalize().unwrap();
+        let c = ctx_with_sandbox(&canonical);
+        let out = agent
+            .invoke(&c, json!({ "path": "src/main.rs" }))
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["ok"], true);
+        assert!(
+            v["data"]["content"].as_str().unwrap().contains("fn main"),
+            "got: {v}"
+        );
+        assert_eq!(v["data"]["root"], canonical.display().to_string());
+        // Same call without an active sandbox still fails closed.
+        let err = agent
+            .invoke(&ctx(), json!({ "path": "src/main.rs" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("disabled"), "got {err}");
     }
 
     #[test]

@@ -94,7 +94,11 @@ feature (part of `all-agents`); the write tools need the
 `all-agents`). All of them are only registered when
 `allowed_roots` is non-empty — an empty list disables the feature
 (the descriptor table refuses to register the tools, so the LLM
-never sees them).
+never sees them) **unless `[sandboxes].enabled` is true**: the tools
+then register for sandbox-only use, and the per-call enabled check
+runs on the extended sandbox (operator `allowed_roots` ∪ the active
+dev sandbox root), so a sandbox path never needs to be listed in
+`allowed_roots`. See `docs/integrations/sandboxes.md`.
 
 ## Behaviour notes
 

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::sandbox::{MAX_LIST_DEPTH, glob_match, is_binary_path};
 use super::{
-    LocalFs, confirm_reason, display_root, ensure_enabled, ok, parse_common, resolve_root_arg,
+    LocalFs, confirm_reason, display_root, ok, parse_common, resolve_root_arg,
     root_param_description,
 };
 use crate::LocalFsAgentConfig;
@@ -113,7 +113,6 @@ impl Agent for ListFilesAgent {
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
-        ensure_enabled(&self.inner.sandbox)?;
         let parsed = parse_common(&args)?;
         let (_sandbox, root) = resolve_root_arg(ctx, &self.inner.sandbox, parsed.root.as_deref())?;
         let max_files = self.inner.cfg.max_files.max(1);
