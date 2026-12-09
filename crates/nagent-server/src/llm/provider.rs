@@ -48,6 +48,18 @@ pub(crate) fn adapt_request_body(body: &mut Value, cfg: &LlmConfig) {
             if let (Some(mt), Some(obj)) = (max_tokens, body.as_object_mut()) {
                 obj.insert("max_tokens".into(), json!(mt));
             }
+            // OpenAI's `usage` object only shows up on a streamed
+            // response when the request asks for it. Asking costs one
+            // extra chunk and is what feeds the context-usage
+            // indicator; an upstream that ignores the field simply
+            // reports nothing and the indicator falls back to an
+            // estimate.
+            if let Some(obj) = body.as_object_mut() {
+                let opts = obj.entry("stream_options").or_insert_with(|| json!({}));
+                if let Some(opts) = opts.as_object_mut() {
+                    opts.entry("include_usage").or_insert(json!(true));
+                }
+            }
         }
     }
 }
@@ -277,6 +289,39 @@ mod tests {
         adapt_request_body(&mut b, &cfg);
         assert_eq!(b["options"], json!({"seed": 42}));
         assert!(b.get("max_tokens").is_none());
+        assert!(
+            b.get("stream_options").is_none(),
+            "ollama reports usage natively; no stream_options"
+        );
+    }
+
+    #[test]
+    fn non_ollama_requests_stream_usage() {
+        for provider in [
+            LlmProvider::OpenAiCompatible,
+            LlmProvider::Mistral,
+            LlmProvider::Anthropic,
+        ] {
+            let mut b = body();
+            adapt_request_body(&mut b, &cfg(provider));
+            assert_eq!(
+                b["stream_options"]["include_usage"],
+                json!(true),
+                "provider {provider:?} must ask for usage on the stream"
+            );
+        }
+    }
+
+    #[test]
+    fn caller_supplied_stream_options_survive() {
+        let mut b = body();
+        b["stream_options"] = json!({"include_usage": false});
+        adapt_request_body(&mut b, &cfg(LlmProvider::Mistral));
+        assert_eq!(
+            b["stream_options"]["include_usage"],
+            json!(false),
+            "an explicit caller value wins over our default"
+        );
     }
 
     #[test]

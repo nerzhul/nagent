@@ -30,6 +30,13 @@
 
 pub mod anthropic;
 pub mod client;
+/// History rewriting for context-window management: tool-call-aware
+/// unit grouping, shrink-drop and summary substitution.
+pub mod context_budget;
+/// Context-window resolution (config map → Ollama `/api/show` →
+/// llama.cpp `/slots` → `ollama_num_ctx`) backing the context-usage
+/// indicator and the auto-compaction threshold.
+pub mod context_window;
 /// Plan 1796156438437: optional JSONL tool-call debug log
 /// (`[llm].tool_debug_log_path`), written by the tool loop.
 pub mod debug_log;

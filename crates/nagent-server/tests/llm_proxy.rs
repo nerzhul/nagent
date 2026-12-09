@@ -121,6 +121,13 @@ async fn start_test_server_with_llm_and_system_prompt(
         max_tokens: None,
         tool_debug_log_path: None,
         tool_debug_max_field_bytes: 4096,
+        context_usage_in_ui: true,
+        auto_compact: true,
+        auto_compact_threshold_pct: 95,
+        compact_summary_max_tokens: 2048,
+        model_context_lengths: std::collections::BTreeMap::new(),
+        context_keep_last_messages: 8,
+        max_context_retries: 2,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -218,8 +225,21 @@ async fn forwards_sse_chunks_verbatim() {
     );
 
     let body = resp.text().await.expect("body");
+    let upstream_frames: String = body
+        .split("\n\n")
+        .filter(|frame| {
+            !frame.starts_with("event: context_usage")
+                && !frame.starts_with("event: context_compacted")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
     let expected = sse_body(&events);
-    assert_eq!(body, expected);
+    assert_eq!(
+        upstream_frames.trim_end_matches('\n'),
+        expected.trim_end_matches('\n'),
+        "upstream frames must be forwarded verbatim (server-synthesised \
+         context events are additive and filtered out here)"
+    );
 
     let captured_headers = captured.lock().await.take().expect("captured headers");
     let upstream_ct = captured_headers
@@ -558,6 +578,13 @@ async fn start_test_server_with_llm_ollama_predict(
         max_tokens: None,
         tool_debug_log_path: None,
         tool_debug_max_field_bytes: 4096,
+        context_usage_in_ui: true,
+        auto_compact: true,
+        auto_compact_threshold_pct: 95,
+        compact_summary_max_tokens: 2048,
+        model_context_lengths: std::collections::BTreeMap::new(),
+        context_keep_last_messages: 8,
+        max_context_retries: 2,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -614,6 +641,13 @@ async fn start_test_server_with_llm_ollama_ctx(
         max_tokens: None,
         tool_debug_log_path: None,
         tool_debug_max_field_bytes: 4096,
+        context_usage_in_ui: true,
+        auto_compact: true,
+        auto_compact_threshold_pct: 95,
+        compact_summary_max_tokens: 2048,
+        model_context_lengths: std::collections::BTreeMap::new(),
+        context_keep_last_messages: 8,
+        max_context_retries: 2,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -804,6 +838,13 @@ async fn start_test_server_with_llm_auth(
         max_tokens: None,
         tool_debug_log_path: None,
         tool_debug_max_field_bytes: 4096,
+        context_usage_in_ui: true,
+        auto_compact: true,
+        auto_compact_threshold_pct: 95,
+        compact_summary_max_tokens: 2048,
+        model_context_lengths: std::collections::BTreeMap::new(),
+        context_keep_last_messages: 8,
+        max_context_retries: 2,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1222,6 +1263,13 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
         max_tokens: None,
         tool_debug_log_path: None,
         tool_debug_max_field_bytes: 4096,
+        context_usage_in_ui: true,
+        auto_compact: true,
+        auto_compact_threshold_pct: 95,
+        compact_summary_max_tokens: 2048,
+        model_context_lengths: std::collections::BTreeMap::new(),
+        context_keep_last_messages: 8,
+        max_context_retries: 2,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1392,6 +1440,13 @@ async fn start_test_server_with_llm_and_agents(upstream_url: String) -> String {
         max_tokens: None,
         tool_debug_log_path: None,
         tool_debug_max_field_bytes: 4096,
+        context_usage_in_ui: true,
+        auto_compact: true,
+        auto_compact_threshold_pct: 95,
+        compact_summary_max_tokens: 2048,
+        model_context_lengths: std::collections::BTreeMap::new(),
+        context_keep_last_messages: 8,
+        max_context_retries: 2,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1559,6 +1614,13 @@ fn provider_test_cfg(upstream_url: String, provider: LlmProvider) -> LlmConfig {
         max_tokens: None,
         tool_debug_log_path: None,
         tool_debug_max_field_bytes: 4096,
+        context_usage_in_ui: true,
+        auto_compact: true,
+        auto_compact_threshold_pct: 95,
+        compact_summary_max_tokens: 2048,
+        model_context_lengths: std::collections::BTreeMap::new(),
+        context_keep_last_messages: 8,
+        max_context_retries: 2,
     }
 }
 
@@ -1936,4 +1998,88 @@ async fn mistral_recorded_tool_call_round_trips_through_tool_loop() {
         .iter()
         .any(|m| m["role"] == "tool" && m["tool_call_id"] == "call_m1" && m["content"].is_string());
     assert!(saw_tool_result, "round 1 must include the tool result");
+}
+
+async fn spawn_flaky_context_upstream(requests: Arc<tokio::sync::Mutex<Vec<Value>>>) -> String {
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post({
+            let requests = Arc::clone(&requests);
+            move |_headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+                let requests = Arc::clone(&requests);
+                async move {
+                    let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    let mut seen = requests.lock().await;
+                    seen.push(parsed);
+                    let call = seen.len();
+                    drop(seen);
+                    if call == 1 {
+                        return (
+                            StatusCode::BAD_REQUEST,
+                            [("content-type", "application/json")],
+                            r#"{"error":{"message":"This model's maximum context length is 128 tokens. However, your messages resulted in 900 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}"#.to_string(),
+                        );
+                    }
+                    let events = sse_body(&[
+                        r#"{"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"recovered"},"finish_reason":null}]}"#,
+                        r#"{"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":42,"completion_tokens":7}}"#,
+                    ]);
+                    (
+                        StatusCode::OK,
+                        [("content-type", "text/event-stream")],
+                        events,
+                    )
+                }
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn context_400_on_round_zero_surfaces_typed_error() {
+    let requests = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+    let upstream_url = spawn_flaky_context_upstream(Arc::clone(&requests)).await;
+    let (url, _) = start_test_server_with_llm(upstream_url, None).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{url}/v1/chat/completions"))
+        .header("content-type", "application/json")
+        .body(
+            serde_json::json!({
+                "model": "llama3.1",
+                "stream": true,
+                "messages": [{"role": "user", "content": "hi"}],
+            })
+            .to_string(),
+        )
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(
+        resp.status(),
+        StatusCode::BAD_REQUEST,
+        "round 0 must not auto-rewrite the client history"
+    );
+    assert_eq!(
+        resp.headers()
+            .get("x-error-type")
+            .and_then(|v| v.to_str().ok()),
+        Some("context_length_exceeded")
+    );
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["type"], "context_length_exceeded");
+    let hints = body["error"]["hints"].as_array().expect("hints array");
+    assert!(!hints.is_empty(), "the user needs actionable hints");
+    let encoded = body.to_string();
+    assert!(
+        !encoded.contains("\"code\"") && !encoded.contains("invalid_request_error"),
+        "only the extracted message may cross, not the upstream envelope: {encoded}"
+    );
 }

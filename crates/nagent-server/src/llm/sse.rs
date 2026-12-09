@@ -110,6 +110,15 @@ pub(crate) async fn drain_upstream_round(
     // or close the stream.
     let mut finish_reason: Option<String> = None;
 
+    // Prompt/completion sizes reported by the upstream, when it reports
+    // them at all. Three sources, in the order the wire exposes them:
+    // the OpenAI `usage` object (present only when the request carried
+    // `stream_options.include_usage`), and the flat `prompt_eval_count`
+    // / `eval_count` fields that both Ollama and llama-server append to
+    // their final stream chunk.
+    let mut prompt_tokens: Option<u64> = None;
+    let mut completion_tokens: Option<u64> = None;
+
     let mut sse = SseStream::new(idle_timeout, upstream_bytes);
     while let Some(event) = sse.next_event().await? {
         // The `[DONE]` sentinel is special: the client uses it to
@@ -142,12 +151,32 @@ pub(crate) async fn drain_upstream_round(
                 reasoning_chars,
                 finish_reason,
                 tool_calls: acc.into_sorted(),
+                prompt_tokens,
+                completion_tokens,
             });
         }
         let parsed: Value = match serde_json::from_str(&event.data) {
             Ok(v) => v,
             Err(_) => continue,
         };
+        if let Some(usage) = parsed.get("usage") {
+            prompt_tokens = usage
+                .get("prompt_tokens")
+                .and_then(Value::as_u64)
+                .or(prompt_tokens);
+            completion_tokens = usage
+                .get("completion_tokens")
+                .and_then(Value::as_u64)
+                .or(completion_tokens);
+        }
+        prompt_tokens = parsed
+            .get("prompt_eval_count")
+            .and_then(Value::as_u64)
+            .or(prompt_tokens);
+        completion_tokens = parsed
+            .get("eval_count")
+            .and_then(Value::as_u64)
+            .or(completion_tokens);
         if let Some(choices) = parsed.get("choices").and_then(|c| c.as_array()) {
             for choice in choices {
                 if let Some(delta) = choice.get("delta") {
@@ -178,6 +207,8 @@ pub(crate) async fn drain_upstream_round(
         reasoning_chars,
         finish_reason,
         tool_calls: acc.into_sorted(),
+        prompt_tokens,
+        completion_tokens,
     })
 }
 
@@ -191,6 +222,14 @@ pub(crate) struct RoundOutcome {
     pub(crate) reasoning_chars: usize,
     pub(crate) finish_reason: Option<String>,
     pub(crate) tool_calls: Vec<PendingToolCall>,
+    /// Prompt size of the round in tokens, as reported by the upstream.
+    /// `None` when the provider reports no usage at all (a server that
+    /// ignores `stream_options.include_usage`, an error frame before
+    /// the first chunk, …) — the tool loop then falls back to an
+    /// estimate rather than pretending to know.
+    pub(crate) prompt_tokens: Option<u64>,
+    /// Completion size of the round in tokens, when reported.
+    pub(crate) completion_tokens: Option<u64>,
 }
 
 /// SSE event we have parsed out of the upstream byte stream.
@@ -340,6 +379,59 @@ pub(crate) fn sse_tool_result_needs_approval(
         "content": payload,
     });
     format!("event: tool_result\ndata: {payload_json}\n\n")
+}
+
+/// Per-round context-usage frame. Emitted after every drained round so
+/// the chat header can render `ctx 12.4k / 32k · 38%`.
+///
+/// `pct` is absent when the window is unknown (the UI then shows tokens
+/// only), and `estimated` marks a value derived from `chars / 4` because
+/// the upstream reported no usage of its own.
+pub(crate) fn sse_context_usage_event(
+    prompt_tokens: u64,
+    completion_tokens: Option<u64>,
+    window: Option<u64>,
+    estimated: bool,
+) -> String {
+    let pct = window
+        .filter(|w| *w > 0)
+        .map(|w| ((prompt_tokens as f64 / w as f64) * 100.0).round() as u64);
+    let payload = json!({
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "window": window,
+        "pct": pct,
+        "estimated": estimated,
+    });
+    format!("event: context_usage\ndata: {payload}\n\n")
+}
+
+/// Announce that older history was replaced by a summary.
+pub(crate) fn sse_context_compacted_event(
+    before_units: usize,
+    after_units: usize,
+    prompt_tokens: Option<u64>,
+    window: Option<u64>,
+) -> String {
+    let payload = json!({
+        "before_units": before_units,
+        "after_units": after_units,
+        "prompt_tokens": prompt_tokens,
+        "window": window,
+    });
+    format!("event: context_compacted\ndata: {payload}\n\n")
+}
+
+/// Typed `error` frame for "the prompt does not fit". `error.type` lets
+/// the chat UI render hints instead of the raw upstream text.
+pub(crate) fn sse_context_exceeded_event(detail: &str, hints: &[&str]) -> String {
+    let payload = json!({
+        "error": "context_length_exceeded",
+        "type": "context_length_exceeded",
+        "detail": detail,
+        "hints": hints,
+    });
+    format!("event: error\ndata: {payload}\n\n")
 }
 
 pub(crate) fn sse_error_event(reason: &str, detail: &str) -> String {

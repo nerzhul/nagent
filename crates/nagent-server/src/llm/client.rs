@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use serde_json::Value;
 
 use crate::config::LlmConfig;
 
@@ -99,6 +100,12 @@ pub enum LlmError {
         /// is still actionable).
         available: Option<Vec<String>>,
     },
+    #[error("context length exceeded")]
+    ContextLengthExceeded {
+        /// The upstream's own message, already truncated. Never the raw
+        /// body: it can echo prompt content (AGENTS.md §6).
+        upstream_message: Option<String>,
+    },
     #[error("agents disabled on this server")]
     AgentsDisabled,
     #[error("agent `{0}` not found")]
@@ -155,6 +162,34 @@ impl IntoResponse for LlmError {
                 resp.headers_mut()
                     .entry(HeaderName::from_static("x-error-type"))
                     .or_insert(HeaderValue::from_static("model_not_found"));
+                resp
+            }
+            LlmError::ContextLengthExceeded { upstream_message } => {
+                // Same envelope as `ModelNotFound`: the chat UI keys off
+                // `error.type` and renders the hints instead of a wall of
+                // raw upstream JSON.
+                let payload = serde_json::json!({
+                    "error": {
+                        "type": "context_length_exceeded",
+                        "message": upstream_message
+                            .unwrap_or_else(|| "the request exceeds the upstream context window".to_string()),
+                        "hints": [
+                            "Start a new chat, or shorten the conversation.",
+                            "Raise the context window: `ollama_num_ctx` / `LLM_OLLAMA_NUM_CTX` / `OLLAMA_CONTEXT_LENGTH`.",
+                            "Or switch to a model with a larger context window.",
+                        ],
+                    }
+                });
+                let body = payload.to_string();
+                let mut resp = Response::builder()
+                    .status(StatusCode::BAD_REQUEST)
+                    .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+                    .header(header::CACHE_CONTROL, "no-store")
+                    .body(axum::body::Body::from(body))
+                    .expect("static response builder is valid");
+                resp.headers_mut()
+                    .entry(HeaderName::from_static("x-error-type"))
+                    .or_insert(HeaderValue::from_static("context_length_exceeded"));
                 resp
             }
             LlmError::AgentsDisabled => (StatusCode::NOT_FOUND, "agents disabled").into_response(),
@@ -254,6 +289,83 @@ pub(crate) fn detect_model_not_found(
     None
 }
 
+/// Detect a "the prompt does not fit the context window" upstream
+/// rejection and pull the upstream's own message out of the body.
+///
+/// Only HTTP 400 is considered: a 5xx during a long prompt is not a
+/// context problem, and every provider we speak to signals the
+/// over-long prompt with 400. The returned message is truncated to
+/// [`CONTEXT_MESSAGE_MAX_CHARS`] because some upstreams echo the whole
+/// prompt back in `error.message` — see AGENTS.md §6.
+///
+/// Recognized shapes:
+///
+/// 1. OpenAI / LM Studio: `error.code == "context_length_exceeded"`,
+///    or `error.type == "invalid_request_error"` whose message names
+///    the maximum context length.
+/// 2. Ollama / llama-server: a top-level `error` *string* naming the
+///    context window (`"the input length exceeds the context length"`,
+///    `"exceeds the available context size"`).
+/// 3. Anthropic: `invalid_request_error` with "prompt is too long".
+/// 4. Fallback: any 400 whose lowercased message contains one of
+///    [`CONTEXT_HINTS`] — the wording drifts between releases, so the
+///    keyword list is the durable part.
+pub(crate) fn detect_context_exceeded(status: StatusCode, body: &str) -> Option<String> {
+    if status != StatusCode::BAD_REQUEST {
+        return None;
+    }
+    let parsed: Value = serde_json::from_str(body).ok()?;
+    // Ollama historically sends `{"error":"<string>"}`; OpenAI-style
+    // upstreams send `{"error":{"message":…,"type":…,"code":…}}`.
+    let err = parsed.get("error")?;
+    let (message, kind, code) = match err {
+        Value::String(s) => (Some(s.as_str()), "", ""),
+        Value::Object(_) => (
+            err.get("message").and_then(|v| v.as_str()),
+            err.get("type").and_then(|v| v.as_str()).unwrap_or(""),
+            err.get("code").and_then(|v| v.as_str()).unwrap_or(""),
+        ),
+        _ => return None,
+    };
+    let message = message?;
+    let lower = message.to_ascii_lowercase();
+
+    let matched = code == "context_length_exceeded"
+        || (kind == "invalid_request_error"
+            && (lower.contains("maximum context length") || lower.contains("prompt is too long")))
+        || CONTEXT_HINTS.iter().any(|h| lower.contains(h));
+    if !matched {
+        return None;
+    }
+    Some(truncate_chars(message, CONTEXT_MESSAGE_MAX_CHARS))
+}
+
+/// Upper bound on the upstream message we carry to the client. The
+/// text is diagnostic, not data: a longer string is almost certainly
+/// the upstream echoing the request back.
+const CONTEXT_MESSAGE_MAX_CHARS: usize = 300;
+
+/// Substrings that identify an over-long prompt. Kept lowercase; the
+/// message is lowercased before matching.
+const CONTEXT_HINTS: &[&str] = &[
+    "context_length_exceeded",
+    "exceeds context window",
+    "exceeds the context length",
+    "exceeds the available context",
+    "maximum context length",
+    "context window of",
+    "prompt is too long",
+    "too many tokens",
+];
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(max).collect();
+    format!("{head}…")
+}
+
 fn extract_single_quoted_model_name(s: &str) -> Option<String> {
     let start = s.find("model '")? + "model '".len();
     let rest = &s[start..];
@@ -342,6 +454,86 @@ pub fn parse_chat_session_header(headers: &axum::http::HeaderMap) -> Option<uuid
     let raw = headers.get(CHAT_SESSION_HEADER)?;
     let s = raw.to_str().ok()?.trim();
     uuid::Uuid::parse_str(s).ok()
+}
+
+#[cfg(test)]
+mod tests_detect_context {
+    use super::*;
+
+    fn detect(body: &str) -> Option<String> {
+        detect_context_exceeded(StatusCode::BAD_REQUEST, body)
+    }
+
+    #[test]
+    fn detects_openai_context_length_exceeded_code() {
+        let body = r#"{"error":{"message":"This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
+        let msg = detect(body).expect("must match");
+        assert!(msg.contains("maximum context length"), "{msg}");
+    }
+
+    #[test]
+    fn detects_lm_studio_invalid_request_wording() {
+        let body = r#"{"error":{"message":"Trying to keep the first 4096 tokens when context overflows is not possible since the model's maximum context length is 1 tokens.","type":"invalid_request_error"}}"#;
+        assert!(detect(body).is_some());
+    }
+
+    #[test]
+    fn detects_ollama_error_string() {
+        let body = r#"{"error":"the input length exceeds the context length"}"#;
+        assert!(detect(body).is_some());
+    }
+
+    #[test]
+    fn detects_llama_server_wording() {
+        let body =
+            r#"{"error":"the request exceeds the available context size, try increasing it"}"#;
+        assert!(detect(body).is_some());
+    }
+
+    #[test]
+    fn detects_anthropic_prompt_too_long() {
+        let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}"#;
+        assert!(detect(body).is_some());
+    }
+
+    #[test]
+    fn detects_generic_too_many_tokens() {
+        let body = r#"{"error":{"message":"Too many tokens in the request"}}"#;
+        assert!(detect(body).is_some());
+    }
+
+    #[test]
+    fn rejects_model_not_found_400() {
+        let body = r#"{"error":{"message":"The model `foo` does not exist.","type":"invalid_request_error","code":"model_not_found"}}"#;
+        assert!(detect(body).is_none());
+    }
+
+    #[test]
+    fn rejects_non_400_status() {
+        let body = r#"{"error":{"message":"maximum context length exceeded"}}"#;
+        assert!(detect_context_exceeded(StatusCode::INTERNAL_SERVER_ERROR, body).is_none());
+        assert!(detect_context_exceeded(StatusCode::OK, body).is_none());
+    }
+
+    #[test]
+    fn rejects_non_json_and_shapeless_bodies() {
+        assert!(detect("upstream exploded").is_none());
+        assert!(detect(r#"{"detail":"nope"}"#).is_none());
+        assert!(detect(r#"{"error":{"message":"bad api key"}}"#).is_none());
+    }
+
+    #[test]
+    fn truncates_long_upstream_messages() {
+        let repeated = "context length ".repeat(200);
+        let body = serde_json::json!({"error": {"message": format!("exceeds context window: {repeated}")}}).to_string();
+        let msg = detect(&body).expect("must match");
+        assert!(
+            msg.chars().count() <= CONTEXT_MESSAGE_MAX_CHARS + 1,
+            "message must be truncated, got {} chars",
+            msg.chars().count()
+        );
+        assert!(msg.ends_with('…'));
+    }
 }
 
 #[cfg(test)]

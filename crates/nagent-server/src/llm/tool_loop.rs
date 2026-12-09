@@ -23,10 +23,15 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use bytes::Bytes;
 use serde_json::{Value, json};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::agents::{AgentRegistry, SecretSource, UserContext};
 use crate::config::LlmConfig;
+use crate::llm::context_budget::{
+    Budget, compacted_messages, estimate_prompt_tokens, messages_to_summarize, shrink_history,
+    split_units,
+};
+use crate::llm::context_window::resolve_context_window;
 use crate::llm::debug_log::{ToolDebugLog, obj as dbg_obj, tool_names};
 use crate::llm::discovered_tools::DiscoveredTools;
 use crate::llm::permission::{PermissionStore, approval_prompt, approval_prompt_json};
@@ -34,7 +39,8 @@ use crate::llm::prompt::SANDBOX_PINNED_LOCAL_TOOLS;
 use crate::llm::provider::adapt_request_body;
 use crate::llm::proxy::build_tools_for_round_opts;
 use crate::llm::sse::{
-    UpstreamByteStream, drain_upstream_round, sse_error_event, sse_round_paused,
+    UpstreamByteStream, drain_upstream_round, sse_context_compacted_event,
+    sse_context_exceeded_event, sse_context_usage_event, sse_error_event, sse_round_paused,
     sse_tool_call_event, sse_tool_result_event, sse_tool_result_needs_approval,
 };
 use nagent_agents::agents::{MemorySource, SandboxQuotaSource};
@@ -166,6 +172,89 @@ fn refusal_message_for_llm(name: &str, reason: &str) -> String {
 /// fixed context window. Set to `0` to disable the heuristic
 /// (the loop then closes the stream on truncation). See
 /// `docs/llm-configuration.md` for the full contract.
+/// System prompt handed to the summarizer during a compaction. The
+/// emphasis on verbatim paths/commands/errors is deliberate: a summary
+/// that paraphrases `/src/app/main.rs` or a stack trace makes the
+/// continued conversation useless.
+const COMPACTION_SYSTEM_PROMPT: &str = "You compress an ongoing assistant conversation into a \
+summary that lets the work continue without the original messages. Preserve VERBATIM every file \
+path, shell command, identifier, error text, numeric value, decision and user preference. Keep \
+open questions and the plan's current state. Use short structured bullets grouped by topic. Omit \
+small talk, greetings and anything already resolved. Do not invent facts and do not add \
+commentary about the summary itself.";
+
+/// Hints surfaced to the user when the prompt does not fit the window.
+const CONTEXT_EXCEEDED_HINTS: &[&str] = &[
+    "Start a new chat, or shorten the conversation.",
+    "Raise the context window: `ollama_num_ctx` / `LLM_OLLAMA_NUM_CTX` / `OLLAMA_CONTEXT_LENGTH`.",
+    "Or switch to a model with a larger context window.",
+];
+
+/// Ask the upstream to summarize `messages`, non-streaming. Returns
+/// `None` on any failure — the caller then falls back to shrink-drop.
+async fn summarize_history(
+    http: &reqwest::Client,
+    headers: &reqwest::header::HeaderMap,
+    url: &str,
+    body: &Value,
+    cfg: &LlmConfig,
+    messages: &[Value],
+) -> Option<String> {
+    let mut wire_messages: Vec<Value> = Vec::with_capacity(messages.len() + 1);
+    wire_messages.push(serde_json::json!({
+        "role": "system",
+        "content": COMPACTION_SYSTEM_PROMPT,
+    }));
+    wire_messages.extend(messages.iter().cloned());
+    let mut request = serde_json::json!({
+        "model": body.get("model").cloned().unwrap_or(Value::Null),
+        "messages": wire_messages,
+        "max_tokens": cfg.compact_summary_max_tokens,
+        "stream": false,
+    });
+    // The summarizer needs no tools, and offering them would let the
+    // model answer with a tool call instead of a summary.
+    if let Some(obj) = request.as_object_mut() {
+        obj.remove("tools");
+        obj.remove("tool_choice");
+    }
+    let wire_body = match crate::llm::anthropic::wire_format(cfg) {
+        crate::llm::anthropic::WireFormat::Anthropic => {
+            crate::llm::anthropic::to_anthropic_body(&request)
+        }
+        crate::llm::anthropic::WireFormat::OpenAi => request,
+    };
+    let resp = http
+        .post(url)
+        .headers(headers.clone())
+        .body(wire_body.to_string())
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let parsed: Value = resp.json().await.ok()?;
+    let text = parsed
+        .get("choices")?
+        .as_array()?
+        .first()?
+        .get("message")?
+        .get("content")?
+        .as_str()?
+        .trim()
+        .to_string();
+    if text.is_empty() { None } else { Some(text) }
+}
+
+fn body_messages(body: &Value) -> Vec<Value> {
+    body.get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_tool_loop(
     http: reqwest::Client,
@@ -252,6 +341,25 @@ pub(crate) async fn run_tool_loop(
     let mut search_only_streak: u32 = 0;
     let mut search_blocked = false;
     let mut current_stream: Option<UpstreamByteStream> = Some(first_stream);
+    // Context-window management. The window is resolved once per
+    // request: it cannot change mid-conversation, and probing costs an
+    // HTTP round-trip. `None` disables both the compaction heuristic
+    // and the `pct` field of the usage event.
+    let context_window = if llm_cfg.auto_compact || llm_cfg.context_usage_in_ui {
+        resolve_context_window(
+            body.get("model").and_then(Value::as_str).unwrap_or(""),
+            &llm_cfg,
+            &http,
+        )
+        .await
+    } else {
+        None
+    };
+    let budget = Budget {
+        keep_last: llm_cfg.context_keep_last_messages as usize,
+    };
+    let mut compactions_this_turn: u32 = 0;
+    let mut context_retries_left: u32 = llm_cfg.max_context_retries;
     info!(
         "tool loop: starting (max_rounds={max_rounds}, \
          max_auto_continues={max_auto_continues})"
@@ -323,7 +431,7 @@ pub(crate) async fn run_tool_loop(
                 if !upstream.status().is_success() {
                     let status = StatusCode::from_u16(upstream.status().as_u16())
                         .unwrap_or(StatusCode::BAD_GATEWAY);
-                    let body = upstream.text().await.unwrap_or_default();
+                    let error_body = upstream.text().await.unwrap_or_default();
                     warn!(%status, "upstream chat completion failed");
                     if let Some(dbg) = &tool_debug_log {
                         dbg.event(
@@ -334,14 +442,83 @@ pub(crate) async fn run_tool_loop(
                             dbg_obj(vec![
                                 ("outcome", json!("upstream_http_error")),
                                 ("status", json!(status.as_u16())),
-                                ("body", json!(&body)),
+                                ("body", json!(&error_body)),
                             ]),
                         );
+                    }
+                    // The bloat that overflowed the window in rounds 1+
+                    // is our own tool output, so we can recover: compact
+                    // once, then shrink-drop, then give up with the
+                    // typed error. The raw upstream body never reaches
+                    // the client (AGENTS.md §6) — only the extracted
+                    // message does.
+                    if let Some(upstream_message) =
+                        crate::llm::client::detect_context_exceeded(status, &error_body)
+                    {
+                        if context_retries_left > 0 {
+                            context_retries_left -= 1;
+                            let messages = body_messages(&body);
+                            let before_units = split_units(&messages).1.len();
+                            let mut recovered = false;
+                            if llm_cfg.auto_compact
+                                && compactions_this_turn < 3
+                                && let Some(to_summarize) = messages_to_summarize(&messages, budget)
+                                && let Some(summary) = summarize_history(
+                                    &http,
+                                    &headers,
+                                    &url,
+                                    &body,
+                                    &llm_cfg,
+                                    &to_summarize,
+                                )
+                                .await
+                                && let Some(rewritten) =
+                                    compacted_messages(&messages, budget, &summary)
+                            {
+                                body["messages"] = Value::Array(rewritten);
+                                compactions_this_turn += 1;
+                                recovered = true;
+                                let after_units = split_units(&body_messages(&body)).1.len();
+                                info!(
+                                    before_units,
+                                    after_units, "tool loop: reactive compaction after 400"
+                                );
+                                let _ = tx
+                                    .send(Ok(Bytes::from(sse_context_compacted_event(
+                                        before_units,
+                                        after_units,
+                                        None,
+                                        context_window,
+                                    ))))
+                                    .await;
+                            }
+                            if !recovered {
+                                recovered = shrink_history(&mut body, budget);
+                                info!(
+                                    before_units,
+                                    recovered, "tool loop: reactive shrink after 400"
+                                );
+                            }
+                            if recovered {
+                                // Reopen the round with the rewritten
+                                // history: the next iteration sees
+                                // `current_stream == None`.
+                                continue;
+                            }
+                        }
+                        let _ = tx
+                            .send(Ok(Bytes::from(sse_context_exceeded_event(
+                                &upstream_message,
+                                CONTEXT_EXCEEDED_HINTS,
+                            ))))
+                            .await;
+                        let _ = tx.send(Ok(Bytes::from_static(b"data: [DONE]\n\n"))).await;
+                        return;
                     }
                     let _ = tx
                         .send(Ok(Bytes::from(sse_error_event(
                             "upstream error",
-                            &format!("status {status}: {body}"),
+                            &format!("status {status}: {error_body}"),
                         ))))
                         .await;
                     let _ = tx.send(Ok(Bytes::from_static(b"data: [DONE]\n\n"))).await;
@@ -441,6 +618,67 @@ pub(crate) async fn run_tool_loop(
                     ),
                 ]),
             );
+        }
+
+        // Context-usage indicator. The upstream's own count is
+        // authoritative; when it reports none we fall back to a
+        // `chars / 4` estimate and flag it so the UI renders "~".
+        let (prompt_tokens, estimated) = match outcome.prompt_tokens {
+            Some(t) => (t, false),
+            None => (estimate_prompt_tokens(&body["messages"]), true),
+        };
+        if llm_cfg.context_usage_in_ui {
+            let _ = tx
+                .send(Ok(Bytes::from(sse_context_usage_event(
+                    prompt_tokens,
+                    outcome.completion_tokens,
+                    context_window,
+                    estimated,
+                ))))
+                .await;
+        }
+
+        // Proactive compaction: the NEXT round would land at or above
+        // the configured share of the window, so summarize the older
+        // units now instead of waiting for the upstream to reject it.
+        if llm_cfg.auto_compact
+            && !estimated
+            && compactions_this_turn < 3
+            && let Some(window) = context_window
+            && window > 0
+            && prompt_tokens * 100 >= (llm_cfg.auto_compact_threshold_pct as u64) * window
+        {
+            let messages = body_messages(&body);
+            let before_units = split_units(&messages).1.len();
+            if let Some(to_summarize) = messages_to_summarize(&messages, budget)
+                && let Some(summary) =
+                    summarize_history(&http, &headers, &url, &body, &llm_cfg, &to_summarize).await
+                && let Some(rewritten) = compacted_messages(&messages, budget, &summary)
+            {
+                body["messages"] = Value::Array(rewritten);
+                compactions_this_turn += 1;
+                let after_units = split_units(&body_messages(&body)).1.len();
+                info!(
+                    before_units,
+                    after_units,
+                    prompt_tokens,
+                    window,
+                    "tool loop: proactive compaction at threshold"
+                );
+                let _ = tx
+                    .send(Ok(Bytes::from(sse_context_compacted_event(
+                        before_units,
+                        after_units,
+                        Some(prompt_tokens),
+                        context_window,
+                    ))))
+                    .await;
+            } else {
+                debug!(
+                    before_units,
+                    prompt_tokens, window, "tool loop: proactive compaction skipped"
+                );
+            }
         }
 
         if outcome.tool_calls.is_empty() {

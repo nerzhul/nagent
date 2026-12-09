@@ -20,6 +20,7 @@ import { toWireMessages } from "/static/chat-fork-core.js";
 import { getTtsSettings, sanitizeForTts } from "/static/chat/tts.js";
 import { createLiveReasoningBlock } from "/static/chat/reasoning.js";
 import { currentSandboxIdForSend } from "/static/sandboxes-view.js";
+import { clearContextUsage, setContextUsage } from "/static/chat/context-pill.js";
 
 const appendBubble = (...a) => chatRuntime.deps.appendBubble(...a);
 const appendError = (...a) => chatRuntime.deps.appendError(...a);
@@ -42,6 +43,25 @@ const getAudioCapture = () => chatRuntime.deps.getAudioCapture?.();
 const getOrCreateTtsPlayer = () => chatRuntime.deps.getOrCreateTtsPlayer();
 
 function inflight() { return chatRuntime.inflight; }
+
+function appendContextOrGenericError(evt) {
+  if (evt?.type === "context_length_exceeded" || evt?.error === "context_length_exceeded") {
+    const parts = [evt.detail || "The conversation no longer fits the model's context window."];
+    if (Array.isArray(evt.hints) && evt.hints.length) {
+      parts.push("What you can do:\n" + evt.hints.map((h) => "- " + h).join("\n"));
+    }
+    appendError(parts.join("\n\n"));
+    return;
+  }
+  appendError(evt?.detail || evt?.error || "agent loop error");
+}
+
+function markContextCompacted(stats) {
+  const before = Number(stats?.before_units);
+  const after = Number(stats?.after_units);
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return;
+  appendError(`[context] earlier messages compacted into a summary (${before} → ${after} units)`);
+}
 
 const inputEl = () => $("chat-input");
 const modelEl = () => $("chat-model");
@@ -217,9 +237,29 @@ export async function streamReply(sessionId, userText, opts = {}) {
           if (dataPayload) {
             try {
               const evt = JSON.parse(dataPayload.trim());
-              appendError(evt?.detail || evt?.error || "agent loop error");
+              appendContextOrGenericError(evt);
             } catch (_e) {
               appendError("agent loop error");
+            }
+          }
+          continue;
+        }
+        if (currentEventName === "context_usage") {
+          if (dataPayload) {
+            try {
+              setContextUsage(JSON.parse(dataPayload.trim()));
+            } catch (e) {
+              console.warn("context_usage parse failed:", e, dataPayload);
+            }
+          }
+          continue;
+        }
+        if (currentEventName === "context_compacted") {
+          if (dataPayload) {
+            try {
+              markContextCompacted(JSON.parse(dataPayload.trim()));
+            } catch (e) {
+              console.warn("context_compacted parse failed:", e, dataPayload);
             }
           }
           continue;

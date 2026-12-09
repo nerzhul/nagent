@@ -1064,6 +1064,66 @@ select, input[type="checkbox"] {
   font-size: 0.85rem;
 }
 
+.chat-context-pill {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elev);
+  color: var(--fg-mute);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-context-pill[hidden] {
+  display: none;
+}
+
+.chat-context-pill[data-tone="warn"] {
+  border-color: #d29922;
+  color: #e3b341;
+}
+
+.chat-context-pill[data-tone="critical"] {
+  border-color: #da3633;
+  color: #ff7b72;
+}
+
+.chat-context-pill-text {
+  display: block;
+  line-height: 1.2;
+}
+
+.chat-context-pill-bar {
+  display: block;
+  width: 100%;
+  min-width: 3.5rem;
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  overflow: hidden;
+}
+
+.chat-context-pill-bar > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 180ms ease-out;
+}
+
+.chat-context-pill[data-tone="warn"] .chat-context-pill-bar > span {
+  background: #d29922;
+}
+
+.chat-context-pill[data-tone="critical"] .chat-context-pill-bar > span {
+  background: #da3633;
+}
+
+
 .chat-model select {
   padding: 0.3rem 0.4rem;
   background: var(--bg-elev);

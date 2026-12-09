@@ -429,3 +429,106 @@ The loop closes when:
   render a friendly bubble ("the model kept reasoning after
   32 auto-continues without producing an answer; try a shorter
   question or a different model").
+
+## Context-window management
+
+Three features share one set of knobs: the header indicator, the
+proactive compaction at 95%, and the recovery path for a
+`context_length_exceeded` 400. All are off when the window size cannot
+be determined.
+
+### Where the window size comes from
+
+`resolve_context_window` probes in this order and caches the answer for
+5 minutes per model. Every probe has a 3 s timeout and degrades to
+"unknown" on failure.
+
+1. `[llm.model_context_lengths]` — exact model id, then prefix match
+   (so `"qwen3.5:35b" = 32768` also covers `internal/qwen3.5:35b`).
+2. Ollama-native → `POST {base_url}/api/show`, reading the
+   `*.context_length` entry of `model_info`.
+3. llama.cpp / llama-server → `GET {base_url}/slots`, taking the
+   largest `n_ctx` (non-llama servers answer 404 → unknown).
+4. `[llm].ollama_num_ctx`, when the operator pinned it.
+
+Mistral and Anthropic have no probe: set the map explicitly if you want
+the indicator and compaction there.
+
+### The header indicator
+
+After every drained round the tool loop emits an SSE
+`event: context_usage` frame:
+
+```json
+{"prompt_tokens": 12400, "completion_tokens": 512, "window": 32768, "pct": 38, "estimated": false}
+```
+
+The chat header renders it next to the model picker as
+`ctx 12.4k / 32k · 38%` with a thin bar: neutral below 80%, amber at
+80–95%, red at or above 95%. When `window` is unknown the percentage and
+the bar are omitted; when `estimated` is true (the upstream reported no
+usage and the value is a `chars / 4` estimate) the number is prefixed
+with `~`. `context_usage_in_ui = false`, env
+`LLM_CONTEXT_USAGE_IN_UI`, stops the event entirely.
+
+Non-Ollama providers get `"stream_options": {"include_usage": true}`
+injected into their request so the upstream emits the `usage` object at
+all; an explicit value from the caller wins. Ollama and llama-server
+always report `prompt_eval_count` / `eval_count` on their final chunk,
+so they need nothing extra.
+
+### Proactive compaction at the threshold
+
+After each round, if `auto_compact` is on, the window is known and the
+round was **not** estimated, and `prompt_tokens * 100 >=
+auto_compact_threshold_pct * window`, the loop summarizes the older
+history before opening the next round — instead of waiting for the
+upstream to reject it. At most 3 compactions happen per user turn.
+
+The summarizer is a non-streaming request to the same model with
+`tools` stripped and `max_tokens = compact_summary_max_tokens`. Its
+system prompt requires verbatim preservation of file paths, commands,
+identifiers, error texts, decisions and user preferences; small talk is
+dropped. The rewritten history is: every leading `system` message, one
+new `system` message carrying the summary, then the last
+`context_keep_last_messages` units **verbatim**. An
+`event: context_compacted` frame reports `before_units` / `after_units`.
+
+### A unit is not a message
+
+History is rewritten in units, never in bare messages. An `assistant`
+message carrying `tool_calls` is glued to the `role: "tool"` messages
+that answer it; dropping one without the other makes the upstream reject
+the next request with "tool message without a preceding tool_call".
+Every other message is a unit of its own, and leading `system` messages
+are never dropped or summarized.
+
+### Recovering from a 400
+
+Round 0 sends the history the client built, so the proxy does not
+rewrite it: a `context_length_exceeded` 400 there becomes a structured
+error (`error.type = "context_length_exceeded"` plus `hints`, HTTP 400,
+`x-error-type` header) and the user decides.
+
+From round 1 onward the bloat is our own tool output, so the loop
+recovers on its own, up to `max_context_retries` times per 400:
+compact once (when `auto_compact` is on), then shrink-drop down to
+`context_keep_last_messages` units, then give up with the typed SSE
+error (`event: error`, `type: context_length_exceeded`, `hints`). The
+raw upstream body is never forwarded — only the extracted message,
+truncated to 300 characters.
+
+### Knobs
+
+| TOML key | Env var | Default | Range |
+| --- | --- | --- | --- |
+| `[llm].context_usage_in_ui` | `LLM_CONTEXT_USAGE_IN_UI` | `true` | bool |
+| `[llm].auto_compact` | `LLM_AUTO_COMPACT` | `true` | bool |
+| `[llm].auto_compact_threshold_pct` | `LLM_AUTO_COMPACT_THRESHOLD_PCT` | `95` | 1–100 |
+| `[llm].compact_summary_max_tokens` | `LLM_COMPACT_SUMMARY_MAX_TOKENS` | `2048` | 128–32768 |
+| `[llm].context_keep_last_messages` | `LLM_CONTEXT_KEEP_LAST_MESSAGES` | `8` | 2–64 |
+| `[llm].max_context_retries` | `LLM_MAX_CONTEXT_RETRIES` | `2` | 0–5 |
+| `[llm.model_context_lengths]` | `LLM_MODEL_CONTEXT_LENGTHS` (JSON object) | empty | — |
+
+Env wins over TOML, which wins over the default, like every other
+`[llm]` key.

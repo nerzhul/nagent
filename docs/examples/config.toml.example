@@ -128,6 +128,15 @@
 # tool_debug_max_field_bytes = 4096        # per-string truncation cap for that trace, clamped 256..=1048576 (env LLM_TOOL_DEBUG_MAX_FIELD_BYTES)
 # ollama_num_predict = 2048                # Ollama-specific per-response generation cap (in tokens) forwarded as options.num_predict; 2048 for 9B reasoners, 4096 for 32B+ (see docs/llm-configuration.md). On non-Ollama providers this knob is forwarded as top-level max_tokens when max_tokens is unset
 # ollama_num_ctx = 32768                   # Ollama-specific context-window size forwarded as options.num_ctx; 32768 for 9B-14B reasoners, 65536 for 32B+ (see docs/llm-configuration.md); the whole `options` object is stripped on non-Ollama providers
+# context_usage_in_ui = true               # show the "ctx 12.4k / 32k · 38%" pill in the chat header (env LLM_CONTEXT_USAGE_IN_UI)
+# auto_compact = true                      # summarize older history once a round reaches auto_compact_threshold_pct of the window (env LLM_AUTO_COMPACT)
+# auto_compact_threshold_pct = 95          # fill ratio that triggers a proactive compaction, 1..=100 (env LLM_AUTO_COMPACT_THRESHOLD_PCT)
+# compact_summary_max_tokens = 2048        # token cap for the generated summary, 128..=32768 (env LLM_COMPACT_SUMMARY_MAX_TOKENS)
+# context_keep_last_messages = 8           # most-recent conversation units kept verbatim when shrinking/compacting, 2..=64 (env LLM_CONTEXT_KEEP_LAST_MESSAGES)
+# max_context_retries = 2                  # compact/shrink attempts after a context_length_exceeded 400, 0..=5 (env LLM_MAX_CONTEXT_RETRIES)
+# [llm.model_context_lengths]              # per-model window sizes, exact id or prefix match; skips the upstream probe (env LLM_MODEL_CONTEXT_LENGTHS as a JSON object)
+# "qwen3.5:35b" = 32768
+# "mistral-small-latest" = 131072
 
 # `web_fetch` agent — sandbox + transfer knobs
 # [agents.web_fetch]

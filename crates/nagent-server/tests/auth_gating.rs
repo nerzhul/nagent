@@ -291,5 +291,12 @@ fn _suppress_unused_warnings() {
         max_tokens: None,
         tool_debug_log_path: None,
         tool_debug_max_field_bytes: 4096,
+        context_usage_in_ui: true,
+        auto_compact: true,
+        auto_compact_threshold_pct: 95,
+        compact_summary_max_tokens: 2048,
+        model_context_lengths: std::collections::BTreeMap::new(),
+        context_keep_last_messages: 8,
+        max_context_retries: 2,
     };
 }

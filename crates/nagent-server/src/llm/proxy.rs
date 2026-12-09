@@ -630,6 +630,16 @@ pub async fn chat_completions(
             });
         }
 
+        // The prompt does not fit the upstream window. Round 0 has no
+        // history of our own to rewrite (the client sent it), so the
+        // caller decides: we only turn the raw 400 into a structured
+        // error carrying actionable hints.
+        if let Some(upstream_message) = crate::llm::client::detect_context_exceeded(status, &body) {
+            return Err(LlmError::ContextLengthExceeded {
+                upstream_message: Some(upstream_message),
+            });
+        }
+
         return Err(LlmError::Upstream { status, body });
     }
     let first_stream: crate::llm::sse::UpstreamByteStream =

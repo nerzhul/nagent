@@ -382,6 +382,38 @@ pub struct TomlLlmConfig {
     /// both are set. When both `max_tokens` and `ollama_num_predict`
     /// are set on a non-Ollama provider, `max_tokens` wins.
     pub max_tokens: Option<u32>,
+    /// Whether the chat header shows the context-usage pill
+    /// (`ctx 12.4k / 32k · 38%`) fed by the `context_usage` SSE
+    /// event. Mirrors the `LLM_CONTEXT_USAGE_IN_UI` env var; env wins
+    /// when both are set. Defaults to `true`.
+    pub context_usage_in_ui: Option<bool>,
+    /// Whether the tool loop proactively compacts older history into a
+    /// summary once a round lands at or above
+    /// `auto_compact_threshold_pct` of the context window. Mirrors
+    /// `LLM_AUTO_COMPACT`. Defaults to `true`.
+    pub auto_compact: Option<bool>,
+    /// Fill ratio (percent of the context window) that triggers a
+    /// proactive compaction. Mirrors `LLM_AUTO_COMPACT_THRESHOLD_PCT`.
+    /// Defaults to `95`.
+    pub auto_compact_threshold_pct: Option<u32>,
+    /// Token cap for the summary produced by a compaction call.
+    /// Mirrors `LLM_COMPACT_SUMMARY_MAX_TOKENS`. Defaults to `2048`.
+    pub compact_summary_max_tokens: Option<u32>,
+    /// Per-model context-window sizes, keyed by exact model id or by
+    /// prefix (so `qwen3.5:35b` matches `internal/qwen3.5:35b`).
+    /// Consulted before probing the upstream. Mirrors
+    /// `LLM_MODEL_CONTEXT_LENGTHS` (a JSON object) when that env var
+    /// is set; env wins when both are set. Empty by default.
+    #[serde(default)]
+    pub model_context_lengths: std::collections::BTreeMap<String, u64>,
+    /// Number of most-recent conversation units kept verbatim when the
+    /// history is shrunk or compacted. Mirrors
+    /// `LLM_CONTEXT_KEEP_LAST_MESSAGES`. Defaults to `8`.
+    pub context_keep_last_messages: Option<u32>,
+    /// How many compact/shrink recovery attempts the tool loop makes
+    /// after a `context_length_exceeded` 400 before giving up with the
+    /// typed error. Mirrors `LLM_MAX_CONTEXT_RETRIES`. Defaults to `2`.
+    pub max_context_retries: Option<u32>,
 }
 
 /// Agent master switches + per-tool sub-tables.
@@ -1487,6 +1519,23 @@ fn merge_toml_llm(
             ollama_num_predict: l.ollama_num_predict.or(e.ollama_num_predict),
             ollama_num_ctx: l.ollama_num_ctx.or(e.ollama_num_ctx),
             max_tokens: l.max_tokens.or(e.max_tokens),
+            context_usage_in_ui: l.context_usage_in_ui.or(e.context_usage_in_ui),
+            auto_compact: l.auto_compact.or(e.auto_compact),
+            auto_compact_threshold_pct: l
+                .auto_compact_threshold_pct
+                .or(e.auto_compact_threshold_pct),
+            compact_summary_max_tokens: l
+                .compact_summary_max_tokens
+                .or(e.compact_summary_max_tokens),
+            model_context_lengths: if l.model_context_lengths.is_empty() {
+                e.model_context_lengths.clone()
+            } else {
+                l.model_context_lengths.clone()
+            },
+            context_keep_last_messages: l
+                .context_keep_last_messages
+                .or(e.context_keep_last_messages),
+            max_context_retries: l.max_context_retries.or(e.max_context_retries),
         }),
     }
 }

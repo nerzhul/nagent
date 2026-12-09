@@ -408,6 +408,46 @@ pub struct LlmConfig {
     /// `256..=1048576`. Only meaningful when `tool_debug_log_path` is
     /// set.
     pub tool_debug_max_field_bytes: u32,
+    /// Whether the chat header shows the context-usage pill fed by the
+    /// `context_usage` SSE event. Env var `LLM_CONTEXT_USAGE_IN_UI`,
+    /// TOML key `[llm].context_usage_in_ui`. Defaults to `true`; the
+    /// tool loop simply stops emitting the event when `false`, so the
+    /// pill never renders.
+    pub context_usage_in_ui: bool,
+    /// Whether the tool loop compacts older history into a summary once
+    /// a round reaches `auto_compact_threshold_pct` of the context
+    /// window (proactive), and on a `context_length_exceeded` 400
+    /// (reactive). Env var `LLM_AUTO_COMPACT`, TOML key
+    /// `[llm].auto_compact`. Defaults to `true`.
+    pub auto_compact: bool,
+    /// Fill ratio, in percent of the context window, that triggers a
+    /// proactive compaction. Env var
+    /// `LLM_AUTO_COMPACT_THRESHOLD_PCT`, TOML key
+    /// `[llm].auto_compact_threshold_pct`. Defaults to `95`, clamped to
+    /// `1..=100`.
+    pub auto_compact_threshold_pct: u32,
+    /// Token cap for the summary produced by a compaction call. Env var
+    /// `LLM_COMPACT_SUMMARY_MAX_TOKENS`, TOML key
+    /// `[llm].compact_summary_max_tokens`. Defaults to `2048`.
+    pub compact_summary_max_tokens: u32,
+    /// Per-model context-window sizes, keyed by exact model id or by
+    /// prefix (`qwen3.5:35b` matches `internal/qwen3.5:35b`). Consulted
+    /// before any upstream probe. Env var
+    /// `LLM_MODEL_CONTEXT_LENGTHS` (a JSON object), TOML table
+    /// `[llm.model_context_lengths]`. Empty by default.
+    pub model_context_lengths: std::collections::BTreeMap<String, u64>,
+    /// Number of most-recent conversation units kept verbatim when the
+    /// history is shrunk or compacted. Env var
+    /// `LLM_CONTEXT_KEEP_LAST_MESSAGES`, TOML key
+    /// `[llm].context_keep_last_messages`. Defaults to `8`, clamped to
+    /// `2..=64`.
+    pub context_keep_last_messages: u32,
+    /// Compact/shrink recovery attempts allowed after a
+    /// `context_length_exceeded` 400 before the typed error is sent.
+    /// Env var `LLM_MAX_CONTEXT_RETRIES`, TOML key
+    /// `[llm].max_context_retries`. Defaults to `2`, clamped to
+    /// `0..=5`.
+    pub max_context_retries: u32,
 }
 
 impl Default for LlmConfig {
@@ -437,6 +477,13 @@ impl Default for LlmConfig {
             max_tokens: None,
             tool_debug_log_path: None,
             tool_debug_max_field_bytes: 4096,
+            context_usage_in_ui: true,
+            auto_compact: true,
+            auto_compact_threshold_pct: 95,
+            compact_summary_max_tokens: 2048,
+            model_context_lengths: std::collections::BTreeMap::new(),
+            context_keep_last_messages: 8,
+            max_context_retries: 2,
         }
     }
 }
@@ -623,6 +670,61 @@ impl LlmConfig {
             "LLM_TOOL_DEBUG_MAX_FIELD_BYTES",
         )?
         .clamp(256, 1_048_576);
+        let context_usage_in_ui = resolve_primitive(
+            env_opt("LLM_CONTEXT_USAGE_IN_UI").as_deref(),
+            toml.context_usage_in_ui,
+            defaults.context_usage_in_ui,
+            "LLM_CONTEXT_USAGE_IN_UI",
+        )?;
+        let auto_compact = resolve_primitive(
+            env_opt("LLM_AUTO_COMPACT").as_deref(),
+            toml.auto_compact,
+            defaults.auto_compact,
+            "LLM_AUTO_COMPACT",
+        )?;
+        let auto_compact_threshold_pct = resolve_primitive(
+            env_opt("LLM_AUTO_COMPACT_THRESHOLD_PCT").as_deref(),
+            toml.auto_compact_threshold_pct,
+            defaults.auto_compact_threshold_pct,
+            "LLM_AUTO_COMPACT_THRESHOLD_PCT",
+        )?
+        .clamp(1, 100);
+        let compact_summary_max_tokens = resolve_primitive(
+            env_opt("LLM_COMPACT_SUMMARY_MAX_TOKENS").as_deref(),
+            toml.compact_summary_max_tokens,
+            defaults.compact_summary_max_tokens,
+            "LLM_COMPACT_SUMMARY_MAX_TOKENS",
+        )?
+        .clamp(128, 32_768);
+        let context_keep_last_messages = resolve_primitive(
+            env_opt("LLM_CONTEXT_KEEP_LAST_MESSAGES").as_deref(),
+            toml.context_keep_last_messages,
+            defaults.context_keep_last_messages,
+            "LLM_CONTEXT_KEEP_LAST_MESSAGES",
+        )?
+        .clamp(2, 64);
+        let max_context_retries = resolve_primitive(
+            env_opt("LLM_MAX_CONTEXT_RETRIES").as_deref(),
+            toml.max_context_retries,
+            defaults.max_context_retries,
+            "LLM_MAX_CONTEXT_RETRIES",
+        )?
+        .clamp(0, 5);
+        // The env var carries a JSON object; TOML carries the table
+        // directly. Env wins wholesale when it parses (a partial merge
+        // would make "which key won" unpredictable for the operator).
+        let model_context_lengths = match env_opt("LLM_MODEL_CONTEXT_LENGTHS") {
+            Some(raw) if !raw.trim().is_empty() => serde_json::from_str::<
+                std::collections::BTreeMap<String, u64>,
+            >(&raw)
+            .map_err(|e| {
+                ConfigError::Invalid(format!(
+                    "LLM_MODEL_CONTEXT_LENGTHS must be a JSON object of model name to token \
+                     count: {e}"
+                ))
+            })?,
+            _ => toml.model_context_lengths.clone(),
+        };
 
         Ok(Self {
             enabled,
@@ -649,6 +751,13 @@ impl LlmConfig {
             max_tokens,
             tool_debug_log_path,
             tool_debug_max_field_bytes,
+            context_usage_in_ui,
+            auto_compact,
+            auto_compact_threshold_pct,
+            compact_summary_max_tokens,
+            model_context_lengths,
+            context_keep_last_messages,
+            max_context_retries,
         })
     }
 
