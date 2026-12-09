@@ -61,7 +61,7 @@ pub(crate) struct SandboxAttachment {
 /// row are allowed; the third consecutive search-only round gets a
 /// synthetic `[stop]` tool result telling the model to call one of
 /// the already-returned tools by name or answer directly.
-const MAX_CONSECUTIVE_SEARCH_ROUNDS: u32 = 3;
+const MAX_CONSECUTIVE_SEARCH_ROUNDS: u32 = 10;
 
 /// `true` when every tool call of the round is a `search_tools`
 /// call (and there is at least one).
