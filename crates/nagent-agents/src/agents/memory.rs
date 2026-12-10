@@ -29,9 +29,8 @@ use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::config::MemoryAgentConfig;
 
 /// Shared error message for the four agents when the chat context
-/// was not wired with a `MemorySource` (test contexts, direct-
-/// invoke routes, and operator kill-switch
-/// `LLM_ALLOW_USER_MEMORY=false`). Surfacing a single string keeps
+/// was not wired with a `MemorySource` (test contexts, and operator
+/// kill-switch `LLM_ALLOW_USER_MEMORY=false`). Surfacing a single string keeps
 /// the chat UI's error mapping stable.
 const MEMORY_NOT_WIREDATED: &str = "memory is disabled in user preferences";
 

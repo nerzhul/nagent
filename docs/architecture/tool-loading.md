@@ -236,8 +236,6 @@ Full LLM-side knobs: [`../llm-configuration.md`](../llm-configuration.md).
   PR dashboard reads it so its "Create Stories" prompt names the
   argument keys the tool actually declares (a remote MCP tool spells
   the Shortcut group `team_id`). No LLM involved.
-- `POST /v1/agents/:name/invoke` — direct invocation, **bypasses the tool
-  loop and the permission flow** (curl / tests / non-streaming consumers).
 - The chat UI never calls these for chat; it goes through
   `/v1/chat/completions` so the SSE stream (including `event: tool_call` /
   `event: tool_result` frames) stays consistent.

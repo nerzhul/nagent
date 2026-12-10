@@ -26,7 +26,8 @@
 //! - [`tool_loop`] — the per-chat-completion tool loop, including
 //!   the security-plan-#10 "read_document → web_fetch" rule.
 //! - [`proxy`] — the top-level HTTP handlers (`chat_completions`,
-//!   `models_list`, `agents_list`, `agent_invoke`).
+//!   `models_list`, `agents_list`). No direct-invoke handler exists
+//!   in any build (AGENTS.md §9).
 
 pub mod anthropic;
 pub mod client;
@@ -61,4 +62,4 @@ pub mod tool_loop;
 // commit rewrites the call sites in place.
 pub use client::{CHAT_SESSION_HEADER, LlmClient, LlmError, parse_chat_session_header};
 pub use privacy::{strip_user_location_if_disabled, strip_user_timezone_if_disabled};
-pub use proxy::{agent_invoke, agents_list, chat_completions, models_list};
+pub use proxy::{agents_list, chat_completions, models_list};

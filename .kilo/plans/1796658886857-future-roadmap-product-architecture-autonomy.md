@@ -37,9 +37,12 @@ drift fix. Companion plans referenced, not re-proposed: `1796053196518`
   curl. Replacement for link preview: a dedicated endpoint
   `POST /api/chat/link-preview` (auth + CSRF, fixed handler, fixed
   `link_preview` agent, in-process invoke, returns the preview object
-  directly); `chat/render.js` switches to it. Any test-only invoke
-  variant goes behind `#[cfg(feature = "test-util")]` (dev-deps only;
-  Docker builds use `AGENTS=none|all` and never compile it).
+  directly); `chat/render.js` switches to it. **Implemented
+  2026-12-21 (uncommitted): the invoke handler, re-export, and route
+  are deleted outright — no `test-util` variant exists either
+  (operator decision: the code must never exist, in any build).**
+  Affected e2e tests were migrated to in-process `agent.invoke` calls;
+  only the HTTP status-mapping assertions (400/404) were dropped.
 
 ## 0. Reading guide
 
@@ -141,8 +144,8 @@ drift fix. Companion plans referenced, not re-proposed: `1796053196518`
 - God functions: `llm/proxy.rs::chat_completions` (~600 LOC),
   `run_tool_loop` takes 19 parameters.
 - Policy as code: 76 `requires_confirmation` + 56 `untrusted_output`
-  impls vs the descriptor table — and the direct-invoke route ignores
-  the trait entirely (§7 item 1).
+  impls vs the descriptor table — the direct-invoke route that ignored
+  the trait was removed 2026-12-21 (§7 item 1).
 - Mega-files mixing prod and tests (`github/mod.rs`, `permission.rs`,
   `config_file.rs`).
 - Whisper worker pool serializes inference behind one mutex.
@@ -295,20 +298,18 @@ fixtures carry no real data.
 
 ## 7. Open decisions for the operator
 
-1. **Decided 2026-12-21 — remove `POST /v1/agents/:name/invoke`
-   (absolute rule, AGENTS.md §9, P0-1 below).** No HTTP route may
-   dispatch to an agent by name; agents are invoked in-process only by
-   the tool loop (`tool_loop.rs:1193`) and the blueprint runtime
-   (`runtime.rs:719`). Implementation: drop the route from
-   `mount_agents`; gate any test-only variant behind
-   `#[cfg(feature = "test-util")]` (15 e2e calls keep working under
-   `cargo test`; Docker `AGENTS=none|all` never compiles it); replace
-   link preview with `POST /api/chat/link-preview` (fixed handler,
-   fixed `link_preview` agent, in-process invoke, preview object in
-   the response body, auth + CSRF, URL validated http/https server-side
-   before the agent's own egress SSRF pre-flight); switch
-   `chat/render.js:623` to it; sync `docs/architecture.md` and the
-   `agents/routes.rs` doc comment in the same commit (AGENTS.md §5).
+1. **Decided and implemented 2026-12-21 — `POST
+   /v1/agents/:name/invoke` is deleted outright** (absolute rule,
+   AGENTS.md §9, P0-1 below): handler, `llm::agent_invoke` re-export,
+   and route mount all removed, no `test-util` variant. Agents are
+   invoked in-process only by the tool loop (`tool_loop.rs:1193`) and
+   the blueprint runtime (`runtime.rs:719`). Link preview now goes
+   through the dedicated `POST /api/chat/link-preview` (fixed handler,
+   fixed `link_preview` agent, in-process invoke, preview object in the
+   response body, auth + CSRF); `chat/render.js` switched. E2e tests
+   migrated to in-process invoke; only HTTP status-mapping assertions
+   were dropped. Docs synced (`docs/architecture.md`, README curl
+   examples removed) per AGENTS.md §5.
 2. TS migration timing relative to new panels (X2/X4/X6).
 3. PWA (L5) and vendor-out-of-embed need sign-off.
 4. `db-sqlite`/`db-postgres` markers: real cfg-gated drivers or delete.
@@ -327,7 +328,7 @@ autonomous work done through nagent) ÷ effort. P0 = start now.
 
 | Rank | Item | Why now | Effort |
 | --- | --- | --- | --- |
-| **P0-1 (absolute)** | **Remove `POST /v1/agents/:name/invoke`** (AGENTS.md §9; §7 item 1): route out of `mount_agents`, test-only variant behind `test-util`, link preview moved to dedicated `POST /api/chat/link-preview`, `chat/render.js` switched, docs synced | Absolute rule: no agent dispatch by URL. Removes the latent unapproved-write path before any harness API work | S |
+| **P0-1 (absolute, done 2026-12-21, uncommitted)** | `POST /v1/agents/:name/invoke` deleted outright (AGENTS.md §9; §7 item 1); link preview moved to dedicated `POST /api/chat/link-preview` (`link_preview.rs` + `chat/render.js`), e2e tests migrated in-process, docs synced | Absolute rule: no agent dispatch by URL in any build. Removes the unapproved-write path before any harness API work | S |
 | **P0-2** | H6: async headless run API (JSON events + artifacts + approve) — parked-approval half already landed | The product-side contract every external agent needs; unblocks H1/H5/H9 | M |
 | **P0-3** | Skills subsystem per plan 1796053196518 (storage → CRUD/UI → `load_skill`/`save_skill` → prompt block) | Hard blocker for dev-loop runbooks (§4.2); plan is tree-accurate as of 2026-12-21 | M |
 | **P0-4** | N4 partial transcripts, N5 single approval surface, N6 toasts, N7 welcome home | Daily leverage in the chat, the main surface | S–M |

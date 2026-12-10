@@ -36,8 +36,8 @@ use crate::services::{ServiceDef, ServiceRegistry};
 
 /// Errors surfaced by [`Agent::invoke`].
 ///
-/// Mapped to HTTP responses by the proxy / direct-invoke routes so
-/// callers get an informative status without internal details leaking.
+/// Mapped to HTTP responses by the chat proxy so callers get an
+/// informative status without internal details leaking.
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
     /// The agent refused to run because the URL or arguments violated
@@ -113,8 +113,7 @@ pub trait SecretSource: Send + Sync {
 /// enforced (agents cannot reach the DB / key), the impl lives in
 /// `nagent-server` next to the `CredentialResolver`, and the
 /// [`UserContext`] `sink` field is `None` outside the chat-session
-/// constructor so test contexts and direct-invoke paths stay
-/// sink-free.
+/// constructor so test contexts stay sink-free.
 #[async_trait]
 pub trait SecretSink: Send + Sync {
     /// Replace the supplied `(service, field) → plaintext` pairs
@@ -568,7 +567,7 @@ impl ConfirmationDecision {
 #[async_trait]
 pub trait Agent: Send + Sync {
     /// Stable, lowercase name used in the `tools[].function.name`
-    /// field and in the `/v1/agents/:name/invoke` URL. Must be unique
+    /// field. Must be unique
     /// per registry instance.
     fn name(&self) -> &str;
 
@@ -670,9 +669,8 @@ pub trait Agent: Send + Sync {
 /// construct (the `SecretCache` allocates one DashMap); the `Drop`
 /// impl zeroises the cache so plaintexts never outlive the request.
 ///
-/// Constructed once per LLM tool round (or once per direct
-/// `/v1/agents/:name/invoke` call) so each call has its own cache —
-/// no long-lived plaintext cache anywhere in the process.
+/// Constructed once per LLM tool round so each call has its own
+/// cache — no long-lived plaintext cache anywhere in the process.
 pub struct UserContext {
     user_id: Uuid,
     services: Arc<ServiceRegistry>,
@@ -690,9 +688,8 @@ pub struct UserContext {
     sink: Option<Arc<dyn SecretSink>>,
     /// `None` for `for_tests()` contexts and any path that has
     /// not been wired with a memory source (the LLM tool loop
-    /// outside the chat-session constructor, direct
-    /// `/v1/agents/:name/invoke`, integration tests that do not
-    /// exercise the memory subsystem). When `None`, the memory
+    /// outside the chat-session constructor, integration tests
+    /// that do not exercise the memory subsystem). When `None`, the memory
     /// agents fail closed with
     /// `AgentError::AgentFailed("memory: source not wired in this
     /// context")`.
@@ -710,9 +707,9 @@ pub struct UserContext {
     /// scoped to a single conversation (currently `read_document`)
     /// read it via [`UserContext::chat_session_id`].
     ///
-    /// `None` for direct `/v1/agents/:name/invoke` calls and for
-    /// test contexts; the `read_document` agent panics with a clear
-    /// error when this is `None`.
+    /// `None` for test contexts (no invoke route exists in any
+    /// build, AGENTS.md §9); the `read_document` agent panics with a
+    /// clear error when this is `None`.
     chat_session_id: Option<Uuid>,
     /// Per-turn list of agent names invoked earlier. Cleared at the
     /// start of every chat-completions turn by the LLM tool loop;
@@ -888,8 +885,8 @@ impl UserContext {
     }
 
     /// Active chat session id when the agent was invoked from the
-    /// LLM tool loop. `None` for direct `/v1/agents/:name/invoke`
-    /// calls (curl, integration tests) and for test contexts.
+    /// LLM tool loop. `None` for test contexts (no invoke route
+    /// exists in any build, AGENTS.md §9).
     pub fn chat_session_id(&self) -> Option<Uuid> {
         self.chat_session_id
     }
@@ -1009,8 +1006,8 @@ impl UserContext {
     /// Returns:
     /// - `Ok(())` after the new field set is persisted + audited;
     /// - `Err(AgentError::AgentFailed("credential sink not wired in
-    ///   this context"))` when no sink is wired (test contexts,
-    ///   direct-invoke routes); the agent should surface the error
+    ///   this context"))` when no sink is wired (test contexts);
+    ///   the agent should surface the error
     ///   verbatim so the LLM tells the user to reconnect X via
     ///   `/settings/integrations`;
     /// - `Err(AgentError::AgentFailed)` for encrypt / DB errors
@@ -1030,8 +1027,8 @@ impl UserContext {
 
     /// Borrow the wired [`MemorySource`] (plan 1791267136806, §2.2).
     /// Returns `None` for any context that was not built with a
-    /// memory source — test contexts, direct-invoke routes, and
-    /// chat contexts where the operator disabled memory at boot
+    /// memory source — test contexts and chat contexts where the
+    /// operator disabled memory at boot
     /// (`LLM_ALLOW_USER_MEMORY=false`).
     ///
     /// The `memory_store` / `memory_list` / `memory_recall` /

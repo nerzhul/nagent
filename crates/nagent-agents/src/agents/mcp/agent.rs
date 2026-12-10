@@ -24,8 +24,8 @@ const MAX_AGENT_NAME: usize = 96;
 const MAX_DESCRIPTION: usize = 2048;
 
 /// Sanitise a remote name component to `[a-z0-9_]` so it is safe to
-/// embed in the agent name (the LLM tool-call parser and the
-/// `/v1/agents/:name/invoke` URL both expect that charset).
+/// embed in the agent name (the LLM tool-call parser expects that
+/// charset).
 pub fn sanitize_slug(s: &str) -> String {
     let mut out = String::with_capacity(s.len().min(MAX_SLUG_PART));
     for c in s.chars() {

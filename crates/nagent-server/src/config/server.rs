@@ -39,11 +39,10 @@ pub struct Config {
     pub chat: ChatConfig,
     /// Configuration for server-side chat agents (`web_fetch` and
     /// future tools). The `enabled` flag controls whether the
-    /// `/v1/agents*` routes are wired and whether the LLM proxy
-    /// injects a `tools` array; the per-agent configs are honoured
-    /// whenever `enabled` is true, even when the LLM proxy itself is
-    /// off (so `curl /v1/agents/web_fetch/invoke` still works for
-    /// local testing).
+    /// read-only `/v1/agents*` catalog routes are wired and whether
+    /// the LLM proxy injects a `tools` array; the per-agent configs
+    /// are honoured whenever `enabled` is true, even when the LLM
+    /// proxy itself is off.
     pub agents: AgentConfig,
     /// HTTP transport guardrails (`[server.limits]`: request timeout,
     /// body limit).

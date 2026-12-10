@@ -750,9 +750,9 @@ impl ServerRuntime {
             .ok_or_else(|| RuntimeError::Failed(format!("unknown agent `{}`", call.agent)))
     }
 
-    /// Per-run `UserContext` — same wiring as the direct
-    /// `/v1/agents/:name/invoke` route: the boot-time
-    /// `CredentialResolver` wrapped in a `ResolverSecretSource`. When
+    /// Per-run `UserContext` — same wiring the chat tool loop uses:
+    /// the boot-time `CredentialResolver` wrapped in a
+    /// `ResolverSecretSource`. When
     /// the run has an attached dev sandbox (plan 1796759253278), the
     /// context gets the sandbox root + effective capabilities + quota
     /// source so the `local_*` tools confine to it.

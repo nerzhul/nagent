@@ -4,10 +4,11 @@
 //!
 //! 1. `GET /v1/agents` returns the registered agents (when enabled)
 //!    and an empty list (when disabled).
-//! 2. `POST /v1/agents/web_fetch/invoke` succeeds against a
-//!    loopback fixture server (the sandbox always allows `127.0.0.1`
-//!    through `WEB_FETCH_ALLOW_PUBLIC=true`), and rejects unknown
-//!    agents / invalid args with the right HTTP status.
+//! 2. Agents are exercised in-process (`agent.invoke(&ctx, args)`)
+//!    against loopback fixture servers — AGENTS.md §9 removed the
+//!    `POST /v1/agents/:name/invoke` route from every build, so the
+//!    argument-validation contract is asserted on `AgentError`
+//!    directly, not on an HTTP status.
 //! 3. `POST /v1/chat/completions` injects the agent's `tools`
 //!    schema into the upstream request, and when the upstream emits
 //!    a `tool_calls` block the proxy runs the agent and emits the
@@ -473,39 +474,19 @@ async fn web_fetch_adaptive_retry_caps_at_server_limit() {
 
 #[cfg(feature = "web-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_fetch_invoke_unknown_agent_404s() {
-    let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
-    let agents = shared_registry(&cfg.agents);
-    let state = make_app_state(cfg, None, Some(agents));
-    let url = start_test_server(state).await;
-
-    let resp = reqwest::Client::new()
-        .post(format!("{url}/v1/agents/nonexistent/invoke"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(r#"{"arguments":{}}"#)
-        .send()
+async fn web_fetch_missing_url_is_invalid_arguments() {
+    // AGENTS.md §9: no HTTP invoke route exists in any build, so the
+    // argument-validation contract is asserted in-process (the HTTP
+    // 400 mapping died with the route).
+    let agent = WebFetchAgent::new(WebFetchConfig::default().into());
+    let err = agent
+        .invoke(&test_ctx(), serde_json::json!({}))
         .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-}
-
-#[cfg(feature = "web-agent")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_fetch_invoke_invalid_args_400s() {
-    let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
-    let agents = shared_registry(&cfg.agents);
-    let state = make_app_state(cfg, None, Some(agents));
-    let url = start_test_server(state).await;
-
-    // Missing the required `url` argument.
-    let resp = reqwest::Client::new()
-        .post(format!("{url}/v1/agents/web_fetch/invoke"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(r#"{"arguments":{}}"#)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        .expect_err("missing url must fail");
+    assert!(
+        matches!(err, nagent_server::agents::AgentError::InvalidArguments(_)),
+        "expected InvalidArguments, got {err:?}"
+    );
 }
 
 async fn spawn_tool_call_upstream(
@@ -764,24 +745,6 @@ async fn datetime_agent_rejects_unknown_timezone() {
     }
 }
 
-#[cfg(feature = "datetime-agent")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn datetime_agent_invoke_endpoint_returns_400_for_bad_timezone() {
-    let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
-    let agents = shared_registry(&cfg.agents);
-    let state = make_app_state(cfg, None, Some(agents));
-    let url = start_test_server(state).await;
-
-    let resp = reqwest::Client::new()
-        .post(format!("{url}/v1/agents/get_datetime/invoke"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(r#"{"arguments":{"timezone":"Not/A_Zone"}}"#)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-}
-
 #[cfg(feature = "weather-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn weather_agent_parses_weatherapi_fixture() {
@@ -948,24 +911,6 @@ async fn stock_agent_rejects_invalid_ticker() {
     ));
 }
 
-#[cfg(feature = "stock-agent")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stock_agent_invoke_endpoint_returns_400_for_bad_ticker() {
-    let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
-    let agents = shared_registry(&cfg.agents);
-    let state = make_app_state(cfg, None, Some(agents));
-    let url = start_test_server(state).await;
-
-    let resp = reqwest::Client::new()
-        .post(format!("{url}/v1/agents/get_stock_quote/invoke"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(r#"{"arguments":{"ticker":"AA;DROP"}}"#)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-}
-
 #[cfg(feature = "calculate-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn calculate_agent_evaluates_arithmetic() {
@@ -986,20 +931,21 @@ async fn calculate_agent_evaluates_arithmetic() {
 
 #[cfg(feature = "calculate-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn calculate_agent_invoke_endpoint_returns_400_for_invalid_chars() {
-    let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
-    let agents = shared_registry(&cfg.agents);
-    let state = make_app_state(cfg, None, Some(agents));
-    let url = start_test_server(state).await;
-
-    let resp = reqwest::Client::new()
-        .post(format!("{url}/v1/agents/calculate/invoke"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(r#"{"arguments":{"expression":"1; rm -rf /"}}"#)
-        .send()
+async fn calculate_agent_rejects_invalid_chars() {
+    // In-process assertion of the InvalidArguments contract (AGENTS.md
+    // §9: the HTTP invoke route no longer exists in any build).
+    let agent = CalculateAgent::new();
+    let err = agent
+        .invoke(
+            &test_ctx(),
+            serde_json::json!({"expression": "1; rm -rf /"}),
+        )
         .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        .expect_err("invalid chars must fail");
+    assert!(
+        matches!(err, nagent_server::agents::AgentError::InvalidArguments(_)),
+        "expected InvalidArguments, got {err:?}"
+    );
 }
 
 #[cfg(feature = "unit-convert-agent")]
@@ -1024,22 +970,20 @@ async fn unit_convert_agent_converts_miles_to_km() {
 #[cfg(feature = "unit-convert-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unit_convert_agent_rejects_cross_category() {
-    // The endpoint must surface `InvalidArguments` as 400, not as a
-    // 500. The proxy relies on this distinction to tell the LLM
-    // "your args are wrong" vs "the upstream broke".
-    let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
-    let agents = shared_registry(&cfg.agents);
-    let state = make_app_state(cfg, None, Some(agents));
-    let url = start_test_server(state).await;
-
-    let resp = reqwest::Client::new()
-        .post(format!("{url}/v1/agents/unit_convert/invoke"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(r#"{"arguments":{"value":1,"from":"km","to":"kg"}}"#)
-        .send()
+    // In-process assertion of the InvalidArguments contract (AGENTS.md
+    // §9: the HTTP invoke route no longer exists in any build).
+    let agent = UnitConvertAgent::new(nagent_server::config::UnitConvertConfig::default().into());
+    let err = agent
+        .invoke(
+            &test_ctx(),
+            serde_json::json!({"value": 1, "from": "km", "to": "kg"}),
+        )
         .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        .expect_err("cross-category must fail");
+    assert!(
+        matches!(err, nagent_server::agents::AgentError::InvalidArguments(_)),
+        "expected InvalidArguments, got {err:?}"
+    );
 }
 
 #[cfg(feature = "wikipedia-agent")]
@@ -1221,20 +1165,18 @@ async fn wikipedia_agent_sends_descriptive_user_agent() {
 
 #[cfg(feature = "wikipedia-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn wikipedia_agent_invoke_endpoint_returns_400_for_missing_title() {
-    let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
-    let agents = shared_registry(&cfg.agents);
-    let state = make_app_state(cfg, None, Some(agents));
-    let url = start_test_server(state).await;
-
-    let resp = reqwest::Client::new()
-        .post(format!("{url}/v1/agents/wikipedia/invoke"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(r#"{"arguments":{}}"#)
-        .send()
+async fn wikipedia_agent_rejects_missing_title() {
+    // In-process assertion of the InvalidArguments contract (AGENTS.md
+    // §9: the HTTP invoke route no longer exists in any build).
+    let agent = WikipediaAgent::new(WikipediaAgentConfig::default());
+    let err = agent
+        .invoke(&test_ctx(), serde_json::json!({}))
         .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        .expect_err("missing title must fail");
+    assert!(
+        matches!(err, nagent_server::agents::AgentError::InvalidArguments(_)),
+        "expected InvalidArguments, got {err:?}"
+    );
 }
 
 #[cfg(feature = "dictionary-agent")]
@@ -1314,20 +1256,18 @@ async fn dictionary_agent_parses_entries_fixture() {
 
 #[cfg(feature = "dictionary-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn dictionary_agent_invoke_endpoint_returns_400_for_missing_word() {
-    let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
-    let agents = shared_registry(&cfg.agents);
-    let state = make_app_state(cfg, None, Some(agents));
-    let url = start_test_server(state).await;
-
-    let resp = reqwest::Client::new()
-        .post(format!("{url}/v1/agents/dictionary/invoke"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(r#"{"arguments":{}}"#)
-        .send()
+async fn dictionary_agent_rejects_missing_word() {
+    // In-process assertion of the InvalidArguments contract (AGENTS.md
+    // §9: the HTTP invoke route no longer exists in any build).
+    let agent = DictionaryAgent::new(DictionaryAgentConfig::default());
+    let err = agent
+        .invoke(&test_ctx(), serde_json::json!({}))
         .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        .expect_err("missing word must fail");
+    assert!(
+        matches!(err, nagent_server::agents::AgentError::InvalidArguments(_)),
+        "expected InvalidArguments, got {err:?}"
+    );
 }
 
 /// Regression guard: every registered agent must contribute a

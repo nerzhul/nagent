@@ -341,6 +341,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(shortcut_probe_workflows_routes)
             .merge(shortcut_api_routes)
             .merge(mount_memories(state.clone()))
+            .merge(mount_skills(state.clone()))
+            .merge(mount_link_preview(state.clone()))
             .merge(mount_tool_permissions(state.clone()))
             .merge(mount_blueprints(state.clone()))
             .merge(mount_scheduler(state.clone()))
@@ -420,22 +422,30 @@ fn mount_features(state: Arc<AppState>) -> Router<Arc<AppState>> {
     features::build_features_router(state)
 }
 
-/// Agents routes — `GET /v1/agents`, `GET /v1/agents/:name/schema`
-/// and `POST /v1/agents/:name/invoke`.
+/// Agents routes — `GET /v1/agents` and `GET /v1/agents/:name/schema`
+/// (read-only catalog; no invoke route in any build, AGENTS.md §9).
 ///
-/// Gated independently from the LLM proxy so direct curl invocation
-/// (`POST /v1/agents/web_fetch/invoke`) keeps working when only the
-/// proxy is off, and so disabling the LLM proxy leaves no trace of
-/// the agent HTTP routes when both are off.
+/// Gated independently from the LLM proxy so disabling the LLM proxy
+/// leaves no trace of the agent HTTP routes when both are off.
 fn mount_agents(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    // AGENTS.md §9: read-only agent surface only — no route dispatches
+    // to an agent by name in any build; agents run in-process inside
+    // the tool loop / blueprint runtime.
     let agents_app = Router::new()
         .route("/v1/agents", get(crate::llm::agents_list))
         .route(
             "/v1/agents/:name/schema",
             get(crate::agents::routes::agent_schema),
-        )
-        .route("/v1/agents/:name/invoke", post(crate::llm::agent_invoke));
+        );
     v1_envelope(&state, agents_app)
+}
+
+/// Link preview — `POST /api/chat/link-preview` (AGENTS.md §9:
+/// dedicated endpoint with a fixed `link_preview` agent, no
+/// name-from-URL dispatch). Same mounting contract as
+/// `mount_memories`: only fires inside the `auth.enabled` block.
+fn mount_link_preview(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    crate::link_preview::build_link_preview_router(state)
 }
 
 /// MCP server registry routes — `/v1/mcp/servers*` (plan
@@ -512,6 +522,15 @@ fn mount_chat_sessions(state: Arc<AppState>) -> Router<Arc<AppState>> {
 /// state.config.auth.enabled { ... }` block.
 fn mount_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::memories::routes::build_memories_router(state)
+}
+
+/// Per-user skills CRUD — `GET/POST /api/skills`,
+/// `PUT/DELETE /api/skills/:name` (plan 1796053196518 phase 1,
+/// migration `0026`). Same mounting contract as `mount_memories`:
+/// only fires inside the `auth.enabled` block, so the protected
+/// subtree's `RequireAuth` + CSRF middleware applies automatically.
+fn mount_skills(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    crate::skills::routes::build_skills_router(state)
 }
 
 /// Permanent tool permissions — `GET /api/tool-permissions` and

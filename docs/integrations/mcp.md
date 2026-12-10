@@ -4,9 +4,10 @@ The `mcp-agent` cargo feature (part of `all-agents`) turns nagent
 into an **MCP client**: remote MCP servers — including a remote
 code-execution sandbox — are projected into the existing
 `AgentRegistry` as `mcp_<server>_<tool>` agents. The tool loop, the
-BM25 tool router, the per-session approval flow, `GET /v1/agents`,
-and `POST /v1/agents/:name/invoke` all work unchanged; the chat LLM
-can call a remote agent exactly like a local one.
+BM25 tool router, the per-session approval flow, and
+`GET /v1/agents` all work unchanged; the chat LLM can call a remote
+agent exactly like a local one (there is no per-agent invoke HTTP
+route in any build, AGENTS.md §9).
 
 The MCP wire protocol is handled by the official
 [`rmcp`](https://crates.io/crates/rmcp) SDK (modelcontextprotocol

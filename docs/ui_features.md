@@ -748,6 +748,17 @@ server advertises tools, naming the agents the model can call.
   in `settings-mcp.js` as document-level delegation because the
   section is cloned from `#app-shell-template` after the `/api/me`
   probe.
+- **Skills** (`#settings-skills`, plan 1796053196518): per-user skills
+  — named markdown instruction bundles. Add form (`#skill-form`: slug
+  name, one-line description, markdown body up to 32 KiB with live
+  in-place syntax highlighting — a `<pre>` overlay behind the
+  transparent textarea, rendered with the vendored highlight.js
+  `markdown` grammar and scroll-synced, enabled checkbox) backed by
+  `POST /api/skills`; rows
+  (`#settings-skills-list`) with Enable/Disable (PUT `enabled`), Edit
+  (fills the form, PUT on save — rename allowed), Delete (confirm,
+  `DELETE /api/skills/:name`). All mutations CSRF-protected; cross-user
+  access is a 404. Logic in `static/skills.js`.
 - **Tools** (`#settings-tools`, plan 1796470390095): the permanent
   tool-permission grants — `GET /api/tool-permissions` rows (tool name,
   granted-at) with a per-row Revoke (`DELETE
@@ -1152,7 +1163,7 @@ with a tool that has no widget renderer has no widget inset, and so on.
 - When a user message contains a bare `http(s)://` URL and the
   server registers the `link_preview` agent
   (`/api/features` `agent_names`), chat.js POSTs
-  `/v1/agents/link_preview/invoke` (fire-and-forget, after the
+  `/api/chat/link-preview` (fire-and-forget, after the
   bubble is appended) and renders a one-line
   `.link-preview-card` anchor inside the user bubble:
   `site_name` (or host) + `title` + 2-line-clamped

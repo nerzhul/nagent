@@ -715,9 +715,8 @@ follow-up PRs.
   file.
 - Each agent call constructs a fresh `UserContext` that owns one
   in-memory `SecretCache`. The cache zeroises on drop, so
-  plaintexts only live for the duration of one LLM tool round (or
-  one direct `/v1/agents/:name/invoke` HTTP call). There is no
-  long-lived plaintext cache anywhere in the process.
+  plaintexts only live for the duration of one LLM tool round. There
+  is no long-lived plaintext cache anywhere in the process.
 - Every successful credential read writes one `auth_events` row
   (`kind = "credential_access"`, `target_service = <service-id>`).
   Missing rows write `"credential_missing"`; AES-GCM authentication
@@ -1095,18 +1094,17 @@ through the `datetime-agent`, `weather-agent`, `stock-agent`,
 `dictionary-agent` cargo features; set `AGENTS_ENABLED=false` to
 disable all agents at runtime without recompiling.
 
+Agents are invoked only through the chat (`POST /v1/chat/completions`,
+tool-call loop) — there is no direct per-agent HTTP route in any build
+(AGENTS.md §9), so the examples below describe the tool arguments, not
+a curl-able endpoint.
+
 **`get_datetime`** — current local time, optionally localised to an
 IANA timezone. No network.
 
 - FR: "quelle heure est-il à Tokyo ?", "date du jour"
 - EN: "what time is it in New York?", "current date"
 - Params: `timezone` (optional, e.g. `Europe/Paris`)
-
-```
-curl -s -X POST localhost:8080/v1/agents/get_datetime/invoke \
-  -H 'content-type: application/json' \
-  -d '{"arguments":{"timezone":"Europe/Paris"}}'
-```
 
 **`get_weather`** — current conditions, 14-day forecast, 24h
 hourly, historical data, and astronomy (sunrise/sunset, moon phase)
@@ -1123,16 +1121,6 @@ by email — no card required).
   `date` is set), `date` (YYYY-MM-DD, past dates back to
   2010-01-01), `hourly` (bool, default false — include 24h
   hourly breakdown).
-
-```
-curl -s -X POST localhost:8080/v1/agents/get_weather/invoke \
-  -H 'content-type: application/json' \
-  -d '{"arguments":{"location":"Paris","days":3}}'
-
-curl -s -X POST localhost:8080/v1/agents/get_weather/invoke \
-  -H 'content-type: application/json' \
-  -d '{"arguments":{"location":"48.8566,2.3522","hourly":true}}'
-```
 
 **`get_stock_quote`** — latest Stooq quote for a ticker. Three
 resolution layers, tried in order:
@@ -1157,16 +1145,6 @@ resolution layers, tried in order:
 - EN: "AAPL stock price", "quote for TSLA"
 - Params: `ticker` (required, ≤40 chars)
 
-```
-curl -s -X POST localhost:8080/v1/agents/get_stock_quote/invoke \
-  -H 'content-type: application/json' \
-  -d '{"arguments":{"ticker":"AAPL"}}'
-
-curl -s -X POST localhost:8080/v1/agents/get_stock_quote/invoke \
-  -H 'content-type: application/json' \
-  -d '{"arguments":{"ticker":"Atos"}}'
-```
-
 **`calculate`** — evaluates an arithmetic expression locally with
 [`meval`](https://crates.io/crates/meval). Supports `+ - * / ^ %`,
 parentheses, common math functions (`sin`, `cos`, `sqrt`, `log`,
@@ -1179,12 +1157,6 @@ variables.
 - FR: "combien font 15 % de 87,50 ?", "sqrt(2) + 1", "2^10"
 - EN: "what is 17% of 230?", "log(1000) in base 10"
 - Params: `expression` (required, ≤256 chars)
-
-```
-curl -s -X POST localhost:8080/v1/agents/calculate/invoke \
-  -H 'content-type: application/json' \
-  -d '{"arguments":{"expression":"15*87.5/100"}}'
-```
 
 **`unit_convert`** — pure-local unit conversions across eight
 categories: length, mass, volume, time, data (binary + decimal),
@@ -1201,16 +1173,6 @@ pick a less ambiguous name rather than guessing.
   `to` (string, required). Accepts full names (`kilometre`,
   `celsius`) or symbols (`km`, `°C`, `K`, `GB`, `MiB`).
 
-```
-curl -s -X POST localhost:8080/v1/agents/unit_convert/invoke \
-  -H 'content-type: application/json' \
-  -d '{"arguments":{"value":12,"from":"mile","to":"km"}}'
-
-curl -s -X POST localhost:8080/v1/agents/unit_convert/invoke \
-  -H 'content-type: application/json' \
-  -d '{"arguments":{"value":100,"from":"°C","to":"°F"}}'
-```
-
 **`wikipedia`** — short summary of a Wikipedia article via the
 public REST endpoint
 `https://en.wikipedia.org/api/rest_v1/page/summary/{title}`. No API
@@ -1226,12 +1188,6 @@ header (override via `WIKIPEDIA_USER_AGENT`).
   article ABOUT a subject (people, events, concepts, works, historical
   places).
 
-```
-curl -s -X POST localhost:8080/v1/agents/wikipedia/invoke \
-  -H 'content-type: application/json' \
-  -d '{"arguments":{"title":"Lyon"}}'
-```
-
 **`dictionary`** — definitions, phonetics, examples, and synonyms
 for an English word via the anonymous Free Dictionary REST API
 (<https://api.dictionaryapi.dev/api/v2/entries/en/{word}>). No API
@@ -1246,12 +1202,6 @@ definition.
 - NOT for encyclopedic / biographical / historical questions
   (answer those from your own knowledge); the tool is scoped to
   English vocabulary lookups.
-
-```
-curl -s -X POST localhost:8080/v1/agents/dictionary/invoke \
-  -H 'content-type: application/json' \
-  -d '{"arguments":{"word":"serendipity"}}'
-```
 
 **Caching.** v1 ships without a cache. All three providers tolerate
 ~10 req/s from a single IP, which is comfortable for a personal

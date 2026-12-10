@@ -10,9 +10,9 @@
 //! 3. The full setup flow against a loopback GitHub API fixture:
 //!    `PUT /api/integrations/github/credentials` (the PAT into
 //!    the vault), `POST /api/integrations/github/probe`
-//!    (`GET /user` round-trip → `login`), then
-//!    `POST /v1/agents/github_list_repos/invoke` against the
-//!    same fixture.
+//!    (`GET /user` round-trip → `login`), then an in-process
+//!    `github_list_repos` agent call against the same fixture
+//!    (AGENTS.md §9: no invoke route).
 //! 4. AGENTS.md §6: the PAT never appears in any HTTP response
 //!    body (probe error included).
 
@@ -413,15 +413,10 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         nagent_server::credentials::routes::build_protected_credentials_router(state.clone());
     let probe_routes =
         nagent_server::credentials::github_probe::build_github_probe_router(state.clone());
-    let agents_routes: axum::Router<Arc<nagent_server::AppState>> = axum::Router::new()
-        .route(
-            "/v1/agents",
-            axum::routing::get(nagent_server::agents::routes::agents_list),
-        )
-        .route(
-            "/v1/agents/:name/invoke",
-            axum::routing::post(nagent_server::agents::routes::agent_invoke),
-        );
+    let agents_routes: axum::Router<Arc<nagent_server::AppState>> = axum::Router::new().route(
+        "/v1/agents",
+        axum::routing::get(nagent_server::agents::routes::agents_list),
+    );
     let app = identity
         .merge(cred_routes)
         .merge(probe_routes)
@@ -481,43 +476,39 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         "AGENTS.md §6: probe response must not contain the PAT; got {probe_text}"
     );
 
-    let resp = app
-        .clone()
-        .oneshot(
-            HttpRequest::builder()
-                .method("POST")
-                .uri("/v1/agents/github_list_repos/invoke")
-                .header(axum::http::header::AUTHORIZATION, &bearer)
-                .header(axum::http::header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    serde_json::json!({"arguments": {"limit": 10}}).to_string(),
-                ))
-                .unwrap(),
-        )
+    // AGENTS.md §9: no HTTP invoke route exists in any build — the
+    // agent is called in-process with the same credential-resolver
+    // wiring the tool loop uses, so the SEV-2 resolver path and the
+    // §6 redaction rule stay covered.
+    let auth = state.auth.as_ref().expect("auth wired");
+    let resolver = auth.credential_resolver.clone().expect("resolver");
+    let resolver: Arc<dyn nagent_server::agents::SecretSource> =
+        Arc::new(nagent_server::agents::ResolverSecretSource::new(resolver));
+    let ctx = nagent_server::agents::UserContext::new(user_id, auth.services.clone(), resolver);
+    let agent = state
+        .agents
+        .as_ref()
+        .expect("agents wired")
+        .get("github_list_repos")
+        .expect("github_list_repos registered");
+    let result = agent
+        .invoke(&ctx, serde_json::json!({"limit": 10}))
         .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK, "invoke must succeed");
-    let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
-        .await
-        .unwrap();
-    let invoke_json: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-    assert_eq!(invoke_json["name"], "github_list_repos");
-    let result: serde_json::Value =
-        serde_json::from_str(invoke_json["result"].as_str().expect("result string")).unwrap();
+        .expect("invoke");
+    let result: serde_json::Value = serde_json::from_str(&result).unwrap();
     assert_eq!(result["ok"], true);
     assert_eq!(result["data"]["count"], 1);
     assert_eq!(result["data"]["repos"][0]["full_name"], "octo/hello");
-    let invoke_text = String::from_utf8_lossy(&body_bytes);
     assert!(
-        !invoke_text.contains(TEST_TOKEN),
-        "AGENTS.md §6: invoke response must not contain the PAT"
+        !result.to_string().contains(TEST_TOKEN),
+        "AGENTS.md §6: agent result must not contain the PAT"
     );
     for (_, auth) in fx.requests() {
         assert_eq!(auth, format!("Bearer {TEST_TOKEN}"));
     }
     assert!(
         fx.requests().len() >= 2,
-        "probe + invoke both hit the fixture"
+        "probe + agent call both hit the fixture"
     );
 
     let resp = app

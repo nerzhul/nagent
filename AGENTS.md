@@ -258,11 +258,12 @@ panels are observability surfaces only.
 
 Consequences, all mandatory:
 
-- `POST /v1/agents/:name/invoke` is removed from the production router
-  (operator decision 2026-12-21, roadmap plan 1796658886857 P0-1). Any
-  test-only variant must live behind `#[cfg(feature = "test-util")]` —
-  a feature the dev-dependencies enable for `cargo test` but that no
-  release build or Docker image (`AGENTS=none|all`) ever compiles.
+- `POST /v1/agents/:name/invoke` is **deleted entirely** (operator
+  decision 2026-12-21, roadmap plan 1796658886857 P0-1): the handler,
+  the `llm::agent_invoke` re-export, and the route mount are gone —
+  no `test-util` variant exists either. Agent behavior is tested
+  in-process (`agent.invoke(&ctx, args)`) or through the
+  `/v1/chat/completions` tool-call flow, never over a per-agent URL.
 - A UI helper that needs agent behavior (e.g. link preview in
   `chat/render.js`) must call a **dedicated, purpose-built endpoint**
   with a fixed handler that invokes one fixed agent server-side

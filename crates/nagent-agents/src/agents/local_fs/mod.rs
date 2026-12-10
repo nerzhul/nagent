@@ -158,8 +158,8 @@ pub(crate) fn resolve_root_arg(
 /// (the fs read/write tools check the *effective* sandbox — operator
 /// roots ∪ active dev sandbox root — inside [`resolve_root_arg`]
 /// instead, so an active sandbox root suffices even when
-/// `allowed_roots` is empty). A directly-constructed agent (tests,
-/// direct invoke) still fails closed with a clear error instead of
+/// `allowed_roots` is empty). A directly-constructed agent (tests)
+/// still fails closed with a clear error instead of
 /// reading the whole disk. Gated on `local-exec-agent`: it is the
 /// only caller.
 #[cfg(feature = "local-exec-agent")]

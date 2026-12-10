@@ -68,6 +68,7 @@ pub mod preferences;
 pub mod sandboxes;
 pub mod schedules;
 pub mod sessions;
+pub mod skills;
 pub mod tasks;
 pub mod tool_permissions;
 pub mod types;
@@ -89,10 +90,10 @@ pub use types::{
     AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow, GithubCacheRow,
     LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
     NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
-    NewMemoryRequest, NewPasskeyRecord, NewPendingApproval, NewSchedule, NewTask, NewWebhookEvent,
-    PasskeyRecord, PendingApprovalRow, RecentRunRow, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
-    ScheduleRow, SessionRecord, SessionSource, SessionTokenHash, TaskRow, ToolPermissionRow,
-    UserCredentialRow, UserPreferences, WebhookEventRow,
+    NewMemoryRequest, NewPasskeyRecord, NewPendingApproval, NewSchedule, NewSkill, NewTask,
+    NewWebhookEvent, PasskeyRecord, PendingApprovalRow, RecentRunRow, SESSION_HASH_BYTES,
+    SESSION_TOKEN_BYTES, ScheduleRow, SessionRecord, SessionSource, SessionTokenHash, SkillRow,
+    TaskRow, ToolPermissionRow, UserCredentialRow, UserPreferences, WebhookEventRow,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -444,6 +445,14 @@ impl UserDb {
     /// `[auth.credentials].key` and decrypts inside the request).
     pub fn memories(&self) -> memories::ScopedMemories {
         memories::Memories::new(&self.inner.pool).for_user(self.user_id)
+    }
+
+    /// Scoped skills (plan 1796053196518, migration 0026): `list` /
+    /// `list_enabled` / `get` / `create` / `update` / `delete` filter
+    /// by `user_id` automatically, so a route handler cannot read or
+    /// mutate another user's skills.
+    pub fn skills(&self) -> skills::ScopedSkills {
+        skills::Skills::new(&self.inner.pool).for_user(self.user_id)
     }
 
     /// Scoped blueprints (plan 1796228370881): `list` / `get` /

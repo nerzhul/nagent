@@ -293,8 +293,8 @@ impl ShortcutClient {
     }
 
     /// Write the refreshed token set back to the vault through the
-    /// `SecretSink`. A missing sink (test / direct-invoke
-    /// contexts) only downgrades persistence — the fresh token is
+    /// `SecretSink`. A missing sink (test contexts) only
+    /// downgrades persistence — the fresh token is
     /// still used for the current call — so the error is logged,
     /// not propagated.
     async fn persist_refreshed(&self, ctx: &UserContext, refreshed: &RefreshedToken) {

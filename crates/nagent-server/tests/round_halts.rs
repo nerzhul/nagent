@@ -473,7 +473,7 @@ async fn spawn_upstream_approve_flow() -> (String, Arc<Mutex<Vec<serde_json::Val
 /// "Autoriser", the next `/v1/chat/completions` carries
 /// `[APPROVE:<id>]` as the last user message. The permission
 /// intercept must run BEFORE round 0 goes upstream, so:
-/// 1. The tool runs exactly once (intercept direct-invoke).
+/// 1. The tool runs exactly once (the intercept invokes it in-process).
 /// 2. Round 0's upstream body has the sentinel STRIPPED and the real
 ///    tool result spliced into the existing `tool` row — no duplicate
 ///    `tool_call_id`, no raw `[APPROVE:…]` text.

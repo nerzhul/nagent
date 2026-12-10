@@ -620,23 +620,16 @@ export async function maybeFetchLinkPreview(sessionId, messageId, text) {
   if (!url) return;
   let preview = null;
   try {
-    const resp = await fetch("/v1/agents/link_preview/invoke", {
+    const resp = await fetch("/api/chat/link-preview", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...window.nagentAuth?.csrfHeaders(),
       },
-      body: JSON.stringify({ arguments: { url } }),
+      body: JSON.stringify({ url }),
     });
     if (!resp.ok) return;
-    const body = await resp.json();
-    if (body && typeof body.result === "string") {
-      try {
-        preview = JSON.parse(body.result);
-      } catch (_e) {
-        return;
-      }
-    }
+    preview = await resp.json();
   } catch (_e) {
     return;
   }

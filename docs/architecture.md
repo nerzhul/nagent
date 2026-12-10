@@ -79,8 +79,12 @@ nothing else in the codebase reaches the network.
      supervisor spawned in `app::build_app`). Mounted only when
      `[scheduler].enabled` and blueprints are on. See
      `docs/scheduler.md`.
-   - `mount_agents` — `GET /v1/agents`, `GET /v1/agents/:name/schema`,
-     `POST /v1/agents/:name/invoke`.
+   - `mount_agents` — `GET /v1/agents`, `GET /v1/agents/:name/schema`.
+     There is no invoke route in any build (AGENTS.md §9).
+   - `mount_link_preview` — `POST /api/chat/link-preview`, the
+     dedicated endpoint behind the chat UI's link preview: a fixed
+     handler invoking the fixed `link_preview` agent in-process
+     (AGENTS.md §9).
    - `mount_mcp` (feature `mcp-agent`, when at least one MCP server is
      configured) — `GET/POST /v1/mcp/servers`, `PUT/DELETE
      /v1/mcp/servers/:name`, `POST /v1/mcp/servers/:name/probe`
@@ -89,6 +93,7 @@ nothing else in the codebase reaches the network.
      /api/auth/mcp/:name/start`, `GET /api/auth/mcp/callback`
      (RFC 9728 discovery + RFC 7591 DCR + PKCE round-trip for
      per-user MCP servers, plan 1796030114001 phase 2b).
+   - `mount_skills` — `GET/POST /api/skills`, `PUT/DELETE /api/skills/:name` (per-user skills CRUD, plan 1796053196518 phase 1, migration `0026`; mounted on the auth-protected subtree, powers the Settings → Skills tab). See `docs/integrations/skills.md`.
    - `mount_llm_proxy` — `POST /v1/chat/completions`, `GET /v1/models`.
    - `mount_documents` — Discussion-mode document upload/download.
    - `mount_chat_sessions` — `POST /v1/chat/session` (chat-session id mint) plus the `/v1/chat/session/:sid/messages*` family and `POST /v1/chat/session/:sid/fork` (plan C5: conversation forking — mint + bind a new session id and copy the parent's prefix into it).
@@ -136,6 +141,7 @@ The subsystems it stitches together:
 | Agents | `agents/` + `nagent-agents` | Chat-agent subsystem (§2). |
 | MCP client | `mcp/` + `nagent-agents/src/agents/mcp/` | Remote MCP servers (streamable HTTP, official `rmcp` SDK) projected into the agent registry as `mcp_<server>_<tool>` agents. Operator-level servers from `[agents.mcp].servers[]` at boot + per-user servers from the `mcp_servers` table (migration `0016`) at request time. Feature `mcp-agent`; when off, `AppState.mcp` is `None` and the `/v1/mcp/servers*` routes are not mounted. |
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |
+| Skills | `skills/` + `nagent-db/src/skills.rs` | Per-user named bundles of markdown instructions (plan 1796053196518, migration `0026`: `skills` table, plaintext like `mcp_servers` — never a credential). Phase 1 landed: scoped repo + `/api/skills*` CRUD + Settings → Skills tab. Phase 2 (planned): `SkillSource` capability trait + `load_skill` / `save_skill` agents and the per-user skills block injected into the system prompt each round. See `docs/integrations/skills.md`. |
 | Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `blueprints/`, `scheduler/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user blueprints / tasks / run history (`blueprints`, `tasks`, `blueprint_runs` tables via migration `0020`, plan 1796228370881; replaced `saved_prompts`) + per-user cron schedules over tasks and headless approvals (`schedules`, `pending_approvals` tables via migration `0023`, plan 1796658886857 Axis 3). |
 | Webhooks | `webhooks/` | Inbound webhook receiver `POST /api/webhooks/:source` (public subtree; plan 1796658886857 Axis 3 §3.4 item 1, migration `0024`): HMAC-SHA256 verification, body cap, per-IP rate limit, delivery-id dedupe, repo → owner mapping via the `github.dashboard_repos` vault field, enqueue-only into `webhook_events` (`pending` rows). `AppState.webhooks` is `None` (route unmounted) when `[webhooks].enabled = false` or auth is off. See `docs/webhooks.md`. |
 | Dev sandboxes | `sandboxes/` + `nagent-db/src/sandboxes.rs` | Per-user filesystem dev sandboxes (plan 1796759253278, migration `0025`: `sandboxes` table, `chat_sessions.sandbox_id`, `tasks.sandbox_id`, `user_preferences.sandbox_{write,exec}`). CRUD routes + ownership-checked resolve; the LLM proxy reads `body.sandbox`, strips it before forwarding, and threads the resolved root + effective capabilities + quota source into the per-round `UserContext` (`sandbox_root` / `sandbox_write` / `sandbox_exec` / `sandbox_quota`), which the `local_*` agents extend their `FsSandbox` with. Task runs resolve `tasks.sandbox_id` in `resolve_task_run` (precedence task > chat session > none) and set the same fields on the per-run `UserContext` in `blueprints/runtime.rs::user_ctx`. `AppState.sandboxes` is `None` when `[sandboxes].enabled = false`. The state also carries the vault `credentials_key` + a shared `GithubClient` used by the UI clone route (`POST /api/sandboxes/:id/clone`, plan 1796827409303): the caller's GitHub token is resolved server-side from the vault and injected into the `git clone` child through a temp `GIT_ASKPASS` — never in argv, env, logs or responses (AGENTS.md §6); the clone lands under `<root>/git/<dest>`, `GET …/repos` lists the clones with their current branch, and `DELETE …/repos/:dest` removes one. See `docs/integrations/sandboxes.md`. |
@@ -221,8 +227,7 @@ full contract between an agent and the rest of the system:
 ### 2.2 `UserContext`
 
 [`UserContext`](../../crates/nagent-agents/src/agents.rs) is
-constructed once per LLM tool round (or once per direct
-`/v1/agents/:name/invoke` call). It owns the `SecretCache`, the
+constructed once per LLM tool round. It owns the `SecretCache`, the
 `SecretSource` (credential resolver) `Arc`, the `chat_session_id`
 propagated from the browser, and the `invoked_this_turn` vector
 consumed by `requires_confirmation`. Its `Drop` impl zeroises the
@@ -251,7 +256,7 @@ The crate boundary is enforced by three capability traits:
   of kind `credential_access` on every successful update so the
   audit log reads uniformly across reads and writes.
   `UserContext::sink` is `None` outside the chat-session
-  constructor so test / direct-invoke paths stay sink-free.
+  constructor so test paths stay sink-free.
 - `DocumentSource` — `async fn read(user_id, chat_session_id, name)`
   + `read_with_request(user_id, chat_session_id, DocumentReadRequest)`.
   The only thing the agents crate sees of the documents
@@ -569,13 +574,17 @@ exposes three direct endpoints that bypass the LLM tool loop:
   schema (`{"name": …, "parameters": {…}}`). An MCP tool's argument
   names come from the remote server, so the PR dashboard's "Create
   Stories" prompt reads them back here instead of hardcoding them.
-- `POST /v1/agents/:name/invoke` — direct invocation. Body
-  `{"arguments": {...}}`; response
-  `{"name": "<agent>", "result": "<json string>"}`. Used by
-  curl, integration tests, and any non-streaming consumer.
+- There is **no** `POST /v1/agents/:name/invoke` route in any build
+  (AGENTS.md §9 — no HTTP endpoint may dispatch to an agent by name;
+  the permission ladder lives in the tool loop, which invokes agents
+  in-process). Agent behavior is covered by in-process tests and the
+  `/v1/chat/completions` tool-call flow.
 
-The chat UI does not use these routes — it goes through
-`/v1/chat/completions` so the SSE stream stays consistent.
+The chat UI does not call agents — it goes through
+`/v1/chat/completions` so the SSE stream stays consistent. The one
+exception is link previews: `POST /api/chat/link-preview` (auth +
+CSRF) is a dedicated endpoint whose fixed handler invokes the fixed
+`link_preview` agent in-process and returns the preview object.
 
 ### 2.6 Services are not agents
 
@@ -1021,15 +1030,9 @@ SSE frame carrying `needs_approval: true` plus a pre-formatted
 `high`}) so the chat UI can render an inline approval card with
 three buttons.
 
-- **Direct-invoke route** (`POST /v1/agents/:name/invoke`) is
-  **unchanged**: direct calls bypass the chat SSE flow entirely
-  and have no UI affordance. The permission flow is a chat-only
-  concern.
 - **`Agent::requires_confirmation`** trait contract is preserved;
   the bypass happens at the tool-loop call site by checking the
   session-wide override set before consulting the trait method.
-  This keeps the direct-invoke route honest and respects the
-  existing trait contract.
 - **Chat route intercept**: `llm::proxy::chat_completions` runs
   the user's latest message through
   `parse_decision_prefix` BEFORE the upstream round begins. On a

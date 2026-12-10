@@ -2476,3 +2476,222 @@ mod sandboxes {
         assert_eq!(p.sandbox_exec, Some(false));
     }
 }
+
+mod skills {
+    use super::*;
+    use crate::types::NewSkill;
+
+    fn req(name: &str) -> NewSkill {
+        NewSkill {
+            name: name.to_string(),
+            description: format!("skill {name}"),
+            body: "# instructions\nDo the thing.".to_string(),
+            enabled: true,
+            position: 0,
+        }
+    }
+
+    async fn mkuser(db: &crate::Db, email: &str) -> Uuid {
+        db.admin()
+            .users
+            .create(email, "U", "local", Some(b"h"))
+            .await
+            .unwrap()
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn crud_conflict_and_scoping() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice-skills@example.com").await;
+        let bob = mkuser(&db, "bob-skills@example.com").await;
+
+        let created = db
+            .for_user(alice)
+            .skills()
+            .create(req("pr-review"))
+            .await
+            .expect("create");
+        assert_eq!(created.name, "pr-review");
+        assert_eq!(created.description, "skill pr-review");
+        assert!(created.enabled);
+
+        let dup = db.for_user(alice).skills().create(req("pr-review")).await;
+        assert!(
+            matches!(dup, Err(crate::Error::Conflict(_))),
+            "duplicate name must conflict, got {dup:?}"
+        );
+
+        assert!(
+            db.for_user(bob)
+                .skills()
+                .get("pr-review")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            db.for_user(bob).skills().delete("pr-review").await.unwrap(),
+            0
+        );
+
+        let mut renamed = req("code-review");
+        renamed.body = "# v2".to_string();
+        renamed.enabled = false;
+        renamed.position = 3;
+        let updated = db
+            .for_user(alice)
+            .skills()
+            .update("pr-review", renamed)
+            .await
+            .unwrap()
+            .expect("update hits");
+        assert_eq!(updated.name, "code-review");
+        assert_eq!(updated.body, "# v2");
+        assert!(!updated.enabled);
+        assert_eq!(updated.position, 3);
+
+        assert_eq!(db.for_user(alice).skills().count().await.unwrap(), 1);
+        let all = db.for_user(alice).skills().list().await.unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].name, "code-review");
+        assert!(
+            db.for_user(alice)
+                .skills()
+                .list_enabled()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        assert!(
+            db.for_user(alice)
+                .skills()
+                .update("missing", req("x"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        assert_eq!(
+            db.for_user(alice)
+                .skills()
+                .delete("code-review")
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(db.for_user(alice).skills().list().await.unwrap().is_empty());
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn slug_and_caps_rejected() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice-skills-caps@example.com").await;
+        let skills = db.for_user(alice).skills();
+
+        for bad in ["-lead", "Upper", "has space", ""] {
+            let mut r = req("ok-name");
+            r.name = bad.to_string();
+            let err = skills.create(r).await;
+            assert!(
+                matches!(err, Err(crate::Error::BadRequest(_))),
+                "name {bad:?} must be rejected, got {err:?}"
+            );
+        }
+
+        let mut r = req("too-long-desc");
+        r.description = "x".repeat(crate::skills::MAX_DESCRIPTION_BYTES + 1);
+        assert!(matches!(
+            skills.create(r).await,
+            Err(crate::Error::BadRequest(_))
+        ));
+
+        let mut r = req("empty-body");
+        r.body = String::new();
+        assert!(matches!(
+            skills.create(r).await,
+            Err(crate::Error::BadRequest(_))
+        ));
+
+        let mut r = req("big-body");
+        r.body = "x".repeat(crate::skills::MAX_SKILL_BODY_BYTES + 1);
+        assert!(matches!(
+            skills.create(r).await,
+            Err(crate::Error::BadRequest(_))
+        ));
+
+        assert_eq!(skills.count().await.unwrap(), 0);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn per_user_count_cap() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice-skills-cap@example.com").await;
+        let skills = db.for_user(alice).skills();
+        for i in 0..crate::skills::MAX_SKILLS_PER_USER {
+            let mut r = req(&format!("s{i}"));
+            r.position = i;
+            skills.create(r).await.expect("create under cap");
+        }
+        let err = skills.create(req("one-too-many")).await;
+        assert!(
+            matches!(err, Err(crate::Error::BadRequest(_))),
+            "cap must reject, got {err:?}"
+        );
+    }
+
+    #[cfg(feature = "db-postgres")]
+    #[tokio::test]
+    #[ignore = "requires NAGENT_TEST_PG_URL"]
+    async fn postgres_parity_skills_crud_scoped() {
+        let db = pg_or_skip!();
+        let alice = mkuser(&db, "alice-skills-pg@example.com").await;
+        let bob = mkuser(&db, "bob-skills-pg@example.com").await;
+
+        let created = db
+            .for_user(alice)
+            .skills()
+            .create(req("pr-review"))
+            .await
+            .expect("create");
+        assert_eq!(created.name, "pr-review");
+        assert!(matches!(
+            db.for_user(alice).skills().create(req("pr-review")).await,
+            Err(crate::Error::Conflict(_))
+        ));
+        assert!(
+            db.for_user(bob)
+                .skills()
+                .get("pr-review")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let mut r = req("renamed");
+        r.enabled = false;
+        let updated = db
+            .for_user(alice)
+            .skills()
+            .update("pr-review", r)
+            .await
+            .unwrap()
+            .expect("update");
+        assert_eq!(updated.name, "renamed");
+        assert!(!updated.enabled);
+        assert!(
+            db.for_user(alice)
+                .skills()
+                .list_enabled()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            db.for_user(alice).skills().delete("renamed").await.unwrap(),
+            1
+        );
+    }
+}

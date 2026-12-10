@@ -19,8 +19,8 @@
 //!
 //! The router is wired by the server's boot path
 //! ([`crate::agents::AgentRegistry::wire_router`]) after the
-//! registry is built. Direct-invoke routes and unit tests run
-//! without a wired router and surface a clear error.
+//! registry is built. Unit tests run without a wired router and
+//! surface a clear error.
 
 use std::sync::{Arc, RwLock};
 

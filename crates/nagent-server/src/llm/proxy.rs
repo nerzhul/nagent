@@ -5,14 +5,13 @@
 //!   stream to [`crate::llm::tool_loop::run_tool_loop`].
 //! - [`models_list`] proxies the upstream's `/v1/models` list (or
 //!   returns a single fallback when the upstream is unreachable).
-//! - [`agents_list`] / [`agent_invoke`] are the direct agent HTTP
-//!   surface. Both moved into [`crate::agents::routes`] as part of
-//!   the thin wrappers here re-export them under the
-//!   historical `llm::agents_list` / `llm::agent_invoke` names so
-//!   integration tests keep compiling unchanged.
+//! - [`agents_list`] is the read-only agent list, re-exported from
+//!   [`crate::agents::routes`]. There is no direct-invoke route in any
+//!   build (AGENTS.md §9); agents are invoked in-process by the tool
+//!   loop and the blueprint runtime.
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use bytes::Bytes;
@@ -1094,9 +1093,10 @@ pub async fn models_list(State(llm_state): State<ArcLlmState>) -> Result<Respons
 }
 
 // ---------------------------------------------------------------------------
-// Agents HTTP surface — moved to `crate::agents::routes` . The
-// `llm::agents_list` and `llm::agent_invoke` names are kept here as
-// thin re-exports so existing imports keep compiling.
+// Agents HTTP surface — moved to `crate::agents::routes`. The
+// `llm::agents_list` name is kept here as a thin re-export. There is
+// no `agent_invoke` re-export: AGENTS.md §9 forbids any HTTP route
+// that dispatches to an agent by name, in any build.
 // ---------------------------------------------------------------------------
 
 /// `GET /v1/agents` — list every agent registered on this server.
@@ -1107,31 +1107,6 @@ pub async fn agents_list(State(agents): State<AgentRegistryNewtype>) -> Result<R
     crate::agents::routes::agents_list(State(agents)).await
 }
 
-/// `POST /v1/agents/:name/invoke` — direct agent invocation, used by
-/// tests and `curl`. The chat UI goes through `/v1/chat/completions`
-/// instead so the SSE stream stays consistent.
-pub async fn agent_invoke(
-    State(agents): State<AgentRegistryNewtype>,
-    State(services): State<ArcServices>,
-    State(auth_state): State<OptArcAuthState>,
-    auth_user: Option<axum::Extension<crate::auth::session::AuthUser>>,
-    Path(name): Path<String>,
-    body: Bytes,
-) -> Result<Response, LlmError> {
-    crate::agents::routes::agent_invoke(
-        State(agents),
-        State(services),
-        State(auth_state),
-        auth_user,
-        Path(name),
-        body,
-    )
-    .await
-}
-
-// Silence the unused-import lint on `LlmConfig` / `AgentRegistry` if a
-// future refactor removes the only reference inside this file: both
-// are part of the public surface even when only used through trait
 // methods.
 #[allow(dead_code)]
 fn _phantom(_: &LlmConfig, _: &AgentRegistry) {}

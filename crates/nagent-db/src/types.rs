@@ -435,6 +435,31 @@ pub struct NewMcpServer {
     pub tool_allowlist: String,
 }
 
+/// One row of the `skills` table (plan 1796053196518, migration
+/// `0026`): a per-user named bundle of markdown instructions. Plaintext
+/// by design — a skill is user-authored content, not a credential
+/// (AGENTS.md §6), so errors and audit rows carry the name only.
+#[derive(Debug, Clone)]
+pub struct SkillRow {
+    pub id: Uuid,
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub enabled: bool,
+    pub position: i64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewSkill {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub enabled: bool,
+    pub position: i64,
+}
+
 /// One row of the `tool_permissions` table: a tool the user
 /// permanently allowed from the approval card ("Toujours autoriser",
 /// sentinel `[APPROVE_PERMANENT:…]`). Only the snake_case agent

@@ -1077,8 +1077,9 @@ pub(crate) async fn run_tool_loop(
             // session for this tool, skip `requires_confirmation`
             // entirely. The agent's `requires_confirmation` impl is
             // untouched — the bypass happens at this call site only,
-            // which keeps the trait contract clean and the
-            // direct-invoke route (`/v1/agents/:name/invoke`) honest.
+            // which keeps the trait contract clean and the tool
+            // loop the single enforcement point (no invoke route
+            // exists in any build, AGENTS.md §9).
             //
             // The agent can opt out of the bypass via
             // [`Agent::allow_session_override`] (default `true`).

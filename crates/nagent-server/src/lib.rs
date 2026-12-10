@@ -69,6 +69,7 @@ pub mod config_file;
 pub mod credentials;
 pub mod documents;
 pub mod http;
+pub mod link_preview;
 pub mod llm;
 #[cfg(feature = "mcp-agent")]
 pub mod mcp;
@@ -78,6 +79,7 @@ pub mod probe;
 pub mod rate_limit;
 pub mod sandboxes;
 pub mod scheduler;
+pub mod skills;
 pub mod state;
 #[cfg(feature = "test-util")]
 pub mod testing;

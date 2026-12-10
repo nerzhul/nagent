@@ -3286,6 +3286,55 @@ select, input[type="checkbox"] {
   min-height: 7rem;
   resize: vertical;
 }
+.chat-integration-field textarea.skill-body-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  min-height: 16rem;
+  resize: vertical;
+  min-width: 50rem;
+}
+.skill-body-editor {
+  position: relative;
+  width: 100%;
+  min-width: 50rem;
+}
+.skill-body-editor .skill-body-highlight {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid transparent;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--fg);
+  pointer-events: none;
+}
+.skill-body-editor .skill-body-highlight code {
+  font: inherit;
+  padding: 0;
+  background: none;
+}
+.skill-body-editor textarea.skill-body-input {
+  display: block;
+  width: 100%;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--fg, #e8e8e8);
+}
+.skill-body-editor textarea.skill-body-input::placeholder {
+  color: var(--fg);
+  opacity: 0.35;
+}
+.skill-body-editor textarea.skill-body-input::selection {
+  color: transparent;
+  background: rgba(138, 180, 255, 0.35);
+}
 
 .chat-integration-field select {
 
