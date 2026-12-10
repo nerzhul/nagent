@@ -94,7 +94,7 @@
               :data-session-id="s.id"
               :aria-current="s.id === activeSessionId ? 'true' : null">
             <button type="button" class="chat-session-title" :title="s.title || 'New chat'"
-                    @click="onSwitch(s)">{{ s.title || "New chat" }}</button>
+                    @click="onSwitch(s)"><span class="chat-session-title-text">{{ s.title || "New chat" }}</span></button>
             <button type="button" class="chat-session-delete"
                     :aria-label="'Delete session “' + (s.title || 'New chat') + '”'"
                     title="Delete session" @click="onDelete(s)">

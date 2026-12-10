@@ -912,6 +912,44 @@ select, input[type="checkbox"] {
   padding: 10px;
 }
 
+.chat-session-title-text {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.chat-session-title--marquee {
+  text-overflow: clip;
+}
+
+.chat-session-title--marquee .chat-session-title-text::after {
+  content: attr(data-marquee-tail);
+  padding-left: var(--marquee-gap, 40px);
+}
+
+.chat-session-item:hover .chat-session-title--marquee .chat-session-title-text,
+.chat-session-title--marquee:focus-visible .chat-session-title-text {
+  animation: chat-session-marquee var(--marquee-duration, 6s) linear infinite;
+}
+
+@keyframes chat-session-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(var(--marquee-shift, 0));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-session-item:hover .chat-session-title--marquee .chat-session-title-text,
+  .chat-session-title--marquee:focus-visible .chat-session-title-text {
+    animation: none;
+  }
+  .chat-session-title--marquee .chat-session-title-text::after {
+    content: none;
+  }
+}
+
 .chat-session-delete {
   flex: 0 0 auto;
   display: inline-flex;

@@ -1,4 +1,4 @@
-import { computed, ref, watch, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { computed, ref, watch, onMounted, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi, useLocalStorage } from "/static/vue-support.js";
 import { store, refreshAuthFromGlobal, setVersions } from "/static/store.js";
 import { getActiveId, loadSessions, sortedSessions } from "/static/chat-sessions.js";
@@ -71,6 +71,43 @@ const AppSidebar = {
       activeSessionId.value = active || "";
     }
     window.__nagentSessionList = { setSessions };
+
+    const MARQUEE_SPEED_PX_S = 34;
+    const MARQUEE_GAP_PX = 40;
+
+    function applyMarquee(btn) {
+      const text = btn.querySelector(".chat-session-title-text");
+      if (!text) return;
+      btn.classList.remove("chat-session-title--marquee");
+      text.removeAttribute("data-marquee-tail");
+      btn.style.removeProperty("--marquee-shift");
+      btn.style.removeProperty("--marquee-duration");
+      btn.style.setProperty("--marquee-gap", `${MARQUEE_GAP_PX}px`);
+      const cs = getComputedStyle(btn);
+      const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+      const textWidth = text.scrollWidth;
+      if (textWidth - (btn.clientWidth - padX) <= 1) {
+        btn.style.removeProperty("--marquee-gap");
+        return;
+      }
+      btn.classList.add("chat-session-title--marquee");
+      text.setAttribute("data-marquee-tail", text.textContent);
+      const shift = textWidth + MARQUEE_GAP_PX;
+      btn.style.setProperty("--marquee-shift", `-${shift}px`);
+      btn.style.setProperty("--marquee-duration", `${(shift / MARQUEE_SPEED_PX_S).toFixed(2)}s`);
+    }
+
+    function syncMarquees() {
+      for (const btn of document.querySelectorAll("#chat-sessions .chat-session-title")) {
+        applyMarquee(btn);
+      }
+    }
+
+    let marqueeObserver = null;
+
+    watch(sessions, () => nextTick(syncMarquees), { deep: false });
+    watch(collapsed, () => nextTick(syncMarquees));
+    watch(chatsOpen, () => nextTick(syncMarquees));
 
     function onSwitch(s) {
       document.dispatchEvent(new CustomEvent("nagent:session-switch", { detail: { id: s.id } }));
@@ -153,6 +190,12 @@ const AppSidebar = {
       window.__nagentMode?.rebind?.();
       document.dispatchEvent(new CustomEvent("nagent:sidebar-vue-mounted"));
       loadBadges();
+      syncMarquees();
+      const list = document.getElementById("chat-sessions");
+      if (list && typeof ResizeObserver === "function") {
+        marqueeObserver = new ResizeObserver(() => syncMarquees());
+        marqueeObserver.observe(list);
+      }
     });
 
     window.__nagentSidebar = { refreshAuth: refreshAuthFromGlobal, setVersions, loadBadges };
