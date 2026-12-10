@@ -60,7 +60,16 @@
     const router = globalThis.__nagentRouter;
     if (router && router.pending && router.pending.mode) return;
     const mode = activeMode();
-    const section = mode === "settings" ? activeSettingsSection() : "";
+    let section = "";
+    if (mode === "settings") {
+      section = activeSettingsSection();
+    } else if (mode === "discussion") {
+      section = globalThis.__nagentChat?.currentSessionId?.() || "";
+      if (!section) {
+        const parts = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean);
+        if (parts[0] === "discussion") section = parts[1] || "";
+      }
+    }
     const h = "#/" + mode + (section ? "/" + section : "");
     try {
       if (location.hash !== h) {
@@ -79,6 +88,10 @@
       const sec = section || readStoredSection();
       writeStoredSection(sec);
       applySettingsSection(sec, { dispatch });
+    } else if (m === "discussion" && section) {
+      document.dispatchEvent(
+        new CustomEvent("nagent:session-switch", { detail: { id: section } }),
+      );
     }
   }
 

@@ -1,7 +1,10 @@
 import { store, chatRuntime } from "/static/store.js";
+import { featuresReady } from "/static/chat/features.js";
 import { reloadActiveSessionIntoStore } from "/static/chat/messages.js";
+import { chatSessionsReady } from "/static/chat/sessions.js";
 import {
   DEFAULT_TITLE,
+  loadHistory,
   loadSessions,
   saveSessions,
   saveHistory,
@@ -90,6 +93,7 @@ export async function fetchServerMessages(serverSid) {
 const loadedServerHistories = new Set();
 
 export async function loadHistoryFromServer(uiSessionId) {
+  await featuresReady();
   if (!chatMessagesEnabled() || !uiSessionId) return;
   const rows = await fetchServerMessages(uiSessionId);
   if (rows === null) return;
@@ -103,13 +107,21 @@ export async function loadHistoryFromServer(uiSessionId) {
     version: r.version ?? 1,
     reasoning: r.reasoning ?? undefined,
   }));
-  saveHistory(uiSessionId, records);
+  const serverIds = new Set(records.map((r) => r.id));
+  const localOnly = loadHistory(uiSessionId).filter((m) => m.id && !serverIds.has(m.id));
+  const merged = [...records, ...localOnly].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  saveHistory(uiSessionId, merged);
 }
 
 export async function ensureHistoryFromServer(uiSessionId) {
+  await featuresReady();
   if (!chatMessagesEnabled() || !uiSessionId) return;
   if (loadedServerHistories.has(uiSessionId)) return;
   await loadHistoryFromServer(uiSessionId);
+}
+
+export function isHistoryLoadedFromServer(uiSessionId) {
+  return loadedServerHistories.has(uiSessionId);
 }
 
 export function forgetHistoryFromServer(uiSessionId) {
@@ -126,11 +138,12 @@ export async function serverSidForUiSession(uiSessionId) {
 }
 
 export async function currentServerSid() {
+  await chatSessionsReady();
   const id = chatRuntime.currentSessionId || "";
   if (id) return id;
   const sessions = loadSessions();
   if (sessions.length) return sessions[0].id;
-  return (await mintServerSession()) || "";
+  return "";
 }
 
 export const getServerSessionId = currentServerSid;

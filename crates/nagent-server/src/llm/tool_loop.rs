@@ -335,6 +335,11 @@ pub(crate) async fn run_tool_loop(
     };
     let mut compactions_this_turn: u32 = 0;
     let mut context_retries_left: u32 = llm_cfg.max_context_retries;
+    // Visible text of every round of THIS turn, concatenated in order —
+    // exactly what the browser bubble accumulates from the SSE deltas.
+    // Persisted as the assistant message; using only the last round's
+    // text truncated the beginning of multi-round answers on reload.
+    let mut turn_assistant_text = String::new();
     info!(
         "tool loop: starting (max_rounds={max_rounds}, \
          max_auto_continues={max_auto_continues})"
@@ -563,6 +568,7 @@ pub(crate) async fn run_tool_loop(
                 return;
             }
         };
+        turn_assistant_text.push_str(&outcome.assistant_text);
 
         // Plan 1796156438437: what the upstream produced this round —
         // finish_reason, reasoning size, assistant text and every
@@ -811,7 +817,10 @@ pub(crate) async fn run_tool_loop(
                 let msg = nagent_db::chat_messages::NewMessage {
                     id: uuid::Uuid::new_v4(),
                     role: "assistant".to_string(),
-                    content: outcome.assistant_text.clone(),
+                    content: persisted_assistant_text(
+                        &turn_assistant_text,
+                        &outcome.assistant_text,
+                    ),
                     model,
                     reasoning: None,
                 };
@@ -1536,6 +1545,20 @@ fn suggest_similar_tool_names(agents: &AgentRegistry, name: &str) -> Vec<String>
     out
 }
 
+/// Text persisted for the assistant turn: the concatenation of every
+/// round's visible text accumulated during the loop (what the browser
+/// bubble shows), falling back to the final round when nothing was
+/// accumulated. Persisting only the last round truncated the beginning
+/// of answers that had tool rounds with visible text, so a page reload
+/// showed a message starting mid-sentence.
+fn persisted_assistant_text(turn_text: &str, last_round_text: &str) -> String {
+    if turn_text.is_empty() {
+        last_round_text.to_string()
+    } else {
+        turn_text.to_string()
+    }
+}
+
 fn history_tool_call_names(messages: Option<&Value>) -> Vec<String> {
     let mut out = Vec::new();
     let Some(arr) = messages.and_then(|m| m.as_array()) else {
@@ -1565,6 +1588,22 @@ mod tests {
     use async_trait::async_trait;
     use nagent_agents::AgentRegistry;
     use nagent_agents::agents::{Agent, AgentError};
+
+    #[test]
+    fn persisted_assistant_text_prefers_the_whole_turn_over_the_last_round() {
+        assert_eq!(
+            persisted_assistant_text(
+                "Voici une recette de tarte aux poires 🍐",
+                "de tarte aux poires 🍐"
+            ),
+            "Voici une recette de tarte aux poires 🍐"
+        );
+    }
+
+    #[test]
+    fn persisted_assistant_text_falls_back_to_last_round_when_turn_is_empty() {
+        assert_eq!(persisted_assistant_text("", "last round"), "last round");
+    }
 
     struct StubAgent {
         name: &'static str,

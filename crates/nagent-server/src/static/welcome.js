@@ -117,35 +117,6 @@
     container.appendChild(sec);
   }
 
-  function renderRecentSessions(container) {
-    const sec = section("Recent chats");
-    container.appendChild(sec);
-    const list = el("ul", "welcome-list");
-    sec.appendChild(list);
-    let sessions = window.__nagentSessionListSnapshot?.sessions;
-    if (!Array.isArray(sessions)) sessions = [];
-    const top = [...sessions]
-      .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
-      .slice(0, 5);
-    if (!top.length) {
-      list.appendChild(el("li", "welcome-empty", "No chats yet."));
-      return;
-    }
-    for (const s of top) {
-      const li = el("li", "welcome-item");
-      const btn = el("button", "welcome-item-btn");
-      btn.type = "button";
-      btn.appendChild(el("span", "welcome-item-title", s.title || "New chat"));
-      const ts = s.updatedAt || s.createdAt || 0;
-      btn.appendChild(el("span", "welcome-item-meta", ts ? fmtTime(new Date(ts).toISOString()) : ""));
-      btn.addEventListener("click", () => {
-        document.dispatchEvent(new CustomEvent("nagent:session-switch", { detail: { id: s.id } }));
-      });
-      li.appendChild(btn);
-      list.appendChild(li);
-    }
-  }
-
   async function renderRecentRuns(container, signal) {
     const sec = section("Recent runs");
     container.appendChild(sec);
@@ -222,7 +193,6 @@
     if (!host) return;
     host.textContent = "";
     renderQuickActions(host);
-    renderRecentSessions(host);
     void renderRecentRuns(host, loadCtrl?.signal);
     void renderSuggestions(host, loadCtrl?.signal);
   }
@@ -248,9 +218,6 @@
       if (activeIsWelcome()) loadAll();
     });
     document.addEventListener("nagent:welcome-view-ready", () => {
-      if (activeIsWelcome()) loadAll();
-    });
-    document.addEventListener("nagent:chat-sessions-refreshed", () => {
       if (activeIsWelcome()) loadAll();
     });
     globalThis.addEventListener("app-shell-mounted", init);

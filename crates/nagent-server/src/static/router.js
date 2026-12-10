@@ -10,7 +10,9 @@
   }
 
   function routeFor(mode, section) {
-    return "#/" + mode + (mode === "settings" && section ? "/" + section : "");
+    if (!section) return "#/" + mode;
+    if (mode === "settings" || mode === "discussion") return "#/" + mode + "/" + section;
+    return "#/" + mode;
   }
 
   function replaceHash(url) {

@@ -64,6 +64,7 @@ export function toWireMessages(history) {
       continue;
     }
     const w = { role: m.role, content: m.content == null ? "" : m.content };
+    if (typeof m.id === "string" && m.id) w.id = m.id;
     if (m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
       w.tool_calls = m.tool_calls;
     } else if (m.role === "assistant" && !hasWireContent(w.content)) {

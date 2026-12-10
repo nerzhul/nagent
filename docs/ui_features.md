@@ -260,6 +260,11 @@ or `AudioCapture` — only the DOM anchor changes.
   `#/discussion`, `#/tasks`, `#/blueprints`, `#/settings` and
   `#/settings/<section>` (`privacy` / `llm` / `integrations` / `mcp` /
   `tools`), plus the conditional `#/stories` and `#/prs`.
+  `#/discussion/<session-id>` deep-links a chat session: on load and on
+  every session switch the hash is mirrored with the active session id
+  (`router.replace`, no `hashchange` loop), and a hash carrying a known
+  session id selects it at boot (`initChatSessions`), so a refresh lands
+  on the same conversation.
 - `static/router.js` (included **before** `mode.js`) owns the hash side:
   `hashchange` → `__nagentMode.show(mode, section)`. A deep link present
   at load is held as `__nagentRouter.pending` and applied on
@@ -304,11 +309,8 @@ or `AudioCapture` — only the DOM anchor changes.
   home (plan 1797854460000 item N7):
   - **Quick actions** — New chat (clicks the sidebar
     `#chat-new-session`), New task (`#/tasks` then the `+ New task`
-    button), Open sandboxes (`#/sandboxes`).
-  - **Recent chats** — top 5 sessions from the server-backed session
-    list (`__nagentSessionListSnapshot`, refreshed via
-    `GET /v1/chat/sessions`); click dispatches `nagent:session-switch`,
-    which switches to Discussion and loads the session.
+    button), Open sandboxes (`#/sandboxes`). Recent sessions live in
+    the sidebar session list, so the Welcome view does not repeat them.
   - **Recent runs** — `GET /api/tasks/runs?limit=5` as rows
     (`/task` or blueprint name, status pill, start time); click routes
     to `#/blueprints` and opens the run drawer via

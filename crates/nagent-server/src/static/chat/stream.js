@@ -12,11 +12,11 @@ import {
   touchSession,
 } from "/static/chat-sessions.js";
 import {
-  chatMessagesEnabled,
-  loadHistoryFromServer,
+  ensureHistoryFromServer,
   serverSidForUiSession,
 } from "/static/chat/server-sync.js";
 import { refreshExportMenuVisibility } from "/static/chat/session-export.js";
+import { chatSessionsReady } from "/static/chat/sessions.js";
 import { toWireMessages } from "/static/chat-fork-core.js";
 import { getTtsSettings, sanitizeForTts } from "/static/chat/tts.js";
 import { createLiveReasoningBlock } from "/static/chat/reasoning.js";
@@ -104,11 +104,8 @@ export async function streamReply(sessionId, userText, opts = {}) {
   if (sessionId !== activeSessionId()) return;
   const serverSid = await serverSidForUiSession(sessionId);
 
-  let history = loadHistory(sessionId);
-  if (chatMessagesEnabled() && history.length === 0) {
-    await loadHistoryFromServer(sessionId);
-    history = loadHistory(sessionId);
-  }
+  await ensureHistoryFromServer(sessionId);
+  const history = loadHistory(sessionId);
   const last = history[history.length - 1];
   const tailIsUserTurn = Boolean(last && last.role === "user");
   if (!tailIsUserTurn && userText == null) return; 
@@ -166,6 +163,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
 
   let accumulated = "";
   let accumulatedReasoning = "";
+  let savedServerMessageId = null;
 
   let reasoningTrace = null;
   const streamStartedAt = Date.now();
@@ -266,6 +264,17 @@ export async function streamReply(sessionId, userText, opts = {}) {
             } catch (e) {
               console.warn("context_compacted parse failed:", e, dataPayload);
             }
+          }
+          continue;
+        }
+        if (currentEventName === "message_saved") {
+          if (dataPayload) {
+            try {
+              const evt = JSON.parse(dataPayload.trim());
+              if (evt && typeof evt.message_id === "string" && evt.message_id) {
+                savedServerMessageId = evt.message_id;
+              }
+            } catch (_e) {}
           }
           continue;
         }
@@ -379,7 +388,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
 
     const targetSessionId = inf?.sessionId || sessionId;
     const h = loadHistory(targetSessionId);
-    const assistantMessageId = mintMessageId();
+    const assistantMessageId = savedServerMessageId || mintMessageId();
 
     const reasoningMs = accumulatedReasoning
       ? Math.max(0, Date.now() - streamStartedAt)
@@ -428,17 +437,27 @@ export async function submitUserTurn(sessionId, text) {
   await streamReply(sessionId, trimmed, { attachmentsHint: hint });
 }
 
+function sendWhenSessionReady(text) {
+  const sessionId = activeSessionId();
+  if (sessionId) {
+    enqueueTurn(() => submitUserTurn(sessionId, text));
+    return;
+  }
+  void chatSessionsReady().then(() => {
+    const sid = activeSessionId();
+    if (sid) enqueueTurn(() => submitUserTurn(sid, text));
+  });
+}
+
 export function sendTyped(textOverride) {
   const input = document.getElementById("chat-input");
   const text = textOverride != null ? textOverride : input?.value;
   if (textOverride == null && input) input.value = "";
-  const sessionId = activeSessionId();
-  enqueueTurn(() => submitUserTurn(sessionId, text));
+  sendWhenSessionReady(text);
 }
 
 export function receiveTranscript(text) {
-  const sessionId = activeSessionId();
-  enqueueTurn(() => submitUserTurn(sessionId, text));
+  sendWhenSessionReady(text);
 }
 
 export function stop() {

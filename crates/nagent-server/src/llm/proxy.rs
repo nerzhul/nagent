@@ -569,7 +569,7 @@ pub async fn chat_completions(
     // re-emit the just-approved tool call (which the loop would then
     // refuse again, since the intercept already consumed the pending
     // entry).
-    let (body_for_loop, perm_pre_frames) = match run_permission_intercept(
+    let (mut body_for_loop, perm_pre_frames) = match run_permission_intercept(
         &forward_body,
         agents.as_ref(),
         chat_session_id,
@@ -651,6 +651,18 @@ pub async fn chat_completions(
                 {
                     warn!(error = %e, "chat: failed to derive session title");
                 }
+            }
+        }
+    }
+    // The client-sent message `id` is only meaningful for the upsert
+    // above; strip it so no upstream ever sees this internal field.
+    if let Some(arr) = body_for_loop
+        .get_mut("messages")
+        .and_then(|m| m.as_array_mut())
+    {
+        for m in arr.iter_mut() {
+            if let Some(obj) = m.as_object_mut() {
+                obj.remove("id");
             }
         }
     }

@@ -1,10 +1,10 @@
 # Per-user skills (plan 1796053196518)
 
-> **Status**: phases 1-3 shipped (storage + CRUD + Settings UI, then
-> the LLM wiring: `SkillSource` trait, `load_skill` / `save_skill`
-> agents, the per-round skills block in the system prompt, and
-> `search_tools` surfacing matching skills). Plan:
-> `.kilo/plans/1796053196518-user-skills.md`.
+> **Status**: phases 1-3 shipped in `93be99e` + `8aec18c` (storage +
+> CRUD + Settings UI, then the LLM wiring: `SkillSource` trait,
+> `load_skill` / `save_skill` agents, the per-round skills block in the
+> system prompt, and `search_tools` surfacing matching skills). The
+> original plan `1796053196518` was fully implemented and removed.
 
 ## What a skill is
 

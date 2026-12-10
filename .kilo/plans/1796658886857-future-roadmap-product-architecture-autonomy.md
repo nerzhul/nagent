@@ -20,11 +20,12 @@ drift fix; the full skills subsystem per plan 1796053196518 (migration
 `load_skill`/`save_skill` with the always-ask pin, prompt-block
 injection + kill-switch) and the outright deletion of
 `POST /v1/agents/:name/invoke` (P0-1) — both committed in `93be99e`.
-Companion plans referenced, not re-proposed: `1796053196518`
-(skills — re-anchored to this tree on 2026-12-21), `1796633920624`
+Companion plans referenced, not re-proposed: `1796633920624`
 (frontend TS), `1791234616248`, `1796738091518`,
 `1796922474025` (server-side chat sessions — the concrete migration
-behind L7), and the older ones.
+behind L7), `1797897600000` (UI pain points 4 + 9: PRs/Stories depth,
+Tasks/Blueprints mobile, i18n dictionary N1), `1797897660000` (X1
+session search/archive + H2 project map bundling), and the older ones.
 
 **Decisions taken during review (2026-12-21):**
 - The UI never executes an agent. Panels are observability only; agent
@@ -65,14 +66,6 @@ behind L7), and the older ones.
   working on the nagent repo itself; the product mirrors "never push /
   draft-only / human merges" as product invariants (§5–§6), while *who
   triggers PR creation* is a product decision (this bullet).
-- **Diff review in the UI before publish (decided 2026-12-21):** the
-  run view and the Sandboxes tab get a Diff tab fed by a read-only
-  `git diff base...HEAD` endpoint on the run
-  (`GET /api/blueprints/:name/runs/:run_id/diff`) and on the sandbox
-  (`GET /api/sandboxes/:id/diff?base=…`) — capped, JSON file list +
-  hunks, HTML-escaped rendering — plus a patch export download. This is
-  the pre-publish review surface for the human push (H3/H10).
-
 ## 0. Reading guide
 
 - **§1 product/UX** — what ships, open pain points, UI backlog.
@@ -108,17 +101,14 @@ behind L7), and the older ones.
 
 ### 1.2 Open pain points
 
-1. Welcome lands empty (2 cards); no recent sessions/runs/quick actions.
-2. No live partial transcripts (`audio.js` decodes them, no view consumes).
-3. No global toast/error surface (`showToast` only writes `#chat-status`).
-4. Two approval surfaces (inline card + legacy `#chat-approval-modal`);
+1. No live partial transcripts (`audio.js` decodes them, no view consumes).
+2. Two approval surfaces (inline card + legacy `#chat-approval-modal`);
    sibling tool calls dropped silently on a gated round.
-5. Session-id conflation after fork (one `X-Chat-Session-Id` per browser).
-6. Mobile patchwork: wrapping tab bar, no drawer, no `visualViewport`,
+3. Mobile patchwork: wrapping tab bar, no drawer, no `visualViewport`,
    hover-only actions.
-7. PRs/Stories lack detail views, filters, sort, bulk actions;
+4. PRs/Stories lack detail views, filters, sort, bulk actions;
    Tasks/Blueprints editor desktop-only.
-8. Theme tracked twice (`store.ui.theme` vs `window.__nagentTheme`);
+5. Theme tracked twice (`store.ui.theme` vs `window.__nagentTheme`);
    CalDAV/email/X have no dashboard; documents only in the chat sidebar;
    settings has no search.
 9. No i18n layer at all (the English sweep landed; only the dictionary
@@ -131,8 +121,6 @@ behind L7), and the older ones.
 | N1 | Minimal i18n `t()` dictionary | S | none |
 | N4 | Streaming partial transcripts (Transcript + voice bubble) | S | `audio.js` decodes partials |
 | N5 | Single approval surface; warn on dropped sibling calls | S | `chat/tools.js` |
-| N6 | Global toast/error surface | S | new small module |
-| N7 | Welcome as real home: recent sessions/runs, suggestions from `/v1/agents` | S | welcome.js |
 | N8 | Mobile pass: drawer sidebar, composer above keyboard, touch actions | M | style.css, composer |
 | X1 | In-session + session search/archive | S–M | none |
 | X2 | Agent catalog — **read-only** (names, descriptions, flags, schema; no invoke) | S–M | `/v1/agents*` exist |
@@ -148,7 +136,7 @@ behind L7), and the older ones.
 | L4 | Vision attachments + maps | M–L | documents pipeline |
 | L5 | PWA — needs operator sign-off | M | manifest + SW |
 | L6 | Home Assistant / translate agents | M each | ServiceDef pattern |
-| L7 | Server-side chat sessions (plan `1796922474025`): server persists user/assistant messages at turn boundaries while SSE streams live, read path flips from localStorage to `GET /v1/chat/sessions` + `GET .../messages`, LLM context rebuilt server-side, fork copies server-side — fixes the per-browser session-id conflation | M | plan `1796922474025`; unblocks `output.chat_session` (§3.3 item 5) and H6 |
+| L7 | Server-side LLM context rebuild: sessions/messages/titles/fork are server-side since `fa4b687` (plan `1796922474025` phases 0–2, no localStorage, no per-browser conflation); only rebuilding the LLM context from `chat_messages` remains — blocked on persisting `tool_calls` | M | plan `1796922474025` open question 2; unblocks `output.chat_session` (§3.3 item 5) and H6 |
 
 ## 2. Architecture
 
@@ -281,10 +269,8 @@ resource exhaustion (slots, intervals, caps); L3 egress via
 - Per-`(user, root, task)` scoped grants (§3.2).
 - Webhook deliveries wired into runs (§3.3 item 1); polling monitors.
 - Run isolation (H3): no worktree/snapshot today — runs execute inside
-  the sandbox root directly.
-- Run/sandbox diff endpoint + Diff tab in the run view and Sandboxes
-  tab (review the patch in the UI before the human push) + patch
-  export artifact (decisions at the top; folds into H3/H10).
+  the sandbox root directly. (The capped per-repo/per-run diff
+  endpoints + Diff tab landed in `fa4b687`.)
 - Per-task `auto_create_draft_pr` toggle in the task/blueprint
   settings + terminal `tool.github_create_pr` node in the `issue-to-pr`
   example (decisions at the top; folds into H5/H7).
@@ -301,14 +287,14 @@ of scope by operator decision, deliberately not tracked here.)
 | --- | --- | --- |
 | H1 | Structured feedback contract (`local_exec` envelope exists; add JSON run events + `file:line` extraction) | open, S–M |
 | H2 | Cached project map per allowed root (detected build/test/lint) | open, M |
-| H3 | Run isolation (server-side `git worktree`/branch or snapshot; diff as artifact + run/sandbox diff endpoint feeding the UI Diff tab before the human push) | open, M–L — no isolation today |
+| H3 | Run isolation (server-side `git worktree`/branch or snapshot) — the capped diff endpoints + UI Diff tab landed in `fa4b687` | open, M–L — no isolation today |
 | H4 | User's CI as the gate (local checks via `local_exec` + `github_list_workflow_runs` / `github_get_job_log` landed) | open, M |
 | H5 | Intake → draft-PR loop with structured report; PR creation human-gated by default, optional per-task `auto_create_draft_pr` (draft-only, never push/merge) | open, M — builds on landed write tools |
 | H6 | Async run/report API (`?async=1` → run id; `GET /api/runs/:id` JSON events + artifacts; approve endpoint) | open, M — runs are SSE-only today |
 | H7 | Headless safety rails (scoped grants + `pending_approvals` landed; writes never L3; push never; scoped-grant first use = per-task `auto_create_draft_pr`) | partly landed, M |
 | H8 | Run observability (run ids in logs, `/metrics`, debug log, CI link) | open, S–M |
 | H9 | Eval suite through the product API (`harness/bench/*.json`, metrics) | open, M–L |
-| H10 | Checkpoint UI (run list, diff preview as the pre-publish review surface, test output, one-click approve) | open, M — Runs view exists |
+| H10 | Checkpoint UI (run list, test output, one-click approve — diff preview already landed in `fa4b687`) | open, M — Runs view exists |
 
 Hard rules: harness PRs are always **draft**, a human merges, the agent
 never pushes (product invariant mirroring AGENTS.md §7 — the repo rule
@@ -384,11 +370,11 @@ autonomous work done through nagent) ÷ effort. P0 = start now.
 | **P0-1 (absolute, done, committed `93be99e`)** | `POST /v1/agents/:name/invoke` deleted outright (AGENTS.md §9; §7 item 1); link preview moved to dedicated `POST /api/chat/link-preview` (`link_preview.rs` + `chat/render.js`), e2e tests migrated in-process, docs synced | Absolute rule: no agent dispatch by URL in any build. Removes the unapproved-write path before any harness API work | S |
 | **P0-2** | H6: async headless run API (JSON events + artifacts + approve) — parked-approval half already landed | The product-side contract every external agent needs; unblocks H1/H5/H9 | M |
 | **P0-3 (done in `93be99e`)** | Skills subsystem per plan 1796053196518 — landed; only the `[blueprints]`-level skill reference remains (tracked under P1-5) | Was the hard blocker for dev-loop runbooks (§4.2) | — |
-| **P0-4** | N4 partial transcripts, N5 single approval surface, N6 toasts, N7 welcome home | Daily leverage in the chat, the main surface | S–M |
+| **P0-4** | N4 partial transcripts, N5 single approval surface (N6 toasts + N7 welcome home landed in `fa4b687`) | Daily leverage in the chat, the main surface | S–M |
 | **P1-1** | H1 + H2: JSON run events with `file:line` + cached project map per root | Makes agent loops on user projects deterministic | S–M |
 | **P1-2** | Config unification (drop `config/agents.rs` mirrors, ~2k LOC) | Fewer files to touch per agent/config knob | M |
 | **P1-3** | X1, X2 (read-only catalog), X3, X8, X9 | Depth in the main panels | M |
-| **P1-4** | H3 + H4: run isolation (worktree/snapshot) + run/sandbox diff endpoint + Diff tab in the UI (pre-publish review) + patch export + user-CI gate | Safety + reviewable patch before the human push; "green" before anything lands on user repos | M–L |
+| **P1-4** | H3 + H4: run isolation (worktree/snapshot) + user-CI gate (run/sandbox diff endpoints + Diff tab + patch export landed in `fa4b687`) | Safety + reviewable patch before the human push; "green" before anything lands on user repos | M–L |
 | **P1-5** | Dev loop v1 on `tool.*` nodes + skills runbooks wired into graphs | The full autonomous dev loop, behind human checkpoints | L |
 | **P1-6** | Frontend globals removal, `useStatus`, lazy vendor, descriptor-driven confirmation policy | Smaller transfers, reviewable security policy | M |
 | **P1-7** | Shared `nagent_support::rest`, `nagent-llm` extract, `ToolLoopCtx`, slim voice image | Cleaner seams for everything after | M |

@@ -65,6 +65,11 @@ export function emitFeatures() {
     try { l(nagentFeatures); } catch (e) { console.warn("feature listener threw", e); }
   }
 }
+let firstFeaturesPromise = null;
+export function featuresReady() {
+  if (!firstFeaturesPromise) firstFeaturesPromise = refreshFeatures();
+  return firstFeaturesPromise;
+}
 export async function refreshFeatures() {
   void refreshVoiceConfig();
   try {

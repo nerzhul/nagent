@@ -36,7 +36,8 @@ Existing reference points:
   (`docs/architecture.md` §2.6, §2.7; `docs/integrations/caldav.md`).
 - `UserContext::secret` / `UserContext::update_secret` (read + write).
 - `chat.js` (~2,800 lines), `app.js`, `audio.js`, `tts.js`,
-  `geolocation.js`, `auth.js`, `chat-sessions.js` (localStorage).
+  `geolocation.js`, `auth.js`, `chat-sessions.js` (in-memory cache;
+  chat sessions/messages are server-side since `fa4b687`).
 - Out-of-scope list (`docs/ui_features.md` §9): no streaming
   partials, no system-prompt presets, no cross-device
   session sync.

@@ -36,7 +36,9 @@ import {
   chatAvailable,
   subscribeFeatures,
   refreshFeatures,
+  featuresReady,
 } from "/static/chat/features.js";
+import { isHistoryLoadedFromServer } from "/static/chat/server-sync.js";
 import {
   appendBubble,
   appendError,
@@ -83,7 +85,7 @@ import {
   renderSessionList,
   wireChatSidebarOnce,
   wireSessionListEvents,
-  initChatSessions,
+  chatSessionsReady,
 } from "/static/chat/sessions.js";
 import {
   maybeBuildLocationBlock,
@@ -301,12 +303,19 @@ let _chatBooted = false;
 async function bootChatSessions() {
   if (_chatBooted) return;
   _chatBooted = true;
-  await initChatSessions();
+  await featuresReady();
+  await chatSessionsReady();
   const sid = activeSessionId();
   renderSessionList();
   void renderHistory(sid);
   Documents.setSessionId(sid);
 }
+
+subscribeFeatures((f) => {
+  if (!f || !f.chat_messages) return;
+  const sid = activeSessionId();
+  if (sid && !isHistoryLoadedFromServer(sid)) void renderHistory(sid);
+});
 
 function rehydrateAfterMount() {
   void bootChatSessions();
@@ -636,6 +645,9 @@ document.addEventListener("modechange", (e) => {
 });
 
 globalThis.__nagentChat = {
+  currentSessionId() {
+    return activeSessionId();
+  },
   prefill(text) {
     document.dispatchEvent(new CustomEvent("nagent:composer-set-text", {
       detail: { text: String(text) },

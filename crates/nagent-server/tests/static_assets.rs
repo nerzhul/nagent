@@ -2340,6 +2340,10 @@ async fn router_js_served_and_wires_hashchange() {
         "router.js no longer special-cases the `#/settings/<section>` route — deep links into a settings section would break."
     );
     assert!(
+        body.contains("mode === \"settings\" || mode === \"discussion\""),
+        "router.js no longer maps `#/discussion/<session-id>` — refreshing a chat would lose the session deep link."
+    );
+    assert!(
         body.contains("__nagentRouter"),
         "router.js no longer exports `__nagentRouter` — mode.js falls back to hash-less navigation and links stop being shareable."
     );
@@ -2412,6 +2416,10 @@ async fn mode_js_defaults_to_welcome_and_mirrors_hash() {
     assert!(
         body.contains("resyncHash") && body.contains("function show("),
         "mode.js no longer exports show/resyncHash on __nagentMode — router.js could not apply deep links."
+    );
+    assert!(
+        body.contains("nagent:session-switch"),
+        "mode.js no longer dispatches `nagent:session-switch` for `#/discussion/<session-id>` — a refreshed deep link would not select the session."
     );
     assert!(
         body.contains("dashboardflags"),

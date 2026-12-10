@@ -54,9 +54,17 @@ function ensureDiscussionMode() {
   else globalThis.__nagentMode?.show?.("discussion");
 }
 
+function syncHashToSession(id) {
+  const router = globalThis.__nagentRouter;
+  if (router && router.routeFor && router.replace) {
+    router.replace(router.routeFor("discussion", id));
+  }
+}
+
 export function switchToSession(id) {
   if (!id) return;
   ensureDiscussionMode();
+  syncHashToSession(id);
   if (id === chatRuntime.currentSessionId) return;
 
   const inf = inflight();
@@ -82,6 +90,7 @@ export async function newSession() {
   resetTurnQueue();
   chatRuntime.currentSessionId = session.id;
   setActiveId(session.id);
+  syncHashToSession(session.id);
   renderSessionList();
   void renderHistory(session.id);
 
@@ -115,7 +124,10 @@ export function wireSessionListEvents() {
   window.__nagentSessionListEventsWired = true;
   document.addEventListener("nagent:session-switch", (ev) => {
     const id = ev.detail && ev.detail.id;
-    if (id) switchToSession(id);
+    if (!id) return;
+    void chatSessionsReady().then(() => {
+      if (loadSessions().some((s) => s.id === id)) switchToSession(id);
+    });
   });
   document.addEventListener("nagent:session-delete", async (ev) => {
     const s = ev.detail || {};
@@ -143,20 +155,33 @@ export function currentSessionId() {
   return chatRuntime.currentSessionId;
 }
 
+let initPromise = null;
+export function chatSessionsReady() {
+  if (!initPromise) initPromise = initChatSessions();
+  return initPromise;
+}
+
 export async function initChatSessions() {
   await refreshSessionsFromServer();
   const sessions = sortedSessions(loadSessions());
-  if (sessions.length > 0) {
-    chatRuntime.currentSessionId = sessions[0].id;
-    setActiveId(sessions[0].id);
-  } else {
+  let active = sessions[0] || null;
+  if (!active) {
     const serverId = await mintServerSession();
     if (serverId) {
-      const session = createSessionObj(DEFAULT_TITLE, serverId);
-      persistNewSession(session);
-      chatRuntime.currentSessionId = serverId;
-      setActiveId(serverId);
+      active = createSessionObj(DEFAULT_TITLE, serverId);
+      persistNewSession(active);
     }
+  }
+  const parts = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean);
+  const hashSid = parts[0] === "discussion" ? parts[1] || "" : "";
+  if (hashSid) {
+    const fromHash = sessions.find((s) => s.id === hashSid);
+    if (fromHash) active = fromHash;
+  }
+  if (active) {
+    chatRuntime.currentSessionId = active.id;
+    setActiveId(active.id);
+    syncHashToSession(active.id);
   }
   renderSessionList();
 }
