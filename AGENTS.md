@@ -246,3 +246,34 @@ entry is a bug, not a follow-up:
 6. **Docs**: `docs/ui_features.md` documents the new tab in the same
    commit (§5). If a test drives the route, extend the e2e harness in
    `crates/nagent-server/tests/`.
+
+## 9. Agent invocation surface — absolute rule
+
+**No HTTP route may dispatch to an agent by name.** Agents are invoked
+in-process only, by the two engine paths: the LLM tool loop
+(`llm/tool_loop.rs`) and the blueprint runtime (`blueprints/runtime.rs`),
+where the permission ladder (`requires_confirmation` /
+`tool_permissions`) is enforced. The browser UI never invokes an agent;
+panels are observability surfaces only.
+
+Consequences, all mandatory:
+
+- `POST /v1/agents/:name/invoke` is removed from the production router
+  (operator decision 2026-12-21, roadmap plan 1796658886857 P0-1). Any
+  test-only variant must live behind `#[cfg(feature = "test-util")]` —
+  a feature the dev-dependencies enable for `cargo test` but that no
+  release build or Docker image (`AGENTS=none|all`) ever compiles.
+- A UI helper that needs agent behavior (e.g. link preview in
+  `chat/render.js`) must call a **dedicated, purpose-built endpoint**
+  with a fixed handler that invokes one fixed agent server-side
+  (proposed: `POST /api/chat/link-preview`, body `{"url": …}`) — never
+  a generic name-from-URL dispatch. The endpoint sits on the
+  auth-protected subtree (RequireAuth + CSRF) and validates its input
+  itself (URL must parse and be http/https; the agent's egress
+  SSRF pre-flight and host allow-list still apply inside).
+- New agents must not be reachable through any URL path parameter.
+  If a future surface seems to need it, that is a design error to
+  escalate, not a shortcut to ship.
+- Doc sync (§5) applies: `docs/architecture.md` and the
+  `agents/routes.rs` module comment must not describe a production
+  invoke route.
