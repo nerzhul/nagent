@@ -1,5 +1,5 @@
 import { store, chatRuntime } from "/static/store.js";
-import { messagesEl, findViewMessageByToolCall, bumpRev } from "/static/chat/messages.js";
+import { messagesEl, findViewMessageByToolCall, bumpRev, scrollMessagesToBottom } from "/static/chat/messages.js";
 import { loadHistory, saveHistory } from "/static/chat-sessions.js";
 import {
   conditionEmoji,
@@ -487,7 +487,7 @@ export function appendToolBubble(
   if (assistantEl) {
     assistantEl._toolUsageEls.push(entry);
   }
-  messagesEl().scrollTop = messagesEl().scrollHeight;
+  scrollMessagesToBottom();
   updateToolsSummaryLabel(footer);
 
   const inf = inflight();
@@ -586,7 +586,7 @@ export function resolveToolBubble(
         }
       }
     }
-    messagesEl().scrollTop = messagesEl().scrollHeight;
+    scrollMessagesToBottom();
 
     if (ok && name === "get_weather") {
       try {
@@ -854,7 +854,7 @@ export function renderWeatherWidget(parentEl, data, mode) {
 
   if (!assistantEl._weatherCards) assistantEl._weatherCards = [];
   assistantEl._weatherCards.push(card);
-  messagesEl().scrollTop = messagesEl().scrollHeight;
+  scrollMessagesToBottom();
   return card;
 }
 
@@ -1046,7 +1046,7 @@ export function finalizeAssistantForToolResult(toolBubble, assistantEl) {
 
   const isShort = text.length > 0 && text.length <= 120 && !text.includes("\n");
   if (isShort) {
-    messagesEl().scrollTop = messagesEl().scrollHeight;
+    scrollMessagesToBottom();
     return;
   }
   assistantEl.classList.add("chat-message--weather-replaced");
@@ -1074,7 +1074,7 @@ export function finalizeAssistantForToolResult(toolBubble, assistantEl) {
   } else {
     assistantEl.appendChild(hint);
   }
-  messagesEl().scrollTop = messagesEl().scrollHeight;
+  scrollMessagesToBottom();
 }
 
 export function parseWeatherPayload(content) {

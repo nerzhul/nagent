@@ -1,6 +1,7 @@
 import { computed, watch, nextTick, ref, onMounted, onBeforeUnmount } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, safeHttpsUrl } from "/static/vue-support.js";
 import { store } from "/static/store.js";
+import { scrollMessagesToBottom } from "/static/chat/messages.js";
 import {
   Markdown,
   ReasoningDetails,
@@ -209,7 +210,7 @@ const MessagesView = {
           if (hostEl && savedVoiceGraph && savedVoiceGraph.isConnected) {
             hostEl.appendChild(savedVoiceGraph);
           }
-          if (hostEl) hostEl.scrollTop = hostEl.scrollHeight;
+          if (hostEl) scrollMessagesToBottom();
         });
       },
       { deep: false },

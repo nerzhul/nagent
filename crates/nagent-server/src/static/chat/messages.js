@@ -18,7 +18,9 @@ export function bubbleElFor(messageId) {
 
 export function scrollMessagesToBottom() {
   const el = document.getElementById("chat-messages");
-  if (el) el.scrollTop = el.scrollHeight;
+  if (!el) return;
+  const last = el.lastElementChild;
+  if (last) last.scrollIntoView({ block: "end", behavior: "instant" });
 }
 
 export function loadSessionIntoStore(sessionId) {

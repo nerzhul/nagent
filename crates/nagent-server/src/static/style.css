@@ -84,6 +84,13 @@ html, body {
   min-height: 100vh;
 }
 
+@media (min-width: 641px) {
+  html,
+  body {
+    height: 100%;
+  }
+}
+
 body {
   padding: 0;
   background:
@@ -96,6 +103,10 @@ body {
   background:
     radial-gradient(1000px 500px at 85% -10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 62%),
     linear-gradient(180deg, #faf8f2 0%, var(--bg) 55%);
+}
+
+#app-root {
+  height: 100%;
 }
 
 #app-shell {
@@ -1430,7 +1441,7 @@ select, input[type="checkbox"] {
   padding: 1.75rem clamp(1rem, 3vw, 2.5rem) 2rem;
   min-height: 360px;
   max-height: none;
-  overflow-y: auto;
+  overflow-y: visible;
   display: flex;
   flex-direction: column;
   gap: 1.35rem;
@@ -2945,6 +2956,9 @@ select, input[type="checkbox"] {
 
 @media (max-width: 640px) {
   body { padding: 0; }
+  #app-root {
+    height: auto;
+  }
   #app-shell {
     flex-direction: column;
     width: 100%;
