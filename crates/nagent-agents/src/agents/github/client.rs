@@ -163,6 +163,20 @@ impl GithubClient {
             .map_err(AgentError::from)
     }
 
+    /// Authenticated POST with an explicit account. Takes no `ctx`
+    /// so the fan-out tasks can call it; write tools never fan out.
+    pub async fn post_with_account(
+        &self,
+        account: &super::accounts::Account,
+        path: &str,
+        body: &Value,
+    ) -> Result<Value, AgentError> {
+        self.inner
+            .post(&account.token, path, body)
+            .await
+            .map_err(AgentError::from)
+    }
+
     /// Authenticated GET returning the raw body as text with a
     /// custom `Accept` header (e.g. `ACCEPT_DIFF` for the PR diff
     /// endpoint). Same account rules as [`Self::get_with_account`].

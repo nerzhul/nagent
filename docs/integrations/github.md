@@ -1,8 +1,8 @@
-# GitHub integration (read-only)
+# GitHub integration
 
 The `github-agent` cargo feature adds a per-user **GitHub**
-integration and twenty-two **read-only** chat tools over the GitHub
-REST API:
+integration: twenty-two read-only chat tools plus four scope-limited
+write tools over the GitHub REST API.
 
 | Tool | GitHub endpoint | Args |
 | --- | --- | --- |
@@ -45,10 +45,28 @@ review `github_get_pr` → `github_get_pr_files` / `github_get_pr_diff`
 → `github_list_pr_reviews` / `github_list_pr_comments` /
 `github_list_pr_commits`.
 
-Write operations (`github_create_issue`, `github_create_pr`,
-`github_comment`) are deliberately **out of scope for v1**: they
-are not registered in `AGENT_DESCRIPTORS`, so the tool loop
-returns "unknown tool" if a model tries to call them.
+Write operations are **scope-limited** (plan 1796658886857 §4.2
+P1-2). Four tools can create content, all with the same rules:
+
+| Tool | GitHub endpoint | Notes |
+| --- | --- | --- |
+| `github_create_issue` | `POST /repos/{owner}/{repo}/issues` | `title`, `body?`, `labels?` |
+| `github_create_issue_comment` | `POST /repos/{owner}/{repo}/issues/{n}/comments` | `body` |
+| `github_add_pr_comment` | `POST /repos/{owner}/{repo}/pulls/{n}/comments` | `body`, `path?` + `line?` for an inline diff comment |
+| `github_create_pr` | `POST /repos/{owner}/{repo}/pulls` with `draft: true` | `title`, `head`, `base`, `body?` |
+
+Invariants, enforced in code rather than by prompt:
+
+- **Confirm-on-write, always.** The confirmation card names the exact
+  target (`repo#number`, issue title, `head` → `base`).
+- **Never L3.** `allow_session_override()` returns `false` for these
+  four, so the session-wide "always for this session" bypass cannot
+  grant them; every write is approved individually.
+- **Draft only.** `github_create_pr` hardcodes `draft: true` and does
+  not expose a `draft` argument: the agent cannot open a mergeable PR.
+- **Never push.** `github_create_pr` requires the `head` branch to
+  exist on the remote already — the tool does not push it (AGENTS.md
+  §7: the human pushes).
 
 ## Setup (per user)
 

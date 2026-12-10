@@ -23,9 +23,46 @@ use super::{
 /// the toolchains needed to create / build / test an application.
 /// Bare names only; argv is executed directly, no shell.
 pub const DEFAULT_SANDBOX_ALLOWED_COMMANDS: &[&str] = &[
-    "node", "npm", "npx", "yarn", "pnpm", "bun", "deno", "python3", "pip3", "cargo", "rustc",
-    "git", "make", "cmake", "rg", "grep", "tail", "head", "find", "ls", "cat", "wc", "diff",
-    "mkdir", "touch", "cp", "mv", "ln", "tar", "unzip", "file", "which", "curl", "wget",
+    "node",
+    "npm",
+    "npx",
+    "yarn",
+    "pnpm",
+    "bun",
+    "deno",
+    "python3",
+    "pip3",
+    "go",
+    "gofmt",
+    "gopls",
+    "golangci-lint",
+    "staticcheck",
+    "golint",
+    "cargo",
+    "rustc",
+    "git",
+    "make",
+    "cmake",
+    "rg",
+    "grep",
+    "tail",
+    "head",
+    "find",
+    "ls",
+    "cat",
+    "wc",
+    "diff",
+    "mkdir",
+    "touch",
+    "cp",
+    "mv",
+    "ln",
+    "tar",
+    "unzip",
+    "file",
+    "which",
+    "curl",
+    "wget",
 ];
 
 /// Extra `git` write verbs allowed inside a sandbox (on top of the
@@ -234,6 +271,26 @@ mod tests {
             cfg.git.max_clone_output_bytes,
             DEFAULT_MAX_CLONE_OUTPUT_BYTES
         );
+    }
+
+    #[test]
+    fn git_write_verbs_never_include_remote_verbs() {
+        for verb in ["push", "fetch", "pull", "remote"] {
+            assert!(
+                !DEFAULT_SANDBOX_GIT_WRITE_VERBS.contains(&verb),
+                "`git {verb}` must not be granted inside a sandbox"
+            );
+        }
+    }
+
+    #[test]
+    fn sandbox_profile_covers_the_go_toolchain() {
+        for prog in ["go", "gofmt", "gopls", "golangci-lint", "staticcheck"] {
+            assert!(
+                DEFAULT_SANDBOX_ALLOWED_COMMANDS.contains(&prog),
+                "sandbox dev-large profile must include `{prog}`"
+            );
+        }
     }
 
     #[test]

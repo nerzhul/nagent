@@ -67,6 +67,9 @@
 
 pub mod accounts;
 pub mod client;
+pub mod create_comment;
+pub mod create_issue;
+pub mod create_pr;
 pub mod get_commit;
 pub mod get_issue;
 pub mod get_job_log;
@@ -520,6 +523,32 @@ pub(crate) fn confirm_reason_for(tool: &str, account: Option<&str>) -> Confirmat
              their personal access token. The user must explicitly confirm in chat before \
              this call runs. Wait for the user to click \"Autoriser\" in the chat UI; the \
              tool will execute on their next message and you will see its result then.",
+        ),
+    }
+}
+
+/// Confirmation reason for a **write** tool (plan 1796658886857
+/// §4.2 P1-2). Unlike the read tools, the card must say what will
+/// be created and where, because the effect is public and cannot
+/// be undone by re-reading. `action` is a short human phrase built
+/// from the args (e.g. ``create the issue `Fix x` in `o/r` ``);
+/// it never includes a credential.
+pub(crate) fn confirm_write_reason(
+    tool: &str,
+    account: Option<&str>,
+    action: &str,
+) -> ConfirmationDecision {
+    let target = match account {
+        None => "the default GitHub account".to_string(),
+        Some(nagent_github::ALL_ACCOUNTS) => "every configured GitHub account".to_string(),
+        Some(name) => format!("the GitHub account `{name}`"),
+    };
+    ConfirmationDecision::NeedsConfirmation {
+        reason: format!(
+            "`{tool}` WILL WRITE to GitHub: it would {action} using {target}. This creates a \
+             public artifact on the user's repository and cannot be undone by the agent. \
+             Writes are never granted permanently — the user must confirm this call in chat \
+             each time. Wait for the click on \\\"Autoriser\\\"; the tool runs on their next message.",
         ),
     }
 }

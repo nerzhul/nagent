@@ -5,8 +5,9 @@
 //! `ConfigFile`/`Config` surface, not of this crate.
 
 pub use crate::agents::config_doc::{
-    CalDavAgentConfig, CalculateAgentConfig, DateTimeAgentConfig, DictionaryAgentConfig,
-    EmailAgentConfig, GithubAgentConfig, LocalExecAgentConfig, LocalFsAgentConfig,
+    ALLOWABLE_GIT_WRITE_VERBS, CalDavAgentConfig, CalculateAgentConfig, DEV_LOOP_ALLOWED_COMMANDS,
+    DateTimeAgentConfig, DictionaryAgentConfig, EmailAgentConfig, GithubAgentConfig,
+    LONG_BUILD_MAX_OUTPUT_BYTES, LONG_BUILD_TIMEOUT_MS, LocalExecAgentConfig, LocalFsAgentConfig,
     MemoryAgentConfig, ReadDocumentAgentConfig, SandboxAgentConfig, ShortcutAgentConfig,
     StockAgentConfig, ToolSearchAgentConfig, UnitConvertAgentConfig, WeatherAgentConfig,
     WebFetchAgentConfig, WikipediaAgentConfig, XTimelineAgentConfig,

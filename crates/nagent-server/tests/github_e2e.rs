@@ -3,7 +3,7 @@
 //! Focused on the cross-cutting concerns the unit tests in
 //! `nagent-agents` cannot exercise:
 //!
-//! 1. `GET /v1/agents` lists exactly the twenty-two `github_*` tools when
+//! 1. `GET /v1/agents` lists exactly the twenty-six `github_*` tools when
 //!    the `github-agent` feature is on.
 //! 2. The `github` `ServiceDef` shape (PAT password field +
 //!    probe-filled `username`, both never echoed on edit).
@@ -206,7 +206,7 @@ fn route(path: &str) -> (u16, &'static str, String) {
 }
 
 #[test]
-fn agent_registry_contains_exactly_twenty_two_github_tools() {
+fn agent_registry_contains_exactly_twenty_six_github_tools() {
     use nagent_agents::AgentRegistry;
     use nagent_agents::config::AgentConfigs;
     use nagent_agents::egress::EgressPool;
@@ -219,8 +219,8 @@ fn agent_registry_contains_exactly_twenty_two_github_tools() {
     let github: Vec<&String> = names.iter().filter(|n| n.starts_with("github_")).collect();
     assert_eq!(
         github.len(),
-        22,
-        "expected exactly twenty-two github_* tools"
+        26,
+        "expected exactly twenty-six github_* tools"
     );
     for tool in GITHUB_TOOLS {
         assert!(
@@ -228,13 +228,37 @@ fn agent_registry_contains_exactly_twenty_two_github_tools() {
             "missing tool `{tool}` in registry"
         );
     }
-    // Write tools are deliberately out of scope for v1.
-    for forbidden in ["github_create_issue", "github_create_pr", "github_comment"] {
+}
+
+#[test]
+fn github_write_tools_are_registered_and_never_l3() {
+    // Plan 1796658886857 §4.2 P1-2: four scope-limited write tools.
+    use nagent_agents::AgentRegistry;
+    use nagent_agents::config::AgentConfigs;
+    use nagent_agents::egress::EgressPool;
+    let registry = AgentRegistry::from_config(&AgentConfigs::default(), true, &EgressPool::new());
+    let agents = registry.iter();
+    let writes = [
+        "github_create_issue",
+        "github_create_issue_comment",
+        "github_add_pr_comment",
+        "github_create_pr",
+    ];
+    for id in writes {
+        let agent = agents
+            .iter()
+            .find(|a| a.name() == id)
+            .unwrap_or_else(|| panic!("missing write tool `{id}` in registry"));
         assert!(
-            !names.iter().any(|n| n == forbidden),
-            "`{forbidden}` must NOT be registered in v1 (read-only)"
+            !agent.allow_session_override(),
+            "`{id}` is a write: it must never be granted L3 permanently"
         );
     }
+    // The old v1 placeholder name never shipped and must stay absent.
+    assert!(
+        !agents.iter().any(|a| a.name() == "github_comment"),
+        "`github_comment` was a placeholder; the split tools replace it"
+    );
 }
 
 #[test]
@@ -521,8 +545,8 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         .collect();
     assert_eq!(
         names.len(),
-        22,
-        "GET /v1/agents must list the twenty-two github tools"
+        26,
+        "GET /v1/agents must list the twenty-six github tools"
     );
     for tool in GITHUB_TOOLS {
         assert!(names.contains(tool), "missing `{tool}` in /v1/agents");

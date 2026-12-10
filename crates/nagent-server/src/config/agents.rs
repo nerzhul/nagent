@@ -6,6 +6,7 @@
 
 use crate::config::file::TomlAgentConfig;
 use crate::config::{ConfigError, env_opt, resolve_csv, resolve_opt_string, resolve_primitive};
+use nagent_agents::{ALLOWABLE_GIT_WRITE_VERBS, DEV_LOOP_ALLOWED_COMMANDS};
 
 /// Configuration for server-side chat agents.
 ///
@@ -1165,26 +1166,35 @@ pub struct LocalExecConfig {
     /// Bare program names the tool may exec. TOML
     /// `[agents.local_exec].allowed_commands`, env
     /// `LOCAL_EXEC_ALLOWED_COMMANDS` (comma-separated).
-    /// Default: cargo, make, git, rg, tail.
+    /// Default [`DEV_LOOP_ALLOWED_COMMANDS`].
     pub allowed_commands: Vec<String>,
     /// Per-call timeout in milliseconds; the child is killed on
-    /// expiry. Env `LOCAL_EXEC_TIMEOUT_MS`. Default 60 000.
+    /// expiry. Env `LOCAL_EXEC_TIMEOUT_MS`. Default 60 000; the
+    /// dev-loop profile documents [`LONG_BUILD_TIMEOUT_MS`].
     pub timeout_ms: u64,
     /// Hard cap on captured stdout bytes AND on captured stderr
     /// bytes per call (each capped separately). Env
-    /// `LOCAL_EXEC_MAX_OUTPUT_BYTES`. Default 64 KiB.
+    /// `LOCAL_EXEC_MAX_OUTPUT_BYTES`. Default 64 KiB; the dev-loop
+    /// profile documents [`LONG_BUILD_MAX_OUTPUT_BYTES`].
     pub max_output_bytes: usize,
+    /// `git` write verbs granted outside a dev sandbox. TOML
+    /// `[agents.local_exec].git_write_verbs`, env
+    /// `LOCAL_EXEC_GIT_WRITE_VERBS` (comma-separated). Empty by
+    /// default. Unknown verbs are dropped at boot so a typo cannot
+    /// silently widen the policy.
+    pub git_write_verbs: Vec<String>,
 }
 
 impl Default for LocalExecConfig {
     fn default() -> Self {
         Self {
-            allowed_commands: ["cargo", "make", "git", "rg", "tail"]
-                .into_iter()
+            allowed_commands: DEV_LOOP_ALLOWED_COMMANDS
+                .iter()
                 .map(|s| s.to_string())
                 .collect(),
             timeout_ms: 60_000,
             max_output_bytes: 64 * 1024,
+            git_write_verbs: Vec::new(),
         }
     }
 }
@@ -1195,6 +1205,12 @@ impl LocalExecConfig {
     ) -> Result<Self, ConfigError> {
         let defaults = Self::default();
         let toml = toml.cloned().unwrap_or_default();
+        let mut git_write_verbs = resolve_csv(
+            env_opt("LOCAL_EXEC_GIT_WRITE_VERBS").as_deref(),
+            toml.git_write_verbs,
+            defaults.git_write_verbs,
+        );
+        git_write_verbs.retain(|v| ALLOWABLE_GIT_WRITE_VERBS.contains(&v.as_str()));
         Ok(Self {
             allowed_commands: resolve_csv(
                 env_opt("LOCAL_EXEC_ALLOWED_COMMANDS").as_deref(),
@@ -1213,6 +1229,7 @@ impl LocalExecConfig {
                 defaults.max_output_bytes,
                 "LOCAL_EXEC_MAX_OUTPUT_BYTES",
             )?,
+            git_write_verbs,
         })
     }
 }
@@ -1665,13 +1682,28 @@ mod local_fs_config_tests {
         let cfg = LocalExecConfig::default();
         assert_eq!(
             cfg.allowed_commands,
-            ["cargo", "make", "git", "rg", "tail"]
-                .into_iter()
+            nagent_agents::DEV_LOOP_ALLOWED_COMMANDS
+                .iter()
                 .map(|s| s.to_string())
                 .collect::<Vec<_>>()
         );
         assert_eq!(cfg.timeout_ms, 60_000);
         assert_eq!(cfg.max_output_bytes, 64 * 1024);
+        assert!(cfg.git_write_verbs.is_empty());
+    }
+
+    #[test]
+    fn local_exec_git_write_verbs_drop_unknown_and_remote_verbs() {
+        let toml = crate::config::file::TomlLocalExecConfig {
+            git_write_verbs: Some(vec![
+                "commit".to_string(),
+                "push".to_string(),
+                "nonsense".to_string(),
+            ]),
+            ..Default::default()
+        };
+        let cfg = LocalExecConfig::from_env_with_toml(Some(&toml)).expect("parses");
+        assert_eq!(cfg.git_write_verbs, vec!["commit".to_string()]);
     }
 
     #[test]
@@ -1680,6 +1712,7 @@ mod local_fs_config_tests {
             allowed_commands: Some(vec!["cargo".to_string(), "rg".to_string()]),
             timeout_ms: Some(5_000),
             max_output_bytes: Some(8_192),
+            ..Default::default()
         };
         let cfg = LocalExecConfig::from_env_with_toml(Some(&toml)).expect("parses");
         assert_eq!(cfg.allowed_commands, vec!["cargo", "rg"]);
@@ -1691,6 +1724,9 @@ mod local_fs_config_tests {
     fn agent_config_carries_local_exec_section() {
         let cfg = AgentConfig::from_env_with_toml(None).expect("defaults parse");
         assert_eq!(cfg.local_exec.timeout_ms, 60_000);
-        assert_eq!(cfg.local_exec.allowed_commands.len(), 5);
+        assert_eq!(
+            cfg.local_exec.allowed_commands.len(),
+            nagent_agents::DEV_LOOP_ALLOWED_COMMANDS.len()
+        );
     }
 }

@@ -995,6 +995,7 @@ impl From<crate::config::agents::LocalExecConfig> for nagent_agents::LocalExecAg
             allowed_commands: c.allowed_commands,
             timeout_ms: c.timeout_ms,
             max_output_bytes: c.max_output_bytes,
+            git_write_verbs: c.git_write_verbs,
         }
     }
 }

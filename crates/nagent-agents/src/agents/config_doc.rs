@@ -265,26 +265,94 @@ impl Default for LocalFsAgentConfig {
 pub struct LocalExecAgentConfig {
     /// Bare program names the tool may exec. No paths, no shell —
     /// argv is executed directly. `git` is additionally restricted
-    /// to read-only verbs. Default: cargo, make, git, rg, tail.
+    /// to read-only verbs plus any [`Self::git_write_verbs`].
+    /// Defaults to [`DEV_LOOP_ALLOWED_COMMANDS`]: the project
+    /// toolchains a dev loop needs, not just the Rust ones.
     pub allowed_commands: Vec<String>,
     /// Per-call timeout in milliseconds; the child process is
-    /// killed when it expires. Default 60 000 (60 s).
+    /// killed when it expires. Default 60 000 (60 s), which a full
+    /// `cargo test --workspace` overruns — [`LONG_BUILD_TIMEOUT_MS`]
+    /// is the value the dev-loop profile documents.
     pub timeout_ms: u64,
     /// Hard cap on the captured stdout bytes AND on the captured
     /// stderr bytes returned per call (each capped separately, read
     /// with a hard byte limit). Default 64 KiB.
     pub max_output_bytes: usize,
+    /// `git` write verbs allowed **outside** a dev sandbox, on top
+    /// of the always-allowed read-only verbs. Empty by default:
+    /// widening this is the explicit per-operator grant the dev
+    /// loop needs to branch/commit, and it is the only lever that
+    /// makes a write verb reachable on the bare `allowed_roots`
+    /// path. `push` / `fetch` / `pull` are refused regardless
+    /// (AGENTS.md §7 — the human pushes).
+    pub git_write_verbs: Vec<String>,
 }
+
+/// Dev-loop command profile for the non-sandbox `local_exec` path:
+/// the Rust, Go, JS/TS and Python toolchains a user project
+/// actually needs. Bare names only — argv is executed directly, no
+/// shell. Cloning the sandbox profile keeps the two paths from
+/// drifting apart.
+pub const DEV_LOOP_ALLOWED_COMMANDS: &[&str] = &[
+    "cargo",
+    "rustc",
+    "rustfmt",
+    "go",
+    "gofmt",
+    "gopls",
+    "golangci-lint",
+    "staticcheck",
+    "golint",
+    "make",
+    "cmake",
+    "git",
+    "rg",
+    "grep",
+    "tail",
+    "head",
+    "find",
+    "ls",
+    "cat",
+    "wc",
+    "diff",
+    "deno",
+    "node",
+    "npm",
+    "npx",
+    "pnpm",
+    "yarn",
+    "bun",
+    "python3",
+    "pip3",
+];
+
+/// Timeout the dev-loop profile documents for a full workspace test
+/// run (10 minutes), as opposed to the 60 s default.
+pub const LONG_BUILD_TIMEOUT_MS: u64 = 600_000;
+
+/// Output cap the dev-loop profile documents for a noisy build
+/// (256 KiB per stream), as opposed to the 64 KiB default.
+pub const LONG_BUILD_MAX_OUTPUT_BYTES: usize = 262_144;
+
+/// `git` verbs a dev-loop operator grant may name. Deliberately
+/// excludes every remote-touching verb: no credential story exists
+/// for remotes that does not put a token in argv or the server env,
+/// and AGENTS.md §7 keeps pushing a human action.
+pub const ALLOWABLE_GIT_WRITE_VERBS: &[&str] = &[
+    "init", "add", "commit", "branch", "checkout", "switch", "restore", "mv", "rm", "merge",
+    "rebase", "reset", "tag", "stash",
+];
 
 impl Default for LocalExecAgentConfig {
     fn default() -> Self {
         Self {
-            allowed_commands: ["cargo", "make", "git", "rg", "tail"]
-                .into_iter()
+            allowed_commands: DEV_LOOP_ALLOWED_COMMANDS
+                .iter()
                 .map(|s| s.to_string())
                 .collect(),
             timeout_ms: 60_000,
             max_output_bytes: 64 * 1024,
+            git_write_verbs: Vec::new(),
         }
     }
 }

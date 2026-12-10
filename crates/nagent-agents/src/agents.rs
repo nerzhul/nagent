@@ -1909,6 +1909,55 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
             )))
         },
     },
+    // Plan 1796658886857 §4.2 P1-2: the scope-limited write tools.
+    // Confirm-on-write, never L3 (`allow_session_override` = false),
+    // and `github_create_pr` is hardcoded to draft — the agent never
+    // opens a mergeable PR and never pushes (AGENTS.md §7).
+    #[cfg(feature = "github-agent")]
+    AgentDescriptor {
+        id: "github_create_issue",
+        feature: "github-agent",
+        build: |cfgs, pool| {
+            Ok(Box::new(github::create_issue::CreateIssueAgent::new(
+                github::GithubClient::new(cfgs.github.clone(), pool.public()),
+            )))
+        },
+    },
+    #[cfg(feature = "github-agent")]
+    AgentDescriptor {
+        id: "github_create_issue_comment",
+        feature: "github-agent",
+        build: |cfgs, pool| {
+            Ok(Box::new(
+                github::create_comment::CreateIssueCommentAgent::issue(github::GithubClient::new(
+                    cfgs.github.clone(),
+                    pool.public(),
+                )),
+            ))
+        },
+    },
+    #[cfg(feature = "github-agent")]
+    AgentDescriptor {
+        id: "github_add_pr_comment",
+        feature: "github-agent",
+        build: |cfgs, pool| {
+            Ok(Box::new(
+                github::create_comment::CreateIssueCommentAgent::pull_request(
+                    github::GithubClient::new(cfgs.github.clone(), pool.public()),
+                ),
+            ))
+        },
+    },
+    #[cfg(feature = "github-agent")]
+    AgentDescriptor {
+        id: "github_create_pr",
+        feature: "github-agent",
+        build: |cfgs, pool| {
+            Ok(Box::new(github::create_pr::CreatePrAgent::new(
+                github::GithubClient::new(cfgs.github.clone(), pool.public()),
+            )))
+        },
+    },
     // Plan 1795597719369: the read-only Shortcut tools plus
     // `shortcut_list_teams` / `shortcut_list_templates` (local
     // vault read) / `shortcut_create_story` (the first write

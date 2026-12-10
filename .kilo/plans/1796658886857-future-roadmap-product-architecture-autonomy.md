@@ -17,6 +17,13 @@ cron runs, sandboxed `local_write_file` / `local_edit_file`, and
 §4.2 P1-2 (blueprints v2 `tool.<agent>` nodes with parked approvals,
 editor args form from `parameters_schema`, `pr-review` /
 `issue-to-pr` example blueprints).
+Updated 2026-12-10: pruned the landed items — the `FromRef` /
+cfg-pair router macros, `setup_espeak_data_dir` → `nagent-tts`, the
+whisper worker default, the bounded `TtlMap`, the `daily-digest`
+reference blueprint with its headless-approval machinery (P0-3), and
+then §4.2 **P0** `local_exec` dev-loop ergonomics + **P1** GitHub
+write tools. §4.2 **P1** skills runbooks stay open, blocked on plan
+1796053196518.
 Existing plans in `.kilo/plans/` (`architecture-restructure.md`,
 `1796633920624-frontend-vue-typescript.md`, `1791234616248-…`,
 `1796053196518-…`, `1796022909851-…`, `1790431966511-…`,
@@ -144,15 +151,10 @@ Existing plans in `.kilo/plans/` (`architecture-restructure.md`,
 
 ### 2.2 Findings (with refs)
 
-- Duplication: 8 hand-written `FromRef` newtypes (`state.rs:380-665`,
-  ~285 LOC); ~10 cfg-pair probe-router blocks (`http/mod.rs`);
-  `egress_config_for` verbatim in 5 agent files; `nagent-github` /
-  `nagent-shortcut` client skeletons duplicated; both L1 caches are
-  unbounded `Arc<Mutex<HashMap>>` with TTL-check-on-read but no eviction
-  (`nagent-support::ttl_map` already exists and is bounded);
-  `setup_espeak_data_dir` duplicated server/voice-service; config mirrors
-  in `config/agents.rs` (1.6k LOC) + `From` impls duplicate
-  `nagent-agents` config structs.
+- Duplication: `egress_config_for` verbatim in 5 agent files;
+  `nagent-github` / `nagent-shortcut` client skeletons duplicated;
+  config mirrors in `config/agents.rs` (1.6k LOC) + `From` impls
+  duplicate `nagent-agents` config structs.
 - God functions: `llm/proxy.rs::chat_completions` (~600 LOC of mixed
   concerns), `run_tool_loop` takes 19 parameters.
 - Policy as code: 76 `requires_confirmation` + 56 `untrusted_output`
@@ -160,34 +162,31 @@ Existing plans in `.kilo/plans/` (`architecture-restructure.md`,
 - Mega-files mixing prod and tests (`github/mod.rs` 2,544 LOC 75%
   tests, `permission.rs` 1,771, `config_file.rs` 2,394, …).
 - Perf: the whisper "worker pool" is one `Arc<Mutex<WhisperState>>`
-  shared by up to 8 workers (`stt-core`) — inference is fully
-  serialized and 7 workers are idle memory; default should be 1.
-- Dead code: `UserContext::was_invoked`/`record_invocation`,
-  `_unused_imports` hack, 28 `#[allow(dead_code)]`; doc drift
-  ("ten crates" vs eleven).
+  shared across workers (`stt-core`) — inference is fully serialized, so
+  the worker count is capped at the recommended 1 for that backend.
+- Dead code: 26 remaining `#[allow(dead_code)]`; doc drift ("ten crates"
+  vs eleven).
 
 ### 2.3 Axis-2 roadmap
 
-Quick wins (days, behavior-preserving): macros for the `FromRef`
-newtypes and cfg-pair routers (~350 LOC); dead-code removal + gitignore/
+Quick wins (days, behavior-preserving): dead-code removal + gitignore/
 doc hygiene; shared `egress_config_for`; move inline test modules out of
-the 6 mega-files; `setup_espeak_data_dir` → `nagent-tts`; frontend
-phase-0 foundations (`deno.json`/`deno.lock`, `vendor/MANIFEST.json` +
-check script, `ui:check/lint/fmt/test` tasks + CI gate, `ui-budget.sh`).
+the 6 mega-files; frontend phase-0 foundations (`deno.json`/`deno.lock`,
+`vendor/MANIFEST.json` + check script, `ui:check/lint/fmt/test` tasks + CI
+gate, `ui-budget.sh`).
 
 Medium (weeks): config unification (drop `config/agents.rs` mirrors,
 one generic env overlay — biggest single win, ~2k LOC, touches the 154
 env vars so AGENTS.md §5 doc sync applies); shared
-`nagent_support::rest` cached REST client + bounded `TtlMap` L1 for
-github/shortcut (~500-800 LOC + memory bound); extract a `nagent-llm`
-crate (pure move of `llm/`, ~8-9k LOC) + land `tests/layering.rs`;
-`ToolLoopCtx` struct + pipeline decomposition of `chat_completions`;
-confirmation policy as descriptor data (keep the trait for real
-overrides like `email_send`); whisper worker default = 1 for the
-shared-mutex backend; frontend: finish `window.__nagent*` removal,
-adopt `useStatus` everywhere, lazy-load heavy vendor (vad/ort/katex/
-highlight); slim voice image (make `whisper-rs-backend` optional);
-resolve or delete the `db-sqlite`/`db-postgres` marker features.
+`nagent_support::rest` cached REST client for github/shortcut (~500-800
+LOC); extract a `nagent-llm` crate (pure move of `llm/`, ~8-9k LOC) +
+land `tests/layering.rs`; `ToolLoopCtx` struct + pipeline decomposition
+of `chat_completions`; confirmation policy as descriptor data (keep the
+trait for real overrides like `email_send`); frontend: finish
+`window.__nagent*` removal, adopt `useStatus` everywhere, lazy-load heavy
+vendor (vad/ort/katex/highlight); slim voice image (make
+`whisper-rs-backend` optional); resolve or delete the
+`db-sqlite`/`db-postgres` marker features.
 
 Big bets (quarter-scale): TS migration phases per
 `1796633920624-frontend-vue-typescript.md` (esbuild via Deno, committed
@@ -263,13 +262,13 @@ a write tool lands).
 1. Polling monitors with persisted cursors (github notifications/PRs,
    inbox unread, calendar today) — nearly free thanks to the GitHub L2
    ETag cache.
-2. Reference blueprint `daily-digest` using new input nodes
-   (`input.email_inbox`, `input.caldav_today`,
+2. New input nodes (`input.email_inbox`, `input.caldav_today`,
    `input.github_notifications`, `input.shortcut_backlog`) following
    the `input.github_pr` pattern, plus `output.chat_session` and
-   `output.email` nodes. (`pr-review` and `issue-to-pr` shipped as
-   example blueprints in `docs/examples/blueprints/`, built on the
-   landed v2 `tool.*` nodes.)
+   `output.email` node types. (`pr-review`, `issue-to-pr` and
+   `daily-digest` shipped as example blueprints in
+   `docs/examples/blueprints/`, built on the landed v2 `tool.*` nodes;
+   chat delivery today goes through the `schedules.report` column.)
 3. Autonomous dev loop v1 (`issue-to-pr`): story/issue → plan → patch →
    `local_exec cargo fmt/clippy/test` → self-review → report to a chat
    session (+ Shortcut comment once `shortcut_add_comment` is
@@ -293,11 +292,9 @@ config).
 
 ### 3.6 Axis-3 roadmap
 
-Now: report channels (`output.chat_session`, digest email); the
-`daily-digest` reference blueprint. (Headless permission resolution —
-parked `pending_approvals` rows + approve/deny routes on runs — landed
-with the blueprints v2 `tool.*` nodes, as did the run-view
-approve/deny buttons.)
+Now: report channels (`output.chat_session`, digest email) — note the
+landed equivalent lives on the `schedules.report` column, not as node
+types.
 Next: dev loop v1; skills integration (plan 1796053196518) as the
 per-user runbook layer. Later: polling monitors; GitHub write tools
 (create PR/issue comment — scope-limited, confirm-on-write, never L3,
@@ -325,18 +322,25 @@ autonomously on the *user's* own codebases.
   `local-write-agent` feature (atomic writes, `max_write_bytes` cap,
   confirm-on-write).
 - `local_exec` (feature `local-exec-agent`, default OFF): one
-  allowlisted argv per call, no shell, default commands
-  `cargo, make, git, rg, tail`; `git` restricted to read-only verbs
-  with dangerous flags denied (`-c`/`--git-dir`/`--exec`/…); cwd
-  confined to the same roots; scrubbed child env; per-call timeout
-  (60 s) + 64 KiB output caps; `redact_argv` per AGENTS.md §6;
-  confirm-per-call with session override.
-- GitHub: 20 read-only agents incl. `github_get_pr_diff` /
+  allowlisted argv per call, no shell; the default allowlist is the
+  dev-loop profile (`cargo, rustc, rustfmt, make, cmake, git, rg,
+  grep, tail, head, find, ls, cat, wc, diff, deno, node, npm, npx,
+  pnpm, yarn, bun, python3, pip3`); `git` restricted to read-only
+  verbs, with local-history write verbs available only through the
+  `[agents.local_exec].git_write_verbs` grant (`push`/`fetch`/`pull`/
+  `remote add` never grantable) and dangerous flags denied
+  (`-c`/`--git-dir`/`--exec`/…); cwd confined to the same roots;
+  scrubbed child env; per-call timeout (60 s default, 600 000 ms
+  documented for long builds) + 64 KiB output caps (262 144 documented);
+  `redact_argv` per AGENTS.md §6; confirm-per-call with session override.
+- GitHub: 22 read-only agents incl. `github_get_pr_diff` /
   `github_get_pr_files` / `github_list_pr_reviews` /
   `github_list_pr_comments` / `github_get_repo_tree` /
-  `github_search_code`, multi-account fan-out, two-tier cache with
-  ETag revalidation, per-account rate-limit short-circuit; pure-API
-  PR dashboard. **No write tools by design.**
+  `github_search_code`, plus 4 scope-limited **write** tools
+  (`github_create_issue`, `github_create_issue_comment`,
+  `github_add_pr_comment`, `github_create_pr`); multi-account
+  fan-out, two-tier cache with ETag revalidation, per-account
+  rate-limit short-circuit; pure-API PR dashboard.
 - Blueprints: `input.github_pr` (modes detail|diff|files|commits|
   comments|reviews|ci), `input.shortcut_story`, `input.text`,
   `llm.prompt`, `output.text`; tasks + persisted runs + SSE — the
@@ -355,23 +359,32 @@ autonomously on the *user's* own codebases.
 
 ### 4.2 What is missing for autonomous development on user projects (ranked)
 
-- **P0**
-  1. `local_exec` dev-loop ergonomics: extend `allowed_commands` with
-     the project toolchains users actually need (`deno`, `npm`/`pnpm`
-     when a JS project is in scope), a documented long-build profile
-     (`LOCAL_EXEC_TIMEOUT_MS=600000`,
-     `LOCAL_EXEC_MAX_OUTPUT_BYTES=262144`) since a full
-     `cargo test --workspace` exceeds the 60 s / 64 KiB defaults, and
-     a **scoped git-write policy**: branch/commit verbs only under an
-     explicit per-`(user, root, task)` grant; `push` never (AGENTS.md
-     §7 — the human pushes).
-- **P1**
-  2. GitHub write tools, scope-limited, confirm-on-write, never L3:
-     `github_create_pr` (draft), `github_add_pr_comment`,
-     `github_create_issue_comment`, `github_create_issue`.
-  3. Skills (plan 1796053196518) as per-user runbooks the dev-loop
-     blueprints load: review rubric, commit conventions, test
-     strategy.
+- **P0** — *landed 2026-12-10* (`local_exec` dev-loop ergonomics):
+  the default `allowed_commands` is now the dev-loop profile (Rust +
+  JS/Python toolchains, `DEV_LOOP_ALLOWED_COMMANDS`); the long-build
+  profile is documented as `LOCAL_EXEC_TIMEOUT_MS=600000` /
+  `LOCAL_EXEC_MAX_OUTPUT_BYTES=262144`
+  (`LONG_BUILD_TIMEOUT_MS` / `LONG_BUILD_MAX_OUTPUT_BYTES`); and the
+  scoped git-write policy is `[agents.local_exec].git_write_verbs`
+  (`LOCAL_EXEC_GIT_WRITE_VERBS`), empty by default, restricted to
+  `ALLOWABLE_GIT_WRITE_VERBS` (local history only — `push` / `fetch`
+  / `pull` / `remote add` are refused even when granted, AGENTS.md
+  §7). Unknown verbs are dropped at boot.
+  *Residual:* the grant is per-operator, not yet per-`(user, root,
+  task)`; that needs the scoped-grant table from §3.3.
+- **P1** — *item 2 landed 2026-12-10*: the four write tools are
+  registered in `AGENT_DESCRIPTORS` behind `github-agent`, all
+  confirm-on-write with `allow_session_override() = false` (never
+  L3), and `github_create_pr` hardcodes `draft: true` with no `draft`
+  argument exposed. `github_create_pr` requires `head` to already
+  exist on the remote: it never pushes.
+- **P1** — *item 3 open, blocked on plan 1796053196518*: skills as
+  per-user runbooks (review rubric, commit conventions, test
+  strategy). The skills subsystem itself is unstarted — no table, no
+  CRUD API, no `load_skill` agent, no settings UI — so this item
+  cannot be delivered as a dev-loop tweak. Build order: skills
+  storage + API + `load_skill` from 1796053196518, then a
+  `[blueprints]`-level skill reference the dev-loop graphs load.
 - **P2**
   4. Wire inbound webhook deliveries into runs for PR / CI / mention
      events (the HMAC-verified `POST /api/webhooks/:source` receiver
@@ -393,7 +406,7 @@ needs — build them together.
 | Phase | Axis 1 (product/UX) | Axis 2 (architecture + repo DX) | Axis 3 (autonomy) | Axis 4 (product dev-exp) |
 | --- | --- | --- | --- | --- |
 | **0 — hygiene** | — | Repo DX (Makefile dev-loop targets, `rust-toolchain.toml`, devcontainer, `docs/development.md`, `.env.example`, `examples/dev-self.toml`), CI gates (deno verify, layering test, all-agents tests) | — | — |
-| **1 — foundations + first automation** | N4 partial transcripts, N5 single approval surface, N6 toasts, N7 welcome, N8 mobile | Config unification, shared REST client + bounded L1, `nagent-llm` extract, whisper worker = 1, slim voice image | `daily-digest` blueprint on the landed headless approvals (parked approvals + run-view decide buttons shipped with `tool.*` v2) | `local_exec` dev-loop profile (toolchain allowlist, long-build, scoped git-write grants) |
+| **1 — foundations + first automation** | N4 partial transcripts, N5 single approval surface, N6 toasts, N7 welcome, N8 mobile | Config unification, shared REST client, `nagent-llm` extract, slim voice image | Input nodes (`input.email_inbox`, `input.caldav_today`, …) + `output.chat_session` / `output.email` node types | `local_exec` dev-loop profile (toolchain allowlist, long-build, scoped git-write grants) |
 | **2 — product + autonomous dev loop** | X1–X3, X8, X9 | `ToolLoopCtx`, descriptor-driven confirmation policy, frontend globals removal + lazy vendor, nextest, test map | Dev loop v1, skills | Skills runbooks, scoped GitHub write tools (draft PR / comment) |
 | **3 — scale** | X4 dashboards (mail/calendar/X), X5 memory browser, X6 documents tab | TS migration phases | Polling monitors, server→browser push | Event-driven runs on user repos, cross-project monitors |
 | **4 — big bets** | L1 activity center, L3 blueprint gallery, L4 vision, L5 PWA | Trust-zone split, binary-size program, sqlx macros | Cross-user sharing | — |
@@ -404,7 +417,7 @@ typed, CI-gated frontend; Axis-3 phase 2 depends only on existing
 blueprints + permissions; plan
 1791234616248 B1 (reminders) should be built on the scheduler supervisor.
 The product harness (§9) rides the autonomy phases: H6/H7 with phase 1
-(P0-3 scheduler + headless approvals), H1–H4 in phase 2 (with P0-4
+(scheduler + headless approvals), H1–H4 in phase 2 (with P0-4
 sandboxed write and the Axis-4 dev loop), H5/H8–H10 in phases 2–3.
 
 ## 6. Invariants (never regress)
@@ -463,11 +476,10 @@ repo-DX items are relabeled "2 (repo DX)".
 | --- | --- | --- | --- | --- |
 | P0-1 | Dev-loop Makefile targets (`check`, `run-dev`, `dev`, `watch`, `test-one`, `verify-js`) + `rust-toolchain.toml` + devcontainer + `docs/development.md` + `.env.example` + seed `examples/dev-self.toml` | 2 (repo DX) | Removes the per-iteration tax (release link cost, unknown commands, no seed config) on every future change to the repo | S–M |
 | P0-2 | CI gates: Deno `verify-*.ts`, `nagent-agents` layering test, `all-agents,local-exec-agent,shortcut-agent` test job | 2 (repo DX) | Makes refactors safe to merge; protects every other item below | S |
-| P0-3 | `daily-digest` reference blueprint on the landed headless-approval machinery (parked approvals + decide routes + run-view buttons shipped with `tool.*` v2; `pr-review` / `issue-to-pr` shipped as examples) | 3 | Automates inbox/PR triage and review on a clock, riding the landed scheduler core | M |
-| P0-4 | `local_exec` dev-loop ergonomics (`deno` allowlist, long-build profile, scoped git-write grants) | 4/3 | Verification half of the dev loop on this repo — prerequisite of the autonomous dev loop (P2-2); the sandboxed write tools landed | M |
+| ~~P0-4~~ | ~~`local_exec` dev-loop ergonomics (`deno` allowlist, long-build profile, scoped git-write grants)~~ — **landed 2026-12-10** (§4.2 P0); per-`(user, root, task)` grants still need the §3.3 scoped-grant table | 4/3 | — | M |
 | P1-1 | Config unification (drop `config/agents.rs` mirrors; biggest single win ~2k LOC; AGENTS.md §5 doc sync over the 154 env vars) | 2 | Fewer files to touch whenever an agent or config knob is added | M |
 | P1-2 | N4 partial transcripts, N5 single approval surface, N6 toasts, N7 welcome home | 1 | Daily leverage in the chat, the main surface | S–M |
-| P1-3 | Shared `nagent_support::rest` client + bounded `TtlMap` L1, `nagent-llm` extract, `ToolLoopCtx`, whisper worker = 1, slim voice image | 2 | Memory/CPU/build-time wins and cleaner seams for everything after | M |
+| P1-3 | Shared `nagent_support::rest` client, `nagent-llm` extract, `ToolLoopCtx`, slim voice image | 2 | Memory/CPU/build-time wins and cleaner seams for everything after | M |
 | P1-4 | Observability in the quick start (`RUST_LOG`, `LLM_TOOL_DEBUG_LOG_PATH`, `make logs`) | 2 (repo DX) | Debugging agent behavior stops being guesswork | S |
 | P2-1 | X1–X3, X8, X9 (session search, agent catalog panel, PR detail drawer, retry sentinel/citations, per-session model) | 1 | Depth in the main panels | M |
 | P2-2 | Dev loop v1 (`issue-to-pr` on the landed `tool.*` nodes, human commits per AGENTS.md §7) + skills runbooks | 3 | The full autonomous dev loop, behind human checkpoints | L |
@@ -475,7 +487,7 @@ repo-DX items are relabeled "2 (repo DX)".
 | P2-4 | Repo-DX hygiene: `home/` stray, per-worktree `CARGO_TARGET_DIR` note, nextest, test map | 2 (repo DX) | Compounding polish | S–M |
 | P3-1 | X4–X6, L1–L7 (mail/calendar/X dashboards, memory browser, documents tab, activity center, skills UI, PWA, HA/translate) | 1 | Breadth once the core loop is solid | M each |
 | P3-2 | Axis-2 big bets: TS migration, trust-zone split, binary-size program, sqlx compile-time macros | 2 | Quarter-scale maintainability and security; P0-2 gates are their prerequisite | L |
-| P3-3 | Polling monitors, GitHub write tools (never L3, never push), server→browser push, cross-user sharing | 3 | Scale of autonomy beyond the daily loop | M–L |
+| P3-3 | Polling monitors, server→browser push, cross-user sharing. (§4.2 P1 GitHub write tools landed 2026-12-10: draft-only, confirm-on-write, never L3, never push.) | 3 | Scale of autonomy beyond the daily loop | M–L |
 
 Note: the Axis-2 big bets sit in P3 not because they are low value but
 because they pay off at quarter scale and carry migration risk; the
@@ -502,11 +514,11 @@ P0-1/P0-2 — and is deliberately not part of this section.
 | H3 | Run isolation | each headless run executes against an isolated view of the allowed root — server-side `git worktree`/branch or snapshot copy — never the user's live checkout; the resulting diff is the run artifact | the user's working tree is never touched by an autonomous run | M | local_fs sandbox, scoped git-write grants (§4.2 P0-1) |
 | H4 | The user's CI as the gate | the harness treats the project's own checks as the gate: run them via `local_exec` (commands detected by H2) and/or read CI status via GitHub (workflow runs + job logs — `github_list_workflow_runs` / `github_get_job_log` landed 2026-12-08); a run is "green" only when they pass, and the report links the CI run | "green" must mean the project's own definition of green | M | H1 |
 | H5 | Task intake → draft PR loop | issue / story / label on the user's repo → harness run → **draft** PR on the user's repo with a structured report: files changed, commands + exit codes, tests/CI status, approvals consumed, remaining risks | the unit of agent work must be reviewable in one place | M | Axis-4 GitHub write tools (§4.2 P1-2) |
-| H6 | Run / report API | async headless runs with machine-readable results: `POST /api/tasks/:name/run?async=1` → run id; `GET /api/runs/:id` (status, JSON events, artifacts: diff + test output); `POST /api/runs/:id/approve`; outbound webhook | external agents need a programmatic contract, not a browser | M | P0-3 scheduler, §3.3 headless approvals |
+| H6 | Run / report API | async headless runs with machine-readable results: `POST /api/tasks/:name/run?async=1` → run id; `GET /api/runs/:id` (status, JSON events, artifacts: diff + test output); `POST /api/runs/:id/approve`; outbound webhook | external agents need a programmatic contract, not a browser | M | landed scheduler + §3.3 headless approvals |
 | H7 | Approval & safety rails for headless runs | persisted scoped grants + `pending_approvals` + approve/deny endpoint; writes never L3; `push` never; sandbox roots, egress allowlists, redaction (incl. run artifacts), per-run caps, audit rows | autonomy without a human in the loop must fail closed | M | §3.3, §6 invariants |
 | H8 | Run observability | run id on every log line, `/metrics` (gap G3), tool debug log, run trace linked to the CI result and the PR | "why did the agent do X" must be answerable after the fact | S–M | P1-4 |
 | H9 | Eval / benchmark suite | fixture projects + task definitions (`harness/bench/*.json` in the repo for development; product-side: run them through the API) with expected checks; metrics: pass rate, time-to-green, revert rate, cost per task | without eval, "the harness works" stays anecdotal | M–L | H1, H5, H6 |
-| H10 | Human checkpoint UI in nagent | Runs view: run list, status, diff preview, test output, approve/deny with reason, "apply to my worktree"; PR review integration | the user stays the reviewer — review must be one click | M | P0-3 Runs view, X3 PR drawer |
+| H10 | Human checkpoint UI in nagent | Runs view: run list, status, diff preview, test output, approve/deny with reason, "apply to my worktree"; PR review integration | the user stays the reviewer — review must be one click | M | landed Runs view, X3 PR drawer |
 
 ### 9.2 Harness backlog (ranked)
 

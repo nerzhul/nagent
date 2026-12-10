@@ -26,16 +26,27 @@ output from a cloned repo can carry prompt-injection content.
 
 ## Security model
 
-- **Allowlist.** Only bare names in `allowed_commands` (default
-  `cargo`, `make`, `git`, `rg`, `tail`) can run. Anything else —
-  including paths like `/bin/sh` — is refused with `SandboxDenied`.
-- **`git` is read-only.** Only the verbs `status`, `log`, `diff`,
-  `show`, `branch`, `rev-parse`, `ls-files`, `grep`, `blame`,
-  `describe`, `remote`, `tag`, `shortlog` are accepted. Write verbs
-  (`commit`, `push`, `add`, `rm`, `checkout`, `merge`, `rebase`,
-  `reset`, …) and dangerous flags (`-c` inline config which can
-  smuggle `http.extraHeader` tokens, `-C` / `--git-dir` /
-  `--work-tree` path changes, `--exec`, `--upload-pack`) are refused.
+- **Allowlist.** Only bare names in `allowed_commands` (default is
+  the dev-loop profile: `cargo`, `rustc`, `rustfmt`, `go`, `gofmt`,
+  `gopls`, `golangci-lint`, `staticcheck`, `golint`, `make`, `cmake`,
+  `git`, `rg`, `grep`, `tail`, `head`, `find`, `ls`, `cat`, `wc`,
+  `diff`, `deno`, `node`, `npm`, `npx`, `pnpm`, `yarn`, `bun`,
+  `python3`, `pip3`) can run. Anything else — including paths like
+  `/bin/sh` — is refused with `SandboxDenied`.
+- **`git` is read-only by default, writable only by explicit grant.**
+  The verbs `status`, `log`, `diff`, `show`, `branch`, `rev-parse`,
+  `ls-files`, `grep`, `blame`, `describe`, `tag`, `shortlog` are
+  always accepted (`git remote` only for listing and `get-url`).
+  Write verbs (`commit`, `add`, `rm`, `checkout`, `switch`, `merge`,
+  `rebase`, `reset`, `tag`, `stash`, …) are refused unless the
+  operator lists them in `git_write_verbs` — that is the explicit
+  per-operator grant the dev loop needs to branch and commit.
+  `push`, `fetch`, `pull` and `remote add/set-url` are refused
+  **even when granted**: the agent never pushes (AGENTS.md §7), and
+  a rewritten remote could redirect a later push. Dangerous flags
+  (`-c` inline config which can smuggle `http.extraHeader` tokens,
+  `-C` / `--git-dir` / `--work-tree` path changes, `--exec`,
+  `--upload-pack`) are always refused.
 - **Sandbox.** `root` must canonicalise to exactly one of
   `[agents.local_fs].allowed_roots` (the same roots as the read-only
   tools — empty list disables `local_exec` too). The optional `cwd`
@@ -69,6 +80,7 @@ output from a cloned repo can carry prompt-injection content.
 allowed_commands  = ["cargo", "make", "git", "rg", "tail"]  # bare names, no paths
 timeout_ms        = 60_000    # per-call timeout; child killed on expiry
 max_output_bytes  = 65_536    # 64 KiB cap on stdout AND on stderr, per call
+git_write_verbs   = []        # no git write verb unless granted here
 ```
 
 The sandbox roots are **shared** with the read-only tools:
@@ -81,6 +93,27 @@ Env equivalents (`env > TOML > default`):
 | `agents.local_exec.allowed_commands` | `LOCAL_EXEC_ALLOWED_COMMANDS` (comma-separated) |
 | `agents.local_exec.timeout_ms`    | `LOCAL_EXEC_TIMEOUT_MS`          |
 | `agents.local_exec.max_output_bytes` | `LOCAL_EXEC_MAX_OUTPUT_BYTES` |
+| `agents.local_exec.git_write_verbs` | `LOCAL_EXEC_GIT_WRITE_VERBS` (comma-separated) |
+
+Unknown and remote verbs in `git_write_verbs` are dropped at boot, so a
+typo cannot silently widen the policy.
+
+### Long-build profile (dev loop)
+
+The 60 s / 64 KiB defaults are tuned for inspection commands, not for a
+full `cargo test --workspace`. For an agent-driven dev loop widen both:
+
+```toml
+[agents.local_exec]
+timeout_ms       = 600_000     # 10 min per call
+max_output_bytes = 262_144     # 256 KiB per stream
+git_write_verbs  = ["add", "commit", "switch", "restore"]
+```
+
+Equivalently `LOCAL_EXEC_TIMEOUT_MS=600000` and
+`LOCAL_EXEC_MAX_OUTPUT_BYTES=262144`. Granting the write verbs lets the
+agent create a branch and commit on it; the human still reviews and
+pushes.
 
 ### Cargo feature
 

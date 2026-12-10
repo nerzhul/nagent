@@ -13,10 +13,16 @@
 //!   `make`, `git`, `rg`, `tail`); anything else is refused.
 //! - **`git` is restricted to read-only verbs** (`status`, `log`,
 //!   `diff`, `show`, …). Write verbs (`commit`, `push`, `add`, `rm`,
-//!   `checkout`, `merge`, `rebase`, `reset`, …) and dangerous flags
-//!   (`-c` inline config which can smuggle `http.extraHeader` tokens,
-//!   `-C` / `--git-dir` / `--work-tree` path changes, `--exec`,
-//!   `--upload-pack`) are refused.
+//!   `checkout`, `merge`, `rebase`, `reset`, …) are refused unless the
+//!   operator granted them: [`LocalExecAgentConfig::git_write_verbs`]
+//!   on the bare `allowed_roots` path, `[sandboxes].git_write_verbs`
+//!   inside a dev sandbox. The grant can only name the local-history
+//!   verbs in [`ALLOWABLE_GIT_WRITE_VERBS`] — `push` / `fetch` /
+//!   `pull` / `remote` stay refused even when granted (AGENTS.md §7:
+//!   the human pushes). Dangerous flags (`-c` inline config which can
+//!   smuggle `http.extraHeader` tokens, `-C` / `--git-dir` /
+//!   `--work-tree` path changes, `--exec`, `--upload-pack`) are
+//!   always refused.
 //! - **Sandbox.** `root` must canonicalise to exactly one of
 //!   `[agents.local_fs].allowed_roots`; the optional `cwd` argument
 //!   goes through the same four-layer [`FsSandbox`] validation as
@@ -256,10 +262,29 @@ fn validate_git_args(args: &[String], extra_verbs: &[String]) -> Result<(), Agen
     }
     match verb {
         None => Ok(()),
+        // `git remote` is read-only for `-v` / `show` / `get-url`,
+        // but `add` / `remove` / `set-url` rewrite `.git/config` and
+        // can point a later `push` at an attacker-chosen host — only
+        // the read subcommands pass.
+        Some("remote") => {
+            let sub = args
+                .iter()
+                .skip_while(|a| a.as_str() != "remote")
+                .nth(1)
+                .map(String::as_str);
+            match sub {
+                None | Some("-v") | Some("show") | Some("get-url") => Ok(()),
+                Some(other) => Err(AgentError::SandboxDenied(format!(
+                    "git remote `{}` is refused — only listing and `get-url` are allowed",
+                    redact_arg(other)
+                ))),
+            }
+        }
         Some(v) if GIT_READONLY_VERBS.contains(&v) => Ok(()),
-        // Plan 1796759253278: extra write verbs only when a dev
-        // sandbox is active (the caller passes them in
-        // `extra_verbs`; outside a sandbox the list is empty).
+        // Extra write verbs come from `[sandboxes].git_write_verbs`
+        // when a dev sandbox is active, or from
+        // `[agents.local_exec].git_write_verbs` on the bare
+        // `allowed_roots` path — the operator's explicit grant.
         Some(v) if extra_verbs.iter().any(|w| w == v) => {
             if matches!(v, "clone" | "fetch" | "pull") {
                 validate_git_remote_args(v, args)?;
@@ -638,7 +663,7 @@ impl Agent for ExecAgent {
                     (*self.sandbox).clone(),
                     root,
                     self.cfg.allowed_commands.as_slice(),
-                    &[],
+                    self.cfg.git_write_verbs.as_slice(),
                     "[agents.local_exec].allowed_commands",
                 )
             }
@@ -1146,7 +1171,80 @@ mod tests {
     }
 
     #[test]
-    fn git_write_verbs_only_apply_in_sandbox_mode() {
+    fn bare_path_git_grant_widens_only_local_history_verbs() {
+        let mut cfg = exec_cfg();
+        cfg.git_write_verbs = crate::ALLOWABLE_GIT_WRITE_VERBS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        for ok in [
+            &argv(&["git", "add", "."])[..],
+            &argv(&["git", "commit", "-m", "x"])[..],
+            &argv(&["git", "switch", "-c", "feat"])[..],
+            &argv(&["git", "status"])[..],
+        ] {
+            assert!(
+                validate_argv_ex(&cfg.allowed_commands, &cfg.git_write_verbs, ok, "test").is_ok(),
+                "expected acceptance for {ok:?}"
+            );
+        }
+        for bad in [
+            &argv(&["git", "push"])[..],
+            &argv(&["git", "fetch"])[..],
+            &argv(&["git", "pull"])[..],
+            &argv(&["git", "remote", "add", "o", "https://h/r.git"])[..],
+        ] {
+            assert!(
+                validate_argv_ex(&cfg.allowed_commands, &cfg.git_write_verbs, bad, "test").is_err(),
+                "remote verbs must stay refused even when granted: {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_verbs_are_not_grantable() {
+        for verb in ["push", "fetch", "pull"] {
+            assert!(
+                !crate::ALLOWABLE_GIT_WRITE_VERBS.contains(&verb),
+                "`git {verb}` must not be grantable (AGENTS.md §7)"
+            );
+        }
+    }
+
+    #[test]
+    fn default_allowlist_covers_a_dev_loop_toolchain() {
+        let cfg = LocalExecAgentConfig::default();
+        for prog in [
+            "cargo",
+            "git",
+            "deno",
+            "npm",
+            "pnpm",
+            "node",
+            "go",
+            "gofmt",
+            "golangci-lint",
+        ] {
+            assert!(
+                cfg.allowed_commands.iter().any(|c| c == prog),
+                "default allowlist must include `{prog}`"
+            );
+        }
+        assert!(cfg.git_write_verbs.is_empty(), "no write verb by default");
+    }
+
+    #[test]
+    fn dev_loop_profile_covers_the_go_toolchain() {
+        for prog in ["go", "gofmt", "gopls", "golangci-lint", "staticcheck"] {
+            assert!(
+                crate::DEV_LOOP_ALLOWED_COMMANDS.contains(&prog),
+                "dev-loop profile must include `{prog}`"
+            );
+        }
+    }
+
+    #[test]
+    fn git_write_verbs_require_an_explicit_grant() {
         let scfg = dev_sandbox_cfg();
         for v in [
             &argv(&["git", "init"])[..],

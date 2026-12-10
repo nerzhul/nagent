@@ -122,8 +122,9 @@ server-resolved `sandbox_id`.
   literals. Chaining = successive tool calls.
 - `argv[0]` must be a bare name in `[sandboxes].allowed_commands`
   (default "dev large" profile: `node npm npx yarn pnpm bun deno
-  python3 pip3 cargo rustc git make cmake rg grep tail head find ls
-  cat wc diff mkdir touch cp mv ln tar unzip file which curl wget`).
+  python3 pip3 go gofmt gopls golangci-lint staticcheck golint cargo
+  rustc git make cmake rg grep tail head find ls cat wc diff mkdir
+  touch cp mv ln tar unzip file which curl wget`).
 - Git verbs: the hardcoded read-only set plus
   `[sandboxes].git_write_verbs` (default `init clone add commit branch
   checkout switch restore mv rm merge rebase reset tag stash` —

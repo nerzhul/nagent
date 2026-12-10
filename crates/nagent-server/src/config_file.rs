@@ -669,6 +669,10 @@ pub struct TomlLocalExecConfig {
     /// Cap on captured stdout bytes and on stderr bytes per call.
     /// Env `LOCAL_EXEC_MAX_OUTPUT_BYTES`.
     pub max_output_bytes: Option<usize>,
+    /// `git` write verbs granted outside a dev sandbox. Env
+    /// `LOCAL_EXEC_GIT_WRITE_VERBS` (comma-separated). Unknown verbs
+    /// are dropped at boot.
+    pub git_write_verbs: Option<Vec<String>>,
 }
 
 /// Knobs for the `memory_*` agents (plan 1791267136806).
@@ -1696,6 +1700,10 @@ fn merge_toml_local_exec(
                 .or_else(|| e.allowed_commands.clone()),
             timeout_ms: l.timeout_ms.or(e.timeout_ms),
             max_output_bytes: l.max_output_bytes.or(e.max_output_bytes),
+            git_write_verbs: l
+                .git_write_verbs
+                .clone()
+                .or_else(|| e.git_write_verbs.clone()),
         }),
     }
 }

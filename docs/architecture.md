@@ -334,7 +334,7 @@ File: `crates/nagent-agents/src/agents/*.rs`.
 | `github_get_job_log` | `github-agent` | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs` — 302 to a signed URL, followed by the shared reqwest pool; raw log capped at `max_body_bytes` with a `truncated` flag. Needs `actions:read`. Read-only. Confirm-on-read. Plan 1796022909851 gap G2. |
 | `mcp_<server>_<tool>` | `mcp-agent` | One agent per tool exposed by a registered MCP server (operator-level via `[agents.mcp].servers[]`, or per-user via `mcp_servers` + `/v1/mcp/servers*`). Name is collision-proof against local tools. Streamable-HTTP transport over the hardened egress client (SSRF pre-flight + host allowlist); `tools/call` `isError` maps to `AgentError::AgentFailed`; output byte cap + per-call timeout. Confirmation is derived from the MCP tool annotations (`destructiveHint` / `openWorldHint` → `NeedsConfirmation` with no session override; `readOnlyHint` → `Allow`); output is always fenced as untrusted. Plan 1796030114001. See `docs/integrations/mcp.md`. |
 
-All twenty-two `github_*` tools take an optional `account` string argument
+All twenty-six `github_*` tools take an optional `account` string argument
 (plan 1795793328177): a named account, `"default"` (the
 `personal_access_token`), or `"all"` on the account-scoped tools
 (`github_me`, `github_list_repos`, `github_list_notifications`,
@@ -640,7 +640,8 @@ false` and never rendered or submitted by the generic integration
 form). Each account's `orgs` list drives the repo picker: the owner
 list is the union of the selected orgs across accounts and an
 owner's repos are fetched with the token of the account that
-selected it. The twenty-two read-only `github_*` agents resolve the account
+selected it. The twenty-two read-only plus four write `github_*` agents resolve
+the account
 through `resolve_account` (explicit `account` arg → saved
 `default_account` → `"default"` PAT) and call `api.github.com`
 through the shared egress pool with the

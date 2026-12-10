@@ -715,6 +715,59 @@ impl GithubClient {
         if_none_match: Option<&str>,
         rl: Option<(uuid::Uuid, &str)>,
     ) -> Result<(reqwest::StatusCode, reqwest::header::HeaderMap, String), GithubError> {
+        self.send_method(
+            reqwest::Method::GET,
+            None,
+            token,
+            path,
+            query,
+            accept,
+            if_none_match,
+            rl,
+        )
+        .await
+    }
+
+    /// Authenticated `POST` with a JSON body — the only write verb
+    /// the GitHub tools use. Returns `(status, headers, body)` like
+    /// the GET path so callers share the same projection style.
+    /// Never cached: a write must always reach the API.
+    pub async fn post(
+        &self,
+        token: &SecretString,
+        path: &str,
+        body: &Value,
+    ) -> Result<Value, GithubError> {
+        let (status, _headers, text) = self
+            .send_method(
+                reqwest::Method::POST,
+                Some(body),
+                token,
+                path,
+                &[],
+                ACCEPT_JSON,
+                None,
+                None,
+            )
+            .await?;
+        serde_json::from_str(&text)
+            .map_err(|e| GithubError::Transport(format!("github parse (HTTP {status}): {e}")))
+    }
+
+    /// Method-aware request path: egress validation, authenticated
+    /// send, optional JSON body, status / rate-limit mapping.
+    #[allow(clippy::too_many_arguments)]
+    async fn send_method(
+        &self,
+        method: reqwest::Method,
+        json_body: Option<&Value>,
+        token: &SecretString,
+        path: &str,
+        query: &[(String, String)],
+        accept: &str,
+        if_none_match: Option<&str>,
+        rl: Option<(uuid::Uuid, &str)>,
+    ) -> Result<(reqwest::StatusCode, reqwest::header::HeaderMap, String), GithubError> {
         let url = build_url(&self.cfg.base_url, path, query);
 
         // SSRF pre-flight + hostname allow-list, same posture as
@@ -726,7 +779,7 @@ impl GithubClient {
 
         let mut req = self
             .http
-            .get(validated.url.as_str())
+            .request(method, validated.url.as_str())
             .timeout(std::time::Duration::from_millis(self.cfg.timeout_ms))
             .header(
                 reqwest::header::AUTHORIZATION,
@@ -738,6 +791,9 @@ impl GithubClient {
                 reqwest::header::USER_AGENT,
                 format!("nagent-github/{}", env!("CARGO_PKG_VERSION")),
             );
+        if let Some(body) = json_body {
+            req = req.json(body);
+        }
         if let Some(etag) = if_none_match {
             req = req.header(reqwest::header::IF_NONE_MATCH, etag);
         }
