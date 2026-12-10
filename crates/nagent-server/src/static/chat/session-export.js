@@ -1,4 +1,5 @@
 import { loadHistory, loadSessions } from "/static/chat-sessions.js";
+import { ensureHistoryFromServer } from "/static/chat/server-sync.js";
 import {
   formatMarkdown,
   formatJson,
@@ -22,8 +23,9 @@ export function refreshExportMenuVisibility(sid) {
   }
 }
 
-export function runSessionExport(sid, format) {
+export async function runSessionExport(sid, format) {
   if (!sid) return;
+  await ensureHistoryFromServer(sid);
   const sessions = loadSessions();
   const session = sessions.find((s) => s.id === sid);
   const history = loadHistory(sid);

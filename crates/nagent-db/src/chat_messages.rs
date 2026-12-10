@@ -183,6 +183,23 @@ impl ScopedChatMessages {
         }
     }
 
+    /// Append, or return the existing row when `msg.id` is already
+    /// present (plan 1796922474025 phase 1): the client mints the
+    /// message id, so a retried POST must not duplicate the row.
+    pub async fn append_or_get(
+        &self,
+        session_id: Uuid,
+        msg: NewMessage,
+    ) -> Result<MessageRecord, MessageError> {
+        if !matches!(msg.role.as_str(), "user" | "assistant" | "system") {
+            return Err(MessageError::BadRole(msg.role));
+        }
+        match &self.inner {
+            ChatMessages::Sqlite(s) => s.append_or_get(self.user_id, session_id, msg).await,
+            ChatMessages::Postgres(s) => s.append_or_get(self.user_id, session_id, msg).await,
+        }
+    }
+
     /// Edit a single message in place. The `expected_version`
     /// check is the optimistic-concurrency gate: if the row's
     /// current `version` does not match, the call returns
@@ -434,6 +451,41 @@ pub(crate) mod sqlite {
             })
         }
 
+        pub async fn append_or_get(
+            &self,
+            user_id: Uuid,
+            session_id: Uuid,
+            msg: NewMessage,
+        ) -> Result<MessageRecord, MessageError> {
+            let next_ordinal: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM chat_messages \
+                 WHERE user_id = ?1 AND session_id = ?2",
+            )
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
+            .fetch_one(&self.pool)
+            .await?;
+            let now = Utc::now();
+            sqlx::query(
+                "INSERT INTO chat_messages \
+                 (id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1) \
+                 ON CONFLICT(id) DO NOTHING",
+            )
+            .bind(msg.id.to_string())
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
+            .bind(&msg.role)
+            .bind(&msg.content)
+            .bind(msg.model.as_deref())
+            .bind(msg.reasoning.as_deref())
+            .bind(now.to_rfc3339())
+            .bind(next_ordinal)
+            .execute(&self.pool)
+            .await?;
+            self.get(user_id, session_id, msg.id).await
+        }
+
         pub async fn edit(
             &self,
             user_id: Uuid,
@@ -664,6 +716,39 @@ pub(crate) mod postgres {
             .fetch_one(&self.pool)
             .await?;
             row_to_record(row)
+        }
+
+        pub async fn append_or_get(
+            &self,
+            user_id: Uuid,
+            session_id: Uuid,
+            msg: NewMessage,
+        ) -> Result<MessageRecord, MessageError> {
+            let next_ordinal: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM chat_messages \
+                 WHERE user_id = $1 AND session_id = $2",
+            )
+            .bind(user_id)
+            .bind(session_id)
+            .fetch_one(&self.pool)
+            .await?;
+            sqlx::query(
+                "INSERT INTO chat_messages \
+                 (id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), $8, 1) \
+                 ON CONFLICT (id) DO NOTHING",
+            )
+            .bind(msg.id)
+            .bind(session_id)
+            .bind(user_id)
+            .bind(&msg.role)
+            .bind(&msg.content)
+            .bind(msg.model.as_deref())
+            .bind(msg.reasoning.as_deref())
+            .bind(next_ordinal)
+            .execute(&self.pool)
+            .await?;
+            self.get(user_id, session_id, msg.id).await
         }
 
         pub async fn edit(

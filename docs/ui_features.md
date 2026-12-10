@@ -149,13 +149,19 @@ or `AudioCapture` — only the DOM anchor changes.
   anything by itself. Unknown `/foo` stays literal text. The command
   namespace is the `tasks.name` column with its `UNIQUE(user_id, name)`
   index, so no duplicate `/command` can ever exist.
-- **Dev sandbox** (plan 1796759253278): the edit drawer has an
-  optional "Dev sandbox" dropdown (`#tasks-f-sandbox`, shown only when
-  `/api/features` advertises `sandboxes`), fed by `GET
-  /api/sandboxes`, persisted as `sandbox` in the task create/update
-  body (`tasks.sandbox_id`, ownership-checked server-side). The task
-  list shows a `sandbox: <name>` badge for attached tasks. At run time
-  the sandbox is resolved with precedence task > chat session > none.
+- **Dev sandbox** (plan 1796759253278, mandatory in the UI since plan
+  1797854580000): the edit drawer has a "Dev sandbox" dropdown
+  (`#tasks-f-sandbox`, shown only when `/api/features` advertises
+  `sandboxes`), fed by `GET /api/sandboxes`, persisted as `sandbox`
+  in the task create/update body (`tasks.sandbox_id`,
+  ownership-checked server-side). When the sandboxes feature is on,
+  the "No sandbox" choice is gone and saving without a sandbox is
+  blocked — every task run executes inside one (and its diff is
+  reviewable in the run drawer). New tasks preselect the first
+  sandbox (the `default` one provisioned at account creation). The
+  task list shows a `sandbox: <name>` badge for attached tasks. At
+  run time the sandbox is resolved with precedence task > chat
+  session > none.
 
 ### 1.4b Sandboxes tab (per-user dev sandboxes)
 
@@ -293,6 +299,24 @@ or `AudioCapture` — only the DOM anchor changes.
     `integrationsupdated`, and on `dashboardflags` (dispatched by
     `mode.js` whenever a dashboard tab is shown/hidden). Pure-API
     endpoints only — never the LLM.
+- Below the widget grid, `#welcome-sections` (rendered imperatively by
+  `welcome.js`, outside the Vue mount point) makes the Welcome view a
+  home (plan 1797854460000 item N7):
+  - **Quick actions** — New chat (clicks the sidebar
+    `#chat-new-session`), New task (`#/tasks` then the `+ New task`
+    button), Open sandboxes (`#/sandboxes`).
+  - **Recent chats** — top 5 sessions from the server-backed session
+    list (`__nagentSessionListSnapshot`, refreshed via
+    `GET /v1/chat/sessions`); click dispatches `nagent:session-switch`,
+    which switches to Discussion and loads the session.
+  - **Recent runs** — `GET /api/tasks/runs?limit=5` as rows
+    (`/task` or blueprint name, status pill, start time); click routes
+    to `#/blueprints` and opens the run drawer via
+    `__nagentBlueprintRun.viewRun(blueprint, runId)`.
+  - **Try an agent** — `GET /v1/agents` (read-only agent surface,
+    AGENTS.md §9), first 6 by name with a description; click routes to
+    Discussion and prefills the composer with `/<agent> ` via
+    `__nagentChat.prefill`.
 
 ## 2. Audio capture pipeline (shared)
 
@@ -423,21 +447,27 @@ width instead of losing a fixed 260px rail on every screen.
 - `#chat-new-session` button to start a fresh conversation.
 - `#chat-sessions` renders the in-memory session list sorted by
   `updatedAt` desc; each item supports **delete** (trash icon revealed on
-  row hover). There is no inline rename UI — the title is auto-derived
-  from the first user turn (`deriveTitle` / `renameSession` in
-  `chat-sessions.js`, capped at `TITLE_MAX`). Clicking an item
-  switches the active session.
-- Persistence is delegated to `chat-sessions.js`:
-  - `nagent.chat.sessions` → JSON `[{ id, title, createdAt, updatedAt }]`
-  - `nagent.chat.active` → active session id
-  - `nagent.chat.session.<id>` → JSON message array per session
-  - `nagent.chat.history` → legacy single-history payload, migrated into
-    a session on first boot then removed.
-- `HISTORY_CAP = 200` caps the messages persisted per session.
+  row hover, `DELETE /v1/chat/session/:sid`). There is no inline rename
+  UI — the title is auto-derived from the first user turn
+  (`deriveTitle`, capped at `TITLE_MAX`) and pushed to the server with
+  `PATCH /v1/chat/session/:sid/title` (migration 0028; the proxy also
+  derives it server-side via `set_title_if_empty` on the first
+  persisted user message). Clicking an item switches the active
+  session.
+- The server is the source of truth (plan 1796922474025 phase 2): the
+  UI session id **is** the server session id. `chat-sessions.js` keeps
+  only an in-memory cache (sessions + per-session history, capped at
+  `HISTORY_CAP = 200`) for the page lifetime — nothing chat-related is
+  written to localStorage (only the model picker pref
+  `nagent.chat.model` stays local). On boot, `initChatSessions`
+  fetches `GET /v1/chat/sessions`, activates the most recent one (or
+  mints a fresh one via `POST /v1/chat/session`); a session's messages
+  are loaded once from `GET /v1/chat/session/:sid/messages` on first
+  open (`ensureHistoryFromServer` in `chat/server-sync.js`).
 - `TITLE_MAX = 60` caps the auto-derived title (first user turn,
   collapsed whitespace, trailing ellipsis when truncated). New
   sessions start with the `DEFAULT_TITLE = "New chat"` placeholder
-  until `deriveTitle` produces the real title.
+  until the first user turn derives the real title.
 
 ### 4.2 Header / model picker
 
@@ -483,6 +513,15 @@ width instead of losing a fixed 260px rail on every screen.
   fetch with `UPSTREAM_MODELS_TIMEOUT` (3s) and collapses to
   `[default_model]` on any failure so the dropdown is never empty.
 - `#chat-status` mirrors the same status-pill semantics as Transcript.
+- **Global toasts** (plan 1797854460000 item N6): `static/toast.js`
+  renders a fixed `#toast-root` container (bottom-right, above scrims)
+  with queued toasts (`info` / `success` / `error`, auto-dismiss,
+  close button, `role="status"` + `aria-live="polite"`).
+  `vue-support.js::showToast` (still exported as `window.showToast` /
+  `window.nagentUi.showToast`, so all existing callers work unchanged)
+  delegates to it and additionally mirrors `error` toasts into
+  `#chat-status` for 4 s, preserving the old composer status-line
+  behavior.
 - `#chat-location-pill`: lives in the prompt bar next to the model
   picker (not in the header). With no cached position its click runs
   the geolocation opt-in; once a position is cached it shows
@@ -1083,17 +1122,17 @@ with a tool that has no widget renderer has no widget inset, and so on.
 - During a tool run the reasoning pill stays visible (CSS
   exemption in `.chat-message--tool-pending`) and is force-collapsed
   so it does not dominate the bubble.
-- **Persistence**: the trace is stored on the message record
-  (`reasoning` field) in localStorage (`nagent.chat.session.<id>`),
-  mirrored to the server via `POST /v1/chat/session/:sid/messages`
-  (`AppendRequest.reasoning`), and persisted in the
-  `chat_messages.reasoning` column (migration 0017). The measured
-  duration rides along as `reasoningMs` in localStorage and as
-  `reasoning_ms` on the wire so a reload keeps `Thought for 9s`
-  instead of degrading to `Reasoning`; `chat/messages.js` carries the
-  field through the tool-round merge, and the client simply drops it
-  when the server ignores it. On reload / session switch,
-  `loadSessionIntoStore` → the view's `v-for` re-creates the same
+- **Persistence**: the trace is stored on the in-memory message record
+  (`reasoning` field, plus `reasoningMs` for the pill duration) in the
+  per-page cache of `chat-sessions.js` — never in localStorage. The
+  server keeps only the visible answer in `chat_messages` (the proxy
+  persists the assistant turn with `reasoning = None`; the
+  `chat_messages.reasoning` column from migration 0017 stays available
+  for the explicit append API but the streaming path does not fill
+  it), so after a full page reload the pill degrades to a plain
+  collapsed trace-less bubble; within a page lifetime
+  `chat/messages.js` carries the fields through the tool-round merge
+  and `loadSessionIntoStore` → the view's `v-for` re-creates the same
   collapsed pill. The `reasoning` field is omitted from the JSON when
   empty so older rows keep their shape.
 - **Not re-sent to the LLM**: `toWireMessages` (chat-fork-core.js)
@@ -1147,18 +1186,13 @@ with a tool that has no widget renderer has no widget inset, and so on.
   session id, copies the prefix (`fork_into`: fresh ids,
   ordinals restart at 1, `version = 1`), and returns
   `201 {id, source_session_id, copied}`. The client adopts the
-  returned id as its server session id, marks the new local
-  session migrated (no re-POST), and reconciles the local
-  history ids with the server's via
-  `GET /v1/chat/session/:newSid/messages` so later
-  edit / regenerate / fork calls hit the right rows. On any
-  server failure the fork stays local-only (localStorage),
+  returned id as the new UI session id (UI id == server id since
+  plan 1796922474025 phase 2), seeds the in-memory cache with the
+  forked prefix, and loads the server rows via
+  `GET /v1/chat/session/:newSid/messages` on first open, so later
+  edit / regenerate / fork calls hit the right rows. When the
+  `chat_messages` feature is off, the fork stays in-memory only,
   so the button keeps working on auth-disabled builds.
-- Note: the server session id is per-browser (one
-  `X-Chat-Session-Id` for every local session); after a fork
-  the browser adopts the new id, so later appends from *other*
-  local sessions also land under the fork's server session.
-  This conflation predates C5 — the fork just makes it visible.
 
 #### 4.6.8 Link-preview cards on user bubbles (B5)
 
@@ -1482,13 +1516,15 @@ from `chat.js` on boot.
 | `nagent.mode`                      | mode.js        | Active mode (no-hash fallback)   |
 | `location.hash` (`#/mode`, `#/settings/<section>`) | router.js / mode.js | Shareable URL mirror of the active view (see §1.7) |
 | `nagent.audio.inactivityEnabled`   | app.js         | Inactivity checkbox              |
-| `nagent.chat.sessions`             | chat-sessions  | Sidebar metadata                 |
-| `nagent.chat.active`               | chat-sessions  | Active session id                |
-| `nagent.chat.session.<id>`         | chat-sessions  | Per-session message array        |
-| `nagent.chat.history`              | chat-sessions  | Legacy payload (one-shot migration) |
 | `nagent.chat.location`             | geolocation    | Cached position                  |
 | `nagent.chat.locationEnabled`      | geolocation    | Geolocation opt-in flag          |
+| `nagent.chat.model`                | chat-sessions  | Last picked model (pref only)    |
 | TTS settings (keys defined in `chat.js`) | tts/chat  | Voice, speed, autoplay, stopOnSend |
+
+Chat sessions, titles and message histories are **not** in
+localStorage anymore (plan 1796922474025 phase 2): the server is the
+source of truth (`chat_sessions.title`, migration 0028;
+`chat_messages`), and the browser keeps only an in-memory cache.
 
 ### 7.3 Accessibility
 

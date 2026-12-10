@@ -22,7 +22,9 @@ injection + kill-switch) and the outright deletion of
 `POST /v1/agents/:name/invoke` (P0-1) — both committed in `93be99e`.
 Companion plans referenced, not re-proposed: `1796053196518`
 (skills — re-anchored to this tree on 2026-12-21), `1796633920624`
-(frontend TS), `1791234616248`, `1796738091518`, and the older ones.
+(frontend TS), `1791234616248`, `1796738091518`,
+`1796922474025` (server-side chat sessions — the concrete migration
+behind L7), and the older ones.
 
 **Decisions taken during review (2026-12-21):**
 - The UI never executes an agent. Panels are observability only; agent
@@ -146,7 +148,7 @@ Companion plans referenced, not re-proposed: `1796053196518`
 | L4 | Vision attachments + maps | M–L | documents pipeline |
 | L5 | PWA — needs operator sign-off | M | manifest + SW |
 | L6 | Home Assistant / translate agents | M each | ServiceDef pattern |
-| L7 | Fix per-browser session-id conflation after fork | M | chat_sessions rework |
+| L7 | Server-side chat sessions (plan `1796922474025`): server persists user/assistant messages at turn boundaries while SSE streams live, read path flips from localStorage to `GET /v1/chat/sessions` + `GET .../messages`, LLM context rebuilt server-side, fork copies server-side — fixes the per-browser session-id conflation | M | plan `1796922474025`; unblocks `output.chat_session` (§3.3 item 5) and H6 |
 
 ## 2. Architecture
 

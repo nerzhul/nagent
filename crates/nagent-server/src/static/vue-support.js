@@ -1,4 +1,5 @@
 import { createApp, ref, watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { toast } from "/static/toast.js";
 
 export function useLocalStorage(key, defaultValue) {
   const isJson = typeof defaultValue !== "string";
@@ -186,8 +187,7 @@ export function safeHttpsUrl(url) {
 }
 
 export function showToast(message, level = "info") {
-  if (level === "error") console.warn("[toast]", message);
-  else console.info("[toast]", message);
+  toast(message, level);
   const status = document.getElementById("chat-status");
   if (status && level === "error") {
     const prev = status.textContent;

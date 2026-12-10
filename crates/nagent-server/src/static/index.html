@@ -216,6 +216,7 @@
           <span class="welcome-card-hint">{{ w.hint }}</span>
         </a>
       </div>
+      <div id="welcome-sections" class="welcome-sections"></div>
     </div>
   </main>
 
@@ -773,9 +774,9 @@
               </select>
             </label>
             <label class="tasks-field" v-if="sandboxesEnabled">
-              <span>Sandbox <em>— optional; the run's local_* tools default to its root</em></span>
+              <span>Sandbox <em>— required; the run executes and is diffed inside it</em></span>
               <select id="tasks-f-sandbox" v-model="sandbox.sandboxId" data-combo-skip>
-                <option value="">No sandbox</option>
+                <option value="" disabled>{{ sandboxesList.length ? "Pick a sandbox…" : "No sandbox yet — create one in the Sandboxes tab" }}</option>
                 <option v-for="sb in sandboxesList" :key="sb.id" :value="sb.id">{{ sb.name }}</option>
               </select>
             </label>
@@ -963,6 +964,25 @@
           </template>
           <p v-if="warnings" class="bp-run-warnings">Warnings: {{ warnings }}</p>
         </div>
+        <section id="bp-run-diff" class="bp-run-diff" :hidden="!diff.visible">
+          <header class="bp-run-diff-header">
+            <h4>Diff</h4>
+            <span v-if="diff.stats" class="bp-run-diff-stats">{{ diff.stats }}</span>
+            <button id="bp-run-diff-download" type="button" class="ghost">Download patch</button>
+          </header>
+          <p v-if="diff.error" class="bp-run-warnings">{{ diff.error }}</p>
+          <template v-else>
+            <p v-if="!diff.files.length" class="bp-run-diff-empty">No changes against base {{ diff.base }}.</p>
+            <div v-for="f in diff.files" :key="f.path" class="bp-run-diff-file">
+              <div class="bp-run-diff-file-head">
+                <code>{{ f.path }}</code>
+                <span class="bp-run-diff-file-meta">{{ f.status }} +{{ f.added }} -{{ f.deleted }}</span>
+              </div>
+              <pre class="bp-run-diff-hunks"><template v-for="(h, hi) in f.hunks" :key="hi"><span class="bp-run-diff-hunk-header">{{ h.header }}</span><span v-for="(l, li) in h.lines" :key="li" class="bp-run-diff-line" :class="diffLineClass(l.prefix)">{{ l.prefix }}{{ l.text }}</span></template></pre>
+            </div>
+            <p v-if="diff.truncated" class="bp-run-warnings">Diff truncated at the server cap.</p>
+          </template>
+        </section>
         <div id="bp-run-actions" class="tasks-sandbox-actions" :hidden="!actionsVisible">
           <button id="bp-run-copy" type="button" class="ghost">Copy</button>
           <button id="bp-run-send" type="button" class="primary">Send as chat message</button>

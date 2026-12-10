@@ -48,6 +48,21 @@ When the section is off, the `/api/sandboxes*` routes are unmounted,
 `/api/features` reports `sandboxes: false`, and the Sandboxes tab /
 composer pill stay hidden.
 
+**Default sandbox at account creation** (plan 1797854580000): when
+the feature is on, every newly created user gets a sandbox named
+`default` (`<base_dir>/<user_id>/<sandbox_id>`). All account-creation
+paths (HTTP password registration, first-admin bootstrap,
+`auth create-admin` CLI) go through the single choke point
+`auth::accounts::create_local_account`, which calls
+`sandboxes::provision_default_sandbox` (via
+`sandboxes::state_from_config` for the non-HTTP entry points) after
+inserting the user row and recording the auth event. Provisioning is
+idempotent and never fails the user creation (a failure is logged
+and skipped), so the sandbox pickers in the task form and the run
+drawer always have an entry; both preselect the first sandbox.
+Users created before this change are not backfilled — they create
+their first sandbox from the Sandboxes tab.
+
 ## Capabilities: global lock vs user preference
 
 Read is always on when the feature is enabled. Write and exec are
@@ -202,6 +217,30 @@ Semantics:
   removed and the request fails with 409.
 - Audit rows: `sandbox_clone_ok` / `sandbox_clone_failed` /
   `sandbox_repo_delete_ok` — kind only, never a token.
+
+## Reviewing diffs (plan 1797854580000 phase 1)
+
+Each cloned repo has a read-only diff endpoint, used by the Sandboxes
+tab's per-repo "Diff" button and by the run drawer's Diff section:
+
+- `GET /api/sandboxes/:id/repos/:dest/diff?base=<ref>&format=json|patch`
+  (auth, ownership-checked sandbox id, repo path confined under
+  `<root>/git/`; cross-user → 404).
+
+`format=json` (default) returns `{repo, base, files: [{path, old_path?,
+status, added, deleted, hunks: [{header, lines: [{prefix, text}]}]}],
+stats: {files, added, deleted}, truncated}` — `git diff --no-color
+--no-ext-diff <base> --` (working tree vs base, so committed and
+uncommitted changes both show; `added`/`deleted` come from
+`--numstat`). `base` must resolve to a commit (`rev-parse --verify`);
+it defaults to the clone-time commit recorded by `GET …/repos`, else
+`HEAD`. `format=patch` returns the raw patch as an
+`application/x-patch` attachment. Caps: 200 files, 50 hunks per file,
+256 KiB JSON / 1 MiB patch — over cap the response is truncated with
+`truncated: true`, never an error. Git runs with read-only verbs only
+and a scrubbed env (`PATH`/`HOME`), never a remote verb and never a
+credential in argv/env/logs (AGENTS.md §6). The UI HTML-escapes every
+line; the JSON API returns raw text.
 
 ## Quota
 

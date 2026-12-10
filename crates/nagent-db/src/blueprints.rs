@@ -326,6 +326,10 @@ fn row_to_run_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<BlueprintRunRow, E
             .try_get::<Option<String>, _>("schedule_id")?
             .map(|s| Uuid::parse_str(&s))
             .transpose()?,
+        sandbox_id: row
+            .try_get::<Option<String>, _>("sandbox_id")?
+            .map(|s| Uuid::parse_str(&s))
+            .transpose()?,
         started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
         finished_at: row
             .try_get::<Option<String>, _>("finished_at")?
@@ -349,6 +353,7 @@ fn row_to_run_pg(row: &sqlx::postgres::PgRow) -> Result<BlueprintRunRow, Error> 
             .try_get::<Option<String>, _>("schedule_id")?
             .map(|s| Uuid::parse_str(&s))
             .transpose()?,
+        sandbox_id: row.try_get::<Option<Uuid>, _>("sandbox_id")?,
         started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
         finished_at: row
             .try_get::<Option<String>, _>("finished_at")?
@@ -547,8 +552,8 @@ pub(crate) mod sqlite {
         ) -> Result<BlueprintRunRow, Error> {
             let id = Uuid::new_v4();
             sqlx::query(
-                "INSERT INTO blueprint_runs (id, blueprint_id, user_id, status, inputs, source, schedule_id) \
-                 VALUES (?, ?, ?, 'running', ?, ?, ?)",
+                "INSERT INTO blueprint_runs (id, blueprint_id, user_id, status, inputs, source, schedule_id, sandbox_id) \
+                 VALUES (?, ?, ?, 'running', ?, ?, ?, ?)",
             )
             .bind(id.to_string())
             .bind(req.blueprint_id.to_string())
@@ -556,6 +561,7 @@ pub(crate) mod sqlite {
             .bind(&req.inputs)
             .bind(&req.source)
             .bind(req.schedule_id.map(|u| u.to_string()))
+            .bind(req.sandbox_id.map(|u| u.to_string()))
             .execute(&self.pool)
             .await?;
             self.get_run(user_id, req.blueprint_id, id)
@@ -586,7 +592,7 @@ pub(crate) mod sqlite {
                 return Ok(None);
             }
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = ? AND id = ?",
             )
             .bind(user_id.to_string())
@@ -603,7 +609,7 @@ pub(crate) mod sqlite {
             limit: i64,
         ) -> Result<Vec<BlueprintRunRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = ? AND blueprint_id = ? \
                  ORDER BY started_at DESC LIMIT ?",
             )
@@ -642,7 +648,7 @@ pub(crate) mod sqlite {
             run_id: Uuid,
         ) -> Result<Option<BlueprintRunRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = ? AND blueprint_id = ? AND id = ?",
             )
             .bind(user_id.to_string())
@@ -826,8 +832,8 @@ pub(crate) mod postgres {
         ) -> Result<BlueprintRunRow, Error> {
             let id = Uuid::new_v4();
             sqlx::query(
-                "INSERT INTO blueprint_runs (id, blueprint_id, user_id, status, inputs, source, schedule_id) \
-                 VALUES ($1, $2, $3, 'running', $4, $5, $6)",
+                "INSERT INTO blueprint_runs (id, blueprint_id, user_id, status, inputs, source, schedule_id, sandbox_id) \
+                 VALUES ($1, $2, $3, 'running', $4, $5, $6, $7)",
             )
             .bind(id.to_string())
             .bind(req.blueprint_id.to_string())
@@ -835,6 +841,7 @@ pub(crate) mod postgres {
             .bind(&req.inputs)
             .bind(&req.source)
             .bind(req.schedule_id.map(|u| u.to_string()))
+            .bind(req.sandbox_id.map(|u| u.to_string()))
             .execute(&self.pool)
             .await?;
             self.get_run(user_id, req.blueprint_id, id)
@@ -865,7 +872,7 @@ pub(crate) mod postgres {
                 return Ok(None);
             }
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND id = $2",
             )
             .bind(user_id.to_string())
@@ -882,7 +889,7 @@ pub(crate) mod postgres {
             limit: i64,
         ) -> Result<Vec<BlueprintRunRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND blueprint_id = $2 \
                  ORDER BY started_at DESC LIMIT $3",
             )
@@ -921,7 +928,7 @@ pub(crate) mod postgres {
             run_id: Uuid,
         ) -> Result<Option<BlueprintRunRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND blueprint_id = $2 AND id = $3",
             )
             .bind(user_id.to_string())

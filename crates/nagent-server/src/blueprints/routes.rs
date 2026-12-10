@@ -351,6 +351,11 @@ pub async fn node_types_handler(State(state): State<Arc<AppState>>) -> Result<Re
 pub struct RunBody {
     #[serde(default)]
     pub inputs: HashMap<String, String>,
+    /// Explicit sandbox for a bare run launched from the Blueprints
+    /// tab (no chat-session header). Ignored when the session header
+    /// already carries a sandbox; always ownership-checked.
+    #[serde(default)]
+    pub sandbox_id: Option<uuid::Uuid>,
 }
 
 fn run_event_to_sse(event: &RunEvent) -> String {
@@ -417,10 +422,12 @@ pub async fn run_blueprint_handler(
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
     let graph = parse_and_validate_graph(&bp, &row.graph)?;
-    // A bare blueprint run (no task) has no sandbox of its own; when
-    // launched from Discussion the session header's sandbox applies.
+    // A bare blueprint run (no task) gets its sandbox from the
+    // chat-session header when launched from Discussion, else from
+    // the explicit `body.sandbox_id` (Blueprints tab run form). Both
+    // paths are ownership-checked and fail closed.
     let chat_session_id = crate::llm::client::parse_chat_session_header(&headers);
-    let sandbox = match chat_session_id {
+    let session_sandbox = match chat_session_id {
         Some(sid) => match bp.sandboxes.as_ref() {
             Some(sb) => match store
                 .for_user(user.id)
@@ -442,6 +449,36 @@ pub async fn run_blueprint_handler(
             None => None,
         },
         None => None,
+    };
+    let sandbox = match session_sandbox {
+        Some(s) => Some(s),
+        None => match body.sandbox_id {
+            Some(sid) => {
+                let sb = bp.sandboxes.as_ref().ok_or_else(|| {
+                    AuthError::BadRequest(
+                        "a dev sandbox was requested but [sandboxes] is disabled on this server"
+                            .into(),
+                    )
+                })?;
+                let owned = store
+                    .for_user(user.id)
+                    .sandboxes()
+                    .get(sid)
+                    .await
+                    .map_err(AuthError::from)?;
+                if owned.is_none() {
+                    return Err(AuthError::BadRequest("unknown sandbox".into()));
+                }
+                crate::sandboxes::resolve_sandbox(sb, &store, user.id, sid)
+                    .await
+                    .map_err(|e| {
+                        AuthError::BadRequest(format!(
+                            "cannot resolve the requested dev sandbox: {e}"
+                        ))
+                    })?
+            }
+            None => None,
+        },
     };
     spawn_run(&store, &user, &bp, &row, graph, body.inputs, sandbox).await
 }
@@ -492,6 +529,7 @@ pub(crate) async fn execute_run(
             inputs: inputs_json,
             source: source.to_string(),
             schedule_id,
+            sandbox_id: sandbox.as_ref().map(|s| s.id),
         })
         .await
         .map_err(AuthError::from)?;
@@ -761,6 +799,7 @@ fn run_to_json(r: &nagent_db::BlueprintRunRow) -> Value {
         "error": r.error,
         "source": r.source,
         "schedule_id": r.schedule_id.map(|u| u.to_string()),
+        "sandbox_id": r.sandbox_id.map(|u| u.to_string()),
         "started_at": r.started_at.to_rfc3339(),
         "finished_at": r.finished_at.map(|t| t.to_rfc3339()),
     })
@@ -854,6 +893,89 @@ pub async fn get_run_handler(
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
     Ok(Json(run_to_json(&run)).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RunDiffQuery {
+    /// Repo `dest` under the sandbox's `git/` dir. Optional when the
+    /// sandbox has exactly one repo; required (else 400 with the list)
+    /// when it has several.
+    pub repo: Option<String>,
+    pub base: Option<String>,
+    pub format: Option<String>,
+}
+
+/// `GET /api/blueprints/:name/runs/:run_id/diff?repo=<dest>&base=<ref>&format=json|patch`
+/// — read-only diff of the repo the run worked in (plan 1797854580000
+/// phase 1; reads the sandbox working tree until per-run worktrees
+/// land in phase 3). The run's sandbox comes from
+/// `blueprint_runs.sandbox_id` (migration 0027); cross-user → 404.
+pub async fn run_diff_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RunPath>,
+    axum::extract::Query(q): axum::extract::Query<RunDiffQuery>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let bp_row = store
+        .for_user(user.id)
+        .blueprints()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let run_id = uuid::Uuid::parse_str(&path.run_id)
+        .map_err(|_| AuthError::BadRequest("bad run id".into()))?;
+    let run = store
+        .for_user(user.id)
+        .blueprints()
+        .get_run(bp_row.id, run_id)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let Some(sandbox_id) = run.sandbox_id else {
+        return Err(AuthError::BadRequest("run has no sandbox attached".into()));
+    };
+    let Some(sb) = state.sandboxes.as_ref() else {
+        return Err(AuthError::NotFound);
+    };
+    let Some(resolved) = crate::sandboxes::resolve_sandbox(sb, &store, user.id, sandbox_id)
+        .await
+        .map_err(|e| AuthError::Internal(e.to_string()))?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    let root = resolved.root;
+    let git_canon = tokio::fs::canonicalize(root.join(crate::sandboxes::clone::GIT_DIR_NAME))
+        .await
+        .map_err(|_| AuthError::NotFound)?;
+    if !git_canon.starts_with(&root) {
+        return Err(AuthError::Internal(
+            "sandbox git/ dir escaped the root".into(),
+        ));
+    }
+    let repos = crate::sandboxes::clone::list_repos(&git_canon).await;
+    let dest = match q.repo {
+        Some(d) => d,
+        None if repos.len() == 1 => repos[0].dest.clone(),
+        None => {
+            let names: Vec<&str> = repos.iter().map(|r| r.dest.as_str()).collect();
+            return Err(AuthError::BadRequest(format!(
+                "sandbox has {} repos; pass ?repo=<dest> (one of: {})",
+                repos.len(),
+                names.join(", ")
+            )));
+        }
+    };
+    let outcome = crate::sandboxes::diff::diff_for_repo(
+        &git_canon,
+        &dest,
+        q.base.as_deref(),
+        q.format.as_deref(),
+    )
+    .await
+    .map_err(AuthError::BadRequest)?;
+    crate::sandboxes::routes::diff_outcome_response(outcome)
 }
 
 pub async fn delete_run_handler(
@@ -1468,6 +1590,10 @@ pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/blueprints/:name/runs/:run_id",
             get(get_run_handler).delete(delete_run_handler),
+        )
+        .route(
+            "/api/blueprints/:name/runs/:run_id/diff",
+            get(run_diff_handler),
         )
         .route(
             "/api/blueprints/:name/runs/:run_id/approvals",

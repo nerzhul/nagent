@@ -396,6 +396,7 @@ pub struct RegisterResponse {
 
 pub async fn register_handler(
     State(state): State<crate::AuthState>,
+    State(app): State<Arc<crate::AppState>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<RegisterRequest>,
@@ -437,21 +438,27 @@ pub async fn register_handler(
     )
     .await?;
 
-    let user_id = require_admin_store_from_auth(&state)?
-        .users
-        .create(&body.email, &body.display_name, "local", Some(&hash))
-        .await
-        .map_err(|e| {
-            tracing::warn!(
-                event = "auth.password.register",
-                outcome = "fail",
-                reason = "create_user_failed",
-                email = %body.email,
-                error = %e,
-                "password register failed"
-            );
-            e
-        })?;
+    let created = crate::auth::accounts::create_local_account(
+        &state.store,
+        app.sandboxes.as_ref(),
+        &body.email,
+        &body.display_name,
+        &hash,
+        "register_local",
+    )
+    .await
+    .map_err(|e| {
+        tracing::warn!(
+            event = "auth.password.register",
+            outcome = "fail",
+            reason = "create_user_failed",
+            email = %body.email,
+            error = %e,
+            "password register failed"
+        );
+        e
+    })?;
+    let user_id = created.user_id;
 
     let ip = addr.ip();
     tracing::info!(
@@ -462,13 +469,6 @@ pub async fn register_handler(
         ip = %ip,
         "password register ok"
     );
-    require_admin_store_from_auth(&state)?
-        .events
-        .record(nagent_db::NewAuthEvent::auth(
-            Some(user_id),
-            "register_local",
-            "local",
-        ));
 
     let user = require_admin_store_from_auth(&state)?
         .users

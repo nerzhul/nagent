@@ -463,6 +463,16 @@ pub(crate) fn sse_round_paused(id: &str, name: &str, reason: &str) -> String {
     format!("event: round_paused\ndata: {payload}\n\n")
 }
 
+/// `message_saved` SSE frame (plan 1796922474025 phase 1): emitted
+/// once the server has persisted the final assistant message of the
+/// turn, right before `[DONE]`. Carries the server-side `message_id`
+/// so the client knows the turn is durable even if it disconnects
+/// from here on.
+pub(crate) fn sse_message_saved_event(message_id: &str) -> String {
+    let payload = json!({ "message_id": message_id });
+    format!("event: message_saved\ndata: {payload}\n\n")
+}
+
 pub(crate) type UpstreamByteStream =
     std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<Bytes, reqwest::Error>> + Send>>;
 

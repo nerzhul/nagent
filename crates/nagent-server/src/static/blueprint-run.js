@@ -13,6 +13,7 @@
     actions: document.getElementById("bp-run-actions"),
     copyBtn: document.getElementById("bp-run-copy"),
     sendBtn: document.getElementById("bp-run-send"),
+    diffDownload: document.getElementById("bp-run-diff-download"),
     history: document.getElementById("bp-history"),
     historyList: document.getElementById("bp-history-list"),
     historyClose: document.getElementById("bp-history-close"),
@@ -82,6 +83,23 @@
     currentName = name;
     if (els.title) els.title.textContent = titleOverride || `Run ${name}`;
     if (els.drawer) els.drawer.hidden = false;
+    void loadSandboxChoices();
+  }
+
+  async function loadSandboxChoices() {
+    const form = window.__nagentBlueprintRunForm;
+    if (!form) return;
+    const enabled = !!window.__nagentFeature?.("sandboxes");
+    if (!enabled) {
+      form.setSandboxes([], false);
+      return;
+    }
+    try {
+      const body = await apiFetch("/api/sandboxes");
+      form.setSandboxes((body && body.data) || [], true);
+    } catch (_err) {
+      form.setSandboxes([], true);
+    }
   }
 
   function closeDrawer() {
@@ -94,6 +112,7 @@
 
   function resetSteps() {
     currentRunId = null;
+    window.__nagentBlueprintRunView?.clearDiff?.();
     if (window.__nagentBlueprintRunView) {
       window.__nagentBlueprintRunView.resetSteps();
     } else {
@@ -360,13 +379,23 @@
   async function submitRun(ev) {
     ev.preventDefault();
     if (running || !currentName) return;
+    const form = window.__nagentBlueprintRunForm;
+    const body = { inputs: collectInputs() };
+    if (form && window.__nagentFeature?.("sandboxes")) {
+      const sid = form.sandboxId?.() || "";
+      if (!sid) {
+        form.setSandboxError("Pick a sandbox — every run executes inside it.");
+        return;
+      }
+      body.sandbox_id = sid;
+    }
     const bp = await fetchBlueprint(currentName);
     resetSteps();
     running = true;
     try {
       await streamRun(
         `${BASE_PATH}/${encodeURIComponent(currentName)}/run`,
-        { inputs: collectInputs() },
+        body,
         bp,
       );
     } catch (err) {
@@ -524,8 +553,40 @@
       } else {
         showResult(bp, result || { outputs: {} });
       }
+      currentRunId = runId;
+      void loadRunDiff(name, runId);
     } catch (err) {
       showError(`Could not load run: ${err.message}`);
+    }
+  }
+
+  async function loadRunDiff(name, runId) {
+    const view = window.__nagentBlueprintRunView;
+    if (!view) return;
+    try {
+      const d = await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs/${encodeURIComponent(runId)}/diff`);
+      view.setDiff(d);
+    } catch (err) {
+      if (err.status === 400 || err.status === 404) view.clearDiff();
+      else view.setDiffError(`Could not load diff: ${err.message}`);
+    }
+  }
+
+  async function downloadRunDiff() {
+    if (!currentName || !currentRunId) return;
+    try {
+      const text = await apiFetch(`${BASE_PATH}/${encodeURIComponent(currentName)}/runs/${encodeURIComponent(currentRunId)}/diff?format=patch`);
+      const blob = new Blob([text], { type: "application/x-patch;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `run-${currentRunId}.patch`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      showError(`Could not download patch: ${err.message}`);
     }
   }
 
@@ -550,6 +611,7 @@
   if (els.form) els.form.addEventListener("submit", submitRun);
   if (els.copyBtn) els.copyBtn.addEventListener("click", copyOutput);
   if (els.sendBtn) els.sendBtn.addEventListener("click", sendOutput);
+  if (els.diffDownload) els.diffDownload.addEventListener("click", downloadRunDiff);
   if (els.historyClose) els.historyClose.addEventListener("click", () => { if (els.history) els.history.hidden = true; });
 
   if (!window.__nagentBpRunEventsWired) {

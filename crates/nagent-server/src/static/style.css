@@ -6907,6 +6907,8 @@ dialog.confirm-dialog[open]::backdrop {
 .bp-dashboard[hidden],
 .bp-editor[hidden],
 .bp-run-drawer[hidden],
+.bp-run-diff[hidden],
+.sandbox-diff-host[hidden],
 .tasks-sandbox[hidden],
 .tasks-sandbox-actions[hidden],
 .tasks-error[hidden] { display: none; }
@@ -7405,6 +7407,86 @@ dialog.confirm-dialog[open]::backdrop {
   margin: 0.5rem 0 0;
   font-size: 0.8rem;
   opacity: 0.75;
+}
+
+.bp-run-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  border-top: 1px solid var(--chat-input-border, var(--border));
+  padding-top: 0.6rem;
+  max-height: 38vh;
+  overflow-y: auto;
+}
+
+.bp-run-diff-header {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.bp-run-diff-header h4 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.bp-run-diff-stats {
+  flex: 1;
+  color: var(--fg-mute);
+  font-size: 0.8rem;
+}
+
+.bp-run-diff-file {
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  overflow: hidden;
+}
+
+.bp-run-diff-file-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--bg-elev-2);
+  font-size: 0.8rem;
+}
+
+.bp-run-diff-file-meta {
+  color: var(--fg-mute);
+  white-space: nowrap;
+}
+
+.bp-run-diff-hunks {
+  margin: 0;
+  padding: 0.4rem 0.5rem;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  background: var(--code-bg);
+}
+
+.bp-run-diff-hunk-header {
+  display: block;
+  color: var(--accent-soft);
+}
+
+.bp-run-diff-line {
+  display: block;
+  white-space: pre;
+}
+
+.bp-run-diff-empty {
+  color: var(--fg-mute);
+  font-size: 0.85rem;
+}
+
+.diff-add {
+  color: var(--ok);
+}
+
+.diff-del {
+  color: var(--error);
 }
 
 .markdown-body > :first-child {
@@ -8320,4 +8402,264 @@ select {
 
 .sandbox-detail-status {
   margin: 0.45rem 0 0;
+}
+
+.sandbox-diff-host {
+  margin-top: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.sandbox-diff-header {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.85rem;
+}
+
+.sandbox-diff-stats {
+  flex: 1;
+  color: var(--fg-mute);
+  font-size: 0.8rem;
+}
+
+.sandbox-diff-file {
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  overflow: hidden;
+}
+
+.sandbox-diff-file-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--bg-elev-2);
+  font-size: 0.8rem;
+}
+
+.sandbox-diff-file-meta {
+  color: var(--fg-mute);
+  white-space: nowrap;
+}
+
+.sandbox-diff-hunks {
+  margin: 0;
+  padding: 0.4rem 0.5rem;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  background: var(--code-bg);
+}
+
+.sandbox-diff-hunk-header {
+  display: block;
+  color: var(--accent-soft);
+}
+
+.sandbox-diff-line {
+  display: block;
+  white-space: pre;
+}
+
+.sandbox-diff-empty {
+  color: var(--fg-mute);
+  font-size: 0.85rem;
+}
+
+.toast-root {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-width: min(24rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev-2);
+  color: var(--fg);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  font-size: 0.85rem;
+  line-height: 1.35;
+  pointer-events: auto;
+  animation: toast-in 180ms var(--ease-spring-out);
+}
+
+.toast-leave {
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.toast-msg {
+  flex: 1;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.toast-close {
+  border: none;
+  background: transparent;
+  color: var(--fg-mute);
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0.1rem 0.25rem;
+  cursor: pointer;
+  border-radius: 0.3rem;
+}
+
+.toast-close:hover {
+  color: var(--fg);
+  background: var(--bg-surface);
+}
+
+.toast-info {
+  border-left: 3px solid var(--accent-soft);
+}
+
+.toast-success {
+  border-left: 3px solid var(--ok);
+}
+
+.toast-error {
+  border-left: 3px solid var(--error);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.welcome-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.welcome-section-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.welcome-action {
+  padding: 0.4rem 0.8rem;
+}
+
+.welcome-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.welcome-item-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border-refined);
+  border-radius: 0.5rem;
+  background: var(--bg-surface);
+  color: var(--fg);
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.welcome-item-btn:hover,
+.welcome-item-btn:focus-visible {
+  border-color: var(--accent);
+  background: var(--bg-elev-2);
+  outline: none;
+}
+
+.welcome-item-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.welcome-item-meta {
+  color: var(--fg-mute);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.welcome-empty {
+  color: var(--fg-mute);
+  font-size: 0.85rem;
+  padding: 0.2rem 0;
+}
+
+.welcome-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.welcome-suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  align-items: flex-start;
+  max-width: 16rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border-refined);
+  border-radius: 0.5rem;
+  background: var(--bg-surface);
+  color: var(--fg);
+  cursor: pointer;
+  text-align: left;
+}
+
+.welcome-suggestion:hover,
+.welcome-suggestion:focus-visible {
+  border-color: var(--accent);
+  background: var(--bg-elev-2);
+  outline: none;
+}
+
+.welcome-suggestion-name {
+  font-size: 0.85rem;
+  color: var(--accent-soft);
+}
+
+.welcome-suggestion-desc {
+  font-size: 0.75rem;
+  color: var(--fg-mute);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }

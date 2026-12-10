@@ -1984,6 +1984,7 @@ mod blueprints {
                 inputs: "{}".to_string(),
                 source: "manual".to_string(),
                 schedule_id: None,
+                sandbox_id: None,
             })
             .await
             .unwrap();
@@ -2016,6 +2017,7 @@ mod blueprints {
                     inputs: "{}".to_string(),
                     source: "manual".to_string(),
                     schedule_id: None,
+                    sandbox_id: None,
                 })
                 .await
                 .unwrap();

@@ -584,6 +584,72 @@ pub async fn delete_repo_handler(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[derive(Debug, Deserialize)]
+pub struct DiffQuery {
+    pub base: Option<String>,
+    pub format: Option<String>,
+}
+
+/// Shared response builder for the diff endpoints (sandbox + run):
+/// JSON body or `application/x-patch` attachment.
+pub fn diff_outcome_response(outcome: super::diff::DiffOutcome) -> Result<Response, AuthError> {
+    match outcome {
+        super::diff::DiffOutcome::Json(result) => Ok(Json(result).into_response()),
+        super::diff::DiffOutcome::Patch {
+            body,
+            truncated: _,
+            filename,
+        } => Response::builder()
+            .status(StatusCode::OK)
+            .header(axum::http::header::CONTENT_TYPE, "application/x-patch")
+            .header(
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{filename}\""),
+            )
+            .body(axum::body::Body::from(body))
+            .map_err(|_| AuthError::Internal("diff response build failed".into())),
+    }
+}
+
+/// `GET /api/sandboxes/:id/repos/:dest/diff?base=<ref>&format=json|patch`
+/// — read-only diff of one cloned repo in the sandbox (plan
+/// 1797854580000 phase 1). Ownership-checked, confined under the
+/// sandbox root; `base` defaults to the clone-time commit, else HEAD.
+pub async fn repo_diff_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RepoPath>,
+    axum::extract::Query(q): axum::extract::Query<DiffQuery>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let Some(resolved) = resolve_sandbox(sb, &store, user.id, id)
+        .await
+        .map_err(map_err)?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    let root = resolved.root;
+    let git_canon = tokio::fs::canonicalize(root.join(clone::GIT_DIR_NAME))
+        .await
+        .map_err(|_| AuthError::NotFound)?;
+    if !git_canon.starts_with(&root) {
+        return Err(AuthError::Internal(
+            "sandbox git/ dir escaped the root".into(),
+        ));
+    }
+    let outcome = super::diff::diff_for_repo(
+        &git_canon,
+        &path.dest,
+        q.base.as_deref(),
+        q.format.as_deref(),
+    )
+    .await
+    .map_err(AuthError::BadRequest)?;
+    diff_outcome_response(outcome)
+}
+
 pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     if state.sandboxes.is_none() {
         return Router::new();
@@ -598,6 +664,10 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/api/sandboxes/:id/clone", post(clone_handler))
         .route("/api/sandboxes/:id/repos", get(list_repos_handler))
+        .route(
+            "/api/sandboxes/:id/repos/:dest/diff",
+            get(repo_diff_handler),
+        )
         .route(
             "/api/sandboxes/:id/repos/:dest",
             delete(delete_repo_handler),

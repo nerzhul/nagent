@@ -5,7 +5,6 @@ import { store, chatRuntime } from "/static/store.js";
 import { findViewMessage } from "/static/chat/messages.js";
 import { $ } from "/static/chat/dom.js";
 import {
-  migrateLegacy,
   loadSelectedModel,
   saveSelectedModel,
 } from "/static/chat-sessions.js";
@@ -38,7 +37,6 @@ import {
   subscribeFeatures,
   refreshFeatures,
 } from "/static/chat/features.js";
-import { migrateAllSessionsToServer } from "/static/chat/server-sync.js";
 import {
   appendBubble,
   appendError,
@@ -85,8 +83,7 @@ import {
   renderSessionList,
   wireChatSidebarOnce,
   wireSessionListEvents,
-  currentSessionId,
-  initFromStorage,
+  initChatSessions,
 } from "/static/chat/sessions.js";
 import {
   maybeBuildLocationBlock,
@@ -101,7 +98,7 @@ export {
   ensureServerSessionId,
   refreshServerSessionId,
   getServerSessionId,
-} from "/static/chat/server-session.js";
+} from "/static/chat/server-sync.js";
 export { readNagentConfig } from "/static/chat/features.js";
 
 initSlashCommands({ sendTyped });
@@ -292,7 +289,7 @@ function wireFormOnce() {
       const target = e.target.closest("[data-format]");
       if (!target) return;
       e.preventDefault();
-      runSessionExport(activeSessionId(), target.dataset.format);
+      void runSessionExport(activeSessionId(), target.dataset.format);
     });
   }
   refreshExportMenuVisibility(activeSessionId());
@@ -300,11 +297,19 @@ function wireFormOnce() {
 window.addEventListener("app-shell-mounted", wireFormOnce);
 wireFormOnce();
 
-function rehydrateAfterMount() {
+let _chatBooted = false;
+async function bootChatSessions() {
+  if (_chatBooted) return;
+  _chatBooted = true;
+  await initChatSessions();
   const sid = activeSessionId();
   renderSessionList();
-  renderHistory(sid);
+  void renderHistory(sid);
   Documents.setSessionId(sid);
+}
+
+function rehydrateAfterMount() {
+  void bootChatSessions();
   subscribeFeatures(loadModels);
   refreshFeatures();
   applyFeatureGates();
@@ -364,15 +369,7 @@ function applyFeatureGates() {
     "chat-messages-disabled",
     !feature("chat_messages"),
   );
-  if (feature("chat_messages") && !migratedToServer) {
-    migratedToServer = true;
-    migrateAllSessionsToServer().catch((e) => {
-      console.warn("chat.js: migrateAllSessionsToServer failed", e);
-    });
-  }
 }
-
-let migratedToServer = false;
 
 subscribeFeatures(applyFeatureGates);
 window.addEventListener("app-shell-mounted", rehydrateAfterMount);
@@ -616,13 +613,10 @@ wireSessionListEvents();
 window.addEventListener("app-shell-mounted", wireLocationControlsOnce);
 wireLocationControlsOnce();
 
-migrateLegacy();
-initFromStorage();
-activeSessionId(); 
+void bootChatSessions();
 
 loadAgentsBanner();
 Documents.initDocumentsPanel();
-Documents.setSessionId(currentSessionId());
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
@@ -652,8 +646,8 @@ globalThis.__nagentChat = {
   send(text) {
     sendTyped(String(text));
   },
-  sendNew(text) {
-    newSession();
+  async sendNew(text) {
+    await newSession();
     sendTyped(String(text));
   },
   refreshSettingsUi() {

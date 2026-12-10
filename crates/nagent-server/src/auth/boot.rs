@@ -27,7 +27,6 @@ use rand::RngCore;
 use crate::auth::error::AuthError;
 use crate::auth::password;
 use crate::config::Config;
-use nagent_db::NewAuthEvent;
 
 /// Default bootstrap email when the env var is not set. The
 /// `@localhost` domain matches the in-process dev setup; operators
@@ -194,17 +193,17 @@ async fn bootstrap_first_admin(store: &nagent_db::Db, cfg: &Config) -> Result<()
     .map_err(|e| anyhow::anyhow!("hash bootstrap password join: {e}"))?
     .map_err(|e| anyhow::anyhow!("hash bootstrap password: {e}"))?;
 
-    let user_id = store
-        .admin()
-        .users
-        .create(&email, &email, "local", Some(&hash))
-        .await
-        .map_err(|e| anyhow::anyhow!("create bootstrap user: {e}"))?;
-    store.admin().events.record(NewAuthEvent::auth(
-        Some(user_id),
+    let created = crate::auth::accounts::create_local_account(
+        store,
+        crate::sandboxes::state_from_config(cfg, store.clone()).as_ref(),
+        &email,
+        &email,
+        &hash,
         "bootstrap_admin",
-        "local",
-    ));
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("create bootstrap user: {e}"))?;
+    let user_id = created.user_id;
 
     // The password is shown EXACTLY ONCE — on a fresh install with
     // an empty `users` table. Two channels:

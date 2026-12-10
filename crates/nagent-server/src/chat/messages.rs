@@ -251,6 +251,11 @@ pub struct AppendRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub reasoning: Option<String>,
+    /// Client-minted message id (plan 1796922474025 phase 1): when
+    /// present the append is an upsert on this id, so a retried
+    /// request cannot duplicate the row.
+    #[serde(default)]
+    pub id: Option<Uuid>,
 }
 
 /// Request body for `PATCH /v1/chat/session/:sid/messages/:mid`.
@@ -301,20 +306,37 @@ pub async fn append_handler(
     if req.content.is_empty() {
         return Err(RouteError::BadRequest("content must not be empty".into()));
     }
-    let record = state
-        .messages
-        .for_user(user.id)
-        .append(
-            session_id,
-            NewMessage {
-                id: Uuid::new_v4(),
-                role: role.clone(),
-                content: req.content,
-                model: req.model,
-                reasoning: req.reasoning,
-            },
-        )
-        .await?;
+    let scoped = state.messages.for_user(user.id);
+    let record = match req.id {
+        Some(id) => {
+            scoped
+                .append_or_get(
+                    session_id,
+                    NewMessage {
+                        id,
+                        role: role.clone(),
+                        content: req.content,
+                        model: req.model,
+                        reasoning: req.reasoning,
+                    },
+                )
+                .await?
+        }
+        None => {
+            scoped
+                .append(
+                    session_id,
+                    NewMessage {
+                        id: Uuid::new_v4(),
+                        role: role.clone(),
+                        content: req.content,
+                        model: req.model,
+                        reasoning: req.reasoning,
+                    },
+                )
+                .await?
+        }
+    };
     Ok((StatusCode::CREATED, Json(MessageResponse::from(record))).into_response())
 }
 

@@ -10,15 +10,14 @@
 //!
 //! ## How the binding works
 //!
-//! 1. On page load, `chat.js` calls `POST /v1/chat/session` with
-//!    the per-session CSRF token. The handler generates a fresh
-//!    UUID, inserts it into `chat_sessions` bound to the
-//!    authenticated user, and returns `{id}` to the browser.
-//! 2. The browser stores the returned id in localStorage (so a
-//!    page reload doesn't mint a new one) and uses it on every
+//! 1. The UI session id IS the server session id (plan
+//!    1796922474025 phase 2): the browser lists sessions via
+//!    `GET /v1/chat/sessions`, mints new ones with
+//!    `POST /v1/chat/session`, and uses the id on every
 //!    subsequent `/v1/documents*` and `/v1/chat/completions`
-//!    request via the `X-Chat-Session-Id` header.
-//! 3. Every documents route / agent invocation validates
+//!    request via the `X-Chat-Session-Id` header. Nothing chat-
+//!    related is stored in localStorage anymore.
+//! 2. Every documents route / agent invocation validates
 //!    `(current_user, X-Chat-Session-Id)` against `chat_sessions`
 //!    and rejects mismatches with `403 Forbidden` — a user
 //!    cannot reach docs uploaded in another user's session.
@@ -37,6 +36,7 @@
 
 use std::sync::Arc;
 
+use axum::response::IntoResponse;
 pub use nagent_db::chat_sessions::ChatSessionError;
 use nagent_db::chat_sessions::ScopedChatSessions;
 use serde::Serialize;
@@ -50,12 +50,15 @@ use uuid::Uuid;
 pub enum RouteError {
     #[error(transparent)]
     Chat(#[from] ChatSessionError),
+    #[error("forbidden")]
+    Forbidden,
 }
 
 impl axum::response::IntoResponse for RouteError {
     fn into_response(self) -> axum::response::Response {
         use axum::http::StatusCode;
         let (status, msg) = match &self {
+            RouteError::Forbidden => (StatusCode::FORBIDDEN, "forbidden".to_string()),
             RouteError::Chat(ChatSessionError::NotFound) => {
                 (StatusCode::NOT_FOUND, "chat session not found".to_string())
             }
@@ -134,6 +137,48 @@ pub struct ChatSessionResponse {
     pub id: Uuid,
 }
 
+/// Response shape of `GET /v1/chat/sessions` — one entry per session
+/// owned by the caller (plan 1796922474025 phase 1 item 4). The list
+/// is `for_user`-scoped at the repo layer, so another user's session
+/// can never appear here.
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatSessionSummaryResponse {
+    pub id: Uuid,
+    pub created_at: String,
+    pub last_seen_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub llm_provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox_id: Option<Uuid>,
+    /// Migration 0028; empty string when not derived yet.
+    #[serde(default)]
+    pub title: String,
+}
+
+/// HTTP handler for `GET /v1/chat/sessions`. Returns the caller's
+/// sessions, most recently active first (capped).
+pub async fn list_handler(
+    axum::extract::State(state): axum::extract::State<crate::ChatSessionsState>,
+    axum::Extension(user): axum::Extension<crate::auth::session::AuthUser>,
+) -> Result<axum::Json<serde_json::Value>, RouteError> {
+    let rows = state.sessions.for_user(user.id).list(100).await?;
+    let data: Vec<ChatSessionSummaryResponse> = rows
+        .into_iter()
+        .map(|r| ChatSessionSummaryResponse {
+            id: r.id,
+            created_at: r.created_at,
+            last_seen_at: r.last_seen_at,
+            llm_provider: r.llm_provider,
+            sandbox_id: r.sandbox_id,
+            title: r.title,
+        })
+        .collect();
+    let count = data.len();
+    Ok(axum::Json(
+        serde_json::json!({ "data": data, "count": count }),
+    ))
+}
+
 /// HTTP handler for `POST /v1/chat/session`. The browser calls
 /// this on page load (and whenever the previous id was rejected
 /// with 403) to get a server-minted UUID bound to the
@@ -162,13 +207,80 @@ pub async fn mint_handler(
 ) -> Result<axum::Json<ChatSessionResponse>, RouteError> {
     // SEV 2 fix: server-bound chat session id. We mint a fresh
     // UUID v4 server-side (the browser is not allowed to pick)
-    // and bind it to the authenticated user. The browser
-    // persists the returned id in localStorage and reuses it
-    // across page reloads until the server rejects it with 403
-    // (e.g. logout from another tab).
+    // and bind it to the authenticated user. The browser adopts
+    // the returned id as its UI session id and reuses it until
+    // the server rejects it with 403 (e.g. logout from another
+    // tab).
     let id = uuid::Uuid::new_v4();
     state.sessions.for_user(user.id).bind(id).await?;
     Ok(axum::Json(ChatSessionResponse { id }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct RenameSessionBody {
+    pub title: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct SidPath {
+    pub sid: String,
+}
+
+/// `PATCH /v1/chat/session/:sid/title {title}` — rename a session
+/// (migration 0028; the title lives server-side now that the browser
+/// no longer stores session metadata). CSRF on the mutation;
+/// `(user, session)` binding verified through the scoped repo, so a
+/// foreign session is an indistinguishable 404.
+pub async fn rename_handler(
+    axum::extract::State(state): axum::extract::State<crate::ChatSessionsState>,
+    axum::Extension(user): axum::Extension<crate::auth::session::AuthUser>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(path): axum::extract::Path<SidPath>,
+    axum::Json(body): axum::Json<RenameSessionBody>,
+) -> Result<axum::response::Response, RouteError> {
+    crate::auth::middleware::check_csrf(&headers, &user).map_err(|_| RouteError::Forbidden)?;
+    let title = body.title.trim();
+    if title.is_empty() || title.len() > 200 {
+        return Ok((
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!({ "error": "title must be 1..=200 chars" })),
+        )
+            .into_response());
+    }
+    let updated = state
+        .sessions
+        .for_user(user.id)
+        .set_title(&path.sid, title)
+        .await?;
+    if updated == 0 {
+        return Ok((
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({ "error": "chat session not found" })),
+        )
+            .into_response());
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT.into_response())
+}
+
+/// `DELETE /v1/chat/session/:sid` — delete a session and its
+/// messages (cascade, migration 0012). CSRF on the mutation; scoped
+/// repo makes a foreign session an indistinguishable 404.
+pub async fn delete_handler(
+    axum::extract::State(state): axum::extract::State<crate::ChatSessionsState>,
+    axum::Extension(user): axum::Extension<crate::auth::session::AuthUser>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(path): axum::extract::Path<SidPath>,
+) -> Result<axum::response::Response, RouteError> {
+    crate::auth::middleware::check_csrf(&headers, &user).map_err(|_| RouteError::Forbidden)?;
+    let deleted = state.sessions.for_user(user.id).delete(&path.sid).await?;
+    if deleted == 0 {
+        return Ok((
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({ "error": "chat session not found" })),
+        )
+            .into_response());
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
 #[cfg(test)]

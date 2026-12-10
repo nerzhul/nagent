@@ -588,6 +588,73 @@ pub async fn chat_completions(
         None => (forward_body, Vec::new()),
     };
 
+    // Plan 1796922474025 phase 1: server-side turn persistence. With
+    // a bound chat session and the messages subsystem wired, upsert
+    // the turn's user message now (idempotent on the client-minted
+    // id when present); the tool loop persists the final assistant
+    // message before `[DONE]`. Failures are logged, never fail the
+    // turn.
+    let chat_messages = if user_id != uuid::Uuid::nil() {
+        app.chat_messages
+            .as_ref()
+            .map(|cm| cm.messages.for_user(user_id))
+    } else {
+        None
+    };
+    if let (Some(sid), Some(scoped)) = (chat_session_id, chat_messages.clone())
+        && let Some(last_user) = body_for_loop
+            .get("messages")
+            .and_then(|m| m.as_array())
+            .and_then(|a| {
+                a.iter()
+                    .rev()
+                    .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
+            })
+    {
+        let content = last_user
+            .get("content")
+            .and_then(|c| c.as_str())
+            .unwrap_or("");
+        if !content.is_empty() {
+            let id = last_user
+                .get("id")
+                .and_then(|i| i.as_str())
+                .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                .unwrap_or_else(uuid::Uuid::new_v4);
+            let msg = nagent_db::chat_messages::NewMessage {
+                id,
+                role: "user".to_string(),
+                content: content.to_string(),
+                model: None,
+                reasoning: None,
+            };
+            if let Err(e) = scoped.append_or_get(sid, msg).await {
+                warn!(error = %e, "chat: failed to persist user message");
+            } else if let Some(sessions) = app.chat_sessions.as_ref() {
+                // Migration 0028: derive the session title from the
+                // first user message when it is still empty (the
+                // browser no longer stores session metadata).
+                let flat: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
+                let derived = if flat.chars().count() > 60 {
+                    let mut t: String = flat.chars().take(59).collect();
+                    t.push('…');
+                    t
+                } else {
+                    flat
+                };
+                if !derived.is_empty()
+                    && let Err(e) = sessions
+                        .sessions
+                        .for_user(user_id)
+                        .set_title_if_empty(&sid.to_string(), &derived)
+                        .await
+                {
+                    warn!(error = %e, "chat: failed to derive session title");
+                }
+            }
+        }
+    }
+
     let (tx_perm, rx_perm) =
         tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(perm_pre_frames.len().max(1));
     for frame in perm_pre_frames {
@@ -756,6 +823,9 @@ pub async fn chat_completions(
             sandbox_attach,
             // Plan 1796156438437: tool-call debug log sink.
             tool_debug_log,
+            // Plan 1796922474025 phase 1: persist the final
+            // assistant message at turn end.
+            chat_messages,
         )
         .await;
     });

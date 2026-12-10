@@ -1,5 +1,6 @@
 import { store, chatRuntime } from "/static/store.js";
 import { loadHistory, saveHistory } from "/static/chat-sessions.js";
+import { ensureHistoryFromServer } from "/static/chat/server-sync.js";
 import { $ } from "/static/chat/dom.js";
 
 export const messagesEl = () => $("chat-messages");
@@ -23,7 +24,8 @@ export function scrollMessagesToBottom() {
   if (last) last.scrollIntoView({ block: "end", behavior: "instant" });
 }
 
-export function loadSessionIntoStore(sessionId) {
+export async function loadSessionIntoStore(sessionId) {
+  await ensureHistoryFromServer(sessionId);
   let history = loadHistory(sessionId);
   let mintedAny = false;
   history = history.map((m) => {
@@ -121,9 +123,9 @@ export function pushViewMessage(record) {
   store.chat.messages.push(record);
 }
 
-export function reloadActiveSessionIntoStore(sessionId) {
+export async function reloadActiveSessionIntoStore(sessionId) {
   if (store.chat.sessionId !== sessionId) return;
-  loadSessionIntoStore(sessionId);
+  await loadSessionIntoStore(sessionId);
 }
 
 export function findViewMessage(messageId) {

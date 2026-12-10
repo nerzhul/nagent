@@ -18,7 +18,6 @@ import {
   deriveTitle,
   loadHistory,
   loadSessions,
-  markMigrated,
   persistNewSession,
   renameSession,
   saveHistory,
@@ -26,14 +25,11 @@ import {
   touchSession,
 } from "/static/chat-sessions.js";
 import {
-  appendMessageToServer,
   chatMessagesEnabled,
   editMessageOnServer,
+  renameServerSession,
+  serverSidForUiSession,
 } from "/static/chat/server-sync.js";
-import {
-  getServerSessionId,
-  adoptServerSessionId,
-} from "/static/chat/server-session.js";
 import { refreshExportMenuVisibility } from "/static/chat/session-export.js";
 import { syncModelButton } from "/static/chat-model-combo.js";
 import { nagentFeatures } from "/static/chat/features.js";
@@ -266,7 +262,7 @@ export async function commitEditById(messageId, newText) {
     saveHistory(sessionId, truncated);
 
     if (store.chat.sessionId === sessionId) {
-      reloadActiveSessionIntoStore(sessionId);
+      await reloadActiveSessionIntoStore(sessionId);
       enqueueTurn(() => streamReply(sessionId, trimmed));
     }
   } catch (e) {
@@ -291,14 +287,10 @@ export async function forkFromMessage(messageId) {
   if (prefix.length === 0) return;
   const parent = loadSessions().find((s) => s.id === sid);
   const baseTitle = (parent && parent.title) || DEFAULT_TITLE;
-  const session = createSessionObj(`${baseTitle} (fork)`.slice(0, TITLE_MAX));
-  saveHistory(session.id, prefix);
-  persistNewSession(session);
-  let forkedServerId = null;
+  const forkTitle = `${baseTitle} (fork)`.slice(0, TITLE_MAX);
   if (chatMessagesEnabled()) {
     try {
-      const serverSid = await getServerSessionId();
-      const resp = await fetch(`/v1/chat/session/${serverSid}/fork`, {
+      const resp = await fetch(`/v1/chat/session/${encodeURIComponent(sid)}/fork`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...window.nagentAuth?.csrfHeaders() },
         body: JSON.stringify({ up_to_message_id: messageId }),
@@ -306,26 +298,21 @@ export async function forkFromMessage(messageId) {
       if (resp.ok) {
         const body = await resp.json();
         if (body && typeof body.id === "string") {
-          forkedServerId = body.id;
-          markMigrated(session.id);
-          const listResp = await fetch(`/v1/chat/session/${forkedServerId}/messages`);
-          if (listResp.ok) {
-            const rows = (await listResp.json()).data || [];
-            if (rows.length === prefix.length) {
-              for (let i = 0; i < rows.length; i += 1) {
-                prefix[i].id = rows[i].id;
-                prefix[i].version = rows[i].version;
-              }
-              saveHistory(session.id, prefix);
-            }
-          }
+          const session = createSessionObj(forkTitle, body.id);
+          persistNewSession(session);
+          void renameServerSession(session.id, forkTitle);
+          saveHistory(session.id, prefix);
+          switchToSession(session.id);
+          return;
         }
       }
     } catch (e) {
       console.warn("chat.js: server fork failed, keeping local-only fork", e);
     }
   }
-  if (forkedServerId) adoptServerSessionId(forkedServerId);
+  const session = createSessionObj(forkTitle);
+  saveHistory(session.id, prefix);
+  persistNewSession(session);
   switchToSession(session.id);
 }
 
@@ -351,10 +338,10 @@ export async function regenerateLastAssistant() {
   }
   if (removedAny) {
     saveHistory(sid, h);
-    renderHistory(sid);
+    void renderHistory(sid);
     refreshExportMenuVisibility(activeSessionId());
   }
-  const serverSid = await getServerSessionId();
+  const serverSid = await serverSidForUiSession(sid);
   try {
     const resp = await fetch(`/v1/chat/session/${serverSid}/regenerate`, {
       method: "POST",
@@ -440,7 +427,9 @@ export function appendBubble(role, text, {
     if (role === "user") {
       const userCount = history.filter((m) => m.role === "user").length;
       if (userCount === 1) {
-        renameSession(sid, deriveTitle(text));
+        const title = deriveTitle(text);
+        renameSession(sid, title);
+        void renameServerSession(sid, title);
       } else {
         touchSession(sid);
       }
@@ -449,24 +438,6 @@ export function appendBubble(role, text, {
     }
     renderSessionList();
     refreshExportMenuVisibility(activeSessionId());
-
-    appendMessageToServer(sid, {
-      id, role, content: text, model,
-    }).then((assignedId) => {
-      if (assignedId && assignedId !== id) {
-        const rec = findViewMessage(id);
-        if (rec) rec.id = assignedId;
-        const h = loadHistory(sid);
-        const idx = h.findIndex((m) => m.id === id);
-        if (idx !== -1) {
-          h[idx].id = assignedId;
-          saveHistory(sid, h);
-        }
-        bumpRev();
-      }
-    }).catch((e) => {
-      console.warn("chat.js: appendMessageToServer failed", e);
-    });
   }
   return record;
 }
@@ -482,8 +453,9 @@ export function appendError(text) {
   scrollMessagesToBottom();
 }
 
-export function renderHistory(sessionId) {
-  loadSessionIntoStore(sessionId);
+export async function renderHistory(sessionId) {
+  if (!sessionId) return;
+  await loadSessionIntoStore(sessionId);
   refreshExportMenuVisibility(activeSessionId() || sessionId);
 }
 

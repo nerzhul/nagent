@@ -2602,8 +2602,9 @@ async fn reasoning_pill_shows_a_duration_and_stays_collapsed() {
          chain-of-thought above every answer"
     );
 
-    // The streaming island has to persist the duration, otherwise a reload
-    // loses the "Thought for 9s" label and falls back to "Reasoning".
+    // The streaming island has to keep the duration in the in-memory
+    // session cache, otherwise switching sessions loses the
+    // "Thought for 9s" label mid-page.
     let stream = reqwest::get(format!("{base}/static/chat/stream.js"))
         .await
         .unwrap()
@@ -2612,9 +2613,15 @@ async fn reasoning_pill_shows_a_duration_and_stays_collapsed() {
         .unwrap();
     assert!(
         stream.contains("reasoningMs"),
-        "chat/stream.js no longer persists `reasoningMs` with the trace — the \
-         duration disappears from the pill after a page reload"
+        "chat/stream.js no longer keeps `reasoningMs` with the trace — the \
+         duration disappears from the pill when the session is reloaded \
+         in-page"
     );
+    // The server is the source of truth (plan 1796922474025 phase 2): the
+    // browser no longer pushes messages or stores chat state in
+    // localStorage, and the server never persisted a reasoning duration
+    // (the old `reasoning_ms` POST field had no column), so the sync
+    // layer must map the fields the server actually stores instead.
     let sync = reqwest::get(format!("{base}/static/chat/server-sync.js"))
         .await
         .unwrap()
@@ -2622,9 +2629,23 @@ async fn reasoning_pill_shows_a_duration_and_stays_collapsed() {
         .await
         .unwrap();
     assert!(
-        sync.contains("reasoning_ms"),
-        "chat/server-sync.js no longer mirrors the reasoning duration to the \
-         server, so reloading a synced session loses the pill duration"
+        sync.contains("r.reasoning"),
+        "chat/server-sync.js no longer maps the server-stored `reasoning` \
+         field when loading a session's messages"
+    );
+    let sessions = reqwest::get(format!("{base}/static/chat-sessions.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        !sessions.contains("nagent.chat.sessions")
+            && !sessions.contains("nagent.chat.history")
+            && !sessions.contains("nagent.chat.active"),
+        "chat-sessions.js still persists chat sessions/history/active id \
+         in localStorage — they are server-side now (only the model picker \
+         pref may stay local)"
     );
 }
 

@@ -5,12 +5,16 @@ import {
   DEFAULT_TITLE,
   createSessionObj,
   deleteSession as storeDeleteSession,
-  getActiveId,
   loadSessions,
   persistNewSession,
   setActiveId,
   sortedSessions,
 } from "/static/chat-sessions.js";
+import {
+  deleteServerSession,
+  mintServerSession,
+  refreshSessionsFromServer,
+} from "/static/chat/server-sync.js";
 import { resetTurnQueue } from "/static/chat/stream.js";
 
 const renderHistory = (...a) => chatRuntime.deps.renderHistory(...a);
@@ -28,19 +32,15 @@ export function activeSessionId() {
   const fallback = sorted[0] || null;
   if (fallback) {
     chatRuntime.currentSessionId = fallback.id;
-    setActiveId(chatRuntime.currentSessionId);
-    return chatRuntime.currentSessionId;
+    setActiveId(fallback.id);
+    return fallback.id;
   }
-  const fresh = createSessionObj();
-  persistNewSession(fresh);
-  chatRuntime.currentSessionId = fresh.id;
-  setActiveId(chatRuntime.currentSessionId);
-  renderSessionList();
-  return chatRuntime.currentSessionId;
+  return "";
 }
 
-export function deleteSession(id) {
+export async function deleteSession(id) {
   storeDeleteSession(id);
+  await deleteServerSession(id);
   if (chatRuntime.currentSessionId === id) {
     chatRuntime.currentSessionId = "";
     setActiveId("");
@@ -65,15 +65,16 @@ export function switchToSession(id) {
   chatRuntime.currentSessionId = id;
   setActiveId(id);
 
-  renderHistory(id);
+  void renderHistory(id);
   renderSessionList();
   Documents.setSessionId(id);
   inputEl().focus();
 }
 
-export function newSession() {
+export async function newSession() {
   ensureDiscussionMode();
-  const session = createSessionObj();
+  const serverId = await mintServerSession();
+  const session = createSessionObj(DEFAULT_TITLE, serverId || undefined);
   persistNewSession(session);
 
   const inf = inflight();
@@ -82,10 +83,11 @@ export function newSession() {
   chatRuntime.currentSessionId = session.id;
   setActiveId(session.id);
   renderSessionList();
-  renderHistory(session.id);
+  void renderHistory(session.id);
 
   Documents.setSessionId(session.id);
   inputEl().focus();
+  return session;
 }
 
 export function renderSessionList() {
@@ -101,7 +103,7 @@ export function wireChatSidebarOnce() {
   const btn = document.getElementById("chat-new-session");
   if (!btn || btn.__nagentWired) return;
   btn.__nagentWired = true;
-  btn.addEventListener("click", newSession);
+  btn.addEventListener("click", () => { void newSession(); });
 }
 window.addEventListener("app-shell-mounted", wireChatSidebarOnce);
 
@@ -119,17 +121,20 @@ export function wireSessionListEvents() {
     const s = ev.detail || {};
     if (!(await window.nagentConfirm(`Delete “${s.title || DEFAULT_TITLE}”?`))) return;
     const wasActive = s.id === chatRuntime.currentSessionId;
-    deleteSession(s.id);
+    await deleteSession(s.id);
     if (wasActive) {
       const remaining = sortedSessions(loadSessions());
       if (remaining.length > 0) {
         switchToSession(remaining[0].id);
       } else {
-        newSession();
+        await newSession();
       }
     } else {
       renderSessionList();
     }
+  });
+  document.addEventListener("nagent:chat-sessions-refreshed", () => {
+    renderSessionList();
   });
 }
 wireSessionListEvents();
@@ -138,6 +143,20 @@ export function currentSessionId() {
   return chatRuntime.currentSessionId;
 }
 
-export function initFromStorage() {
-  chatRuntime.currentSessionId = getActiveId();
+export async function initChatSessions() {
+  await refreshSessionsFromServer();
+  const sessions = sortedSessions(loadSessions());
+  if (sessions.length > 0) {
+    chatRuntime.currentSessionId = sessions[0].id;
+    setActiveId(sessions[0].id);
+  } else {
+    const serverId = await mintServerSession();
+    if (serverId) {
+      const session = createSessionObj(DEFAULT_TITLE, serverId);
+      persistNewSession(session);
+      chatRuntime.currentSessionId = serverId;
+      setActiveId(serverId);
+    }
+  }
+  renderSessionList();
 }

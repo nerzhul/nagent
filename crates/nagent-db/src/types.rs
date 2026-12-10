@@ -377,6 +377,9 @@ pub struct BlueprintRunRow {
     /// Set when `source = "schedule"`; NULLed when the schedule is
     /// deleted (the run history outlives the schedule).
     pub schedule_id: Option<Uuid>,
+    /// Sandbox the run executes in (migration 0027); `None` for runs
+    /// with no sandbox attached.
+    pub sandbox_id: Option<Uuid>,
     pub started_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
 }
@@ -387,6 +390,9 @@ pub struct NewBlueprintRun {
     pub inputs: String,
     pub source: String,
     pub schedule_id: Option<Uuid>,
+    /// Sandbox the run executes in (migration 0027); `None` for bare
+    /// runs with no sandbox attached.
+    pub sandbox_id: Option<Uuid>,
 }
 
 /// One recent run across all of a user's blueprints, joined with the

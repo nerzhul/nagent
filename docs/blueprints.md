@@ -160,7 +160,18 @@ meta.
 Runs launch from the editor's **▶ Run** only. Run mode first shows one
 labeled field per `input.text` node (label = node `name`, default =
 node config `text`); submitted values go to the run endpoint as
-`{"inputs": {node_id: text}}`.
+`{"inputs": {node_id: text}}`. When the `sandboxes` feature is on, the
+run form also shows a **required** sandbox dropdown (fed by `GET
+/api/sandboxes`); the selected id goes as `sandbox_id` in the run
+body and is ownership-checked server-side, so every bare run executes
+inside a sandbox and its diff is reviewable in the run drawer. A run
+launched from Discussion instead inherits the chat session's attached
+sandbox (session header wins over the body field).
+
+`POST /api/blueprints/:name/run` accepts
+`{"inputs": {node_id: text}, "sandbox_id": "<uuid>"}` (`sandbox_id`
+optional; 400 when it is unknown, foreign, or the sandbox subsystem
+is off) and streams the execution as SSE:
 
 `POST /api/blueprints/:name/run` streams the execution as SSE:
 
@@ -193,6 +204,17 @@ Run history: `GET /api/blueprints/:name/runs` (newest first),
 `GET /api/blueprints/:name/runs/:run_id` (one run incl. capped result),
 `DELETE /api/blueprints/:name/runs/:run_id`.
 
+Run diff (plan 1797854580000 phase 1): when the run has a sandbox
+attached (`blueprint_runs.sandbox_id`, migration `0027`),
+`GET /api/blueprints/:name/runs/:run_id/diff?repo=<dest>&base=<ref>&format=json|patch`
+returns the read-only diff of one of the sandbox's cloned repos
+(`repo` optional when the sandbox holds a single clone, else 400 with
+the list; run without sandbox → 400). Same JSON shape, caps and
+`format=patch` download as `GET /api/sandboxes/:id/repos/:dest/diff`
+(see `docs/integrations/sandboxes.md`); until per-run worktrees land
+(phase 3 of that plan) it reads the sandbox working tree. The run
+drawer shows it in its Diff section with a "Download patch" button.
+
 ## Tasks and the `/name` command
 
 A **task** is a row in `tasks`: a slug `name` (the `/name` handle)
@@ -221,6 +243,7 @@ POST   /api/blueprints/:name/run                → SSE run stream, body {"input
 GET    /api/blueprints/:name/runs               → run history
 GET    /api/blueprints/:name/runs/:run_id       → one run
 DELETE /api/blueprints/:name/runs/:run_id       → delete one run
+GET    /api/blueprints/:name/runs/:run_id/diff  → read-only diff of the run's sandbox repo (?repo=&base=&format=json|patch)
 GET    /api/blueprints/:name/runs/:run_id/approvals            → parked tool approvals of the run
 POST   /api/blueprints/:name/runs/:run_id/approvals/:id       → decide one ({decision})
 

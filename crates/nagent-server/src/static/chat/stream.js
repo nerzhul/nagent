@@ -4,8 +4,6 @@ import {
   setStreaming,
   reloadActiveSessionIntoStore,
   mintMessageId,
-  findViewMessage,
-  bumpRev,
 } from "/static/chat/messages.js";
 import { $ } from "/static/chat/dom.js";
 import {
@@ -13,8 +11,11 @@ import {
   saveHistory,
   touchSession,
 } from "/static/chat-sessions.js";
-import { getServerSessionId } from "/static/chat/server-session.js";
-import { appendMessageToServer } from "/static/chat/server-sync.js";
+import {
+  chatMessagesEnabled,
+  loadHistoryFromServer,
+  serverSidForUiSession,
+} from "/static/chat/server-sync.js";
 import { refreshExportMenuVisibility } from "/static/chat/session-export.js";
 import { toWireMessages } from "/static/chat-fork-core.js";
 import { getTtsSettings, sanitizeForTts } from "/static/chat/tts.js";
@@ -101,9 +102,13 @@ export function resetTurnQueue() {
 
 export async function streamReply(sessionId, userText, opts = {}) {
   if (sessionId !== activeSessionId()) return;
-  const serverSid = await getServerSessionId();
+  const serverSid = await serverSidForUiSession(sessionId);
 
-  const history = loadHistory(sessionId);
+  let history = loadHistory(sessionId);
+  if (chatMessagesEnabled() && history.length === 0) {
+    await loadHistoryFromServer(sessionId);
+    history = loadHistory(sessionId);
+  }
   const last = history[history.length - 1];
   const tailIsUserTurn = Boolean(last && last.role === "user");
   if (!tailIsUserTurn && userText == null) return; 
@@ -398,34 +403,12 @@ export async function streamReply(sessionId, userText, opts = {}) {
     touchSession(targetSessionId);
     renderSessionList();
     refreshExportMenuVisibility(activeSessionId());
-    appendMessageToServer(targetSessionId, {
-      id: assistantMessageId,
-      role: "assistant",
-      content: finalSource,
-      model,
-      reasoning: accumulatedReasoning ? accumulatedReasoning : undefined,
-      reasoningMs,
-    }).then((assignedId) => {
-      if (assignedId && assignedId !== assistantMessageId) {
-        const h2 = loadHistory(targetSessionId);
-        const idx = h2.findIndex((m) => m.id === assistantMessageId);
-        if (idx !== -1) {
-          h2[idx].id = assignedId;
-          saveHistory(targetSessionId, h2);
-        }
-        const rec = findViewMessage(assistantMessageId);
-        if (rec) rec.id = assignedId;
-        bumpRev();
-      }
-    }).catch((e) => {
-      console.warn("chat.js: appendMessageToServer (assistant) failed", e);
-    });
     chatRuntime.inflight = null;
     setStreamState(null);
     setStreamingUi(false);
 
     if (targetSessionId === activeSessionId()) {
-      reloadActiveSessionIntoStore(targetSessionId);
+      await reloadActiveSessionIntoStore(targetSessionId);
     } else {
       setStreaming(null);
     }

@@ -40,8 +40,8 @@ use crate::llm::provider::adapt_request_body;
 use crate::llm::proxy::build_tools_for_round_opts;
 use crate::llm::sse::{
     UpstreamByteStream, drain_upstream_round, sse_context_compacted_event,
-    sse_context_exceeded_event, sse_context_usage_event, sse_error_event, sse_round_paused,
-    sse_tool_call_event, sse_tool_result_event, sse_tool_result_needs_approval,
+    sse_context_exceeded_event, sse_context_usage_event, sse_error_event, sse_message_saved_event,
+    sse_round_paused, sse_tool_call_event, sse_tool_result_event, sse_tool_result_needs_approval,
 };
 use nagent_agents::agents::{MemorySource, SandboxQuotaSource};
 use nagent_agents::{SEARCH_TOOLS_NAME, ToolsRouter};
@@ -276,9 +276,6 @@ pub(crate) async fn run_tool_loop(
     user_id: uuid::Uuid,
     resolver: Option<Arc<dyn SecretSource>>,
     memory_source: Option<Arc<dyn MemorySource>>,
-    // Plan 1796053196518 phase 2: per-user skills source, attached
-    // to the chat-session `UserContext` so `load_skill` /
-    // `save_skill` can run. `None` when the subsystem is killed.
     skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
     permission_store: PermissionStore,
     tool_perms: Option<nagent_db::Db>,
@@ -286,6 +283,7 @@ pub(crate) async fn run_tool_loop(
     discovered_tools: Option<DiscoveredTools>,
     sandbox: Option<SandboxAttachment>,
     tool_debug_log: Option<Arc<ToolDebugLog>>,
+    chat_messages: Option<nagent_db::chat_messages::ScopedChatMessages>,
 ) {
     let agents = agents.unwrap_or_else(AgentRegistry::empty);
     let permanent_grants: std::collections::HashSet<String> = match &tool_perms {
@@ -800,6 +798,35 @@ pub(crate) async fn run_tool_loop(
                         ("finish_reason", json!(&outcome.finish_reason)),
                     ]),
                 );
+            }
+            // Plan 1796922474025 phase 1: persist the final
+            // assistant message server-side before closing the
+            // stream. The loop runs in a detached task, so this
+            // write lands even if the browser already disconnected.
+            if let (Some(sid), Some(scoped)) = (chat_session_id, chat_messages.as_ref()) {
+                let model = body
+                    .get("model")
+                    .and_then(|m| m.as_str())
+                    .map(str::to_string);
+                let msg = nagent_db::chat_messages::NewMessage {
+                    id: uuid::Uuid::new_v4(),
+                    role: "assistant".to_string(),
+                    content: outcome.assistant_text.clone(),
+                    model,
+                    reasoning: None,
+                };
+                match scoped.append_or_get(sid, msg).await {
+                    Ok(rec) => {
+                        let _ = tx
+                            .send(Ok(Bytes::from(sse_message_saved_event(
+                                &rec.id.to_string(),
+                            ))))
+                            .await;
+                    }
+                    Err(e) => {
+                        warn!(error = %e, "tool loop: failed to persist assistant message");
+                    }
+                }
             }
             let _ = tx.send(Ok(Bytes::from_static(b"data: [DONE]\n\n"))).await;
             return;

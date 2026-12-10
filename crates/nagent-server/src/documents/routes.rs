@@ -77,12 +77,24 @@ pub fn build_chat_session_router(
             "/v1/chat/session",
             axum::routing::post(crate::chat::sessions::mint_handler),
         )
+        .route(
+            "/v1/chat/sessions",
+            axum::routing::get(crate::chat::sessions::list_handler),
+        )
+        .route(
+            "/v1/chat/session/:sid/title",
+            axum::routing::patch(crate::chat::sessions::rename_handler),
+        )
+        .route(
+            "/v1/chat/session/:sid",
+            axum::routing::delete(crate::chat::sessions::delete_handler),
+        )
         .with_state(chat_sessions);
     // The A3 routes are mounted only when the `chat_messages`
     // table is reachable (auth DB + auto-migrate). On a build
-    // where the operator left auth disabled they stay gone —
-    // the localStorage-only path is the v0 behaviour the
-    // browser keeps falling back to anyway.
+    // where the operator left auth disabled they stay gone; the
+    // browser then keeps chat entirely in memory for the page
+    // lifetime (no localStorage fallback).
     let Some(chat_messages) = state.chat_messages.clone() else {
         return mint_router;
     };

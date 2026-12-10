@@ -33,6 +33,21 @@ impl From<Error> for ChatSessionError {
     }
 }
 
+/// One row of the per-user session list (plan 1796922474025 phase 1
+/// item 4 — `GET /v1/chat/sessions`). Always scoped by `user_id`.
+#[derive(Debug, Clone)]
+pub struct ChatSessionSummary {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub created_at: String,
+    pub last_seen_at: String,
+    pub llm_provider: Option<String>,
+    pub sandbox_id: Option<Uuid>,
+    /// Migration 0028. Empty = not derived yet (set from the first
+    /// user message by the LLM proxy, or via the rename route).
+    pub title: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum ChatSessions {
     Sqlite(sqlite::SqliteChatSessions),
@@ -110,6 +125,20 @@ impl ChatSessions {
         }
     }
 
+    /// The user's sessions, most recently active first, capped at
+    /// `limit`. Scoped by `user_id` — never a global list (plan
+    /// 1796922474025 phase 0).
+    pub async fn list_for_user(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<ChatSessionSummary>, ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.list_for_user(user_id, limit).await,
+            ChatSessions::Postgres(s) => s.list_for_user(user_id, limit).await,
+        }
+    }
+
     /// Sandbox attached to the session (plan 1796759253278, migration
     /// 0025). `None` = no active sandbox.
     pub async fn get_sandbox(
@@ -132,6 +161,44 @@ impl ChatSessions {
         match self {
             ChatSessions::Sqlite(s) => s.set_sandbox(session_id, user_id, sandbox_id).await,
             ChatSessions::Postgres(s) => s.set_sandbox(session_id, user_id, sandbox_id).await,
+        }
+    }
+
+    /// Rename a session (migration 0028). Returns the row count so
+    /// the caller can map 0 to a 404 (foreign or missing session —
+    /// indistinguishable, plan 1796922474025 phase 0).
+    pub async fn set_title(
+        &self,
+        session_id: Uuid,
+        user_id: Uuid,
+        title: &str,
+    ) -> Result<u64, ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.set_title(session_id, user_id, title).await,
+            ChatSessions::Postgres(s) => s.set_title(session_id, user_id, title).await,
+        }
+    }
+
+    /// Set the title only when it is still empty (used by the LLM
+    /// proxy to derive the title from the first user message).
+    pub async fn set_title_if_empty(
+        &self,
+        session_id: Uuid,
+        user_id: Uuid,
+        title: &str,
+    ) -> Result<u64, ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.set_title_if_empty(session_id, user_id, title).await,
+            ChatSessions::Postgres(p) => p.set_title_if_empty(session_id, user_id, title).await,
+        }
+    }
+
+    /// Delete a session row; `chat_messages` rows cascade (migration
+    /// 0012). Scoped by `user_id` — a foreign id deletes nothing.
+    pub async fn delete(&self, session_id: Uuid, user_id: Uuid) -> Result<u64, ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.delete(session_id, user_id).await,
+            ChatSessions::Postgres(s) => s.delete(session_id, user_id).await,
         }
     }
 }
@@ -178,6 +245,10 @@ impl ScopedChatSessions {
         self.inner.latest_for_user(self.user_id).await
     }
 
+    pub async fn list(&self, limit: i64) -> Result<Vec<ChatSessionSummary>, ChatSessionError> {
+        self.inner.list_for_user(self.user_id, limit).await
+    }
+
     pub async fn get_sandbox(&self, session_id: &str) -> Result<Option<Uuid>, ChatSessionError> {
         let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
         self.inner.get_sandbox(id, self.user_id).await
@@ -191,13 +262,32 @@ impl ScopedChatSessions {
         let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
         self.inner.set_sandbox(id, self.user_id, sandbox_id).await
     }
+
+    pub async fn set_title(&self, session_id: &str, title: &str) -> Result<u64, ChatSessionError> {
+        let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
+        self.inner.set_title(id, self.user_id, title).await
+    }
+
+    pub async fn set_title_if_empty(
+        &self,
+        session_id: &str,
+        title: &str,
+    ) -> Result<u64, ChatSessionError> {
+        let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
+        self.inner.set_title_if_empty(id, self.user_id, title).await
+    }
+
+    pub async fn delete(&self, session_id: &str) -> Result<u64, ChatSessionError> {
+        let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
+        self.inner.delete(id, self.user_id).await
+    }
 }
 
 pub(crate) mod sqlite {
     use sqlx::SqlitePool;
     use uuid::Uuid;
 
-    use crate::chat_sessions::ChatSessionError;
+    use crate::chat_sessions::{ChatSessionError, ChatSessionSummary};
 
     #[derive(Clone, Debug)]
     pub struct SqliteChatSessions {
@@ -296,6 +386,43 @@ pub(crate) mod sqlite {
             }))
         }
 
+        pub async fn list_for_user(
+            &self,
+            user_id: Uuid,
+            limit: i64,
+        ) -> Result<Vec<ChatSessionSummary>, ChatSessionError> {
+            use sqlx::Row;
+            let rows = sqlx::query(
+                "SELECT id, user_id, created_at, last_seen_at, llm_provider, sandbox_id, title \
+                 FROM chat_sessions WHERE user_id = ?1 ORDER BY last_seen_at DESC LIMIT ?2",
+            )
+            .bind(user_id.to_string())
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .filter_map(|r| {
+                    Some(ChatSessionSummary {
+                        id: Uuid::parse_str(&r.try_get::<String, _>("id").ok()?).ok()?,
+                        user_id: Uuid::parse_str(&r.try_get::<String, _>("user_id").ok()?).ok()?,
+                        created_at: r.try_get("created_at").ok()?,
+                        last_seen_at: r.try_get("last_seen_at").ok()?,
+                        llm_provider: r
+                            .try_get::<Option<String>, _>("llm_provider")
+                            .ok()
+                            .flatten(),
+                        sandbox_id: r
+                            .try_get::<Option<String>, _>("sandbox_id")
+                            .ok()
+                            .flatten()
+                            .and_then(|s| Uuid::parse_str(&s).ok()),
+                        title: r.try_get::<String, _>("title").unwrap_or_default(),
+                    })
+                })
+                .collect())
+        }
+
         pub async fn get_sandbox(
             &self,
             session_id: Uuid,
@@ -336,6 +463,54 @@ pub(crate) mod sqlite {
             }
             Ok(())
         }
+
+        pub async fn set_title(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+            title: &str,
+        ) -> Result<u64, ChatSessionError> {
+            let res = sqlx::query(
+                "UPDATE chat_sessions SET title = ?3, last_seen_at = CURRENT_TIMESTAMP \
+                 WHERE id = ?1 AND user_id = ?2",
+            )
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
+            .bind(title)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn set_title_if_empty(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+            title: &str,
+        ) -> Result<u64, ChatSessionError> {
+            let res = sqlx::query(
+                "UPDATE chat_sessions SET title = ?3 WHERE id = ?1 AND user_id = ?2 AND title = ''",
+            )
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
+            .bind(title)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn delete(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+        ) -> Result<u64, ChatSessionError> {
+            let res = sqlx::query("DELETE FROM chat_sessions WHERE id = ?1 AND user_id = ?2")
+                .bind(session_id.to_string())
+                .bind(user_id.to_string())
+                .execute(&self.pool)
+                .await?;
+            Ok(res.rows_affected())
+        }
     }
 }
 
@@ -343,7 +518,7 @@ pub(crate) mod postgres {
     use sqlx::PgPool;
     use uuid::Uuid;
 
-    use crate::chat_sessions::ChatSessionError;
+    use crate::chat_sessions::{ChatSessionError, ChatSessionSummary};
 
     #[derive(Clone, Debug)]
     pub struct PgChatSessions {
@@ -439,6 +614,39 @@ pub(crate) mod postgres {
             Ok(row.and_then(|r| r.try_get::<Uuid, _>("id").ok()))
         }
 
+        pub async fn list_for_user(
+            &self,
+            user_id: Uuid,
+            limit: i64,
+        ) -> Result<Vec<ChatSessionSummary>, ChatSessionError> {
+            use sqlx::Row;
+            let rows = sqlx::query(
+                "SELECT id, user_id, created_at, last_seen_at, llm_provider, sandbox_id, title \
+                 FROM chat_sessions WHERE user_id = $1 ORDER BY last_seen_at DESC LIMIT $2",
+            )
+            .bind(user_id)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .filter_map(|r| {
+                    Some(ChatSessionSummary {
+                        id: r.try_get::<Uuid, _>("id").ok()?,
+                        user_id: r.try_get::<Uuid, _>("user_id").ok()?,
+                        created_at: r.try_get("created_at").ok()?,
+                        last_seen_at: r.try_get("last_seen_at").ok()?,
+                        llm_provider: r
+                            .try_get::<Option<String>, _>("llm_provider")
+                            .ok()
+                            .flatten(),
+                        sandbox_id: r.try_get::<Option<Uuid>, _>("sandbox_id").ok().flatten(),
+                        title: r.try_get::<String, _>("title").unwrap_or_default(),
+                    })
+                })
+                .collect())
+        }
+
         pub async fn get_sandbox(
             &self,
             session_id: Uuid,
@@ -478,6 +686,54 @@ pub(crate) mod postgres {
                 return Err(ChatSessionError::NotBound(session_id, user_id));
             }
             Ok(())
+        }
+
+        pub async fn set_title(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+            title: &str,
+        ) -> Result<u64, ChatSessionError> {
+            let res = sqlx::query(
+                "UPDATE chat_sessions SET title = $3, last_seen_at = CURRENT_TIMESTAMP \
+                 WHERE id = $1 AND user_id = $2",
+            )
+            .bind(session_id)
+            .bind(user_id)
+            .bind(title)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn set_title_if_empty(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+            title: &str,
+        ) -> Result<u64, ChatSessionError> {
+            let res = sqlx::query(
+                "UPDATE chat_sessions SET title = $3 WHERE id = $1 AND user_id = $2 AND title = ''",
+            )
+            .bind(session_id)
+            .bind(user_id)
+            .bind(title)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn delete(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+        ) -> Result<u64, ChatSessionError> {
+            let res = sqlx::query("DELETE FROM chat_sessions WHERE id = $1 AND user_id = $2")
+                .bind(session_id)
+                .bind(user_id)
+                .execute(&self.pool)
+                .await?;
+            Ok(res.rows_affected())
         }
     }
 }

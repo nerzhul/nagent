@@ -1405,12 +1405,14 @@ x-csrf-token: <csrf>
 {"id": "01234567-89ab-cdef-0123-456789abcdef"}
 ```
 
-The browser calls this endpoint on every page load to get a
-fresh UUID + binding to the authenticated user. The returned id
-is cached in `localStorage` and reused on every subsequent
-request. A `403` from any documents / chat-completions endpoint
-(typically because the binding was lost — e.g. logout from
-another tab) triggers an automatic re-mint + retry.
+The browser adopts the returned UUID as its chat session id (the
+UI session list is `GET /v1/chat/sessions`, so a page reload
+reuses the user's existing sessions instead of minting a new one;
+`POST /v1/chat/session` is only called for a genuinely new chat).
+Nothing chat-related is cached in `localStorage`. A `403` from any
+documents / chat-completions endpoint (typically because the
+binding was lost — e.g. logout from another tab) triggers an
+automatic re-mint + retry.
 
 Failure modes the tool surfaces (mapped to `role: "tool"` errors
 so the LLM can recover):

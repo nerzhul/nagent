@@ -1,4 +1,4 @@
-import { getServerSessionId } from "/static/chat/server-session.js";
+import { getServerSessionId } from "/static/chat/server-sync.js";
 import { subscribeFeatures, feature } from "/static/chat/features.js";
 
 const LIST_PATH = "/api/sandboxes";
@@ -222,9 +222,14 @@ function buildDetailRow(sb) {
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
 
+  const diffHost = document.createElement("div");
+  diffHost.className = "sandbox-diff-host";
+  diffHost.hidden = true;
+
   td.appendChild(reposTable);
   td.appendChild(form);
   td.appendChild(status);
+  td.appendChild(diffHost);
   tr.appendChild(td);
   return tr;
 }
@@ -345,14 +350,147 @@ function renderRepos(tbody, sb, repos) {
     tr.appendChild(sizeTd);
     const actionsTd = document.createElement("td");
     actionsTd.className = "sandbox-actions-cell";
+    const diffBtn = document.createElement("button");
+    diffBtn.type = "button";
+    diffBtn.className = "ghost";
+    diffBtn.textContent = "Diff";
+    diffBtn.addEventListener("click", () => toggleRepoDiff(sb, r.dest));
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "ghost danger";
     delBtn.textContent = "Delete";
     delBtn.addEventListener("click", () => deleteRepo(sb, r.dest));
+    actionsTd.appendChild(diffBtn);
     actionsTd.appendChild(delBtn);
     tr.appendChild(actionsTd);
     tbody.appendChild(tr);
+  }
+}
+
+function diffHostEl(sb) {
+  return document.querySelector(
+    `tr.sandbox-detail-row[data-id="${CSS.escape(sb.id)}"] .sandbox-diff-host`,
+  );
+}
+
+function diffLineClass(prefix) {
+  return prefix === "+" ? "diff-add" : prefix === "-" ? "diff-del" : "diff-ctx";
+}
+
+function renderRepoDiff(host, sb, dest, d) {
+  host.textContent = "";
+  const header = document.createElement("div");
+  header.className = "sandbox-diff-header";
+  const title = document.createElement("strong");
+  title.textContent = `Diff: ${dest}`;
+  header.appendChild(title);
+  const stats = document.createElement("span");
+  stats.className = "sandbox-diff-stats";
+  const s = d && d.stats;
+  stats.textContent = s ? `base ${d.base || "HEAD"} — ${s.files} file(s) +${s.added} -${s.deleted}` : "";
+  header.appendChild(stats);
+  const dlBtn = document.createElement("button");
+  dlBtn.type = "button";
+  dlBtn.className = "ghost";
+  dlBtn.textContent = "Download patch";
+  dlBtn.addEventListener("click", () => downloadRepoDiff(sb, dest));
+  header.appendChild(dlBtn);
+  host.appendChild(header);
+
+  const files = (d && Array.isArray(d.files) ? d.files : []);
+  if (!files.length) {
+    const p = document.createElement("p");
+    p.className = "sandbox-diff-empty";
+    p.textContent = `No changes against base ${d && d.base ? d.base : "HEAD"}.`;
+    host.appendChild(p);
+  }
+  for (const f of files) {
+    const fileDiv = document.createElement("div");
+    fileDiv.className = "sandbox-diff-file";
+    const head = document.createElement("div");
+    head.className = "sandbox-diff-file-head";
+    const code = document.createElement("code");
+    code.textContent = f.path;
+    head.appendChild(code);
+    const meta = document.createElement("span");
+    meta.className = "sandbox-diff-file-meta";
+    meta.textContent = `${f.status} +${f.added} -${f.deleted}`;
+    head.appendChild(meta);
+    fileDiv.appendChild(head);
+    const pre = document.createElement("pre");
+    pre.className = "sandbox-diff-hunks";
+    for (const h of f.hunks || []) {
+      const hSpan = document.createElement("span");
+      hSpan.className = "sandbox-diff-hunk-header";
+      hSpan.textContent = h.header;
+      pre.appendChild(hSpan);
+      for (const l of h.lines || []) {
+        const lSpan = document.createElement("span");
+        lSpan.className = `sandbox-diff-line ${diffLineClass(l.prefix)}`;
+        lSpan.textContent = `${l.prefix}${l.text}`;
+        pre.appendChild(lSpan);
+      }
+    }
+    fileDiv.appendChild(pre);
+    host.appendChild(fileDiv);
+  }
+  if (d && d.truncated) {
+    const p = document.createElement("p");
+    p.className = "prs-status";
+    p.dataset.state = "error";
+    p.textContent = "Diff truncated at the server cap.";
+    host.appendChild(p);
+  }
+}
+
+async function toggleRepoDiff(sb, dest) {
+  const host = diffHostEl(sb);
+  if (!host) return;
+  if (host.dataset.open === dest) {
+    host.textContent = "";
+    host.hidden = true;
+    delete host.dataset.open;
+    return;
+  }
+  host.dataset.open = dest;
+  host.hidden = false;
+  host.textContent = "";
+  const loading = document.createElement("p");
+  loading.className = "prs-status";
+  loading.textContent = `Loading diff for ${dest}…`;
+  host.appendChild(loading);
+  try {
+    const d = await apiFetch(`${reposPath(sb.id)}/${encodeURIComponent(dest)}/diff`, "GET");
+    renderRepoDiff(host, sb, dest, d);
+  } catch (err) {
+    host.textContent = "";
+    const p = document.createElement("p");
+    p.className = "prs-status";
+    p.dataset.state = "error";
+    p.textContent = `Could not load diff: ${err.message}`;
+    host.appendChild(p);
+  }
+}
+
+async function downloadRepoDiff(sb, dest) {
+  try {
+    const resp = await fetch(`${reposPath(sb.id)}/${encodeURIComponent(dest)}/diff?format=patch`, {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const text = await resp.text();
+    const blob = new Blob([text], { type: "application/x-patch;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${dest}.patch`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (err) {
+    setDetailStatus(sb, `Could not download patch: ${err.message}`, true);
   }
 }
 

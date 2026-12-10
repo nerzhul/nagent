@@ -465,7 +465,11 @@ const TasksView = {
 
       sandbox.sandboxId = (t && t.sandbox_id) || "";
       loadParamsForBlueprint(sandbox.blueprint, editingParams);
-      loadSandboxes();
+      loadSandboxes().then(() => {
+        if (!t && !sandbox.sandboxId && sandboxesList.value.length) {
+          sandbox.sandboxId = sandboxesList.value[0].id;
+        }
+      });
       setSandboxError("");
       sandboxOpen.value = true;
       requestAnimationFrame(() => document.getElementById("tasks-f-name")?.focus());
@@ -488,6 +492,12 @@ const TasksView = {
       }
       if (!blueprint) {
         setSandboxError("Pick a blueprint — create one in the Blueprints tab first.");
+        return;
+      }
+      if (sandboxesEnabled.value && !sandbox.sandboxId) {
+        setSandboxError(sandboxesList.value.length
+          ? "Pick a sandbox — task runs execute inside it."
+          : "Create a sandbox in the Sandboxes tab first — task runs execute inside one.");
         return;
       }
 

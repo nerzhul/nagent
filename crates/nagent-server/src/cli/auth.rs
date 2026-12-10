@@ -168,17 +168,20 @@ async fn create_admin(
     .map_err(|e| anyhow::anyhow!("hash_password join: {e}"))?
     .map_err(|e| anyhow::anyhow!("hash_password failed: {e}"))?;
 
-    let user_id = db
-        .admin()
-        .users
-        .create(&email, &email, "local", Some(&hash))
-        .await
-        .map_err(|e| anyhow::anyhow!("create_user failed: {e}"))?;
-    db.admin().events.record(nagent_db::NewAuthEvent::auth(
-        Some(user_id),
+    let created = crate::auth::accounts::create_local_account(
+        &db,
+        crate::sandboxes::state_from_config(&cfg, db.clone()).as_ref(),
+        &email,
+        &email,
+        &hash,
         "create_admin",
-        "local",
-    ));
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("create_user failed: {e}"))?;
+    let user_id = created.user_id;
+    if let Some(warning) = created.sandbox_warning {
+        eprintln!("warning: could not create the default sandbox: {warning}");
+    }
 
     println!("{user_id}");
     Ok(ExitCode::from(0))

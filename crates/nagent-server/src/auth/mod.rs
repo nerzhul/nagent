@@ -41,6 +41,7 @@
 //! └─► crate::db::{users,sessions,passkeys,…}
 //! ```
 
+pub mod accounts;
 pub mod boot;
 pub mod error;
 pub mod login_rate_limit;

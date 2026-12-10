@@ -17,6 +17,7 @@
 //! contents (AGENTS.md §6).
 
 pub mod clone;
+pub mod diff;
 pub mod routes;
 
 use std::path::{Path, PathBuf};
@@ -72,6 +73,17 @@ impl std::fmt::Debug for SandboxesState {
 /// `SandboxesConfig::from_env_with_toml` already refuses
 /// `enabled = true` without a `base_dir`, this is the second check on
 /// the filesystem side).
+/// Build the sub-state from the full runtime config for entry points
+/// that do not own an `AppState` (first-admin bootstrap, the `auth`
+/// CLI): same wiring as `app.rs` but without a vault credentials key.
+/// `None` when the feature is off.
+pub fn state_from_config(
+    cfg: &crate::config::Config,
+    store: nagent_db::Db,
+) -> Option<SandboxesState> {
+    build_sandboxes_state(&cfg.sandboxes, store, None, &cfg.agents.github)
+}
+
 pub fn build_sandboxes_state(
     cfg: &SandboxesConfig,
     store: nagent_db::Db,
@@ -120,6 +132,26 @@ pub fn validate_name(name: &str) -> Result<(), String> {
 /// parent may not exist yet), then canonicalised and required to sit
 /// under the canonical `base_dir` — a symlinked component anywhere in
 /// the path makes canonicalisation land outside and the check fails.
+pub const DEFAULT_SANDBOX_NAME: &str = "default";
+
+/// Create the user's `default` sandbox at account-creation time so
+/// the sandbox pickers (task form, run form) always have an entry
+/// when the feature is on. Idempotent: a user who already has a
+/// `default` sandbox is left alone. Callers must treat a failure as
+/// non-fatal (logged, never fails registration).
+pub async fn provision_default_sandbox(
+    state: &SandboxesState,
+    store: &nagent_db::Db,
+    user_id: Uuid,
+) -> Result<(), SandboxError> {
+    let existing = store.for_user(user_id).sandboxes().list().await?;
+    if existing.iter().any(|r| r.name == DEFAULT_SANDBOX_NAME) {
+        return Ok(());
+    }
+    create_sandbox(state, user_id, DEFAULT_SANDBOX_NAME).await?;
+    Ok(())
+}
+
 pub async fn create_sandbox(
     state: &SandboxesState,
     user_id: Uuid,
@@ -276,6 +308,7 @@ pub async fn resolve_for_chat(
 /// user pref, else default true).
 #[derive(Debug, Clone)]
 pub struct ResolvedSandbox {
+    pub id: Uuid,
     pub root: PathBuf,
     pub write: bool,
     pub exec_: bool,
@@ -303,7 +336,12 @@ pub async fn resolve_sandbox(
         .exec_enabled
         .or(prefs.as_ref().and_then(|p| p.sandbox_exec))
         .unwrap_or(true);
-    Ok(Some(ResolvedSandbox { root, write, exec_ }))
+    Ok(Some(ResolvedSandbox {
+        id: sandbox_id,
+        root,
+        write,
+        exec_,
+    }))
 }
 
 /// [`nagent_agents::agents::SandboxQuotaSource`] impl over the
