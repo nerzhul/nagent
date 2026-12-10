@@ -31,6 +31,10 @@ email-agent = ["dep:imap", "dep:imap-proto", "dep:async-smtp", "dep:mailparse", 
 # `secrecy` + `chrono` deps; encryption is server-side and
 # the agents reach the per-user store via `MemorySource`.
 memory-agent = []
+# `load_skill` / `save_skill` chat tools (plan 1796053196518 phase
+# 2). The agents only need `serde_json`; the per-user store is
+# reached via the `SkillSource` capability on `UserContext`.
+skills-agent = []
 # `search_tools` meta-agent + in-process BM25 router (same
 # feature gates both since they boot as a pair).
 tool-search-agent = []
@@ -70,6 +74,7 @@ all-agents = [
     "x-agent",
     "email-agent",
     "memory-agent",
+    "skills-agent",
     "tool-search-agent",
     "github-agent",
     "local-fs-agent",

@@ -240,6 +240,7 @@ fn make_server_cfg(upstream_url: String) -> ServerConfig {
             allow_user_reply_language: true,
             allow_user_memory: true,
             allow_user_shortcut_language: true,
+            allow_user_skills: true,
             allow_permanent_tool_permissions: true,
             llm_max_tool_rounds: 4,
             llm_max_auto_continues: 0,

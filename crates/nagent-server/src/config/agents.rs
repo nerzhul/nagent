@@ -66,6 +66,12 @@ pub struct AgentConfig {
     /// The field is always parsed; the actual agents are only
     /// registered when the `memory-agent` cargo feature is on.
     pub memory: MemoryConfig,
+    /// Knobs for the skills subsystem (plan 1796053196518 phase 2).
+    /// Not parsed from `[agents]` — the top-level `[skills]` section
+    /// is resolved in `Config::from_env_with_toml`, which fills this
+    /// field after `AgentConfig::from_env_with_toml` runs (same
+    /// pattern as `sandboxes`).
+    pub skills: SkillsConfig,
     /// Knobs for the IMAP/SMTP email agent family (plan
     /// 1791566269874). The field is always parsed; the actual
     /// agents are only registered when the `email-agent` cargo
@@ -117,6 +123,7 @@ impl Default for AgentConfig {
             caldav: CalDavConfig::default(),
             x_timeline: XTimelineConfig::default(),
             memory: MemoryConfig::default(),
+            skills: SkillsConfig::default(),
             email: EmailConfig::default(),
             github: GithubConfig::default(),
             shortcut: ShortcutConfig::default(),
@@ -149,6 +156,10 @@ impl AgentConfig {
             caldav: CalDavConfig::from_env_with_toml(toml.caldav.as_ref())?,
             x_timeline: XTimelineConfig::from_env_with_toml(toml.x_timeline.as_ref())?,
             memory: MemoryConfig::from_env_with_toml(toml.memory.as_ref())?,
+            // Filled in by `Config::from_env_with_toml` after the
+            // top-level `[skills]` section is resolved (same pattern
+            // as `sandboxes`).
+            skills: SkillsConfig::default(),
             email: EmailConfig::from_env_with_toml(toml.email.as_ref())?,
             github: GithubConfig::from_env_with_toml(toml.github.as_ref())?,
             shortcut: ShortcutConfig::from_env_with_toml(toml.shortcut.as_ref())?,
@@ -202,6 +213,86 @@ impl MemoryConfig {
                 "MEMORY_TOP_K",
             )?
             .clamp(1, 64),
+        })
+    }
+}
+
+/// Knobs for the skills subsystem (plan 1796053196518 phase 2).
+/// Parsed from the top-level `[skills]` section (not `[agents]`);
+/// env vars win over TOML, defaults last.
+#[derive(Debug, Clone)]
+pub struct SkillsConfig {
+    /// Master switch: when `false` the `load_skill` / `save_skill`
+    /// descriptors refuse to build and no block is injected. Env
+    /// `SKILLS_ENABLED`. Default `true`.
+    pub enabled: bool,
+    /// Per-user row cap. Env `SKILLS_MAX_PER_USER`. Default 64 —
+    /// must stay <= `nagent_db::skills::MAX_SKILLS_PER_USER`.
+    pub max_skills_per_user: i64,
+    /// Per-skill body cap, bytes. Env `SKILLS_MAX_BODY_BYTES`.
+    /// Default 32_768.
+    pub max_body_bytes: usize,
+    /// Max skills listed in the injected block. Env
+    /// `SKILLS_MAX_LISTED`. Default 8.
+    pub max_listed: usize,
+    /// Injected block byte cap. Env `SKILLS_MAX_BLOCK_BYTES`.
+    /// Default 2_048.
+    pub max_block_bytes: usize,
+}
+
+impl Default for SkillsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_skills_per_user: 64,
+            max_body_bytes: 32_768,
+            max_listed: 8,
+            max_block_bytes: 2_048,
+        }
+    }
+}
+
+impl SkillsConfig {
+    pub fn from_env_with_toml(
+        toml: Option<&crate::config::file::TomlSkillsConfig>,
+    ) -> Result<Self, ConfigError> {
+        let defaults = Self::default();
+        let toml = toml.cloned().unwrap_or_default();
+        let max_body_bytes = resolve_primitive(
+            env_opt("SKILLS_MAX_BODY_BYTES").as_deref(),
+            toml.max_body_bytes,
+            defaults.max_body_bytes,
+            "SKILLS_MAX_BODY_BYTES",
+        )?;
+        Ok(Self {
+            enabled: resolve_primitive(
+                env_opt("SKILLS_ENABLED").as_deref(),
+                toml.enabled,
+                defaults.enabled,
+                "SKILLS_ENABLED",
+            )?,
+            max_skills_per_user: resolve_primitive(
+                env_opt("SKILLS_MAX_PER_USER").as_deref(),
+                toml.max_skills_per_user,
+                defaults.max_skills_per_user,
+                "SKILLS_MAX_PER_USER",
+            )?
+            .clamp(1, nagent_db::skills::MAX_SKILLS_PER_USER),
+            max_body_bytes: max_body_bytes.clamp(1, nagent_db::skills::MAX_SKILL_BODY_BYTES),
+            max_listed: resolve_primitive(
+                env_opt("SKILLS_MAX_LISTED").as_deref(),
+                toml.max_listed,
+                defaults.max_listed,
+                "SKILLS_MAX_LISTED",
+            )?
+            .clamp(1, 64),
+            max_block_bytes: resolve_primitive(
+                env_opt("SKILLS_MAX_BLOCK_BYTES").as_deref(),
+                toml.max_block_bytes,
+                defaults.max_block_bytes,
+                "SKILLS_MAX_BLOCK_BYTES",
+            )?
+            .clamp(64, 16 * 1024),
         })
     }
 }

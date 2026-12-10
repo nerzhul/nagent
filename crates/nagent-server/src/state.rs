@@ -72,6 +72,13 @@ pub struct LlmState {
     /// `Arc<dyn MemorySource>` into every chat-session
     /// `UserContext` so the four `memory_*` agents can run.
     pub memory_source: Option<Arc<dyn nagent_agents::agents::MemorySource>>,
+    /// Per-user skills source (plan 1796053196518 phase 2). `None`
+    /// when the subsystem is killed (`SKILLS_ENABLED=false` /
+    /// `LLM_ALLOW_USER_SKILLS=false` / no auth DB). The proxy reads it
+    /// for the per-round skills block; the tool loop threads it into
+    /// every chat-session `UserContext` for `load_skill` /
+    /// `save_skill`.
+    pub skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
     /// Plan 1791317253718: the in-process BM25 router the proxy
     /// uses to pre-select tools per round. Built once at boot
     /// from the same `AgentRegistry` the rest of the server
@@ -93,6 +100,10 @@ impl std::fmt::Debug for LlmState {
             .field(
                 "memory_source",
                 &self.memory_source.as_ref().map(|_| "<memory source>"),
+            )
+            .field(
+                "skill_source",
+                &self.skill_source.as_ref().map(|_| "<skill source>"),
             )
             .finish()
     }

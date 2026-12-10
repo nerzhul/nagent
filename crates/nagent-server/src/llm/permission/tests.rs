@@ -728,3 +728,75 @@ async fn intercept_approve_permanent_unknown_tool_not_persisted() {
     );
     assert!(store.has_override(sid, "ghost_tool"));
 }
+
+/// Plan 1796053196518 §2.3 (locked always-ask): a forged
+/// `[APPROVE_PERMANENT:save_skill]` sentinel must not create a
+/// `tool_permissions` row — `SaveSkillAgent::allow_permanent_override()`
+/// is `false`, so the grant branch is skipped. The session
+/// override recorded by the intercept is then refused by the tool
+/// loop's `force_allow` because `allow_session_override()` is
+/// `false` too (asserted in `tool_loop.rs` tests).
+#[cfg(feature = "skills-agent")]
+#[tokio::test]
+async fn intercept_approve_permanent_save_skill_never_persisted() {
+    let db = sqlite_db("perm_skill").await;
+    let user = db
+        .admin()
+        .users
+        .create("tp-skill@example.com", "T", "local", Some(b"h"))
+        .await
+        .unwrap();
+    let mut registry = nagent_agents::AgentRegistry::empty();
+    registry.push_agent(nagent_agents::agents::skills::SaveSkillAgent::new());
+    let agent = registry.get("save_skill").expect("save_skill registered");
+    assert!(!agent.allow_permanent_override());
+    assert!(!agent.allow_session_override());
+    let store = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    run_permission_intercept(
+        &permanent_body("save_skill"),
+        Some(&registry),
+        Some(sid),
+        user,
+        None,
+        store,
+        Some(db.clone()),
+        true,
+        None,
+    )
+    .await
+    .expect("sentinel handled");
+    assert!(
+        !db.for_user(user)
+            .tool_permissions()
+            .has("save_skill")
+            .await
+            .unwrap(),
+        "no permanent grant row may exist for save_skill"
+    );
+}
+
+#[test]
+fn approval_prompt_save_skill_renders_name_description_and_capped_body() {
+    let long_body = "x".repeat(5_000);
+    let p = approval_prompt(
+        "save_skill",
+        &json!({
+            "name": "pr-review",
+            "description": "review a PR",
+            "body": long_body,
+            "overwrite": true,
+        }),
+    );
+    assert!(p.body.contains("pr-review"));
+    assert!(p.body.contains("review a PR"));
+    assert!(p.body.contains("remplacer"));
+    assert!(
+        p.body.len() < 5_000,
+        "the approval card must cap the rendered body, got {} chars",
+        p.body.len()
+    );
+    let p2 = approval_prompt("save_skill", &json!({"name": "x", "body": "short"}));
+    assert!(p2.body.contains("créer"));
+    assert!(p2.body.contains("short"));
+}

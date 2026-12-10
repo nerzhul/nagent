@@ -67,6 +67,9 @@ mcp-agent = ["nagent-agents/mcp-agent"]
 # alongside `all-agents` so every target that dispatches tools
 # has the discovery surface.
 tool-search-agent = ["nagent-agents/tool-search-agent"]
+# `load_skill` / `save_skill` meta-agents over the per-user skills
+# table (plan 1796053196518 phase 2). Always-ask on `save_skill`.
+skills-agent = ["nagent-agents/skills-agent"]
 # Convenience meta-feature: every agent compiled in. Cargo's
 # feature forwarding only enables the agents in the agents crate
 # (`AgentDescriptor` table); the matching server-side gates
@@ -95,6 +98,7 @@ all-agents = [
     "local-exec-agent",
     "tool-search-agent",
     "mcp-agent",
+    "skills-agent",
 ]
 # Integration-test AppState builder (crate::testing).
 test-util = []

@@ -474,6 +474,26 @@ pub struct MemoryAgentConfig {
     pub recalled_top_k: usize,
 }
 
+/// Knobs for the two skill agents (`load_skill` / `save_skill`,
+/// plan 1796053196518 phase 2). The agents crate only needs the
+/// master switch: the byte/count caps are enforced by the
+/// server-side `SkillSource` adapter over the `skills` table, so a
+/// smaller value here would only weaken the gate.
+#[derive(Debug, Clone)]
+pub struct SkillsAgentConfig {
+    /// Master switch mirrored from `[skills].enabled` /
+    /// `SKILLS_ENABLED`. When `false` the descriptor build closures
+    /// refuse, so neither agent is registered (the per-round
+    /// skills block is skipped too — the source is not wired).
+    pub enabled: bool,
+}
+
+impl Default for SkillsAgentConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 impl Default for MemoryAgentConfig {
     fn default() -> Self {
         // Default mirrors the plan §1.4 "K = 10 for the

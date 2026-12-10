@@ -1,4 +1,4 @@
-import { reactive, computed, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { reactive, computed, ref, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
 function purifySvg(inner) {
@@ -43,6 +43,7 @@ const SECTIONS = [
 
 const navState = reactive({
   activeSection: window.__nagentMode?.settingsSection?.() ?? "privacy",
+  skillsEnabled: true,
 });
 
 window.__nagentSettingsNav = {
@@ -53,11 +54,31 @@ window.__nagentSettingsNav = {
 
 const SettingsNav = {
   setup() {
-    onMounted(() => {
+    const skillsEnabled = ref(navState.skillsEnabled);
+    onMounted(async () => {
       window.__nagentMode?.rebind?.();
+      try {
+        const resp = await fetch("/api/features", {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (resp.ok) {
+          const body = await resp.json();
+          skillsEnabled.value = Boolean(body.skills);
+          if (!skillsEnabled.value && navState.activeSection === "skills") {
+            window.__nagentMode?.showSettingsSection?.("privacy");
+            navState.activeSection = "privacy";
+          }
+        }
+      } catch (e) {
+        skillsEnabled.value = true;
+      }
     });
     return {
-      sections: SECTIONS,
+      sections: computed(() =>
+        skillsEnabled.value ? SECTIONS : SECTIONS.filter((s) => s.id !== "skills")
+      ),
       activeSection: computed(() => navState.activeSection),
     };
   },

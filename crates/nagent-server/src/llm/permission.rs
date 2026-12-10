@@ -400,9 +400,6 @@ pub(crate) fn approval_prompt(tool_name: &str, args: &serde_json::Value) -> Appr
                 danger: Danger::Medium,
             }
         }
-        // Plan 1795597719368: every `github_*` tool is read-only
-        // but still hits a third-party service with the user's
-        // PAT — same Medium danger as `x_timeline`.
         name if name.starts_with("github_") => {
             let body = format!(
                 "The assistant wants to read your GitHub account via `{name}` using your \
@@ -411,6 +408,43 @@ pub(crate) fn approval_prompt(tool_name: &str, args: &serde_json::Value) -> Appr
             ApprovalPrompt {
                 title: "Lire votre compte GitHub ?".to_string(),
                 body,
+                danger: Danger::Medium,
+            }
+        }
+        // Plan 1796053196518 phase 2: `save_skill` renders the full
+        // body (capped) so the user reviews exactly what will be
+        // persisted — the guard against injected content steering
+        // the model into storing a malicious skill.
+        "save_skill" => {
+            let name = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("(sans nom)");
+            let description = args
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let body = args.get("body").and_then(|v| v.as_str()).unwrap_or("");
+            const CAP: usize = 4_000;
+            let body_view = if body.len() > CAP {
+                format!("{}…", &body[..CAP])
+            } else {
+                body.to_string()
+            };
+            let overwrite = args
+                .get("overwrite")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let action = if overwrite {
+                format!("remplacer le skill « {name} »")
+            } else {
+                format!("créer le skill « {name} »")
+            };
+            ApprovalPrompt {
+                title: "Enregistrer un skill ?".to_string(),
+                body: format!(
+                    "L'assistant veut {action}.\nDescription : {description}\n\nCorps (markdown) :\n{body_view}"
+                ),
                 danger: Danger::Medium,
             }
         }

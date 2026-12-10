@@ -142,3 +142,35 @@ fn descriptor_table_is_nonempty_when_any_feature_is_on() {
         "AGENT_DESCRIPTORS must list at least one agent when all-agents is on"
     );
 }
+
+/// Plan 1796053196518 phase 2: the `load_skill` / `save_skill`
+/// descriptors register when the `skills-agent` feature is on and
+/// build only while `[skills].enabled` is true
+/// (`SKILLS_ENABLED=false` makes the build refuse so the registry
+/// skips both agents — same warn-and-skip path as the local-fs
+/// fail-closed gate).
+#[cfg(feature = "skills-agent")]
+#[test]
+fn skills_descriptors_build_only_when_subsystem_enabled() {
+    let pool = EgressPool::new();
+    let mut cfgs = AgentConfigs::default();
+    for d in AGENT_DESCRIPTORS {
+        if d.feature == "skills-agent" {
+            assert!(
+                matches!(d.id, "load_skill" | "save_skill"),
+                "unexpected skills-agent descriptor id: {}",
+                d.id
+            );
+            let agent = (d.build)(&cfgs, &pool)
+                .unwrap_or_else(|e| panic!("descriptor {} must build when enabled: {e}", d.id));
+            assert_eq!(agent.name(), d.id);
+            cfgs.skills.enabled = false;
+            assert!(
+                (d.build)(&cfgs, &pool).is_err(),
+                "descriptor {} must refuse to build when SKILLS_ENABLED=false",
+                d.id
+            );
+            cfgs.skills.enabled = true;
+        }
+    }
+}

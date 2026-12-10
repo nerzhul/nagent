@@ -105,6 +105,7 @@
 # system_prompt = "You are a strict, concise assistant."   # mirrors LLM_SYSTEM_PROMPT
 # allow_user_location = true                      # mirrors LLM_ALLOW_USER_LOCATION; strip the browser-injected location block when false
 # allow_user_timezone = true                      # mirrors LLM_ALLOW_USER_TIMEZONE; strip the browser-injected timezone block when false (independent of allow_user_location)
+# allow_user_skills = true                        # mirrors LLM_ALLOW_USER_SKILLS; no per-user skills block injected and load_skill/save_skill fail closed when false (defensive strip in llm/privacy.rs)
 # allow_permanent_tool_permissions = true         # mirrors LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS; when false, the "Toujours autoriser" approval-card button is hidden, permanent grants are not persisted, and /api/tool-permissions* mount empty
 
 # ---------------------------------------------------------------------------
@@ -191,6 +192,18 @@
 # ever sees per call; the repository hard-caps at 64.
 # [agents.memory]
 # recalled_top_k = 10
+
+# `[skills]` — per-user LLM skills (plan 1796053196518): named markdown
+# instruction bundles the model discovers via the injected skills block
+# and loads with `load_skill`; `save_skill` persists one when the user
+# explicitly asks in chat (always-ask approval card). The tab in
+# Settings → Skills is hidden when /api/features reports skills=false.
+# [skills]
+# enabled = true                              # master switch (env SKILLS_ENABLED); when false the /api/skills routes mount empty and the agents are not registered
+# max_skills_per_user = 64                    # per-user row cap (env SKILLS_MAX_PER_USER)
+# max_body_bytes = 32768                      # per-skill markdown body cap (env SKILLS_MAX_BODY_BYTES)
+# max_listed = 8                              # max skills listed in the per-round injected block (env SKILLS_MAX_LISTED)
+# max_block_bytes = 2048                      # byte cap on that injected block (env SKILLS_MAX_BLOCK_BYTES)
 
 # `email_*` agents — per-user IMAP + SMTP (plan 1791566269874).
 # v1 ships five LLM tools (read + flag-set + send) and two

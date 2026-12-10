@@ -1,9 +1,10 @@
 # Per-user skills (plan 1796053196518)
 
-> **Status**: phase 1 shipped (storage + CRUD + Settings UI). Phase 2
-> (LLM wiring: `SkillSource` trait, `load_skill` / `save_skill`
-> agents, per-round skills block in the system prompt) is planned —
-> see `.kilo/plans/1796053196518-user-skills.md`.
+> **Status**: phases 1-3 shipped (storage + CRUD + Settings UI, then
+> the LLM wiring: `SkillSource` trait, `load_skill` / `save_skill`
+> agents, the per-round skills block in the system prompt, and
+> `search_tools` surfacing matching skills). Plan:
+> `.kilo/plans/1796053196518-user-skills.md`.
 
 ## What a skill is
 
@@ -69,29 +70,56 @@ description, markdown body up to 32 KiB, enabled checkbox) and a row
 list with Enable/Disable, Edit and Delete (confirm dialog). Mutations
 go through `/api/skills*` with the CSRF header.
 
-## Phase 2 (planned): the LLM can discover, load and create skills
+## Phase 2 (shipped): the LLM can discover, load and create skills
 
 - `SkillSource` capability trait in `nagent-agents` (mirrors
-  `MemorySource`), threaded through `UserContext`; DB-backed
-  `UserDbSkillSource` adapter in `nagent-server/src/skills/adapter.rs`.
+  `MemorySource`), threaded through `UserContext` (`ctx.skills()`,
+  wired on the chat path in `llm/tool_loop.rs`); DB-backed
+  `UserDbSkillSource` adapter in `nagent-server/src/skills/adapter.rs`
+  (built by `build_skill_source` in `app.rs`, installed on
+  `LlmState.skill_source` for the proxy and into every chat
+  `UserContext`). Without a wired source the agents fail closed with
+  "skills: source not wired in this context".
 - `load_skill` agent (read-only, `Allow`) returns the full body;
-  `save_skill` agent writes a skill **only when the user explicitly
-  asks in chat**, behind the approval card which renders name +
-  description + body. `save_skill` is pinned always-ask:
+  an unknown name fails with an error listing the available skill
+  names so the model can recover. `save_skill` agent writes a skill
+  **only when the user explicitly asks in chat** (the default system
+  prompt gates it on that), behind the approval card which renders
+  name + description + the full body (capped) so the user reviews
+  exactly what will be stored; the write is audited with a
+  `skill_save_ok` event row carrying the skill **name only, never
+  the body**. `save_skill` is pinned always-ask:
   `allow_session_override() = false` and
   `allow_permanent_override() = false`, so no session-wide or
-  permanent "always allow" can ever skip its card (there is no
-  per-agent invoke HTTP route in any build, AGENTS.md §9).
-  No `delete_skill` agent in v1 —
-  deletion stays in the Settings UI.
-- A per-user skills block (`USER_SKILLS_MARKER`) is injected into the
-  system prompt right after the admin prompt on every round, listing
-  enabled skills as `name — description`, BM25-ranked against the
-  latest user message and byte-capped; the model calls `load_skill`
-  to pull a full body only when relevant (progressive disclosure).
-- Kill-switches: `SKILLS_ENABLED=false` (subsystem off) and
-  `LLM_ALLOW_USER_SKILLS=false` (no injection + defensive strip in
-  `llm/privacy.rs`).
+  permanent "always allow" can ever skip its card — a forged
+  `[APPROVE_PERMANENT:save_skill]` sentinel degrades without ever
+  creating a `tool_permissions` row, and there is no per-agent
+  invoke HTTP route in any build (`POST /v1/agents/save_skill/invoke`
+  404s, AGENTS.md §9). No `delete_skill` agent in v1 — deletion
+  stays in the Settings UI.
+- A per-user skills block (`USER_SKILLS_MARKER`) is injected into
+  the forwarded request right after the admin prompt
+  (`messages[1]`) on every round, listing enabled skills as
+  `name — description`, BM25-ranked against the latest user message
+  (`build_skills_block`, capped by `[skills].max_listed` /
+  `max_block_bytes`); the model calls `load_skill` to pull a full
+  body only when relevant (progressive disclosure). The default
+  system prompt carries a Skills paragraph: call `load_skill` FIRST
+  when a listed skill matches, never invent a skill name, call
+  `save_skill` ONLY on an explicit user request.
+- Kill-switches: `SKILLS_ENABLED=false` / `[skills].enabled = false`
+  (subsystem off: routes mount empty, agents not registered) and
+  `LLM_ALLOW_USER_SKILLS=false` / `[llm].allow_user_skills = false`
+  (no injection + defensive strip in `llm/privacy.rs`).
+- `GET /api/features` reports a `skills` flag; the Settings → Skills
+  nav entry hides itself when it is false.
+
+## Phase 3 (shipped): skill discovery through `search_tools`
+
+`search_tools` also BM25-ranks the caller's enabled skills
+(`name + description`) against its query and returns them under
+`data.skills` with `load_with: "load_skill"`, so a skill hidden by
+the injected block's `max_listed` cap is still discoverable.
 
 Doc note: A3 presets (plan 1791234616248) are operator-shipped
 starters for the composer system-prompt textarea; skills are the

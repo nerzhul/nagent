@@ -256,6 +256,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             // in scope yet at this point — they live behind the
             // `has_credentials` gate a few lines below).
             memory_source: None,
+            skill_source: None,
             // Plan 1791317253718: filled in after the agent
             // registry is built (the router needs the registry's
             // agents to index). `None` until that patch runs.
@@ -498,6 +499,11 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     if let Some(llm_ref) = llm.as_mut() {
         llm_ref.memory_source =
             build_memory_source(&cfg, auth_credentials_key_for_memory, auth_store_for_memory);
+        // Plan 1796053196518 phase 2: the skills source needs no
+        // credentials key (skills are plaintext), only the auth DB —
+        // and it is killed by `LLM_ALLOW_USER_SKILLS=false` OR
+        // `[skills].enabled = false`.
+        llm_ref.skill_source = build_skill_source(&cfg, auth_store.clone());
         // Plan 1791317253718: build the BM25 router from the
         // final registry (the agents we just built, including
         // any server-side extras like `read_document`) and
@@ -615,4 +621,26 @@ fn build_memory_source(
     };
     let source = crate::memories::adapter::UserDbMemorySource::new(db, key.clone());
     Some(Arc::new(source))
+}
+
+/// Build the per-user skills source (plan 1796053196518 phase 2).
+/// Skills are plaintext user content, so unlike the memory source no
+/// credentials key is needed — only the auth DB. `None` when the
+/// operator killed the subsystem (`LLM_ALLOW_USER_SKILLS=false` or
+/// `[skills].enabled = false`) or auth is off; the proxy then skips
+/// the block injection and the agents fail closed.
+fn build_skill_source(
+    cfg: &Config,
+    db: Option<nagent_db::Db>,
+) -> Option<Arc<dyn nagent_agents::agents::SkillSource>> {
+    if !cfg.llm.allow_user_skills {
+        info!("skills subsystem killed by LLM_ALLOW_USER_SKILLS=false");
+        return None;
+    }
+    if !cfg.agents.skills.enabled {
+        info!("skills subsystem killed by SKILLS_ENABLED=false");
+        return None;
+    }
+    let db = db?;
+    Some(Arc::new(crate::skills::adapter::UserDbSkillSource::new(db)))
 }

@@ -9,8 +9,8 @@ pub use crate::agents::config_doc::{
     DateTimeAgentConfig, DictionaryAgentConfig, EmailAgentConfig, GithubAgentConfig,
     LONG_BUILD_MAX_OUTPUT_BYTES, LONG_BUILD_TIMEOUT_MS, LocalExecAgentConfig, LocalFsAgentConfig,
     MemoryAgentConfig, ReadDocumentAgentConfig, SandboxAgentConfig, ShortcutAgentConfig,
-    StockAgentConfig, ToolSearchAgentConfig, UnitConvertAgentConfig, WeatherAgentConfig,
-    WebFetchAgentConfig, WikipediaAgentConfig, XTimelineAgentConfig,
+    SkillsAgentConfig, StockAgentConfig, ToolSearchAgentConfig, UnitConvertAgentConfig,
+    WeatherAgentConfig, WebFetchAgentConfig, WikipediaAgentConfig, XTimelineAgentConfig,
 };
 // ---- MCP remote servers (plan 1796030114001) ---------------------------
 //
@@ -124,6 +124,7 @@ pub struct AgentConfigs {
     pub caldav: CalDavAgentConfig,
     pub x_timeline: XTimelineAgentConfig,
     pub memory: MemoryAgentConfig,
+    pub skills: SkillsAgentConfig,
     pub email: EmailAgentConfig,
     pub tool_search: ToolSearchAgentConfig,
     pub github: GithubAgentConfig,

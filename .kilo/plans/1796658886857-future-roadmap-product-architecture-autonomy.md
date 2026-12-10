@@ -1,8 +1,9 @@
 # nagent roadmap — product/UX, architecture, autonomy, dev harness
 
-Status: re-baselined 2026-12-21 against HEAD `ff548ce`. Originally
-written 2026-12-07 against `021b606` by four parallel analysis agents;
-this file is now the consolidated, pruned version.
+Status: re-baselined 2026-12-21 against HEAD `93be99e` (skills
+subsystem + invoke-route deletion committed). Originally written
+2026-12-07 against `021b606` by four parallel analysis agents; this
+file is now the consolidated, pruned version.
 
 **Landed since 2026-12-07** (no longer backlog): scheduler core with
 headless cron runs and `schedules.report`; HMAC webhook receiver
@@ -14,7 +15,12 @@ per-user dev sandboxes (Sandboxes tab, repo clone); `local_exec`
 dev-loop profile incl. Go toolchain + scoped git-write verbs; the four
 scope-limited GitHub write tools (draft-only, confirm-on-write, never
 L3, never push); CI-log tools; Ctrl+K palette; English UI sweep; docs
-drift fix. Companion plans referenced, not re-proposed: `1796053196518`
+drift fix; the full skills subsystem per plan 1796053196518 (migration
+`0026_skills`, `/api/skills` CRUD, Settings → Skills tab,
+`load_skill`/`save_skill` with the always-ask pin, prompt-block
+injection + kill-switch) and the outright deletion of
+`POST /v1/agents/:name/invoke` (P0-1) — both committed in `93be99e`.
+Companion plans referenced, not re-proposed: `1796053196518`
 (skills — re-anchored to this tree on 2026-12-21), `1796633920624`
 (frontend TS), `1791234616248`, `1796738091518`, and the older ones.
 
@@ -37,12 +43,33 @@ drift fix. Companion plans referenced, not re-proposed: `1796053196518`
   curl. Replacement for link preview: a dedicated endpoint
   `POST /api/chat/link-preview` (auth + CSRF, fixed handler, fixed
   `link_preview` agent, in-process invoke, returns the preview object
-  directly); `chat/render.js` switches to it. **Implemented
-  2026-12-21 (uncommitted): the invoke handler, re-export, and route
+  directly); `chat/render.js` switches to it. **Implemented and
+  committed in `93be99e`: the invoke handler, re-export, and route
   are deleted outright — no `test-util` variant exists either
   (operator decision: the code must never exist, in any build).**
   Affected e2e tests were migrated to in-process `agent.invoke` calls;
   only the HTTP status-mapping assertions (400/404) were dropped.
+- **PR publication policy (product, decided 2026-12-21):** by default
+  the human decides — a dev-loop run parks on `github_create_pr`, the
+  run view shows the diff, and the human approves (one-click) or not.
+  A per-task opt-in (`auto_create_draft_pr`, optionally gated on green
+  checks) auto-approves `github_create_pr` for that task's runs only,
+  via the scoped per-`(user, task, tool, arg-pattern)` grants of §3.2 —
+  audited, revocable, never a session or permanent override. Absolute
+  in the product regardless of the option: PRs are always
+  `draft: true`, the agent never merges, and the agent never pushes (no
+  remote git verbs; the `head` branch must be human-pushed before PR
+  creation). Rule layers are distinct: `AGENTS.md` §7 governs agents
+  working on the nagent repo itself; the product mirrors "never push /
+  draft-only / human merges" as product invariants (§5–§6), while *who
+  triggers PR creation* is a product decision (this bullet).
+- **Diff review in the UI before publish (decided 2026-12-21):** the
+  run view and the Sandboxes tab get a Diff tab fed by a read-only
+  `git diff base...HEAD` endpoint on the run
+  (`GET /api/blueprints/:name/runs/:run_id/diff`) and on the sandbox
+  (`GET /api/sandboxes/:id/diff?base=…`) — capped, JSON file list +
+  hunks, HTML-escaped rendering — plus a patch export download. This is
+  the pre-publish review surface for the human push (H3/H10).
 
 ## 0. Reading guide
 
@@ -114,7 +141,7 @@ drift fix. Companion plans referenced, not re-proposed: `1796053196518`
 | X8 | Tool retry sentinel + citations footer | S–M | `parse_decision_prefix` |
 | X9 | Per-session model/temp override + latency/token meter | S | SSE usage fields |
 | L1 | Reminders/timers + Activity center | M | new table + push channel |
-| L2 | Skills UI (plan 1796053196518) | M–L | skills table |
+| L2 | Skills UI — **landed in `93be99e`** (plan 1796053196518); only polish + `[blueprints]` skill reference remain | — | skills table |
 | L3 | Blueprint gallery/sharing, more node types | M | export exists |
 | L4 | Vision attachments + maps | M–L | documents pipeline |
 | L5 | PWA — needs operator sign-off | M | manifest + SW |
@@ -126,7 +153,7 @@ drift fix. Companion plans referenced, not re-proposed: `1796053196518`
 ### 2.1 Measured state (2026-12-21)
 
 - 11 crates, ~137k Rust LOC; `nagent-server` 69k, `nagent-agents` 39k
-  (11.8k inline tests); 551 locked packages; **25 migration pairs**;
+  (11.8k inline tests); 551 locked packages; **26 migration pairs**;
   216 runtime `sqlx::query`, 0 compile-time macros; 154 env vars.
 - **73** `AGENT_DESCRIPTORS` entries; **27** remaining
   `#[allow(dead_code)]`.
@@ -194,7 +221,8 @@ Writes are never L3; `email_send` always-ask; `push` never (AGENTS.md
 schedule interval, egress allowlists, sandbox roots, output caps,
 secret-free audit rows. **Open:** L3 grants as per-`(user, task, tool,
 arg-pattern)` scope rows on `tool_permissions` — the git-write grant is
-still per-operator only.
+still per-operator only. First concrete use case: the per-task
+`auto_create_draft_pr` option (decisions at the top of this file).
 
 ### 3.3 Remaining autonomy work
 
@@ -203,7 +231,9 @@ still per-operator only.
 2. Polling monitors with persisted cursors (nearly free thanks to the
    GitHub L2 ETag cache).
 3. Dev loop v1 on the landed `tool.*` nodes (`issue-to-pr` example
-   exists; skills runbooks blocked on plan 1796053196518).
+   exists but stops at `output.text` — add a terminal
+   `tool.github_create_pr` node; skills runbooks landed in `93be99e`,
+   only the `[blueprints]`-level skill reference remains).
 4. Server→browser push (no WS today); schedules in settings export.
 5. New input nodes (`input.email_inbox`, `input.caldav_today`, …) as
    `output.chat_session` / `output.email` node types.
@@ -235,9 +265,10 @@ resource exhaustion (slots, intervals, caps); L3 egress via
 
 ### 4.2 Open
 
-- Skills as per-user runbooks — blocked on plan 1796053196518 (storage
-  + CRUD + `load_skill`/`save_skill` + Settings tab), then a
-  `[blueprints]`-level skill reference. Locked constraint (2026-12-21):
+- Skills as per-user runbooks — **landed in `93be99e`** per plan
+  1796053196518 (storage + CRUD + Settings tab + `load_skill`/
+  `save_skill` + prompt block); only the `[blueprints]`-level skill
+  reference remains. Locked constraint (2026-12-21):
   the LLM may write a skill only when the user explicitly asks, and
   `save_skill` is pinned always-ask — per-call approval card only,
   `allow_session_override() = false` + `allow_permanent_override() =
@@ -249,6 +280,12 @@ resource exhaustion (slots, intervals, caps); L3 egress via
 - Webhook deliveries wired into runs (§3.3 item 1); polling monitors.
 - Run isolation (H3): no worktree/snapshot today — runs execute inside
   the sandbox root directly.
+- Run/sandbox diff endpoint + Diff tab in the run view and Sandboxes
+  tab (review the patch in the UI before the human push) + patch
+  export artifact (decisions at the top; folds into H3/H10).
+- Per-task `auto_create_draft_pr` toggle in the task/blueprint
+  settings + terminal `tool.github_create_pr` node in the `issue-to-pr`
+  example (decisions at the top; folds into H5/H7).
 
 ## 5. Harness (H1–H10) — product feature
 
@@ -262,17 +299,21 @@ of scope by operator decision, deliberately not tracked here.)
 | --- | --- | --- |
 | H1 | Structured feedback contract (`local_exec` envelope exists; add JSON run events + `file:line` extraction) | open, S–M |
 | H2 | Cached project map per allowed root (detected build/test/lint) | open, M |
-| H3 | Run isolation (server-side `git worktree`/branch or snapshot; diff as artifact) | open, M–L — no isolation today |
+| H3 | Run isolation (server-side `git worktree`/branch or snapshot; diff as artifact + run/sandbox diff endpoint feeding the UI Diff tab before the human push) | open, M–L — no isolation today |
 | H4 | User's CI as the gate (local checks via `local_exec` + `github_list_workflow_runs` / `github_get_job_log` landed) | open, M |
-| H5 | Intake → draft-PR loop with structured report | open, M — builds on landed write tools |
+| H5 | Intake → draft-PR loop with structured report; PR creation human-gated by default, optional per-task `auto_create_draft_pr` (draft-only, never push/merge) | open, M — builds on landed write tools |
 | H6 | Async run/report API (`?async=1` → run id; `GET /api/runs/:id` JSON events + artifacts; approve endpoint) | open, M — runs are SSE-only today |
-| H7 | Headless safety rails (scoped grants + `pending_approvals` landed; writes never L3; push never) | partly landed, M |
+| H7 | Headless safety rails (scoped grants + `pending_approvals` landed; writes never L3; push never; scoped-grant first use = per-task `auto_create_draft_pr`) | partly landed, M |
 | H8 | Run observability (run ids in logs, `/metrics`, debug log, CI link) | open, S–M |
 | H9 | Eval suite through the product API (`harness/bench/*.json`, metrics) | open, M–L |
-| H10 | Checkpoint UI (run list, diff preview, test output, one-click approve) | open, M — Runs view exists |
+| H10 | Checkpoint UI (run list, diff preview as the pre-publish review surface, test output, one-click approve) | open, M — Runs view exists |
 
-Hard rules: harness PRs are always **draft**, a human merges, never
-push (AGENTS.md §7); no credential in artifacts (scrubbed per §6);
+Hard rules: harness PRs are always **draft**, a human merges, the agent
+never pushes (product invariant mirroring AGENTS.md §7 — the repo rule
+itself governs agents working on the nagent repo, the product mirrors
+it; PR *creation* is human-gated by default with the optional per-task
+`auto_create_draft_pr` above); no credential in artifacts (scrubbed per
+§6);
 every headless run bounded + audited + on isolated copies; eval
 fixtures carry no real data.
 
@@ -281,8 +322,10 @@ fixtures carry no real data.
 - AGENTS.md §6: no credential in any error path, log, UI, or audit
   row; `redact_command`/`redact_argv` mandatory for new wire clients;
   `echo_on_edit = false` for secret fields.
-- AGENTS.md §7: the agent never pushes; commits only on explicit
-  in-session user instruction — including autonomous runs.
+- Product invariant (mirrors AGENTS.md §7, which governs agents working
+  on the nagent repo itself): the agent never pushes and never merges;
+  harness PRs are always draft; commits in autonomous runs only on
+  explicit user instruction.
 - Fail-closed allowlists everywhere (egress SSRF, integration hosts,
   local_fs roots, email recipients, MCP hosts).
 - Untrusted-input fences on all external content fed to the LLM,
@@ -298,7 +341,7 @@ fixtures carry no real data.
 
 ## 7. Open decisions for the operator
 
-1. **Decided and implemented 2026-12-21 — `POST
+1. **Decided and implemented (committed in `93be99e`) — `POST
    /v1/agents/:name/invoke` is deleted outright** (absolute rule,
    AGENTS.md §9, P0-1 below): handler, `llm::agent_invoke` re-export,
    and route mount all removed, no `test-util` variant. Agents are
@@ -315,11 +358,19 @@ fixtures carry no real data.
 4. `db-sqlite`/`db-postgres` markers: real cfg-gated drivers or delete.
 5. Trust-zone split: after the run model proves itself in §3.
 6. Cross-user/shared blueprints and schedules: out of v1 scope.
-7. Harness merge policy: harness PRs always draft, human merges —
-   confirm hard-coded, no auto-merge.
+7. **Decided 2026-12-21 — PR publication policy:** default human-gated
+   (diff in the run view → approve → draft PR); optional per-task
+   `auto_create_draft_pr` auto-creates the **draft** PR for that task's
+   runs only (scoped grant, audited, revocable, never session/permanent
+   override). No auto-merge ever (`draft: true` hardcoded); push stays a
+   human action. Whether automation may ever extend to pushing the
+   branch itself is deferred (see item 10).
 8. Harness API shape (H6): extend `/api/blueprints/:name/run` +
    `/api/tasks` with async JSON, or a dedicated `/api/harness/*`?
 9. Eval scope (H9): product API only, or also in-repo bench tasks?
+10. May `auto_create_draft_pr` ever extend to pushing the branch from
+    the sandbox? Requires a remote-credential story (askpass guard +
+    scoped token); deliberately out of v1 — no remote git verb exists.
 
 ## 8. Ranked backlog (everything above, one list)
 
@@ -328,20 +379,20 @@ autonomous work done through nagent) ÷ effort. P0 = start now.
 
 | Rank | Item | Why now | Effort |
 | --- | --- | --- | --- |
-| **P0-1 (absolute, done 2026-12-21, uncommitted)** | `POST /v1/agents/:name/invoke` deleted outright (AGENTS.md §9; §7 item 1); link preview moved to dedicated `POST /api/chat/link-preview` (`link_preview.rs` + `chat/render.js`), e2e tests migrated in-process, docs synced | Absolute rule: no agent dispatch by URL in any build. Removes the unapproved-write path before any harness API work | S |
+| **P0-1 (absolute, done, committed `93be99e`)** | `POST /v1/agents/:name/invoke` deleted outright (AGENTS.md §9; §7 item 1); link preview moved to dedicated `POST /api/chat/link-preview` (`link_preview.rs` + `chat/render.js`), e2e tests migrated in-process, docs synced | Absolute rule: no agent dispatch by URL in any build. Removes the unapproved-write path before any harness API work | S |
 | **P0-2** | H6: async headless run API (JSON events + artifacts + approve) — parked-approval half already landed | The product-side contract every external agent needs; unblocks H1/H5/H9 | M |
-| **P0-3** | Skills subsystem per plan 1796053196518 (storage → CRUD/UI → `load_skill`/`save_skill` → prompt block) | Hard blocker for dev-loop runbooks (§4.2); plan is tree-accurate as of 2026-12-21 | M |
+| **P0-3 (done in `93be99e`)** | Skills subsystem per plan 1796053196518 — landed; only the `[blueprints]`-level skill reference remains (tracked under P1-5) | Was the hard blocker for dev-loop runbooks (§4.2) | — |
 | **P0-4** | N4 partial transcripts, N5 single approval surface, N6 toasts, N7 welcome home | Daily leverage in the chat, the main surface | S–M |
 | **P1-1** | H1 + H2: JSON run events with `file:line` + cached project map per root | Makes agent loops on user projects deterministic | S–M |
 | **P1-2** | Config unification (drop `config/agents.rs` mirrors, ~2k LOC) | Fewer files to touch per agent/config knob | M |
 | **P1-3** | X1, X2 (read-only catalog), X3, X8, X9 | Depth in the main panels | M |
-| **P1-4** | H3 + H4: run isolation (worktree/snapshot) + user-CI gate | Safety + "green" before anything lands on user repos | M–L |
+| **P1-4** | H3 + H4: run isolation (worktree/snapshot) + run/sandbox diff endpoint + Diff tab in the UI (pre-publish review) + patch export + user-CI gate | Safety + reviewable patch before the human push; "green" before anything lands on user repos | M–L |
 | **P1-5** | Dev loop v1 on `tool.*` nodes + skills runbooks wired into graphs | The full autonomous dev loop, behind human checkpoints | L |
 | **P1-6** | Frontend globals removal, `useStatus`, lazy vendor, descriptor-driven confirmation policy | Smaller transfers, reviewable security policy | M |
 | **P1-7** | Shared `nagent_support::rest`, `nagent-llm` extract, `ToolLoopCtx`, slim voice image | Cleaner seams for everything after | M |
 | **P2-1** | §3.3: webhook→runs drain + polling monitors with cursors | Scale of autonomy beyond the daily loop | M |
 | **P3-1** | X4–X6, L1–L7 (dashboards, memory browser, documents tab, activity center, skills UI polish, PWA, HA/translate) | Breadth once the core loop is solid | M each |
-| **P3-2** | H5, H8, H9, H10: intake→draft-PR loop, observability, eval, checkpoint UI | End-to-end harness, measured | M–L |
+| **P3-2** | H5, H8, H9, H10: intake→draft-PR loop (human-gated by default, optional per-task `auto_create_draft_pr`; terminal `tool.github_create_pr` node in `issue-to-pr`), observability, eval, checkpoint UI with diff preview | End-to-end harness, measured | M–L |
 | **P3-3** | Axis-2 big bets: TS migration, trust-zone split, binary-size program, sqlx macros | Quarter-scale maintainability/security | L |
 
 Out of scope by operator decision (2026-12-21): repo DX — Makefile

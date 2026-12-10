@@ -93,7 +93,7 @@ nothing else in the codebase reaches the network.
      /api/auth/mcp/:name/start`, `GET /api/auth/mcp/callback`
      (RFC 9728 discovery + RFC 7591 DCR + PKCE round-trip for
      per-user MCP servers, plan 1796030114001 phase 2b).
-   - `mount_skills` — `GET/POST /api/skills`, `PUT/DELETE /api/skills/:name` (per-user skills CRUD, plan 1796053196518 phase 1, migration `0026`; mounted on the auth-protected subtree, powers the Settings → Skills tab). See `docs/integrations/skills.md`.
+   - `mount_skills` — `GET/POST /api/skills`, `PUT/DELETE /api/skills/:name` (per-user skills CRUD, plan 1796053196518, migration `0026`; mounted on the auth-protected subtree, powers the Settings → Skills tab and the `load_skill` / `save_skill` agents). See `docs/integrations/skills.md`.
    - `mount_llm_proxy` — `POST /v1/chat/completions`, `GET /v1/models`.
    - `mount_documents` — Discussion-mode document upload/download.
    - `mount_chat_sessions` — `POST /v1/chat/session` (chat-session id mint) plus the `/v1/chat/session/:sid/messages*` family and `POST /v1/chat/session/:sid/fork` (plan C5: conversation forking — mint + bind a new session id and copy the parent's prefix into it).
@@ -141,7 +141,7 @@ The subsystems it stitches together:
 | Agents | `agents/` + `nagent-agents` | Chat-agent subsystem (§2). |
 | MCP client | `mcp/` + `nagent-agents/src/agents/mcp/` | Remote MCP servers (streamable HTTP, official `rmcp` SDK) projected into the agent registry as `mcp_<server>_<tool>` agents. Operator-level servers from `[agents.mcp].servers[]` at boot + per-user servers from the `mcp_servers` table (migration `0016`) at request time. Feature `mcp-agent`; when off, `AppState.mcp` is `None` and the `/v1/mcp/servers*` routes are not mounted. |
 | Documents | `documents/` | Discussion-mode document uploads, extraction, the `read_document` tool. |
-| Skills | `skills/` + `nagent-db/src/skills.rs` | Per-user named bundles of markdown instructions (plan 1796053196518, migration `0026`: `skills` table, plaintext like `mcp_servers` — never a credential). Phase 1 landed: scoped repo + `/api/skills*` CRUD + Settings → Skills tab. Phase 2 (planned): `SkillSource` capability trait + `load_skill` / `save_skill` agents and the per-user skills block injected into the system prompt each round. See `docs/integrations/skills.md`. |
+| Skills | `skills/` + `nagent-db/src/skills.rs` | Per-user named bundles of markdown instructions (plan 1796053196518, migration `0026`: `skills` table, plaintext like `mcp_servers` — never a credential). Shipped: scoped repo + `/api/skills*` CRUD + Settings → Skills tab, plus the LLM wiring — `SkillSource` capability trait on `UserContext`, `load_skill` / `save_skill` agents (`skills-agent` feature, `save_skill` pinned always-ask), and a per-user skills block (`USER_SKILLS_MARKER`) injected at `messages[1]` each round, BM25-ranked and byte-capped; `search_tools` also surfaces matching skills. Kill-switches `[skills].enabled` / `SKILLS_ENABLED` and `[llm].allow_user_skills` / `LLM_ALLOW_USER_SKILLS`. See `docs/integrations/skills.md`. |
 | Auth | `auth/`, `credentials/`, `oauth/`, `memories/`, `blueprints/`, `scheduler/` | Multi-user auth (password / OIDC / passkey) + per-user credentials vault + per-user UI preferences row (location / timezone sharing opt-ins + reply-language picker, migration `0007`; additional-instructions textarea + per-turn temperature via migration `0008`; long-term memory opt-in via migration `0009` + `memories` table via `0010`) + per-user blueprints / tasks / run history (`blueprints`, `tasks`, `blueprint_runs` tables via migration `0020`, plan 1796228370881; replaced `saved_prompts`) + per-user cron schedules over tasks and headless approvals (`schedules`, `pending_approvals` tables via migration `0023`, plan 1796658886857 Axis 3). |
 | Webhooks | `webhooks/` | Inbound webhook receiver `POST /api/webhooks/:source` (public subtree; plan 1796658886857 Axis 3 §3.4 item 1, migration `0024`): HMAC-SHA256 verification, body cap, per-IP rate limit, delivery-id dedupe, repo → owner mapping via the `github.dashboard_repos` vault field, enqueue-only into `webhook_events` (`pending` rows). `AppState.webhooks` is `None` (route unmounted) when `[webhooks].enabled = false` or auth is off. See `docs/webhooks.md`. |
 | Dev sandboxes | `sandboxes/` + `nagent-db/src/sandboxes.rs` | Per-user filesystem dev sandboxes (plan 1796759253278, migration `0025`: `sandboxes` table, `chat_sessions.sandbox_id`, `tasks.sandbox_id`, `user_preferences.sandbox_{write,exec}`). CRUD routes + ownership-checked resolve; the LLM proxy reads `body.sandbox`, strips it before forwarding, and threads the resolved root + effective capabilities + quota source into the per-round `UserContext` (`sandbox_root` / `sandbox_write` / `sandbox_exec` / `sandbox_quota`), which the `local_*` agents extend their `FsSandbox` with. Task runs resolve `tasks.sandbox_id` in `resolve_task_run` (precedence task > chat session > none) and set the same fields on the per-run `UserContext` in `blueprints/runtime.rs::user_ctx`. `AppState.sandboxes` is `None` when `[sandboxes].enabled = false`. The state also carries the vault `credentials_key` + a shared `GithubClient` used by the UI clone route (`POST /api/sandboxes/:id/clone`, plan 1796827409303): the caller's GitHub token is resolved server-side from the vault and injected into the `git clone` child through a temp `GIT_ASKPASS` — never in argv, env, logs or responses (AGENTS.md §6); the clone lands under `<root>/git/<dest>`, `GET …/repos` lists the clones with their current branch, and `DELETE …/repos/:dest` removes one. See `docs/integrations/sandboxes.md`. |
@@ -242,7 +242,7 @@ client-sent sandbox id (never a client-sent path). The `local_*`
 agents read them through `sandbox_root()` / `sandbox_write_allowed()`
 / `sandbox_exec_allowed()` / `check_sandbox_write_quota()`.
 
-The crate boundary is enforced by three capability traits:
+The crate boundary is enforced by the capability traits:
 
 - `SecretSource` — `async fn fetch(user_id, service, field)`. The
   only thing the agents crate sees of the credentials subsystem
@@ -273,6 +273,16 @@ The crate boundary is enforced by three capability traits:
   `[documents].max_page_chars_per_call`. Plain-text rows still
   use the legacy `read` path (full text under the
   `[documents].max_extracted_chars` cap).
+- `SkillSource` — `list_enabled(user_id)` / `load(user_id, name)` /
+  `save(user_id, SkillWrite)` (plan 1796053196518). The only thing
+  the agents crate sees of the per-user skills table; every method
+  takes `user_id` first so a cross-user access is impossible by
+  construction. `nagent-server`'s `UserDbSkillSource` adapts
+  `nagent_db::skills::Skills` via `for_user(user_id)`; it is wired
+  onto `LlmState.skill_source` (proxy block injection) and into
+  every chat `UserContext` (`ctx.skills()`), and is `None` when the
+  subsystem is killed — the `load_skill` / `save_skill` agents then
+  fail closed.
 
 ### 2.3 `AgentRegistry`
 
@@ -315,6 +325,8 @@ File: `crates/nagent-agents/src/agents/*.rs`.
 | `memory_recall` | `memory-agent` | Decrypt + return up to `recalled_top_k` rows matching the supplied `subject` / `predicate` / `tags` LIKE filters. Danger: Medium. |
 | `memory_list` | `memory-agent` | List metadata-only rows for the calling user. Danger: Medium — the list shape never includes plaintext. Pairs with `memory_recall` to retrieve the value of a specific id (the list shape never includes plaintext). |
 | `memory_forget` | `memory-agent` | Forget one memory by id. `NeedsConfirmation` (even though reversible through `memory_store`) so the chat UI surfaces a "forget this memory?" bubble. Danger: Medium. |
+| `load_skill` | `skills-agent` | Return the full body of one of the calling user's enabled skills (`{name, description, body}`). Read-only, `Allow`; an unknown name fails with an error listing the available skill names. Plan 1796053196518. |
+| `save_skill` | `skills-agent` | Persist one skill for the calling user (name slug + description + body + `overwrite`), audited `skill_save_ok` (name only). `NeedsConfirmation` on every call — the approval card renders the full body — and pinned always-ask: `allow_session_override() = false` AND `allow_permanent_override() = false`, so no session or permanent grant can skip the card. The model calls it only when the user explicitly asks in chat. Plan 1796053196518. |
 | `github_me` | `github-agent` | Per-user GitHub `GET /user` (profile, plan). Read-only. Confirm-on-read. Plan 1795597719368. |
 | `github_list_repos` | `github-agent` | Per-user GitHub repos (`GET /user/repos` or `GET /users/{owner}/repos`). Read-only. Confirm-on-read. |
 | `github_get_repo` | `github-agent` | Per-user GitHub `GET /repos/{owner}/{repo}`. Read-only. Confirm-on-read. |
@@ -887,7 +899,11 @@ surface composed of four sources via
    present. Its results carry each hit's **name + description +
    full JSON Schema** (the router stores the schema at index
    time), so the LLM can emit the call on the very next round
-   without a second discovery hop.
+   without a second discovery hop. Since plan 1796053196518
+   phase 3, the payload also carries the caller's BM25-matching
+   enabled **skills** under `data.skills` (`load_with:
+   "load_skill"`), so a skill hidden by the injected block's cap
+   is still discoverable.
 2. The BM25 pre-selection over the latest user message is
    produced by `nagent_agents::tools_router::ToolsRouter` — a
    small hand-rolled BM25 (no stemming, no embeddings; matches

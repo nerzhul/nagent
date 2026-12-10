@@ -758,7 +758,9 @@ server advertises tools, naming the agents the model can call.
   (`#settings-skills-list`) with Enable/Disable (PUT `enabled`), Edit
   (fills the form, PUT on save — rename allowed), Delete (confirm,
   `DELETE /api/skills/:name`). All mutations CSRF-protected; cross-user
-  access is a 404. Logic in `static/skills.js`.
+  access is a 404. The nav entry hides itself when `GET /api/features`
+  reports `skills: false` (subsystem killed by `SKILLS_ENABLED=false`
+  or `LLM_ALLOW_USER_SKILLS=false`). Logic in `static/skills.js`.
 - **Tools** (`#settings-tools`, plan 1796470390095): the permanent
   tool-permission grants — `GET /api/tool-permissions` rows (tool name,
   granted-at) with a per-row Revoke (`DELETE

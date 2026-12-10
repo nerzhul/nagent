@@ -706,6 +706,7 @@ pub fn build_registry(
         caldav: cfg.caldav.clone().into(),
         x_timeline: cfg.x_timeline.clone().into(),
         memory: cfg.memory.clone().into(),
+        skills: cfg.skills.clone().into(),
         email: cfg.email.clone().into(),
         github: cfg.github.clone().into(),
         shortcut: cfg.shortcut.clone().into(),
@@ -913,6 +914,15 @@ impl From<crate::config::agents::MemoryConfig> for nagent_agents::config::Memory
         Self {
             recalled_top_k: c.recalled_top_k,
         }
+    }
+}
+
+impl From<crate::config::agents::SkillsConfig> for nagent_agents::config::SkillsAgentConfig {
+    fn from(c: crate::config::agents::SkillsConfig) -> Self {
+        // Only the master switch crosses the crate boundary; the
+        // byte/count caps are enforced server-side by the
+        // `SkillSource` adapter over the `skills` table.
+        Self { enabled: c.enabled }
     }
 }
 

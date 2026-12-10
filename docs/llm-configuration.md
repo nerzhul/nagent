@@ -228,6 +228,20 @@ Default `true`.
 - TOML key: `[llm].allow_permanent_tool_permissions`
 - Env var: `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS`
 
+### `allow_user_skills`
+
+Operator kill-switch for the per-user **skills** subsystem's prompt
+side (plan 1796053196518 phase 2). When `false`, the proxy does not
+inject the per-user skills block (`USER_SKILLS_MARKER`) into the
+forwarded request, `build_skill_source` returns `None` so the
+`load_skill` / `save_skill` agents fail closed, and a defensive
+strip in `llm/privacy.rs` removes any skills block that slipped
+through. Independent of `[skills].enabled` (`SKILLS_ENABLED`), which
+kills the whole subsystem (routes + agents + block). Default `true`.
+
+- TOML key: `[llm].allow_user_skills`
+- Env var: `LLM_ALLOW_USER_SKILLS`
+
 ## Upstream-side knob: `ollama_num_ctx` (the actual lever for long thinking)
 
 `ollama_num_ctx` (forwarded to the upstream as `options.num_ctx`)

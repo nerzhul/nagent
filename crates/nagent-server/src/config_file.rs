@@ -170,17 +170,15 @@ pub struct TomlConfig {
     /// section.
     #[serde(default)]
     pub shortcut_oauth: Option<TomlShortcutOAuthConfig>,
-    /// Voice split config (plan 1791998742957). `[voice.external]` is
-    /// REQUIRED at server boot (the voice pipeline is always external);
-    /// always parsed so a typo in the section surfaces at boot.
     #[serde(default)]
     pub voice: Option<TomlVoiceConfig>,
-    /// Per-user dev sandboxes (plan 1796759253278, migration 0025).
-    /// Always parsed so a TOML typo surfaces at boot; the subsystem is
-    /// only wired when `sandboxes.enabled = true` AND `base_dir` is
-    /// set (boot fails otherwise — fail-closed).
     #[serde(default)]
     pub sandboxes: Option<TomlSandboxesConfig>,
+    /// `[skills]` — per-user LLM skills (plan 1796053196518). Always
+    /// parsed so a TOML typo surfaces at boot; the subsystem is wired
+    /// when `skills.enabled = true` (default) AND auth is on.
+    #[serde(default)]
+    pub skills: Option<TomlSkillsConfig>,
 }
 
 /// `[voice]` section. Mirrors [`crate::config::VoiceConfig`].
@@ -306,6 +304,12 @@ pub struct TomlLlmConfig {
     /// are set. Defaults to `true`. Independent from the four other
     /// kill-switches.
     pub allow_user_shortcut_language: Option<bool>,
+    /// Whether the proxy may inject the per-user skills block
+    /// (`USER_SKILLS_MARKER`) and wire the skills source. Mirrors
+    /// `LLM_ALLOW_USER_SKILLS`; env wins when both are set. Defaults
+    /// to `true`. Independent from the other kill-switches. Plan
+    /// 1796053196518 phase 2.
+    pub allow_user_skills: Option<bool>,
     /// Whether users may permanently allow a tool from the
     /// approval card ("Toujours autoriser", plan 1796470390095) —
     /// the grant persists per-user in `tool_permissions` and skips
@@ -630,6 +634,27 @@ pub struct TomlSandboxesConfig {
     /// `[sandboxes.git]` — knobs for the Sandboxes-tab GitHub clone
     /// (`POST /api/sandboxes/:id/clone`, plan 1796827409303).
     pub git: Option<TomlSandboxesGitConfig>,
+}
+
+/// `[skills]` — per-user LLM skills (plan 1796053196518 phase 2).
+/// Mirrors [`crate::config::agents::SkillsConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlSkillsConfig {
+    /// Master switch. Default `true` when auth is on. Env
+    /// `SKILLS_ENABLED`.
+    pub enabled: Option<bool>,
+    /// Per-user skill row cap. Env `SKILLS_MAX_PER_USER`. Default 64.
+    pub max_skills_per_user: Option<i64>,
+    /// Per-skill body cap, bytes. Env `SKILLS_MAX_BODY_BYTES`.
+    /// Default 32768.
+    pub max_body_bytes: Option<usize>,
+    /// Max skills listed in the injected block. Env
+    /// `SKILLS_MAX_LISTED`. Default 8.
+    pub max_listed: Option<usize>,
+    /// Injected block byte cap. Env `SKILLS_MAX_BLOCK_BYTES`.
+    /// Default 2048.
+    pub max_block_bytes: Option<usize>,
 }
 
 /// `[sandboxes.git]` — GitHub clone from the Sandboxes tab (plan
@@ -1282,6 +1307,25 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         ),
         voice: merge_toml_voice(earlier.voice.as_ref(), later.voice.as_ref()),
         sandboxes: merge_toml_sandboxes(earlier.sandboxes.as_ref(), later.sandboxes.as_ref()),
+        skills: merge_toml_skills(earlier.skills.as_ref(), later.skills.as_ref()),
+    }
+}
+
+fn merge_toml_skills(
+    earlier: Option<&TomlSkillsConfig>,
+    later: Option<&TomlSkillsConfig>,
+) -> Option<TomlSkillsConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlSkillsConfig {
+            enabled: l.enabled.or(e.enabled),
+            max_skills_per_user: l.max_skills_per_user.or(e.max_skills_per_user),
+            max_body_bytes: l.max_body_bytes.or(e.max_body_bytes),
+            max_listed: l.max_listed.or(e.max_listed),
+            max_block_bytes: l.max_block_bytes.or(e.max_block_bytes),
+        }),
     }
 }
 
@@ -1508,6 +1552,7 @@ fn merge_toml_llm(
             allow_user_shortcut_language: l
                 .allow_user_shortcut_language
                 .or(e.allow_user_shortcut_language),
+            allow_user_skills: l.allow_user_skills.or(e.allow_user_skills),
             allow_permanent_tool_permissions: l
                 .allow_permanent_tool_permissions
                 .or(e.allow_permanent_tool_permissions),

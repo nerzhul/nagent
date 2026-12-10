@@ -4,7 +4,10 @@
 //! receive the JSON Schemas for the agents most likely to fit.
 //! The router scores the query against the registry via BM25
 //! (see [`crate::tools_router`]); the response is a JSON
-//! payload the LLM can use to plan its next round.
+//! payload the LLM can use to plan its next round. The payload
+//! also carries the caller's BM25-matching enabled skills
+//! (plan 1796053196518 phase 3) so a skill hidden by the
+//! injected block's cap is still discoverable via `load_skill`.
 //!
 //! Contract:
 //!
@@ -167,7 +170,7 @@ impl Agent for ToolSearchAgent {
         // error which is the right user-facing signal.
     }
 
-    async fn invoke(&self, _ctx: &UserContext, args: Value) -> Result<String, AgentError> {
+    async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
         let req = parse_args(&args, self.default_top_k())?;
         let router_clone = {
             let guard = self.router.read().map_err(|_| {
@@ -185,11 +188,16 @@ impl Agent for ToolSearchAgent {
         // Walk the BM25 index. `top_k` is already validated
         // (1..=MAX) so the cap can never be `0`.
         let hits = router.search(&req.query, req.top_k);
+        // Phase 3 of plan 1796053196518: the injected skills
+        // block is capped, so `search_tools` also surfaces the
+        // caller's enabled skills matching the query — the model
+        // then pulls the full body with `load_skill`.
+        let skill_hits = search_skills(ctx, &req.query, req.top_k).await;
         // Shape the JSON payload the LLM will read. The wire
         // envelope matches the other agents' shape (`ok` +
         // `source` + `summary` + `data`) so the chat UI's tool
         // bubble renders consistently.
-        let summary = if hits.is_empty() {
+        let mut summary = if hits.is_empty() {
             format!(
                 "no tools matched `{}` (top_k={}); the registry may be empty \
                  or the query too narrow",
@@ -204,6 +212,14 @@ impl Agent for ToolSearchAgent {
                 names.join(", ")
             )
         };
+        if !skill_hits.is_empty() {
+            let names: Vec<String> = skill_hits.iter().map(|s| s.name.clone()).collect();
+            summary.push_str(&format!(
+                "; also {} matching skill(s): {} (call `load_skill` to read a body)",
+                skill_hits.len(),
+                names.join(", ")
+            ));
+        }
         let payload = json!({
             "ok": true,
             "summary": summary,
@@ -215,6 +231,13 @@ impl Agent for ToolSearchAgent {
                         "parameters": h.schema,
                     })
                 }).collect::<Vec<_>>(),
+                "skills": skill_hits.iter().map(|s| {
+                    json!({
+                        "name": s.name,
+                        "description": s.description,
+                        "load_with": "load_skill",
+                    })
+                }).collect::<Vec<_>>(),
                 "query": req.query,
                 "top_k": req.top_k,
             },
@@ -223,6 +246,37 @@ impl Agent for ToolSearchAgent {
         });
         Ok(payload.to_string())
     }
+}
+
+/// BM25-rank the caller's enabled skills against the query. Empty
+/// when no `SkillSource` is wired or the listing fails — skill
+/// discovery is auxiliary to tool search and must never break it.
+async fn search_skills(
+    ctx: &UserContext,
+    query: &str,
+    top_k: usize,
+) -> Vec<crate::agents::SkillMeta> {
+    let Some(source) = ctx.skills() else {
+        return Vec::new();
+    };
+    let skills = match source.list_enabled(ctx.user_id()).await {
+        Ok(skills) => skills,
+        Err(_) => return Vec::new(),
+    };
+    if skills.is_empty() {
+        return Vec::new();
+    }
+    let docs: Vec<String> = skills
+        .iter()
+        .map(|s| format!("{} {}", s.name, s.description))
+        .collect();
+    // `bm25_scores` sorts by descending score and drops zero-score
+    // entries, so a plain `take(top_k)` is the ranked prefix.
+    nagent_support::bm25::bm25_scores(query, &docs)
+        .into_iter()
+        .take(top_k)
+        .map(|(i, _)| skills[i].clone())
+        .collect()
 }
 
 #[derive(Debug)]
@@ -435,6 +489,73 @@ mod tests {
             results[0]["parameters"]["properties"]["location"]["type"],
             "string"
         );
+    }
+
+    struct StubSkillSource;
+
+    #[async_trait]
+    impl crate::agents::SkillSource for StubSkillSource {
+        async fn list_enabled(
+            &self,
+            _user_id: uuid::Uuid,
+        ) -> Result<Vec<crate::agents::SkillMeta>, AgentError> {
+            Ok(vec![
+                crate::agents::SkillMeta {
+                    name: "pr-review".to_string(),
+                    description: "review a pull request like a senior Rust dev".to_string(),
+                },
+                crate::agents::SkillMeta {
+                    name: "deploy".to_string(),
+                    description: "deploy the app to production".to_string(),
+                },
+            ])
+        }
+        async fn load(
+            &self,
+            _user_id: uuid::Uuid,
+            _name: &str,
+        ) -> Result<Option<crate::agents::Skill>, AgentError> {
+            Ok(None)
+        }
+        async fn save(
+            &self,
+            _user_id: uuid::Uuid,
+            _skill: crate::agents::SkillWrite,
+        ) -> Result<crate::agents::SaveSkillOutcome, AgentError> {
+            Ok(crate::agents::SaveSkillOutcome::Created)
+        }
+    }
+
+    #[tokio::test]
+    async fn invoke_also_surfaces_matching_skills() {
+        let reg = AgentRegistry::empty();
+        let agent = ToolSearchAgent::new();
+        agent.wire_router(Arc::new(ToolsRouter::from_registry(&reg)));
+        let mut ctx = ctx();
+        ctx.set_skills(Some(Arc::new(StubSkillSource)));
+        let out = agent
+            .invoke(&ctx, json!({"query": "review my PR"}))
+            .await
+            .expect("invoke");
+        let v: Value = serde_json::from_str(&out).expect("json");
+        let skills = v["data"]["skills"].as_array().expect("skills array");
+        assert_eq!(skills.len(), 1, "only the PR-review skill matches");
+        assert_eq!(skills[0]["name"], "pr-review");
+        assert_eq!(skills[0]["load_with"], "load_skill");
+        assert!(v["summary"].as_str().unwrap().contains("pr-review"));
+    }
+
+    #[tokio::test]
+    async fn invoke_without_skill_source_reports_no_skills() {
+        let reg = AgentRegistry::empty();
+        let agent = ToolSearchAgent::new();
+        agent.wire_router(Arc::new(ToolsRouter::from_registry(&reg)));
+        let out = agent
+            .invoke(&ctx(), json!({"query": "review my PR"}))
+            .await
+            .expect("invoke");
+        let v: Value = serde_json::from_str(&out).expect("json");
+        assert_eq!(v["data"]["skills"].as_array().unwrap().len(), 0);
     }
 
     #[tokio::test]

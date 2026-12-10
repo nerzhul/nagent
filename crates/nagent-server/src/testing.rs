@@ -51,6 +51,7 @@ use crate::llm::LlmClient;
 use crate::rate_limit::{RateLimitPolicy, RateLimiter};
 use crate::state::{AppState, AuthState, ChatSessionsState, DocumentsState, LlmState};
 use nagent_agents::ServiceRegistry;
+use nagent_agents::agents::SkillSource;
 
 /// Builder for an integration-test [`AppState`].
 ///
@@ -105,6 +106,9 @@ pub struct AppStateBuilder {
     /// [`Self::with_mcp`] (feature `mcp-agent`).
     #[cfg(feature = "mcp-agent")]
     pub mcp: Option<crate::mcp::McpState>,
+    /// Per-user skills source for `LlmState.skill_source`. `None`
+    /// by default; set via [`Self::with_skill_source`].
+    pub skill_source: Option<Arc<dyn SkillSource>>,
 }
 
 impl std::fmt::Debug for AppStateBuilder {
@@ -165,7 +169,17 @@ impl AppStateBuilder {
             llm_rate_per_min: None,
             #[cfg(feature = "mcp-agent")]
             mcp: None,
+            skill_source: None,
         }
+    }
+
+    /// Wire the per-user skills source onto `LlmState.skill_source`
+    /// (plan 1796053196518 phase 2). Tests for the proxy skills
+    /// block and the `load_skill` / `save_skill` agents attach a
+    /// DB-backed (or stub) source here.
+    pub fn with_skill_source(mut self, source: Arc<dyn SkillSource>) -> Self {
+        self.skill_source = Some(source);
+        self
     }
 
     /// Wire the MCP subsystem (`AppState.mcp`). Tests for the
@@ -252,6 +266,7 @@ impl AppStateBuilder {
             rate_limiter: llm_limiter.clone(),
             cfg: self.config.llm.clone(),
             memory_source: None,
+            skill_source: self.skill_source,
             tools_router: None,
             tool_debug_log: None,
         });
@@ -404,6 +419,7 @@ fn default_test_config() -> Config {
             allow_user_reply_language: true,
             allow_user_memory: true,
             allow_user_shortcut_language: true,
+            allow_user_skills: true,
             allow_permanent_tool_permissions: true,
             llm_max_tool_rounds: 4,
             llm_max_auto_continues: 0,

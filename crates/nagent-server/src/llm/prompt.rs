@@ -114,6 +114,17 @@ pub const USER_MEMORIES_MARKER: &str = "The user's long-term memories include:";
 /// — an operator may forbid one without touching the others.
 pub const USER_SHORTCUT_LANGUAGE_MARKER: &str = "The user's Shortcut story-writing language is";
 
+/// Marker prefix for the per-user skills system block (plan
+/// 1796053196518 phase 2). The proxy inserts a system message at
+/// index 1 beginning with this prefix, listing the user's enabled
+/// skills as `name — description` (BM25-ranked against the latest
+/// user message, capped); the model then calls `load_skill` to pull
+/// a full body. The defensive kill-switch
+/// [`crate::llm::privacy::strip_user_skills_if_disabled`] matches on
+/// the same prefix. Kept distinct from the other markers so the
+/// kill-switches stay independent.
+pub const USER_SKILLS_MARKER: &str = "The user has the following skills:";
+
 pub fn build_integrations_block(
     configured: &[String],
     registry: &nagent_agents::ServiceRegistry,
@@ -203,21 +214,15 @@ You are nagent, a local, privacy-respecting assistant embedded in a \
 speech-to-text and chat web app.
 
 Tool discovery:
-- Tools in this round's `tools` array are directly callable: when \
-one fits, call it by name immediately — do NOT call `search_tools` \
-first. The proxy pre-selects likely tools every round, so trivial \
-queries (weather, date, calc, units) need no search.
-- Use `search_tools` only when nothing visible fits, at most twice \
-per task, with a short query. It returns matching tools' \
-names + full JSON Schemas, added to your `tools`: next round, call \
-one by its exact name, or answer if none fits.
-- Only emit a tool call for a name present in THIS request's `tools` \
-array — the serving layer rejects undeclared names and sends the \
-block back as plain text. If a tool seems relevant but is not \
-listed, call `search_tools` to load its schema for the next round.
-- Never call `search_tools` twice in a row with a similar query; \
-on a `[stop]` tool result, stop and call one of the listed tools \
-(or answer).
+- Tools in this round's `tools` array are directly callable — when \
+one fits, call it by name immediately; do NOT call `search_tools` \
+first (the proxy pre-selects likely tools every round).
+- Use `search_tools` only when nothing visible fits (at most twice \
+per task); it returns matching names + schemas for the next round.
+- Only emit a tool call for a name present in THIS request's \
+`tools` array — the serving layer rejects undeclared names. \
+Never call `search_tools` twice in a row with a similar query; \
+on a `[stop]` tool result, stop and answer.
 
 Tool-usage rules:
 - NEVER invent specific factual data: weather, current date/time, \
@@ -317,7 +322,16 @@ clarification and store in the same turn once they answer.
 fact, call with subject / predicate / tags filters. memory_list \
 returns metadata only — pair with memory_recall for the value of a \
 specific id. memory_forget requires explicit user confirmation; ask \
-which memory to remove before calling.";
+which memory to remove before calling.
+
+Skills (per-user — block begins with marker \"The user has the \
+following skills:\"):
+- When a listed skill matches the request, call `load_skill` with \
+its `name` FIRST, then follow its instructions. Never invent a \
+skill name.
+- Call `save_skill` ONLY when the user explicitly asks to save or \
+create a skill in this conversation — never proactively. Every \
+save requires the user's approval (the card shows the full body).";
 
 pub fn inject_default_system_prompt(forward_body: &mut Value, prompt: Option<&str>) {
     let Some(prompt) = prompt else { return };
@@ -494,6 +508,67 @@ pub fn inject_memories_block(forward_body: &mut Value, block: &str) {
     // Insert at index 1 (admin prompt) when the admin prompt is
     // there, index 0 otherwise. Mirrors `inject_reply_language_block`
     // so the two blocks always stack in the same order.
+    let insert_at = if messages.is_empty() { 0 } else { 1 };
+    messages.insert(insert_at, json!({ "role": "system", "content": block }));
+}
+
+/// Build the per-user skills block (plan 1796053196518 phase 2).
+/// `skills` are the caller's enabled skills (metadata only);
+/// `last_user_message` is the latest user turn, used to BM25-rank
+/// the list so the most relevant skill is listed first (alphabetical
+/// fallback when there is none). `max_listed` caps the number of
+/// rows and `max_block_bytes` truncates the whole block. Returns
+/// `None` when there is nothing to list.
+pub fn build_skills_block(
+    skills: &[nagent_agents::agents::SkillMeta],
+    last_user_message: Option<&str>,
+    max_listed: usize,
+    max_block_bytes: usize,
+) -> Option<String> {
+    if skills.is_empty() || max_listed == 0 {
+        return None;
+    }
+    let mut ranked: Vec<&nagent_agents::agents::SkillMeta> = skills.iter().collect();
+    if let Some(msg) = last_user_message.filter(|m| !m.trim().is_empty()) {
+        let docs: Vec<String> = skills
+            .iter()
+            .map(|s| format!("{} {}", s.name, s.description))
+            .collect();
+        let scored = nagent_support::bm25::bm25_scores(msg, &docs);
+        let mut order: Vec<usize> = scored.into_iter().map(|(i, _)| i).collect();
+        // Zero-score entries were dropped by bm25_scores; append
+        // them alphabetically so nothing is silently hidden.
+        let mut rest: Vec<usize> = (0..skills.len()).filter(|i| !order.contains(i)).collect();
+        rest.sort_by(|&a, &b| skills[a].name.cmp(&skills[b].name));
+        order.extend(rest);
+        ranked = order.iter().map(|&i| &skills[i]).collect();
+    } else {
+        ranked.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    let mut out = String::from(USER_SKILLS_MARKER);
+    out.push_str(
+        " (name — description). When the request matches a skill, call \
+                  `load_skill` with its `name` first, then follow its instructions:\n",
+    );
+    for skill in ranked.iter().take(max_listed) {
+        out.push_str(&format!("- {}: {}\n", skill.name, skill.description));
+    }
+    if out.len() > max_block_bytes {
+        out.truncate(max_block_bytes);
+    }
+    Some(out)
+}
+
+/// Insert the per-user skills system block at index 1 (right after
+/// the admin prompt), mirroring [`inject_memories_block`]. No-op
+/// without a `messages` array.
+pub fn inject_skills_block(forward_body: &mut Value, block: &str) {
+    let Some(obj) = forward_body.as_object_mut() else {
+        return;
+    };
+    let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) else {
+        return;
+    };
     let insert_at = if messages.is_empty() { 0 } else { 1 };
     messages.insert(insert_at, json!({ "role": "system", "content": block }));
 }
@@ -1018,6 +1093,95 @@ mod tests {
     }
 
     #[test]
+    fn default_prompt_documents_user_skills_block() {
+        let prompt = DEFAULT_SYSTEM_PROMPT;
+        assert!(
+            prompt.contains(USER_SKILLS_MARKER),
+            "DEFAULT_SYSTEM_PROMPT must mention the '{USER_SKILLS_MARKER}' marker so the model knows the skills block exists."
+        );
+        assert!(
+            prompt.contains("load_skill") && prompt.contains("save_skill"),
+            "DEFAULT_SYSTEM_PROMPT must name the `load_skill` / `save_skill` agents."
+        );
+        assert!(
+            prompt.contains("Never invent a skill name"),
+            "DEFAULT_SYSTEM_PROMPT must forbid inventing skill names."
+        );
+        assert!(
+            prompt.contains("ONLY when the user explicitly asks"),
+            "DEFAULT_SYSTEM_PROMPT must gate `save_skill` on an explicit user request in the current conversation."
+        );
+    }
+
+    #[test]
+    fn build_skills_block_ranks_caps_and_prefixes() {
+        use nagent_agents::agents::SkillMeta;
+        let skills = vec![
+            SkillMeta {
+                name: "pr-review".to_string(),
+                description: "review a pull request like a senior Rust dev".to_string(),
+            },
+            SkillMeta {
+                name: "deploy".to_string(),
+                description: "deploy the app to production".to_string(),
+            },
+        ];
+        let block =
+            build_skills_block(&skills, Some("review my PR please"), 8, 2_048).expect("block");
+        assert!(block.starts_with(USER_SKILLS_MARKER));
+        let pr_pos = block.find("pr-review").expect("pr-review listed");
+        let dep_pos = block.find("deploy").expect("deploy listed");
+        assert!(
+            pr_pos < dep_pos,
+            "BM25 must rank the PR-review skill first for a PR query"
+        );
+
+        let capped = build_skills_block(&skills, None, 1, 2_048).expect("block");
+        assert_eq!(capped.matches("- ").count(), 1, "max_listed caps the rows");
+
+        let truncated = build_skills_block(&skills, None, 8, 80).expect("block");
+        assert!(truncated.len() <= 80, "max_block_bytes truncates the block");
+        assert!(truncated.starts_with(USER_SKILLS_MARKER));
+
+        assert!(build_skills_block(&[], None, 8, 2_048).is_none());
+        assert!(build_skills_block(&skills, None, 0, 2_048).is_none());
+
+        let no_msg = build_skills_block(&skills, None, 8, 2_048).expect("block");
+        let dep_pos = no_msg.find("deploy").unwrap();
+        let pr_pos = no_msg.find("pr-review").unwrap();
+        assert!(
+            dep_pos < pr_pos,
+            "alphabetical fallback without a user message"
+        );
+    }
+
+    #[test]
+    fn inject_skills_block_lands_at_index_1() {
+        let mut body = json!({ "messages": [ { "role": "system", "content": "admin" } ] });
+        inject_skills_block(&mut body, &format!("{USER_SKILLS_MARKER} x"));
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["content"], "admin");
+        assert!(
+            messages[1]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(USER_SKILLS_MARKER)
+        );
+
+        let mut empty = json!({ "messages": [] });
+        inject_skills_block(&mut empty, &format!("{USER_SKILLS_MARKER} x"));
+        assert_eq!(empty["messages"].as_array().unwrap().len(), 1);
+
+        let mut no_messages = json!({ "model": "x" });
+        inject_skills_block(&mut no_messages, &format!("{USER_SKILLS_MARKER} x"));
+        assert!(
+            no_messages.get("messages").is_none(),
+            "no-op without messages"
+        );
+    }
+
+    #[test]
     fn default_prompt_stays_under_char_budget() {
         // Token-budget regression guard. The default prompt is sent
         // on every round of the tool-loop (the proxy reuses
@@ -1041,9 +1205,14 @@ mod tests {
         // bullet (the marker was at exactly 5_000 before it),
         // then to 5_500 to admit the undeclared-tool-call contract
         // bullet (the serving layer rejects calls absent from the
-        // round's `tools=[]` and returns them as plain text);
-        // still far below the legacy ~6_200 inventory payload.
-        const BUDGET: usize = 5_500;
+        // round's `tools=[]` and returns them as plain text),
+        // then to 5_600 to admit the skills paragraph (plan
+        // 1796053196518 phase 2: USER_SKILLS_MARKER block + the
+        // load_skill / save_skill rules, ~430 non-ws chars) net of
+        // the tool-discovery trim in the same change — the prompt
+        // measures 5_531; still far below the legacy ~6_200
+        // inventory payload.
+        const BUDGET: usize = 5_600;
         assert!(
             non_ws_chars <= BUDGET,
             "DEFAULT_SYSTEM_PROMPT regressed past the {BUDGET}-char budget \

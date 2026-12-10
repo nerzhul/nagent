@@ -176,15 +176,17 @@ impl Config {
         )?;
         let sandboxes =
             SandboxesConfig::from_env_with_toml(toml.and_then(|t| t.sandboxes.as_ref()))?;
-        // Plan 1796759253278: the top-level `[sandboxes]` section feeds
-        // the agent registry's exec policy (allowlist + git write
-        // verbs), so the `local_*` tools can run inside a per-user
-        // sandbox even when `[agents.local_fs].allowed_roots` is empty.
         agents.sandboxes = nagent_agents::SandboxAgentConfig {
             sandbox_enabled: sandboxes.enabled,
             allowed_commands: sandboxes.allowed_commands.clone(),
             git_write_verbs: sandboxes.git_write_verbs.clone(),
         };
+        // Plan 1796053196518 phase 2: the top-level `[skills]` section
+        // feeds the runtime knobs (block caps) and the agent
+        // registry's master switch (`AgentConfigs.skills.enabled`).
+        agents.skills = crate::config::agents::SkillsConfig::from_env_with_toml(
+            toml.and_then(|t| t.skills.as_ref()),
+        )?;
 
         Ok(Self {
             bind_addr,

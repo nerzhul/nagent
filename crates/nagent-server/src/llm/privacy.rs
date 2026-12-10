@@ -30,7 +30,7 @@ use serde_json::Value;
 
 use crate::llm::prompt::{
     USER_LOCATION_MARKER, USER_MEMORIES_MARKER, USER_REPLY_LANGUAGE_MARKER,
-    USER_SHORTCUT_LANGUAGE_MARKER, USER_TIMEZONE_MARKER,
+    USER_SHORTCUT_LANGUAGE_MARKER, USER_SKILLS_MARKER, USER_TIMEZONE_MARKER,
 };
 
 /// Drop the ephemeral `User's approximate location:` system message
@@ -182,6 +182,35 @@ pub fn strip_user_shortcut_language_if_disabled(forward_body: &mut Value, allow:
         }
         match m.get("content").and_then(|v| v.as_str()) {
             Some(text) => !text.starts_with(USER_SHORTCUT_LANGUAGE_MARKER),
+            None => true,
+        }
+    });
+}
+
+/// Drop the per-user skills system message (`USER_SKILLS_MARKER`)
+/// when the kill-switch is forced (`LLM_ALLOW_USER_SKILLS=false`).
+/// Plan 1796053196518 phase 2. Independent from the other
+/// kill-switches — each matches on its own prefix only.
+pub fn strip_user_skills_if_disabled(forward_body: &mut Value, allow: bool) {
+    if allow {
+        return;
+    }
+    let Some(messages) = forward_body
+        .as_object_mut()
+        .and_then(|o| o.get_mut("messages"))
+        .and_then(|m| m.as_array_mut())
+    else {
+        return;
+    };
+    messages.retain(|m| {
+        let Some(role) = m.get("role").and_then(|v| v.as_str()) else {
+            return true;
+        };
+        if role != "system" {
+            return true;
+        }
+        match m.get("content").and_then(|v| v.as_str()) {
+            Some(text) => !text.starts_with(USER_SKILLS_MARKER),
             None => true,
         }
     });
@@ -585,5 +614,46 @@ mod tests {
                 .iter()
                 .any(|c| c.starts_with(USER_SHORTCUT_LANGUAGE_MARKER))
         );
+    }
+
+    #[test]
+    fn strip_user_skills_if_disabled_removes_only_skills_block() {
+        let mut body = json!({
+            "messages": [
+                { "role": "system", "content": "admin prompt" },
+                { "role": "system", "content": format!("{USER_SKILLS_MARKER} (name — description)" ) },
+                { "role": "system", "content": USER_MEMORIES_MARKER.to_string() },
+                { "role": "user", "content": format!("{USER_SKILLS_MARKER} user-side") },
+            ]
+        });
+        strip_user_skills_if_disabled(&mut body, false);
+        let messages = body["messages"].as_array().expect("messages array");
+        assert_eq!(messages.len(), 3, "only the system skills block is removed");
+        let system_contents: Vec<&str> = messages
+            .iter()
+            .filter(|m| m["role"] == "system")
+            .filter_map(|m| m["content"].as_str())
+            .collect();
+        assert!(system_contents.contains(&"admin prompt"));
+        assert!(
+            system_contents
+                .iter()
+                .any(|c| c.starts_with(USER_MEMORIES_MARKER))
+        );
+        assert!(
+            !system_contents
+                .iter()
+                .any(|c| c.starts_with(USER_SKILLS_MARKER))
+        );
+        assert!(messages.iter().any(|m| {
+            m["role"] == "user"
+                && m["content"]
+                    .as_str()
+                    .is_some_and(|c| c.starts_with(USER_SKILLS_MARKER))
+        }));
+
+        let mut body2 = body.clone();
+        strip_user_skills_if_disabled(&mut body2, true);
+        assert_eq!(body2, body, "allow=true must be a pure no-op");
     }
 }

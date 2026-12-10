@@ -276,41 +276,18 @@ pub(crate) async fn run_tool_loop(
     user_id: uuid::Uuid,
     resolver: Option<Arc<dyn SecretSource>>,
     memory_source: Option<Arc<dyn MemorySource>>,
+    // Plan 1796053196518 phase 2: per-user skills source, attached
+    // to the chat-session `UserContext` so `load_skill` /
+    // `save_skill` can run. `None` when the subsystem is killed.
+    skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
     permission_store: PermissionStore,
-    // Plan 1796470390095: per-user permanently-allowed tools, loaded
-    // once per chat request from the `tool_permissions` table (a clone
-    // of `AuthState.store`). `None` on the `auth.enabled = false`
-    // trust boundary or when the operator kill-switch
-    // `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS=false` is set — the loop
-    // then only honours the in-memory session overrides.
     tool_perms: Option<nagent_db::Db>,
-    // Plan 1791317253718: BM25 pre-selection router. `None`
-    // when agents are disabled; the loop then re-uses the
-    // initial `tools=[]` projection on every round (the
-    // historical behaviour). When `Some`, every round rebuilds
-    // `tools=[]` via [`build_tools_for_round`] so pre-selection
-    // + discovered tools stay authoritative.
     tools_router: Option<Arc<ToolsRouter>>,
-    // Plan 1791317253718: per-session discovered-tools store.
-    // `None` for the integration tests that exercise the loop
-    // without a session binding; the loop falls back to an
-    // empty store so the round-level helper still works.
     discovered_tools: Option<DiscoveredTools>,
-    // Plan 1796759253278: active per-user dev sandbox for this
-    // request, resolved server-side by the proxy. `None` = no
-    // sandbox attached.
     sandbox: Option<SandboxAttachment>,
-    // Plan 1796156438437: optional JSONL tool-call debug log sink.
-    // `None` when `[llm].tool_debug_log_path` is unset — every emit
-    // below is a no-op then.
     tool_debug_log: Option<Arc<ToolDebugLog>>,
 ) {
     let agents = agents.unwrap_or_else(AgentRegistry::empty);
-    // Plan 1796470390095: load the caller's permanent tool grants
-    // once per request — revocation from Settings → Tools therefore
-    // takes effect on the NEXT chat request, no cache invalidation.
-    // A DB error degrades to an empty set (fail-closed: the tool
-    // then just asks again) and is logged.
     let permanent_grants: std::collections::HashSet<String> = match &tool_perms {
         Some(db) if user_id != uuid::Uuid::nil() => db
             .for_user(user_id)
@@ -1049,6 +1026,7 @@ pub(crate) async fn run_tool_loop(
             let services = nagent_agents::ServiceRegistry::empty().into_arc();
             let resolver = resolver.clone();
             let memory_source = memory_source.clone();
+            let skill_source = skill_source.clone();
             let mut ctx = match (chat_session_id, memory_source.clone()) {
                 (Some(sid), Some(mem)) => UserContext::for_chat_session_with_memories(
                     user_id, services, resolver, None, mem, sid,
@@ -1058,6 +1036,9 @@ pub(crate) async fn run_tool_loop(
                 }
                 (None, _) => UserContext::for_tests(user_id, services),
             };
+            // Plan 1796053196518 phase 2: attach the per-user skills
+            // source (same pattern as `set_sandbox` below).
+            ctx.set_skills(skill_source.clone());
             // Plan 1796759253278: attach the active dev sandbox (if
             // any) so the `local_*` tools confine to it and apply
             // the write/exec capability + quota gates.

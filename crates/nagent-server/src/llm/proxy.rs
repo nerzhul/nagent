@@ -32,13 +32,13 @@ use crate::llm::permission::run_permission_intercept;
 use crate::llm::privacy::{
     strip_user_location_if_disabled, strip_user_memories_if_disabled,
     strip_user_reply_language_if_disabled, strip_user_shortcut_language_if_disabled,
-    strip_user_timezone_if_disabled,
+    strip_user_skills_if_disabled, strip_user_timezone_if_disabled,
 };
 use crate::llm::prompt::{
     SANDBOX_PINNED_LOCAL_TOOLS, build_memories_block, build_reply_language_block,
-    build_sandbox_hint, build_shortcut_language_block, inject_default_system_prompt,
-    inject_memories_block, inject_reply_language_block, inject_sandbox_hint,
-    inject_shortcut_language_block,
+    build_sandbox_hint, build_shortcut_language_block, build_skills_block,
+    inject_default_system_prompt, inject_memories_block, inject_reply_language_block,
+    inject_sandbox_hint, inject_shortcut_language_block, inject_skills_block,
 };
 use crate::llm::provider::adapt_request_body;
 use crate::llm::tool_loop::{SandboxAttachment, run_tool_loop};
@@ -87,7 +87,7 @@ pub async fn chat_completions(
     State(app): State<std::sync::Arc<AppState>>,
     State(llm_state): State<ArcLlmState>,
     State(agents): State<OptArcAgentRegistry>,
-    State(_agents_cfg): State<ArcAgentsConfig>,
+    State(agents_cfg): State<ArcAgentsConfig>,
     State(services): State<ArcServices>,
     State(auth_state): State<OptArcAuthState>,
     State(permission_store): State<ArcPermissionStore>,
@@ -226,6 +226,42 @@ pub async fn chat_completions(
                 );
             }
         }
+        // Plan 1796053196518 phase 2: per-user skills block, injected
+        // right after the memories block (same `messages[1]`-stacking
+        // discipline). The source is `None` when the subsystem is
+        // killed, so the inject is skipped silently — the
+        // kill-switch strip below then runs for symmetry.
+        if let Some(skill_src) = llm_state.skill_source.as_ref() {
+            match skill_src.list_enabled(user.id).await {
+                Ok(metas) => {
+                    let last_user_message = forward_body
+                        .get("messages")
+                        .and_then(|m| m.as_array())
+                        .and_then(|msgs| {
+                            msgs.iter()
+                                .rev()
+                                .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
+                        })
+                        .and_then(|m| m.get("content"))
+                        .and_then(|c| c.as_str());
+                    if let Some(block) = build_skills_block(
+                        &metas,
+                        last_user_message,
+                        agents_cfg.skills.max_listed,
+                        agents_cfg.skills.max_block_bytes,
+                    ) {
+                        inject_skills_block(&mut forward_body, &block);
+                    }
+                }
+                Err(e) => {
+                    warn!(
+                        user_id = %user.id,
+                        error = %e,
+                        "failed to list skills for short-term injection; skipping"
+                    );
+                }
+            }
+        }
         // Per-user Shortcut story-writing language (the `language`
         // field of the `shortcut` integration, picked in Settings →
         // Integrations → Shortcut). Injected as a system block so the
@@ -280,14 +316,12 @@ pub async fn chat_completions(
     strip_user_location_if_disabled(&mut forward_body, cfg.allow_user_location);
     strip_user_timezone_if_disabled(&mut forward_body, cfg.allow_user_timezone);
     strip_user_reply_language_if_disabled(&mut forward_body, cfg.allow_user_reply_language);
-    // Plan 1791267136806 §1.5: the fourth kill-switch. When
-    // `LLM_ALLOW_USER_MEMORY=false`, strip the
-    // `USER_MEMORIES_MARKER`-prefixed system message before it
-    // reaches the upstream model. The four kill-switches are
-    // independent; an operator may forbid one without touching
-    // the others.
     strip_user_memories_if_disabled(&mut forward_body, cfg.allow_user_memory);
     strip_user_shortcut_language_if_disabled(&mut forward_body, cfg.allow_user_shortcut_language);
+    // Plan 1796053196518 phase 2: the skills kill-switch. When
+    // `LLM_ALLOW_USER_SKILLS=false`, strip the `USER_SKILLS_MARKER`-
+    // prefixed system message before it reaches the upstream model.
+    strip_user_skills_if_disabled(&mut forward_body, cfg.allow_user_skills);
 
     // Plan 1796759253278: optional per-request dev sandbox. The
     // client sends only the sandbox ID in `body.sandbox`; the key is
@@ -702,6 +736,9 @@ pub async fn chat_completions(
             user_id,
             resolver,
             memory_source,
+            // Plan 1796053196518 phase 2: per-user skills source for
+            // the `load_skill` / `save_skill` agents.
+            llm_state.skill_source.clone(),
             permission_store.0,
             // Plan 1796470390095: permanent tool grants for the
             // bypass check (already gated by the kill-switch when

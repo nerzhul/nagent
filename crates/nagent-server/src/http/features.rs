@@ -182,19 +182,16 @@ pub struct Features {
     /// back to the classic API-token field.
     #[serde(rename = "shortcut_oauth")]
     pub shortcut_oauth_enabled: bool,
-    /// Always `false` (plan 1791998742957): this binary never embeds
-    /// the voice pipeline — the browser must fetch a JWT from
-    /// `GET /api/voice/token` and talk to the external
-    /// `nagent-voice-service`. Kept in the response so the frontend
-    /// has a single code path.
     #[serde(rename = "voice_embedded")]
     pub voice_embedded: bool,
-    /// Per-user dev sandboxes are wired (`state.sandboxes.is_some()`,
-    /// i.e. `[sandboxes].enabled = true` + auth DB, plan
-    /// 1796759253278). The frontend shows the Sandboxes tab and the
-    /// composer sandbox pill only when `true`.
     #[serde(rename = "sandboxes")]
     pub sandboxes_enabled: bool,
+    /// Per-user skills subsystem is wired (`LlmState.skill_source`
+    /// is `Some`, i.e. `[skills].enabled`, `LLM_ALLOW_USER_SKILLS`
+    /// and an auth DB, plan 1796053196518). The frontend hides the
+    /// Settings → Skills tab when `false`.
+    #[serde(rename = "skills")]
+    pub skills_enabled: bool,
 }
 
 impl Features {
@@ -232,6 +229,8 @@ impl Features {
         let chat_messages_enabled = state.chat_messages.is_some();
         // Plan 1796759253278: sandboxes subsystem mounted?
         let sandboxes_enabled = state.sandboxes.is_some();
+        // Plan 1796053196518 phase 2: skills source wired?
+        let skills_enabled = state.llm.as_ref().is_some_and(|l| l.skill_source.is_some());
 
         // `llm_models` is populated only when the proxy is wired.
         // The fetch is bounded by `UPSTREAM_MODELS_TIMEOUT` so a
@@ -306,6 +305,7 @@ impl Features {
             shortcut_oauth_enabled,
             voice_embedded,
             sandboxes_enabled,
+            skills_enabled,
         }
     }
 }

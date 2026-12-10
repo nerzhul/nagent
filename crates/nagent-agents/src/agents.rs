@@ -425,6 +425,67 @@ pub trait MemorySource: Send + Sync {
     async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<(), AgentError>;
 }
 
+/// Per-user skills source (plan 1796053196518 phase 2). Every
+/// method takes the `user_id` first, so a cross-user access is
+/// impossible by construction; the server-side adapter
+/// (`UserDbSkillSource`) scopes the repository with
+/// `store.for_user(user_id)`.
+///
+/// Skills are plaintext user-authored markdown (not a credential,
+/// AGENTS.md §6); the adapter's audit rows carry the skill name
+/// only, never the body.
+#[async_trait]
+pub trait SkillSource: Send + Sync {
+    /// Enabled skills' metadata for `user_id`, in list order — the
+    /// per-round injected block renders these.
+    async fn list_enabled(&self, user_id: Uuid) -> Result<Vec<SkillMeta>, AgentError>;
+
+    /// Full skill for `user_id` + `name`. `Ok(None)` when absent or
+    /// foreign-owned (indistinguishable, like the memory forget).
+    async fn load(&self, user_id: Uuid, name: &str) -> Result<Option<Skill>, AgentError>;
+
+    /// Persist one skill for `user_id`. `SaveSkillOutcome::Conflict`
+    /// when the name is taken and the caller did not ask to
+    /// overwrite.
+    async fn save(&self, user_id: Uuid, skill: SkillWrite) -> Result<SaveSkillOutcome, AgentError>;
+}
+
+/// Metadata of one enabled skill — the per-round block lists
+/// `name — description` pairs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SkillMeta {
+    pub name: String,
+    pub description: String,
+}
+
+/// Full skill row as returned by `load_skill`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Skill {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+}
+
+/// Plaintext write input to [`SkillSource::save`]. Lives at the
+/// agents layer (not under `nagent_db`) for the same layering reason
+/// as [`MemoryWriteRequest`].
+#[derive(Debug, Clone)]
+pub struct SkillWrite {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub enabled: bool,
+    /// `true` replaces an existing skill with the same name.
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveSkillOutcome {
+    Created,
+    Replaced,
+    Conflict,
+}
+
 /// Plaintext input to [`MemorySource::store`].
 ///
 /// Lives at the agents layer (not under `nagent_db`) because the
@@ -700,6 +761,12 @@ pub struct UserContext {
     /// `memory_recall`, `memory_list`, `memory_forget`) reach for
     /// it through [`UserContext::memories`].
     memories: Option<Arc<dyn MemorySource>>,
+    /// Per-user skills source (plan 1796053196518 phase 2), attached
+    /// by the tool loop the same way as `memories`. `None` when the
+    /// subsystem is killed (`SKILLS_ENABLED=false` /
+    /// `LLM_ALLOW_USER_SKILLS=false`); the `load_skill` /
+    /// `save_skill` agents then fail closed.
+    skills: Option<Arc<dyn SkillSource>>,
     cache: crate::agents::credential_cache::SecretCache,
     /// Active chat session id, when the agent was invoked from the
     /// `/v1/chat/completions` tool loop. The id is propagated from
@@ -757,6 +824,7 @@ impl std::fmt::Debug for UserContext {
                 "memories",
                 &self.memories.as_ref().map(|_| "<memory source>"),
             )
+            .field("skills", &self.skills.as_ref().map(|_| "<skill source>"))
             .field("cache_entries", &self.cache.len())
             .field("chat_session_id", &self.chat_session_id)
             .field("invoked_this_turn", &self.invoked_this_turn)
@@ -780,6 +848,7 @@ impl UserContext {
             resolver: Some(resolver),
             sink: None,
             memories: None,
+            skills: None,
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: None,
             invoked_this_turn: Vec::new(),
@@ -803,6 +872,7 @@ impl UserContext {
             resolver: None,
             sink: None,
             memories: None,
+            skills: None,
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: None,
             invoked_this_turn: Vec::new(),
@@ -830,6 +900,7 @@ impl UserContext {
             resolver,
             sink,
             memories: None,
+            skills: None,
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: Some(chat_session_id),
             invoked_this_turn: Vec::new(),
@@ -863,6 +934,7 @@ impl UserContext {
             resolver,
             sink,
             memories: Some(memory_source),
+            skills: None,
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: Some(chat_session_id),
             invoked_this_turn: Vec::new(),
@@ -1039,6 +1111,20 @@ impl UserContext {
     /// confusing 500.
     pub fn memories(&self) -> Option<&dyn MemorySource> {
         self.memories.as_deref()
+    }
+
+    /// Borrow the wired [`SkillSource`] (plan 1796053196518 phase
+    /// 2). `None` when the subsystem is not wired in this context —
+    /// the `load_skill` / `save_skill` agents fail closed.
+    pub fn skills(&self) -> Option<&dyn SkillSource> {
+        self.skills.as_deref()
+    }
+
+    /// Attach the per-user skills source. Called by the LLM tool
+    /// loop right after the context is built (same pattern as
+    /// [`UserContext::set_sandbox`]).
+    pub fn set_skills(&mut self, source: Option<Arc<dyn SkillSource>>) {
+        self.skills = source;
     }
 }
 
@@ -1550,6 +1636,34 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
             Ok(Box::new(memory::MemoryForgetAgent::from_config(
                 cfgs.memory.clone(),
             )))
+        },
+    },
+    // Plan 1796053196518 phase 2: the two skill meta-agents
+    // (`load_skill` read-only / `save_skill` confirm-on-write). Both
+    // are stateless — every call round-trips through
+    // `UserContext::skills()`. When `[skills].enabled = false`
+    // (`SKILLS_ENABLED=false`) the build refuses so the registry
+    // skips them (same warn-and-skip path as an invalid config).
+    #[cfg(feature = "skills-agent")]
+    AgentDescriptor {
+        id: "load_skill",
+        feature: "skills-agent",
+        build: |cfgs, _pool| {
+            if !cfgs.skills.enabled {
+                return Err("skills subsystem disabled (SKILLS_ENABLED=false)".into());
+            }
+            Ok(Box::new(skills::LoadSkillAgent::new()))
+        },
+    },
+    #[cfg(feature = "skills-agent")]
+    AgentDescriptor {
+        id: "save_skill",
+        feature: "skills-agent",
+        build: |cfgs, _pool| {
+            if !cfgs.skills.enabled {
+                return Err("skills subsystem disabled (SKILLS_ENABLED=false)".into());
+            }
+            Ok(Box::new(skills::SaveSkillAgent::new()))
         },
     },
     // Plan 1791317253718: `search_tools` meta-agent. The router
@@ -2346,6 +2460,8 @@ pub mod mcp;
 pub mod memory;
 #[cfg(feature = "read-document-agent")]
 pub mod read_document;
+#[cfg(feature = "skills-agent")]
+pub mod skills;
 #[cfg(feature = "stock-agent")]
 pub mod stock_agent;
 /// Plan 1791317253718: `search_tools` meta-agent. The BM25

@@ -292,6 +292,14 @@ pub struct LlmConfig {
     /// `true` — the user's picker in the integrations drawer is the
     /// primary gate. Independent from the other four flags.
     pub allow_user_shortcut_language: bool,
+    /// Whether the proxy may inject the per-user skills block
+    /// (`USER_SKILLS_MARKER`) and wire the `SkillSource` (plan
+    /// 1796053196518 phase 2). Env var `LLM_ALLOW_USER_SKILLS`,
+    /// TOML key `[llm].allow_user_skills`. Defaults to `true`.
+    /// Independent from the other kill-switches. Consumed by
+    /// `build_skill_source` (no injection when `false`) and by
+    /// `strip_user_skills_if_disabled` (defensive strip).
+    pub allow_user_skills: bool,
     /// Whether users may permanently allow a tool from the approval
     /// card ("Toujours autoriser", plan 1796470390095). When `false`
     /// the tool loop ignores the persisted `tool_permissions` rows
@@ -469,6 +477,7 @@ impl Default for LlmConfig {
             allow_user_reply_language: true,
             allow_user_memory: true,
             allow_user_shortcut_language: true,
+            allow_user_skills: true,
             allow_permanent_tool_permissions: true,
             llm_max_tool_rounds: 64,
             llm_max_auto_continues: 32,
@@ -612,6 +621,12 @@ impl LlmConfig {
             defaults.allow_user_shortcut_language,
             "LLM_ALLOW_USER_SHORTCUT_LANGUAGE",
         )?;
+        let allow_user_skills = resolve_primitive(
+            env_opt("LLM_ALLOW_USER_SKILLS").as_deref(),
+            toml.allow_user_skills,
+            defaults.allow_user_skills,
+            "LLM_ALLOW_USER_SKILLS",
+        )?;
         let allow_permanent_tool_permissions = resolve_primitive(
             env_opt("LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS").as_deref(),
             toml.allow_permanent_tool_permissions,
@@ -743,6 +758,7 @@ impl LlmConfig {
             allow_user_reply_language,
             allow_user_memory,
             allow_user_shortcut_language,
+            allow_user_skills,
             allow_permanent_tool_permissions,
             llm_max_tool_rounds,
             llm_max_auto_continues,
