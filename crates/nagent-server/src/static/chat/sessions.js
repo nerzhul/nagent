@@ -55,8 +55,9 @@ function ensureDiscussionMode() {
 }
 
 export function switchToSession(id) {
-  if (!id || id === chatRuntime.currentSessionId) return;
+  if (!id) return;
   ensureDiscussionMode();
+  if (id === chatRuntime.currentSessionId) return;
 
   const inf = inflight();
   if (inf) inf.controller.abort();
