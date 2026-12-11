@@ -990,7 +990,7 @@ with a tool that has no widget renderer has no widget inset, and so on.
   success **and** on tool error so the prose becomes visible
   regardless of which tool ran.
 - **Deny with reason**: clicking `✕ Refuser` on the
-  inline approval card (or on the legacy `<dialog>` modal) opens a
+  inline approval card opens a
   small popover anchored to the button with three radio choices
   (`Données sensibles` / `Mauvais moment` / `Demander autrement`)
   plus a free-text input (max 500 chars) and `Confirmer le refus` /
@@ -1683,7 +1683,6 @@ few body-level hosts and support modules that must exist before
   <div id="vue-dialog-host"></div>
   <div id="vue-picker-host"></div>
   <div id="integration-editor-host" hidden>…</div>
-  <dialog id="chat-approval-modal">…</dialog>
   <div id="settings-export-host"><dialog id="settings-export-dialog">…</dialog></div>
   <script type="module" src="/static/vue-components.js"></script>
   <script type="module" src="/static/auth.js"></script>

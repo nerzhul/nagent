@@ -2962,3 +2962,64 @@ async fn i18n_keys_used_in_index_html_exist_in_dictionaries() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn composer_queues_messages_instead_of_dropping_them() {
+    // A message typed while a turn is in flight used to be lost: the
+    // textarea was disabled AND the send button was `:hidden`, so the
+    // user had no way to line up the next message. The queue band
+    // above the composer (`chat/queue.js` + `#chat-outbox`) must stay
+    // reachable in both states — a regression here silently stops the
+    // user from queueing, which is indistinguishable from a dead UI.
+    let base = serve_once().await;
+    let composer = reqwest::get(format!("{base}/static/chat-composer-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        composer.contains("id=\"chat-outbox\""),
+        "the composer lost its `#chat-outbox` band; queued messages become invisible"
+    );
+    assert!(
+        composer.contains("enqueueMessage("),
+        "the composer no longer routes a send to `enqueueMessage`; a message typed mid-turn is dropped on the floor"
+    );
+    assert!(
+        !composer.contains(":disabled=\"streamingUi\""),
+        "`#chat-input` is disabled again while streaming — the user cannot type the next message to queue it"
+    );
+    assert!(
+        !composer.contains(
+            "id=\"chat-send\" type=\"submit\" aria-label=\"Send message\" :hidden=\"streamingUi\""
+        ),
+        "`#chat-send` is hidden again while streaming — the only way left to submit a queued message is gone"
+    );
+
+    let queue = reqwest::get(format!("{base}/static/chat/queue.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        queue.contains("store.chat.paused"),
+        "the queue drain no longer waits on a parked approval round; it would send over the round the user is still deciding"
+    );
+    assert!(
+        queue.contains("chatRuntime.inflight"),
+        "the queue drain no longer waits on the in-flight turn; messages would interleave with the active stream"
+    );
+
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        css.contains(".chat-outbox__item") && css.contains(".chat-outbox__drop"),
+        "style.css lost the queue band rules; the band renders as an unstyled list"
+    );
+}

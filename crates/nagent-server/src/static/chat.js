@@ -76,6 +76,7 @@ import {
   setAudioStatus,
   renderStatus,
   setStreamingUi,
+  submitUserTurn,
 } from "/static/chat/stream.js";
 import {
   activeSessionId,
@@ -95,6 +96,7 @@ import {
   refreshAllSettingsUi,
 } from "/static/chat/location.js";
 import { lsGet, lsSet, lsGetBool, lsGetNum } from "/static/chat/prefs.js";
+import { initOutbox } from "/static/chat/queue.js";
 
 export {
   ensureServerSessionId,
@@ -104,6 +106,14 @@ export {
 export { readNagentConfig } from "/static/chat/features.js";
 
 initSlashCommands({ sendTyped });
+
+initOutbox({
+  send: (text) => {
+    const sid = activeSessionId();
+    if (!sid) return Promise.resolve();
+    return submitUserTurn(sid, text);
+  },
+});
 
 Object.assign(chatRuntime.deps, {
   activeSessionId,

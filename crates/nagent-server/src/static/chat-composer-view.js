@@ -1,4 +1,4 @@
-import { ref, watch, nextTick, onMounted, onBeforeUnmount } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 import {
   slashState,
@@ -7,6 +7,8 @@ import {
   applySlashMatch,
   closeSlashMenu,
 } from "/static/chat/slash.js";
+import { outbox, enqueueMessage, removeFromOutbox } from "/static/chat/queue.js";
+import { store } from "/static/store.js";
 
 const SlashMenu = {
   props: ["state"],
@@ -67,6 +69,10 @@ const ComposerView = {
       const t = text.value;
       if (!t.trim()) return;
       text.value = "";
+      if (queuing.value) {
+        enqueueMessage(t);
+        return;
+      }
       document.dispatchEvent(new CustomEvent("nagent:composer-send", {
         detail: { text: t },
       }));
@@ -90,18 +96,34 @@ const ComposerView = {
       if (inputRef.value) updateSlash(inputRef.value);
     };
     const onPick = (p) => applySlashMatch(p);
+    const dropQueued = (id) => removeFromOutbox(id);
+    const queuing = computed(() => streamingUi.value || store.chat.paused);
 
     return {
-      text, streamingUi, inputRef, menuRef,
-      slashState, send, stop, onKey, onInput, onPick,
+      text, streamingUi, inputRef, menuRef, outbox, queuing,
+      slashState, send, stop, onKey, onInput, onPick, dropQueued,
     };
   },
   template: `
+    <div id="chat-outbox" class="chat-outbox" v-if="outbox.items.length">
+      <div class="chat-outbox__head">
+        {{ outbox.items.length }} queued — sending after this turn ends
+      </div>
+      <ul class="chat-outbox__list">
+        <li v-for="item in outbox.items" :key="item.id" class="chat-outbox__item">
+          <span class="chat-outbox__text">{{ item.text }}</span>
+          <button type="button" class="chat-outbox__drop"
+                  :data-outbox-id="item.id"
+                  aria-label="Remove queued message"
+                  title="Remove from the queue"
+                  @click="dropQueued(item.id)">✕</button>
+        </li>
+      </ul>
+    </div>
     <textarea id="chat-input" ref="inputRef" v-model="text" rows="1"
               placeholder="Message… (Enter to send, Ctrl+Enter for newline, Ctrl+Shift+D to talk)"
               title="Enter sends the message. Ctrl+Enter or Shift+Enter inserts a newline. Ctrl+Shift+D toggles voice recording."
               autocomplete="off"
-              :disabled="streamingUi"
               @keydown="onKey" @input="onInput"></textarea>
     <button id="chat-attach-btn" type="button" class="chat-attach-btn"
             aria-label="Attach a document"
@@ -144,7 +166,8 @@ const ComposerView = {
         <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>
       </svg>
     </button>
-    <button id="chat-send" type="submit" aria-label="Send message" :hidden="streamingUi">
+    <button id="chat-send" type="submit" aria-label="Send message"
+            :title="queuing ? 'Queue this message for after the current turn' : 'Send message'">
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
         <path d="M3.4 20.4l17.5-7.5a.5.5 0 0 0 0-.92L3.4 4.6a.5.5 0 0 0-.7.6L4.8 11l10.2 1a.5.5 0 0 1 0 .99L4.8 14l-2.1 5.8a.5.5 0 0 0 .7.6z"
               fill="currentColor"/>

@@ -55,9 +55,7 @@ function closeDenyReasonPopover() {
 
 function openDenyReasonPopover(anchorEl, onConfirm) {
   closeDenyReasonPopover();
-  const host =
-    anchorEl.closest(".chat-approval-card, .chat-approval-modal") ||
-    anchorEl.parentElement;
+  const host = anchorEl.closest(".chat-approval-card") || anchorEl.parentElement;
   if (!host) return;
   const seq = (denyPopoverSeq += 1);
   const popover = document.createElement("div");
@@ -728,59 +726,6 @@ export function sendPermissionDecision(toolCallId, toolName, kind, reason = null
   enqueueTurn(() => streamReply(sid, sentinel));
 }
 
-export function openApprovalModal(prompt, toolCallId, toolName) {
-  const dialog = document.getElementById("chat-approval-modal");
-  if (!dialog) return;
-
-  const titleEl = dialog.querySelector(".chat-approval-modal__title");
-  const bodyEl = dialog.querySelector(".chat-approval-modal__body");
-  if (titleEl) titleEl.textContent = prompt.title;
-  if (bodyEl) bodyEl.textContent = prompt.body;
-
-  const dangerEl = dialog.querySelector(".chat-approval-modal__danger");
-  if (dangerEl) {
-    dangerEl.textContent = prompt.danger;
-  }
-  dialog.classList.add("dialog");
-  dialog.classList.add("chat-approval-modal");
-
-  dialog.dataset.promptTitle = prompt.title;
-  dialog.dataset.promptBody = prompt.body;
-  dialog.dataset.danger = prompt.danger;
-  dialog.querySelector(".chat-approval-modal__tool-name").textContent =
-    toolName;
-  dialog.querySelector(".chat-approval-modal__button--allow").textContent =
-    "✓ Allow";
-  dialog.querySelector(".chat-approval-modal__button--always").textContent =
-    "✓ Always for this session";
-  dialog.querySelector(".chat-approval-modal__button--deny").textContent =
-    "✕ Deny";
-
-  const entry = document.querySelector(
-    `.details.chat-message__tool-entry[data-tool-id="${CSS.escape(toolCallId)}"]`
-  );
-  if (entry) {
-    entry.dataset.state = "pending";
-    dialog.classList.add("dialog");
-  }
-
-  const closeBtn = dialog.querySelector(".chat-approval-modal__button--deny");
-  if (closeBtn) {
-    closeBtn.addEventListener("click", () => {
-      openDenyReasonPopover(closeBtn, (reason) => {
-        dialog.dataset.state = "closed";
-        dialog.classList.remove("dialog");
-        sendPermissionDecision(toolCallId, toolName, "deny", reason || null);
-      });
-    });
-  }
-
-  dialog.addEventListener("click", (e) => {
-    if (e.target === dialog) {
-      sendPermissionDecision(toolCallId, toolName, "deny");
-    }
-  });
-}
 export function applyRoundPaused(evt) {
   const root = document.getElementById("chat-root") || document.body;
   root.dataset.paused = "true";
