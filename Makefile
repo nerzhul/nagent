@@ -29,6 +29,10 @@ debug: ## cargo build --workspace
 run: ## Run the main server locally (web UI + LLM proxy + agents; voice comes from the external voice service).
 	cargo run -p nagent-server --release --features all-agents
 
+.PHONY: run-debug
+run-debug: ## Run the main server locally in debug mode (web UI + LLM proxy + agents; voice comes from the external voice service).
+	cargo run -p nagent-server --features all-agents
+
 .PHONY: voice-run
 voice-run: ## Run the voice service with the real Whisper backend on CPU + Piper TTS (backends are always compiled; needs cmake/libclang + espeak-ng at build time and a whisper model at runtime).
 	cargo run -p nagent-voice-service --release
