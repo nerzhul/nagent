@@ -35,6 +35,12 @@ pub struct BlueprintsConfig {
     pub max_concurrent_runs_per_user: usize,
     /// Run history rows kept per blueprint (oldest pruned).
     pub max_runs_per_blueprint: i64,
+    /// Persisted events kept per run (plan 1797854400000, migration
+    /// 0031); once the cap is hit, new events stop being persisted
+    /// (the live SSE channel is unaffected).
+    pub max_events_per_run: i64,
+    /// Per-artifact body cap (bytes) in `run_artifacts` (same plan).
+    pub max_artifact_bytes: usize,
     /// v2 allowlist of agents callable as `tool.<agent>` graph nodes
     /// (plan 1796658886857 §4.2 P1-2). Exact names or `prefix_*`
     /// wildcards. Default: the read-only sandbox reads, `github_*`,
@@ -62,6 +68,8 @@ impl Default for BlueprintsConfig {
             max_run_seconds: 300,
             max_concurrent_runs_per_user: 2,
             max_runs_per_blueprint: 50,
+            max_events_per_run: 5000,
+            max_artifact_bytes: 1024 * 1024,
             tool_agents: vec![
                 "local_list_files".to_string(),
                 "local_read_file".to_string(),
@@ -138,6 +146,18 @@ impl BlueprintsConfig {
                 toml.max_runs_per_blueprint,
                 defaults.max_runs_per_blueprint,
                 "BLUEPRINTS_MAX_RUNS_PER_BLUEPRINT",
+            )?,
+            max_events_per_run: resolve_primitive(
+                env_opt("BLUEPRINTS_MAX_EVENTS_PER_RUN").as_deref(),
+                toml.max_events_per_run,
+                defaults.max_events_per_run,
+                "BLUEPRINTS_MAX_EVENTS_PER_RUN",
+            )?,
+            max_artifact_bytes: resolve_primitive(
+                env_opt("BLUEPRINTS_MAX_ARTIFACT_BYTES").as_deref(),
+                toml.max_artifact_bytes,
+                defaults.max_artifact_bytes,
+                "BLUEPRINTS_MAX_ARTIFACT_BYTES",
             )?,
             // v2 `tool.*` allowlist — env (comma-separated) wins.
             tool_agents: match env_opt("BLUEPRINTS_TOOL_AGENTS") {

@@ -65,6 +65,7 @@ pub mod passkeys;
 pub mod pending_approvals;
 pub mod pool;
 pub mod preferences;
+pub mod run_events;
 pub mod sandboxes;
 pub mod schedules;
 pub mod sessions;
@@ -90,10 +91,11 @@ pub use types::{
     AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow, GithubCacheRow,
     LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
     NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
-    NewMemoryRequest, NewPasskeyRecord, NewPendingApproval, NewSchedule, NewSkill, NewTask,
-    NewWebhookEvent, PasskeyRecord, PendingApprovalRow, RecentRunRow, SESSION_HASH_BYTES,
-    SESSION_TOKEN_BYTES, ScheduleRow, SessionRecord, SessionSource, SessionTokenHash, SkillRow,
-    TaskRow, ToolPermissionRow, UserCredentialRow, UserPreferences, WebhookEventRow,
+    NewMemoryRequest, NewPasskeyRecord, NewPendingApproval, NewRunArtifact, NewRunEvent,
+    NewSchedule, NewSkill, NewTask, NewWebhookEvent, PasskeyRecord, PendingApprovalRow,
+    RecentRunRow, RunArtifactRow, RunEventRow, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
+    ScheduleRow, SessionRecord, SessionSource, SessionTokenHash, SkillRow, TaskRow,
+    ToolPermissionRow, UserCredentialRow, UserPreferences, WebhookEventRow,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -487,6 +489,14 @@ impl UserDb {
     /// per-row method filters by `user_id` automatically.
     pub fn pending_approvals(&self) -> pending_approvals::ScopedPendingApprovals {
         pending_approvals::PendingApprovals::new(&self.inner.pool).for_user(self.user_id)
+    }
+
+    /// Scoped persisted run events + artifacts (migration 0031, plan
+    /// 1797854400000): every per-row method filters by `user_id`
+    /// automatically, so the `/api/runs/:id/*` routes cannot read
+    /// another user's run log.
+    pub fn run_events(&self) -> run_events::ScopedRunEvents {
+        run_events::RunEvents::new(&self.inner.pool).for_user(self.user_id)
     }
 
     /// Scoped MCP servers (plan 1796030114001 phase 2): `list` /

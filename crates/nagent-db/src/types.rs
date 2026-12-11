@@ -656,6 +656,54 @@ pub struct NewPendingApproval {
     pub args_summary: String,
 }
 
+/// One row of the `run_events` table (migration 0031, plan
+/// 1797854400000): a persisted `RunEvent` of one blueprint run, as
+/// JSON (`{"event": <name>, ...payload}`). `seq` is the per-run
+/// monotonic sequence the poll endpoint (`?after=<seq>`) reads.
+/// Event bodies inherit the existing output caps + redaction — never
+/// a credential (AGENTS.md §6).
+#[derive(Debug, Clone)]
+pub struct RunEventRow {
+    pub id: Uuid,
+    pub run_id: Uuid,
+    pub user_id: Uuid,
+    pub seq: i64,
+    pub ts: DateTime<Utc>,
+    pub event: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewRunEvent {
+    pub run_id: Uuid,
+    pub seq: i64,
+    pub event: String,
+}
+
+/// One row of the `run_artifacts` table (migration 0031): a named run
+/// output (`result.json`, `error.txt`, …). `body` is TEXT in v1 and
+/// capped at insert time by the caller.
+#[derive(Debug, Clone)]
+pub struct RunArtifactRow {
+    pub id: Uuid,
+    pub run_id: Uuid,
+    pub user_id: Uuid,
+    pub name: String,
+    pub kind: String,
+    pub content_type: String,
+    pub size: i64,
+    pub body: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewRunArtifact {
+    pub run_id: Uuid,
+    pub name: String,
+    pub kind: String,
+    pub content_type: String,
+    pub body: String,
+}
+
 /// New row for the `webhook_events` table — one inbound provider
 /// delivery (plan 1796658886857 Axis 3 §3.4 item 1, migration 0024).
 /// The raw payload and the signature are never persisted (AGENTS.md

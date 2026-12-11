@@ -356,52 +356,86 @@ pub struct RunBody {
     /// already carries a sandbox; always ownership-checked.
     #[serde(default)]
     pub sandbox_id: Option<uuid::Uuid>,
+    /// Plan 1797854400000 phase 2 (H6): when true, return `202` + a
+    /// JSON run handle instead of the SSE stream, and take a
+    /// background (not interactive) run slot.
+    #[serde(default)]
+    pub async_mode: bool,
 }
 
-fn run_event_to_sse(event: &RunEvent) -> String {
-    let (event_name, data) = match event {
-        RunEvent::RunStarted { run_id } => (
-            "run_started",
-            json!({ "run_id": run_id.to_string() }).to_string(),
-        ),
+/// `?async=1` query alias for callers that cannot set a body field
+/// (plan 1797854400000 phase 2).
+#[derive(Debug, Deserialize)]
+pub struct AsyncQuery {
+    #[serde(rename = "async")]
+    pub async_mode: Option<String>,
+}
+
+impl AsyncQuery {
+    fn wants_async(&self) -> bool {
+        matches!(self.async_mode.as_deref(), Some("1") | Some("true"))
+    }
+}
+
+/// One `RunEvent` as `(sse event name, JSON payload)` — shared by the
+/// SSE mapper and the persisted event log (plan 1797854400000), so
+/// both surfaces always agree on the wire shape.
+fn run_event_parts(event: &RunEvent) -> (&'static str, Value) {
+    match event {
+        RunEvent::RunStarted { run_id } => ("run_started", json!({ "run_id": run_id.to_string() })),
         RunEvent::NodeAwaitingApproval {
             node_id,
             agent,
             preview,
         } => (
             "node_awaiting_approval",
-            json!({ "node_id": node_id, "agent": agent, "preview": preview }).to_string(),
+            json!({ "node_id": node_id, "agent": agent, "preview": preview }),
         ),
         RunEvent::NodeStarted { node_id, node_type } => (
             "node_started",
-            json!({ "node_id": node_id, "node_type": node_type }).to_string(),
+            json!({ "node_id": node_id, "node_type": node_type }),
         ),
         RunEvent::NodeOutput { node_id, output } => (
             "node_output",
-            json!({ "node_id": node_id, "text": output.text, "meta": output.meta }).to_string(),
+            json!({ "node_id": node_id, "text": output.text, "meta": output.meta }),
         ),
         RunEvent::NodeSkipped { node_id, reason } => (
             "node_skipped",
-            json!({ "node_id": node_id, "reason": reason }).to_string(),
+            json!({ "node_id": node_id, "reason": reason }),
         ),
-        RunEvent::NodeError { node_id, error } => (
-            "node_error",
-            json!({ "node_id": node_id, "error": error }).to_string(),
-        ),
+        RunEvent::NodeError { node_id, error } => {
+            ("node_error", json!({ "node_id": node_id, "error": error }))
+        }
         RunEvent::RunFinished { result } => (
             "run_finished",
             json!({
                 "outputs": result.outputs.iter().map(|(k, v)| (k.clone(), json!({ "text": v.text, "meta": v.meta }))).collect::<serde_json::Map<String, Value>>(),
                 "warnings": result.warnings,
-            })
-            .to_string(),
+            }),
         ),
-        RunEvent::RunFailed { error } => (
-            "run_failed",
-            json!({ "error": error }).to_string(),
-        ),
-    };
+        RunEvent::RunFailed { error } => ("run_failed", json!({ "error": error })),
+    }
+}
+
+fn run_event_to_sse(event: &RunEvent) -> String {
+    let (event_name, data) = run_event_parts(event);
     format!("event: {event_name}\ndata: {data}\n\n")
+}
+
+/// Persisted form of one event (plan 1797854400000): the event name
+/// merged into the payload object, stored as one JSON document.
+fn run_event_json(event: &RunEvent) -> Value {
+    let (name, data) = run_event_parts(event);
+    let mut obj = match data {
+        Value::Object(m) => m,
+        other => {
+            let mut m = serde_json::Map::new();
+            m.insert("data".into(), other);
+            m
+        }
+    };
+    obj.insert("event".into(), Value::String(name.to_string()));
+    Value::Object(obj)
 }
 
 pub async fn run_blueprint_handler(
@@ -409,6 +443,7 @@ pub async fn run_blueprint_handler(
     AxumExtension(user): AxumExtension<AuthUser>,
     headers: axum::http::HeaderMap,
     Path(path): Path<NamePath>,
+    axum::extract::Query(query): axum::extract::Query<AsyncQuery>,
     Json(body): Json<RunBody>,
 ) -> Result<Response, AuthError> {
     check_csrf(&headers, &user)?;
@@ -480,7 +515,17 @@ pub async fn run_blueprint_handler(
             None => None,
         },
     };
-    spawn_run(&store, &user, &bp, &row, graph, body.inputs, sandbox).await
+    spawn_run(
+        &store,
+        &user,
+        &bp,
+        &row,
+        graph,
+        body.inputs,
+        sandbox,
+        body.async_mode || query.wants_async(),
+    )
+    .await
 }
 
 /// Handle of a started run: the persisted row id plus the event
@@ -621,6 +666,11 @@ pub(crate) async fn execute_run(
     }
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(64);
+    // Plan 1797854400000 phase 1: the same events are persisted to
+    // `run_events` (dual-write) so headless callers can poll them; the
+    // SSE channel stays the live path and persistence failure never
+    // fails the run.
+    let (persist_tx, persist_rx) = tokio::sync::mpsc::channel::<RunEvent>(64);
     let store2 = store.clone();
     let runtime = bp.runtime.clone();
     let engine = bp.engine.clone();
@@ -630,6 +680,32 @@ pub(crate) async fn execute_run(
     let source_owned = source.to_string();
 
     tokio::spawn(async move {
+        let persist_store = store2.clone();
+        let persist_cfg = cfg.clone();
+        tokio::spawn(async move {
+            let mut persist_rx = persist_rx;
+            let mut seq: i64 = 0;
+            while let Some(ev) = persist_rx.recv().await {
+                if seq >= persist_cfg.max_events_per_run {
+                    break;
+                }
+                seq += 1;
+                let body = run_event_json(&ev).to_string();
+                if let Err(e) = persist_store
+                    .for_user(user_id)
+                    .run_events()
+                    .append(nagent_db::NewRunEvent {
+                        run_id,
+                        seq,
+                        event: body,
+                    })
+                    .await
+                {
+                    tracing::warn!(run_id = %run_id, seq, error = %e, "run event persist failed");
+                }
+            }
+        });
+
         let _permit = permit;
         let deadline = std::time::Instant::now() + Duration::from_secs(cfg.max_run_seconds);
         let ctx = nagent_blueprints::RunCtx {
@@ -652,6 +728,7 @@ pub(crate) async fn execute_run(
         let emit = |event: RunEvent| {
             let frame = run_event_to_sse(&event);
             let _ = tx.try_send(Ok(Bytes::from(frame)));
+            let _ = persist_tx.try_send(event);
         };
         let outcome = tokio::time::timeout(
             Duration::from_secs(cfg.max_run_seconds),
@@ -684,6 +761,53 @@ pub(crate) async fn execute_run(
             .blueprints()
             .finish_run(run_id, status, result_json.as_deref(), error.as_deref())
             .await;
+        // Plan 1797854400000 phase 1: persist the run outcome as
+        // artifacts (`result.json` / `error.txt`), capped; a failure
+        // here is logged only — the run row already carries it.
+        {
+            let cap = cfg.max_artifact_bytes;
+            let artifacts: Vec<(String, String, String, Option<String>)> = vec![
+                (
+                    "result.json".to_string(),
+                    "result".to_string(),
+                    "application/json".to_string(),
+                    result_json.clone(),
+                ),
+                (
+                    "error.txt".to_string(),
+                    "error".to_string(),
+                    "text/plain; charset=utf-8".to_string(),
+                    error.clone(),
+                ),
+            ];
+            for (name, kind, content_type, body) in artifacts {
+                if let Some(body) = body {
+                    let capped = if body.len() > cap {
+                        let mut cut = cap;
+                        while !body.is_char_boundary(cut) {
+                            cut -= 1;
+                        }
+                        format!("{}… (truncated)", &body[..cut])
+                    } else {
+                        body
+                    };
+                    if let Err(e) = store2
+                        .for_user(user_id)
+                        .run_events()
+                        .put_artifact(nagent_db::NewRunArtifact {
+                            run_id,
+                            name,
+                            kind,
+                            content_type,
+                            body: capped,
+                        })
+                        .await
+                    {
+                        tracing::warn!(run_id = %run_id, error = %e, "run artifact persist failed");
+                    }
+                }
+            }
+        }
         // Plan 1797854580000 phase 3: prune keeps the run rows' cap
         // as before, and each pruned run's worktree is removed from
         // disk (best effort, logged only).
@@ -859,7 +983,11 @@ async fn deliver_chat_report(rep: ChatReport<'_>) {
 }
 
 /// SSE wrapper over [`execute_run`]: acquires an interactive run slot
-/// and streams the events back to the browser.
+/// and streams the events back to the browser. With `async_mode`
+/// (plan 1797854400000 phase 2) the caller gets a `202` + JSON run
+/// handle instead, on a background slot, and polls
+/// `GET /api/runs/:id/events`.
+#[allow(clippy::too_many_arguments)]
 async fn spawn_run(
     store: &nagent_db::Db,
     user: &AuthUser,
@@ -868,8 +996,14 @@ async fn spawn_run(
     graph: Graph,
     inputs: HashMap<String, String>,
     sandbox: Option<crate::sandboxes::ResolvedSandbox>,
+    async_mode: bool,
 ) -> Result<Response, AuthError> {
-    let permit = match bp.run_slots.clone().try_acquire_owned() {
+    let slots = if async_mode {
+        &bp.bg_run_slots
+    } else {
+        &bp.run_slots
+    };
+    let permit = match slots.clone().try_acquire_owned() {
         Ok(p) => p,
         Err(_) => {
             return Err(AuthError::RateLimited {
@@ -881,6 +1015,19 @@ async fn spawn_run(
         store, user.id, bp, row, graph, inputs, "manual", None, permit, sandbox,
     )
     .await?;
+    if async_mode {
+        let run_id = handle.run_id;
+        drop(handle.events);
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "run_id": run_id.to_string(),
+                "status": "running",
+                "events_url": format!("/api/runs/{run_id}/events"),
+            })),
+        )
+            .into_response());
+    }
     let mut rx = handle.events;
     let stream = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx));
     Response::builder()
@@ -1717,6 +1864,7 @@ pub async fn run_task_handler(
     AxumExtension(user): AxumExtension<AuthUser>,
     headers: axum::http::HeaderMap,
     Path(path): Path<NamePath>,
+    axum::extract::Query(query): axum::extract::Query<AsyncQuery>,
 ) -> Result<Response, AuthError> {
     check_csrf(&headers, &user)?;
     let bp = blueprints_state(&state)?.clone();
@@ -1741,6 +1889,7 @@ pub async fn run_task_handler(
         resolved.graph,
         resolved.inputs,
         resolved.sandbox,
+        query.wants_async(),
     )
     .await
 }
@@ -1875,6 +2024,273 @@ pub(crate) fn record_audit(store: &nagent_db::Db, user_id: uuid::Uuid, kind: &st
     });
 }
 
+// ---- global run-id addressed read API (plan 1797854400000 phase 3, H6) ----
+//
+// `/api/runs/:run_id/*` lets an external agent drive a run without
+// knowing the blueprint name: poll events, fetch artifacts, decide
+// parked approvals. All routes sit on the auth-protected subtree
+// (RequireAuth + CSRF on mutations) and are `for_user`-scoped;
+// cross-user → invisible 404.
+
+#[derive(Debug, Deserialize)]
+pub struct RunIdPath {
+    pub run_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EventsQuery {
+    pub after: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+async fn run_by_id(
+    store: &nagent_db::Db,
+    user_id: uuid::Uuid,
+    run_id: &str,
+) -> Result<nagent_db::BlueprintRunRow, AuthError> {
+    let run_uuid =
+        uuid::Uuid::parse_str(run_id).map_err(|_| AuthError::BadRequest("bad run id".into()))?;
+    store
+        .for_user(user_id)
+        .blueprints()
+        .get_run_by_id(run_uuid)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)
+}
+
+/// `GET /api/runs/:run_id` — the run row plus events/artifacts/
+/// pending-approvals counts (the poll envelope).
+pub async fn global_get_run_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RunIdPath>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let run = run_by_id(&store, user.id, &path.run_id).await?;
+    let events_count = store
+        .for_user(user.id)
+        .run_events()
+        .count(run.id)
+        .await
+        .map_err(AuthError::from)?;
+    let artifacts = store
+        .for_user(user.id)
+        .run_events()
+        .list_artifacts(run.id)
+        .await
+        .map_err(AuthError::from)?;
+    let artifact_list: Vec<Value> = artifacts
+        .iter()
+        .map(|a| {
+            json!({
+                "name": a.name,
+                "kind": a.kind,
+                "content_type": a.content_type,
+                "size": a.size,
+                "created_at": a.created_at.to_rfc3339(),
+            })
+        })
+        .collect();
+    let pending = store
+        .for_user(user.id)
+        .pending_approvals()
+        .list(Some(nagent_db::pending_approvals::STATUS_PENDING), 200)
+        .await
+        .map_err(AuthError::from)?
+        .into_iter()
+        .filter(|r| r.run_id == run.id)
+        .count();
+    let mut body = run_to_json(&run);
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("events_count".into(), json!(events_count));
+        obj.insert("artifacts".into(), Value::Array(artifact_list));
+        obj.insert("pending_approvals".into(), json!(pending));
+    }
+    Ok(Json(json!({ "data": body })).into_response())
+}
+
+/// `GET /api/runs/:run_id/events?after=<seq>&limit=<n>` — the poll
+/// contract: persisted events with `seq > after`, ascending, capped
+/// (default 200, max 1000).
+pub async fn global_list_events_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RunIdPath>,
+    axum::extract::Query(q): axum::extract::Query<EventsQuery>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let run = run_by_id(&store, user.id, &path.run_id).await?;
+    let after = q.after.unwrap_or(0);
+    let limit = q.limit.unwrap_or(200).clamp(1, 1000);
+    let rows = store
+        .for_user(user.id)
+        .run_events()
+        .list_after(run.id, after, limit)
+        .await
+        .map_err(AuthError::from)?;
+    let data: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "seq": r.seq,
+                "ts": r.ts.to_rfc3339(),
+                "event": serde_json::from_str::<Value>(&r.event).unwrap_or(Value::String(r.event.clone())),
+            })
+        })
+        .collect();
+    let count = data.len();
+    Ok(Json(json!({ "data": data, "count": count })).into_response())
+}
+
+/// `GET /api/runs/:run_id/artifacts` — artifact metadata list (no bodies).
+pub async fn global_list_artifacts_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RunIdPath>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let run = run_by_id(&store, user.id, &path.run_id).await?;
+    let rows = store
+        .for_user(user.id)
+        .run_events()
+        .list_artifacts(run.id)
+        .await
+        .map_err(AuthError::from)?;
+    let data: Vec<Value> = rows
+        .iter()
+        .map(|a| {
+            json!({
+                "name": a.name,
+                "kind": a.kind,
+                "content_type": a.content_type,
+                "size": a.size,
+                "created_at": a.created_at.to_rfc3339(),
+            })
+        })
+        .collect();
+    let count = data.len();
+    Ok(Json(json!({ "data": data, "count": count })).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ArtifactPath {
+    pub run_id: String,
+    pub name: String,
+}
+
+/// `GET /api/runs/:run_id/artifacts/:name` — download one artifact
+/// with its stored content type. Bodies are capped at write time
+/// (`max_artifact_bytes`); the read re-caps defensively.
+pub async fn global_get_artifact_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<ArtifactPath>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let run = run_by_id(&store, user.id, &path.run_id).await?;
+    let artifact = store
+        .for_user(user.id)
+        .run_events()
+        .get_artifact(run.id, &path.name)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let cap = blueprints_state(&state)?.cfg.max_artifact_bytes;
+    let body = if artifact.body.len() > cap {
+        artifact.body.chars().take(cap).collect::<String>()
+    } else {
+        artifact.body
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(axum::http::header::CONTENT_TYPE, artifact.content_type)
+        .header(axum::http::header::CACHE_CONTROL, "no-cache")
+        .body(Body::from(body))
+        .map_err(|e| AuthError::Internal(format!("artifact response: {e}")))
+}
+
+/// `GET /api/runs/:run_id/approvals` — parked approvals of this run.
+pub async fn global_list_approvals_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RunIdPath>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let run = run_by_id(&store, user.id, &path.run_id).await?;
+    let rows = store
+        .for_user(user.id)
+        .pending_approvals()
+        .list(None, 200)
+        .await
+        .map_err(AuthError::from)?;
+    let data: Vec<Value> = rows
+        .into_iter()
+        .filter(|r| r.run_id == run.id)
+        .map(|r| approval_to_json(&r))
+        .collect();
+    let count = data.len();
+    Ok(Json(json!({ "data": data, "count": count })).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RunApprovalPath {
+    pub run_id: String,
+    pub approval_id: String,
+}
+
+/// `POST /api/runs/:run_id/approvals/:approval_id` — decide a parked
+/// approval without knowing the blueprint name (alias of the
+/// per-blueprint decide handler, plan 1797854400000 phase 3).
+pub async fn global_decide_approval_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<RunApprovalPath>,
+    Json(body): Json<ApprovalDecisionBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    use nagent_db::pending_approvals::{STATUS_APPROVED, STATUS_DENIED};
+    let status = match body.decision.as_str() {
+        "approved" => STATUS_APPROVED,
+        "denied" => STATUS_DENIED,
+        _ => {
+            return Err(AuthError::BadRequest(
+                "decision must be `approved` or `denied`".into(),
+            ));
+        }
+    };
+    let bp = blueprints_state(&state)?.clone();
+    let store = auth_store(&state)?;
+    let run = run_by_id(&store, user.id, &path.run_id).await?;
+    let approval_id = uuid::Uuid::parse_str(&path.approval_id)
+        .map_err(|_| AuthError::BadRequest("bad approval id".into()))?;
+    let rows = store
+        .for_user(user.id)
+        .pending_approvals()
+        .list(None, 200)
+        .await
+        .map_err(AuthError::from)?;
+    if !rows
+        .iter()
+        .any(|r| r.id == approval_id && r.run_id == run.id)
+    {
+        return Err(AuthError::NotFound);
+    }
+    let decided = store
+        .for_user(user.id)
+        .pending_approvals()
+        .decide(approval_id, status)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::Conflict(
+            "approval is not pending (already decided)".into(),
+        ))?;
+    bp.approvals.resolve(approval_id, status == STATUS_APPROVED);
+    record_audit(&store, user.id, "blueprint_approval_decided");
+    Ok(Json(approval_to_json(&decided)).into_response())
+}
+
 pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let _ = state;
     Router::new()
@@ -1923,4 +2339,22 @@ pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/api/tasks/:name/blueprint", get(task_blueprint_handler))
         .route("/api/tasks/:name/run", post(run_task_handler))
+        .route("/api/runs/:run_id", get(global_get_run_handler))
+        .route("/api/runs/:run_id/events", get(global_list_events_handler))
+        .route(
+            "/api/runs/:run_id/artifacts",
+            get(global_list_artifacts_handler),
+        )
+        .route(
+            "/api/runs/:run_id/artifacts/:name",
+            get(global_get_artifact_handler),
+        )
+        .route(
+            "/api/runs/:run_id/approvals",
+            get(global_list_approvals_handler),
+        )
+        .route(
+            "/api/runs/:run_id/approvals/:approval_id",
+            post(global_decide_approval_handler),
+        )
 }

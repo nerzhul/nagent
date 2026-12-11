@@ -268,10 +268,10 @@ PUT    /api/blueprints/:name                    → replace (re-validates the gr
 DELETE /api/blueprints/:name                    → 204
 POST   /api/blueprints/:name/duplicate          → {name} → 201
 GET    /api/blueprints/meta/node-types          → palette descriptors
-POST   /api/blueprints/:name/run                → SSE run stream, body {"inputs": {node_id: text}}
+POST   /api/blueprints/:name/run                → SSE run stream, body {"inputs": {node_id: text}} ("async_mode": true → 202 JSON)
 GET    /api/blueprints/:name/runs               → run history
 GET    /api/blueprints/:name/runs/:run_id       → one run
-DELETE /api/blueprints/:name/runs/:run_id       → delete one run
+DELETE /api/blueprints/:name/runs/:run_id       → delete one run (cascades its events + artifacts)
 GET    /api/blueprints/:name/runs/:run_id/diff  → read-only diff of the run's repo (?repo=&base=&format=json|patch)
 GET    /api/blueprints/:name/runs/:run_id/ci    → CI summary of the run's head sha (?repo=&sha=&refresh=)
 GET    /api/blueprints/:name/runs/:run_id/approvals            → parked tool approvals of the run
@@ -282,7 +282,28 @@ POST   /api/tasks                               → {name, blueprint} → 201
 PUT    /api/tasks/:name                         → rename / re-point blueprint
 DELETE /api/tasks/:name                         → 204 (the blueprint itself is untouched)
 GET    /api/tasks/:name/blueprint               → the referenced blueprint
+
+GET    /api/runs/:run_id                        → run row + events_count + artifacts + pending_approvals
+GET    /api/runs/:run_id/events?after=<seq>&limit=<n>  → persisted run events (poll; default limit 200, max 1000)
+GET    /api/runs/:run_id/artifacts              → artifact metadata list
+GET    /api/runs/:run_id/artifacts/:name        → download one artifact (stored content type)
+GET    /api/runs/:run_id/approvals              → parked approvals of the run
+POST   /api/runs/:run_id/approvals/:id          → decide one ({decision})
 ```
+
+Async runs + run log (plan 1797854400000, H6): with `"async_mode": true`
+in the body or `?async=1` on the POST, `POST /api/blueprints/:name/run`
+(and `POST /api/tasks/:name/run`) answers `202` with
+`{run_id, status, events_url}` on a **background** slot instead of
+holding the SSE stream open; the SSE default is unchanged. Every run
+event is dual-written to `run_events` (migration `0031`, per-run
+monotonic `seq`, capped at `max_events_per_run`) and the run outcome to
+`run_artifacts` (`result.json` / `error.txt`, capped at
+`max_artifact_bytes`), so any external client can poll
+`GET /api/runs/:run_id/events?after=<seq>` and decide parked approvals
+without knowing the blueprint name. Persistence failure is logged and
+never fails the run; events and artifacts share the run row's lifecycle
+(delete/prune cascade).
 
 A blueprint `name` (and a task `name`) is a slug:
 `[a-z0-9][a-z0-9-_]{0,40}`.

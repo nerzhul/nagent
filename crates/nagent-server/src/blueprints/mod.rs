@@ -23,8 +23,13 @@ pub struct BlueprintsState {
     pub store: nagent_db::Db,
     pub cfg: BlueprintsConfig,
     pub runtime: Arc<runtime::ServerRuntime>,
-    /// Per-user concurrent run slots.
+    /// Per-user concurrent run slots (interactive SSE runs).
     pub run_slots: Arc<tokio::sync::Semaphore>,
+    /// Background slots for non-interactive async runs
+    /// (`async_mode`, plan 1797854400000 phase 2) — the same
+    /// interactive/background split the scheduler has, so a polling
+    /// external agent cannot starve the browser's runs.
+    pub bg_run_slots: Arc<tokio::sync::Semaphore>,
     pub engine: nagent_blueprints::Engine,
     /// Parked `tool.*` approvals waiting on the approve/deny endpoint.
     pub approvals: Arc<approvals::RunApprovalRegistry>,
@@ -104,6 +109,9 @@ pub fn build_blueprints_state(
         cfg: cfg.clone(),
         runtime,
         run_slots: Arc::new(tokio::sync::Semaphore::new(
+            cfg.max_concurrent_runs_per_user.max(1),
+        )),
+        bg_run_slots: Arc::new(tokio::sync::Semaphore::new(
             cfg.max_concurrent_runs_per_user.max(1),
         )),
         engine,

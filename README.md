@@ -1353,6 +1353,8 @@ Equivalent env vars (env always wins over TOML):
 | `max_run_seconds` | `BLUEPRINTS_MAX_RUN_SECONDS` |
 | `max_concurrent_runs_per_user` | `BLUEPRINTS_MAX_CONCURRENT_RUNS` |
 | `max_runs_per_blueprint` | `BLUEPRINTS_MAX_RUNS_PER_BLUEPRINT` |
+| `max_events_per_run` | `BLUEPRINTS_MAX_EVENTS_PER_RUN` |
+| `max_artifact_bytes` | `BLUEPRINTS_MAX_ARTIFACT_BYTES` |
 | `tool_agents` | `BLUEPRINTS_TOOL_AGENTS` (comma-separated) |
 
 Blueprints are per-user, so the subsystem is mounted only when

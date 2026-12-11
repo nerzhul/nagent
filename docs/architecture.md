@@ -500,7 +500,9 @@ chat session > none**, and threaded into the per-run `UserContext`
 `schema` so the editor can render an args form, plus a palette `hint`
 truncated to 80 chars),
 `POST /api/blueprints/:name/run` (SSE run stream; v2 frames
-`run_started` / `node_awaiting_approval` for parked `tool.*` nodes),
+`run_started` / `node_awaiting_approval` for parked `tool.*` nodes; with
+`"async_mode": true` or `?async=1` the same POST returns `202` + a JSON
+run handle on a background slot — plan 1797854400000 H6),
 `GET/DELETE …/runs[/:run_id]`,
 `GET …/runs/:run_id/diff?repo=&base=&format=json|patch` (read-only diff
 of the run's sandbox repo via `blueprint_runs.sandbox_id`, migration
@@ -511,7 +513,12 @@ exists),
 head sha, pure GitHub pass-through, no server-side CI state, plan
 1797854580000 phase 4),
 `GET/POST …/runs/:run_id/approvals[/:approval_id]` (list/decide parked
-tool approvals, plan 1796658886857 §4.2 P1-2), and `/api/tasks*` CRUD plus
+tool approvals, plan 1796658886857 §4.2 P1-2), the run-id-addressed
+headless read surface `GET /api/runs/:run_id` + `/events?after=&limit=` +
+`/artifacts[/:name]` + `/approvals[/:approval_id]` (plan 1797854400000
+H6, migration `0031` `run_events` / `run_artifacts`, dual-written from
+the run's event stream and cascaded on run delete/prune), and
+`/api/tasks*` CRUD plus
 `GET /api/tasks/:name/blueprint` and `POST /api/tasks/:name/run` (SSE
 run with the task's stored `params`: `input.text` entries become
 run-time overrides, other `input.*` entries are merged into the node

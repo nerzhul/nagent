@@ -1174,6 +1174,12 @@ pub struct TomlBlueprintsConfig {
     pub max_run_seconds: Option<u64>,
     pub max_concurrent_runs_per_user: Option<usize>,
     pub max_runs_per_blueprint: Option<i64>,
+    /// Persisted run events kept per run (plan 1797854400000,
+    /// migration 0031); `BLUEPRINTS_MAX_EVENTS_PER_RUN` env wins.
+    pub max_events_per_run: Option<i64>,
+    /// Per-artifact body cap in `run_artifacts` (same plan);
+    /// `BLUEPRINTS_MAX_ARTIFACT_BYTES` env wins.
+    pub max_artifact_bytes: Option<usize>,
     /// v2 allowlist of agents callable as `tool.<agent>` nodes
     /// (plan 1796658886857 §4.2 P1-2); `BLUEPRINTS_TOOL_AGENTS` env wins.
     pub tool_agents: Option<Vec<String>>,
@@ -1260,6 +1266,8 @@ fn merge_toml_blueprints(
                 .max_concurrent_runs_per_user
                 .or(e.max_concurrent_runs_per_user),
             max_runs_per_blueprint: l.max_runs_per_blueprint.or(e.max_runs_per_blueprint),
+            max_events_per_run: l.max_events_per_run.or(e.max_events_per_run),
+            max_artifact_bytes: l.max_artifact_bytes.or(e.max_artifact_bytes),
             tool_agents: l.tool_agents.clone().or(e.tool_agents.clone()),
         }),
     }
