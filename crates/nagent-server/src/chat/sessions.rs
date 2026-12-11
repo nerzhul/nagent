@@ -283,6 +283,34 @@ pub async fn delete_handler(
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
+/// `POST /v1/chat/session/:sid/compact` — flag the session so its
+/// next chat turn compacts the history once, regardless of
+/// `auto_compact_threshold_pct`. This is the context pill's one-click
+/// action when `context_usage` reports `suggest_compact`. CSRF on
+/// the mutation; the `(user, session)` binding is verified through
+/// `touch_and_verify`, so a foreign session is an indistinguishable
+/// 404/503 like every other per-session route.
+pub async fn compact_handler(
+    axum::extract::State(state): axum::extract::State<crate::ChatSessionsState>,
+    axum::Extension(user): axum::Extension<crate::auth::session::AuthUser>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(path): axum::extract::Path<SidPath>,
+    compact_requests: crate::state::CompactRequests,
+) -> Result<axum::response::Response, RouteError> {
+    crate::auth::middleware::check_csrf(&headers, &user).map_err(|_| RouteError::Forbidden)?;
+    let sid = uuid::Uuid::parse_str(&path.sid)
+        .map_err(|_| RouteError::Chat(ChatSessionError::NotFound))?;
+    state.sessions.touch_and_verify(sid, user.id).await?;
+    if let Ok(mut set) = compact_requests.lock() {
+        set.insert(sid);
+    }
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        axum::Json(serde_json::json!({ "ok": true })),
+    )
+        .into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

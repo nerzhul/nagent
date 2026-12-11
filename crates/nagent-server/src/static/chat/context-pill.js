@@ -17,6 +17,27 @@ function toneFor(pct) {
   return "neutral";
 }
 
+async function requestCompact(el) {
+  if (el?.dataset.suggest !== "1") return;
+  try {
+    const { getServerSessionId } = await import("/static/chat/server-sync.js");
+    const sid = await getServerSessionId();
+    if (!sid) return;
+    const csrf = window.nagentAuth?.csrfHeaders?.() || {};
+    await fetch(`/v1/chat/session/${encodeURIComponent(sid)}/compact`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...csrf },
+      body: "{}",
+    });
+  } catch (_e) {}
+}
+
+function wireCompactClick(el) {
+  if (el.__nagentCompactWired) return;
+  el.__nagentCompactWired = true;
+  el.addEventListener("click", () => requestCompact(el));
+}
+
 export function setContextUsage(usage) {
   const el = pill();
   if (!el || !usage) return;
@@ -25,6 +46,7 @@ export function setContextUsage(usage) {
   const window = Number.isFinite(Number(usage.window)) ? Number(usage.window) : null;
   const pct = Number.isFinite(Number(usage.pct)) ? Number(usage.pct) : null;
   const estimated = Boolean(usage.estimated);
+  const suggest = Boolean(usage.suggest_compact);
 
   const prefix = estimated ? "~" : "";
   let text = `ctx ${prefix}${formatTokens(promptTokens)}`;
@@ -36,10 +58,15 @@ export function setContextUsage(usage) {
   const fill = pillFill();
   if (fill) fill.style.width = `${pct == null ? 0 : Math.max(0, Math.min(100, pct))}%`;
   el.dataset.tone = toneFor(pct);
+  el.dataset.suggest = suggest ? "1" : "0";
+  el.style.cursor = suggest ? "pointer" : "";
   el.hidden = false;
-  el.title = estimated
-    ? "Estimated from message size: the upstream reports no token usage."
-    : "Context window used by the last round";
+  el.title = suggest
+    ? "Context near the limit: click to compact the history now."
+    : estimated
+      ? "Estimated from message size: the upstream reports no token usage."
+      : "Context window used by the last round";
+  wireCompactClick(el);
 }
 
 export function clearContextUsage() {
@@ -47,6 +74,8 @@ export function clearContextUsage() {
   if (!el) return;
   el.hidden = true;
   el.removeAttribute("data-tone");
+  el.removeAttribute("data-suggest");
+  el.style.cursor = "";
   const label = pillText();
   if (label) label.textContent = "";
   const fill = pillFill();

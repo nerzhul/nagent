@@ -386,22 +386,27 @@ pub(crate) fn sse_tool_result_needs_approval(
 ///
 /// `pct` is absent when the window is unknown (the UI then shows tokens
 /// only), and `estimated` marks a value derived from `chars / 4` because
-/// the upstream reported no usage of its own.
+/// the upstream reported no usage of its own. `suggest_compact` is set
+/// when `pct` reaches `warn_pct` so the UI can offer a one-click
+/// compaction (plan: context-optimization, `[llm].context_warn_pct`).
 pub(crate) fn sse_context_usage_event(
     prompt_tokens: u64,
     completion_tokens: Option<u64>,
     window: Option<u64>,
     estimated: bool,
+    warn_pct: u32,
 ) -> String {
     let pct = window
         .filter(|w| *w > 0)
         .map(|w| ((prompt_tokens as f64 / w as f64) * 100.0).round() as u64);
+    let suggest_compact = pct.is_some_and(|p| p >= warn_pct as u64);
     let payload = json!({
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "window": window,
         "pct": pct,
         "estimated": estimated,
+        "suggest_compact": suggest_compact,
     });
     format!("event: context_usage\ndata: {payload}\n\n")
 }

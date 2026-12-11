@@ -271,6 +271,10 @@ const MessagesView = {
                          :url="safeHttpsUrl(m.linkPreview.final_url || m.linkPreview.url) || ''" />
         <template v-if="m.role === 'assistant'">
           <ToolsFooter v-if="toolEntries(m).length > 0" :entries="toolEntries(m)" />
+          <details v-for="te in (m.toolEvents || [])" :key="te.id" class="chat-tool-event">
+            <summary>{{ te.ok ? "ok" : "err" }} · {{ te.name }}</summary>
+            <pre>{{ te.content_full }}</pre>
+          </details>
           <ApprovalCard v-for="c in approvalCards(m)" :key="c.toolCallId" v-bind="c" />
           <WeatherCard v-for="(w, i) in weatherWidgets(m)" :key="'w' + i" :data="w.data" :mode="w.mode" />
           <StoryPreviewCard v-for="(s, i) in storyPreviews(m)" :key="'s' + i" :data="s" />

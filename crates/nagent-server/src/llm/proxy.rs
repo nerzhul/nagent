@@ -601,6 +601,16 @@ pub async fn chat_completions(
     } else {
         None
     };
+    // Migration 0032: scoped tool-event trace, paired with the
+    // messages handle so the tool loop can persist every tool result
+    // under the same verified `(user, session)` binding.
+    let chat_tool_events = if user_id != uuid::Uuid::nil() {
+        app.chat_messages
+            .as_ref()
+            .map(|cm| cm.tool_events.for_user(user_id))
+    } else {
+        None
+    };
     if let (Some(sid), Some(scoped)) = (chat_session_id, chat_messages.clone())
         && let Some(last_user) = body_for_loop
             .get("messages")
@@ -838,6 +848,10 @@ pub async fn chat_completions(
             // Plan 1796922474025 phase 1: persist the final
             // assistant message at turn end.
             chat_messages,
+            // Migration 0032: persist every tool result (full payload
+            // for the UI, summarized variant for the prompt).
+            chat_tool_events,
+            llm_state.compact_requests.clone(),
         )
         .await;
     });

@@ -1179,6 +1179,31 @@ select, input[type="checkbox"] {
   background: #da3633;
 }
 
+.chat-context-pill[data-suggest="1"] {
+  border-style: dashed;
+}
+
+.chat-tool-event {
+  margin-top: 0.35rem;
+  font-size: 0.75rem;
+  color: var(--fg-mute);
+}
+
+.chat-tool-event summary {
+  cursor: pointer;
+}
+
+.chat-tool-event pre {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.4rem 0.5rem;
+}
+
 
 .chat-model select {
   padding: 0.3rem 0.4rem;

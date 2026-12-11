@@ -129,6 +129,10 @@ async fn start_test_server_with_llm_and_system_prompt(
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -587,6 +591,10 @@ async fn start_test_server_with_llm_ollama_predict(
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -651,6 +659,10 @@ async fn start_test_server_with_llm_ollama_ctx(
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -849,6 +861,10 @@ async fn start_test_server_with_llm_auth(
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1275,6 +1291,10 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1453,6 +1473,10 @@ async fn start_test_server_with_llm_and_agents(upstream_url: String) -> String {
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1628,6 +1652,10 @@ fn provider_test_cfg(upstream_url: String, provider: LlmProvider) -> LlmConfig {
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     }
 }
 

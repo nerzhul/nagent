@@ -398,7 +398,7 @@ pub struct TomlLlmConfig {
     pub auto_compact: Option<bool>,
     /// Fill ratio (percent of the context window) that triggers a
     /// proactive compaction. Mirrors `LLM_AUTO_COMPACT_THRESHOLD_PCT`.
-    /// Defaults to `95`.
+    /// Defaults to `70`.
     pub auto_compact_threshold_pct: Option<u32>,
     /// Token cap for the summary produced by a compaction call.
     /// Mirrors `LLM_COMPACT_SUMMARY_MAX_TOKENS`. Defaults to `2048`.
@@ -418,6 +418,21 @@ pub struct TomlLlmConfig {
     /// after a `context_length_exceeded` 400 before giving up with the
     /// typed error. Mirrors `LLM_MAX_CONTEXT_RETRIES`. Defaults to `2`.
     pub max_context_retries: Option<u32>,
+    /// Maximum number of history compactions per turn (proactive +
+    /// reactive). Mirrors `LLM_MAX_COMPACTIONS_PER_TURN`. Defaults
+    /// to `3`.
+    pub max_compactions_per_turn: Option<u32>,
+    /// Whether oversized tool results are summarized for the model
+    /// (full payload still streams to the UI). Mirrors
+    /// `LLM_TOOL_PROMPT_SUMMARIZE`. Defaults to `true`.
+    pub tool_prompt_summarize: Option<bool>,
+    /// Char cap above which a tool result is summarized for the model.
+    /// Mirrors `LLM_TOOL_PROMPT_MAX_CHARS`. Defaults to `8000`.
+    pub tool_prompt_max_chars: Option<u32>,
+    /// Fill ratio (percent) at which the `context_usage` SSE event
+    /// suggests a compaction. Mirrors `LLM_CONTEXT_WARN_PCT`.
+    /// Defaults to `80`.
+    pub context_warn_pct: Option<u32>,
 }
 
 /// Agent master switches + per-tool sub-tables.
@@ -1597,6 +1612,10 @@ fn merge_toml_llm(
                 .context_keep_last_messages
                 .or(e.context_keep_last_messages),
             max_context_retries: l.max_context_retries.or(e.max_context_retries),
+            max_compactions_per_turn: l.max_compactions_per_turn.or(e.max_compactions_per_turn),
+            tool_prompt_summarize: l.tool_prompt_summarize.or(e.tool_prompt_summarize),
+            tool_prompt_max_chars: l.tool_prompt_max_chars.or(e.tool_prompt_max_chars),
+            context_warn_pct: l.context_warn_pct.or(e.context_warn_pct),
         }),
     }
 }

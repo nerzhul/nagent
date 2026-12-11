@@ -90,6 +90,18 @@ export async function fetchServerMessages(serverSid) {
   }
 }
 
+export async function fetchServerToolEvents(serverSid) {
+  if (!chatMessagesEnabled() || !serverSid) return null;
+  try {
+    const resp = await fetch(`/v1/chat/session/${encodeURIComponent(serverSid)}/tool-events`);
+    if (!resp.ok) return null;
+    const body = await resp.json();
+    return Array.isArray(body.data) ? body.data : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
 const loadedServerHistories = new Set();
 
 export async function loadHistoryFromServer(uiSessionId) {
@@ -110,6 +122,19 @@ export async function loadHistoryFromServer(uiSessionId) {
   const serverIds = new Set(records.map((r) => r.id));
   const localOnly = loadHistory(uiSessionId).filter((m) => m.id && !serverIds.has(m.id));
   const merged = [...records, ...localOnly].sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  const events = await fetchServerToolEvents(uiSessionId);
+  if (events) {
+    for (const ev of events) {
+      const ts = Date.parse(ev.ts) || 0;
+      let target = null;
+      for (const m of merged) {
+        if (m.role === "assistant" && (m.ts || 0) <= ts) target = m;
+      }
+      if (!target) target = merged.find((m) => m.role === "assistant") || merged[0];
+      if (!target) break;
+      (target.toolEvents ||= []).push(ev);
+    }
+  }
   saveHistory(uiSessionId, merged);
 }
 

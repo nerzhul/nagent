@@ -96,7 +96,7 @@ nothing else in the codebase reaches the network.
    - `mount_skills` — `GET/POST /api/skills`, `PUT/DELETE /api/skills/:name` (per-user skills CRUD, plan 1796053196518, migration `0026`; mounted on the auth-protected subtree, powers the Settings → Skills tab and the `load_skill` / `save_skill` agents). See `docs/integrations/skills.md`.
    - `mount_llm_proxy` — `POST /v1/chat/completions`, `GET /v1/models`.
    - `mount_documents` — Discussion-mode document upload/download.
-   - `mount_chat_sessions` — `POST /v1/chat/session` (chat-session id mint), `GET /v1/chat/sessions` (per-user session list, `for_user`-scoped), plus the `/v1/chat/session/:sid/messages*` family and `POST /v1/chat/session/:sid/fork` (plan C5: conversation forking — mint + bind a new session id and copy the parent's prefix into it). Plan 1796922474025: the server is the source of truth for messages — `POST /v1/chat/completions` upserts the turn's user message when a session is bound (`X-Chat-Session-Id`), and the tool loop persists the final assistant message before `[DONE]` (emitting a `message_saved` SSE frame); the SSE stream itself is unchanged. Every route re-verifies the `(user, session)` binding — a foreign or missing session is an indistinguishable 403 (e2e: `tests/chat_sessions_cross_user_e2e.rs`). The UI session id **is** the server session id: the browser lists sessions via `GET /v1/chat/sessions`, mints new ones with `POST /v1/chat/session`, renames with `PATCH /v1/chat/session/:sid/title` and deletes with `DELETE /v1/chat/session/:sid` (migration 0028 moves the title server-side), and loads a session's messages from `GET …/messages` on first open (`server-sync.js`). Nothing chat-related is stored in localStorage anymore — only an in-memory cache per page lifetime; only non-chat prefs (model picker, TTS, theme, …) stay local.
+   - `mount_chat_sessions` — `POST /v1/chat/session` (chat-session id mint), `GET /v1/chat/sessions` (per-user session list, `for_user`-scoped), plus the `/v1/chat/session/:sid/messages*` family and `POST /v1/chat/session/:sid/fork` (plan C5: conversation forking — mint + bind a new session id and copy the parent's prefix into it). Plan 1796922474025: the server is the source of truth for messages — `POST /v1/chat/completions` upserts the turn's user message when a session is bound (`X-Chat-Session-Id`), and the tool loop persists the final assistant message before `[DONE]` (emitting a `message_saved` SSE frame); the SSE stream itself is unchanged. Every route re-verifies the `(user, session)` binding — a foreign or missing session is an indistinguishable 403 (e2e: `tests/chat_sessions_cross_user_e2e.rs`). The UI session id **is** the server session id: the browser lists sessions via `GET /v1/chat/sessions`, mints new ones with `POST /v1/chat/session`, renames with `PATCH /v1/chat/session/:sid/title` and deletes with `DELETE /v1/chat/session/:sid` (migration 0028 moves the title server-side), and loads a session's messages from `GET …/messages` on first open (`server-sync.js`), plus the persisted tool-call trace from `GET …/tool-events` (migration `0032`, rendered as collapsible per-turn entries); `POST …/session/:sid/compact` flags a one-shot history compaction on the session's next turn (context pill). Nothing chat-related is stored in localStorage anymore — only an in-memory cache per page lifetime; only non-chat prefs (model picker, TTS, theme, …) stay local.
    - `mount_sandboxes` — `GET/POST /api/sandboxes`, `GET/PATCH/DELETE /api/sandboxes/:id`, `POST /api/sandboxes/:id/clone`, `GET /api/sandboxes/:id/repos`, `GET /api/sandboxes/:id/repos/:dest/diff?base=&format=json|patch` (read-only per-repo diff + patch download, plan 1797854580000 phase 1), `GET /api/sandboxes/:id/repos/:dest/ci?sha=&refresh=` (CI summary pass-through, phase 4), `POST /api/sandboxes/:id/repos/:dest/pull` (destructive clean-state pull: fetch → checkout -f → reset --hard → clean -fd, askpass token, credential-free http(s) origin only), `GET /api/sandboxes/:id/worktrees` + `DELETE /api/sandboxes/:id/worktrees/:run_id` (per-run worktree list/clear under `<root>/runs/`, phase 3), `DELETE /api/sandboxes/:id/repos/:dest` (UI-driven GitHub clone into `<root>/git/`, plan 1796827409303), and `GET/PATCH /v1/chat/session/:sid` for the per-session sandbox attach (plan 1796759253278, migration `0025`; mounted only when `[sandboxes].enabled` and auth is on; `/api/features` gains a `sandboxes` flag). See `docs/integrations/sandboxes.md`.
    - `GET /api/voice/token` — mints the short-lived HS256 JWT the browser presents to the external `nagent-voice-service` (§1.4). Always mounted; 503 if `[voice.external]` is missing (boot already fails in that case).
 3. **Auth subtree** (when `auth.enabled = true`) — login routes
@@ -1049,6 +1049,20 @@ conversation actually completes) so the browser cannot cut the
 response mid-loop and drop subsequent `event: tool_call` /
 `event: tool_result` frames. The regression is documented inline
 in the file.
+
+Every `tool_result` frame carries the **full** payload to the UI and is
+persisted whole in `chat_tool_events.content_full` (migration `0032`,
+served back by `GET /v1/chat/session/:sid/tool-events` so a reload
+re-renders the complete flow). The `role: "tool"` message pushed into
+the next round's prompt is produced by `llm::tool_output`: when
+`[llm].tool_prompt_summarize` is on and the payload exceeds
+`[llm].tool_prompt_max_chars`, it is replaced by a structured summary
+(tool name, size, error lines, tail) recorded in `content_llm`. The
+`context_usage` frame also carries `suggest_compact` once `pct` reaches
+`[llm].context_warn_pct`; the header pill then offers a one-click
+`POST /v1/chat/session/:sid/compact`, which flags the session in
+`LlmState::compact_requests` so the next turn compacts its history once
+regardless of `auto_compact_threshold_pct`.
 
 ### 3.4.1 Permission flow (chat-only)
 

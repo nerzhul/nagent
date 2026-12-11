@@ -70,6 +70,10 @@ async fn start_test_server_with(
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     };
     builder = builder.with_llm_rate_per_min(rate_limit.llm_per_min);
     if llm_enabled {

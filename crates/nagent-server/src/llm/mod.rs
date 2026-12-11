@@ -56,6 +56,10 @@ pub mod proxy;
 pub mod resolve;
 pub mod sse;
 pub mod tool_loop;
+/// Tool-result summarization for the model side of the prompt: the full
+/// payload streams to the UI, only a summary enters the history when
+/// the result exceeds `[llm].tool_prompt_max_chars`.
+pub mod tool_output;
 
 // Back-compat re-exports — the pre-split callers reached these items
 // through `crate::llm::*`; keep that working until the follow-up

@@ -51,6 +51,7 @@
 pub mod blueprints;
 pub mod chat_messages;
 pub mod chat_sessions;
+pub mod chat_tool_events;
 pub mod credentials;
 pub mod documents;
 pub mod error;
@@ -178,6 +179,7 @@ impl Db {
             documents: documents::Documents::new(&self.pool),
             chat_sessions: chat_sessions::ChatSessions::new(&self.pool),
             chat_messages: chat_messages::ChatMessages::new(&self.pool),
+            chat_tool_events: chat_tool_events::ChatToolEvents::new(&self.pool),
             memories: memories::Memories::new(&self.pool),
             blueprints: blueprints::Blueprints::new(&self.pool),
             tasks: tasks::Tasks::new(&self.pool),
@@ -417,6 +419,12 @@ impl UserDb {
         chat_messages::ChatMessages::new(&self.inner.pool).for_user(self.user_id)
     }
 
+    /// Scoped chat tool events: every per-row method filters by
+    /// `user_id` automatically (migration `0032`).
+    pub fn chat_tool_events(&self) -> chat_tool_events::ScopedChatToolEvents {
+        chat_tool_events::ChatToolEvents::new(&self.inner.pool).for_user(self.user_id)
+    }
+
     /// Scoped preferences: `get` / `upsert` filter by `user_id`
     /// automatically. Plan 4.A.
     pub fn preferences(&self) -> preferences::ScopedPreferences {
@@ -553,6 +561,7 @@ pub struct AdminDb {
     pub documents: documents::Documents,
     pub chat_sessions: chat_sessions::ChatSessions,
     pub chat_messages: chat_messages::ChatMessages,
+    pub chat_tool_events: chat_tool_events::ChatToolEvents,
     pub memories: memories::Memories,
     pub blueprints: blueprints::Blueprints,
     pub tasks: tasks::Tasks,
@@ -580,6 +589,7 @@ impl AdminDb {
             documents: documents::Documents::new(pool),
             chat_sessions: chat_sessions::ChatSessions::new(pool),
             chat_messages: chat_messages::ChatMessages::new(pool),
+            chat_tool_events: chat_tool_events::ChatToolEvents::new(pool),
             memories: memories::Memories::new(pool),
             blueprints: blueprints::Blueprints::new(pool),
             tasks: tasks::Tasks::new(pool),

@@ -117,8 +117,23 @@ pub fn build_chat_session_router(
             "/v1/chat/session/:sid/fork",
             axum::routing::post(crate::chat::messages::fork_handler),
         )
+        .route(
+            "/v1/chat/session/:sid/tool-events",
+            axum::routing::get(crate::chat::messages::tool_events_handler),
+        )
         .with_state(chat_messages);
-    mint_router.merge(messages_router)
+    // One-click compaction flag for the context pill: mounted only
+    // when the LLM subsystem is up (the flag lives on `LlmState`).
+    let compact_router = match state.llm.as_ref().map(|l| l.compact_requests.clone()) {
+        Some(set) => axum::Router::new().route(
+            "/v1/chat/session/:sid/compact",
+            axum::routing::post(move |s, u, h, p| {
+                crate::chat::sessions::compact_handler(s, u, h, p, set.clone())
+            }),
+        ),
+        None => axum::Router::new(),
+    };
+    mint_router.merge(messages_router).merge(compact_router)
 }
 
 /// Build the documents router subtree. Caller wires the same

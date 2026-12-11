@@ -90,7 +90,17 @@ pub struct LlmState {
     /// `app::build_app`); the proxy hands a clone to every tool loop
     /// so each chat request appends its own events.
     pub tool_debug_log: Option<Arc<crate::llm::debug_log::ToolDebugLog>>,
+    /// Session ids for which the next chat turn must compact its
+    /// history once, regardless of the `auto_compact_threshold_pct`
+    /// ratio. Filled by `POST /v1/chat/session/:sid/compact` (the
+    /// context pill's one-click action at `context_warn_pct`) and
+    /// drained by the tool loop's proactive-compaction check.
+    pub compact_requests: CompactRequests,
 }
+
+/// Shared set of session ids flagged for a one-shot history
+/// compaction on their next chat turn (see [`LlmState::compact_requests`]).
+pub type CompactRequests = std::sync::Arc<std::sync::Mutex<std::collections::HashSet<uuid::Uuid>>>;
 
 impl std::fmt::Debug for LlmState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -228,6 +238,10 @@ pub struct ChatSessionsState {
 #[derive(Clone, Debug)]
 pub struct ChatMessagesState {
     pub messages: crate::chat::messages::ChatMessages,
+    /// Per-session tool-call trace (migration `0032`): the full
+    /// payloads streamed to the UI, persisted so a reload can
+    /// re-render them. The LLM never receives `content_full`.
+    pub tool_events: nagent_db::chat_tool_events::ChatToolEvents,
 }
 
 /// Top-level shared application state injected into every axum

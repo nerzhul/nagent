@@ -299,5 +299,9 @@ fn _suppress_unused_warnings() {
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     };
 }

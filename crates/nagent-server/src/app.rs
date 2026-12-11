@@ -111,6 +111,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
                 store.admin().chat_messages,
                 sessions.sessions,
             ),
+            tool_events: store.admin().chat_tool_events,
         }),
         _ => None,
     };
@@ -262,6 +263,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             // agents to index). `None` until that patch runs.
             tools_router: None,
             tool_debug_log,
+            compact_requests: Default::default(),
         })
     };
     // Required when `auth.enabled` AND at least one agent is

@@ -43,6 +43,7 @@ use crate::llm::sse::{
     sse_context_exceeded_event, sse_context_usage_event, sse_error_event, sse_message_saved_event,
     sse_round_paused, sse_tool_call_event, sse_tool_result_event, sse_tool_result_needs_approval,
 };
+use crate::llm::tool_output::llm_visible_tool_content;
 use nagent_agents::agents::{MemorySource, SandboxQuotaSource};
 use nagent_agents::{SEARCH_TOOLS_NAME, ToolsRouter};
 
@@ -248,6 +249,36 @@ async fn summarize_history(
     if text.is_empty() { None } else { Some(text) }
 }
 
+/// Best-effort persistence of one tool result into `chat_tool_events`
+/// (migration `0032`): `content_full` is what streamed to the UI,
+/// `content_llm` is what entered the prompt. Failures are logged, never
+/// fail the turn; without a bound session the event is dropped (the UI
+/// still saw it live over SSE).
+async fn persist_tool_event(
+    store: &Option<nagent_db::chat_tool_events::ScopedChatToolEvents>,
+    chat_session_id: Option<uuid::Uuid>,
+    tool_call_id: &str,
+    name: &str,
+    ok: bool,
+    content_full: &str,
+    content_llm: &str,
+) {
+    let (Some(store), Some(sid)) = (store, chat_session_id) else {
+        return;
+    };
+    let ev = nagent_db::chat_tool_events::NewToolEvent {
+        id: uuid::Uuid::new_v4(),
+        tool_call_id: tool_call_id.to_string(),
+        name: name.to_string(),
+        ok,
+        content_full: content_full.to_string(),
+        content_llm: content_llm.to_string(),
+    };
+    if let Err(e) = store.append(sid, ev).await {
+        warn!(error = %e, "tool loop: failed to persist tool event");
+    }
+}
+
 fn body_messages(body: &Value) -> Vec<Value> {
     body.get("messages")
         .and_then(Value::as_array)
@@ -284,6 +315,8 @@ pub(crate) async fn run_tool_loop(
     sandbox: Option<SandboxAttachment>,
     tool_debug_log: Option<Arc<ToolDebugLog>>,
     chat_messages: Option<nagent_db::chat_messages::ScopedChatMessages>,
+    chat_tool_events: Option<nagent_db::chat_tool_events::ScopedChatToolEvents>,
+    compact_requests: crate::state::CompactRequests,
 ) {
     let agents = agents.unwrap_or_else(AgentRegistry::empty);
     let permanent_grants: std::collections::HashSet<String> = match &tool_perms {
@@ -441,7 +474,7 @@ pub(crate) async fn run_tool_loop(
                             let before_units = split_units(&messages).1.len();
                             let mut recovered = false;
                             if llm_cfg.auto_compact
-                                && compactions_this_turn < 3
+                                && compactions_this_turn < llm_cfg.max_compactions_per_turn
                                 && let Some(to_summarize) = messages_to_summarize(&messages, budget)
                                 && let Some(summary) = summarize_history(
                                     &http,
@@ -615,6 +648,7 @@ pub(crate) async fn run_tool_loop(
                     outcome.completion_tokens,
                     context_window,
                     estimated,
+                    llm_cfg.context_warn_pct,
                 ))))
                 .await;
         }
@@ -622,12 +656,21 @@ pub(crate) async fn run_tool_loop(
         // Proactive compaction: the NEXT round would land at or above
         // the configured share of the window, so summarize the older
         // units now instead of waiting for the upstream to reject it.
+        // A session flagged by `POST …/compact` forces one compaction
+        // regardless of the ratio (the context pill's one-click action).
+        let force_compact = chat_session_id.is_some_and(|sid| {
+            compact_requests
+                .lock()
+                .map(|mut set| set.remove(&sid))
+                .unwrap_or(false)
+        });
         if llm_cfg.auto_compact
-            && !estimated
-            && compactions_this_turn < 3
+            && compactions_this_turn < llm_cfg.max_compactions_per_turn
             && let Some(window) = context_window
             && window > 0
-            && prompt_tokens * 100 >= (llm_cfg.auto_compact_threshold_pct as u64) * window
+            && (force_compact
+                || (!estimated
+                    && prompt_tokens * 100 >= (llm_cfg.auto_compact_threshold_pct as u64) * window))
         {
             let messages = body_messages(&body);
             let before_units = split_units(&messages).1.len();
@@ -944,10 +987,21 @@ pub(crate) async fn run_tool_loop(
                             &payload,
                         ))))
                         .await;
+                    let llm_content = llm_visible_tool_content("<unknown>", &payload, &llm_cfg);
+                    persist_tool_event(
+                        &chat_tool_events,
+                        chat_session_id,
+                        &tc.id,
+                        "<unknown>",
+                        false,
+                        &payload,
+                        &llm_content,
+                    )
+                    .await;
                     messages.push(json!({
                         "role": "tool",
                         "tool_call_id": tc.id,
-                        "content": payload,
+                        "content": llm_content,
                     }));
                     continue;
                 }
@@ -1023,10 +1077,21 @@ pub(crate) async fn run_tool_loop(
                         &tc.id, &name, false, &payload,
                     ))))
                     .await;
+                let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
+                persist_tool_event(
+                    &chat_tool_events,
+                    chat_session_id,
+                    &tc.id,
+                    &name,
+                    false,
+                    &payload,
+                    &llm_content,
+                )
+                .await;
                 messages.push(json!({
                     "role": "tool",
                     "tool_call_id": tc.id,
-                    "content": payload,
+                    "content": llm_content,
                 }));
                 continue;
             }
@@ -1193,10 +1258,22 @@ pub(crate) async fn run_tool_loop(
                             let _ = tx
                                 .send(Ok(Bytes::from(sse_round_paused(&tc.id, &name, &reason))))
                                 .await;
+                            let llm_content =
+                                llm_visible_tool_content(&name, &wait_message, &llm_cfg);
+                            persist_tool_event(
+                                &chat_tool_events,
+                                chat_session_id,
+                                &tc.id,
+                                &name,
+                                false,
+                                &wait_message,
+                                &llm_content,
+                            )
+                            .await;
                             messages.push(json!({
                                 "role": "tool",
                                 "tool_call_id": tc.id,
-                                "content": wait_message,
+                                "content": llm_content,
                             }));
                             // Break the tool_call loop AND the
                             // outer tool_loop — no Ollama re-call,
@@ -1276,10 +1353,21 @@ pub(crate) async fn run_tool_loop(
                             &tc.id, &name, ok, &payload,
                         ))))
                         .await;
+                    let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
+                    persist_tool_event(
+                        &chat_tool_events,
+                        chat_session_id,
+                        &tc.id,
+                        &name,
+                        ok,
+                        &payload,
+                        &llm_content,
+                    )
+                    .await;
                     messages.push(json!({
                         "role": "tool",
                         "tool_call_id": tc.id,
-                        "content": payload.clone(),
+                        "content": llm_content,
                     }));
                     // Plan 1791317253718: record every successfully
                     // dispatched agent into the per-session discovered
@@ -1357,10 +1445,21 @@ pub(crate) async fn run_tool_loop(
                             &tc.id, &name, false, &payload,
                         ))))
                         .await;
+                    let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
+                    persist_tool_event(
+                        &chat_tool_events,
+                        chat_session_id,
+                        &tc.id,
+                        &name,
+                        false,
+                        &payload,
+                        &llm_content,
+                    )
+                    .await;
                     messages.push(json!({
                         "role": "tool",
                         "tool_call_id": tc.id,
-                        "content": payload,
+                        "content": llm_content,
                     }));
                 }
             }

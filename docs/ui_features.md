@@ -521,6 +521,19 @@ width instead of losing a fixed 260px rail on every screen.
 
 ### 4.2 Header / model picker
 
+- **Context pill** (`#chat-context-pill`, fed by the `context_usage`
+  SSE frame): `ctx 12.4k / 32k · 38%` with a fill bar — neutral below
+  `context_warn_pct`, amber at/above it, red at 95%+. When the frame
+  carries `suggest_compact: true` the pill becomes clickable and calls
+  `POST /v1/chat/session/:sid/compact` (one-shot history compaction on
+  the next turn, regardless of `auto_compact_threshold_pct`).
+- **Tool trace on reload**: tool results stream live as bubbles during a
+  turn and are persisted server-side (`chat_tool_events`, migration
+  `0032`; `GET /v1/chat/session/:sid/tool-events`). On session load
+  (`server-sync.js`) each event is attached to its turn and rendered as
+  a collapsible `ok/err · <tool name>` entry with the full payload in a
+  `<pre>` — the model only ever received the summarized copy
+  (`llm/tool_output.rs`).
 - **Layout**: the conversation is not a framed panel. Turns flow on the
   page background inside one reading column (`--chat-read`, 60rem,
   applied by `.chat-messages > *` and by `#chat-form`), so the composer

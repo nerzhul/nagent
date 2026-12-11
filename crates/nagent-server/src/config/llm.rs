@@ -431,7 +431,7 @@ pub struct LlmConfig {
     /// Fill ratio, in percent of the context window, that triggers a
     /// proactive compaction. Env var
     /// `LLM_AUTO_COMPACT_THRESHOLD_PCT`, TOML key
-    /// `[llm].auto_compact_threshold_pct`. Defaults to `95`, clamped to
+    /// `[llm].auto_compact_threshold_pct`. Defaults to `70`, clamped to
     /// `1..=100`.
     pub auto_compact_threshold_pct: u32,
     /// Token cap for the summary produced by a compaction call. Env var
@@ -456,6 +456,31 @@ pub struct LlmConfig {
     /// `[llm].max_context_retries`. Defaults to `2`, clamped to
     /// `0..=5`.
     pub max_context_retries: u32,
+    /// Maximum number of history compactions the tool loop performs per
+    /// turn (proactive + reactive combined). Env var
+    /// `LLM_MAX_COMPACTIONS_PER_TURN`, TOML key
+    /// `[llm].max_compactions_per_turn`. Defaults to `3`, clamped to
+    /// `1..=10`.
+    pub max_compactions_per_turn: u32,
+    /// Whether a tool result larger than `tool_prompt_max_chars` is
+    /// replaced, in the messages sent to the model, by a short summary
+    /// (tool name, size, error lines / tail) while the full payload
+    /// still streams to the UI over SSE. Env var
+    /// `LLM_TOOL_PROMPT_SUMMARIZE`, TOML key
+    /// `[llm].tool_prompt_summarize`. Defaults to `true`.
+    pub tool_prompt_summarize: bool,
+    /// Char cap above which a tool result is summarized for the model
+    /// (see `tool_prompt_summarize`). Env var
+    /// `LLM_TOOL_PROMPT_MAX_CHARS`, TOML key
+    /// `[llm].tool_prompt_max_chars`. Defaults to `8000`, clamped to
+    /// `256..=1048576`.
+    pub tool_prompt_max_chars: u32,
+    /// Fill ratio (percent of the context window) at which the
+    /// `context_usage` SSE event carries `suggest_compact: true` so the
+    /// UI can offer a one-click compaction. Env var
+    /// `LLM_CONTEXT_WARN_PCT`, TOML key `[llm].context_warn_pct`.
+    /// Defaults to `80`, clamped to `1..=100`.
+    pub context_warn_pct: u32,
 }
 
 impl Default for LlmConfig {
@@ -488,11 +513,15 @@ impl Default for LlmConfig {
             tool_debug_max_field_bytes: 4096,
             context_usage_in_ui: true,
             auto_compact: true,
-            auto_compact_threshold_pct: 95,
+            auto_compact_threshold_pct: 70,
             compact_summary_max_tokens: 2048,
             model_context_lengths: std::collections::BTreeMap::new(),
             context_keep_last_messages: 8,
             max_context_retries: 2,
+            max_compactions_per_turn: 3,
+            tool_prompt_summarize: true,
+            tool_prompt_max_chars: 8000,
+            context_warn_pct: 80,
         }
     }
 }
@@ -725,6 +754,33 @@ impl LlmConfig {
             "LLM_MAX_CONTEXT_RETRIES",
         )?
         .clamp(0, 5);
+        let max_compactions_per_turn = resolve_primitive(
+            env_opt("LLM_MAX_COMPACTIONS_PER_TURN").as_deref(),
+            toml.max_compactions_per_turn,
+            defaults.max_compactions_per_turn,
+            "LLM_MAX_COMPACTIONS_PER_TURN",
+        )?
+        .clamp(1, 10);
+        let tool_prompt_summarize = resolve_primitive(
+            env_opt("LLM_TOOL_PROMPT_SUMMARIZE").as_deref(),
+            toml.tool_prompt_summarize,
+            defaults.tool_prompt_summarize,
+            "LLM_TOOL_PROMPT_SUMMARIZE",
+        )?;
+        let tool_prompt_max_chars = resolve_primitive(
+            env_opt("LLM_TOOL_PROMPT_MAX_CHARS").as_deref(),
+            toml.tool_prompt_max_chars,
+            defaults.tool_prompt_max_chars,
+            "LLM_TOOL_PROMPT_MAX_CHARS",
+        )?
+        .clamp(256, 1_048_576);
+        let context_warn_pct = resolve_primitive(
+            env_opt("LLM_CONTEXT_WARN_PCT").as_deref(),
+            toml.context_warn_pct,
+            defaults.context_warn_pct,
+            "LLM_CONTEXT_WARN_PCT",
+        )?
+        .clamp(1, 100);
         // The env var carries a JSON object; TOML carries the table
         // directly. Env wins wholesale when it parses (a partial merge
         // would make "which key won" unpredictable for the operator).
@@ -774,6 +830,10 @@ impl LlmConfig {
             model_context_lengths,
             context_keep_last_messages,
             max_context_retries,
+            max_compactions_per_turn,
+            tool_prompt_summarize,
+            tool_prompt_max_chars,
+            context_warn_pct,
         })
     }
 

@@ -474,15 +474,19 @@ After every drained round the tool loop emits an SSE
 `event: context_usage` frame:
 
 ```json
-{"prompt_tokens": 12400, "completion_tokens": 512, "window": 32768, "pct": 38, "estimated": false}
+{"prompt_tokens": 12400, "completion_tokens": 512, "window": 32768, "pct": 38, "estimated": false, "suggest_compact": false}
 ```
 
 The chat header renders it next to the model picker as
 `ctx 12.4k / 32k · 38%` with a thin bar: neutral below 80%, amber at
-80–95%, red at or above 95%. When `window` is unknown the percentage and
-the bar are omitted; when `estimated` is true (the upstream reported no
-usage and the value is a `chars / 4` estimate) the number is prefixed
-with `~`. `context_usage_in_ui = false`, env
+80–95%, red at or above 95%. When `pct` reaches `context_warn_pct`
+(default 80) the frame carries `suggest_compact: true` and the pill
+becomes clickable: one click calls `POST /v1/chat/session/:sid/compact`,
+which flags the session so its next turn compacts the history once
+regardless of `auto_compact_threshold_pct`. When `window` is unknown the
+percentage and the bar are omitted; when `estimated` is true (the
+upstream reported no usage and the value is a `chars / 4` estimate) the
+number is prefixed with `~`. `context_usage_in_ui = false`, env
 `LLM_CONTEXT_USAGE_IN_UI`, stops the event entirely.
 
 Non-Ollama providers get `"stream_options": {"include_usage": true}`
@@ -497,7 +501,22 @@ After each round, if `auto_compact` is on, the window is known and the
 round was **not** estimated, and `prompt_tokens * 100 >=
 auto_compact_threshold_pct * window`, the loop summarizes the older
 history before opening the next round — instead of waiting for the
-upstream to reject it. At most 3 compactions happen per user turn.
+upstream to reject it. A session flagged via `POST …/compact` is
+compacted once even below the threshold or on an estimated round. At
+most `max_compactions_per_turn` compactions happen per user turn.
+
+### Tool results: full payload to the UI, summary to the model
+
+Every tool result is streamed whole to the browser over the
+`tool_result` SSE frame and persisted whole in `chat_tool_events`
+(`content_full`, migration `0032`), so a reload re-renders the full
+flow. Only the model-facing copy is reduced: when
+`tool_prompt_summarize` is on (default) and the payload exceeds
+`tool_prompt_max_chars`, the `role: "tool"` message pushed into the
+history carries a structured summary instead — tool name, size, the
+lines containing `error` / `failed` / `panicked` (capped), and the
+tail of the output — while the raw payload stays available to the human
+(`content_llm` records exactly what the model received).
 
 The summarizer is a non-streaming request to the same model with
 `tools` stripped and `max_tokens = compact_summary_max_tokens`. Its
@@ -538,11 +557,20 @@ truncated to 300 characters.
 | --- | --- | --- | --- |
 | `[llm].context_usage_in_ui` | `LLM_CONTEXT_USAGE_IN_UI` | `true` | bool |
 | `[llm].auto_compact` | `LLM_AUTO_COMPACT` | `true` | bool |
-| `[llm].auto_compact_threshold_pct` | `LLM_AUTO_COMPACT_THRESHOLD_PCT` | `95` | 1–100 |
+| `[llm].auto_compact_threshold_pct` | `LLM_AUTO_COMPACT_THRESHOLD_PCT` | `70` | 1–100 |
 | `[llm].compact_summary_max_tokens` | `LLM_COMPACT_SUMMARY_MAX_TOKENS` | `2048` | 128–32768 |
 | `[llm].context_keep_last_messages` | `LLM_CONTEXT_KEEP_LAST_MESSAGES` | `8` | 2–64 |
 | `[llm].max_context_retries` | `LLM_MAX_CONTEXT_RETRIES` | `2` | 0–5 |
+| `[llm].max_compactions_per_turn` | `LLM_MAX_COMPACTIONS_PER_TURN` | `3` | 1–10 |
+| `[llm].tool_prompt_summarize` | `LLM_TOOL_PROMPT_SUMMARIZE` | `true` | bool |
+| `[llm].tool_prompt_max_chars` | `LLM_TOOL_PROMPT_MAX_CHARS` | `8000` | 256–1048576 |
+| `[llm].context_warn_pct` | `LLM_CONTEXT_WARN_PCT` | `80` | 1–100 |
 | `[llm.model_context_lengths]` | `LLM_MODEL_CONTEXT_LENGTHS` (JSON object) | empty | — |
+
+For local models served by an external harness, fill
+`[llm.model_context_lengths]` with their exact window (e.g.
+`"qwen3.5:35b" = 131072`) so the window is known without an upstream
+probe — the threshold and the pill then work from the first round.
 
 Env wins over TOML, which wins over the default, like every other
 `[llm]` key.

@@ -131,10 +131,14 @@
 # ollama_num_ctx = 32768                   # Ollama-specific context-window size forwarded as options.num_ctx; 32768 for 9B-14B reasoners, 65536 for 32B+ (see docs/llm-configuration.md); the whole `options` object is stripped on non-Ollama providers
 # context_usage_in_ui = true               # show the "ctx 12.4k / 32k · 38%" pill in the chat header (env LLM_CONTEXT_USAGE_IN_UI)
 # auto_compact = true                      # summarize older history once a round reaches auto_compact_threshold_pct of the window (env LLM_AUTO_COMPACT)
-# auto_compact_threshold_pct = 95          # fill ratio that triggers a proactive compaction, 1..=100 (env LLM_AUTO_COMPACT_THRESHOLD_PCT)
+# auto_compact_threshold_pct = 70          # fill ratio that triggers a proactive compaction, 1..=100 (env LLM_AUTO_COMPACT_THRESHOLD_PCT)
 # compact_summary_max_tokens = 2048        # token cap for the generated summary, 128..=32768 (env LLM_COMPACT_SUMMARY_MAX_TOKENS)
 # context_keep_last_messages = 8           # most-recent conversation units kept verbatim when shrinking/compacting, 2..=64 (env LLM_CONTEXT_KEEP_LAST_MESSAGES)
 # max_context_retries = 2                  # compact/shrink attempts after a context_length_exceeded 400, 0..=5 (env LLM_MAX_CONTEXT_RETRIES)
+# max_compactions_per_turn = 3             # cap on history compactions per user turn, 1..=10 (env LLM_MAX_COMPACTIONS_PER_TURN)
+# tool_prompt_summarize = true             # oversized tool results enter the prompt as a summary; the full payload still streams to the UI and lands in chat_tool_events (env LLM_TOOL_PROMPT_SUMMARIZE)
+# tool_prompt_max_chars = 8000             # char cap above which a tool result is summarized for the model, 256..=1048576 (env LLM_TOOL_PROMPT_MAX_CHARS)
+# context_warn_pct = 80                    # pct at which the context pill suggests a one-click compaction (POST /v1/chat/session/:sid/compact), 1..=100 (env LLM_CONTEXT_WARN_PCT)
 # [llm.model_context_lengths]              # per-model window sizes, exact id or prefix match; skips the upstream probe (env LLM_MODEL_CONTEXT_LENGTHS as a JSON object)
 # "qwen3.5:35b" = 32768
 # "mistral-small-latest" = 131072

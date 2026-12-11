@@ -415,6 +415,10 @@ async fn features_llm_models_reflects_upstream_list() {
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     };
     let llm_client = nagent_server::llm::LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new must succeed");
@@ -520,6 +524,10 @@ async fn features_llm_models_falls_back_when_upstream_unreachable() {
         model_context_lengths: std::collections::BTreeMap::new(),
         context_keep_last_messages: 8,
         max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
     };
     let llm_client = nagent_server::llm::LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new must succeed");

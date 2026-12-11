@@ -63,6 +63,8 @@ pub enum RouteError {
     #[error(transparent)]
     Message(#[from] MessageError),
     #[error(transparent)]
+    ToolEvent(#[from] nagent_db::chat_tool_events::ToolEventError),
+    #[error(transparent)]
     Chat(#[from] crate::chat::sessions::ChatSessionError),
     #[error("missing required field: {0}")]
     BadRequest(String),
@@ -110,6 +112,13 @@ impl IntoResponse for RouteError {
                 StatusCode::BAD_REQUEST,
                 "role must be one of: user, assistant, system".to_string(),
             ),
+            RouteError::ToolEvent(_) => {
+                tracing::error!(error = %self, "chat_tool_events DB error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "chat_tool_events DB error".to_string(),
+                )
+            }
             RouteError::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             RouteError::Forbidden => (StatusCode::FORBIDDEN, "forbidden".to_string()),
             RouteError::Message(MessageError::Chat(
@@ -280,6 +289,40 @@ pub async fn list_handler(
         .map_err(RouteError::from)?;
     let messages = state.messages.for_user(user.id).list(session_id).await?;
     let out: Vec<MessageResponse> = messages.into_iter().map(MessageResponse::from).collect();
+    Ok(Json(serde_json::json!({ "data": out })).into_response())
+}
+
+/// `GET /v1/chat/session/:sid/tool-events` — the persisted tool-call
+/// trace for the session (migration `0032`), oldest first. `content_full`
+/// is the raw payload shown to the human; `content_llm` is what entered
+/// the model's context. Same `(user, session)` binding check as
+/// `list_handler`.
+pub async fn tool_events_handler(
+    State(state): State<crate::ChatMessagesState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    AxPath(session_id): AxPath<Uuid>,
+) -> Result<Response, RouteError> {
+    state
+        .messages
+        .verify_session(user.id, session_id)
+        .await
+        .map_err(RouteError::from)?;
+    let events = state.tool_events.for_user(user.id).list(session_id).await?;
+    let out: Vec<serde_json::Value> = events
+        .into_iter()
+        .map(|e| {
+            serde_json::json!({
+                "id": e.id,
+                "ordinal": e.ordinal,
+                "tool_call_id": e.tool_call_id,
+                "name": e.name,
+                "ok": e.ok,
+                "content_full": e.content_full,
+                "content_llm": e.content_llm,
+                "ts": e.ts.to_rfc3339(),
+            })
+        })
+        .collect();
     Ok(Json(serde_json::json!({ "data": out })).into_response())
 }
 

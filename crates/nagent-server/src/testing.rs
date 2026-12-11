@@ -269,6 +269,7 @@ impl AppStateBuilder {
             skill_source: self.skill_source,
             tools_router: None,
             tool_debug_log: None,
+            compact_requests: Default::default(),
         });
 
         let auth = self.auth_store.clone().map(|store| {
@@ -309,6 +310,7 @@ impl AppStateBuilder {
                     store.admin().chat_messages,
                     sessions,
                 ),
+                tool_events: store.admin().chat_tool_events,
             }),
             _ => None,
         };
@@ -431,11 +433,15 @@ fn default_test_config() -> Config {
             tool_debug_max_field_bytes: 4096,
             context_usage_in_ui: true,
             auto_compact: true,
-            auto_compact_threshold_pct: 95,
+            auto_compact_threshold_pct: 70,
             compact_summary_max_tokens: 2048,
             model_context_lengths: std::collections::BTreeMap::new(),
             context_keep_last_messages: 8,
             max_context_retries: 2,
+            max_compactions_per_turn: 3,
+            tool_prompt_summarize: true,
+            tool_prompt_max_chars: 8000,
+            context_warn_pct: 80,
         },
         chat: crate::config::ChatConfig::default(),
         agents: AgentConfig::default(),
