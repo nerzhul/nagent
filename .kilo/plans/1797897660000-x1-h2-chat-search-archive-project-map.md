@@ -46,9 +46,10 @@ Implement H2 from `1797854520000`.
 
 ## 1. Phase 1 — server: archive flag + search endpoints
 
-1. Migration `0029_chat_sessions_archived` (next free pair at HEAD;
-   renumber if `0029` lands first — P1-4 phase 3 reserved it for
-   `blueprint_runs.worktree`): `ALTER TABLE chat_sessions ADD COLUMN
+1. Migration `0032_chat_sessions_archived` (`0029` =
+   `blueprint_runs.worktree` and `0030` = `tasks.require_green_ci`,
+   both landed with the H3/H4 phase 3-4 work; renumber if another pair
+   lands first): `ALTER TABLE chat_sessions ADD COLUMN
    archived <bool> NOT NULL DEFAULT false` — same single-file
    engine-portable pattern as `0028`.
 2. Repo layer (`nagent-db/src/chat_sessions.rs`, both engine arms):
@@ -115,11 +116,11 @@ Implement H2 from `1797854520000`.
   `GET /api/sandboxes/:id/project-map?repo=<dest>` + `…/project-maps`,
   injection into the run `UserContext`) is implemented from plan
   `1797854520000` §2 — unchanged by this plan.
-- Only coordination point: **migration numbering**. X1 takes `0029`;
-  if X1 lands first, H2 keeps `0030` as written in `1797854520000`
-  §2.2; if P1-4 takes `0029` (worktree column) first, X1 and H2 both
-  renumber at implementation time (the convention is already "renumber
-  if another pair lands first").
+- Only coordination point: **migration numbering**. `0029` (worktree),
+  `0030` (`require_green_ci`) and `0031` (`run_events`) are taken, so
+  X1 takes `0032` and H2's project-map migration moves to `0033` (the
+  "renumber if another pair lands first" convention in
+  `1797854520000` §2.2 applies).
 - No other interface: X1 touches `chat/` + `documents/routes.rs` +
   `app-sidebar.js`; H2 touches `sandboxes/` + `nagent-support` +
   `local_exec`. They can land as two commits in either order.

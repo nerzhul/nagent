@@ -1,7 +1,8 @@
 # nagent roadmap — product/UX, architecture, autonomy, dev harness
 
 Status: re-baselined 2026-12-21 against HEAD `93be99e` (skills
-subsystem + invoke-route deletion committed). Originally written
+subsystem + invoke-route deletion committed), then pruned again after
+the H3/H4, H6, N4 and UI-4/9 work landed. Originally written
 2026-12-07 against `021b606` by four parallel analysis agents; this
 file is now the consolidated, pruned version.
 
@@ -20,12 +21,17 @@ drift fix; the full skills subsystem per plan 1796053196518 (migration
 `load_skill`/`save_skill` with the always-ask pin, prompt-block
 injection + kill-switch) and the outright deletion of
 `POST /v1/agents/:name/invoke` (P0-1) — both committed in `93be99e`.
-Companion plans referenced, not re-proposed: `1796633920624`
-(frontend TS), `1791234616248`, `1796738091518`,
+Later commits added the harness pieces H3/H4 (per-run worktrees,
+run/sandbox diff endpoints, CI summary, `tasks.require_green_ci`) and
+H6 (async `async_mode` runs, persisted `run_events` / `run_artifacts`,
+`/api/runs/:id/*`), plus the UI depth work (PRs/Stories filters and
+drawers, mobile layouts for Tasks/Blueprints, the i18n dictionary) and
+N4 partial transcripts. Companion plans referenced, not re-proposed:
+`1796633920624` (frontend TS), `1791234616248`, `1796738091518`,
 `1796922474025` (server-side chat sessions — the concrete migration
-behind L7), `1797897600000` (UI pain points 4 + 9: PRs/Stories depth,
-Tasks/Blueprints mobile, i18n dictionary N1), `1797897660000` (X1
-session search/archive + H2 project map bundling), and the older ones.
+behind L7), `1797897660000` (X1 session search/archive + H2 project map
+bundling), `1797854520000` (H1 + H2 spec), `1797854460000` (N5), and
+the older ones.
 
 **Decisions taken during review (2026-12-21):**
 - The UI never executes an agent. Panels are observability only; agent
@@ -101,31 +107,22 @@ session search/archive + H2 project map bundling), and the older ones.
 
 ### 1.2 Open pain points
 
-1. No live partial transcripts (`audio.js` decodes them, no view consumes).
-2. Two approval surfaces (inline card + legacy `#chat-approval-modal`);
+1. Two approval surfaces (inline card + legacy `#chat-approval-modal`);
    sibling tool calls dropped silently on a gated round.
-3. Mobile patchwork: wrapping tab bar, no drawer, no `visualViewport`,
-   hover-only actions.
-4. PRs/Stories lack detail views, filters, sort, bulk actions;
-   Tasks/Blueprints editor desktop-only.
-5. Theme tracked twice (`store.ui.theme` vs `window.__nagentTheme`);
+2. Mobile patchwork remains outside Tasks/Blueprints: wrapping tab bar,
+   no drawer, no `visualViewport`, hover-only actions.
+3. Theme tracked twice (`store.ui.theme` vs `window.__nagentTheme`);
    CalDAV/email/X have no dashboard; documents only in the chat sidebar;
    settings has no search.
-9. No i18n layer at all (the English sweep landed; only the dictionary
-   is missing).
 
 ### 1.3 UI backlog
 
 | # | Item | Effort | Depends on |
 | --- | --- | --- | --- |
-| N1 | Minimal i18n `t()` dictionary | S | none |
-| N4 | Streaming partial transcripts (Transcript + voice bubble) | S | `audio.js` decodes partials |
 | N5 | Single approval surface; warn on dropped sibling calls | S | `chat/tools.js` |
-| N8 | Mobile pass: drawer sidebar, composer above keyboard, touch actions | M | style.css, composer |
+| N8 | Mobile pass (Tasks/Blueprints layouts landed): drawer sidebar, composer above keyboard, touch actions elsewhere | M | style.css, composer |
 | X1 | In-session + session search/archive | S–M | none |
 | X2 | Agent catalog — **read-only** (names, descriptions, flags, schema; no invoke) | S–M | `/v1/agents*` exist |
-| X3 | PR detail drawer + saved filters; Stories filters/sort/group | M | existing endpoints |
-| X4 | Calendar / Mail / X dashboard tabs | M each | new pure-API endpoints |
 | X5 | Memory browser (search/edit/re-tag) | M | new update endpoint |
 | X6 | Documents as first-class tab with preview | M | `read_with_request` |
 | X8 | Tool retry sentinel + citations footer | S–M | `parse_decision_prefix` |
@@ -136,7 +133,7 @@ session search/archive + H2 project map bundling), and the older ones.
 | L4 | Vision attachments + maps | M–L | documents pipeline |
 | L5 | PWA — needs operator sign-off | M | manifest + SW |
 | L6 | Home Assistant / translate agents | M each | ServiceDef pattern |
-| L7 | Server-side LLM context rebuild: sessions/messages/titles/fork are server-side since `fa4b687` (plan `1796922474025` phases 0–2, no localStorage, no per-browser conflation); only rebuilding the LLM context from `chat_messages` remains — blocked on persisting `tool_calls` | M | plan `1796922474025` open question 2; unblocks `output.chat_session` (§3.3 item 5) and H6 |
+| L7 | Server-side LLM context rebuild: sessions/messages/titles/fork are server-side since `fa4b687` (plan `1796922474025` phases 0–2, no localStorage, no per-browser conflation); only rebuilding the LLM context from `chat_messages` remains — blocked on persisting `tool_calls` | M | plan `1796922474025` open question 2; unblocks `output.chat_session` (§3.3 item 5) |
 
 ## 2. Architecture
 
@@ -268,9 +265,6 @@ resource exhaustion (slots, intervals, caps); L3 egress via
   plan 1796053196518 §2.3/§4).
 - Per-`(user, root, task)` scoped grants (§3.2).
 - Webhook deliveries wired into runs (§3.3 item 1); polling monitors.
-- Run isolation (H3): no worktree/snapshot today — runs execute inside
-  the sandbox root directly. (The capped per-repo/per-run diff
-  endpoints + Diff tab landed in `fa4b687`.)
 - Per-task `auto_create_draft_pr` toggle in the task/blueprint
   settings + terminal `tool.github_create_pr` node in the `issue-to-pr`
   example (decisions at the top; folds into H5/H7).
@@ -287,10 +281,7 @@ of scope by operator decision, deliberately not tracked here.)
 | --- | --- | --- |
 | H1 | Structured feedback contract (`local_exec` envelope exists; add JSON run events + `file:line` extraction) | open, S–M |
 | H2 | Cached project map per allowed root (detected build/test/lint) | open, M |
-| H3 | Run isolation (server-side `git worktree`/branch or snapshot) — the capped diff endpoints + UI Diff tab landed in `fa4b687` | open, M–L — no isolation today |
-| H4 | User's CI as the gate (local checks via `local_exec` + `github_list_workflow_runs` / `github_get_job_log` landed) | open, M |
 | H5 | Intake → draft-PR loop with structured report; PR creation human-gated by default, optional per-task `auto_create_draft_pr` (draft-only, never push/merge) | open, M — builds on landed write tools |
-| H6 | Async run/report API (`?async=1` → run id; `GET /api/runs/:id` JSON events + artifacts; approve endpoint) | open, M — runs are SSE-only today |
 | H7 | Headless safety rails (scoped grants + `pending_approvals` landed; writes never L3; push never; scoped-grant first use = per-task `auto_create_draft_pr`) | partly landed, M |
 | H8 | Run observability (run ids in logs, `/metrics`, debug log, CI link) | open, S–M |
 | H9 | Eval suite through the product API (`harness/bench/*.json`, metrics) | open, M–L |
@@ -353,8 +344,9 @@ fixtures carry no real data.
    override). No auto-merge ever (`draft: true` hardcoded); push stays a
    human action. Whether automation may ever extend to pushing the
    branch itself is deferred (see item 10).
-8. Harness API shape (H6): extend `/api/blueprints/:name/run` +
-   `/api/tasks` with async JSON, or a dedicated `/api/harness/*`?
+8. ~~Harness API shape (H6)~~ — decided and shipped: the existing run
+   routes gained `async_mode`, plus the run-id-addressed
+   `/api/runs/:id/*` read surface (no `/api/harness/*` tree).
 9. Eval scope (H9): product API only, or also in-repo bench tasks?
 10. May `auto_create_draft_pr` ever extend to pushing the branch from
     the sandbox? Requires a remote-credential story (askpass guard +
@@ -368,13 +360,11 @@ autonomous work done through nagent) ÷ effort. P0 = start now.
 | Rank | Item | Why now | Effort |
 | --- | --- | --- | --- |
 | **P0-1 (absolute, done, committed `93be99e`)** | `POST /v1/agents/:name/invoke` deleted outright (AGENTS.md §9; §7 item 1); link preview moved to dedicated `POST /api/chat/link-preview` (`link_preview.rs` + `chat/render.js`), e2e tests migrated in-process, docs synced | Absolute rule: no agent dispatch by URL in any build. Removes the unapproved-write path before any harness API work | S |
-| **P0-2** | H6: async headless run API (JSON events + artifacts + approve) — parked-approval half already landed | The product-side contract every external agent needs; unblocks H1/H5/H9 | M |
 | **P0-3 (done in `93be99e`)** | Skills subsystem per plan 1796053196518 — landed; only the `[blueprints]`-level skill reference remains (tracked under P1-5) | Was the hard blocker for dev-loop runbooks (§4.2) | — |
-| **P0-4** | N4 partial transcripts, N5 single approval surface (N6 toasts + N7 welcome home landed in `fa4b687`) | Daily leverage in the chat, the main surface | S–M |
+| **P0-4** | N5 single approval surface + dropped-sibling warning (N4, N6, N7 landed) | Daily leverage in the chat, the main surface | S |
 | **P1-1** | H1 + H2: JSON run events with `file:line` + cached project map per root | Makes agent loops on user projects deterministic | S–M |
 | **P1-2** | Config unification (drop `config/agents.rs` mirrors, ~2k LOC) | Fewer files to touch per agent/config knob | M |
-| **P1-3** | X1, X2 (read-only catalog), X3, X8, X9 | Depth in the main panels | M |
-| **P1-4** | H3 + H4: run isolation (worktree/snapshot) + user-CI gate (run/sandbox diff endpoints + Diff tab + patch export landed in `fa4b687`) | Safety + reviewable patch before the human push; "green" before anything lands on user repos | M–L |
+| **P1-3** | X1, X2 (read-only catalog), X8, X9 | Depth in the main panels | M |
 | **P1-5** | Dev loop v1 on `tool.*` nodes + skills runbooks wired into graphs | The full autonomous dev loop, behind human checkpoints | L |
 | **P1-6** | Frontend globals removal, `useStatus`, lazy vendor, descriptor-driven confirmation policy | Smaller transfers, reviewable security policy | M |
 | **P1-7** | Shared `nagent_support::rest`, `nagent-llm` extract, `ToolLoopCtx`, slim voice image | Cleaner seams for everything after | M |

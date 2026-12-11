@@ -38,25 +38,10 @@ Existing reference points:
 - `chat.js` (~2,800 lines), `app.js`, `audio.js`, `tts.js`,
   `geolocation.js`, `auth.js`, `chat-sessions.js` (in-memory cache;
   chat sessions/messages are server-side since `fa4b687`).
-- Out-of-scope list (`docs/ui_features.md` §9): no streaming
-  partials, no system-prompt presets, no cross-device
-  session sync.
+- Out-of-scope list (`docs/ui_features.md` §9): no system-prompt
+  presets, no cross-device session sync.
 
 ## A. End-user UX gaps (UI / frontend-only)
-
-### A1. Streaming partial transcripts in Transcript view
-
-- **Problem**: `PartialTranscript` tags are received but discarded
-  (`docs/ui_features.md` §9). The user sees nothing while they speak
-  — only a finalised line appears. For long utterances this feels
-  broken ("is it recording at all?").
-- **Proposal**: append a `<li class="partial">` for the current
-  utterance, update its text in place on every partial, and replace
-  it (not append) when the final arrives. Color/style via existing
-  CSS variables; use the same `chat-loader` accessibility hook so
-  screen readers don't double-announce.
-- **UX gap**: 5. **Effort**: S. **Dependencies**: `app.js`
-  `appendLine` only.
 
 ### A3. System prompt presets library
 
@@ -211,8 +196,8 @@ Existing reference points:
   for short commands: "stop", "nouvelle conversation", "efface",
   "envoie". They bypass the chat submit path and call the same
   handlers as the keyboard shortcuts.
-- **UX gap**: 3. **Effort**: S. **Dependencies**: A1 (partial
-  transcript streaming).
+- **UX gap**: 3. **Effort**: S. **Dependencies**: the live
+  partial-transcript line (shipped).
 
 ### C3. Inline citations for `web_fetch`
 
@@ -253,11 +238,9 @@ Existing reference points:
 
 If the user wants a "where do we start" list:
 
-1. **A1 — Streaming partial transcripts** — small daily papercut;
-   `PartialTranscript` is already on the wire, just unused.
-2. **B1 — Reminders** — fills the canonical voice-assistant
+1. **B1 — Reminders** — fills the canonical voice-assistant
    expectation; WebSocket plumbing already exists.
-3. **B6 — Timers** — 30-line agent + WebSocket reuse; rides on
+2. **B6 — Timers** — 30-line agent + WebSocket reuse; rides on
    the same notification path as B1.
 
 ## Open questions

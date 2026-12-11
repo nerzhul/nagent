@@ -50,7 +50,7 @@ re-discover the toolchain on every run.
   (`git/<dest>`), not per sandbox root, and the exec envelope must
   carry the resolved `cwd` so diagnostics' relative `file` paths
   resolve to the right clone.
-- Run events (P0-2, plan `1797854400000`) will persist `RunEvent`s;
+- Run events (landed: `run_events` table, migration `0031`) persist `RunEvent`s;
   H1's `file:line` extraction should ride on `local_exec` output and
   be referenceable from those events / the run view.
 
@@ -64,7 +64,7 @@ re-discover the toolchain on every run.
 | Sandbox routes | `sandboxes/routes.rs:588-609` (`/api/sandboxes`, `:id`, `:id/clone`, `:id/repos`, session binding) |
 | Run context | `nagent-blueprints/src/runtime.rs:48` `RunCtx { sandbox_root, sandbox_write, sandbox_exec, … }`; server runtime threads it into the per-run `UserContext` (`blueprints/runtime.rs`) |
 | Shared utils crate | `nagent-support/src/lib.rs` — `ttl_map` (bounded TTL cache), `bm25`, `egress`, …; right home for a diagnostics parser |
-| Run events (P0-2) | plan `1797854400000` — `run_events` table + `GET /api/runs/:id/events` |
+| Run events (landed) | `run_events` table (migration `0031`) + `GET /api/runs/:id/events`; dual-write in `execute_run` |
 | Docs | `docs/integrations/local-exec.md`, `docs/integrations/sandboxes.md`, `docs/architecture.md` (sandbox row ~`:147`) |
 
 ## 1. Phase 1 — H1: diagnostics extraction in the `local_exec` envelope
@@ -92,10 +92,10 @@ re-discover the toolchain on every run.
    per tool; one integration test in `local_exec.rs` running a
    failing command from a `cwd` subdir.
 3. Blueprint runs: when a `tool.local_exec` node produces output,
-   the run event (`NodeOutput`, P0-2 `run_events`) can carry
-   `diagnostics` alongside — so `GET /api/runs/:id/events` consumers
-   get `file:line` without re-parsing. (Only if P0-2 has landed; this
-   plan does not depend on it — the envelope is the contract.)
+   the run event (`NodeOutput`) can carry `diagnostics` alongside — so
+   `GET /api/runs/:id/events` consumers get `file:line` without
+   re-parsing. (The envelope is the contract; this plan does not
+   require it.)
 
 ## 2. Phase 2 — H2: project map detection + cache per allowed root
 
@@ -115,18 +115,20 @@ re-discover the toolchain on every run.
    agent context; the `DEV_LOOP_ALLOWED_COMMANDS` allowlist still
    gates execution — a detected command outside the allowlist is
    marked `not_allowed` in the map, never silently allowed.
-2. Cache: new migration `0030_project_maps` (`user_id, project_root,
+2. Cache: new migration `0033_project_maps` (`user_id, project_root,
    map JSON, manifests JSON, detected_at, expires_at`) keyed by the
    **canonical project root** — one row per clone in a multi-repo
    sandbox (both engines, pair pattern like `pending_approvals.rs`),
    OR an in-memory `ttl_map` keyed by project root when the DB route
    is overkill — decide in implementation; recommend the DB table so
-   it survives restarts and is auditable. Numbering: `0027` =
-   `0027_blueprint_runs_sandbox` (P1-4 phase 1, shipped), `0028` =
-   P0-2 `run_events`, `0029` reserved by P1-4 phase 3 (worktree
-   column); renumber at implementation time if another migration
-   lands first. Invalidate when any manifest's (mtime, sha256)
-   changes; TTL default 24 h.
+   it survives restarts and is auditable. Numbering at current HEAD:
+   `0027` = `0027_blueprint_runs_sandbox`, `0028` =
+   `0028_chat_sessions_title`, `0029` = `blueprint_runs.worktree`
+   (landed), `0030` = `tasks.require_green_ci` (landed),
+   `0032` reserved for X1 `chat_sessions.archived` (plan
+   `1797897660000`), so this plan's pair is `0033`; renumber at
+   implementation time if another migration lands first. Invalidate
+   when any manifest's (mtime, sha256) changes; TTL default 24 h.
 3. Surface (sandboxes routes, `for_user` + ownership check +
    containment re-validation of the path against the canonical
    `base_dir`, `mod.rs:121-141`):
@@ -144,12 +146,13 @@ re-discover the toolchain on every run.
      capped at 10, so the LLM picks the right `cwd` without an extra
      call.
 
-## 3. Phase 3 — run-view deep links (optional, needs P0-2)
+## 3. Phase 3 — run-view deep links (optional)
 
 - When the run view renders a `tool.local_exec` node output that
   carries `diagnostics`, render them as a list with `file:line` links
-  (opening the file in the Sandboxes diff/docs view when P1-4 lands).
-- Depends on plan `1797854400000` events + plan P1-4 file preview;
+  (opening the file in the Sandboxes diff/docs view once a file
+  preview endpoint exists).
+- Depends on the landed run events + a file preview endpoint;
   not blocking phases 1–2.
 
 ## 4. Phasing
@@ -157,8 +160,8 @@ re-discover the toolchain on every run.
 | Phase | Content | Effort | Depends on |
 | --- | --- | --- | --- |
 | 1 | `nagent-support::diagnostics` + `local_exec` envelope field + unit/integration tests | S–M | none |
-| 2 | project-map detector (pure, keyed per project root = each `git/<dest>`) + cache (migration `0030`) + `GET …/project-map?repo=<dest>` + `GET …/project-maps` + injection into run `UserContext` | M | none |
-| 3 | run-view `file:line` deep links | S | P0-2 (`1797854400000`), P1-4 file preview |
+| 2 | project-map detector (pure, keyed per project root = each `git/<dest>`) + cache (migration `0033`) + `GET …/project-map?repo=<dest>` + `GET …/project-maps` + injection into run `UserContext` | M | none |
+| 3 | run-view `file:line` deep links | S | landed run events, file preview |
 | 4 | docs (`docs/integrations/local-exec.md` envelope fields, `docs/integrations/sandboxes.md` project-map endpoint, `docs/architecture.md`) + e2e | S | all |
 
 ## 5. Invariants (never regress)
@@ -185,7 +188,7 @@ re-discover the toolchain on every run.
 
 ## 6. Open questions
 
-1. Cache in DB (migration `0030`) vs in-memory `ttl_map`? (Recommend:
+1. Cache in DB (migration `0033`) vs in-memory `ttl_map`? (Recommend:
    DB — survives restarts, auditable, and `nagent-db` already has the
    pair pattern.)
 2. Project map injected into every run's `UserContext` prompt block,
@@ -195,7 +198,7 @@ re-discover the toolchain on every run.
    CMake)? (Recommend: generic fallback `make` targets if a Makefile
    exists, marked `not_allowed` unless allowlisted.)
 4. Should `file:line` diagnostics also be extracted from GitHub CI
-   logs (`get_job_log`) for the P1-4 CI gate? (Recommend: yes, reuse
+   logs (`get_job_log`) for the run CI summary gate? (Recommend: yes, reuse
    the same parser — same untrusted-input rules.)
 5. Monorepo with several ecosystems in **one** clone (Cargo
    workspace + `frontend/package.json`): root manifests + workspace
