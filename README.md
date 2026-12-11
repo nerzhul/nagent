@@ -1332,6 +1332,7 @@ max_graph_bytes = 262144
 max_template_bytes = 16384
 max_text_bytes = 65536
 max_node_output_bytes = 262144
+max_parallel_nodes = 4
 max_run_result_bytes = 1048576
 max_run_seconds = 300
 max_concurrent_runs_per_user = 2
@@ -1349,6 +1350,7 @@ Equivalent env vars (env always wins over TOML):
 | `max_template_bytes` | `BLUEPRINTS_MAX_TEMPLATE_BYTES` |
 | `max_text_bytes` | `BLUEPRINTS_MAX_TEXT_BYTES` |
 | `max_node_output_bytes` | `BLUEPRINTS_MAX_NODE_OUTPUT_BYTES` |
+| `max_parallel_nodes` | `BLUEPRINTS_MAX_PARALLEL_NODES` |
 | `max_run_result_bytes` | `BLUEPRINTS_MAX_RUN_RESULT_BYTES` |
 | `max_run_seconds` | `BLUEPRINTS_MAX_RUN_SECONDS` |
 | `max_concurrent_runs_per_user` | `BLUEPRINTS_MAX_CONCURRENT_RUNS` |

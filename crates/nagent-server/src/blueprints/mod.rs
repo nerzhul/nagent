@@ -103,6 +103,7 @@ pub fn build_blueprints_state(
             max_text_bytes: cfg.max_text_bytes,
         },
         max_node_output_bytes: cfg.max_node_output_bytes,
+        max_parallel_nodes: cfg.max_parallel_nodes,
     });
     Some(BlueprintsState {
         store: auth.store.clone(),

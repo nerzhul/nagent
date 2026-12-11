@@ -27,6 +27,9 @@ pub struct BlueprintsConfig {
     pub max_text_bytes: usize,
     /// Per-node output truncation (bytes).
     pub max_node_output_bytes: usize,
+    /// Upper bound on nodes executed concurrently inside one dependency
+    /// wave of a run. `1` restores the strictly sequential walk.
+    pub max_parallel_nodes: usize,
     /// Stored run result cap (bytes).
     pub max_run_result_bytes: usize,
     /// Wall-clock cap per run (seconds).
@@ -64,6 +67,7 @@ impl Default for BlueprintsConfig {
             max_template_bytes: 16 * 1024,
             max_text_bytes: 64 * 1024,
             max_node_output_bytes: 256 * 1024,
+            max_parallel_nodes: 4,
             max_run_result_bytes: 1024 * 1024,
             max_run_seconds: 300,
             max_concurrent_runs_per_user: 2,
@@ -122,6 +126,12 @@ impl BlueprintsConfig {
                 toml.max_node_output_bytes,
                 defaults.max_node_output_bytes,
                 "BLUEPRINTS_MAX_NODE_OUTPUT_BYTES",
+            )?,
+            max_parallel_nodes: resolve_primitive(
+                env_opt("BLUEPRINTS_MAX_PARALLEL_NODES").as_deref(),
+                toml.max_parallel_nodes,
+                defaults.max_parallel_nodes,
+                "BLUEPRINTS_MAX_PARALLEL_NODES",
             )?,
             max_run_result_bytes: resolve_primitive(
                 env_opt("BLUEPRINTS_MAX_RUN_RESULT_BYTES").as_deref(),

@@ -484,6 +484,7 @@
 # max_template_bytes = 16384             # per llm.prompt node template cap
 # max_text_bytes = 65536                 # per input.text node cap (also the run-input override cap)
 # max_node_output_bytes = 262144         # per-node output truncation
+# max_parallel_nodes = 4                 # nodes run concurrently inside one dependency wave (1 = strictly sequential)
 # max_run_result_bytes = 1048576         # stored run result cap
 # max_run_seconds = 300                  # wall-clock cap per run
 # max_concurrent_runs_per_user = 2       # per-user run slots

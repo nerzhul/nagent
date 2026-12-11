@@ -200,6 +200,15 @@ per blueprint. Concurrency is bounded by `max_concurrent_runs_per_user`
 slots per user plus a wall-clock `max_run_seconds` timeout around the
 whole DAG.
 
+Inside one run the DAG executes in dependency **waves**: a node only
+starts once every node it depends on has finished, and the independent
+nodes of a wave run concurrently, up to `max_parallel_nodes` (default
+4; `1` restores a strictly sequential walk). `tool.*` nodes stay
+sequential because they announce a parked approval before blocking on
+the human decision. Event order within a wave is therefore not
+deterministic — the run view renders each step as it arrives — while
+per-node results are.
+
 Run history: `GET /api/blueprints/:name/runs` (newest first),
 `GET /api/blueprints/:name/runs/:run_id` (one run incl. capped result),
 `DELETE /api/blueprints/:name/runs/:run_id`.

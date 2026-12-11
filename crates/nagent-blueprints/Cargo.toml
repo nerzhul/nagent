@@ -8,6 +8,7 @@ description = "Pure blueprint pipeline engine: graph model, validation, topologi
 
 [dependencies]
 async-trait = { workspace = true }
+futures-util = "0.3"
 serde = { workspace = true }
 serde_json = "1"
 thiserror = { workspace = true }

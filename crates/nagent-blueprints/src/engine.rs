@@ -7,12 +7,17 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 use crate::model::{Graph, NodeCategory};
 use crate::render::{PortValue, render_template};
 use crate::runtime::{LlmRequest, NodeOutput, RunCtx, RunEvent, RunResult, Runtime, RuntimeError};
 use crate::validate::{ValidationError, ValidationLimits, validate_graph};
+
+/// One finished node of a wave: its id plus the node result (output
+/// and the optional parked-approval event it wants announced).
+type WaveResult = (String, Result<(NodeOutput, Option<RunEvent>), RuntimeError>);
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -27,6 +32,10 @@ pub enum EngineError {
 pub struct EngineLimits {
     pub validation: ValidationLimits,
     pub max_node_output_bytes: usize,
+    /// Upper bound on nodes executed concurrently inside one dependency
+    /// wave. Defaults to 4 so a wide graph cannot fan out unbounded
+    /// against the LLM / integration providers.
+    pub max_parallel_nodes: usize,
 }
 
 impl Default for EngineLimits {
@@ -34,6 +43,7 @@ impl Default for EngineLimits {
         Self {
             validation: ValidationLimits::default(),
             max_node_output_bytes: 256 * 1024,
+            max_parallel_nodes: 4,
         }
     }
 }
@@ -51,6 +61,14 @@ impl Engine {
     /// Run `graph` with per-run input overrides (`node_id` → text for
     /// `input.text` nodes). `ctx` carries the user + budget.
     /// `emit` receives every event as it happens.
+    ///
+    /// Nodes run in dependency **waves**: every node of a wave only
+    /// depends on already-finished nodes, so the members of one wave run
+    /// concurrently (bounded by [`EngineLimits::max_parallel_nodes`]).
+    /// The wave barrier keeps the semantics of the sequential walk —
+    /// a node never observes a half-written dependency — while
+    /// independent branches overlap. Event order within a wave is
+    /// therefore not deterministic; per-node results are.
     pub async fn run(
         &self,
         graph: &Graph,
@@ -60,74 +78,106 @@ impl Engine {
         emit: &mut (dyn FnMut(RunEvent) + Send),
     ) -> Result<RunResult, EngineError> {
         let descriptors = crate::model::descriptors_with(runtime);
-        let order = validate_graph(graph, &descriptors, &self.limits.validation)?;
+        validate_graph(graph, &descriptors, &self.limits.validation)?;
+        let waves = crate::topo::topo_waves(graph).map_err(ValidationError::Cycle)?;
         let mut outputs: BTreeMap<String, NodeOutput> = BTreeMap::new();
         let mut warnings: Vec<String> = Vec::new();
 
         emit(RunEvent::RunStarted { run_id: ctx.run_id });
-        for node_id in &order {
-            let node = graph
-                .node(node_id)
-                .expect("topo order only yields real nodes");
-            emit(RunEvent::NodeStarted {
-                node_id: node.id.clone(),
-                node_type: node.type_.clone(),
-            });
-            let result = self
-                .run_node(
-                    node,
-                    &NodeExec {
-                        graph,
-                        inputs,
-                        outputs: &outputs,
-                        run: ctx,
-                        runtime,
-                        descriptors: &descriptors,
-                    },
-                    emit,
-                )
-                .await;
-            match result {
-                Ok(out) => {
-                    outputs.insert(node.id.clone(), out.clone());
-                    emit(RunEvent::NodeOutput {
-                        node_id: node.id.clone(),
-                        output: out,
-                    });
-                }
-                Err(e) => {
-                    let on_error = node
-                        .config
-                        .get("on_error")
-                        .and_then(Value::as_str)
-                        .unwrap_or("stop");
-                    emit(RunEvent::NodeError {
-                        node_id: node.id.clone(),
-                        error: e.to_string(),
-                    });
-                    if on_error == "skip" {
-                        warnings.push(format!("node `{}` skipped: {e}", node.id));
-                        outputs.insert(
-                            node.id.clone(),
-                            NodeOutput {
-                                text: String::new(),
-                                meta: json!({ "skipped": true, "error": e.to_string() }),
-                            },
-                        );
-                        emit(RunEvent::NodeSkipped {
+        let parallelism = self.limits.max_parallel_nodes.max(1);
+        for wave in &waves {
+            for node_id in wave {
+                let node = graph
+                    .node(node_id)
+                    .expect("topo order only yields real nodes");
+                emit(RunEvent::NodeStarted {
+                    node_id: node.id.clone(),
+                    node_type: node.type_.clone(),
+                });
+            }
+            // Concurrency is bounded by `max_parallel_nodes`; the wave
+            // barrier guarantees every dependency is already in
+            // `outputs` before a wave starts.
+            let (gated, parallel): (Vec<&String>, Vec<&String>) = wave
+                .iter()
+                .partition(|id| graph.node(id).is_some_and(|n| n.type_.starts_with("tool.")));
+            let exec_ctx = NodeExec {
+                graph,
+                inputs,
+                outputs: &outputs,
+                run: ctx,
+                runtime,
+                descriptors: &descriptors,
+            };
+            let exec_ref = &exec_ctx;
+            let nodes: Vec<&crate::model::Node> = parallel
+                .into_iter()
+                .map(|id| graph.node(id).expect("topo order only yields real nodes"))
+                .collect();
+            let futures: Vec<_> = nodes
+                .iter()
+                .map(|node| self.run_node(node, exec_ref))
+                .collect();
+            let mut results: Vec<WaveResult> = Vec::new();
+            for (node, out) in nodes.iter().zip(run_bounded(futures, parallelism).await) {
+                results.push((node.id.clone(), out));
+            }
+            for node_id in gated {
+                let node = graph
+                    .node(node_id)
+                    .expect("topo order only yields real nodes");
+                let out = self.run_node(node, exec_ref).await;
+                results.push((node_id.clone(), out));
+            }
+            for (node_id, result) in results {
+                let node = graph
+                    .node(&node_id)
+                    .expect("topo order only yields real nodes");
+                match result {
+                    Ok((out, approval)) => {
+                        if let Some(ev) = approval {
+                            emit(ev);
+                        }
+                        outputs.insert(node.id.clone(), out.clone());
+                        emit(RunEvent::NodeOutput {
                             node_id: node.id.clone(),
-                            reason: e.to_string(),
+                            output: out,
                         });
-                        continue;
                     }
-                    let error = e.to_string();
-                    emit(RunEvent::RunFailed {
-                        error: error.clone(),
-                    });
-                    return Err(EngineError::NodeFailed {
-                        node_id: node.id.clone(),
-                        error,
-                    });
+                    Err(e) => {
+                        let on_error = node
+                            .config
+                            .get("on_error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("stop");
+                        emit(RunEvent::NodeError {
+                            node_id: node.id.clone(),
+                            error: e.to_string(),
+                        });
+                        if on_error == "skip" {
+                            warnings.push(format!("node `{}` skipped: {e}", node.id));
+                            outputs.insert(
+                                node.id.clone(),
+                                NodeOutput {
+                                    text: String::new(),
+                                    meta: json!({ "skipped": true, "error": e.to_string() }),
+                                },
+                            );
+                            emit(RunEvent::NodeSkipped {
+                                node_id: node.id.clone(),
+                                reason: e.to_string(),
+                            });
+                            continue;
+                        }
+                        let error = e.to_string();
+                        emit(RunEvent::RunFailed {
+                            error: error.clone(),
+                        });
+                        return Err(EngineError::NodeFailed {
+                            node_id: node.id.clone(),
+                            error,
+                        });
+                    }
                 }
             }
         }
@@ -139,12 +189,15 @@ impl Engine {
         Ok(result)
     }
 
+    /// Run one node. The only event a node produces itself is the
+    /// parked-approval announcement, returned here so the wave loop can
+    /// emit it in order (the callback is not shareable across the
+    /// concurrent branches of a wave).
     async fn run_node(
         &self,
         node: &crate::model::Node,
         exec: &NodeExec<'_>,
-        emit: &mut (dyn FnMut(RunEvent) + Send),
-    ) -> Result<NodeOutput, RuntimeError> {
+    ) -> Result<(NodeOutput, Option<RunEvent>), RuntimeError> {
         let NodeExec {
             graph,
             inputs,
@@ -170,17 +223,23 @@ impl Engine {
                                 .map(str::to_string)
                         })
                         .unwrap_or_default();
-                    Ok(NodeOutput {
-                        text: self.truncate(text),
-                        meta: json!({ "source": "text" }),
-                    })
+                    Ok((
+                        NodeOutput {
+                            text: self.truncate(text),
+                            meta: json!({ "source": "text" }),
+                        },
+                        None,
+                    ))
                 } else {
                     let provider = node.type_.strip_prefix("input.").unwrap_or(&node.type_);
                     let out = runtime.run_input(provider, node, ctx).await?;
-                    Ok(NodeOutput {
-                        text: self.truncate(out.text),
-                        meta: out.meta,
-                    })
+                    Ok((
+                        NodeOutput {
+                            text: self.truncate(out.text),
+                            meta: out.meta,
+                        },
+                        None,
+                    ))
                 }
             }
             NodeCategory::Llm => {
@@ -207,10 +266,13 @@ impl Engine {
                         .and_then(|v| u32::try_from(v).ok()),
                 };
                 let out = runtime.run_llm(req, ctx).await?;
-                Ok(NodeOutput {
-                    text: self.truncate(out.text),
-                    meta: out.meta,
-                })
+                Ok((
+                    NodeOutput {
+                        text: self.truncate(out.text),
+                        meta: out.meta,
+                    },
+                    None,
+                ))
             }
             NodeCategory::Tool => {
                 // v2 (plan 1796658886857 §4.2 P1-2): render the `args`
@@ -230,18 +292,22 @@ impl Engine {
                     agent: agent.clone(),
                     args,
                 };
+                let mut approval = None;
                 if let Some(preview) = runtime.tool_preview(&call, ctx).await? {
-                    emit(RunEvent::NodeAwaitingApproval {
+                    approval = Some(RunEvent::NodeAwaitingApproval {
                         node_id: node.id.clone(),
                         agent,
                         preview,
                     });
                 }
                 let out = runtime.run_tool(call, ctx).await?;
-                Ok(NodeOutput {
-                    text: self.truncate(out.text),
-                    meta: out.meta,
-                })
+                Ok((
+                    NodeOutput {
+                        text: self.truncate(out.text),
+                        meta: out.meta,
+                    },
+                    approval,
+                ))
             }
             NodeCategory::Output => {
                 let incoming = graph.incoming(&node.id);
@@ -251,10 +317,13 @@ impl Engine {
                     .and_then(|e| outputs.get(&e.from))
                     .map(|o| o.text.clone())
                     .unwrap_or_default();
-                Ok(NodeOutput {
-                    text,
-                    meta: json!({ "format": cfg_format(&node.config) }),
-                })
+                Ok((
+                    NodeOutput {
+                        text,
+                        meta: json!({ "format": cfg_format(&node.config) }),
+                    },
+                    None,
+                ))
             }
         }
     }
@@ -269,6 +338,20 @@ impl Engine {
             t
         }
     }
+}
+
+/// Drive `futures` with at most `parallelism` in flight, preserving the
+/// input order of the results. Kept as a free function so the wave loop
+/// never has to name a generic closure type (which defeats the borrow
+/// checker's lifetime generalisation).
+async fn run_bounded<F, T>(futures: Vec<F>, parallelism: usize) -> Vec<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    futures_util::stream::iter(futures)
+        .buffered(parallelism.max(1))
+        .collect()
+        .await
 }
 
 fn cfg_format(cfg: &Value) -> String {
@@ -335,6 +418,67 @@ mod tests {
 
     struct StubRuntime {
         fail_llm: bool,
+    }
+
+    /// Records the peak number of `run_llm` calls in flight so the
+    /// tests can assert that independent nodes really overlap.
+    struct ConcurrencyRuntime {
+        live: std::sync::atomic::AtomicUsize,
+        peak: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl Runtime for ConcurrencyRuntime {
+        fn extra_node_descriptors(&self) -> Vec<NodeDescriptor> {
+            vec![]
+        }
+
+        async fn run_input(
+            &self,
+            _provider: &str,
+            _node: &Node,
+            _ctx: &RunCtx,
+        ) -> Result<NodeOutput, RuntimeError> {
+            Ok(NodeOutput {
+                text: String::new(),
+                meta: json!({}),
+            })
+        }
+
+        async fn run_llm(
+            &self,
+            req: LlmRequest,
+            _ctx: &RunCtx,
+        ) -> Result<NodeOutput, RuntimeError> {
+            use std::sync::atomic::Ordering;
+            let now = self.live.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            self.live.fetch_sub(1, Ordering::SeqCst);
+            Ok(NodeOutput {
+                text: req.model,
+                meta: json!({}),
+            })
+        }
+
+        async fn tool_preview(
+            &self,
+            _call: &crate::runtime::ToolCall,
+            _ctx: &RunCtx,
+        ) -> Result<Option<Value>, RuntimeError> {
+            Ok(None)
+        }
+
+        async fn run_tool(
+            &self,
+            call: crate::runtime::ToolCall,
+            _ctx: &RunCtx,
+        ) -> Result<NodeOutput, RuntimeError> {
+            Ok(NodeOutput {
+                text: call.agent,
+                meta: json!({}),
+            })
+        }
     }
 
     #[async_trait]
@@ -602,6 +746,7 @@ mod tests {
         let limits = EngineLimits {
             validation: ValidationLimits::default(),
             max_node_output_bytes: 10,
+            max_parallel_nodes: 4,
         };
         let engine = Engine::new(limits);
         let g = Graph {
@@ -892,5 +1037,86 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("`args` must be a JSON object"));
+    }
+
+    #[tokio::test]
+    async fn independent_branches_run_concurrently() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let runtime = ConcurrencyRuntime {
+            live: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+        };
+        // Two independent `llm.prompt` nodes off one input: both are in
+        // the same wave, so they must overlap. The single-threaded test
+        // runtime still interleaves them at the sleep point.
+        let g = Graph {
+            version: 1,
+            nodes: vec![
+                node("src", "input.text", json!({ "text": "hi" })),
+                node(
+                    "a",
+                    "llm.prompt",
+                    json!({ "model": "internal/a", "template": "{{input}}" }),
+                ),
+                node(
+                    "b",
+                    "llm.prompt",
+                    json!({ "model": "internal/b", "template": "{{input}}" }),
+                ),
+            ],
+            edges: vec![
+                edge("e1", "src", "a", "input"),
+                edge("e2", "src", "b", "input"),
+            ],
+        };
+        let mut events = Vec::new();
+        let engine = Engine::new(EngineLimits::default());
+        let result = engine
+            .run(&g, &HashMap::new(), &ctx(), &runtime, &mut |e| {
+                events.push(e)
+            })
+            .await
+            .unwrap();
+        assert_eq!(result.outputs.len(), 3);
+        assert_eq!(
+            runtime.peak.load(Ordering::SeqCst),
+            2,
+            "the two branches should have been in flight together"
+        );
+    }
+
+    #[tokio::test]
+    async fn sequential_chain_never_overlaps() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let runtime = ConcurrencyRuntime {
+            live: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+        };
+        let g = Graph {
+            version: 1,
+            nodes: vec![
+                node("src", "input.text", json!({ "text": "hi" })),
+                node(
+                    "a",
+                    "llm.prompt",
+                    json!({ "model": "internal/a", "template": "{{input}}" }),
+                ),
+                node(
+                    "b",
+                    "llm.prompt",
+                    json!({ "model": "internal/b", "template": "{{input}}" }),
+                ),
+            ],
+            edges: vec![
+                edge("e1", "src", "a", "input"),
+                edge("e2", "a", "b", "input"),
+            ],
+        };
+        let engine = Engine::new(EngineLimits::default());
+        engine
+            .run(&g, &HashMap::new(), &ctx(), &runtime, &mut |_| {})
+            .await
+            .unwrap();
+        assert_eq!(runtime.peak.load(Ordering::SeqCst), 1);
     }
 }

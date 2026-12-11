@@ -63,6 +63,32 @@ pub fn topo_order(graph: &Graph) -> Result<Vec<String>, String> {
     Ok(order)
 }
 
+/// Group the nodes into dependency **waves**: every node of wave `n`
+/// only depends on nodes of waves `< n`, so all members of a wave can
+/// run concurrently. Ties keep the `topo_order` ordering so a run stays
+/// deterministic. On a cycle, returns the same comma-separated list as
+/// [`topo_order`].
+pub fn topo_waves(graph: &Graph) -> Result<Vec<Vec<String>>, String> {
+    let order = topo_order(graph)?;
+    let mut depth: HashMap<String, usize> = HashMap::new();
+    for id in &order {
+        let mut d = 0usize;
+        for e in graph.edges.iter().filter(|e| &e.to == id) {
+            d = d.max(depth.get(&e.from).copied().unwrap_or(0) + 1);
+        }
+        depth.insert(id.clone(), d);
+    }
+    let mut waves: Vec<Vec<String>> = Vec::new();
+    for id in order {
+        let d = depth[&id];
+        if waves.len() <= d {
+            waves.resize_with(d + 1, Vec::new);
+        }
+        waves[d].push(id);
+    }
+    Ok(waves)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +151,45 @@ mod tests {
         assert_eq!(order.first().unwrap(), "top");
         assert_eq!(order.last().unwrap(), "bottom");
         assert_eq!(topo_order(&g).unwrap(), order);
+    }
+
+    #[test]
+    fn diamond_splits_into_waves() {
+        let g = Graph {
+            version: 1,
+            nodes: vec![node("top"), node("l"), node("r"), node("bottom")],
+            edges: vec![
+                edge("e1", "top", "l"),
+                edge("e2", "top", "r"),
+                edge("e3", "l", "bottom"),
+                edge("e4", "r", "bottom"),
+            ],
+        };
+        let waves = topo_waves(&g).unwrap();
+        assert_eq!(waves.len(), 3);
+        assert_eq!(waves[0], vec!["top"]);
+        assert_eq!(waves[1], vec!["l", "r"]);
+        assert_eq!(waves[2], vec!["bottom"]);
+    }
+
+    #[test]
+    fn independent_nodes_share_one_wave() {
+        let g = Graph {
+            version: 1,
+            nodes: vec![node("a"), node("b"), node("c")],
+            edges: vec![],
+        };
+        let waves = topo_waves(&g).unwrap();
+        assert_eq!(waves, vec![vec!["a".to_string(), "b".into(), "c".into()]]);
+    }
+
+    #[test]
+    fn cycle_reported_by_waves() {
+        let g = Graph {
+            version: 1,
+            nodes: vec![node("a"), node("b")],
+            edges: vec![edge("e1", "a", "b"), edge("e2", "b", "a")],
+        };
+        assert!(topo_waves(&g).is_err());
     }
 }

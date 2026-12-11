@@ -1170,6 +1170,9 @@ pub struct TomlBlueprintsConfig {
     pub max_template_bytes: Option<usize>,
     pub max_text_bytes: Option<usize>,
     pub max_node_output_bytes: Option<usize>,
+    /// Nodes executed concurrently inside one dependency wave of a run
+    /// (`1` = strictly sequential).
+    pub max_parallel_nodes: Option<usize>,
     pub max_run_result_bytes: Option<usize>,
     pub max_run_seconds: Option<u64>,
     pub max_concurrent_runs_per_user: Option<usize>,
@@ -1260,6 +1263,7 @@ fn merge_toml_blueprints(
             max_template_bytes: l.max_template_bytes.or(e.max_template_bytes),
             max_text_bytes: l.max_text_bytes.or(e.max_text_bytes),
             max_node_output_bytes: l.max_node_output_bytes.or(e.max_node_output_bytes),
+            max_parallel_nodes: l.max_parallel_nodes.or(e.max_parallel_nodes),
             max_run_result_bytes: l.max_run_result_bytes.or(e.max_run_result_bytes),
             max_run_seconds: l.max_run_seconds.or(e.max_run_seconds),
             max_concurrent_runs_per_user: l
