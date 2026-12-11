@@ -710,6 +710,22 @@ impl Agent for ExecAgent {
         };
 
         let outcome = self.run(&argv, &cwd).await?;
+        // Plan 1797854520000 phase 1 (H1): structured `file:line`
+        // diagnostics parsed from the (untrusted, capped) output so
+        // an agent loop can jump straight to the failure. Relative
+        // `file` paths (cargo emits crate-relative paths) are
+        // resolved against the resolved `cwd` so a multi-repo sandbox
+        // points into the right clone.
+        let mut diagnostics = nagent_support::diagnostics::extract_diagnostics(&format!(
+            "{}\n{}",
+            outcome.stdout, outcome.stderr
+        ));
+        for d in &mut diagnostics {
+            let p = std::path::Path::new(&d.file);
+            if p.is_relative() {
+                d.file = cwd.join(p).to_string_lossy().into_owned();
+            }
+        }
         Ok(crate::agents::local_fs::ok(json!({
             "root": root.display().to_string(),
             "cwd": cwd.display().to_string(),
@@ -722,6 +738,7 @@ impl Agent for ExecAgent {
             "stdout_truncated": outcome.out_truncated,
             "stderr_truncated": outcome.err_truncated,
             "max_output_bytes": self.cfg.max_output_bytes,
+            "diagnostics": diagnostics,
         })))
     }
 }
@@ -1010,6 +1027,42 @@ mod tests {
                 .contains("hello-from-exec")
         );
         assert_eq!(v["data"]["command"], "printf hello-from-exec");
+    }
+
+    #[tokio::test]
+    async fn exec_envelope_carries_cwd_resolved_diagnostics() {
+        let tmp = TempRoot::new();
+        let mut cfg = exec_cfg();
+        cfg.allowed_commands = vec!["printf".to_string()];
+        let agent = ExecAgent::from_config(fs_cfg(tmp.0.as_ref()), cfg);
+        // printf emits a rustc-shaped diagnostic with a crate-relative
+        // path; the envelope must resolve it against the resolved cwd
+        // (plan 1797854520000 phase 1).
+        let out = agent
+            .invoke(
+                &ctx(),
+                json!({
+                    "root": tmp.0.to_string_lossy(),
+                    "argv": ["printf", "error[E0308]: mismatched types\n  --> src/main.rs:42:5\n"],
+                    "cwd": "sub",
+                }),
+            )
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["ok"], true);
+        let diags = v["data"]["diagnostics"].as_array().unwrap();
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0]["tool"], "rustc");
+        assert_eq!(diags[0]["severity"], "error");
+        assert_eq!(diags[0]["line"], 42);
+        assert_eq!(diags[0]["col"], 5);
+        let expected = tmp.0.join("sub").join("src/main.rs");
+        assert_eq!(
+            diags[0]["file"].as_str().unwrap(),
+            expected.to_string_lossy()
+        );
+        assert!(v["data"]["cwd"].as_str().unwrap().ends_with("sub"));
     }
 
     #[tokio::test]

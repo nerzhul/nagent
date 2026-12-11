@@ -19,6 +19,7 @@
 pub mod ci;
 pub mod clone;
 pub mod diff;
+pub mod project_map;
 pub mod pull;
 pub mod routes;
 pub mod worktree;
@@ -221,6 +222,16 @@ pub async fn delete_sandbox(
         .map_err(|e| SandboxError::Io(format!("delete join error: {e}")))?
         .map_err(|e| SandboxError::Io(format!("cannot remove sandbox directory: {e}")))?;
     scoped.delete(id).await.map_err(SandboxError::from)?;
+    // Cached project maps of every clone under this root (migration
+    // 0033) — prefix sweep so the rows do not outlive the directory.
+    let prefix = format!("{}/", canonical.to_string_lossy());
+    state
+        .store
+        .for_user(user_id)
+        .project_maps()
+        .delete_under(&prefix)
+        .await
+        .map_err(SandboxError::from)?;
     Ok(())
 }
 

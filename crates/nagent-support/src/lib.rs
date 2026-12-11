@@ -24,6 +24,7 @@
 pub mod bm25;
 pub mod cpu;
 pub mod cron;
+pub mod diagnostics;
 pub mod egress;
 pub mod jwt;
 pub mod ratelimit;

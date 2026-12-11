@@ -46,10 +46,9 @@ Implement H2 from `1797854520000`.
 
 ## 1. Phase 1 — server: archive flag + search endpoints
 
-1. Migration `0032_chat_sessions_archived` (`0029` =
-   `blueprint_runs.worktree` and `0030` = `tasks.require_green_ci`,
-   both landed with the H3/H4 phase 3-4 work; renumber if another pair
-   lands first): `ALTER TABLE chat_sessions ADD COLUMN
+1. Migration `0034_chat_sessions_archived` (`0032` = `chat_tool_events`
+   and `0033` = `project_maps` landed since this plan was written;
+   renumber if another pair lands first): `ALTER TABLE chat_sessions ADD COLUMN
    archived <bool> NOT NULL DEFAULT false` — same single-file
    engine-portable pattern as `0028`.
 2. Repo layer (`nagent-db/src/chat_sessions.rs`, both engine arms):
@@ -112,15 +111,14 @@ Implement H2 from `1797854520000`.
 
 ## 4. Phase 4 — H2 bundling (spec lives in 1797854520000)
 
-- H2 (cached project map per project root, migration `0030`,
+- H2 (cached project map per project root) **landed** per plan
+  `1797854520000` phase 2 — migration `0033_project_maps`,
   `GET /api/sandboxes/:id/project-map?repo=<dest>` + `…/project-maps`,
-  injection into the run `UserContext`) is implemented from plan
-  `1797854520000` §2 — unchanged by this plan.
+  compact maps injected into run LLM prompts.
 - Only coordination point: **migration numbering**. `0029` (worktree),
-  `0030` (`require_green_ci`) and `0031` (`run_events`) are taken, so
-  X1 takes `0032` and H2's project-map migration moves to `0033` (the
-  "renumber if another pair lands first" convention in
-  `1797854520000` §2.2 applies).
+  `0030` (`require_green_ci`), `0031` (`run_events`), `0032`
+  (`chat_tool_events`) and `0033` (`project_maps`, H2) are taken, so
+  X1's archive migration takes the next free number (`0034`).
 - No other interface: X1 touches `chat/` + `documents/routes.rs` +
   `app-sidebar.js`; H2 touches `sandboxes/` + `nagent-support` +
   `local_exec`. They can land as two commits in either order.
@@ -129,7 +127,7 @@ Implement H2 from `1797854520000`.
 
 | Phase | Content | Effort | Depends on |
 | --- | --- | --- | --- |
-| 1 | migration `0029` + repo methods + 3 route extensions + unit tests (both engines) | S–M | none |
+| 1 | migration `0034` + repo methods + 3 route extensions + unit tests (both engines) | S–M | none |
 | 2 | sidebar search input + archive/unarchive UI | S–M | phase 1 |
 | 3 | in-session filter bar + server full-history search | S | phase 1 (server part), 1791234616248 A4 for the UX pattern |
 | 4 | H2 per plan `1797854520000` | M | none (numbering note above) |

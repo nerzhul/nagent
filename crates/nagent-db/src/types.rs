@@ -704,6 +704,35 @@ pub struct NewRunArtifact {
     pub body: String,
 }
 
+/// One row of the `project_maps` table (migration `0033`, plan
+/// 1797854520000 phase 2 H2): the cached detected project map of one
+/// canonical project root (a sandbox clone or subdir). `map` /
+/// `manifests` are JSON; paths are the user's own sandbox paths and
+/// stay `for_user`-scoped (AGENTS.md §6).
+#[derive(Debug, Clone)]
+pub struct ProjectMapRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub project_root: String,
+    pub repo: Option<String>,
+    pub ecosystem: String,
+    pub map: String,
+    pub manifests: String,
+    pub detected_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewProjectMap {
+    pub project_root: String,
+    pub repo: Option<String>,
+    pub ecosystem: String,
+    pub map: String,
+    pub manifests: String,
+    /// Cache TTL in seconds; `expires_at = now + ttl_secs`.
+    pub ttl_secs: i64,
+}
+
 /// New row for the `webhook_events` table — one inbound provider
 /// delivery (plan 1796658886857 Axis 3 §3.4 item 1, migration 0024).
 /// The raw payload and the signature are never persisted (AGENTS.md

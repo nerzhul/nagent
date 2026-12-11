@@ -148,13 +148,34 @@ to build it and the LLM never sees the tool.
     "stderr": "…",
     "stdout_truncated": false,
     "stderr_truncated": false,
-    "max_output_bytes": 65536
+    "max_output_bytes": 65536,
+    "diagnostics": [
+      {
+        "tool": "rustc",
+        "file": "/srv/repos/nagent/git/myrepo/src/main.rs",
+        "line": 42,
+        "col": 5,
+        "severity": "error",
+        "message": "error[E0308]: mismatched types"
+      }
+    ]
   }
 }
 ```
 
 `command` is the **redacted** rendering. `exit_code` is `null` when
 the call timed out (the child was killed).
+
+`diagnostics` (plan 1797854520000 phase 1, H1) is parsed from the
+capped stdout+stderr by `nagent_support::diagnostics::extract_diagnostics`
+— pure string parsing of untrusted output, which stays fence-wrapped
+for the LLM unchanged. Recognised shapes: rustc/cargo
+(`--> path:line:col` and `path:line:col: error:`), gcc/clang,
+tsc/eslint (`path(line,col): error TS…`), Go, pytest/generic
+(`path:line:`). Capped at 200 entries with 300-char messages. Relative
+`file` paths are resolved against the resolved `cwd`, so in a
+multi-repo sandbox a `file:line` always points into the right clone;
+the run view surfaces them on `tool.local_exec` node steps.
 
 ## See also
 

@@ -841,6 +841,80 @@ pub async fn delete_worktree_handler(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ProjectMapQuery {
+    pub repo: Option<String>,
+    pub path: Option<String>,
+}
+
+/// `GET /api/sandboxes/:id/project-map?repo=<dest>` (or `?path=<rel>`
+/// for a non-git subdir) — the cached project map of one project root
+/// in the sandbox (plan 1797854520000 phase 2 H2): detected ecosystem
+/// and suggested commands (`not_allowed` flags included), computed
+/// and stored on miss, served from the cache while fresh. Read-only,
+/// ownership-checked, confined under the sandbox root.
+pub async fn project_map_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<IdPath>,
+    axum::extract::Query(q): axum::extract::Query<ProjectMapQuery>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let id = parse_id(&path)?;
+    let Some(root) = resolve_for_chat(sb, user.id, id).await.map_err(map_err)? else {
+        return Err(AuthError::NotFound);
+    };
+    let (project_root, repo) = match (q.repo.as_deref(), q.path.as_deref()) {
+        (Some(dest), _) => {
+            let dest = dest.trim();
+            if dest.is_empty() {
+                return Err(AuthError::BadRequest("empty repo".into()));
+            }
+            let git_canon = git_dir_of(&root).await?;
+            let repos = clone::list_repos(&git_canon).await;
+            if !repos.iter().any(|r| r.dest == dest) {
+                return Err(AuthError::BadRequest(format!("unknown repo `{dest}`")));
+            }
+            let dir =
+                super::diff::resolve_repo_dir(&git_canon, dest).map_err(AuthError::BadRequest)?;
+            (dir, Some(dest.to_string()))
+        }
+        (None, Some(rel)) => {
+            let dir = super::project_map::resolve_subdir(&root, rel.trim())
+                .map_err(AuthError::BadRequest)?;
+            (dir, None)
+        }
+        (None, None) => {
+            return Err(AuthError::BadRequest("pass `repo` or `path`".into()));
+        }
+    };
+    let (map, cached) =
+        super::project_map::get_or_compute(sb, user.id, &project_root, repo.as_deref())
+            .await
+            .map_err(AuthError::BadRequest)?;
+    Ok(Json(json!({ "map": map, "cached": cached })).into_response())
+}
+
+/// `GET /api/sandboxes/:id/project-maps` — the project maps of every
+/// clone in the sandbox (compute-on-miss per repo, capped at 25), each
+/// labeled with its `repo` dest (plan 1797854520000 phase 2 H2).
+pub async fn project_maps_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<IdPath>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let id = parse_id(&path)?;
+    let Some(root) = resolve_for_chat(sb, user.id, id).await.map_err(map_err)? else {
+        return Err(AuthError::NotFound);
+    };
+    let maps =
+        super::project_map::maps_for_root(sb, user.id, &root, super::project_map::MAX_LISTED_MAPS)
+            .await;
+    let count = maps.len();
+    Ok(Json(json!({ "data": maps, "count": count })).into_response())
+}
+
 pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     if state.sandboxes.is_none() {
         return Router::new();
@@ -868,6 +942,8 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/sandboxes/:id/repos/:dest",
             delete(delete_repo_handler),
         )
+        .route("/api/sandboxes/:id/project-map", get(project_map_handler))
+        .route("/api/sandboxes/:id/project-maps", get(project_maps_handler))
         .route("/api/sandboxes/:id/worktrees", get(list_worktrees_handler))
         .route(
             "/api/sandboxes/:id/worktrees/:run_id",

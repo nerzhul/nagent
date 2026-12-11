@@ -292,6 +292,35 @@ and a scrubbed env (`PATH`/`HOME`), never a remote verb and never a
 credential in argv/env/logs (AGENTS.md §6). The UI HTML-escapes every
 line; the JSON API returns raw text.
 
+## Project maps per clone (plan 1797854520000 phase 2, H2)
+
+Each clone (or any subdir) of a sandbox gets a **detected project
+map**: ecosystem + suggested build/test/lint/fmt/check commands,
+derived from its root manifests (`Cargo.toml`, `package.json`,
+`go.mod`, `pyproject.toml`/`requirements.txt`, `Makefile` fallback;
+Rust monorepos also list their `workspace.members`). Maps are cached
+in the `project_maps` table (migration `0033`), keyed by
+`(user_id, canonical project root)`, invalidated when a manifest's
+SHA-256 changes or after a 24 h TTL, and swept when the sandbox is
+deleted.
+
+- `GET /api/sandboxes/:id/project-map?repo=<dest>` — the map of one
+  clone; `dest` must be one of `GET …/repos`. `?path=<rel>` targets a
+  non-git subdir instead (containment-checked, `..` refused). Returns
+  `{map: {root, repo, ecosystem, manifests, commands, …}, cached}` —
+  `cached: true` when served from the table, `false` on compute.
+- `GET /api/sandboxes/:id/project-maps` — `{data: [map…], count}` for
+  every clone in the sandbox, capped at 25 entries.
+
+Suggestions never widen the exec gate: each command carries
+`not_allowed: true` when its `argv[0]` is not in
+`[sandboxes].allowed_commands`, and `local_exec` still refuses it.
+For blueprint runs with an attached sandbox, the compact maps of all
+clones (capped at 10) are injected as an ephemeral
+`<repo_project_maps>` system block in the run's LLM prompt, so the
+model picks the right `cwd` without an extra call. All routes are
+read-only, auth + ownership-checked; cross-user → 404.
+
 ## Quota
 
 Disk-size quota is **total per user** across all their sandboxes

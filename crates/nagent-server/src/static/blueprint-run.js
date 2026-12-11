@@ -71,6 +71,16 @@
     return (g.nodes || []).filter((n) => n.type === "output.text");
   }
 
+  function extractDiagnostics(text) {
+    try {
+      const parsed = JSON.parse(text || "");
+      const diags = parsed && parsed.data && parsed.data.diagnostics;
+      return Array.isArray(diags) ? diags : [];
+    } catch (_e) {
+      return [];
+    }
+  }
+
   function nodeLabel(bp, nodeId) {
     const n = ((bp.graph && bp.graph.nodes) || []).find((x) => x.id === nodeId);
     return n ? (n.name || n.type) : nodeId;
@@ -251,8 +261,16 @@
       setStep(payload.node_id, nodeLabel(bp, payload.node_id), "running", "running…");
     } else if (eventName === "node_output" && payload) {
       const size = fmtBytes((payload.text || "").length);
-      editor?.setNodeState(payload.node_id, "done", `done (${size})`);
-      setStep(payload.node_id, nodeLabel(bp, payload.node_id), "done", `done (${size})`);
+      let detail = `done (${size})`;
+      if (payload.meta && payload.meta.agent === "local_exec") {
+        const diags = extractDiagnostics(payload.text);
+        if (diags.length) {
+          const head = diags.slice(0, 3).map((d) => `${d.file}:${d.line}:${d.col} ${d.severity}`).join("; ");
+          detail = `done (${size}) — ${diags.length} diagnostic(s): ${head}${diags.length > 3 ? "; …" : ""}`;
+        }
+      }
+      editor?.setNodeState(payload.node_id, "done", detail);
+      setStep(payload.node_id, nodeLabel(bp, payload.node_id), "done", detail);
     } else if (eventName === "node_skipped" && payload) {
       editor?.setNodeState(payload.node_id, "skipped", payload.reason || "skipped");
       setStep(payload.node_id, nodeLabel(bp, payload.node_id), "skipped", payload.reason || "skipped");
@@ -464,8 +482,17 @@
       const editor = window.__nagentBlueprintEditor;
       for (const [nodeId, o] of Object.entries(outputs)) {
         if (o && typeof o.text === "string") {
-          editor?.setNodeState(nodeId, "done", fmtBytes(o.text.length));
-          setStep(nodeId, nodeLabel(bp, nodeId), "done", fmtBytes(o.text.length));
+          let detail = fmtBytes(o.text.length);
+          const meta = o.meta || {};
+          if (meta.agent === "local_exec") {
+            const diags = extractDiagnostics(o.text);
+            if (diags.length) {
+              const head = diags.slice(0, 3).map((d) => `${d.file}:${d.line}:${d.col} ${d.severity}`).join("; ");
+              detail = `${detail} — ${diags.length} diagnostic(s): ${head}${diags.length > 3 ? "; …" : ""}`;
+            }
+          }
+          editor?.setNodeState(nodeId, "done", detail);
+          setStep(nodeId, nodeLabel(bp, nodeId), "done", detail);
         }
       }
       if (run.status === "failed") {

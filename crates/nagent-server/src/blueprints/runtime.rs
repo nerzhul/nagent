@@ -560,6 +560,26 @@ impl Runtime for ServerRuntime {
                 .collect();
             let hint = crate::llm::prompt::build_sandbox_hint(root, &registered_names);
             crate::llm::prompt::inject_sandbox_hint(&mut body, &hint);
+            // Plan 1797854520000 phase 2 (H2): compact detected project
+            // maps of the sandbox's clones, so the LLM picks the right
+            // `cwd` for `local_exec` without an extra call. Ephemeral
+            // like the sandbox hint; fenced as repo-derived data.
+            if let Some(sb) = &self.sandboxes {
+                let maps = crate::sandboxes::project_map::maps_for_root_structs(
+                    sb,
+                    ctx.user_id,
+                    root,
+                    crate::sandboxes::project_map::MAX_INJECTED_MAPS,
+                )
+                .await
+                .into_iter()
+                .map(|(m, _)| m)
+                .collect::<Vec<_>>();
+                if !maps.is_empty() {
+                    let hint = crate::llm::prompt::build_project_maps_hint(root, &maps);
+                    crate::llm::prompt::inject_sandbox_hint(&mut body, &hint);
+                }
+            }
         }
         if let Some(t) = req.temperature {
             body["temperature"] = json!(t);

@@ -1,10 +1,24 @@
 # H1 + H2 — structured run feedback (`file:line` diagnostics) and cached project map per sandbox root
 
-Status: **plan, not started** (written 2026-12-21). Anchors verified
-against HEAD `8aec18c`. Source: roadmap `1796658886857` §8 item
-**P1-1** (H1 + H2 of §5): "JSON run events with `file:line` + cached
-project map per root — makes agent loops on user projects
-deterministic", effort S–M.
+Status: **all phases implemented** (phases 1, 2, 3-minimal, 4).
+Phase 1 H1: `nagent-support/src/diagnostics.rs`
+(`extract_diagnostics`, rustc/gcc/tsc/go/pytest shapes, 200-entry cap)
++ `diagnostics` field in the `local_exec` envelope with `file`
+resolved against the resolved `cwd` (integration test in
+`local_exec.rs`). Phase 2 H2: project-map detector in
+`sandboxes/project_map.rs`, migration `0033_project_maps`,
+`nagent-db/src/project_maps.rs`, `GET /api/sandboxes/:id/project-map`
++ `…/project-maps`, compact maps injected into run LLM prompts,
+e2e `sandboxes_project_map_e2e.rs`. Phase 3: run-view steps of
+`tool.local_exec` nodes show the diagnostics summary
+(`blueprint-run.js`); `file:line` deep links deferred until a file
+preview endpoint exists, as the plan states. Phase 4: docs
+(`local-exec.md`, `sandboxes.md`, `architecture.md`). Phase 1 item 3
+(run events carrying diagnostics) intentionally not done — the
+envelope is the contract, per the plan. Source: roadmap
+`1796658886857` §8 item **P1-1** (H1 + H2 of §5): "JSON run events
+with `file:line` + cached project map per root — makes agent loops on
+user projects deterministic", effort S–M.
 
 Goal: give an agent driving a user's project two deterministic inputs
 — (H1) a structured feedback contract on top of the existing
@@ -69,6 +83,14 @@ re-discover the toolchain on every run.
 
 ## 1. Phase 1 — H1: diagnostics extraction in the `local_exec` envelope
 
+**Implemented.** `nagent-support/src/diagnostics.rs` (pure parser,
+unit-tested per shape); `local_exec` envelope gains `diagnostics`
+(files resolved against the resolved `cwd`) — `cwd` was already in
+the envelope; integration test
+`exec_envelope_carries_cwd_resolved_diagnostics` in `local_exec.rs`.
+Item 3 (run events carrying diagnostics) skipped: the envelope is the
+contract, as the plan allows.
+
 1. New module `nagent-support/src/diagnostics.rs` (registered in
    `lib.rs`): pure functions `extract_diagnostics(text) ->
    Vec<Diagnostic>` where `Diagnostic { tool, file, line, col,
@@ -98,6 +120,23 @@ re-discover the toolchain on every run.
    require it.)
 
 ## 2. Phase 2 — H2: project map detection + cache per allowed root
+
+**Implemented** (migration `0033`; numbering landed as planned).
+Detector: `crates/nagent-server/src/sandboxes/project_map.rs`
+(`detect_project_map`, pure; ecosystems Rust / JS-TS / Go / Python /
+Make fallback; `not_allowed` flags from `[sandboxes].allowed_commands`;
+workspace members for Rust monorepos). Cache: `project_maps` table
+keyed by `(user_id, canonical project_root)`, upsert on miss,
+invalidated on manifest sha256 change or 24 h TTL, swept on sandbox
+delete. Routes: `GET …/project-map?repo=|path=` and `GET
+…/project-maps` (cap 25) in `sandboxes/routes.rs`. Prompt injection:
+compact maps (cap 10) of all clones injected as a fenced
+`<repo_project_maps>` system block in `blueprints/runtime.rs::run_llm`
+(`build_project_maps_hint` in `llm/prompt.rs`). Docs:
+`docs/integrations/sandboxes.md`, `docs/architecture.md`. e2e:
+`tests/sandboxes_project_map_e2e.rs` (compute → cache → manifest
+invalidation, list, `?path=` + validation, cross-user 404, delete
+sweep).
 
 1. Detection (pure, testable): given a **project root** (a clone
    `<sandbox_root>/git/<dest>`, or any allowed subdir), read manifests
@@ -148,12 +187,12 @@ re-discover the toolchain on every run.
 
 ## 3. Phase 3 — run-view deep links (optional)
 
-- When the run view renders a `tool.local_exec` node output that
-  carries `diagnostics`, render them as a list with `file:line` links
-  (opening the file in the Sandboxes diff/docs view once a file
-  preview endpoint exists).
-- Depends on the landed run events + a file preview endpoint;
-  not blocking phases 1–2.
+**Partially implemented.** `blueprint-run.js` renders the diagnostics
+summary (`file:line:col severity`, first 3 + count) on the step of
+`tool.local_exec` nodes, both in the live SSE path and when reloading
+a persisted run. The `file:line` **links** stay deferred: they need a
+file preview endpoint, which does not exist yet — as this section
+already stated.
 
 ## 4. Phasing
 

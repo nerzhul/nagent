@@ -443,6 +443,29 @@ pub fn inject_sandbox_hint(forward_body: &mut Value, block: &str) {
     messages.insert(insert_at, json!({ "role": "system", "content": block }));
 }
 
+/// Build the ephemeral project-map system block (plan 1797854520000
+/// phase 2 H2): the compact detected maps of the sandbox's clones, so
+/// the LLM picks the right `cwd` without an extra call. The block is
+/// fenced as repo-derived data; suggested commands are hints only —
+/// the `local_exec` allowlist still gates execution, and entries
+/// flagged `not_allowed` say so explicitly. Never persisted.
+pub fn build_project_maps_hint(
+    root: &std::path::Path,
+    maps: &[crate::sandboxes::project_map::ProjectMap],
+) -> String {
+    let views: Vec<Value> = maps
+        .iter()
+        .map(crate::sandboxes::project_map::compact_view)
+        .collect();
+    let body = serde_json::to_string_pretty(&views).unwrap_or_else(|_| "[]".to_string());
+    format!(
+        "Detected project maps under `{}` (from each clone's manifests; suggestions only — \
+         the `local_exec` allowlist still gates execution, entries with `\"not_allowed\": true` \
+         are not runnable):\n<repo_project_maps>\n{body}\n</repo_project_maps>",
+        root.display()
+    )
+}
+
 /// Build the per-user long-term memory system block. `None` when
 /// the user has no stored memories — the caller should skip the
 /// inject in that case so we don't insert an empty placeholder
