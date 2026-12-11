@@ -26,13 +26,21 @@ const StoryDetail = {
     });
     const appUrl = computed(() => safeHttpsUrl(story.value.app_url));
     const labels = computed(() => story.value.labels || []);
+    const canPrev = computed(() => !!window.__nagentStoriesNav?.peek(-1));
+    const canNext = computed(() => !!window.__nagentStoriesNav?.peek(1));
     function labelName(l) {
       return l && l.name ? l.name : String(l);
     }
     function onClose() {
       document.dispatchEvent(new CustomEvent("nagent:stories-close"));
     }
-    return { title, metaBits, appUrl, labels, labelName, comments, description: computed(() => story.value.description || ""), onClose };
+    function onNav(delta) {
+      document.dispatchEvent(new CustomEvent("nagent:stories-nav", { detail: { delta } }));
+    }
+    function onChat() {
+      document.dispatchEvent(new CustomEvent("nagent:stories-chat", { detail: { story: story.value } }));
+    }
+    return { title, metaBits, appUrl, labels, labelName, comments, description: computed(() => story.value.description || ""), onClose, onNav, onChat, canPrev, canNext };
   },
 };
 

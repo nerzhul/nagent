@@ -1,5 +1,6 @@
 import { reactive, computed, ref, onMounted } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
+import { t, onLangChange } from "/static/i18n.js";
 
 function purifySvg(inner) {
   if (window.DOMPurify?.sanitize) {
@@ -55,6 +56,8 @@ window.__nagentSettingsNav = {
 const SettingsNav = {
   setup() {
     const skillsEnabled = ref(navState.skillsEnabled);
+    const langVersion = ref(0);
+    onLangChange(() => { langVersion.value += 1; });
     onMounted(async () => {
       window.__nagentMode?.rebind?.();
       try {
@@ -76,9 +79,11 @@ const SettingsNav = {
       }
     });
     return {
-      sections: computed(() =>
-        skillsEnabled.value ? SECTIONS : SECTIONS.filter((s) => s.id !== "skills")
-      ),
+      sections: computed(() => {
+        void langVersion.value;
+        const list = skillsEnabled.value ? SECTIONS : SECTIONS.filter((s) => s.id !== "skills");
+        return list.map((s) => ({ ...s, label: t(`settings.section.${s.id}`) }));
+      }),
       activeSection: computed(() => navState.activeSection),
     };
   },

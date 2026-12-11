@@ -1,5 +1,6 @@
 import { createApp, ref, watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { toast } from "/static/toast.js";
+import { t as i18nT } from "/static/i18n.js";
 
 export function useLocalStorage(key, defaultValue) {
   const isJson = typeof defaultValue !== "string";
@@ -51,6 +52,7 @@ export function mountApp(selector, rootComponent, props = {}) {
     if (prev && prev.el !== el) prev.app.unmount();
   }
   const app = createApp(rootComponent, props);
+  app.config.globalProperties.$t = i18nT;
   app.mount(el);
   if (key) mountedByKey.set(key, { el, app });
   return app;

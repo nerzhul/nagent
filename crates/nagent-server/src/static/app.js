@@ -2,7 +2,7 @@ import { AudioCapture } from "/static/audio.js";
 import { preselectFromBrowser } from "/static/lang-preselect.js";
 import { lsRef } from "/static/vue-support.js";
 
-const __nagentSelfFrontendVersion = "a9daaba7bbe32a82";
+const __nagentSelfFrontendVersion = "639fe043732b9346";
 
 const $ = (id) => document.getElementById(id);
 const recordBtn   = $("record-btn");

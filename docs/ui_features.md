@@ -48,7 +48,22 @@ visitors never see the chat/voice controls at all — see §8.
   with `rel="noopener noreferrer"`). The list is scoped server-side
   to the caller (`owner:<mention_name>` ANDed with the free-text
   filter) and hides done stories unless the "Include done" checkbox
-  is ticked.
+  is ticked. The header carries structured filters (type / label,
+  composed into the Shortcut query server-side), client-side sort and
+  grouping, and a persisted filter set (`nagent.stories.filters` +
+  Reset); rows are multi-selectable for read-only bulk actions
+  ("Open in chat", "Copy story links"), and the detail overlay has
+  prev/next navigation within the currently filtered list.
+- The **PRs** tab (`#view-prs`) lists the caller's pull requests from
+  `/api/integrations/github/prs…` with account / repo / state /
+  drafts filters (persisted in `nagent.prs.filters` together with the
+  sort spec, plus a Reset button), a row-click detail drawer
+  (`#prs-detail`, fed by `GET …/prs/:owner/:repo/:number` plus the
+  `/ci` and `/shortcut` sub-resources when the matching enrich toggle
+  is on), and read-only bulk selection (checkbox column + selection
+  bar: "Open in chat", "Copy PR links", "Enrich CI for selected").
+  All of it is pure-API read surface — no remote mutations from the
+  dashboard.
 - **Adding a new view/mode — checklist** (missing any step is the
   classic "the new panel shows on top of every other panel" bug):
   1. `<main id="view-x" class="view" hidden>` inside
@@ -116,6 +131,13 @@ or `AudioCapture` — only the DOM anchor changes.
   drawer (same overlay + drawer pattern as the integrations panel,
   `#tasks-backdrop` behind it) hidden until "New task" / "Edit" opens
   it; backdrop click or Esc closes it.
+- On screens ≤640px the task cards stack vertically with full-width,
+  touch-sized (≥36px) action rows (`@media (max-width: 640px)` plus
+  `@media (hover: none)` in `style.css`); the blueprint editor stacks
+  palette / canvas / inspector under 780px with wrap-around palette
+  items, larger touch targets, bigger node pins, and pinch-to-zoom
+  on the SVG canvas (two-pointer tracking in `blueprint-editor.js`;
+  pan/drag/edge gestures were already pointer-event based).
 - **List pane** (`#tasks-list`): one card per task showing a `/name`
   chip and the referenced blueprint, with Run (primary) / Edit
   blueprint / Edit / Delete actions. Run executes
@@ -1527,7 +1549,33 @@ wins. A `change` event is dispatched after mutation so the audio
 pipeline re-reads the new value. Called once from `app.js` and once
 from `chat.js` on boot.
 
-### 7.2 Persistence summary
+### 7.2 UI i18n (`static/i18n.js`)
+
+- The UI ships a minimal dictionary layer: `static/i18n.js` exposes
+  `t(key, vars?)` (`{var}` interpolation), `setLang` / `getLang`, and
+  `applyI18n(root)`, which resolves `data-i18n` (text),
+  `data-i18n-aria`, `data-i18n-title` and `data-i18n-placeholder`
+  attributes. Dictionaries live at `static/i18n/<lang>.json`
+  (served by the static handler, cache-busted with the frontend
+  version); `en.json` is fetched at boot and is the fallback for every
+  missing key, so a partial translation never shows raw key ids.
+- Language resolution: `localStorage` `nagent.ui.lang` →
+  `navigator.languages` primary subtag → `"en"`. The selector lives
+  in Settings → Privacy next to the LLM-only "Reply language" select
+  and stores the UI language per browser (localStorage only in v1).
+- `applyI18n` runs at boot, on `app-shell-mounted` (the shell is
+  cloned from `<template id="app-shell-template">` after auth) and on
+  `nagent:i18n-changed`; Vue templates call `$t()` (exposed as a
+  global property by `mountApp` in `vue-support.js`).
+- v1 coverage: app-shell chrome, welcome view, settings nav + privacy
+  section, and the PRs / Stories / Tasks / Sandboxes / Blueprints
+  headers and primary actions. `tests/static_assets.rs`
+  (`i18n_keys_used_in_index_html_exist_in_dictionaries`) asserts every
+  `data-i18n*` key in `index.html` exists in both `en.json` and
+  `fr.json`. Translated strings live only in the JSON dictionaries —
+  code and markup stay English.
+
+### 7.3 Persistence summary
 
 | Key                                | Used by        | Purpose                          |
 |------------------------------------|----------------|----------------------------------|
@@ -1537,6 +1585,9 @@ from `chat.js` on boot.
 | `nagent.chat.location`             | geolocation    | Cached position                  |
 | `nagent.chat.locationEnabled`      | geolocation    | Geolocation opt-in flag          |
 | `nagent.chat.model`                | chat-sessions  | Last picked model (pref only)    |
+| `nagent.ui.lang`                   | i18n.js        | UI language (per browser, v1)    |
+| `nagent.prs.filters`               | github-prs.js  | Persisted PRs tab filters + sort |
+| `nagent.stories.filters`           | shortcut-stories.js | Persisted Stories tab filters/sort/group |
 | TTS settings (keys defined in `chat.js`) | tts/chat  | Voice, speed, autoplay, stopOnSend |
 
 Chat sessions, titles and message histories are **not** in
@@ -1544,7 +1595,7 @@ localStorage anymore (plan 1796922474025 phase 2): the server is the
 source of truth (`chat_sessions.title`, migration 0028;
 `chat_messages`), and the browser keeps only an in-memory cache.
 
-### 7.3 Accessibility
+### 7.4 Accessibility
 
 - `role="tablist"` / `role="tab"` on the mode toggle and
   `aria-selected` kept in sync on switch.
@@ -1556,7 +1607,7 @@ source of truth (`chat_sessions.title`, migration 0028;
   `aria-label="Loading response"` so the bouncing-dots placeholder is
   announced.
 
-### 7.4 Visual theme
+### 7.5 Visual theme
 
 - Theme defaults to `auto`: `prefers-color-scheme: light` resolves to the
   light palette, anything else to dark. `:root` defines the dark palette

@@ -41,8 +41,9 @@ const PrsTable = {
     const ciEnabled = ref(false);
     const storiesEnabled = ref(false);
     const sortUi = ref(null);
+    const selectedKeys = ref(new Set());
 
-    const colSpan = computed(() => (ciEnabled.value ? 9 : 8));
+    const colSpan = computed(() => (ciEnabled.value ? 10 : 9));
 
     function rowKey(pr) {
       return `${pr.repo || ""}#${pr.number ?? ""}`;
@@ -114,6 +115,27 @@ const PrsTable = {
       }));
     }
 
+    function isSelected(pr) {
+      return selectedKeys.value.has(rowKey(pr));
+    }
+
+    function onToggleSelect(pr, ev) {
+      document.dispatchEvent(new CustomEvent("nagent:prs-select", {
+        detail: { key: rowKey(pr), checked: ev.target.checked },
+      }));
+    }
+
+    function onToggleAll(ev) {
+      document.dispatchEvent(new CustomEvent("nagent:prs-select-all", {
+        detail: { checked: ev.target.checked, keys: rows.value.map(rowKey) },
+      }));
+    }
+
+    function onRowClick(pr, ev) {
+      if (ev.target.closest("a, button, input, select, label")) return;
+      onAction("detail", pr, ev);
+    }
+
     window.__nagentPrs = {
       setRows(list) {
         rows.value = Array.isArray(list) ? list : [];
@@ -135,6 +157,9 @@ const PrsTable = {
         const row = rows.value.find((p) => rowKey(p) === key);
         if (row) Object.assign(row, patch);
       },
+      setSelected(keys) {
+        selectedKeys.value = new Set(keys || []);
+      },
     };
 
     return {
@@ -142,6 +167,7 @@ const PrsTable = {
       rowKey, sortAria, prHref, branchOf, labelText, metaLines, metaAria,
       ciStateOf, ciText, ciHref, storyList, storyHref, storyTitle,
       fmtDate, dateTimeTitle, onAction,
+      isSelected, onToggleSelect, onToggleAll, onRowClick,
     };
   },
 };

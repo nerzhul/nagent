@@ -1,6 +1,7 @@
 import { ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 import { currentFlags, loadFromServer, saveToServer } from "/static/preferences.js";
+import { getLang, setLang, availableLangs } from "/static/i18n.js";
 
 function toView(f) {
   return {
@@ -14,6 +15,13 @@ function toView(f) {
 const PrivacySettings = {
   setup() {
     const prefs = ref(toView(currentFlags()));
+    const uiLang = ref(getLang());
+    function onUiLanguage(e) {
+      const v = e.target.value || "en";
+      if (!availableLangs().includes(v)) return;
+      uiLang.value = v;
+      setLang(v);
+    }
     function persist(mutate) {
       const f = currentFlags();
       mutate(f);
@@ -32,6 +40,8 @@ const PrivacySettings = {
     });
     return {
       prefs,
+      uiLang,
+      onUiLanguage,
       onLocation: (e) => persist((f) => { f.location = e.target.checked; }),
       onTimezone: (e) => persist((f) => { f.timezone = e.target.checked; }),
       onMemory: (e) => persist((f) => { f.memory_enabled = e.target.checked; }),

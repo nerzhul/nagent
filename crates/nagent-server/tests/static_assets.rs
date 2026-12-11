@@ -2905,3 +2905,60 @@ async fn user_bubble_hugs_the_right_edge_of_the_reading_column() {
          stretch across the whole column"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i18n_keys_used_in_index_html_exist_in_dictionaries() {
+    // `static/i18n.js` resolves `data-i18n*` attributes in index.html
+    // against `static/i18n/<lang>.json`, falling back to en.json for
+    // missing keys. A key referenced in the markup but absent from
+    // en.json renders as the raw key id — this test fails instead.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let mut keys = std::collections::BTreeSet::new();
+    let mut rest = html.as_str();
+    while let Some(at) = rest.find("data-i18n") {
+        let after = &rest[at..];
+        let Some(q) = after.find('"') else { break };
+        let after_q = &after[q + 1..];
+        let Some(end) = after_q.find('"') else { break };
+        let attr = after[..q].trim_end_matches('=');
+        if attr == "data-i18n"
+            || attr == "data-i18n-aria"
+            || attr == "data-i18n-title"
+            || attr == "data-i18n-placeholder"
+        {
+            keys.insert(after_q[..end].to_string());
+        }
+        rest = &after_q[end + 1..];
+    }
+    assert!(
+        keys.len() > 20,
+        "expected the app shell chrome to carry data-i18n attributes, found {}",
+        keys.len()
+    );
+
+    for lang in ["en", "fr"] {
+        let resp = reqwest::get(format!("{base}/static/i18n/{lang}.json"))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            reqwest::StatusCode::OK,
+            "/static/i18n/{lang}.json must be served"
+        );
+        let dict: serde_json::Value = resp.json().await.unwrap();
+        let obj = dict.as_object().expect("dictionary must be a JSON object");
+        for key in &keys {
+            assert!(
+                obj.contains_key(key.as_str()),
+                "index.html references `{key}` but /static/i18n/{lang}.json does not define it"
+            );
+        }
+    }
+}

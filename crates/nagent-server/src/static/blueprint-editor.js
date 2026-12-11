@@ -373,8 +373,46 @@
 
   let lastMouse = null;
 
+  const activePointers = new Map();
+  let pinch = null;
+
+  function pinchState() {
+    if (activePointers.size !== 2) return null;
+    const [a, b] = [...activePointers.values()];
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    return { dist, mid };
+  }
+
+  function applyPinch() {
+    const st = pinchState();
+    if (!st || !pinch) return;
+    const rect = els.canvas.getBoundingClientRect();
+    const mx = st.mid.x - rect.left;
+    const my = st.mid.y - rect.top;
+    const k2 = Math.min(2.5, Math.max(0.25, pinch.startK * (st.dist / pinch.startDist)));
+    const cx = pinch.startMid.x - rect.left;
+    const cy = pinch.startMid.y - rect.top;
+    view.x = mx - ((cx - pinch.startViewX) / pinch.startK) * k2;
+    view.y = my - ((cy - pinch.startViewY) / pinch.startK) * k2;
+    view.k = k2;
+    applyView();
+  }
+
   function onPointerMove(ev) {
     lastMouse = { x: ev.clientX, y: ev.clientY };
+    activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (activePointers.size === 2 && !pinch) {
+      const st = pinchState();
+      if (st && drag && drag.kind === "pan") {
+        pinch = { startDist: st.dist, startK: view.k, startMid: st.mid, startViewX: view.x, startViewY: view.y };
+        drag = null;
+      }
+    }
+    if (pinch) {
+      applyPinch();
+      return;
+    }
     if (!drag) return;
     if (drag.kind === "pan") {
       view.x = drag.startViewX + (ev.clientX - drag.startX);
@@ -398,6 +436,12 @@
   }
 
   function onPointerUp(ev) {
+    activePointers.delete(ev.pointerId);
+    if (pinch && activePointers.size < 2) {
+      pinch = null;
+      try { els.canvas.releasePointerCapture(ev.pointerId); } catch (_e) {   }
+      return;
+    }
     if (!drag) return;
     if (drag.kind === "edge") {
       const el = document.elementFromPoint(ev.clientX, ev.clientY);
@@ -435,12 +479,21 @@
 
   function onCanvasPointerDown(ev) {
     if (ev.target === els.canvas || ev.target.classList.contains("bp-bg")) {
+      activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
       selectedNodeId = null;
       selectedEdgeId = null;
       drag = { kind: "pan", startX: ev.clientX, startY: ev.clientY, startViewX: view.x, startViewY: view.y };
       els.canvas.setPointerCapture(ev.pointerId);
       renderAll();
     }
+  }
+
+  function onPointerCancel(ev) {
+    activePointers.delete(ev.pointerId);
+    if (pinch && activePointers.size < 2) pinch = null;
+    if (drag) drag = null;
+    pendingEdge = null;
+    try { els.canvas.releasePointerCapture(ev.pointerId); } catch (_e) {   }
   }
 
   function onKeyDown(ev) {
@@ -973,6 +1026,7 @@
       els.canvas.addEventListener("pointerdown", onCanvasPointerDown);
       els.canvas.addEventListener("pointermove", onPointerMove);
       els.canvas.addEventListener("pointerup", onPointerUp);
+      els.canvas.addEventListener("pointercancel", onPointerCancel);
       els.canvas.addEventListener("wheel", onWheel, { passive: false });
     }
     watchCanvasSize();

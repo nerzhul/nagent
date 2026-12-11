@@ -35,6 +35,152 @@
 
   let sortSpec = null;
 
+  const FILTERS_LS_KEY = "nagent.prs.filters";
+
+  function loadSavedFilters() {
+    try {
+      const raw = localStorage.getItem(FILTERS_LS_KEY);
+      if (!raw) return null;
+      const f = JSON.parse(raw);
+      return f && typeof f === "object" ? f : null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function saveFilters() {
+    try {
+      localStorage.setItem(FILTERS_LS_KEY, JSON.stringify({
+        account: currentAccount,
+        repo: currentRepo,
+        state: currentState,
+        drafts: includeDrafts,
+        enrichCi,
+        enrichStories,
+        sort: sortSpec,
+      }));
+    } catch (_e) {   }
+  }
+
+  function applySavedFilters() {
+    const f = loadSavedFilters();
+    if (!f) return;
+    if (typeof f.account === "string" && f.account) currentAccount = f.account;
+    if (typeof f.repo === "string") currentRepo = f.repo;
+    if (typeof f.state === "string" && f.state) currentState = f.state;
+    if (typeof f.drafts === "boolean") includeDrafts = f.drafts;
+    if (typeof f.enrichCi === "boolean") enrichCi = f.enrichCi;
+    if (typeof f.enrichStories === "boolean") enrichStories = f.enrichStories;
+    if (f.sort && typeof f.sort.key === "string" && (f.sort.dir === "asc" || f.sort.dir === "desc")) {
+      sortSpec = { key: f.sort.key, dir: f.sort.dir };
+    }
+    if (els.account) els.account.value = currentAccount;
+    if (els.state) els.state.value = currentState;
+    if (els.drafts) els.drafts.checked = includeDrafts;
+    if (els.enrich) els.enrich.checked = enrichCi;
+    if (els.enrichStories) els.enrichStories.checked = enrichStories;
+  }
+
+  function resetFilters() {
+    try { localStorage.removeItem(FILTERS_LS_KEY); } catch (_e) {   }
+    currentAccount = "all";
+    currentRepo = "";
+    currentState = "open";
+    includeDrafts = false;
+    enrichCi = false;
+    enrichStories = false;
+    sortSpec = null;
+    if (els.account) els.account.value = "all";
+    if (els.state) els.state.value = "open";
+    if (els.drafts) els.drafts.checked = false;
+    if (els.enrich) els.enrich.checked = false;
+    if (els.enrichStories) els.enrichStories.checked = false;
+    cancelEnrichments();
+    applyCiColumnVisibility();
+    if (window.__nagentPrs) window.__nagentPrs.setSortUi(null);
+    renderTable();
+    loadList();
+  }
+
+  let selectedKeys = new Set();
+
+  function syncSelectionToView() {
+    if (window.__nagentPrs) window.__nagentPrs.setSelected(selectedKeys);
+    renderSelectionBar();
+  }
+
+  function renderSelectionBar() {
+    const bar = document.getElementById("prs-selection-bar");
+    if (!bar) return;
+    const count = selectedKeys.size;
+    bar.hidden = count === 0;
+    const countEl = document.getElementById("prs-selection-count");
+    if (countEl) countEl.textContent = `${count} selected`;
+  }
+
+  function selectedRows() {
+    return lastRows.filter((pr) => selectedKeys.has(rowKey(pr)));
+  }
+
+  function bulkChatPrompt(prs) {
+    const lines = prs.map((pr) => {
+      const title = (pr.title || "").replace(/"/g, "\\\"");
+      return `- \`${prRef(pr)}\` "${title}"${pr.account ? ` (account \`${pr.account}\`)` : ""}`;
+    });
+    return `Analyse these ${prs.length} GitHub PRs together:\n${lines.join("\n")}\n`
+      + `Use \`github_get_pr\` for metadata and bodies. `
+      + `Produce: 1) per-PR one-line summary, 2) common themes or duplicated work, 3) risk areas across the set, 4) suggested review order. `
+      + `Answer in the user's chat language.`;
+  }
+
+  function copyPrLinks(prs) {
+    const links = prs.map((pr) => pr.html_url || prRef(pr)).filter(Boolean);
+    if (!links.length) return;
+    const text = links.join("\n");
+    const done = () => window.nagentUi.showToast(`${links.length} PR link(s) copied`, "ok");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, () => window.nagentUi.showToast("Copy failed", "error"));
+    } else {
+      window.nagentUi.showToast("Clipboard not available", "error");
+    }
+  }
+
+  function enrichSelectedCi() {
+    const rows = selectedRows().filter((pr) => pr.repo && pr.number != null);
+    if (!rows.length) return;
+    enrichGen += 1;
+    const gen = enrichGen;
+    let done = 0;
+    const total = rows.length;
+    progressNotes.ci = `CI 0/${total}`;
+    renderStatusLine();
+    const queue = rows.slice();
+    const worker = async () => {
+      while (queue.length) {
+        const pr = queue.shift();
+        if (gen !== enrichGen) return;
+        try {
+          const data = await fetchPrEnrich(pr, "ci", false);
+          if (gen !== enrichGen) return;
+          if (window.__nagentPrs) window.__nagentPrs.updateRow(rowKey(pr), { ci: data });
+        } catch (e) {
+          if (gen !== enrichGen) return;
+          if (window.__nagentPrs) window.__nagentPrs.updateRow(rowKey(pr), { ci: { state: "unknown", detail: e.message } });
+        }
+        done += 1;
+        progressNotes.ci = `CI ${done}/${total}`;
+        renderStatusLine();
+      }
+    };
+    Promise.all(Array.from({ length: Math.min(ENRICH_CONCURRENCY, total) }, () => worker()))
+      .then(() => {
+        if (gen === enrichGen) {
+          delete progressNotes.ci;
+          renderStatusLine();
+        }
+      });
+  }
+
   let enrichGen = 0;
 
   let baseStatus = { message: "", state: "" };
@@ -445,6 +591,11 @@
 
   function renderTable() {
     const rows = sortRows(lastRows, sortSpec);
+    const live = new Set(rows.map(rowKey));
+    for (const key of [...selectedKeys]) {
+      if (!live.has(key)) selectedKeys.delete(key);
+    }
+    syncSelectionToView();
     window.__nagentPrs?.setRows(rows);
     document.dispatchEvent(new CustomEvent("nagent:badges-refresh"));
   }
@@ -523,7 +674,7 @@
     els.filter.replaceChildren();
     const all = document.createElement("option");
     all.value = "";
-    all.textContent = "All repositories";
+    all.textContent = window.__nagentI18n?.t("prs.repoAll") || "All repositories";
     els.filter.appendChild(all);
     for (const repo of repos || []) {
       const opt = document.createElement("option");
@@ -545,7 +696,7 @@
       els.account.replaceChildren();
       const all = document.createElement("option");
       all.value = "all";
-      all.textContent = "All accounts";
+      all.textContent = window.__nagentI18n?.t("prs.accountAll") || "All accounts";
       els.account.appendChild(all);
       for (const acc of accounts) {
         const opt = document.createElement("option");
@@ -562,7 +713,7 @@
       if (!els.account.options.length) {
         const all = document.createElement("option");
         all.value = "all";
-        all.textContent = "All accounts";
+        all.textContent = window.__nagentI18n?.t("prs.accountAll") || "All accounts";
         els.account.appendChild(all);
       }
       els.account.value = "all";
@@ -653,6 +804,7 @@
     } else {
       sortSpec = { key, dir: "asc" };
     }
+    saveFilters();
     if (window.__nagentPrs) {
       window.__nagentPrs.setSortUi(sortSpec);
     } else {
@@ -686,6 +838,25 @@
     if (els.refresh) {
       els.refresh.addEventListener("click", () => loadList(true));
     }
+    const resetBtn = document.getElementById("prs-reset-filters");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => resetFilters());
+    }
+    const bulkChat = document.getElementById("prs-bulk-chat");
+    if (bulkChat) {
+      bulkChat.addEventListener("click", () => {
+        const rows = selectedRows();
+        if (rows.length) openInChat(bulkChatPrompt(rows));
+      });
+    }
+    const bulkCopy = document.getElementById("prs-bulk-copy");
+    if (bulkCopy) {
+      bulkCopy.addEventListener("click", () => copyPrLinks(selectedRows()));
+    }
+    const bulkCi = document.getElementById("prs-bulk-ci");
+    if (bulkCi) {
+      bulkCi.addEventListener("click", () => enrichSelectedCi());
+    }
     if (els.manageRepos) {
       els.manageRepos.addEventListener("click", () => {
         window.__nagentGithubRepoPicker?.open();
@@ -695,6 +866,7 @@
       els.filter.addEventListener("change", () => {
         currentRepo = els.filter.value;
         sortSpec = null;
+        saveFilters();
         loadList();
       });
     }
@@ -702,6 +874,7 @@
       els.account.addEventListener("change", () => {
         currentAccount = els.account.value || "all";
         sortSpec = null;
+        saveFilters();
         loadList();
       });
     }
@@ -709,13 +882,14 @@
       els.state.addEventListener("change", () => {
         currentState = els.state.value || "open";
         sortSpec = null;
+        saveFilters();
         loadList();
       });
     }
     if (els.enrich) {
       els.enrich.addEventListener("change", () => {
         enrichCi = els.enrich.checked;
-
+        saveFilters();
         applyCiColumnVisibility();
         if (!enrichCi) cancelEnrichments();
         renderTable();
@@ -725,6 +899,7 @@
     if (els.enrichStories) {
       els.enrichStories.addEventListener("change", () => {
         enrichStories = els.enrichStories.checked;
+        saveFilters();
         syncEnrichToView();
         if (!enrichStories) cancelEnrichments();
         renderTable();
@@ -735,6 +910,7 @@
       els.drafts.addEventListener("change", () => {
         includeDrafts = els.drafts.checked;
         sortSpec = null;
+        saveFilters();
         loadList();
       });
     }
@@ -744,9 +920,12 @@
       }
     }
 
+    applySavedFilters();
     applyCiColumnVisibility();
+    if (window.__nagentPrs && sortSpec) window.__nagentPrs.setSortUi(sortSpec);
     refreshTabVisibility();
     renderAccountFilter();
+    renderSelectionBar();
   }
 
   if (!window.__nagentPrsActionWired) {
@@ -756,6 +935,24 @@
       if (!pr) return;
       if (action === "analyze") openInChat(analyzePromptFor(pr));
       else if (action === "stories") openStoriesPrompt(pr, button || null);
+      else if (action === "detail") {
+        document.dispatchEvent(new CustomEvent("nagent:prs-open-detail", {
+          detail: { pr, flags: { ci: enrichCi, stories: enrichStories } },
+        }));
+      }
+    });
+    document.addEventListener("nagent:prs-select", (e) => {
+      const { key, checked } = e.detail || {};
+      if (!key) return;
+      if (checked) selectedKeys.add(key);
+      else selectedKeys.delete(key);
+      syncSelectionToView();
+    });
+    document.addEventListener("nagent:prs-select-all", (e) => {
+      const { checked, keys } = e.detail || {};
+      if (checked) for (const k of keys || []) selectedKeys.add(k);
+      else selectedKeys.clear();
+      syncSelectionToView();
     });
   }
 
