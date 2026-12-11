@@ -433,6 +433,13 @@ Implemented by `crates/nagent-server/src/static/app.js`. The DOM lives under
 - An empty-state row (`"No transcript yet. Click Record to start."`)
   appears when the list is empty and is removed on the first
   appendLine.
+- While recording, `PartialTranscript` frames from the voice service
+  render as one live italic `li.transcript-partial` at the bottom of
+  the list (replaced on each partial, cleared when the final transcript
+  lands, when recording stops, or on clear — plan 1797854460000 N4).
+  Partials are display-only and never persisted to history or the
+  server; in Discussion the same partial shows as `listening: <text>`
+  in `#chat-status` while recording.
 - Auto-scrolls to the bottom on each new line.
 
 ## 4. Discussion mode (chat)

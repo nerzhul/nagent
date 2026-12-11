@@ -772,6 +772,13 @@ select, input[type="checkbox"] {
   to   { opacity: 1; transform: translateY(0); }
 }
 
+#transcript-list li.transcript-partial {
+  border-left-color: var(--fg-mute);
+  font-style: italic;
+  opacity: 0.65;
+  animation: none;
+}
+
 #transcript-list .lang {
   color: var(--fg-mute);
   font-size: 0.75rem;

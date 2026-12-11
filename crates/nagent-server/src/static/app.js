@@ -105,6 +105,12 @@ new AudioCapture({
   onFinalTranscript: (text, lang, latencyMs, segments) => {
     if (text) appendLine(text, lang, latencyMs, segments);
   },
+  onPartialTranscript: (text) => {
+    if (text && text.trim()) window.__nagentTranscript?.pushPartial(text);
+  },
+  onStatusChange: (_text, cls) => {
+    if (cls !== "recording") window.__nagentTranscript?.clearPartial();
+  },
   onError: (code, message) => {
     appendLine(`[error ${code}] ${message}`, "err");
   },

@@ -413,6 +413,9 @@ function initAudioCaptureOnce() {
     onFinalTranscript: (text) => {
       if (text && text.trim()) receiveTranscript(text);
     },
+    onPartialTranscript: (text) => {
+      if (text && text.trim()) chatRuntime.deps.setAudioStatus?.(`listening: ${text}`, "recording");
+    },
     onError: (code, message) => {
       appendError(`audio ${code}: ${message}`);
     },

@@ -277,8 +277,9 @@
 
     <section class="transcript">
       <ol id="transcript-list" aria-live="polite">
-        <li v-if="!lines.length" class="empty-state">No transcript yet. Click Record to start.</li>
+        <li v-if="!lines.length && !partial" class="empty-state">No transcript yet. Click Record to start.</li>
         <li v-for="l in lines" :key="l.id"><span v-if="l.lang" class="lang">[{{ l.lang }}]</span><span class="ts">{{ l.ts }}</span><span v-if="l.latencyLabel" class="latency" title="Audio → FinalTranscript round-trip latency">{{ l.latencyLabel }}</span>{{ l.text }}</li>
+        <li v-if="partial" class="transcript-partial" aria-label="Partial transcript">{{ partial }}</li>
       </ol>
     </section>
   </main>

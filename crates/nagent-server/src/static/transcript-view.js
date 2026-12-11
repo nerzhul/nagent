@@ -11,6 +11,7 @@ const EXPORT_ITEMS = [
 
 const state = reactive({
   lines: [],
+  partial: "",
   banner: false,
 });
 let seq = 0;
@@ -18,7 +19,7 @@ let seq = 0;
 const TranscriptList = {
   setup() {
     watch(
-      () => state.lines.length,
+      () => state.lines.length + (state.partial ? 1 : 0),
       () => {
         nextTick(() => {
           const list = document.getElementById("transcript-list");
@@ -26,7 +27,7 @@ const TranscriptList = {
         });
       },
     );
-    return { lines: computed(() => state.lines) };
+    return { lines: computed(() => state.lines), partial: computed(() => state.partial) };
   },
 };
 
@@ -50,10 +51,18 @@ const UpdateBanner = {
 
 window.__nagentTranscript = {
   push(line) {
+    state.partial = "";
     state.lines.push({ id: ++seq, ...line });
+  },
+  pushPartial(text) {
+    state.partial = String(text || "");
+  },
+  clearPartial() {
+    state.partial = "";
   },
   clear() {
     state.lines.length = 0;
+    state.partial = "";
   },
   setBanner(v) {
     state.banner = !!v;
