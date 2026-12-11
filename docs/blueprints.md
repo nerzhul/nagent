@@ -204,16 +204,45 @@ Run history: `GET /api/blueprints/:name/runs` (newest first),
 `GET /api/blueprints/:name/runs/:run_id` (one run incl. capped result),
 `DELETE /api/blueprints/:name/runs/:run_id`.
 
-Run diff (plan 1797854580000 phase 1): when the run has a sandbox
+Run diff (plan 1797854580000 phases 1 + 3): when the run has a sandbox
 attached (`blueprint_runs.sandbox_id`, migration `0027`),
 `GET /api/blueprints/:name/runs/:run_id/diff?repo=<dest>&base=<ref>&format=json|patch`
-returns the read-only diff of one of the sandbox's cloned repos
-(`repo` optional when the sandbox holds a single clone, else 400 with
-the list; run without sandbox → 400). Same JSON shape, caps and
-`format=patch` download as `GET /api/sandboxes/:id/repos/:dest/diff`
-(see `docs/integrations/sandboxes.md`); until per-run worktrees land
-(phase 3 of that plan) it reads the sandbox working tree. The run
-drawer shows it in its Diff section with a "Download patch" button.
+returns the read-only diff of the run's **worktree** when it has one
+(base defaults to the merge-base with the clone's HEAD), else of the
+sandbox's cloned repo working tree (`repo` optional when the sandbox
+holds a single clone, else 400 with the list; run without sandbox →
+400). Same JSON shape, caps and `format=patch` download as
+`GET /api/sandboxes/:id/repos/:dest/diff` (see
+`docs/integrations/sandboxes.md`). The run drawer shows it in its Diff
+section with a "Download patch" button.
+
+Run isolation (plan 1797854580000 phase 3, H3): when the run's sandbox
+holds git clones, the run executes in a per-run **worktree**
+`<sandbox_root>/runs/<run_id>` on a local branch `nagent/run-<run_id>`
+(single clone, else the clone whose dest names an input override). The
+run row records it in `blueprint_runs.worktree` (migration `0029`) and
+the run JSON exposes `worktree` + `isolated: true`; a sandbox without a
+git clone (or a failed worktree creation) runs directly in the sandbox
+root with `isolated: false`. Worktrees are removed when the run is
+deleted, when `prune_runs` evicts the row, or manually via the
+Sandboxes tab (see `docs/integrations/sandboxes.md`). Worktree
+add/remove are server-side local git calls only — never a remote verb,
+never a credential — and the branch stays local: the product invariant
+"the agent never pushes, PRs are always draft" is unchanged.
+
+Run checks + CI (plan 1797854580000 phase 4, H4): the run JSON carries
+a `checks` array with the exit code of every `tool.local_exec` node
+output, and
+`GET /api/blueprints/:name/runs/:run_id/ci?repo=&sha=&refresh=` returns
+the CI summary of the run's head sha (the worktree HEAD when there is
+one): `{repo, sha, conclusion, detail, url, jobs: [{name, conclusion,
+url, log_excerpt}]}` — a pure pass-through to the GitHub API at request
+time (no CI state is stored server-side; the only cache is the existing
+SHA-keyed GitHub response cache); job-log excerpts are capped at 4 KiB
+and token-scrubbed (AGENTS.md §6). Tasks accept a `require_green_ci`
+flag (migration `0030`, exposed in the task JSON) that will gate the
+optional per-task `auto_create_draft_pr` on green CI; in v1 it is
+informational and `github_create_pr` stays confirm-on-write.
 
 ## Tasks and the `/name` command
 
@@ -243,7 +272,8 @@ POST   /api/blueprints/:name/run                → SSE run stream, body {"input
 GET    /api/blueprints/:name/runs               → run history
 GET    /api/blueprints/:name/runs/:run_id       → one run
 DELETE /api/blueprints/:name/runs/:run_id       → delete one run
-GET    /api/blueprints/:name/runs/:run_id/diff  → read-only diff of the run's sandbox repo (?repo=&base=&format=json|patch)
+GET    /api/blueprints/:name/runs/:run_id/diff  → read-only diff of the run's repo (?repo=&base=&format=json|patch)
+GET    /api/blueprints/:name/runs/:run_id/ci    → CI summary of the run's head sha (?repo=&sha=&refresh=)
 GET    /api/blueprints/:name/runs/:run_id/approvals            → parked tool approvals of the run
 POST   /api/blueprints/:name/runs/:run_id/approvals/:id       → decide one ({decision})
 

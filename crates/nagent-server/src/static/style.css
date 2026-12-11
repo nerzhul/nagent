@@ -8663,3 +8663,29 @@ select {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.sandbox-worktrees-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.6rem 0 0.3rem;
+}
+
+.sandbox-worktrees-hint {
+  color: var(--fg-mute);
+  font-size: 0.8rem;
+  flex: 1;
+}
+
+.sandbox-worktrees-table {
+  margin-bottom: 0.6rem;
+}
+
+.sandbox-worktrees-table th,
+.sandbox-worktrees-table td {
+  text-align: left;
+}
+
+.sandbox-worktrees-empty td {
+  color: var(--fg-mute);
+}
+

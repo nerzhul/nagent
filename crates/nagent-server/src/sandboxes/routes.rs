@@ -650,6 +650,137 @@ pub async fn repo_diff_handler(
     diff_outcome_response(outcome)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct CiQuery {
+    pub sha: Option<String>,
+    pub refresh: Option<bool>,
+}
+
+/// `GET /api/sandboxes/:id/repos/:dest/ci?sha=<sha>&refresh=` —
+/// read-only CI summary of one cloned repo (plan 1797854580000 phase
+/// 4): aggregated conclusion + workflow-run jobs with capped,
+/// scrubbed log excerpts. Pure pass-through to GitHub at request
+/// time; no CI state is stored server-side. `sha` defaults to the
+/// repo HEAD. Ownership-checked, confined under the sandbox root.
+pub async fn repo_ci_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RepoPath>,
+    axum::extract::Query(q): axum::extract::Query<CiQuery>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let Some(resolved) = resolve_sandbox(sb, &store, user.id, id)
+        .await
+        .map_err(map_err)?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    let root = resolved.root;
+    let git_canon = git_dir_of(&root).await?;
+    let repo_dir =
+        super::diff::resolve_repo_dir(&git_canon, &path.dest).map_err(AuthError::BadRequest)?;
+    let out = super::ci::ci_for_repo_dir(
+        sb,
+        user.id,
+        &repo_dir,
+        q.sha.as_deref(),
+        q.refresh.unwrap_or(false),
+    )
+    .await?;
+    Ok(Json(out).into_response())
+}
+
+/// Canonical `<root>/git` dir of a resolved sandbox, confinement
+/// checked. Shared by the repo/worktree/diff/ci handlers.
+async fn git_dir_of(root: &std::path::Path) -> Result<std::path::PathBuf, AuthError> {
+    let git_canon = tokio::fs::canonicalize(root.join(clone::GIT_DIR_NAME))
+        .await
+        .map_err(|_| AuthError::NotFound)?;
+    if !git_canon.starts_with(root) {
+        return Err(AuthError::Internal(
+            "sandbox git/ dir escaped the root".into(),
+        ));
+    }
+    Ok(git_canon)
+}
+
+/// `GET /api/sandboxes/:id/worktrees` — the per-run worktrees under
+/// `<root>/runs/` (plan 1797854580000 phase 3 item 7): run id,
+/// relative path, branch, head, capped size (`null` when the walk hit
+/// its entry cap), dirty flag. Capped list, token-free local git.
+pub async fn list_worktrees_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<IdPath>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let id = parse_id(&path)?;
+    let Some(root) = resolve_for_chat(sb, user.id, id).await.map_err(map_err)? else {
+        return Err(AuthError::NotFound);
+    };
+    let worktrees = match tokio::fs::canonicalize(root.join(clone::GIT_DIR_NAME)).await {
+        Ok(canon) if canon.starts_with(&root) => {
+            super::worktree::list_worktrees(&root, &canon).await
+        }
+        _ => Vec::new(),
+    };
+    let count = worktrees.len();
+    Ok(Json(json!({ "data": worktrees, "count": count })).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WorktreePath {
+    pub id: String,
+    pub run_id: String,
+}
+
+/// `DELETE /api/sandboxes/:id/worktrees/:run_id` — clear one run
+/// worktree (plan 1797854580000 phase 3 item 7): local
+/// `git worktree remove --force` + `worktree prune`, confinement
+/// under `<root>/runs/`, CSRF on the mutation, per-user scoping. The
+/// run row's `worktree` field is cleared too, so run deletion /
+/// pruning cannot double-remove.
+pub async fn delete_worktree_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<WorktreePath>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let run_id = Uuid::parse_str(&path.run_id)
+        .map_err(|_| AuthError::BadRequest("invalid run id".into()))?;
+    let Some(resolved) = resolve_sandbox(sb, &store, user.id, id)
+        .await
+        .map_err(map_err)?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    if !resolved.write {
+        return Err(AuthError::Forbidden);
+    }
+    let root = resolved.root;
+    let git_canon = git_dir_of(&root).await?;
+    let removed = super::worktree::remove_run_worktree(&root, &git_canon, run_id)
+        .await
+        .map_err(AuthError::BadRequest)?;
+    if !removed {
+        return Err(AuthError::NotFound);
+    }
+    store
+        .for_user(user.id)
+        .blueprints()
+        .clear_worktree_if_sandbox(run_id, id)
+        .await
+        .map_err(AuthError::from)?;
+    record_audit(&store, user.id, "sandbox_worktree_clear_ok");
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     if state.sandboxes.is_none() {
         return Router::new();
@@ -668,9 +799,15 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/sandboxes/:id/repos/:dest/diff",
             get(repo_diff_handler),
         )
+        .route("/api/sandboxes/:id/repos/:dest/ci", get(repo_ci_handler))
         .route(
             "/api/sandboxes/:id/repos/:dest",
             delete(delete_repo_handler),
+        )
+        .route("/api/sandboxes/:id/worktrees", get(list_worktrees_handler))
+        .route(
+            "/api/sandboxes/:id/worktrees/:run_id",
+            delete(delete_worktree_handler),
         )
         .route(
             "/v1/chat/session/:sid",

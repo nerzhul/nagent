@@ -190,6 +190,59 @@ impl Blueprints {
             Blueprints::Postgres(p) => p.prune_runs(user_id, blueprint_id, keep).await,
         }
     }
+
+    pub async fn set_worktree(
+        &self,
+        user_id: Uuid,
+        run_id: Uuid,
+        worktree: &str,
+    ) -> Result<u64, Error> {
+        match self {
+            Blueprints::Sqlite(s) => s.set_worktree(user_id, run_id, worktree).await,
+            Blueprints::Postgres(p) => p.set_worktree(user_id, run_id, worktree).await,
+        }
+    }
+
+    pub async fn clear_worktree_if_sandbox(
+        &self,
+        user_id: Uuid,
+        run_id: Uuid,
+        sandbox_id: Uuid,
+    ) -> Result<u64, Error> {
+        match self {
+            Blueprints::Sqlite(s) => {
+                s.clear_worktree_if_sandbox(user_id, run_id, sandbox_id)
+                    .await
+            }
+            Blueprints::Postgres(p) => {
+                p.clear_worktree_if_sandbox(user_id, run_id, sandbox_id)
+                    .await
+            }
+        }
+    }
+
+    pub async fn get_run_by_id(
+        &self,
+        user_id: Uuid,
+        run_id: Uuid,
+    ) -> Result<Option<BlueprintRunRow>, Error> {
+        match self {
+            Blueprints::Sqlite(s) => s.get_run_by_id(user_id, run_id).await,
+            Blueprints::Postgres(p) => p.get_run_by_id(user_id, run_id).await,
+        }
+    }
+
+    pub async fn list_runs_to_prune(
+        &self,
+        user_id: Uuid,
+        blueprint_id: Uuid,
+        keep: i64,
+    ) -> Result<Vec<BlueprintRunRow>, Error> {
+        match self {
+            Blueprints::Sqlite(s) => s.list_runs_to_prune(user_id, blueprint_id, keep).await,
+            Blueprints::Postgres(p) => p.list_runs_to_prune(user_id, blueprint_id, keep).await,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -282,6 +335,36 @@ impl ScopedBlueprints {
             .prune_runs(self.user_id, blueprint_id, keep)
             .await
     }
+
+    pub async fn set_worktree(&self, run_id: Uuid, worktree: &str) -> Result<u64, Error> {
+        self.inner
+            .set_worktree(self.user_id, run_id, worktree)
+            .await
+    }
+
+    pub async fn clear_worktree_if_sandbox(
+        &self,
+        run_id: Uuid,
+        sandbox_id: Uuid,
+    ) -> Result<u64, Error> {
+        self.inner
+            .clear_worktree_if_sandbox(self.user_id, run_id, sandbox_id)
+            .await
+    }
+
+    pub async fn get_run_by_id(&self, run_id: Uuid) -> Result<Option<BlueprintRunRow>, Error> {
+        self.inner.get_run_by_id(self.user_id, run_id).await
+    }
+
+    pub async fn list_runs_to_prune(
+        &self,
+        blueprint_id: Uuid,
+        keep: i64,
+    ) -> Result<Vec<BlueprintRunRow>, Error> {
+        self.inner
+            .list_runs_to_prune(self.user_id, blueprint_id, keep)
+            .await
+    }
 }
 
 fn row_to_blueprint_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<BlueprintRow, Error> {
@@ -330,6 +413,7 @@ fn row_to_run_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<BlueprintRunRow, E
             .try_get::<Option<String>, _>("sandbox_id")?
             .map(|s| Uuid::parse_str(&s))
             .transpose()?,
+        worktree: row.try_get::<Option<String>, _>("worktree")?,
         started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
         finished_at: row
             .try_get::<Option<String>, _>("finished_at")?
@@ -354,6 +438,7 @@ fn row_to_run_pg(row: &sqlx::postgres::PgRow) -> Result<BlueprintRunRow, Error> 
             .map(|s| Uuid::parse_str(&s))
             .transpose()?,
         sandbox_id: row.try_get::<Option<Uuid>, _>("sandbox_id")?,
+        worktree: row.try_get::<Option<String>, _>("worktree")?,
         started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
         finished_at: row
             .try_get::<Option<String>, _>("finished_at")?
@@ -592,7 +677,7 @@ pub(crate) mod sqlite {
                 return Ok(None);
             }
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, worktree, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = ? AND id = ?",
             )
             .bind(user_id.to_string())
@@ -609,7 +694,7 @@ pub(crate) mod sqlite {
             limit: i64,
         ) -> Result<Vec<BlueprintRunRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, worktree, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = ? AND blueprint_id = ? \
                  ORDER BY started_at DESC LIMIT ?",
             )
@@ -648,7 +733,7 @@ pub(crate) mod sqlite {
             run_id: Uuid,
         ) -> Result<Option<BlueprintRunRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, worktree, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = ? AND blueprint_id = ? AND id = ?",
             )
             .bind(user_id.to_string())
@@ -687,6 +772,83 @@ pub(crate) mod sqlite {
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() as u64)
+        }
+
+        pub async fn set_worktree(
+            &self,
+            user_id: Uuid,
+            run_id: Uuid,
+            worktree: &str,
+        ) -> Result<u64, Error> {
+            let res =
+                sqlx::query("UPDATE blueprint_runs SET worktree = ? WHERE user_id = ? AND id = ?")
+                    .bind(worktree)
+                    .bind(user_id.to_string())
+                    .bind(run_id.to_string())
+                    .execute(&self.pool)
+                    .await?;
+            Ok(res.rows_affected() as u64)
+        }
+
+        pub async fn clear_worktree_if_sandbox(
+            &self,
+            user_id: Uuid,
+            run_id: Uuid,
+            sandbox_id: Uuid,
+        ) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE blueprint_runs SET worktree = NULL \
+                 WHERE user_id = ? AND id = ? AND sandbox_id = ?",
+            )
+            .bind(user_id.to_string())
+            .bind(run_id.to_string())
+            .bind(sandbox_id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected() as u64)
+        }
+
+        pub async fn get_run_by_id(
+            &self,
+            user_id: Uuid,
+            run_id: Uuid,
+        ) -> Result<Option<BlueprintRunRow>, Error> {
+            let row = sqlx::query(
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, worktree, started_at, finished_at \
+                 FROM blueprint_runs WHERE user_id = ? AND id = ?",
+            )
+            .bind(user_id.to_string())
+            .bind(run_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+            row.as_ref().map(row_to_run_sqlite).transpose()
+        }
+
+        /// Rows that `prune_runs` will remove: all the blueprint's
+        /// runs, newest first, minus the first `keep`. Plain SELECT +
+        /// Rust skip so the removal itself stays in `prune_runs`.
+        pub async fn list_runs_to_prune(
+            &self,
+            user_id: Uuid,
+            blueprint_id: Uuid,
+            keep: i64,
+        ) -> Result<Vec<BlueprintRunRow>, Error> {
+            let rows = sqlx::query(
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, worktree, started_at, finished_at \
+                 FROM blueprint_runs WHERE user_id = ? AND blueprint_id = ? \
+                 ORDER BY started_at DESC, id DESC",
+            )
+            .bind(user_id.to_string())
+            .bind(blueprint_id.to_string())
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows
+                .iter()
+                .map(row_to_run_sqlite)
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .skip(keep.max(0) as usize)
+                .collect())
         }
     }
 }
@@ -872,7 +1034,7 @@ pub(crate) mod postgres {
                 return Ok(None);
             }
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, worktree, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND id = $2",
             )
             .bind(user_id.to_string())
@@ -889,7 +1051,7 @@ pub(crate) mod postgres {
             limit: i64,
         ) -> Result<Vec<BlueprintRunRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, worktree, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND blueprint_id = $2 \
                  ORDER BY started_at DESC LIMIT $3",
             )
@@ -928,7 +1090,7 @@ pub(crate) mod postgres {
             run_id: Uuid,
         ) -> Result<Option<BlueprintRunRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, started_at, finished_at \
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, worktree, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND blueprint_id = $2 AND id = $3",
             )
             .bind(user_id.to_string())
@@ -967,6 +1129,84 @@ pub(crate) mod postgres {
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() as u64)
+        }
+
+        pub async fn set_worktree(
+            &self,
+            user_id: Uuid,
+            run_id: Uuid,
+            worktree: &str,
+        ) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE blueprint_runs SET worktree = $1 WHERE user_id = $2 AND id = $3",
+            )
+            .bind(worktree)
+            .bind(user_id.to_string())
+            .bind(run_id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected() as u64)
+        }
+
+        pub async fn clear_worktree_if_sandbox(
+            &self,
+            user_id: Uuid,
+            run_id: Uuid,
+            sandbox_id: Uuid,
+        ) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE blueprint_runs SET worktree = NULL \
+                 WHERE user_id = $1 AND id = $2 AND sandbox_id = $3",
+            )
+            .bind(user_id.to_string())
+            .bind(run_id.to_string())
+            .bind(sandbox_id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected() as u64)
+        }
+
+        pub async fn get_run_by_id(
+            &self,
+            user_id: Uuid,
+            run_id: Uuid,
+        ) -> Result<Option<BlueprintRunRow>, Error> {
+            let row = sqlx::query(
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, worktree, started_at, finished_at \
+                 FROM blueprint_runs WHERE user_id = $1 AND id = $2",
+            )
+            .bind(user_id.to_string())
+            .bind(run_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+            row.as_ref().map(row_to_run_pg).transpose()
+        }
+
+        /// Rows that `prune_runs` will remove: all the blueprint's
+        /// runs, newest first, minus the first `keep`. Plain SELECT +
+        /// Rust skip so the removal itself stays in `prune_runs`.
+        pub async fn list_runs_to_prune(
+            &self,
+            user_id: Uuid,
+            blueprint_id: Uuid,
+            keep: i64,
+        ) -> Result<Vec<BlueprintRunRow>, Error> {
+            let rows = sqlx::query(
+                "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, sandbox_id, worktree, started_at, finished_at \
+                 FROM blueprint_runs WHERE user_id = $1 AND blueprint_id = $2 \
+                 ORDER BY started_at DESC, id DESC",
+            )
+            .bind(user_id.to_string())
+            .bind(blueprint_id.to_string())
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows
+                .iter()
+                .map(row_to_run_pg)
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .skip(keep.max(0) as usize)
+                .collect())
         }
     }
 }

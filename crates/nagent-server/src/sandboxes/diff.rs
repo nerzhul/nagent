@@ -360,9 +360,31 @@ pub async fn diff_for_repo(
     let repo_dir = resolve_repo_dir(git_canon, dest)?;
     let repos = crate::sandboxes::clone::list_repos(git_canon).await;
     let info = repos.iter().find(|r| r.dest == dest);
-    let base = resolve_base(&repo_dir, base, info.and_then(|r| r.commit.as_deref())).await?;
+    diff_for_dir(
+        &repo_dir,
+        dest,
+        base,
+        info.and_then(|r| r.commit.as_deref()),
+        format,
+    )
+    .await
+}
+
+/// Compute the diff for an explicit repo/worktree directory (the
+/// caller has already confined it under the sandbox root — e.g. a
+/// per-run worktree, plan 1797854580000 phase 3). `clone_commit` is
+/// the clone-time commit used as the default base when `base` is
+/// `None`.
+pub async fn diff_for_dir(
+    repo_dir: &Path,
+    repo_name: &str,
+    base: Option<&str>,
+    clone_commit: Option<&str>,
+    format: Option<&str>,
+) -> Result<DiffOutcome, String> {
+    let base = resolve_base(repo_dir, base, clone_commit).await?;
     if format == Some("patch") {
-        let (patch, truncated) = git_diff_patch(&repo_dir, &base).await?;
+        let (patch, truncated) = git_diff_patch(repo_dir, &base).await?;
         let short_base: String = base.chars().take(12).collect();
         let mut body = patch;
         if truncated {
@@ -371,11 +393,11 @@ pub async fn diff_for_repo(
         Ok(DiffOutcome::Patch {
             body,
             truncated,
-            filename: format!("{dest}-{short_base}.patch"),
+            filename: format!("{repo_name}-{short_base}.patch"),
         })
     } else {
         Ok(DiffOutcome::Json(
-            git_diff_json(&repo_dir, &base, dest).await?,
+            git_diff_json(repo_dir, &base, repo_name).await?,
         ))
     }
 }

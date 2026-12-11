@@ -187,6 +187,15 @@ or `AudioCapture` — only the DOM anchor changes.
   repo name — and `--depth`, default 1). The clone authenticates with
   the saved GitHub account; the token never leaves the server
   (temp `GIT_ASKPASS`, AGENTS.md §6).
+- **Worktrees panel** (plan 1797854580000 phase 3): inside the same
+  per-sandbox detail row, a "Worktrees" section lists the per-run
+  worktrees (`GET /api/sandboxes/:id/worktrees`: run id, branch
+  `nagent/run-<id>`, head, size, clean/dirty) with a per-entry
+  **Clear** button and a **Clear all** button (`DELETE
+  /api/sandboxes/:id/worktrees/:run_id`, behind
+  `window.nagentConfirm`; local `git worktree remove --force`, never a
+  remote verb). Run rows expose `worktree` + `isolated` in the run
+  JSON, and the run drawer's Diff section reads the run's worktree.
 - **Composer pill** (`#chat-sandbox-wrap` / `#chat-sandbox`, next to
   `#chat-model-wrap` and `#chat-location-pill`): "No sandbox" + one
   entry per sandbox. The choice is persisted server-side on the chat

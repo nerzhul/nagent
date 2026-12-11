@@ -16,9 +16,11 @@
 //! [`nagent_db::sandboxes`]. Rows and error strings never carry file
 //! contents (AGENTS.md §6).
 
+pub mod ci;
 pub mod clone;
 pub mod diff;
 pub mod routes;
+pub mod worktree;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

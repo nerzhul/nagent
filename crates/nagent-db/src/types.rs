@@ -344,6 +344,10 @@ pub struct TaskRow {
     /// Sandbox attached to the task (plan 1796759253278, migration
     /// 0025). Resolved at run time; precedence task > chat session.
     pub sandbox_id: Option<Uuid>,
+    /// Gate the optional per-task `auto_create_draft_pr` on green CI
+    /// (plan 1797854580000 phase 4, migration 0030). Informational in
+    /// v1; approvals stay human.
+    pub require_green_ci: bool,
     pub position: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -355,6 +359,7 @@ pub struct NewTask {
     pub blueprint_id: Uuid,
     pub params: String,
     pub sandbox_id: Option<Uuid>,
+    pub require_green_ci: bool,
 }
 
 /// One row of the `blueprint_runs` table: one execution of a
@@ -380,6 +385,10 @@ pub struct BlueprintRunRow {
     /// Sandbox the run executes in (migration 0027); `None` for runs
     /// with no sandbox attached.
     pub sandbox_id: Option<Uuid>,
+    /// Per-run git worktree path relative to the sandbox root
+    /// (`runs/<run_id>`, migration 0029, plan 1797854580000 phase 3);
+    /// `None` = the run executed directly in the sandbox root.
+    pub worktree: Option<String>,
     pub started_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
 }

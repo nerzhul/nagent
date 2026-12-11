@@ -491,6 +491,41 @@ pub(crate) struct RunHandle {
     pub events: tokio::sync::mpsc::Receiver<Result<Bytes, std::io::Error>>,
 }
 
+/// Remove the on-disk worktree of a deleted/pruned run row (plan
+/// 1797854580000 phase 3 lifecycle). Best effort and logged only —
+/// it never fails the calling route. Local-only git, confinement
+/// re-checked under the canonical sandbox root.
+async fn cleanup_run_worktree(
+    store: &nagent_db::Db,
+    sandboxes: Option<&crate::sandboxes::SandboxesState>,
+    user_id: uuid::Uuid,
+    run: &nagent_db::BlueprintRunRow,
+) {
+    let (Some(sb), Some(_wt_rel), Some(sandbox_id)) =
+        (sandboxes, run.worktree.as_deref(), run.sandbox_id)
+    else {
+        return;
+    };
+    let Ok(Some(resolved)) =
+        crate::sandboxes::resolve_sandbox(sb, store, user_id, sandbox_id).await
+    else {
+        return;
+    };
+    let root = resolved.root;
+    let Ok(git_canon) =
+        tokio::fs::canonicalize(root.join(crate::sandboxes::clone::GIT_DIR_NAME)).await
+    else {
+        return;
+    };
+    if !git_canon.starts_with(&root) {
+        return;
+    }
+    if let Err(e) = crate::sandboxes::worktree::remove_run_worktree(&root, &git_canon, run.id).await
+    {
+        tracing::warn!(run_id = %run.id, error = %e, "worktree cleanup failed");
+    }
+}
+
 /// Shared run machinery: cap the input overrides, persist the run row,
 /// spawn the engine task, then finish + prune + audit. Used by the SSE
 /// handlers (`source = "manual"`) and by the headless scheduler /
@@ -533,13 +568,64 @@ pub(crate) async fn execute_run(
         })
         .await
         .map_err(AuthError::from)?;
+    let run_id = run.id;
+
+    // Plan 1797854580000 phase 3 (H3 run isolation): when the run's
+    // sandbox holds git clones, execute in a per-run worktree under
+    // `<sandbox_root>/runs/<run_id>` instead of the shared clone
+    // working tree. Local-only git, no credential; on failure the
+    // run falls back to the sandbox root and stays `isolated: false`.
+    // Repo selection: the only clone when there is exactly one, else
+    // an input override whose value names a clone dest.
+    let mut run_worktree: Option<std::path::PathBuf> = None;
+    if let Some(sandbox) = sandbox.as_ref() {
+        let git_dir = sandbox.root.join(crate::sandboxes::clone::GIT_DIR_NAME);
+        if let Ok(git_canon) = tokio::fs::canonicalize(&git_dir).await
+            && git_canon.starts_with(&sandbox.root)
+        {
+            let repos = crate::sandboxes::clone::list_repos(&git_canon).await;
+            let dest = if repos.len() == 1 {
+                Some(repos[0].dest.clone())
+            } else {
+                repos
+                    .iter()
+                    .find(|r| inputs.values().any(|v| v.trim() == r.dest))
+                    .map(|r| r.dest.clone())
+            };
+            if let Some(dest) = dest
+                && let Ok(repo_dir) = crate::sandboxes::diff::resolve_repo_dir(&git_canon, &dest)
+                && let Ok(wt) = crate::sandboxes::worktree::create_run_worktree(
+                    &repo_dir,
+                    &sandbox.root,
+                    run_id,
+                    None,
+                )
+                .await
+            {
+                let rel = crate::sandboxes::worktree::worktree_rel(run_id);
+                match store
+                    .for_user(user_id)
+                    .blueprints()
+                    .set_worktree(run_id, &rel)
+                    .await
+                {
+                    Ok(_) => run_worktree = Some(wt),
+                    Err(e) => {
+                        tracing::warn!(run_id = %run_id, error = %e, "cannot persist worktree path; removing the worktree");
+                        let _ =
+                            crate::sandboxes::worktree::remove_worktree_at(&repo_dir, &wt).await;
+                    }
+                }
+            }
+        }
+    }
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(64);
     let store2 = store.clone();
     let runtime = bp.runtime.clone();
     let engine = bp.engine.clone();
     let cfg = bp.cfg.clone();
-    let run_id = run.id;
+    let sandboxes_state = bp.sandboxes.clone();
     let blueprint_id = row.id;
     let source_owned = source.to_string();
 
@@ -553,8 +639,12 @@ pub(crate) async fn execute_run(
             max_node_output_bytes: cfg.max_node_output_bytes,
             // Plan 1796759253278: the run's attached sandbox (if any)
             // rides on the RunCtx; the runtime turns it into the
-            // per-run UserContext's sandbox confinement.
-            sandbox_root: sandbox.as_ref().map(|s| s.root.clone()),
+            // per-run UserContext's sandbox confinement. Plan
+            // 1797854580000 phase 3: when a per-run worktree was
+            // created, the run is confined to it instead.
+            sandbox_root: run_worktree
+                .clone()
+                .or_else(|| sandbox.as_ref().map(|s| s.root.clone())),
             sandbox_write: sandbox.as_ref().map(|s| s.write).unwrap_or(true),
             sandbox_exec: sandbox.as_ref().map(|s| s.exec_).unwrap_or(true),
         };
@@ -594,11 +684,23 @@ pub(crate) async fn execute_run(
             .blueprints()
             .finish_run(run_id, status, result_json.as_deref(), error.as_deref())
             .await;
+        // Plan 1797854580000 phase 3: prune keeps the run rows' cap
+        // as before, and each pruned run's worktree is removed from
+        // disk (best effort, logged only).
+        let doomed = store2
+            .for_user(user_id)
+            .blueprints()
+            .list_runs_to_prune(blueprint_id, cfg.max_runs_per_blueprint)
+            .await
+            .unwrap_or_default();
         let _ = store2
             .for_user(user_id)
             .blueprints()
             .prune_runs(blueprint_id, cfg.max_runs_per_blueprint)
             .await;
+        for row in doomed {
+            cleanup_run_worktree(&store2, sandboxes_state.as_ref(), user_id, &row).await;
+        }
         // Audit kind is derived from the trigger so the Runs view can
         // tell manual runs from headless ones; manual keeps the
         // historical `blueprint_run_*` names.
@@ -789,6 +891,39 @@ async fn spawn_run(
         .map_err(|e| AuthError::Internal(format!("sse response: {e}")))
 }
 
+/// `checks` summary of a finished run (plan 1797854580000 phase 4
+/// item 1): exit code of every `tool.local_exec` node output, parsed
+/// from the persisted (already capped) run result. Capped at 20.
+fn run_checks(r: &nagent_db::BlueprintRunRow) -> Value {
+    const MAX_CHECKS: usize = 20;
+    let mut out = Vec::new();
+    if let Some(raw) = &r.result
+        && let Ok(v) = serde_json::from_str::<Value>(raw)
+        && let Some(outputs) = v.get("outputs").and_then(|o| o.as_object())
+    {
+        for (node_id, out_v) in outputs.iter() {
+            if out.len() >= MAX_CHECKS {
+                break;
+            }
+            let is_exec = out_v
+                .get("meta")
+                .and_then(|m| m.get("agent"))
+                .and_then(|a| a.as_str())
+                == Some("local_exec");
+            if !is_exec {
+                continue;
+            }
+            if let Some(text) = out_v.get("text").and_then(|t| t.as_str())
+                && let Ok(env) = serde_json::from_str::<Value>(text)
+                && let Some(code) = env.get("exit_code").and_then(|c| c.as_i64())
+            {
+                out.push(json!({ "node": node_id, "exit_code": code, "ok": code == 0 }));
+            }
+        }
+    }
+    Value::Array(out)
+}
+
 fn run_to_json(r: &nagent_db::BlueprintRunRow) -> Value {
     json!({
         "id": r.id.to_string(),
@@ -800,6 +935,12 @@ fn run_to_json(r: &nagent_db::BlueprintRunRow) -> Value {
         "source": r.source,
         "schedule_id": r.schedule_id.map(|u| u.to_string()),
         "sandbox_id": r.sandbox_id.map(|u| u.to_string()),
+        // Plan 1797854580000 phase 3: per-run worktree (relative to
+        // the sandbox root) and the isolation flag.
+        "worktree": r.worktree,
+        "isolated": r.worktree.is_some(),
+        // Plan 1797854580000 phase 4: local-check summary.
+        "checks": run_checks(r),
         "started_at": r.started_at.to_rfc3339(),
         "finished_at": r.finished_at.map(|t| t.to_rfc3339()),
     })
@@ -967,6 +1108,47 @@ pub async fn run_diff_handler(
             )));
         }
     };
+    // Plan 1797854580000 phase 3: when the run has a worktree, the
+    // diff is computed inside it (committed + uncommitted run
+    // changes vs the branch point). Default base = merge-base of the
+    // worktree HEAD and the clone's HEAD. When the worktree is gone
+    // (cleared), fall back to the sandbox working tree as before.
+    let mut wt_canon = None;
+    if let Some(wt_rel) = &run.worktree {
+        wt_canon = tokio::fs::canonicalize(root.join(wt_rel)).await.ok();
+    }
+    if let Some(wt_canon) = wt_canon
+        && wt_canon.starts_with(&root)
+    {
+        let base: Option<String> = match q.base.as_deref() {
+            Some(b) => Some(b.to_string()),
+            None => {
+                let mut mb = None;
+                if let Ok(repo_dir) = crate::sandboxes::diff::resolve_repo_dir(&git_canon, &dest)
+                    && let Ok(main_head) =
+                        crate::sandboxes::worktree::git_wt(&repo_dir, &["rev-parse", "HEAD"]).await
+                    && let Ok(m) = crate::sandboxes::worktree::git_wt(
+                        &wt_canon,
+                        &["merge-base", "HEAD", main_head.trim()],
+                    )
+                    .await
+                {
+                    mb = Some(m.trim().to_string());
+                }
+                mb
+            }
+        };
+        let outcome = crate::sandboxes::diff::diff_for_dir(
+            &wt_canon,
+            &dest,
+            base.as_deref(),
+            None,
+            q.format.as_deref(),
+        )
+        .await
+        .map_err(AuthError::BadRequest)?;
+        return crate::sandboxes::routes::diff_outcome_response(outcome);
+    }
     let outcome = crate::sandboxes::diff::diff_for_repo(
         &git_canon,
         &dest,
@@ -976,6 +1158,112 @@ pub async fn run_diff_handler(
     .await
     .map_err(AuthError::BadRequest)?;
     crate::sandboxes::routes::diff_outcome_response(outcome)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RunCiQuery {
+    /// Repo `dest` under the sandbox's `git/` dir (same rule as the
+    /// diff endpoint: optional with exactly one repo).
+    pub repo: Option<String>,
+    /// Head sha to query; default = the run worktree's HEAD when the
+    /// run has one, else the clone's HEAD.
+    pub sha: Option<String>,
+    pub refresh: Option<bool>,
+}
+
+/// `GET /api/blueprints/:name/runs/:run_id/ci?repo=<dest>&sha=<sha>&refresh=`
+/// — read-only CI summary of the run's head sha (plan 1797854580000
+/// phase 4, H4): aggregated conclusion + workflow-run jobs with
+/// capped, scrubbed log excerpts. Pure pass-through to GitHub at
+/// request time; no CI state is stored server-side. Cross-user → 404.
+pub async fn run_ci_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<RunPath>,
+    Query(q): Query<RunCiQuery>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let bp_row = store
+        .for_user(user.id)
+        .blueprints()
+        .get(path.name.trim())
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let run_id = uuid::Uuid::parse_str(&path.run_id)
+        .map_err(|_| AuthError::BadRequest("bad run id".into()))?;
+    let run = store
+        .for_user(user.id)
+        .blueprints()
+        .get_run(bp_row.id, run_id)
+        .await
+        .map_err(AuthError::from)?
+        .ok_or(AuthError::NotFound)?;
+    let Some(sandbox_id) = run.sandbox_id else {
+        return Err(AuthError::BadRequest("run has no sandbox attached".into()));
+    };
+    let Some(sb) = state.sandboxes.as_ref() else {
+        return Err(AuthError::NotFound);
+    };
+    let Some(resolved) = crate::sandboxes::resolve_sandbox(sb, &store, user.id, sandbox_id)
+        .await
+        .map_err(|e| AuthError::Internal(e.to_string()))?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    let root = resolved.root;
+    let git_canon = tokio::fs::canonicalize(root.join(crate::sandboxes::clone::GIT_DIR_NAME))
+        .await
+        .map_err(|_| AuthError::NotFound)?;
+    if !git_canon.starts_with(&root) {
+        return Err(AuthError::Internal(
+            "sandbox git/ dir escaped the root".into(),
+        ));
+    }
+    let repos = crate::sandboxes::clone::list_repos(&git_canon).await;
+    let dest = match q.repo {
+        Some(d) => d,
+        None if repos.len() == 1 => repos[0].dest.clone(),
+        None => {
+            let names: Vec<&str> = repos.iter().map(|r| r.dest.as_str()).collect();
+            return Err(AuthError::BadRequest(format!(
+                "sandbox has {} repos; pass ?repo=<dest> (one of: {})",
+                repos.len(),
+                names.join(", ")
+            )));
+        }
+    };
+    // CI is queried against the run's worktree when it still exists
+    // (its HEAD is the run's head sha), else against the clone.
+    let mut ci_dir = crate::sandboxes::diff::resolve_repo_dir(&git_canon, &dest)
+        .map_err(AuthError::BadRequest)?;
+    let mut sha = q.sha.clone();
+    let mut wt_canon = None;
+    if let Some(wt_rel) = &run.worktree {
+        wt_canon = tokio::fs::canonicalize(root.join(wt_rel)).await.ok();
+    }
+    if let Some(wt_canon) = wt_canon
+        && wt_canon.starts_with(&root)
+    {
+        if sha
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+        {
+            sha = crate::sandboxes::worktree::worktree_head_sha(&wt_canon).await;
+        }
+        ci_dir = wt_canon;
+    }
+    let out = crate::sandboxes::ci::ci_for_repo_dir(
+        sb,
+        user.id,
+        &ci_dir,
+        sha.as_deref(),
+        q.refresh.unwrap_or(false),
+    )
+    .await?;
+    Ok(Json(out).into_response())
 }
 
 pub async fn delete_run_handler(
@@ -988,6 +1276,17 @@ pub async fn delete_run_handler(
     let store = auth_store(&state)?;
     let run_id = uuid::Uuid::parse_str(&path.run_id)
         .map_err(|_| AuthError::BadRequest("bad run id".into()))?;
+    // Plan 1797854580000 phase 3: fetch the row first so its
+    // worktree can be removed from disk after the row is deleted.
+    let run = store
+        .for_user(user.id)
+        .blueprints()
+        .get_run_by_id(run_id)
+        .await
+        .map_err(AuthError::from)?;
+    let Some(run) = run else {
+        return Err(AuthError::NotFound);
+    };
     let affected = store
         .for_user(user.id)
         .blueprints()
@@ -997,6 +1296,7 @@ pub async fn delete_run_handler(
     if affected == 0 {
         return Err(AuthError::NotFound);
     }
+    cleanup_run_worktree(&store, state.sandboxes.as_ref(), user.id, &run).await;
     Ok((StatusCode::NO_CONTENT, "").into_response())
 }
 
@@ -1013,6 +1313,11 @@ pub struct TaskBody {
     /// validated for ownership; `null`/omitted detaches.
     #[serde(default)]
     pub sandbox: Option<String>,
+    /// Gate the optional per-task `auto_create_draft_pr` on green CI
+    /// (plan 1797854580000 phase 4, migration 0030). Informational on
+    /// the run in v1; approvals stay human.
+    #[serde(default)]
+    pub require_green_ci: Option<bool>,
 }
 
 /// Parse + ownership-check the optional `sandbox` field of a
@@ -1124,6 +1429,7 @@ fn task_to_json(
         "blueprint": blueprint_name,
         "params": params,
         "sandbox_id": t.sandbox_id.map(|s| s.to_string()),
+        "require_green_ci": t.require_green_ci,
         "missing_inputs": missing_inputs,
         "position": t.position,
         "created_at": t.created_at.to_rfc3339(),
@@ -1204,6 +1510,7 @@ pub async fn create_task_handler(
             blueprint_id: bp.id,
             params,
             sandbox_id,
+            require_green_ci: body.require_green_ci.unwrap_or(false),
         })
         .await
         .map_err(AuthError::from)?;
@@ -1246,6 +1553,7 @@ pub async fn update_task_handler(
                 blueprint_id: bp.id,
                 params,
                 sandbox_id,
+                require_green_ci: body.require_green_ci.unwrap_or(false),
             },
         )
         .await
@@ -1595,6 +1903,7 @@ pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/blueprints/:name/runs/:run_id/diff",
             get(run_diff_handler),
         )
+        .route("/api/blueprints/:name/runs/:run_id/ci", get(run_ci_handler))
         .route(
             "/api/blueprints/:name/runs/:run_id/approvals",
             get(list_run_approvals_handler),

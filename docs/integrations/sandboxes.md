@@ -181,6 +181,38 @@ additionally require the effective **write** capability):
   commit, size_bytes}]}` for every git repo under `<root>/git/`.
 - `DELETE /api/sandboxes/:id/repos/:dest` — hard delete of one cloned
   repo (confined under `<root>/git/`, symlink refused), 204.
+- `GET /api/sandboxes/:id/repos/:dest/ci?sha=&refresh=` — CI summary
+  of one cloned repo (`{repo, sha, conclusion, detail, url, jobs[]}`
+  with capped, token-scrubbed `log_excerpt` per failed job). Pure
+  pass-through to the GitHub API at request time using the caller's
+  saved GitHub account — **no CI state is stored server-side** (the
+  only cache is the existing SHA-keyed GitHub response cache, which is
+  immutable per head SHA). `sha` defaults to the repo HEAD. 400 when
+  no GitHub account is configured (plan 1797854580000 phase 4).
+
+## Per-run worktrees (`runs/`) and CI (plan 1797854580000 phases 3-4)
+
+A blueprint run whose sandbox holds git clones executes in a per-run
+worktree `<sandbox_root>/runs/<run_id>` on a local branch
+`nagent/run-<run_id>` (recorded in `blueprint_runs.worktree`,
+migration `0029`; the run JSON exposes `worktree` + `isolated`). The
+run diff endpoint reads the diff inside that worktree. Worktree
+add/remove are server-side **local** git calls only (scrubbed hermetic
+env, no remote verb, no credential, AGENTS.md §6), every path is
+canonicalised and required to stay under the canonical sandbox root,
+and the branch is never pushed (product invariant).
+
+- `GET /api/sandboxes/:id/worktrees` —
+  `{data: [{run_id, path, branch, head, size_bytes, dirty}], count}`
+  across all clones of the sandbox (`runs/<run_id>` entries only;
+  `size_bytes` is a capped walk, `null` when the entry cap is hit).
+  List capped at 100 entries.
+- `DELETE /api/sandboxes/:id/worktrees/:run_id` — `git worktree
+  remove --force` + `git worktree prune` for that run's worktree, then
+  clears the run row's `worktree` field (so run deletion/pruning cannot
+  double-remove). Requires the effective **write** capability, CSRF,
+  404 when the worktree does not exist. Worktrees are also removed on
+  run delete and by `prune_runs`.
 
 Semantics:
 

@@ -5,6 +5,7 @@ const LIST_PATH = "/api/sandboxes";
 const GH_ACCOUNTS_PATH = "/api/integrations/github/accounts";
 const reposPath = (id) => `${LIST_PATH}/${encodeURIComponent(id)}/repos`;
 const clonePath = (id) => `${LIST_PATH}/${encodeURIComponent(id)}/clone`;
+const worktreesPath = (id) => `${LIST_PATH}/${encodeURIComponent(id)}/worktrees`;
 
 let sandboxes = [];          
 let enabled = false;
@@ -111,6 +112,7 @@ function renderList() {
       } else {
         openDetails.add(sb.id);
         void refreshRepos(sb);
+        void refreshWorktrees(sb);
       }
       renderList();
     });
@@ -132,6 +134,7 @@ function renderList() {
     if (openDetails.has(sb.id)) {
       tbody.appendChild(buildDetailRow(sb));
       void refreshRepos(sb);
+      void refreshWorktrees(sb);
     }
   }
 }
@@ -226,8 +229,42 @@ function buildDetailRow(sb) {
   diffHost.className = "sandbox-diff-host";
   diffHost.hidden = true;
 
+  const wtHeader = document.createElement("div");
+  wtHeader.className = "sandbox-worktrees-header";
+  const wtTitle = document.createElement("strong");
+  wtTitle.textContent = "Worktrees";
+  wtHeader.appendChild(wtTitle);
+  const wtHint = document.createElement("span");
+  wtHint.className = "sandbox-worktrees-hint";
+  wtHint.textContent = "per-run git worktrees (runs/ directory) — clear one to reclaim its disk space";
+  wtHeader.appendChild(wtHint);
+  const clearAllBtn = document.createElement("button");
+  clearAllBtn.type = "button";
+  clearAllBtn.className = "ghost danger";
+  clearAllBtn.textContent = "Clear all";
+  clearAllBtn.addEventListener("click", () => clearAllWorktrees(sb));
+  wtHeader.appendChild(clearAllBtn);
+
+  const wtTable = document.createElement("table");
+  wtTable.className = "prs-table sandbox-worktrees-table";
+  const wtHead = document.createElement("thead");
+  const wtHeadRow = document.createElement("tr");
+  for (const h of ["Run", "Branch", "Head", "Size", "State", ""]) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = h;
+    wtHeadRow.appendChild(th);
+  }
+  wtHead.appendChild(wtHeadRow);
+  wtTable.appendChild(wtHead);
+  const wtBody = document.createElement("tbody");
+  wtBody.className = "sandbox-worktrees-list";
+  wtTable.appendChild(wtBody);
+
   td.appendChild(reposTable);
   td.appendChild(form);
+  td.appendChild(wtHeader);
+  td.appendChild(wtTable);
   td.appendChild(status);
   td.appendChild(diffHost);
   tr.appendChild(td);
@@ -491,6 +528,107 @@ async function downloadRepoDiff(sb, dest) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (err) {
     setDetailStatus(sb, `Could not download patch: ${err.message}`, true);
+  }
+}
+
+async function refreshWorktrees(sb) {
+  const tbody = document.querySelector(
+    `tr.sandbox-detail-row[data-id="${CSS.escape(sb.id)}"] .sandbox-worktrees-list`,
+  );
+  if (!tbody) return;
+  try {
+    const body = await apiFetch(worktreesPath(sb.id), "GET");
+    renderWorktrees(tbody, sb, (body && body.data) || []);
+  } catch (err) {
+    tbody.textContent = "";
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.textContent = `Could not load worktrees: ${err.message}`;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+}
+
+function renderWorktrees(tbody, sb, list) {
+  tbody.textContent = "";
+  if (!list.length) {
+    const tr = document.createElement("tr");
+    tr.className = "sandbox-worktrees-empty";
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.textContent = "No run worktrees — runs attached to this sandbox execute in runs/<run id>.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+  for (const w of list) {
+    const tr = document.createElement("tr");
+    const runTd = document.createElement("td");
+    const code = document.createElement("code");
+    code.textContent = String(w.run_id || "").slice(0, 8);
+    code.title = w.path || "";
+    runTd.appendChild(code);
+    tr.appendChild(runTd);
+    const branchTd = document.createElement("td");
+    branchTd.textContent = w.branch || "—";
+    tr.appendChild(branchTd);
+    const headTd = document.createElement("td");
+    headTd.textContent = w.head || "—";
+    tr.appendChild(headTd);
+    const sizeTd = document.createElement("td");
+    sizeTd.textContent = w.size_bytes == null ? "unknown" : fmtSize(w.size_bytes);
+    tr.appendChild(sizeTd);
+    const stateTd = document.createElement("td");
+    stateTd.textContent = w.dirty ? "dirty" : "clean";
+    tr.appendChild(stateTd);
+    const actionsTd = document.createElement("td");
+    actionsTd.className = "sandbox-actions-cell";
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "ghost danger";
+    clearBtn.textContent = "Clear";
+    clearBtn.title = "Remove this run worktree (local git worktree remove --force)";
+    clearBtn.addEventListener("click", () => clearWorktree(sb, w.run_id));
+    actionsTd.appendChild(clearBtn);
+    tr.appendChild(actionsTd);
+    tbody.appendChild(tr);
+  }
+}
+
+async function clearWorktree(sb, runId) {
+  const ok = await window.nagentConfirm(
+    `Clear the run worktree ${runId}? Its files under runs/ are removed (the run row keeps its diff metadata).`,
+    { confirmLabel: "Clear" },
+  );
+  if (!ok) return;
+  setDetailStatus(sb, "Clearing worktree…");
+  try {
+    await apiFetch(`${worktreesPath(sb.id)}/${encodeURIComponent(runId)}`, "DELETE");
+    await refreshWorktrees(sb);
+    setDetailStatus(sb, "Worktree cleared.");
+  } catch (err) {
+    setDetailStatus(sb, `Could not clear worktree: ${err.message}`, true);
+  }
+}
+
+async function clearAllWorktrees(sb) {
+  const ok = await window.nagentConfirm(
+    `Clear ALL run worktrees of ${sb.name}? Every runs/<run id> directory is removed.`,
+    { confirmLabel: "Clear all" },
+  );
+  if (!ok) return;
+  setDetailStatus(sb, "Clearing all worktrees…");
+  try {
+    const body = await apiFetch(worktreesPath(sb.id), "GET");
+    const list = (body && body.data) || [];
+    for (const w of list) {
+      await apiFetch(`${worktreesPath(sb.id)}/${encodeURIComponent(w.run_id)}`, "DELETE");
+    }
+    await refreshWorktrees(sb);
+    setDetailStatus(sb, `Cleared ${list.length} worktree(s).`);
+  } catch (err) {
+    setDetailStatus(sb, `Could not clear worktrees: ${err.message}`, true);
   }
 }
 

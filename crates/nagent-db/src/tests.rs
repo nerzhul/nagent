@@ -2068,6 +2068,7 @@ mod blueprints {
                 blueprint_id: bp.id,
                 params: "{}".to_string(),
                 sandbox_id: None,
+                require_green_ci: false,
             })
             .await
             .unwrap();
@@ -2081,6 +2082,7 @@ mod blueprints {
                 blueprint_id: bp.id,
                 params: "{}".to_string(),
                 sandbox_id: None,
+                require_green_ci: false,
             })
             .await;
         assert!(matches!(dup, Err(crate::Error::Conflict(_))));
@@ -2125,6 +2127,7 @@ mod blueprints {
                 blueprint_id: bp.id,
                 params: params.to_string(),
                 sandbox_id: None,
+                require_green_ci: false,
             })
             .await
             .unwrap();
@@ -2140,6 +2143,7 @@ mod blueprints {
                     blueprint_id: bp.id,
                     params: r#"{"t1":{"text":"bye"}}"#.to_string(),
                     sandbox_id: None,
+                    require_green_ci: false,
                 },
             )
             .await
@@ -2424,6 +2428,7 @@ mod sandboxes {
             blueprint_id: bp.id,
             params: "{}".to_string(),
             sandbox_id,
+            require_green_ci: false,
         };
 
         let t = tasks.create(new_task(Some(row.id))).await.unwrap();

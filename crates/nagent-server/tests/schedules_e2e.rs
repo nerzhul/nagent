@@ -802,6 +802,7 @@ async fn scheduled_task_rejects_non_allowlisted_tool_node() {
             blueprint_id: bp.id,
             params: "{}".to_string(),
             sandbox_id: None,
+            require_green_ci: false,
         })
         .await
         .expect("insert task");
