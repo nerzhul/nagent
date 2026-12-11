@@ -14,9 +14,6 @@
     copyBtn: document.getElementById("bp-run-copy"),
     sendBtn: document.getElementById("bp-run-send"),
     diffDownload: document.getElementById("bp-run-diff-download"),
-    history: document.getElementById("bp-history"),
-    historyList: document.getElementById("bp-history-list"),
-    historyClose: document.getElementById("bp-history-close"),
   };
 
   let currentName = null;
@@ -455,83 +452,6 @@
     }
   }
 
-  let historyName = null;
-
-  async function deleteRun(name, runId) {
-    try {
-      await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
-      showHistory(name);
-    } catch (err) {
-      if (window.__nagentBlueprintRunHistory) {
-        window.__nagentBlueprintRunHistory.setError(`Could not delete run: ${err.message}`);
-      } else if (els.historyList) {
-        els.historyList.textContent = `Could not delete run: ${err.message}`;
-      }
-    }
-  }
-
-  async function showHistory(name) {
-    if (!els.history) return;
-    els.history.hidden = false;
-    historyName = name;
-    if (window.__nagentBlueprintRunHistory) window.__nagentBlueprintRunHistory.setLoading();
-    else if (els.historyList) els.historyList.textContent = "Loading…";
-    try {
-      const body = await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs`);
-      const runs = (body && body.data) || [];
-      if (window.__nagentBlueprintRunHistory) {
-        window.__nagentBlueprintRunHistory.setRuns(runs);
-        return;
-      }
-      if (!els.historyList) return;
-      els.historyList.textContent = "";
-      if (runs.length === 0) {
-        const li = document.createElement("li");
-        li.className = "tasks-empty";
-        li.textContent = "No runs yet.";
-        els.historyList.appendChild(li);
-        return;
-      }
-      for (const run of runs) {
-        const li = document.createElement("li");
-        li.className = "tasks-item";
-        const main = document.createElement("div");
-        main.className = "tasks-item-main";
-        const nameEl = document.createElement("code");
-        nameEl.className = "tasks-item-name";
-        nameEl.textContent = run.started_at || run.id;
-        main.appendChild(nameEl);
-        const desc = document.createElement("span");
-        desc.className = "tasks-item-desc";
-        desc.textContent = ` ${run.status}${run.error ? ` — ${run.error}` : ""}`;
-        main.appendChild(desc);
-        const actions = document.createElement("div");
-        actions.className = "tasks-item-actions";
-        const viewBtn = document.createElement("button");
-        viewBtn.type = "button";
-        viewBtn.className = "primary";
-        viewBtn.textContent = "View";
-        viewBtn.addEventListener("click", () => viewRun(name, run.id));
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "ghost danger";
-        delBtn.textContent = "Delete";
-        delBtn.addEventListener("click", () => deleteRun(name, run.id));
-        actions.appendChild(viewBtn);
-        actions.appendChild(delBtn);
-        li.appendChild(main);
-        li.appendChild(actions);
-        els.historyList.appendChild(li);
-      }
-    } catch (err) {
-      if (window.__nagentBlueprintRunHistory) {
-        window.__nagentBlueprintRunHistory.setError(`Could not load runs: ${err.message}`);
-      } else if (els.historyList) {
-        els.historyList.textContent = `Could not load runs: ${err.message}`;
-      }
-    }
-  }
-
   async function viewRun(name, runId) {
     try {
       const run = await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs/${encodeURIComponent(runId)}`);
@@ -612,24 +532,10 @@
   if (els.copyBtn) els.copyBtn.addEventListener("click", copyOutput);
   if (els.sendBtn) els.sendBtn.addEventListener("click", sendOutput);
   if (els.diffDownload) els.diffDownload.addEventListener("click", downloadRunDiff);
-  if (els.historyClose) els.historyClose.addEventListener("click", () => { if (els.history) els.history.hidden = true; });
-
-  if (!window.__nagentBpRunEventsWired) {
-    window.__nagentBpRunEventsWired = true;
-    document.addEventListener("nagent:bp-run-view", (e) => {
-      const id = e.detail?.id;
-      if (id != null && historyName) viewRun(historyName, id);
-    });
-    document.addEventListener("nagent:bp-run-delete", (e) => {
-      const id = e.detail?.id;
-      if (id != null && historyName) deleteRun(historyName, id);
-    });
-  }
 
   globalThis.__nagentBlueprintRun = {
     start,
     close: closeDrawer,
-    showHistory,
     viewRun,
     runTask,
   };

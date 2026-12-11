@@ -149,6 +149,16 @@ or `AudioCapture` — only the DOM anchor changes.
   labels until it is re-saved. The empty state is a dashed card
   with its own "+ New task" call to action and points at the Blueprints
   tab, where graphs are built.
+- **Runs pane** (`#tasks-runs`, the only place runs are managed): the
+  25 newest runs across all blueprints, newest first. Each row expands
+  with **View** (status, timing, per-node outputs) and can be removed
+  with **Delete** (`DELETE /api/blueprints/:name/runs/:run_id`, behind
+  `window.nagentConfirm`; the run's persisted events and artifacts go
+  with it). The blueprint editor no longer carries run history — it
+  only launches runs. While a task runs, the active-run panel mirrors
+  the SSE stream live: per-node steps, a `done/total` node counter and
+  the final output, with "Open in blueprint editor" to jump to the
+  graph.
 - **Edit drawer** (`#tasks-sandbox`): creation/edition form — a name
   (the `/name` slug, with a `/` prefix adornment), a blueprint
   picker fed by `GET /api/blueprints`, and one field group per

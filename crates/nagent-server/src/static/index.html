@@ -698,7 +698,7 @@
         <header class="tasks-header">
           <div class="tasks-header-text">
             <h3>Run /{{ activeRun.task }}</h3>
-            <p class="tasks-sub">Blueprint {{ activeRun.blueprint }} — <status-pill :state="activeRun.status" ></status-pill></p>
+            <p class="tasks-sub">Blueprint {{ activeRun.blueprint }} — <status-pill :state="activeRun.status" ></status-pill><template v-if="activeRunProgress"> — {{ activeRunProgress }}</template></p>
           </div>
           <div class="tasks-header-actions">
             <button type="button" class="ghost" @click="openActiveInEditor">Open in blueprint editor</button>
@@ -737,6 +737,7 @@
             </div>
             <div class="tasks-item-actions">
               <button type="button" class="primary" @click="toggleRun(r)">{{ expandedRunId === r.id ? "Hide" : "View" }}</button>
+              <button type="button" class="ghost danger" @click="deleteRun(r)">Delete</button>
             </div>
             <div v-if="expandedRunId === r.id" class="tasks-run-detail">
               <p v-if="runDetailLoading" class="tasks-sub">Loading run…</p>
@@ -895,7 +896,6 @@
         <select id="bp-select" aria-label="Blueprint"></select>
         <span id="bp-editor-title" class="bp-editor-title">{{ bpTitle }}</span>
         <span class="bp-editor-spacer"></span>
-        <button id="bp-runs-btn" type="button" class="ghost">Runs</button>
         <button id="bp-run-btn" type="button" class="primary">Run</button>
         <button id="bp-dup-btn" type="button" class="ghost">Duplicate</button>
         <button id="bp-save-btn" type="button" class="primary">Save</button>
@@ -918,29 +918,6 @@
         </div>
         <aside id="bp-inspector" class="bp-inspector" aria-label="Node inspector"></aside>
       </div>
-      <section id="bp-history" class="bp-history" hidden>
-        <header class="tasks-sandbox-header">
-          <h3>Run history</h3>
-          <button id="bp-history-close" type="button" class="ghost">Close</button>
-        </header>
-        <ul id="bp-history-list" class="tasks-list">
-          <li v-if="historyState === 'loading'" class="tasks-empty">Loading…</li>
-          <li v-else-if="historyState === 'error'" class="tasks-empty">{{ historyError }}</li>
-          <li v-else-if="!runs.length" class="tasks-empty">No runs yet.</li>
-          <template v-else>
-            <li v-for="r in runs" :key="r.id" class="tasks-item">
-              <div class="tasks-item-main">
-                <code class="tasks-item-name">{{ r.started_at || r.id }}</code>
-                <span class="tasks-item-desc"> {{ r.status }}{{ r.error ? ` — ${r.error}` : "" }}</span>
-              </div>
-              <div class="tasks-item-actions">
-                <button type="button" class="primary" @click="onView(r)">View</button>
-                <button type="button" class="ghost danger" @click="onDelete(r)">Delete</button>
-              </div>
-            </li>
-          </template>
-        </ul>
-      </section>
       <section id="bp-run-drawer" class="bp-run-drawer" hidden>
         <header class="tasks-sandbox-header">
           <h3 id="bp-run-title">Run</h3>

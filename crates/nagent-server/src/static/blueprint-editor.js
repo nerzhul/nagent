@@ -19,7 +19,6 @@
     get runBtn() { return document.getElementById("bp-run-btn"); },
     get dupBtn() { return document.getElementById("bp-dup-btn"); },
     get delBtn() { return document.getElementById("bp-del-btn"); },
-    get runsBtn() { return document.getElementById("bp-runs-btn"); },
   };
 
   let bp = null;
@@ -1035,7 +1034,6 @@
     if (els.runBtn) els.runBtn.addEventListener("click", () => { if (bp && window.__nagentBlueprintRun?.start) window.__nagentBlueprintRun.start(bp.name); });
     if (els.dupBtn) els.dupBtn.addEventListener("click", duplicate);
     if (els.delBtn) els.delBtn.addEventListener("click", deleteCurrent);
-    if (els.runsBtn) els.runsBtn.addEventListener("click", () => { if (bp && window.__nagentBlueprintRun?.showHistory) window.__nagentBlueprintRun.showHistory(bp.name); });
   }
 
   wire();

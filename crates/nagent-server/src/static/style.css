@@ -7354,15 +7354,6 @@ dialog.confirm-dialog[open]::backdrop {
   background: rgba(122, 158, 255, 0.15);
 }
 
-.bp-history {
-  border: 1px solid var(--chat-input-border, var(--border));
-  border-radius: 0.7rem;
-  padding: 0.8rem 1rem;
-  background: color-mix(in srgb, var(--fg-mute) 5%, transparent);
-  max-height: 40vh;
-  overflow-y: auto;
-}
-
 .bp-run-drawer {
   border: 1px solid var(--chat-input-border, var(--border));
   border-radius: 0.7rem;

@@ -19,6 +19,12 @@ const TasksView = {
     const runs = ref([]);
     const runsError = ref("");
     const activeRun = ref(null);
+    const activeRunProgress = computed(() => {
+      const steps = activeRun.value?.steps || [];
+      if (!steps.length) return "";
+      const settled = steps.filter((s) => s.state === "done" || s.state === "failed" || s.state === "skipped").length;
+      return `${settled}/${steps.length} nodes`;
+    });
     const expandedRunId = ref(null);
     const runDetail = ref(null);
     const runDetailError = ref("");
@@ -540,6 +546,27 @@ const TasksView = {
       }
     }
 
+    async function deleteRun(r) {
+      if (!r || !r.blueprint || !r.id) return;
+      const label = r.task ? `/${r.task}` : r.blueprint;
+      const ok = await window.nagentConfirm(
+        `Delete this run of ${label}? Its events and artifacts are removed too.`,
+        { confirmLabel: "Delete" },
+      );
+      if (!ok) return;
+      try {
+        await api.del(`/api/blueprints/${encodeURIComponent(r.blueprint)}/runs/${encodeURIComponent(r.id)}`);
+        if (expandedRunId.value === r.id) {
+          expandedRunId.value = null;
+          runDetail.value = null;
+        }
+        await loadRuns();
+        setStatus("Run deleted.", "ok");
+      } catch (err) {
+        setStatus(`Could not delete the run: ${err.data?.error || err.message}`, "error");
+      }
+    }
+
     document.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") {
         if (sandboxOpen.value) closeSandbox();
@@ -583,14 +610,14 @@ const TasksView = {
 
     return {
       tasks, blueprints, statusText, statusState,
-      runs, runsError, activeRun,
+      runs, runsError, activeRun, activeRunProgress,
       expandedRunId, runDetail, runDetailError, runDetailLoading, runOutputs,
       sandboxOpen, sandboxTitle, sandboxError, paramsHidden, fParams, sandbox,
       sandboxesEnabled, sandboxesList, sandboxNameFor,
       schedOpen, schedTask, schedExisting, schedError, schedForm, schedFor,
       openSchedule, closeSchedule, saveSchedule, deleteSchedule, runScheduleNow,
       loadAll, loadRuns, isInvalid, descFor, runTask, editBlueprint, openSandbox, closeSandbox,
-      onBlueprintChange, saveTask, deleteTask, toggleRun, openActiveInEditor, dismissActiveRun, fmtRunDate,
+      onBlueprintChange, saveTask, deleteTask, toggleRun, deleteRun, openActiveInEditor, dismissActiveRun, fmtRunDate,
     };
   },
 };

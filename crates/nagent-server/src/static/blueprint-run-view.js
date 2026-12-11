@@ -124,41 +124,8 @@ const RunDrawer = {
   },
 };
 
-const RunHistory = {
-  setup() {
-    const runs = ref([]);
-    const historyState = ref("rows");
-    const historyError = ref("");
-
-    function onView(r) {
-      document.dispatchEvent(new CustomEvent("nagent:bp-run-view", { detail: { id: r.id } }));
-    }
-
-    function onDelete(r) {
-      document.dispatchEvent(new CustomEvent("nagent:bp-run-delete", { detail: { id: r.id } }));
-    }
-
-    window.__nagentBlueprintRunHistory = {
-      setLoading() {
-        historyState.value = "loading";
-      },
-      setRuns(list) {
-        runs.value = Array.isArray(list) ? list : [];
-        historyState.value = "rows";
-      },
-      setError(message) {
-        historyError.value = message || "";
-        historyState.value = "error";
-      },
-    };
-
-    return { runs, historyState, historyError, onView, onDelete };
-  },
-};
-
 function mountBlueprintRunViews() {
   mountApp("#bp-run-drawer", RunDrawer);
-  mountApp("#bp-history-list", RunHistory);
   mountApp("#bp-run-form", RunForm);
 }
 
