@@ -8409,6 +8409,58 @@ select {
   margin-left: 0.3rem;
 }
 
+.sandbox-pull-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 5.6rem;
+  justify-content: center;
+  transition:
+    color 240ms ease,
+    border-color 240ms ease,
+    background-color 240ms ease;
+}
+
+.sandbox-pull-btn.is-busy {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.sandbox-pull-btn.is-busy::before {
+  content: "";
+  width: 0.72em;
+  height: 0.72em;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: status-spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+
+.sandbox-pull-btn.is-done {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.sandbox-pull-btn.is-done > span {
+  animation: sandbox-pull-settle 320ms var(--ease-spring-out) both;
+}
+
+.sandbox-pull-btn.is-error {
+  color: var(--error);
+  border-color: var(--error);
+}
+
+@keyframes sandbox-pull-settle {
+  from { opacity: 0; transform: translateY(0.28em); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sandbox-pull-btn { transition: none; }
+  .sandbox-pull-btn.is-done > span { animation: none; }
+}
+
 .sandbox-empty td {
   color: var(--fg-mute);
   padding: 1rem;

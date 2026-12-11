@@ -692,6 +692,66 @@ pub async fn repo_ci_handler(
     Ok(Json(out).into_response())
 }
 
+/// `POST /api/sandboxes/:id/repos/:dest/pull {branch?}` — reset one
+/// cloned repo to a clean state of its remote branch: fetch,
+/// checkout (create if absent), `reset --hard`, `clean -fd`. Drops
+/// local modifications and untracked files, which is why the UI
+/// confirms first. Ownership-checked, confined under the sandbox root,
+/// origin restricted to a credential-free http(s) URL.
+pub async fn repo_pull_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<RepoPath>,
+    Json(body): Json<PullBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let Some(resolved) = resolve_sandbox(sb, &store, user.id, id)
+        .await
+        .map_err(map_err)?
+    else {
+        return Err(AuthError::NotFound);
+    };
+    if !resolved.write {
+        return Err(AuthError::Forbidden);
+    }
+    let root = resolved.root;
+    let git_canon = git_dir_of(&root).await?;
+    let repo_dir =
+        super::diff::resolve_repo_dir(&git_canon, &path.dest).map_err(AuthError::BadRequest)?;
+    let out = super::pull::pull_clean(
+        sb,
+        user.id,
+        body.account.as_deref(),
+        &repo_dir,
+        body.branch.as_deref(),
+        super::pull::DEFAULT_PULL_TIMEOUT_MS,
+        super::pull::DEFAULT_MAX_PULL_OUTPUT_BYTES,
+    )
+    .await
+    .map_err(AuthError::BadRequest)?;
+    let ok = out.steps.last().map(|s| s.ok).unwrap_or(false);
+    record_audit(
+        &store,
+        user.id,
+        if ok {
+            "sandbox_repo_pull_ok"
+        } else {
+            "sandbox_repo_pull_failed"
+        },
+    );
+    Ok(Json(out).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PullBody {
+    pub branch: Option<String>,
+    pub account: Option<String>,
+}
+
 /// Canonical `<root>/git` dir of a resolved sandbox, confinement
 /// checked. Shared by the repo/worktree/diff/ci handlers.
 async fn git_dir_of(root: &std::path::Path) -> Result<std::path::PathBuf, AuthError> {
@@ -800,6 +860,10 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(repo_diff_handler),
         )
         .route("/api/sandboxes/:id/repos/:dest/ci", get(repo_ci_handler))
+        .route(
+            "/api/sandboxes/:id/repos/:dest/pull",
+            post(repo_pull_handler),
+        )
         .route(
             "/api/sandboxes/:id/repos/:dest",
             delete(delete_repo_handler),

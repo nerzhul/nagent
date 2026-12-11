@@ -140,11 +140,11 @@ server-resolved `sandbox_id`.
   python3 pip3 go gofmt gopls golangci-lint staticcheck golint cargo
   rustc git make cmake rg grep tail head find ls cat wc diff mkdir
   touch cp mv ln tar unzip file which curl wget`).
-- Git verbs: the hardcoded read-only set plus
-  `[sandboxes].git_write_verbs` (default `init clone add commit branch
-  checkout switch restore mv rm merge rebase reset tag stash` —
-  deliberately **not** `push` / `fetch` / `pull` / `remote`, which
-  would need a credential story). Denied flags are always refused:
+- Git verbs: the hardcoded read-only set (which includes `fetch` and
+  `pull`) plus `[sandboxes].git_write_verbs` (default `init clone add
+  commit branch checkout switch restore mv rm merge rebase reset tag
+  stash` — deliberately **not** `push` / `remote`, which stay refused
+  even when granted). Denied flags are always refused:
   `-c` / `--config`, `-C`, `--git-dir`, `--work-tree`, `--exec`,
   `--upload-pack`.
 - **Clone source rule (anti-exfiltration)**: for `clone` / `fetch` /
@@ -167,10 +167,11 @@ server-resolved `sandbox_id`.
 The Sandboxes tab can clone a GitHub repo into a sandbox **without an
 LLM turn**: a "Repos" button per sandbox opens a panel with a clone
 form (repo, GitHub account, branch, local dir, depth) and the list of
-already-cloned repos (branch / remote / size / delete).
+already-cloned repos (branch / head / remote / size / diff / pull /
+delete).
 
-Routes (auth + CSRF + ownership-checked sandbox id; clone and delete
-additionally require the effective **write** capability):
+Routes (auth + CSRF + ownership-checked sandbox id; clone, pull and
+delete additionally require the effective **write** capability):
 
 - `POST /api/sandboxes/:id/clone` — body `{repo, account?, branch?,
   depth?, dest?}`. Synchronous in v1, bounded by
@@ -179,6 +180,23 @@ additionally require the effective **write** capability):
   502 with the (token-scrubbed) stderr tail.
 - `GET /api/sandboxes/:id/repos` — `{data: [{dest, remote, branch,
   commit, size_bytes}]}` for every git repo under `<root>/git/`.
+  `commit` is the short HEAD sha, rendered as the **Head** column.
+- `POST /api/sandboxes/:id/repos/:dest/pull` — body `{branch?,
+  account?}`. Resets the repo to a clean state of its remote branch:
+  `fetch --prune` → `checkout --force <branch>` (created from
+  `refs/remotes/origin/<branch>` when absent) → `reset --hard` →
+  `clean -fd`. **Destructive**: local modifications, staged work and
+  untracked files are discarded, so the UI asks for confirmation
+  first. `branch` defaults to the current branch (400 on a detached
+  HEAD). The origin must be a credential-free `http(s)` URL — same
+  rule as `local_exec`. Returns `{branch, before, after, duration_ms,
+  steps[{argv, exit_code, stdout, stderr, timed_out, ok}]}` with both
+  streams token-scrubbed; a failing step is reported in `steps`, not
+  as an error, so the UI can show what git said. In the tab the Pull
+  button itself carries the feedback: a spinner while the request
+  runs, then green with the new short HEAD (`✓ a24cad4`, tooltip
+  `before → after`), or red `Failed` with the git stderr tail in the
+  tooltip plus the status line.
 - `DELETE /api/sandboxes/:id/repos/:dest` — hard delete of one cloned
   repo (confined under `<root>/git/`, symlink refused), 204.
 - `GET /api/sandboxes/:id/repos/:dest/ci?sha=&refresh=` — CI summary

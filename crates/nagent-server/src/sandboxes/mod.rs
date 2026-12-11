@@ -19,6 +19,7 @@
 pub mod ci;
 pub mod clone;
 pub mod diff;
+pub mod pull;
 pub mod routes;
 pub mod worktree;
 

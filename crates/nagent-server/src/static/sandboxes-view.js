@@ -13,6 +13,7 @@ let cachedSessionId = null;
 let selectedId = "";         
 let ghAccounts = null;       
 const openDetails = new Set(); 
+const pullState = new Map();  
 
 const $ = (id) => document.getElementById(id);
 
@@ -151,7 +152,7 @@ function buildDetailRow(sb) {
   reposTable.className = "prs-table sandbox-repos-table";
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  for (const h of ["Repo", "Branch", "Remote", "Size", ""]) {
+  for (const h of ["Repo", "Branch", "Head", "Remote", "Size", ""]) {
     const th = document.createElement("th");
     th.scope = "col";
     th.textContent = h;
@@ -348,11 +349,49 @@ async function refreshRepos(sb) {
     tbody.textContent = "";
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 5;
+    td.colSpan = 6;
     td.textContent = `Could not load repos: ${err.message}`;
     tr.appendChild(td);
     tbody.appendChild(tr);
   }
+}
+
+const PULL_TIMEOUT_MS = 150000;
+
+function pullKey(sb, dest) {
+  return `${sb.id}:${dest}`;
+}
+
+function paintPullButton(btn, state) {
+  btn.classList.remove("is-busy", "is-done", "is-error");
+  btn.textContent = "";
+  if (!state || state.phase === "idle") {
+    btn.textContent = "Pull";
+    btn.disabled = false;
+    btn.title = "Reset this repo to a clean state of its remote branch (discards local changes and untracked files)";
+    return;
+  }
+  const label = document.createElement("span");
+  if (state.phase === "pulling") {
+    btn.classList.add("is-busy");
+    btn.disabled = true;
+    label.textContent = "Pulling";
+  } else if (state.phase === "done") {
+    btn.classList.add("is-done");
+    btn.disabled = false;
+    label.textContent = state.head ? `✓ ${state.head}` : "✓ Clean";
+    btn.title = state.detail || "";
+  } else {
+    btn.classList.add("is-error");
+    btn.disabled = false;
+    label.textContent = "Failed";
+    btn.title = state.detail || "";
+  }
+  btn.appendChild(label);
+}
+
+function applyPullState(sb, dest, btn) {
+  paintPullButton(btn, pullState.get(pullKey(sb, dest)));
 }
 
 function renderRepos(tbody, sb, repos) {
@@ -361,7 +400,7 @@ function renderRepos(tbody, sb, repos) {
     const tr = document.createElement("tr");
     tr.className = "sandbox-repos-empty";
     const td = document.createElement("td");
-    td.colSpan = 5;
+    td.colSpan = 6;
     td.textContent = "No repo cloned yet — use the form below (clones land in this sandbox's git/ directory).";
     tr.appendChild(td);
     tbody.appendChild(tr);
@@ -377,6 +416,11 @@ function renderRepos(tbody, sb, repos) {
     const branchTd = document.createElement("td");
     branchTd.textContent = r.branch || "—";
     tr.appendChild(branchTd);
+    const headTd = document.createElement("td");
+    headTd.className = "sandbox-repo-head";
+    headTd.textContent = r.commit || "—";
+    if (r.commit) headTd.title = r.commit;
+    tr.appendChild(headTd);
     const remoteTd = document.createElement("td");
     remoteTd.className = "sandbox-repo-remote";
     remoteTd.textContent = r.remote || "—";
@@ -392,12 +436,18 @@ function renderRepos(tbody, sb, repos) {
     diffBtn.className = "ghost";
     diffBtn.textContent = "Diff";
     diffBtn.addEventListener("click", () => toggleRepoDiff(sb, r.dest));
+    const pullBtn = document.createElement("button");
+    pullBtn.type = "button";
+    pullBtn.className = "ghost sandbox-pull-btn";
+    applyPullState(sb, r.dest, pullBtn);
+    pullBtn.addEventListener("click", () => pullRepo(sb, r.dest, r.branch, pullBtn));
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "ghost danger";
     delBtn.textContent = "Delete";
     delBtn.addEventListener("click", () => deleteRepo(sb, r.dest));
     actionsTd.appendChild(diffBtn);
+    actionsTd.appendChild(pullBtn);
     actionsTd.appendChild(delBtn);
     tr.appendChild(actionsTd);
     tbody.appendChild(tr);
@@ -629,6 +679,73 @@ async function clearAllWorktrees(sb) {
     setDetailStatus(sb, `Cleared ${list.length} worktree(s).`);
   } catch (err) {
     setDetailStatus(sb, `Could not clear worktrees: ${err.message}`, true);
+  }
+}
+
+function setPullPhase(sb, dest, btn, phase, extra) {
+  const key = pullKey(sb, dest);
+  pullState.set(key, { phase, ...extra });
+  paintPullButton(btn, pullState.get(key));
+  if (phase === "done") {
+    setTimeout(() => {
+      if (pullState.get(key)?.phase !== "done") return;
+      pullState.delete(key);
+      const live = livePullBtn(sb, dest);
+      if (live) paintPullButton(live, null);
+    }, 6000);
+  }
+}
+
+function livePullBtn(sb, dest) {
+  const row = document.querySelector(
+    `tr.sandbox-detail-row[data-id="${CSS.escape(sb.id)}"] .sandbox-repos-list`,
+  );
+  if (!row) return null;
+  for (const tr of row.querySelectorAll("tr")) {
+    const code = tr.querySelector("td code");
+    if (code && code.textContent === dest) return tr.querySelector(".sandbox-pull-btn");
+  }
+  return null;
+}
+
+async function pullRepo(sb, dest, branch, btn) {
+  const target = branch ? `branch “${branch}”` : "its current branch";
+  const ok = await window.nagentConfirm(
+    `Reset ${dest} to a clean state of ${target}? Uncommitted changes, staged work and untracked files in ${sb.name}/git/${dest} will be lost, then the branch is pulled from the remote.`,
+    { confirmLabel: "Pull" },
+  );
+  if (!ok) return;
+  setPullPhase(sb, dest, btn, "pulling");
+  const timer = setTimeout(() => {
+    if (pullState.get(pullKey(sb, dest))?.phase !== "pulling") return;
+    setPullPhase(sb, dest, btn, "error", { detail: `no response after ${PULL_TIMEOUT_MS / 1000}s` });
+    if (btn.isConnected) setDetailStatus(sb, `Pull of ${dest} timed out.`, true);
+  }, PULL_TIMEOUT_MS);
+  try {
+    const out = await apiFetch(
+      `${reposPath(sb.id)}/${encodeURIComponent(dest)}/pull`,
+      "POST",
+      branch ? { branch } : {},
+    );
+    clearTimeout(timer);
+    const failed = (out.steps || []).find((s) => !s.ok);
+    if (failed) {
+      const detail = (failed.stderr || failed.stdout || "").trim().slice(0, 400);
+      setPullPhase(sb, dest, btn, "error", { detail: `${failed.argv}: ${detail}` });
+      setDetailStatus(sb, `Pull of ${dest} failed at \`${failed.argv}\`: ${detail}`, true);
+    } else {
+      const before = out.before || "";
+      const after = out.after || "";
+      const detail = before && after && before !== after ? `${before} → ${after}` : after || "clean";
+      setPullPhase(sb, dest, btn, "done", { head: after, detail: `${out.branch || "branch"} ${detail}` });
+      setDetailStatus(sb, "");
+    }
+    await refreshRepos(sb);
+  } catch (err) {
+    clearTimeout(timer);
+    setPullPhase(sb, dest, btn, "error", { detail: err.message });
+    setDetailStatus(sb, `Could not pull ${dest}: ${err.message}`, true);
+    await refreshRepos(sb);
   }
 }
 

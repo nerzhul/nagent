@@ -12,14 +12,18 @@
 //!   against `[agents.local_exec].allowed_commands` (default: `cargo`,
 //!   `make`, `git`, `rg`, `tail`); anything else is refused.
 //! - **`git` is restricted to read-only verbs** (`status`, `log`,
-//!   `diff`, `show`, …). Write verbs (`commit`, `push`, `add`, `rm`,
-//!   `checkout`, `merge`, `rebase`, `reset`, …) are refused unless the
-//!   operator granted them: [`LocalExecAgentConfig::git_write_verbs`]
-//!   on the bare `allowed_roots` path, `[sandboxes].git_write_verbs`
-//!   inside a dev sandbox. The grant can only name the local-history
-//!   verbs in [`ALLOWABLE_GIT_WRITE_VERBS`] — `push` / `fetch` /
-//!   `pull` / `remote` stay refused even when granted (AGENTS.md §7:
-//!   the human pushes). Dangerous flags (`-c` inline config which can
+//!   `diff`, `show`, `fetch`, `pull`, …). Write verbs (`commit`,
+//!   `push`, `add`, `rm`, `checkout`, `merge`, `rebase`, `reset`, …)
+//!   are refused unless the operator granted them:
+//!   [`LocalExecAgentConfig::git_write_verbs`] on the bare
+//!   `allowed_roots` path, `[sandboxes].git_write_verbs` inside a dev
+//!   sandbox. The grant can only name the local-history verbs in
+//!   [`ALLOWABLE_GIT_WRITE_VERBS`] — `push` / `remote` stay refused
+//!   even when granted (AGENTS.md §7: the human pushes). `fetch` and
+//!   `pull` need no grant but are held to the same remote-operand
+//!   policy as `clone`: the remote must be an `https://` / `http://`
+//!   URL without credentials, so a sandbox cannot reach a local path
+//!   or a `file://` URL. Dangerous flags (`-c` inline config which can
 //!   smuggle `http.extraHeader` tokens, `-C` / `--git-dir` /
 //!   `--work-tree` path changes, `--exec`, `--upload-pack`) are
 //!   always refused.
@@ -70,8 +74,10 @@ use crate::{LocalExecAgentConfig, LocalFsAgentConfig};
 /// Default bare program names the tool may exec.
 pub const DEFAULT_ALLOWED_COMMANDS: &[&str] = &["cargo", "make", "git", "rg", "tail"];
 
-/// `git` subcommands that only read (never mutate the worktree, the
-/// index, the config or the remote).
+/// `git` subcommands the tool may run without an operator grant.
+/// `fetch` / `pull` touch the object store and the current branch but
+/// never the worktree's uncommitted work; [`validate_git_args`] holds
+/// them to the remote-operand policy.
 const GIT_READONLY_VERBS: &[&str] = &[
     "status",
     "log",
@@ -86,20 +92,25 @@ const GIT_READONLY_VERBS: &[&str] = &[
     "remote",
     "tag",
     "shortlog",
+    "fetch",
+    "pull",
 ];
 
-/// `git` flags that can smuggle a path change, an exec, or an inline
-/// config value — always refused, in both `-c value` and `--flag=value`
-/// forms. `--config` is the long form of `-c` and is refused too.
-const GIT_DENIED_FLAGS: &[&str] = &[
-    "-c",
+/// Long flags refused wherever they appear (unambiguous). The short
+/// forms `-c` / `-C` are only global before the verb: after it they
+/// are subcommand flags (`git switch -c <branch>` creates a branch),
+/// so [`validate_git_args`] checks them in pre-verb position only.
+const GIT_DENIED_LONG_FLAGS: &[&str] = &[
     "--config",
     "--exec",
     "--upload-pack",
-    "-C",
     "--git-dir",
     "--work-tree",
 ];
+
+/// Short flags with a global-config / path meaning in pre-verb
+/// position only.
+const GIT_DENIED_PREVERB_SHORT_FLAGS: &[&str] = &["-c", "-C"];
 
 /// Environment variables forwarded to the child. Deliberately
 /// minimal: enough for the toolchains to locate themselves, nothing
@@ -233,32 +244,38 @@ pub fn validate_argv_ex(
 /// remote-operand policy for `clone` / `fetch` / `pull`.
 fn validate_git_args(args: &[String], extra_verbs: &[String]) -> Result<(), AgentError> {
     let mut verb: Option<&str> = None;
-    for a in args {
-        if a == "--" {
-            break;
-        }
-        if let Some(flag) = a.strip_prefix("--") {
-            let name = flag.split('=').next().unwrap_or(flag);
-            if GIT_DENIED_FLAGS.contains(&format!("--{name}").as_str()) {
-                return Err(AgentError::SandboxDenied(format!(
-                    "git flag `{}` is refused (path change / exec / inline config)",
-                    redact_arg(a)
-                )));
-            }
-            continue;
-        }
-        if a.starts_with('-') && a.len() > 1 {
-            let name = &a[..2.min(a.len())];
-            if GIT_DENIED_FLAGS.contains(&name) {
-                return Err(AgentError::SandboxDenied(format!(
-                    "git flag `{}` is refused (path change / exec / inline config)",
-                    redact_arg(a)
-                )));
-            }
+    let mut verb_idx: Option<usize> = None;
+    for (i, a) in args.iter().enumerate() {
+        if a == "--" || a.starts_with('-') {
             continue;
         }
         verb = Some(a.as_str());
+        verb_idx = Some(i);
         break;
+    }
+    // Every argument is vetted, not just the ones preceding the verb:
+    // `git pull --upload-pack=sh` must be refused as surely as
+    // `git --upload-pack=sh pull`. The short forms are position
+    // sensitive, so they only count before the verb.
+    let verb_at = verb_idx.unwrap_or(args.len());
+    for (i, a) in args.iter().enumerate() {
+        if a == "--" {
+            break;
+        }
+        let denied = if let Some(flag) = a.strip_prefix("--") {
+            let name = flag.split('=').next().unwrap_or(flag);
+            GIT_DENIED_LONG_FLAGS.contains(&format!("--{name}").as_str())
+        } else if a.starts_with('-') && a.len() > 1 {
+            i < verb_at && GIT_DENIED_PREVERB_SHORT_FLAGS.contains(&&a[..2.min(a.len())])
+        } else {
+            false
+        };
+        if denied {
+            return Err(AgentError::SandboxDenied(format!(
+                "git flag `{}` is refused (path change / exec / inline config)",
+                redact_arg(a)
+            )));
+        }
     }
     match verb {
         None => Ok(()),
@@ -280,6 +297,11 @@ fn validate_git_args(args: &[String], extra_verbs: &[String]) -> Result<(), Agen
                 ))),
             }
         }
+        // `fetch` / `pull` are granted by default but must still pass
+        // the remote-operand policy `clone` does: without this arm
+        // they would fall through to the read-only branch below and
+        // could name a local path or `file://` URL.
+        Some("fetch" | "pull") => validate_git_remote_args(verb.unwrap_or("-"), args),
         Some(v) if GIT_READONLY_VERBS.contains(&v) => Ok(()),
         // Extra write verbs come from `[sandboxes].git_write_verbs`
         // when a dev sandbox is active, or from
@@ -307,8 +329,9 @@ fn validate_git_args(args: &[String], extra_verbs: &[String]) -> Result<(), Agen
 /// (only the cwd is), so a local path or `file://` URL would copy
 /// server files into the sandbox where the LLM can read them —
 /// refused. Only `https://` / `http://` URLs without embedded
-/// credentials are accepted, and at least one such URL operand is
-/// required.
+/// credentials are accepted. `clone` requires such a URL operand;
+/// `fetch` / `pull` may omit it (they then use the repo's configured
+/// `origin`, which the sandbox clone already built server-side).
 fn validate_git_remote_args(verb: &str, args: &[String]) -> Result<(), AgentError> {
     let mut saw_url = false;
     for a in args {
@@ -316,7 +339,7 @@ fn validate_git_remote_args(verb: &str, args: &[String]) -> Result<(), AgentErro
             break;
         }
         if a.starts_with('-') {
-            continue; // flags already vetted against GIT_DENIED_FLAGS
+            continue; // flags already vetted by validate_git_args
         }
         if let Ok(u) = url::Url::parse(a) {
             let ok = matches!(u.scheme(), "https" | "http")
@@ -350,7 +373,7 @@ fn validate_git_remote_args(verb: &str, args: &[String]) -> Result<(), AgentErro
             )));
         }
     }
-    if !saw_url {
+    if !saw_url && verb == "clone" {
         return Err(AgentError::SandboxDenied(format!(
             "git {verb}: no https:// or http:// URL operand found"
         )));
@@ -907,6 +930,10 @@ mod tests {
             vec!["git", "-C", "/", "status"],
             vec!["git", "--exec=sh", "log"],
             vec!["git", "--upload-pack=sh", "fetch"],
+            vec!["git", "pull", "--upload-pack=sh", "origin"],
+            vec!["git", "fetch", "--upload-pack=sh"],
+            vec!["git", "pull", "--exec=sh", "origin"],
+            vec!["git", "-c", "core.pager=sh", "pull"],
         ] {
             let v = argv(&bad);
             let err = validate_argv(&cfg, &v).unwrap_err();
@@ -1182,6 +1209,8 @@ mod tests {
             &argv(&["git", "commit", "-m", "x"])[..],
             &argv(&["git", "switch", "-c", "feat"])[..],
             &argv(&["git", "status"])[..],
+            &argv(&["git", "fetch"])[..],
+            &argv(&["git", "pull"])[..],
         ] {
             assert!(
                 validate_argv_ex(&cfg.allowed_commands, &cfg.git_write_verbs, ok, "test").is_ok(),
@@ -1190,8 +1219,6 @@ mod tests {
         }
         for bad in [
             &argv(&["git", "push"])[..],
-            &argv(&["git", "fetch"])[..],
-            &argv(&["git", "pull"])[..],
             &argv(&["git", "remote", "add", "o", "https://h/r.git"])[..],
         ] {
             assert!(
@@ -1203,12 +1230,10 @@ mod tests {
 
     #[test]
     fn remote_verbs_are_not_grantable() {
-        for verb in ["push", "fetch", "pull"] {
-            assert!(
-                !crate::ALLOWABLE_GIT_WRITE_VERBS.contains(&verb),
-                "`git {verb}` must not be grantable (AGENTS.md §7)"
-            );
-        }
+        assert!(
+            !crate::ALLOWABLE_GIT_WRITE_VERBS.contains(&"push"),
+            "`git push` must not be grantable (AGENTS.md §7)"
+        );
     }
 
     #[test]
@@ -1311,6 +1336,19 @@ mod tests {
             )
             .is_ok()
         );
+        for ok in [
+            vec!["git", "fetch", "origin"],
+            vec!["git", "fetch"],
+            vec!["git", "pull", "origin", "main"],
+            vec!["git", "pull"],
+            vec!["git", "pull", "https://example.com/r.git", "main"],
+        ] {
+            let v = argv(&ok);
+            assert!(
+                validate_argv_ex(&git_only, &verbs, &v, "test").is_ok(),
+                "fetch/pull with no URL operand use the configured origin: {ok:?}"
+            );
+        }
         for bad in [
             vec!["git", "clone", "file:///etc"],
             vec!["git", "clone", "https://user:pass@example.com/r.git"],
@@ -1318,10 +1356,17 @@ mod tests {
             vec!["git", "clone", "/etc/passwd"],
             vec!["git", "clone", "~/repo"],
             vec!["git", "clone", "../local"],
-            vec!["git", "fetch", "origin"], // no URL operand at all
+            vec!["git", "clone"], // no URL operand at all
+            vec!["git", "fetch", "file:///etc"],
+            vec!["git", "fetch", "/etc/passwd"],
+            vec!["git", "pull", "git@github.com:org/repo.git", "main"],
+            vec!["git", "pull", "--upload-pack=sh", "origin"],
         ] {
             let v = argv(&bad);
-            let err = validate_argv_ex(&git_only, &verbs, &v, "test").unwrap_err();
+            let err = match validate_argv_ex(&git_only, &verbs, &v, "test") {
+                Ok(()) => panic!("ACCEPTED BUT SHOULD BE REFUSED: {bad:?}"),
+                Err(e) => e,
+            };
             assert!(
                 matches!(err, AgentError::SandboxDenied(_)),
                 "expected SandboxDenied for {bad:?}, got {err:?}"

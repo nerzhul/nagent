@@ -302,7 +302,8 @@
 # is only registered when the `local-exec-agent` cargo feature is on
 # (default OFF — not part of `all-agents`) AND allowed_roots is
 # non-empty. git is read-only unless `git_write_verbs` grants local
-# history verbs (push/fetch/pull are refused even when granted); the
+# history verbs (push is refused even when granted; fetch/pull are
+# always allowed); the
 # child runs with a scrubbed environment (no server secrets), a
 # per-call timeout and output caps. See `docs/integrations/local-exec.md`.
 # The default `allowed_commands` is the dev-loop profile (cargo,
@@ -312,7 +313,7 @@
 # allowed_commands = ["cargo", "make", "git", "rg", "tail"]  # env: LOCAL_EXEC_ALLOWED_COMMANDS
 # timeout_ms = 60_000                       # child killed on expiry; 600_000 for a full test run; env: LOCAL_EXEC_TIMEOUT_MS
 # max_output_bytes = 65_536                 # cap on stdout AND stderr per call; 262_144 for long builds; env: LOCAL_EXEC_MAX_OUTPUT_BYTES
-# git_write_verbs = ["add", "commit", "switch"]  # empty by default; push/fetch/pull never grantable; env: LOCAL_EXEC_GIT_WRITE_VERBS
+# git_write_verbs = ["add", "commit", "switch"]  # empty by default; push never grantable; fetch/pull always allowed; env: LOCAL_EXEC_GIT_WRITE_VERBS
 
 # `mcp_<server>_<tool>` agents — remote MCP servers projected into the
 # agent registry (plan 1796030114001). Only registered when the

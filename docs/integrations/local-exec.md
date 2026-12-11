@@ -35,18 +35,21 @@ output from a cloned repo can carry prompt-injection content.
   `/bin/sh` — is refused with `SandboxDenied`.
 - **`git` is read-only by default, writable only by explicit grant.**
   The verbs `status`, `log`, `diff`, `show`, `branch`, `rev-parse`,
-  `ls-files`, `grep`, `blame`, `describe`, `tag`, `shortlog` are
-  always accepted (`git remote` only for listing and `get-url`).
+  `ls-files`, `grep`, `blame`, `describe`, `tag`, `shortlog`, `fetch`
+  and `pull` are always accepted (`git remote` only for listing and
+  `get-url`).
   Write verbs (`commit`, `add`, `rm`, `checkout`, `switch`, `merge`,
   `rebase`, `reset`, `tag`, `stash`, …) are refused unless the
   operator lists them in `git_write_verbs` — that is the explicit
   per-operator grant the dev loop needs to branch and commit.
-  `push`, `fetch`, `pull` and `remote add/set-url` are refused
-  **even when granted**: the agent never pushes (AGENTS.md §7), and
-  a rewritten remote could redirect a later push. Dangerous flags
+  `push` and `remote add/set-url` are refused **even when granted**:
+  the agent never pushes (AGENTS.md §7), and a rewritten remote could
+  redirect a later push. `fetch` / `pull` need no grant but are held
+  to the same remote-operand policy as `clone` (http(s) only, no
+  embedded credentials). Dangerous flags
   (`-c` inline config which can smuggle `http.extraHeader` tokens,
   `-C` / `--git-dir` / `--work-tree` path changes, `--exec`,
-  `--upload-pack`) are always refused.
+  `--upload-pack`) are always refused, wherever they appear in argv.
 - **Sandbox.** `root` must canonicalise to exactly one of
   `[agents.local_fs].allowed_roots` (the same roots as the read-only
   tools — empty list disables `local_exec` too). The optional `cwd`
@@ -96,7 +99,8 @@ Env equivalents (`env > TOML > default`):
 | `agents.local_exec.git_write_verbs` | `LOCAL_EXEC_GIT_WRITE_VERBS` (comma-separated) |
 
 Unknown and remote verbs in `git_write_verbs` are dropped at boot, so a
-typo cannot silently widen the policy.
+typo cannot silently widen the policy. `fetch` and `pull` are always
+available and need no entry here.
 
 ### Long-build profile (dev loop)
 
