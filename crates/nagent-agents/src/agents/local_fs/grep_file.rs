@@ -1,21 +1,23 @@
 //! `local_grep` agent (plan 1796759253278 §3.7) — literal substring
 //! search in file CONTENTS under one allowed root, with an optional
-//! path glob filter, line numbers and caps.
+//! path glob filter, line numbers, optional context lines and caps.
 //!
-//! Read-only. The walk reuses the `local_list_files` bounds (depth
-//! cap, `.git` skipped, symlink policy, binary skip list) plus a
-//! per-call total-bytes cap so a huge tree cannot blow memory. The
-//! `pattern` is a LITERAL substring — no regex (no new dependency in
-//! v1). Each match reports the root-relative path, the 1-based line
-//! number and the line itself (capped at 200 chars). Results are
-//! capped at `max_matches` (default 200).
+//! Read-only. The walk is the shared `walk` module (depth
+//! cap, skip set, symlink policy, binary skip list) plus a per-call
+//! total-bytes cap so a huge tree cannot blow memory. The `pattern`
+//! is a LITERAL substring — no regex (no new dependency in v1). Each
+//! match reports the root-relative path, the 1-based line number and
+//! the line itself (capped at 200 chars); `context: N` adds N lines
+//! around each match, merged into blocks like `rg -C`. Matching
+//! lines are capped at `max_matches` (default 200).
 
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use super::sandbox::{MAX_LIST_DEPTH, glob_match, is_binary_path};
+use super::sandbox::{glob_match, is_binary_path};
+use super::walk::{self, WalkItem};
 use super::{
     LocalFs, confirm_reason, display_root, ok, parse_common, resolve_root_arg,
     root_param_description,
@@ -25,6 +27,8 @@ use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 
 const DEFAULT_MAX_MATCHES: usize = 200;
 const MAX_LINE_CHARS: usize = 200;
+/// Hard cap on the `context` argument (lines of context per side).
+const MAX_CONTEXT_LINES: usize = 50;
 
 #[derive(Clone)]
 pub struct GrepFileAgent {
@@ -59,9 +63,11 @@ impl Agent for GrepFileAgent {
         "Search file CONTENTS under one of the server's allowed local roots for a LITERAL \
          substring (`pattern` is plain text, not a regex). An optional `glob` filters which \
          files are searched by their root-relative path (`**/*.rs`). Returns each match with \
-         its path, 1-based line number and the line text (capped). Binary files are skipped, \
+         its path, 1-based line number and the line text (capped); `context: N` adds N lines \
+         around each match (merged blocks, like `rg -C N`). Binary files are skipped, \
          the walk is depth-capped, and both the matches and the total bytes read are capped. \
-         Read-only. Use `local_read_file` to read a whole matched file."
+         Read-only. Use `local_read_file` to read a whole matched file (it accepts \
+         `start_line` / `max_lines` to read a line window)."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -83,7 +89,12 @@ impl Agent for GrepFileAgent {
                 "max_matches": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "Maximum number of matches returned. Default 200."
+                    "description": "Maximum number of matching lines counted. Default 200."
+                },
+                "context": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Lines of context around each match (like `rg -C N`). Overlapping blocks are merged into one result with a `context_lines` array (`{line, text, is_match}`). Default 0 (match line only). Capped at 50."
                 }
             },
             "required": ["pattern"],
@@ -137,81 +148,43 @@ impl Agent for GrepFileAgent {
             .and_then(|v| v.as_u64())
             .map(|n| n.max(1) as usize)
             .unwrap_or(DEFAULT_MAX_MATCHES);
+        let context = args
+            .get("context")
+            .and_then(|v| v.as_u64())
+            .map(|n| (n as usize).min(MAX_CONTEXT_LINES))
+            .unwrap_or(0);
         let (_sandbox, root) = resolve_root_arg(ctx, &self.inner.sandbox, parsed.root.as_deref())?;
-        let follow = self.inner.cfg.follow_symlinks;
         let per_file_cap = self.inner.cfg.max_file_bytes.max(1);
         let total_cap = self.inner.cfg.max_total_bytes.max(1);
 
-        let mut matches: Vec<Value> = Vec::new();
-        let mut files_searched = 0usize;
+        let rules = walk::WalkRules::from_config(&self.inner.cfg);
+        let mut stats = walk::WalkStats::default();
+        let mut files: Vec<(PathBuf, String)> = Vec::new();
         let mut files_skipped_binary = 0usize;
-        let mut files_skipped_symlink = 0usize;
+        walk::walk(&root, &rules, &mut stats, &mut |item| {
+            if let WalkItem::File { path, rel } = item {
+                if !glob_matches(&parsed.glob, &rel) {
+                    return true;
+                }
+                if is_binary_path(&path) {
+                    files_skipped_binary += 1;
+                    return true;
+                }
+                files.push((path, rel));
+            }
+            true
+        });
+
+        let mut results: Vec<Value> = Vec::new();
+        let mut match_count = 0usize;
+        let mut files_searched = 0usize;
         let mut files_unreadable = 0usize;
         let mut bytes_read = 0usize;
         let mut bytes_capped = false;
         let mut truncated = false;
 
-        let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.clone(), String::new(), 0)];
-        let mut files: Vec<(PathBuf, String)> = Vec::new();
-        while let Some((dir, rel_dir, depth)) = stack.pop() {
-            let read_dir = match std::fs::read_dir(&dir) {
-                Ok(rd) => rd,
-                Err(_) => continue,
-            };
-            for entry in read_dir.flatten() {
-                let name = entry.file_name();
-                let Some(name_str) = name.to_str() else {
-                    continue;
-                };
-                if name_str == ".git" {
-                    continue;
-                }
-                let rel = if rel_dir.is_empty() {
-                    name_str.to_string()
-                } else {
-                    format!("{rel_dir}/{name_str}")
-                };
-                let file_type = match entry.file_type() {
-                    Ok(ft) => ft,
-                    Err(_) => continue,
-                };
-                if file_type.is_symlink() {
-                    if follow {
-                        let target = entry.path();
-                        match target.canonicalize() {
-                            Ok(canon) if canon.starts_with(&root) && canon.is_file() => {
-                                if glob_matches(&parsed.glob, &rel) && !is_binary_path(&canon) {
-                                    files.push((canon, rel));
-                                } else if is_binary_path(&canon) {
-                                    files_skipped_binary += 1;
-                                }
-                            }
-                            _ => files_skipped_symlink += 1,
-                        }
-                    } else {
-                        files_skipped_symlink += 1;
-                    }
-                    continue;
-                }
-                if file_type.is_dir() {
-                    if depth < MAX_LIST_DEPTH {
-                        stack.push((entry.path(), rel, depth + 1));
-                    }
-                    continue;
-                }
-                if !glob_matches(&parsed.glob, &rel) {
-                    continue;
-                }
-                if is_binary_path(&entry.path()) {
-                    files_skipped_binary += 1;
-                    continue;
-                }
-                files.push((entry.path(), rel));
-            }
-        }
-
         for (path, rel) in files {
-            if matches.len() >= max_matches || bytes_read >= total_cap {
+            if match_count >= max_matches || bytes_read >= total_cap {
                 truncated = true;
                 break;
             }
@@ -235,23 +208,57 @@ impl Agent for GrepFileAgent {
             bytes_read += buf.len();
             files_searched += 1;
             let text = String::from_utf8_lossy(&buf);
-            for (idx, line) in text.lines().enumerate() {
-                if let Some(_at) = line.find(pattern) {
-                    let line_capped: String = line.chars().take(MAX_LINE_CHARS).collect();
-                    let line_out = if line.chars().count() > MAX_LINE_CHARS {
-                        format!("{line_capped}…")
-                    } else {
-                        line_capped
-                    };
-                    matches.push(json!({
-                        "path": rel,
-                        "line": idx + 1,
-                        "text": line_out,
-                    }));
-                    if matches.len() >= max_matches {
+            let lines: Vec<&str> = text.lines().collect();
+            let mut idxs: Vec<usize> = Vec::new();
+            for (idx, line) in lines.iter().enumerate() {
+                if line.contains(pattern) {
+                    idxs.push(idx);
+                    match_count += 1;
+                    if match_count >= max_matches {
                         truncated = true;
                         break;
                     }
+                }
+            }
+            if idxs.is_empty() {
+                continue;
+            }
+            if context == 0 {
+                for i in idxs {
+                    results.push(json!({
+                        "path": rel,
+                        "line": i + 1,
+                        "text": cap_line(lines[i]),
+                    }));
+                }
+            } else {
+                // Merge matches whose context windows overlap or
+                // touch into one block (like rg -C).
+                let mut blocks: Vec<(usize, usize, usize)> = Vec::new();
+                for &i in &idxs {
+                    let start = i.saturating_sub(context);
+                    let end = (i + context).min(lines.len() - 1);
+                    match blocks.last_mut() {
+                        Some(b) if start <= b.1 + 1 => b.1 = b.1.max(end),
+                        _ => blocks.push((start, end, i)),
+                    }
+                }
+                for (start, end, first) in blocks {
+                    let context_lines: Vec<Value> = (start..=end)
+                        .map(|n| {
+                            json!({
+                                "line": n + 1,
+                                "text": cap_line(lines[n]),
+                                "is_match": idxs.contains(&n),
+                            })
+                        })
+                        .collect();
+                    results.push(json!({
+                        "path": rel,
+                        "line": first + 1,
+                        "text": cap_line(lines[first]),
+                        "context_lines": context_lines,
+                    }));
                 }
             }
         }
@@ -260,17 +267,19 @@ impl Agent for GrepFileAgent {
             "root": root.display().to_string(),
             "pattern": pattern,
             "glob": parsed.glob,
-            "matches": matches.len(),
+            "context": context,
+            "matches": match_count,
             "truncated": truncated,
             "max_matches": max_matches,
             "files_searched": files_searched,
             "files_skipped_binary": files_skipped_binary,
-            "files_skipped_symlink": files_skipped_symlink,
-            "files_unreadable": files_unreadable,
+            "skipped_entries": stats.skipped_entries,
+            "files_skipped_symlink": stats.skipped_symlink,
+            "files_unreadable": files_unreadable + stats.skipped_unreadable,
             "bytes_read": bytes_read,
             "bytes_capped": bytes_capped,
             "max_total_bytes": total_cap,
-            "results": matches,
+            "results": results,
         })))
     }
 }
@@ -288,6 +297,15 @@ fn read_prefix(path: &Path, cap: usize) -> std::io::Result<Vec<u8>> {
     let mut buf = Vec::with_capacity(cap.min(1 << 20));
     f.take(cap as u64).read_to_end(&mut buf)?;
     Ok(buf)
+}
+
+fn cap_line(line: &str) -> String {
+    let capped: String = line.chars().take(MAX_LINE_CHARS).collect();
+    if line.chars().count() > MAX_LINE_CHARS {
+        format!("{capped}…")
+    } else {
+        capped
+    }
 }
 
 #[cfg(test)]
@@ -409,6 +427,66 @@ mod tests {
         let results = v["data"]["results"].as_array().unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0]["text"].as_str().unwrap().contains("a.b and axb"));
+    }
+
+    #[tokio::test]
+    async fn grep_context_merges_overlapping_blocks() {
+        let tmp = Tmp::new();
+        // main.rs: line 2 has the needle; lib.rs: line 1; guide.md: line 2.
+        let a = agent(&tmp.0);
+        let out = a
+            .invoke(
+                &ctx(),
+                json!({
+                    "root": tmp.0.to_string_lossy(),
+                    "pattern": "needle",
+                    "glob": "src/*.rs",
+                    "context": 1,
+                }),
+            )
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["data"]["matches"], 2);
+        let results = v["data"]["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        let main = results.iter().find(|r| r["path"] == "src/main.rs").unwrap();
+        assert_eq!(main["line"], 2);
+        let ctx = main["context_lines"].as_array().unwrap();
+        assert_eq!(ctx.len(), 3); // lines 1..=3
+        assert_eq!(ctx[0]["line"], 1);
+        assert_eq!(ctx[0]["is_match"], false);
+        assert_eq!(ctx[1]["line"], 2);
+        assert_eq!(ctx[1]["is_match"], true);
+        assert_eq!(ctx[2]["line"], 3);
+    }
+
+    #[tokio::test]
+    async fn grep_context_merges_close_matches_into_one_block() {
+        let tmp = Tmp::new();
+        std::fs::write(tmp.0.join("two.rs"), "needle\nmid\nneedle\nend\n").unwrap();
+        let a = agent(&tmp.0);
+        let out = a
+            .invoke(
+                &ctx(),
+                json!({
+                    "root": tmp.0.to_string_lossy(),
+                    "pattern": "needle",
+                    "glob": "two.rs",
+                    "context": 1,
+                }),
+            )
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["data"]["matches"], 2);
+        let results = v["data"]["results"].as_array().unwrap();
+        // lines 1 and 3 with context 1 → blocks [0..2] and [2..3] touch → merged
+        assert_eq!(results.len(), 1);
+        let ctx = results[0]["context_lines"].as_array().unwrap();
+        assert_eq!(ctx.len(), 4);
+        assert_eq!(ctx[0]["is_match"], true);
+        assert_eq!(ctx[2]["is_match"], true);
     }
 
     #[tokio::test]

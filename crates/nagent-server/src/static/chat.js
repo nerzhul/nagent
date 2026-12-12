@@ -212,7 +212,6 @@ async function loadAgentsBanner() {
 function loadModels() {
   const chatHeaderEl = document.querySelector(".chat-header");
   const voiceGraphEl = document.querySelector(".voice-graph");
-  const chatAdvancedEl = document.querySelector(".chat-advanced");
   const inDiscussionView = chatHeaderEl !== null;
   const llmOn = chatAvailable();
   if (!llmOn) {
@@ -221,7 +220,6 @@ function loadModels() {
     if (inDiscussionView) {
       chatHeaderEl.hidden = true;
       voiceGraphEl.hidden = true;
-      chatAdvancedEl.hidden = true;
     }
     store.chat.statusText = "disabled";
     store.chat.statusClass = "status idle";
@@ -233,7 +231,6 @@ function loadModels() {
   if (inDiscussionView) {
     chatHeaderEl.hidden = false;
     voiceGraphEl.hidden = false;
-    chatAdvancedEl.hidden = false;
   }
   chatRuntime.deps.renderStatus?.();
 

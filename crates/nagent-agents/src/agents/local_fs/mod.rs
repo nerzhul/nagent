@@ -5,14 +5,15 @@
 //! | Tool | Purpose | Feature |
 //! | --- | --- | --- |
 //! | `local_list_files` | Recursively list files under an allowed root (optional glob filter), capped. | `local-fs-agent` |
-//! | `local_read_file` | Read one text file under an allowed root, byte-capped. | `local-fs-agent` |
+//! | `local_read_file` | Read one text file under an allowed root, byte-capped; `start_line`/`max_lines` read a line window. | `local-fs-agent` |
+//! | `local_find` | Find files by basename glob, mtime-sorted, capped. | `local-fs-agent` |
+//! | `local_grep` | Literal content search with line numbers, optional `context` lines, capped. | `local-fs-agent` |
 //! | `local_write_file` | Create / overwrite one text file under an allowed root, byte-capped, atomic write. | `local-write-agent` |
 //! | `local_edit_file` | Exact string replacement in one existing text file, byte-capped, atomic write. | `local-write-agent` |
 //!
 //! The read tools only `read_dir` / `metadata` / `open`+`read`. The
-//! write tools (default OFF — the `local-write-agent` cargo feature
-//! is not part of `all-agents`, operator opt-in like
-//! `local-exec-agent`) add `write`+`rename` through the same
+//! write tools (the `local-write-agent` cargo feature, part of
+//! `all-agents`) add `write`+`rename` through the same
 //! sandbox, always behind per-call confirmation; there is no
 //! shell and no delete.
 //!
@@ -40,7 +41,11 @@
 //! `max_files` per listing, `max_write_bytes` per write/edit, plus
 //! a hard recursion depth ([`sandbox::MAX_LIST_DEPTH`]). Extensions
 //! on the binary skip list ([`sandbox::BINARY_EXTENSIONS`]) are
-//! never returned as content nor written/edited.
+//! never returned as content nor written/edited. The three walkers
+//! share the `walk` module and its skip set (`.git`, operator `skip_dirs`,
+//! auto-detected project build dirs and slash-less `.gitignore`
+//! patterns when `detect_project_dirs` is on); the skip applies to
+//! walking only, an explicit `path` stays readable.
 //!
 //! ## Confirmation posture
 //!
@@ -60,6 +65,7 @@ pub mod grep_file;
 pub mod list_files;
 pub mod read_file;
 pub mod sandbox;
+pub(crate) mod walk;
 #[cfg(feature = "local-write-agent")]
 pub mod write_file;
 
@@ -714,6 +720,176 @@ mod tests {
             !msg.contains("AAAA"),
             "file contents must never appear in an error: {msg}"
         );
+    }
+
+    #[tokio::test]
+    async fn read_window_returns_line_range_with_total_lines() {
+        let fx = fixture();
+        std::fs::write(fx.root.join("lines.txt"), "l1\nl2\nl3\nl4\nl5\n").unwrap();
+        let agent = ReadFileAgent::from_config(cfg_for(&fx.root));
+        let out = agent
+            .invoke(
+                &ctx(),
+                json!({
+                    "root": fx.root.to_string_lossy(),
+                    "path": "lines.txt",
+                    "start_line": 2,
+                    "max_lines": 2
+                }),
+            )
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["data"]["content"], "l2\nl3");
+        assert_eq!(v["data"]["returned_lines"], 2);
+        assert_eq!(v["data"]["total_lines"], 5);
+        assert_eq!(v["data"]["truncated"], false);
+        // start beyond EOF: empty window, exact total.
+        let out = agent
+            .invoke(
+                &ctx(),
+                json!({
+                    "root": fx.root.to_string_lossy(),
+                    "path": "lines.txt",
+                    "start_line": 50
+                }),
+            )
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["data"]["content"], "");
+        assert_eq!(v["data"]["returned_lines"], 0);
+        assert_eq!(v["data"]["total_lines"], 5);
+    }
+
+    #[tokio::test]
+    async fn read_window_allows_over_cap_files_and_caps_the_window() {
+        let fx = fixture();
+        std::fs::write(fx.root.join("many.txt"), "a\n".repeat(100)).unwrap();
+        let mut cfg = cfg_for(&fx.root);
+        cfg.max_file_bytes = 8;
+        let agent = ReadFileAgent::from_config(cfg);
+        // Legacy whole-file read: over the 8-byte cap → error naming
+        // the window escape hatch.
+        let err = agent
+            .invoke(
+                &ctx(),
+                json!({"root": fx.root.to_string_lossy(), "path": "many.txt"}),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("start_line"), "got: {err}");
+        // Window mode: the file is 200 bytes > 8-byte file cap, but
+        // window mode scans up to max_total_bytes to number lines.
+        let out = agent
+            .invoke(
+                &ctx(),
+                json!({
+                    "root": fx.root.to_string_lossy(),
+                    "path": "many.txt",
+                    "start_line": 1,
+                    "max_lines": 10
+                }),
+            )
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["data"]["total_lines"], 100);
+        // The returned window is still byte-capped at 8 bytes.
+        assert_eq!(v["data"]["returned_bytes"], 7);
+        assert_eq!(v["data"]["returned_lines"], 4);
+        assert_eq!(v["data"]["truncated"], true);
+        assert_eq!(v["data"]["content"], "a\na\na\na");
+    }
+
+    #[tokio::test]
+    async fn list_skips_build_dirs_of_detected_projects() {
+        let fx = fixture();
+        // Turn the fixture root into a "Rust project": Cargo.toml
+        // makes target/ skippable; a target/ outside a project is not.
+        std::fs::write(fx.root.join("Cargo.toml"), "[package]\n").unwrap();
+        std::fs::create_dir_all(fx.root.join("target/debug")).unwrap();
+        std::fs::write(fx.root.join("target/debug/app"), "bin\n").unwrap();
+        std::fs::create_dir_all(fx.tmp.path().join("outside/target")).unwrap();
+        std::fs::write(fx.tmp.path().join("outside/target/x.txt"), "x\n").unwrap();
+        let agent = ListFilesAgent::from_config(cfg_for(&fx.root));
+        let out = agent
+            .invoke(&ctx(), json!({"root": fx.root.to_string_lossy()}))
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let paths: Vec<&str> = v["data"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["path"].as_str().unwrap())
+            .collect();
+        assert!(
+            !paths.iter().any(|p| p.starts_with("target/")),
+            "got: {paths:?}"
+        );
+        assert!(paths.contains(&"Cargo.toml"));
+        assert_eq!(v["data"]["skipped_entries"], 1);
+        // Same tree with detection off: target/ is listed.
+        let mut cfg = cfg_for(&fx.root);
+        cfg.detect_project_dirs = false;
+        let agent = ListFilesAgent::from_config(cfg);
+        let out = agent
+            .invoke(&ctx(), json!({"root": fx.root.to_string_lossy()}))
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let paths: Vec<&str> = v["data"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["path"].as_str().unwrap())
+            .collect();
+        assert!(
+            paths.iter().any(|p| p.starts_with("target/")),
+            "got: {paths:?}"
+        );
+        assert_eq!(v["data"]["skipped_entries"], 0);
+    }
+
+    #[tokio::test]
+    async fn grep_skips_target_of_rust_project_but_reads_it_explicitly() {
+        let fx = fixture();
+        std::fs::write(fx.root.join("Cargo.toml"), "[package]\n").unwrap();
+        std::fs::create_dir_all(fx.root.join("target/debug")).unwrap();
+        std::fs::write(fx.root.join("target/debug/gen.rs"), "needle in build dir\n").unwrap();
+        std::fs::write(fx.root.join("src/needle.rs"), "needle in src\n").unwrap();
+        let agent = GrepFileAgent::from_config(cfg_for(&fx.root));
+        let out = agent
+            .invoke(
+                &ctx(),
+                json!({"root": fx.root.to_string_lossy(), "pattern": "needle"}),
+            )
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let paths: Vec<&str> = v["data"]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(paths, vec!["src/needle.rs"]);
+        assert_eq!(v["data"]["skipped_entries"], 1);
+        // Explicit read of a file under target/ still works.
+        let reader = ReadFileAgent::from_config(cfg_for(&fx.root));
+        let out = reader
+            .invoke(
+                &ctx(),
+                json!({
+                    "root": fx.root.to_string_lossy(),
+                    "path": "target/debug/gen.rs"
+                }),
+            )
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert!(v["data"]["content"].as_str().unwrap().contains("needle"));
     }
 
     #[tokio::test]

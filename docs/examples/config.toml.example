@@ -299,13 +299,16 @@
 # follow_symlinks = false                  # refuse any symlinked path component
 # max_write_bytes = 262_144                # 256 KiB cap per write/edit; env: LOCAL_FS_MAX_WRITE_BYTES
 #                                          # (used by local_write_file / local_edit_file, which need
-#                                          # the `local-write-agent` cargo feature — default OFF)
+#                                          # the `local-write-agent` cargo feature — part of `all-agents`)
+# skip_dirs = []                           # extra dir names/globs the walkers always skip; env: LOCAL_FS_SKIP_DIRS
+# detect_project_dirs = true               # skip target/ under a Cargo.toml, node_modules/ under a
+#                                          # package.json, slash-less .gitignore patterns; env: LOCAL_FS_DETECT_PROJECT_DIRS
 
 # `local_exec` agent — run ONE allowlisted command (argv array, NO
 # shell) with cwd inside [agents.local_fs].allowed_roots. The agent
 # is only registered when the `local-exec-agent` cargo feature is on
-# (default OFF — not part of `all-agents`) AND allowed_roots is
-# non-empty. git is read-only unless `git_write_verbs` grants local
+# (part of `all-agents`) AND allowed_roots is non-empty (or
+# [sandboxes].enabled = true). git is read-only unless `git_write_verbs` grants local
 # history verbs (push is refused even when granted; fetch/pull are
 # always allowed); the
 # child runs with a scrubbed environment (no server secrets), a
@@ -317,6 +320,8 @@
 # allowed_commands = ["cargo", "make", "git", "rg", "tail"]  # env: LOCAL_EXEC_ALLOWED_COMMANDS
 # timeout_ms = 60_000                       # child killed on expiry; 600_000 for a full test run; env: LOCAL_EXEC_TIMEOUT_MS
 # max_output_bytes = 65_536                 # cap on stdout AND stderr per call; 262_144 for long builds; env: LOCAL_EXEC_MAX_OUTPUT_BYTES
+# output_tail_bytes = 16_384                # bytes kept from the END of each over-cap stream (head+tail
+#                                           # rendering with a truncation marker); env: LOCAL_EXEC_OUTPUT_TAIL_BYTES
 # git_write_verbs = ["add", "commit", "switch"]  # empty by default; push never grantable; fetch/pull always allowed; env: LOCAL_EXEC_GIT_WRITE_VERBS
 
 # `mcp_<server>_<tool>` agents — remote MCP servers projected into the

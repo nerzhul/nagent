@@ -4,14 +4,15 @@
 //! Read-only: only `read_dir` + `symlink_metadata` / `metadata`.
 //! The listing never returns file contents, and entries whose
 //! extension is on the binary skip list are counted under
-//! `skipped_binary` rather than listed.
-
-use std::path::{Path, PathBuf};
+//! `skipped_binary` rather than listed. Entries on the walk skip
+//! set (`.git`, auto-detected project build dirs, `skip_dirs`,
+//! `.gitignore` patterns) are counted under `skipped_entries`.
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use super::sandbox::{MAX_LIST_DEPTH, glob_match, is_binary_path};
+use super::sandbox::{glob_match, is_binary_path};
+use super::walk::{self, WalkItem};
 use super::{
     LocalFs, confirm_reason, display_root, ok, parse_common, resolve_root_arg,
     root_param_description,
@@ -115,116 +116,46 @@ impl Agent for ListFilesAgent {
         let parsed = parse_common(&args)?;
         let (_sandbox, root) = resolve_root_arg(ctx, &self.inner.sandbox, parsed.root.as_deref())?;
         let max_files = self.inner.cfg.max_files.max(1);
-        let follow = self.inner.cfg.follow_symlinks;
 
-        // Iterative DFS so a deep tree cannot blow the stack.
-        let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.clone(), String::new(), 0)];
+        let rules = walk::WalkRules::from_config(&self.inner.cfg);
+        let mut stats = walk::WalkStats::default();
         let mut entries: Vec<Value> = Vec::new();
         let mut skipped_binary = 0usize;
-        let mut skipped_symlink = 0usize;
-        let mut skipped_unreadable = 0usize;
         let mut truncated = false;
-
-        while let Some((dir, rel_dir, depth)) = stack.pop() {
+        walk::walk(&root, &rules, &mut stats, &mut |item| {
             if entries.len() >= max_files {
                 truncated = true;
-                break;
+                return false;
             }
-            let read_dir = match std::fs::read_dir(&dir) {
-                Ok(rd) => rd,
-                Err(_) => {
-                    skipped_unreadable += 1;
-                    continue;
-                }
-            };
-            for entry in read_dir.flatten() {
-                if entries.len() >= max_files {
-                    truncated = true;
-                    break;
-                }
-                let name = entry.file_name();
-                let Some(name_str) = name.to_str() else {
-                    continue;
-                };
-                // Hidden files/dirs (`.git`, `.env`…) are listed
-                // but the LLM is told they exist; `.git` is skipped
-                // wholesale to keep listings small — its contents are
-                // never useful to an analysis. Decision: skip `.git`
-                // only, keep everything else visible.
-                if name_str == ".git" {
-                    continue;
-                }
-                let rel = if rel_dir.is_empty() {
-                    name_str.to_string()
-                } else {
-                    format!("{rel_dir}/{name_str}")
-                };
-                let file_type = match entry.file_type() {
-                    Ok(ft) => ft,
-                    Err(_) => {
-                        skipped_unreadable += 1;
-                        continue;
-                    }
-                };
-                if file_type.is_symlink() {
-                    if !glob_matches(&parsed.glob, &rel) {
-                        continue;
-                    }
-                    if follow {
-                        // Resolve and confine before following.
-                        // Symlinked dirs are listed but NOT
-                        // descended into (loop protection); the
-                        // canonical confinement still applies.
-                        let target = entry.path();
-                        match target.canonicalize() {
-                            Ok(canon) if canon.starts_with(&root) => {
-                                push_entry(
-                                    &mut entries,
-                                    &rel,
-                                    &canon,
-                                    &target,
-                                    &mut skipped_binary,
-                                );
-                            }
-                            _ => skipped_symlink += 1,
-                        }
-                    } else {
-                        skipped_symlink += 1;
-                    }
-                    continue;
-                }
-                if file_type.is_dir() {
-                    // Directories are always descended (the glob
-                    // filter applies to files only — otherwise
-                    // `**/*.rs` would hide the `src/` dir itself and
-                    // match nothing).
-                    if depth < MAX_LIST_DEPTH {
-                        stack.push((entry.path(), rel.clone(), depth + 1));
-                    }
+            match item {
+                // The walker always descends into directories; the
+                // glob filter applies to the listing only.
+                WalkItem::Dir { rel } => {
                     if glob_matches(&parsed.glob, &rel) {
                         entries.push(json!({
                             "path": rel,
                             "kind": "dir",
                         }));
                     }
-                    continue;
                 }
-                if !glob_matches(&parsed.glob, &rel) {
-                    continue;
+                WalkItem::File { path, rel } => {
+                    if !glob_matches(&parsed.glob, &rel) {
+                        return true;
+                    }
+                    if is_binary_path(&path) {
+                        skipped_binary += 1;
+                        return true;
+                    }
+                    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    entries.push(json!({
+                        "path": rel,
+                        "kind": "file",
+                        "size_bytes": size,
+                    }));
                 }
-                let path = entry.path();
-                if is_binary_path(&path) {
-                    skipped_binary += 1;
-                    continue;
-                }
-                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                entries.push(json!({
-                    "path": rel,
-                    "kind": "file",
-                    "size_bytes": size,
-                }));
             }
-        }
+            true
+        });
 
         entries.sort_by(|a, b| {
             a.get("path")
@@ -240,8 +171,9 @@ impl Agent for ListFilesAgent {
             "truncated": truncated,
             "max_files": max_files,
             "skipped_binary": skipped_binary,
-            "skipped_symlink": skipped_symlink,
-            "skipped_unreadable": skipped_unreadable,
+            "skipped_entries": stats.skipped_entries,
+            "skipped_symlink": stats.skipped_symlink,
+            "skipped_unreadable": stats.skipped_unreadable,
             "hint": if truncated {
                 json!("listing hit the max_files cap; narrow with a `glob` filter or read individual files with local_read_file")
             } else {
@@ -257,35 +189,6 @@ fn glob_matches(glob: &Option<String>, rel: &str) -> bool {
         None => true,
         Some(g) => glob_match(g, rel),
     }
-}
-
-/// Helper for the `follow_symlinks = true` branch: push a resolved
-/// symlink entry (dir or file) when its canonical target is inside
-/// the root.
-fn push_entry(
-    entries: &mut Vec<Value>,
-    rel: &str,
-    canon: &Path,
-    original: &Path,
-    skipped_binary: &mut usize,
-) {
-    let meta = match std::fs::metadata(canon) {
-        Ok(m) => m,
-        Err(_) => return,
-    };
-    if meta.is_dir() {
-        entries.push(json!({ "path": rel, "kind": "dir" }));
-        return;
-    }
-    if is_binary_path(original) {
-        *skipped_binary += 1;
-        return;
-    }
-    entries.push(json!({
-        "path": rel,
-        "kind": "file",
-        "size_bytes": meta.len(),
-    }));
 }
 
 #[cfg(test)]

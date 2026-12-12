@@ -95,8 +95,9 @@ pub struct AgentConfig {
     pub local_fs: LocalFsConfig,
     /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1).
     /// Always parsed; the agent is only registered when the
-    /// `local-exec-agent` cargo feature is on (default OFF) AND
-    /// `local_fs.allowed_roots` is non-empty.
+    /// `local-exec-agent` cargo feature is on (part of `all-agents`)
+    /// AND `local_fs.allowed_roots` is non-empty (or `[sandboxes]` is
+    /// enabled).
     pub local_exec: LocalExecConfig,
     /// Knobs for the `mcp_*` agents (plan 1796030114001) — remote
     /// MCP servers. Always parsed; registration only happens when
@@ -1179,6 +1180,17 @@ pub struct LocalFsConfig {
     /// read + rewrite. Env `LOCAL_FS_MAX_WRITE_BYTES`.
     /// Default 256 KiB.
     pub max_write_bytes: usize,
+    /// Extra directory names/globs the recursive walkers always
+    /// skip, on top of the auto-detected project build dirs. TOML
+    /// `[agents.local_fs].skip_dirs`, env `LOCAL_FS_SKIP_DIRS`
+    /// (comma-separated). Default empty.
+    pub skip_dirs: Vec<String>,
+    /// Auto-detect project build dirs while walking (`Cargo.toml` →
+    /// `target`, `package.json` → `node_modules`, slash-less
+    /// `.gitignore` patterns). TOML
+    /// `[agents.local_fs].detect_project_dirs`, env
+    /// `LOCAL_FS_DETECT_PROJECT_DIRS`. Default `true`.
+    pub detect_project_dirs: bool,
 }
 
 impl Default for LocalFsConfig {
@@ -1190,6 +1202,8 @@ impl Default for LocalFsConfig {
             max_files: 500,
             follow_symlinks: false,
             max_write_bytes: 256 * 1024,
+            skip_dirs: Vec::new(),
+            detect_project_dirs: true,
         }
     }
 }
@@ -1240,6 +1254,17 @@ impl LocalFsConfig {
                 defaults.max_write_bytes,
                 "LOCAL_FS_MAX_WRITE_BYTES",
             )?,
+            skip_dirs: resolve_csv(
+                env_opt("LOCAL_FS_SKIP_DIRS").as_deref(),
+                toml.skip_dirs,
+                defaults.skip_dirs,
+            ),
+            detect_project_dirs: resolve_primitive(
+                env_opt("LOCAL_FS_DETECT_PROJECT_DIRS").as_deref(),
+                toml.detect_project_dirs,
+                defaults.detect_project_dirs,
+                "LOCAL_FS_DETECT_PROJECT_DIRS",
+            )?,
         })
     }
 }
@@ -1250,8 +1275,8 @@ impl LocalFsConfig {
 ///
 /// The sandbox roots are shared with local-fs; the exec-specific
 /// knobs live here. The agent is only registered when the
-/// `local-exec-agent` cargo feature is on (default OFF — not part
-/// of `all-agents`) AND `local_fs.allowed_roots` is non-empty.
+/// `local-exec-agent` cargo feature is on (part of `all-agents`) AND
+/// `local_fs.allowed_roots` is non-empty (or `[sandboxes]` enabled).
 #[derive(Debug, Clone)]
 pub struct LocalExecConfig {
     /// Bare program names the tool may exec. TOML
@@ -1266,8 +1291,13 @@ pub struct LocalExecConfig {
     /// Hard cap on captured stdout bytes AND on captured stderr
     /// bytes per call (each capped separately). Env
     /// `LOCAL_EXEC_MAX_OUTPUT_BYTES`. Default 64 KiB; the dev-loop
-    /// profile documents [`LONG_BUILD_MAX_OUTPUT_BYTES`].
+    /// profile documents [`LONG_BUILD_MAX_OUTPUT_BYTES`]. Over-cap
+    /// streams are returned head+tail (see `output_tail_bytes`).
     pub max_output_bytes: usize,
+    /// Bytes kept from the END of each over-cap stream. TOML
+    /// `[agents.local_exec].output_tail_bytes`, env
+    /// `LOCAL_EXEC_OUTPUT_TAIL_BYTES`. Default 16 KiB.
+    pub output_tail_bytes: usize,
     /// `git` write verbs granted outside a dev sandbox. TOML
     /// `[agents.local_exec].git_write_verbs`, env
     /// `LOCAL_EXEC_GIT_WRITE_VERBS` (comma-separated). Empty by
@@ -1285,6 +1315,7 @@ impl Default for LocalExecConfig {
                 .collect(),
             timeout_ms: 60_000,
             max_output_bytes: 64 * 1024,
+            output_tail_bytes: 16 * 1024,
             git_write_verbs: Vec::new(),
         }
     }
@@ -1319,6 +1350,12 @@ impl LocalExecConfig {
                 toml.max_output_bytes,
                 defaults.max_output_bytes,
                 "LOCAL_EXEC_MAX_OUTPUT_BYTES",
+            )?,
+            output_tail_bytes: resolve_primitive(
+                env_opt("LOCAL_EXEC_OUTPUT_TAIL_BYTES").as_deref(),
+                toml.output_tail_bytes,
+                defaults.output_tail_bytes,
+                "LOCAL_EXEC_OUTPUT_TAIL_BYTES",
             )?,
             git_write_verbs,
         })
@@ -1734,6 +1771,8 @@ mod local_fs_config_tests {
         assert_eq!(cfg.max_files, 500);
         assert!(!cfg.follow_symlinks);
         assert_eq!(cfg.max_write_bytes, 256 * 1024);
+        assert!(cfg.skip_dirs.is_empty());
+        assert!(cfg.detect_project_dirs);
     }
 
     #[test]
@@ -1745,6 +1784,8 @@ mod local_fs_config_tests {
             max_files: Some(50),
             follow_symlinks: Some(true),
             max_write_bytes: Some(8_192),
+            skip_dirs: Some(vec!["dist".to_string()]),
+            detect_project_dirs: Some(false),
         };
         let cfg = LocalFsConfig::from_env_with_toml(Some(&toml)).expect("parses");
         assert_eq!(
@@ -1759,6 +1800,8 @@ mod local_fs_config_tests {
         assert_eq!(cfg.max_files, 50);
         assert!(cfg.follow_symlinks);
         assert_eq!(cfg.max_write_bytes, 8_192);
+        assert_eq!(cfg.skip_dirs, vec!["dist".to_string()]);
+        assert!(!cfg.detect_project_dirs);
     }
 
     #[test]
@@ -1780,6 +1823,7 @@ mod local_fs_config_tests {
         );
         assert_eq!(cfg.timeout_ms, 60_000);
         assert_eq!(cfg.max_output_bytes, 64 * 1024);
+        assert_eq!(cfg.output_tail_bytes, 16 * 1024);
         assert!(cfg.git_write_verbs.is_empty());
     }
 
@@ -1803,12 +1847,14 @@ mod local_fs_config_tests {
             allowed_commands: Some(vec!["cargo".to_string(), "rg".to_string()]),
             timeout_ms: Some(5_000),
             max_output_bytes: Some(8_192),
+            output_tail_bytes: Some(1_024),
             ..Default::default()
         };
         let cfg = LocalExecConfig::from_env_with_toml(Some(&toml)).expect("parses");
         assert_eq!(cfg.allowed_commands, vec!["cargo", "rg"]);
         assert_eq!(cfg.timeout_ms, 5_000);
         assert_eq!(cfg.max_output_bytes, 8_192);
+        assert_eq!(cfg.output_tail_bytes, 1_024);
     }
 
     #[test]

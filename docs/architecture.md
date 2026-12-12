@@ -414,8 +414,8 @@ The `local_fs` plugin (plan 1795894436141 residual §2) ships two
 **read-only** LLM tools — `local_list_files(root, glob?)` and
 `local_read_file(root, path)` — so the model can analyse a local
 checkout on the server's disk without uploading files through the
-Documents flow. Behind the opt-in `local-write-agent` cargo feature
-(roadmap P0-4, default OFF like `local-exec-agent`) it also ships
+Documents flow. Behind the `local-write-agent` cargo feature (part of
+`all-agents`, roadmap P0-4) it also ships
 `local_write_file(root, path, content, overwrite?)` and
 `local_edit_file(root, path, old_string, new_string, replace_all?)`,
 which add atomic `write`+`rename` through the same sandbox — still
@@ -475,8 +475,8 @@ extracted from the capped output by
 tsc / Go / pytest shapes; 200-entry cap; relative paths resolved
 against `cwd`), so agent loops and the run view can jump straight to
 the failure (plan 1797854520000 phase 1, H1). The feature is
-`local-exec-agent`, **default OFF** (not in `all-agents`), and empty
-`allowed_roots` disables it.
+`local-exec-agent` (part of `all-agents`), and empty
+`allowed_roots` disables it at runtime (fail-closed).
 Config `[agents.local_exec]` + `LOCAL_EXEC_*` env vars. See
 `docs/integrations/local-exec.md`.
 
@@ -560,10 +560,10 @@ executed server-side implicitly.
 | `local_read_file` | `local-fs-agent` | Read-only read of one text file under an allowed root, capped at `min(max_file_bytes, max_total_bytes)`. Same sandbox; `..` traversal and symlink escapes refused. `root` optional with an active sandbox. Confirm-on-read. Plan 1795894436141 residual §2. |
 | `local_find` | `local-fs-agent` | Find files by basename glob under an allowed root, mtime-desc, own cap (default 1000); binaries included by name. `root` optional with an active sandbox. Confirm-on-read. Plan 1796759253278 §3.7. |
 | `local_grep` | `local-fs-agent` | Literal substring search in file contents under an allowed root, optional path glob, line numbers, match/byte caps (no regex in v1). `root` optional with an active sandbox. Confirm-on-read. Plan 1796759253278 §3.7. |
-| `local_write_file` | `local-write-agent` (default OFF) | Create/overwrite one text file under an allowed root (`overwrite: true` required for existing files); atomic temp-file+`rename` write preserving permissions; `max_write_bytes` cap; binary extensions refused; writes never go through a symlink. `root` optional with an active sandbox; inside a sandbox the write capability + per-user quota are enforced. Confirm-per-call with content preview. Roadmap P0-4 + plan 1796759253278. |
-| `local_edit_file` | `local-write-agent` (default OFF) | Exact `old_string` → `new_string` replacement in one existing file under an allowed root; unique occurrence required unless `replace_all: true`; aborts before writing if the result exceeds `max_write_bytes`; atomic write. Same sandbox as reads; `root` optional with an active sandbox. Confirm-per-call. Roadmap P0-4 + plan 1796759253278. |
-| `local_delete_file` | `local-write-agent` (default OFF) | Delete one file under an allowed root — directories and symlinks refused; full `resolve_target` confinement. `root` optional with an active sandbox; write capability required inside a sandbox. Confirm-per-call. Plan 1796759253278 §3.7. |
-| `local_exec` | `local-exec-agent` (default OFF) | Run one allowlisted command (argv array, no shell) with cwd inside the `allowed_roots` sandbox;  `git` read-only verbs plus `fetch`/`pull`; scrubbed child env; per-call timeout + output caps; redacted command rendering (AGENTS.md §6). With an active dev sandbox: cwd confined to the sandbox root only, allowlist from `[sandboxes].allowed_commands`, git write verbs from `[sandboxes].git_write_verbs`, clone/fetch/pull restricted to credential-free https/http URLs, exec capability required. Confirm-per-call. Plan 1796022909851 gap G1 + plan 1796759253278. |
+| `local_write_file` | `local-write-agent` (in `all-agents`) | Create/overwrite one text file under an allowed root (`overwrite: true` required for existing files); atomic temp-file+`rename` write preserving permissions; `max_write_bytes` cap; binary extensions refused; writes never go through a symlink. `root` optional with an active sandbox; inside a sandbox the write capability + per-user quota are enforced. Confirm-per-call with content preview. Roadmap P0-4 + plan 1796759253278. |
+| `local_edit_file` | `local-write-agent` (in `all-agents`) | Exact `old_string` → `new_string` replacement in one existing file under an allowed root; unique occurrence required unless `replace_all: true`; aborts before writing if the result exceeds `max_write_bytes`; atomic write. Same sandbox as reads; `root` optional with an active sandbox. Confirm-per-call. Roadmap P0-4 + plan 1796759253278. |
+| `local_delete_file` | `local-write-agent` (in `all-agents`) | Delete one file under an allowed root — directories and symlinks refused; full `resolve_target` confinement. `root` optional with an active sandbox; write capability required inside a sandbox. Confirm-per-call. Plan 1796759253278 §3.7. |
+| `local_exec` | `local-exec-agent` (in `all-agents`) | Run one allowlisted command (argv array, no shell) with cwd inside the `allowed_roots` sandbox;  `git` read-only verbs plus `fetch`/`pull`; scrubbed child env; per-call timeout + output caps; redacted command rendering (AGENTS.md §6). With an active dev sandbox: cwd confined to the sandbox root only, allowlist from `[sandboxes].allowed_commands`, git write verbs from `[sandboxes].git_write_verbs`, clone/fetch/pull restricted to credential-free https/http URLs, exec capability required. Confirm-per-call. Plan 1796022909851 gap G1 + plan 1796759253278. |
 | `config_doc` | `web-agent` (same as `web_fetch`) | Returns the LLM-facing description of the per-user service catalogue. |
 
 Each agent declares its `untrusted_output` impl at the type level:

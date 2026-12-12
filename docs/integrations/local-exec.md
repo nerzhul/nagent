@@ -62,10 +62,18 @@ output from a cloned repo can carry prompt-injection content.
   work but no server secret (API keys, vault key, DB URL) is ever
   visible to the child process.
 - **Caps.** Per-call timeout (`timeout_ms`, the child is killed on
-  expiry, result carries `timed_out: true`), a combined output cap
-  (`max_output_bytes` applied separately to stdout and stderr, read
-  with a hard byte limit so a runaway command cannot exhaust
-  memory), argv capped at 64 entries of 4 KiB each.
+  expiry, result carries `timed_out: true` and the partial output read
+  so far), an output cap (`max_output_bytes` applied separately to
+  stdout and stderr, read with a hard byte limit so a runaway command
+  cannot exhaust memory), argv capped at 64 entries of 4 KiB each.
+  An over-cap stream is returned **head+tail**: the first
+  `max_output_bytes - output_tail_bytes` bytes and the last
+  `output_tail_bytes` bytes joined by a `…[N bytes truncated]…`
+  marker, so errors at the END of a build log survive truncation;
+  `stdout_total_bytes` / `stderr_total_bytes` report the real sizes.
+- **Flags.** Only `git` has per-verb rules; every other allowlisted
+  program takes its flags freely — `rg -C 3 pattern`, `head -n 20 f`,
+  `tail -n +10 f` all pass validation as-is.
 - **Redaction (AGENTS.md §6).** The command is rendered through
   `redact_argv` in the confirmation card, in every error string and
   in the result envelope: `key=value` / `key:value` arguments with a
@@ -80,9 +88,10 @@ output from a cloned repo can carry prompt-injection content.
 
 ```toml
 [agents.local_exec]
-allowed_commands  = ["cargo", "make", "git", "rg", "tail"]  # bare names, no paths
+allowed_commands  = ["cargo", "make", "git", "rg", "tail"]  # bare names, no paths; default is the dev-loop profile above
 timeout_ms        = 60_000    # per-call timeout; child killed on expiry
-max_output_bytes  = 65_536    # 64 KiB cap on stdout AND on stderr, per call
+max_output_bytes  = 65_536    # 64 KiB cap on stdout AND on stderr, per call (head+tail when over)
+output_tail_bytes = 16_384    # bytes kept from the END of each over-cap stream
 git_write_verbs   = []        # no git write verb unless granted here
 ```
 
@@ -96,6 +105,7 @@ Env equivalents (`env > TOML > default`):
 | `agents.local_exec.allowed_commands` | `LOCAL_EXEC_ALLOWED_COMMANDS` (comma-separated) |
 | `agents.local_exec.timeout_ms`    | `LOCAL_EXEC_TIMEOUT_MS`          |
 | `agents.local_exec.max_output_bytes` | `LOCAL_EXEC_MAX_OUTPUT_BYTES` |
+| `agents.local_exec.output_tail_bytes` | `LOCAL_EXEC_OUTPUT_TAIL_BYTES` |
 | `agents.local_exec.git_write_verbs` | `LOCAL_EXEC_GIT_WRITE_VERBS` (comma-separated) |
 
 Unknown and remote verbs in `git_write_verbs` are dropped at boot, so a
@@ -121,12 +131,13 @@ pushes.
 
 ### Cargo feature
 
-`local-exec-agent` — **default OFF** (deliberately not part of
-`all-agents`, unlike `local-fs-agent`). Enable it explicitly:
-
-```sh
-cargo run -p nagent-server --features all-agents,local-exec-agent
-```
+`local-exec-agent` — **part of `all-agents`** (compiled in the
+standard `make run` / Docker `all` builds; only a bare
+`cargo build -p nagent-server` without features excludes it). At
+runtime the agent is registered only when
+`[agents.local_fs].allowed_roots` is non-empty or
+`[sandboxes].enabled` is true — empty `allowed_roots` disables it
+(fail-closed).
 
 The agent is only registered when the feature is on AND
 `allowed_roots` is non-empty; otherwise the descriptor table refuses
@@ -148,7 +159,10 @@ to build it and the LLM never sees the tool.
     "stderr": "…",
     "stdout_truncated": false,
     "stderr_truncated": false,
+    "stdout_total_bytes": 65536,
+    "stderr_total_bytes": 1024,
     "max_output_bytes": 65536,
+    "output_tail_bytes": 16384,
     "diagnostics": [
       {
         "tool": "rustc",

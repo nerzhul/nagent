@@ -697,9 +697,9 @@ The `Advanced` disclosure is gone: its last remaining rows
 (`#chat-integrations`) now sit in the environment drawer (`#chat-env`,
 §4.2b) opened by `#chat-env-btn`, and everything else it used to hold
 moved to the chat settings drawer (§4.3) or to the Settings tab (§4.4a).
-An empty `<details class="chat-advanced" hidden>` shell stays in the
-markup because `chat.js` still looks `.chat-advanced` up when the LLM
-proxy is off.
+The empty `<details class="chat-advanced">` shell was removed together
+with its `hidden` toggles in `chat.js` — nothing ever populated it, and
+a summary-less `<details>` renders the browser default "Details" label.
 
 The section is a plain `<div>`, not a `<details>`: it used to refresh from
 the disclosure's `toggle` event, and now listens for the controller's

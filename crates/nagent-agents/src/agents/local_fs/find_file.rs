@@ -7,18 +7,18 @@
 //! the `pattern` here matches the **file name only** (`*.rs`,
 //! `Foo*`, `test_?.py`), so there is no need to construct a `**/`
 //! prefix. Binary files are included BY NAME (the point is finding
-//! them, not reading them). `.git` is skipped wholesale, depth is
-//! capped at [`MAX_LIST_DEPTH`], symlinks are not followed (counted
-//! as skipped unless `follow_symlinks = true`, in which case the
-//! canonical target must stay inside the root).
+//! them, not reading them). The walk is the shared `walk` module
+//! (skip set, depth cap, symlink policy); symlinks are not followed
+//! (counted as skipped unless `follow_symlinks = true`, in which
+//! case the canonical target must stay inside the root).
 
-use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use super::sandbox::{MAX_LIST_DEPTH, glob_match};
+use super::sandbox::glob_match;
+use super::walk::{self, WalkItem};
 use super::{
     LocalFs, confirm_reason, display_root, ok, parse_common, resolve_root_arg,
     root_param_description,
@@ -126,7 +126,6 @@ impl Agent for FindFileAgent {
             .map(|n| n.max(1) as usize)
             .unwrap_or(DEFAULT_MAX_MATCHES);
         let (_sandbox, root) = resolve_root_arg(ctx, &self.inner.sandbox, parsed.root.as_deref())?;
-        let follow = self.inner.cfg.follow_symlinks;
 
         struct Match {
             rel: String,
@@ -134,89 +133,36 @@ impl Agent for FindFileAgent {
             mtime_secs: u64,
         }
 
+        let rules = walk::WalkRules::from_config(&self.inner.cfg);
+        let mut stats = walk::WalkStats::default();
         let mut matches: Vec<Match> = Vec::new();
-        let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.clone(), String::new(), 0)];
-        let mut skipped_symlink = 0usize;
-        let mut skipped_unreadable = 0usize;
         let mut walk_stopped_early = false;
-
-        while let Some((dir, rel_dir, depth)) = stack.pop() {
+        let mut unreadable = 0usize;
+        walk::walk(&root, &rules, &mut stats, &mut |item| {
             if matches.len() >= HARD_COLLECT_CAP {
                 walk_stopped_early = true;
-                break;
+                return false;
             }
-            let read_dir = match std::fs::read_dir(&dir) {
-                Ok(rd) => rd,
-                Err(_) => {
-                    skipped_unreadable += 1;
-                    continue;
+            if let WalkItem::File { path, rel } = item {
+                let name = std::path::Path::new(&rel)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("");
+                if !glob_match(pattern, name) {
+                    return true;
                 }
-            };
-            for entry in read_dir.flatten() {
-                if matches.len() >= HARD_COLLECT_CAP {
-                    walk_stopped_early = true;
-                    break;
-                }
-                let name = entry.file_name();
-                let Some(name_str) = name.to_str() else {
-                    continue;
-                };
-                if name_str == ".git" {
-                    continue;
-                }
-                let rel = if rel_dir.is_empty() {
-                    name_str.to_string()
-                } else {
-                    format!("{rel_dir}/{name_str}")
-                };
-                let file_type = match entry.file_type() {
-                    Ok(ft) => ft,
-                    Err(_) => {
-                        skipped_unreadable += 1;
-                        continue;
-                    }
-                };
-                if file_type.is_symlink() {
-                    if follow {
-                        let target = entry.path();
-                        match target.canonicalize() {
-                            Ok(canon) if canon.starts_with(&root) && canon.is_file() => {
-                                if glob_match(pattern, name_str)
-                                    && let Ok(meta) = std::fs::metadata(&canon)
-                                {
-                                    matches.push(Match {
-                                        rel,
-                                        size: meta.len(),
-                                        mtime_secs: mtime_secs(&meta),
-                                    });
-                                }
-                            }
-                            _ => skipped_symlink += 1,
-                        }
-                    } else {
-                        skipped_symlink += 1;
-                    }
-                    continue;
-                }
-                if file_type.is_dir() {
-                    if depth < MAX_LIST_DEPTH {
-                        stack.push((entry.path(), rel, depth + 1));
-                    }
-                    continue;
-                }
-                if !glob_match(pattern, name_str) {
-                    continue;
-                }
-                match std::fs::metadata(entry.path()) {
+                match std::fs::metadata(&path) {
                     Ok(meta) => matches.push(Match {
                         rel,
                         size: meta.len(),
                         mtime_secs: mtime_secs(&meta),
                     }),
-                    Err(_) => skipped_unreadable += 1,
+                    Err(_) => unreadable += 1,
                 }
             }
-        }
+            true
+        });
+        stats.skipped_unreadable += unreadable;
 
         matches.sort_by(|a, b| b.mtime_secs.cmp(&a.mtime_secs).then(a.rel.cmp(&b.rel)));
         let collected = matches.len();
@@ -241,8 +187,9 @@ impl Agent for FindFileAgent {
             "collected": collected,
             "truncated": truncated,
             "max": max,
-            "skipped_symlink": skipped_symlink,
-            "skipped_unreadable": skipped_unreadable,
+            "skipped_entries": stats.skipped_entries,
+            "skipped_symlink": stats.skipped_symlink,
+            "skipped_unreadable": stats.skipped_unreadable,
             "hint": if truncated {
                 json!("more matches exist than returned; raise `max` or narrow `pattern`")
             } else {
@@ -266,7 +213,7 @@ fn mtime_secs(meta: &std::fs::Metadata) -> u64 {
 mod tests {
     use super::*;
     use crate::agents::ServiceRegistry;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
     struct Tmp(PathBuf);

@@ -43,8 +43,8 @@ base_dir = "/srv/nagent-sandboxes"
 
 # The local_* LLM tools need their cargo features compiled in:
 #   local-fs-agent      -> local_list_files / local_read_file / local_find / local_grep
-#   local-write-agent   -> local_write_file / local_edit_file / local_delete_file (default OFF)
-#   local-exec-agent    -> local_exec (default OFF)
+#   local-write-agent   -> local_write_file / local_edit_file / local_delete_file (in `all-agents`)
+#   local-exec-agent    -> local_exec (in `all-agents`)
 # `[sandboxes].enabled` grants the write/exec CAPABILITY inside
 # sandboxes; the features decide whether the tools exist at all.
 

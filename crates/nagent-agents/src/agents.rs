@@ -2296,10 +2296,10 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // `local_edit_file`, reusing the same FsSandbox confinement as
     // the read tools (writes to new targets go through
     // `FsSandbox::resolve_new_target`). Gated on the
-    // `local-write-agent` feature (NOT part of `all-agents`:
-    // default OFF, operator opt-in like `local-exec-agent`) AND on
-    // a non-empty `allowed_roots`, same fail-closed posture. Writes
-    // always require per-call confirmation.
+    // `local-write-agent` feature (part of `all-agents`) AND on a
+    // non-empty `allowed_roots` (or `[sandboxes]` enabled), same
+    // fail-closed posture. Writes always require per-call
+    // confirmation.
     #[cfg(feature = "local-write-agent")]
     AgentDescriptor {
         id: "local_write_file",
@@ -2359,9 +2359,9 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     },
     // Plan 1796022909851 gap G1: `local_exec` — run ONE allowlisted
     // command (argv array, no shell) inside the same `allowed_roots`
-    // sandbox. Gated on the `local-exec-agent` feature (NOT part of
-    // `all-agents`: default OFF, operator opt-in) AND on a non-empty
-    // `allowed_roots`, same fail-closed posture as local-fs.
+    // sandbox. Gated on the `local-exec-agent` feature (part of
+    // `all-agents`) AND on a non-empty `allowed_roots` (or
+    // `[sandboxes]` enabled), same fail-closed posture as local-fs.
     #[cfg(feature = "local-exec-agent")]
     AgentDescriptor {
         id: "local_exec",
@@ -2442,7 +2442,9 @@ pub mod datetime_agent;
 pub mod dictionary_agent;
 /// Plan 1796022909851 gap G1: `local_exec` — run one allowlisted
 /// command (argv array, no shell) inside the same `allowed_roots`
-/// sandbox. Default OFF: `local-exec-agent` is not in `all-agents`.
+/// sandbox. `local-exec-agent` is part of `all-agents`; the runtime
+/// fail-closed gate (`allowed_roots` non-empty or `[sandboxes]` on)
+/// still applies.
 #[cfg(feature = "local-exec-agent")]
 pub mod local_exec;
 /// Plan 1795894436141 residual §2: `local_list_files` /

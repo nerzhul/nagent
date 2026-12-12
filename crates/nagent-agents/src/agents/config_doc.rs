@@ -238,6 +238,20 @@ pub struct LocalFsAgentConfig {
     /// may write, and on the size of a file `local_edit_file` may
     /// read + rewrite. Default 256 KiB.
     pub max_write_bytes: usize,
+    /// Extra directory names/globs the recursive walkers
+    /// (`local_list_files` / `local_find` / `local_grep`) always
+    /// skip, in addition to the auto-detected ones. Matched against
+    /// the bare directory name (`*`/`?`/`[...]` supported).
+    /// Default empty.
+    pub skip_dirs: Vec<String>,
+    /// When `true` (default), the walkers detect project roots by
+    /// their marker files (`Cargo.toml` → skip `target`,
+    /// `package.json` → skip `node_modules`, Python markers →
+    /// skip `__pycache__` / `.venv` / …) and honour slash-less
+    /// `.gitignore` directory patterns of every visited directory.
+    /// The skip only applies to directory walking — an explicit
+    /// `path` passed to `local_read_file` is still readable.
+    pub detect_project_dirs: bool,
 }
 
 impl Default for LocalFsAgentConfig {
@@ -249,6 +263,8 @@ impl Default for LocalFsAgentConfig {
             max_files: 500,
             follow_symlinks: false,
             max_write_bytes: 256 * 1024,
+            skip_dirs: Vec::new(),
+            detect_project_dirs: true,
         }
     }
 }
@@ -259,8 +275,8 @@ impl Default for LocalFsAgentConfig {
 /// `[agents.local_fs].allowed_roots` sandbox.
 ///
 /// The tool is fail-closed: it is only registered when the
-/// `local-exec-agent` cargo feature is on (default OFF — not part of
-/// `all-agents`) AND `allowed_roots` is non-empty.
+/// `local-exec-agent` cargo feature is on (part of `all-agents`) AND
+/// `allowed_roots` is non-empty (or `[sandboxes]` is enabled).
 #[derive(Debug, Clone)]
 pub struct LocalExecAgentConfig {
     /// Bare program names the tool may exec. No paths, no shell —
@@ -276,8 +292,16 @@ pub struct LocalExecAgentConfig {
     pub timeout_ms: u64,
     /// Hard cap on the captured stdout bytes AND on the captured
     /// stderr bytes returned per call (each capped separately, read
-    /// with a hard byte limit). Default 64 KiB.
+    /// with a hard byte limit). Default 64 KiB. When a stream
+    /// exceeds the cap, the returned text keeps the first
+    /// `max_output_bytes - output_tail_bytes` bytes and the last
+    /// `output_tail_bytes` bytes with a `…[N bytes truncated]…`
+    /// marker between them, so build errors at the END of a log are
+    /// not lost.
     pub max_output_bytes: usize,
+    /// How many bytes of the END of each over-cap stream are kept
+    /// alongside the head (see `max_output_bytes`). Default 16 KiB.
+    pub output_tail_bytes: usize,
     /// `git` write verbs allowed **outside** a dev sandbox, on top
     /// of the always-allowed read-only verbs. Empty by default:
     /// widening this is the explicit per-operator grant the dev
@@ -352,6 +376,7 @@ impl Default for LocalExecAgentConfig {
                 .collect(),
             timeout_ms: 60_000,
             max_output_bytes: 64 * 1024,
+            output_tail_bytes: 16 * 1024,
             git_write_verbs: Vec::new(),
         }
     }

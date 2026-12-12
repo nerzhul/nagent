@@ -517,8 +517,9 @@ pub struct TomlAgentConfig {
     /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1).
     /// Mirrors [`crate::config::agents::LocalExecConfig`]. Parsed
     /// unconditionally; the agent is only registered when the
-    /// `local-exec-agent` cargo feature is on (default OFF) AND
-    /// `local_fs.allowed_roots` is non-empty.
+    /// `local-exec-agent` cargo feature is on (part of `all-agents`)
+    /// AND `local_fs.allowed_roots` is non-empty (or `[sandboxes]` is
+    /// enabled).
     #[serde(default)]
     pub local_exec: Option<TomlLocalExecConfig>,
     /// Knobs for the `mcp_*` agents (plan 1796030114001) — remote
@@ -614,6 +615,16 @@ pub struct TomlLocalFsConfig {
     /// write / one `local_edit_file` call may rewrite. Env
     /// `LOCAL_FS_MAX_WRITE_BYTES`.
     pub max_write_bytes: Option<usize>,
+    /// Extra directory names/globs the recursive walkers
+    /// (`local_list_files` / `local_find` / `local_grep`) always
+    /// skip, on top of the auto-detected ones. Env
+    /// `LOCAL_FS_SKIP_DIRS` (comma-separated).
+    pub skip_dirs: Option<Vec<String>>,
+    /// Auto-detect project build dirs while walking (`Cargo.toml` →
+    /// `target`, `package.json` → `node_modules`, slash-less
+    /// `.gitignore` patterns). Default `true`. Env
+    /// `LOCAL_FS_DETECT_PROJECT_DIRS`.
+    pub detect_project_dirs: Option<bool>,
 }
 
 /// `[sandboxes]` — per-user filesystem dev sandboxes (plan
@@ -709,6 +720,10 @@ pub struct TomlLocalExecConfig {
     /// Cap on captured stdout bytes and on stderr bytes per call.
     /// Env `LOCAL_EXEC_MAX_OUTPUT_BYTES`.
     pub max_output_bytes: Option<usize>,
+    /// Bytes kept from the END of each over-cap output stream
+    /// (head+tail rendering with a truncation marker). Env
+    /// `LOCAL_EXEC_OUTPUT_TAIL_BYTES`. Default 16384.
+    pub output_tail_bytes: Option<usize>,
     /// `git` write verbs granted outside a dev sandbox. Env
     /// `LOCAL_EXEC_GIT_WRITE_VERBS` (comma-separated). Unknown verbs
     /// are dropped at boot.
@@ -1757,6 +1772,8 @@ fn merge_toml_local_fs(
             max_files: l.max_files.or(e.max_files),
             follow_symlinks: l.follow_symlinks.or(e.follow_symlinks),
             max_write_bytes: l.max_write_bytes.or(e.max_write_bytes),
+            skip_dirs: l.skip_dirs.clone().or_else(|| e.skip_dirs.clone()),
+            detect_project_dirs: l.detect_project_dirs.or(e.detect_project_dirs),
         }),
     }
 }
@@ -1776,6 +1793,7 @@ fn merge_toml_local_exec(
                 .or_else(|| e.allowed_commands.clone()),
             timeout_ms: l.timeout_ms.or(e.timeout_ms),
             max_output_bytes: l.max_output_bytes.or(e.max_output_bytes),
+            output_tail_bytes: l.output_tail_bytes.or(e.output_tail_bytes),
             git_write_verbs: l
                 .git_write_verbs
                 .clone()

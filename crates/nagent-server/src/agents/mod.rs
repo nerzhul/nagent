@@ -995,6 +995,8 @@ impl From<crate::config::agents::LocalFsConfig> for nagent_agents::LocalFsAgentC
             max_files: c.max_files,
             follow_symlinks: c.follow_symlinks,
             max_write_bytes: c.max_write_bytes,
+            skip_dirs: c.skip_dirs,
+            detect_project_dirs: c.detect_project_dirs,
         }
     }
 }
@@ -1005,6 +1007,7 @@ impl From<crate::config::agents::LocalExecConfig> for nagent_agents::LocalExecAg
             allowed_commands: c.allowed_commands,
             timeout_ms: c.timeout_ms,
             max_output_bytes: c.max_output_bytes,
+            output_tail_bytes: c.output_tail_bytes,
             git_write_verbs: c.git_write_verbs,
         }
     }

@@ -11,9 +11,12 @@ allowed roots).
 | Tool | Kind | Confirmation | Args | Feature |
 | --- | --- | --- | --- | --- |
 | `local_list_files` | read | confirm (inline card) | `root`, `glob?` | `local-fs-agent` |
-| `local_read_file` | read | confirm (inline card) | `root`, `path` | `local-fs-agent` |
-| `local_write_file` | write | confirm (inline card, content preview) | `root`, `path`, `content`, `overwrite?` | `local-write-agent` (default OFF) |
-| `local_edit_file` | write | confirm (inline card, old/new preview) | `root`, `path`, `old_string`, `new_string`, `replace_all?` | `local-write-agent` (default OFF) |
+| `local_read_file` | read | confirm (inline card) | `root`, `path`, `start_line?`, `max_lines?` | `local-fs-agent` |
+| `local_find` | read | confirm (inline card) | `root`, `pattern`, `max?` | `local-fs-agent` |
+| `local_grep` | read | confirm (inline card) | `root`, `pattern`, `glob?`, `max_matches?`, `context?` | `local-fs-agent` |
+| `local_write_file` | write | confirm (inline card, content preview) | `root`, `path`, `content`, `overwrite?` | `local-write-agent` (in `all-agents`) |
+| `local_edit_file` | write | confirm (inline card, old/new preview) | `root`, `path`, `old_string`, `new_string`, `replace_all?` | `local-write-agent` (in `all-agents`) |
+| `local_delete_file` | write | confirm (inline card) | `root`, `path` | `local-write-agent` (in `all-agents`) |
 
 The read tools only `read_dir` / `metadata` / `open`+`read`. The
 write tools (`local-write-agent` cargo feature, **not** part of
@@ -75,6 +78,8 @@ max_total_bytes = 2_097_152   # 2 MiB cap per call
 max_files       = 500         # cap on one listing's entries
 follow_symlinks = false       # refuse any symlinked path component
 max_write_bytes = 262_144     # 256 KiB cap on one write/edit (local-write-agent)
+skip_dirs       = []          # extra dir names/globs the walkers always skip
+detect_project_dirs = true    # skip target/ under a Cargo.toml, node_modules/ under a package.json, .gitignore patterns
 ```
 
 Env equivalents (`env > TOML > default`):
@@ -87,11 +92,13 @@ Env equivalents (`env > TOML > default`):
 | `agents.local_fs.max_files`   | `LOCAL_FS_MAX_FILES`     |
 | `agents.local_fs.follow_symlinks` | `LOCAL_FS_FOLLOW_SYMLINKS` |
 | `agents.local_fs.max_write_bytes` | `LOCAL_FS_MAX_WRITE_BYTES` |
+| `agents.local_fs.skip_dirs`   | `LOCAL_FS_SKIP_DIRS` (comma-separated) |
+| `agents.local_fs.detect_project_dirs` | `LOCAL_FS_DETECT_PROJECT_DIRS` |
 
 The read tools are compiled in with the `local-fs-agent` cargo
 feature (part of `all-agents`); the write tools need the
-`local-write-agent` feature on top (default OFF — not part of
-`all-agents`). All of them are only registered when
+`local-write-agent` feature on top (also part of `all-agents`). All
+of them are only registered when
 `allowed_roots` is non-empty — an empty list disables the feature
 (the descriptor table refuses to register the tools, so the LLM
 never sees them) **unless `[sandboxes].enabled` is true**: the tools
@@ -103,16 +110,33 @@ dev sandbox root), so a sandbox path never needs to be listed in
 ## Behaviour notes
 
 - **Listing** — `local_list_files` walks the root recursively (depth
-  cap 16), skips `.git`, applies the optional `glob`
+  cap 16), applies the optional `glob`
   (`*`/`?` stay in one segment, `**` crosses segments, `[abc]` is a
   char class), sorts by path and caps at `max_files` entries with a
   `truncated` flag. Directories are always descended into so a glob
-  like `**/*.rs` still matches files inside them.
+  like `**/*.rs` still matches files inside them. The walk skips
+  `.git` always, plus — when `detect_project_dirs` is on (default) —
+  the build/dependency dirs of detected projects (`target/` under a
+  `Cargo.toml`, `node_modules/` under a `package.json`,
+  `__pycache__`/`.venv` under Python markers) and the slash-less
+  `.gitignore` directory patterns found along the way, plus any
+  operator `skip_dirs`. Skipped entries are counted under
+  `skipped_entries`. The skip applies to walking only: an explicit
+  `path` under `target/` passed to `local_read_file` is still
+  readable. `local_find` (basename glob, mtime-sorted) and
+  `local_grep` (literal content search) share the same walker.
 - **Reading** — `local_read_file` returns the content as lossy
   UTF-8 capped at `min(max_file_bytes, max_total_bytes)`, with
   `size_bytes` / `returned_bytes` / `truncated` in the envelope. A
   file over the cap is an error naming only its size — never its
-  contents.
+  contents — unless you pass `start_line` / `max_lines`: the tool then
+  returns only that 1-based line window (the byte cap applies to the
+  window, not the whole file), with `returned_lines` and `total_lines`
+  (null when the file was larger than the scanned prefix).
+- **Searching** — `local_grep` matches a LITERAL substring (no regex)
+  and returns `path` / `line` / `text` per match; `context: N` adds N
+  lines around each match, merged into blocks like `rg -C N`
+  (`context_lines: [{line, text, is_match}]`).
 - **Writing** — `local_write_file` creates the file (parent
   directories included) or refuses an existing one unless
   `overwrite: true`; the content is capped at `max_write_bytes` and

@@ -1,7 +1,8 @@
 # Example `[agents.local_fs]` section (plan 1795894436141 residual
-# §2) — the read-only tools `local_list_files` / `local_read_file`
-# plus, with the `local-write-agent` cargo feature (default OFF),
-# the sandboxed write tools `local_write_file` / `local_edit_file`.
+# §2) — the read-only tools `local_list_files` / `local_read_file` /
+# `local_find` / `local_grep` plus, with the `local-write-agent` cargo
+# feature (part of `all-agents`), the sandboxed write tools
+# `local_write_file` / `local_edit_file` / `local_delete_file`.
 #
 # Copy into your main config file under `[agents.local_fs]` (or point
 # the server at this file with `--config examples/local-fs.toml` for
@@ -31,6 +32,17 @@ follow_symlinks = false
 # write / one `local_edit_file` call may rewrite (needs the
 # `local-write-agent` cargo feature).
 max_write_bytes = 262_144       # 256 KiB
+# Extra directory names/globs the recursive walkers (local_list_files /
+# local_find / local_grep) always skip, on top of the auto-detected
+# ones. Matched against the bare entry name; `*`/`?`/`[...]` work.
+skip_dirs = []
+# When true (default), the walkers detect project roots by their marker
+# files (Cargo.toml => skip target/, package.json => skip node_modules/,
+# Python markers => skip __pycache__/.venv/...) and honour slash-less
+# .gitignore directory patterns. The skip applies to directory walking
+# only: an explicit `path` under target/ passed to local_read_file is
+# still readable.
+detect_project_dirs = true
 
 # Env equivalents (env > TOML > default):
 #   LOCAL_FS_ALLOWED_ROOTS     (comma-separated absolute paths)
@@ -39,3 +51,5 @@ max_write_bytes = 262_144       # 256 KiB
 #   LOCAL_FS_MAX_FILES
 #   LOCAL_FS_FOLLOW_SYMLINKS
 #   LOCAL_FS_MAX_WRITE_BYTES
+#   LOCAL_FS_SKIP_DIRS         (comma-separated names/globs)
+#   LOCAL_FS_DETECT_PROJECT_DIRS

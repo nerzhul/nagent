@@ -71,9 +71,6 @@ use super::local_fs::{FsSandbox, display_root, ensure_enabled, roots_description
 use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::{LocalExecAgentConfig, LocalFsAgentConfig};
 
-/// Default bare program names the tool may exec.
-pub const DEFAULT_ALLOWED_COMMANDS: &[&str] = &["cargo", "make", "git", "rg", "tail"];
-
 /// `git` subcommands the tool may run without an operator grant.
 /// `fetch` / `pull` touch the object store and the current branch but
 /// never the worktree's uncommitted work; [`validate_git_args`] holds
@@ -457,28 +454,83 @@ struct ExecOutcome {
     stderr: String,
     out_truncated: bool,
     err_truncated: bool,
+    out_total_bytes: u64,
+    err_total_bytes: u64,
     duration_ms: u128,
 }
 
-/// Read at most `cap + 1` bytes so an over-cap stream is detected as
-/// truncated; memory stays bounded no matter what the child prints.
-async fn read_capped<R: tokio::io::AsyncRead + Unpin>(
-    mut r: R,
+/// One captured stream: keeps the first `cap` bytes plus a ring
+/// buffer of the last `tail_cap` bytes, so an over-cap stream can be
+/// rendered head+tail with a truncation marker (build errors usually
+/// sit at the END of a log) while memory stays bounded no matter what
+/// the child prints.
+struct StreamCapture {
+    head: Vec<u8>,
+    ring: std::collections::VecDeque<u8>,
+    total: u64,
     cap: usize,
-) -> std::io::Result<(Vec<u8>, bool)> {
-    let mut buf: Vec<u8> = Vec::with_capacity(cap.min(1 << 20));
-    let mut chunk = [0u8; 8192];
-    loop {
-        let remaining = cap + 1 - buf.len().min(cap + 1);
-        if remaining == 0 {
-            return Ok((buf, true));
+    tail_cap: usize,
+}
+
+impl StreamCapture {
+    fn new(cap: usize, tail_cap: usize) -> Self {
+        Self {
+            head: Vec::with_capacity(cap.min(1 << 20)),
+            ring: std::collections::VecDeque::new(),
+            total: 0,
+            cap,
+            tail_cap,
         }
-        let want = remaining.min(chunk.len());
-        let n = r.read(&mut chunk[..want]).await?;
-        if n == 0 {
-            return Ok((buf, false));
+    }
+
+    async fn read_from<R: tokio::io::AsyncRead + Unpin>(
+        &mut self,
+        r: &mut R,
+    ) -> std::io::Result<()> {
+        let mut chunk = [0u8; 8192];
+        loop {
+            let n = r.read(&mut chunk).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            self.total += n as u64;
+            let room = self.cap.saturating_sub(self.head.len());
+            if room > 0 {
+                let take = room.min(n);
+                self.head.extend_from_slice(&chunk[..take]);
+            }
+            for &b in &chunk[..n] {
+                self.ring.push_back(b);
+            }
+            while self.ring.len() > self.tail_cap {
+                self.ring.pop_front();
+            }
         }
-        buf.extend_from_slice(&chunk[..n]);
+    }
+
+    /// `(text, truncated, total_bytes)`. A stream that fit in the cap
+    /// is returned whole; an over-cap stream is a head and the ring
+    /// tail joined by a marker naming the omitted byte count, with
+    /// room reserved for the marker so the result still fits the cap.
+    fn finish(self) -> (String, bool, u64) {
+        let truncated = self.total > self.cap as u64;
+        if !truncated {
+            return (
+                String::from_utf8_lossy(&self.head).into_owned(),
+                false,
+                self.total,
+            );
+        }
+        let ring_len = self.ring.len();
+        let keep = self.cap.saturating_sub(ring_len + 48).min(self.head.len());
+        let omitted = self.total - keep as u64 - ring_len as u64;
+        let mut out = self.head[..keep].to_vec();
+        out.extend_from_slice(format!("\n…[{omitted} bytes truncated]…\n").as_bytes());
+        out.extend(self.ring.iter().copied());
+        if out.len() > self.cap {
+            out.truncate(self.cap);
+        }
+        (String::from_utf8_lossy(&out).into_owned(), true, self.total)
     }
 }
 
@@ -491,12 +543,17 @@ impl Agent for ExecAgent {
     fn description(&self) -> &str {
         "Run ONE allowlisted local command (argv array, no shell) with its working directory \
          inside one of the server's allowed local roots — e.g. `cargo test`, `make run-mock`, \
-         `git log`, `rg`, `tail`. `argv[0]` must be in [agents.local_exec].allowed_commands \
-         (default: cargo, make, git, rg, tail); `git` is restricted to read-only verbs. The \
+         `git log`, `rg -C 3 pattern`, `head -n 20 file`, `tail -n 50 log`. `argv[0]` must be \
+         a bare name in [agents.local_exec].allowed_commands (default: the dev-loop profile \
+         DEV_LOOP_ALLOWED_COMMANDS — cargo, make, git, rg, head, tail, node, python3, …); \
+         only `git` has per-verb restrictions (read-only verbs plus the operator grant). \
+         Non-git programs take their flags freely (`rg -C`, `head -n`, `tail -n +K` …). The \
          child runs with a scrubbed environment (no server secrets), a per-call timeout and \
-         a combined stdout+stderr byte cap. The `root` must be one of the configured \
-         allowed_roots and the optional `cwd` must stay inside it (same sandbox as \
-         local_read_file). Every call requires explicit user confirmation."
+         a stdout/stderr byte cap; an over-cap stream is returned head+tail with a \
+         `…[N bytes truncated]…` marker, so errors at the end of a build log survive. The \
+         `root` must be one of the configured allowed_roots and the optional `cwd` must stay \
+         inside it (same sandbox as local_read_file). Every call requires explicit user \
+         confirmation."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -517,7 +574,7 @@ impl Agent for ExecAgent {
                     "items": { "type": "string" },
                     "minItems": 1,
                     "maxItems": 64,
-                    "description": "The command as an argv array — NO shell: metacharacters are inert. argv[0] must be a bare name in allowed_commands (e.g. [\"cargo\", \"test\", \"-p\", \"nagent-server\"]). git is limited to read-only verbs (status, log, diff, show, branch, rev-parse, ls-files, grep, blame, describe, remote, tag, shortlog)."
+                    "description": "The command as an argv array — NO shell: metacharacters are inert. argv[0] must be a bare name in allowed_commands (e.g. [\"cargo\", \"test\", \"-p\", \"nagent-server\"]). git is limited to read-only verbs (status, log, diff, show, branch, rev-parse, ls-files, grep, blame, describe, remote, tag, shortlog); other programs take their flags freely (rg -C 3, head -n 20, tail -n +10 …)."
                 },
                 "cwd": {
                     "type": "string",
@@ -737,7 +794,10 @@ impl Agent for ExecAgent {
             "stderr": outcome.stderr,
             "stdout_truncated": outcome.out_truncated,
             "stderr_truncated": outcome.err_truncated,
+            "stdout_total_bytes": outcome.out_total_bytes,
+            "stderr_total_bytes": outcome.err_total_bytes,
             "max_output_bytes": self.cfg.max_output_bytes,
+            "output_tail_bytes": self.cfg.output_tail_bytes,
             "diagnostics": diagnostics,
         })))
     }
@@ -746,6 +806,7 @@ impl Agent for ExecAgent {
 impl ExecAgent {
     async fn run(&self, argv: &[String], cwd: &Path) -> Result<ExecOutcome, AgentError> {
         let cap = self.cfg.max_output_bytes.max(1);
+        let tail_cap = self.cfg.output_tail_bytes.min(cap).max(1);
         let timeout = Duration::from_millis(self.cfg.timeout_ms.max(1));
         let display = redact_argv(argv);
 
@@ -767,60 +828,51 @@ impl ExecAgent {
         })?;
 
         let start = Instant::now();
-        // Take the pipe handles before building the futures so the
-        // read future borrows the handles, not `child` (which the
-        // wait below also borrows mutably).
         let mut stdout = child.stdout.take().expect("stdout piped");
         let mut stderr = child.stderr.take().expect("stderr piped");
-        let read = async {
-            let out = read_capped(&mut stdout, cap).await;
-            let err = read_capped(&mut stderr, cap).await;
-            (out, err)
-        };
+        // The captures live OUTSIDE the timed future, so a timeout
+        // still returns the partial head/tail read so far instead of
+        // dropping the output entirely.
+        let mut out_cap = StreamCapture::new(cap, tail_cap);
+        let mut err_cap = StreamCapture::new(cap, tail_cap);
         let status = tokio::time::timeout(timeout, async {
-            let (out, err) = read.await;
-            let status = child.wait().await;
-            (out, err, status)
+            let _ = out_cap.read_from(&mut stdout).await;
+            let _ = err_cap.read_from(&mut stderr).await;
+            child.wait().await
         })
         .await;
 
         let duration_ms = start.elapsed().as_millis();
+        let (out, out_trunc, out_total) = out_cap.finish();
+        let (err, err_trunc, err_total) = err_cap.finish();
         match status {
-            Ok((out, err, wait)) => {
-                let (out_buf, out_trunc) = out.map_err(|e| {
-                    AgentError::AgentFailed(format!("cannot read stdout of `{display}`: {e}"))
-                })?;
-                let (err_buf, err_trunc) = err.map_err(|e| {
-                    AgentError::AgentFailed(format!("cannot read stderr of `{display}`: {e}"))
-                })?;
+            Ok(wait) => {
                 let status = wait.map_err(|e| {
                     AgentError::AgentFailed(format!("cannot wait on `{display}`: {e}"))
                 })?;
-                let mut out_buf = out_buf;
-                out_buf.truncate(cap);
-                let mut err_buf = err_buf;
-                err_buf.truncate(cap);
                 Ok(ExecOutcome {
                     exit_code: status.code(),
                     timed_out: false,
-                    stdout: String::from_utf8_lossy(&out_buf).into_owned(),
-                    stderr: String::from_utf8_lossy(&err_buf).into_owned(),
+                    stdout: out,
+                    stderr: err,
                     out_truncated: out_trunc,
                     err_truncated: err_trunc,
+                    out_total_bytes: out_total,
+                    err_total_bytes: err_total,
                     duration_ms,
                 })
             }
             Err(_) => {
-                // Timeout: kill the child and its process group
-                // children are reaped by the kill on the direct child.
                 let _ = child.kill().await;
                 Ok(ExecOutcome {
                     exit_code: None,
                     timed_out: true,
-                    stdout: String::new(),
-                    stderr: String::new(),
-                    out_truncated: false,
-                    err_truncated: false,
+                    stdout: out,
+                    stderr: err,
+                    out_truncated: out_trunc,
+                    err_truncated: err_trunc,
+                    out_total_bytes: out_total,
+                    err_total_bytes: err_total,
                     duration_ms,
                 })
             }
@@ -902,12 +954,31 @@ mod tests {
             vec!["cargo".to_string(), "--version".into()],
             vec!["make".to_string(), "run-mock".into()],
             vec!["rg".to_string(), "TODO".into()],
+            // rg flags pass freely (only git has per-verb rules).
+            vec!["rg".to_string(), "-C".into(), "3".into(), "needle".into()],
+            vec![
+                "head".to_string(),
+                "-n".into(),
+                "20".into(),
+                "hello.txt".into(),
+            ],
             vec![
                 "tail".to_string(),
                 "-n".into(),
                 "20".into(),
                 "hello.txt".into(),
             ],
+            vec![
+                "tail".to_string(),
+                "-n".into(),
+                "+5".into(),
+                "hello.txt".into(),
+            ],
+            // read-only git verbs incl. diff / show / blame / grep
+            vec!["git".to_string(), "diff".into(), "--stat".into()],
+            vec!["git".to_string(), "show".into(), "HEAD~1".into()],
+            vec!["git".to_string(), "blame".into(), "hello.txt".into()],
+            vec!["git".to_string(), "grep".into(), "hello".into()],
         ] {
             assert!(validate_argv(&cfg, &ok).is_ok(), "expected ok for {ok:?}");
         }
@@ -1105,6 +1176,70 @@ mod tests {
         let stdout = v["data"]["stdout"].as_str().unwrap();
         assert!(stdout.len() <= 8, "stdout over cap: {stdout:?}");
         assert_eq!(v["data"]["stdout_truncated"], true);
+        assert_eq!(v["data"]["stdout_total_bytes"], 12);
+    }
+
+    #[tokio::test]
+    async fn exec_over_cap_output_keeps_head_and_tail_with_marker() {
+        let tmp = TempRoot::new();
+        // 10_000 numbered lines: the head holds line 1, the tail the
+        // last lines — a build error at the end survives truncation.
+        let mut big = String::new();
+        for i in 0..10_000 {
+            big.push_str(&format!("line {i:05}\n"));
+        }
+        std::fs::write(tmp.0.join("big.txt"), &big).unwrap();
+        let mut cfg = exec_cfg();
+        cfg.max_output_bytes = 1024;
+        cfg.output_tail_bytes = 256;
+        cfg.allowed_commands = vec!["cat".to_string()];
+        let agent = ExecAgent::from_config(fs_cfg(tmp.0.as_ref()), cfg);
+        let out = agent
+            .invoke(
+                &ctx(),
+                json!({"root": tmp.0.to_string_lossy(), "argv": ["cat", "big.txt"]}),
+            )
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let stdout = v["data"]["stdout"].as_str().unwrap();
+        assert_eq!(v["data"]["stdout_truncated"], true);
+        assert_eq!(v["data"]["stdout_total_bytes"], big.len() as u64);
+        assert!(stdout.len() <= 1024, "over cap: {}", stdout.len());
+        assert!(stdout.contains("line 00000"), "head lost: {stdout}");
+        assert!(stdout.contains("line 09999"), "tail lost: {stdout}");
+        assert!(stdout.contains("bytes truncated"), "no marker: {stdout}");
+    }
+
+    #[tokio::test]
+    async fn stream_capture_under_cap_returns_whole_stream() {
+        let data: Vec<u8> = (0..500u32).map(|i| b'a' + (i % 26) as u8).collect();
+        let mut cap = StreamCapture::new(1000, 100);
+        let mut slice: &[u8] = &data[..];
+        cap.read_from(&mut slice).await.unwrap();
+        let (text, truncated, total) = cap.finish();
+        assert!(!truncated);
+        assert_eq!(total, 500);
+        assert_eq!(text.as_bytes(), &data[..]);
+    }
+
+    #[tokio::test]
+    async fn stream_capture_over_cap_returns_head_marker_tail_within_cap() {
+        let data: Vec<u8> = (0..10_000u32).map(|i| b'a' + (i % 26) as u8).collect();
+        let mut cap = StreamCapture::new(1000, 100);
+        let mut slice: &[u8] = &data[..];
+        cap.read_from(&mut slice).await.unwrap();
+        let (text, truncated, total) = cap.finish();
+        assert!(truncated);
+        assert_eq!(total, 10_000);
+        let bytes = text.as_bytes();
+        assert!(bytes.len() <= 1000, "over cap: {}", bytes.len());
+        assert!(bytes[..5] == data[..5], "head mismatch");
+        assert!(
+            bytes.windows(100).any(|w| w == &data[data.len() - 100..]),
+            "tail missing"
+        );
+        assert!(text.contains("9000 bytes truncated") || text.contains("bytes truncated"));
     }
 
     #[tokio::test]
