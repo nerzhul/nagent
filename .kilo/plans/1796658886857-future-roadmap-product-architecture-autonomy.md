@@ -7,9 +7,8 @@ agents; this is the consolidated, pruned version.
 
 Companion plans referenced, not re-proposed: `1796633920624` (frontend
 TS), `1791234616248` (UX catalogue), `1796738091518` (typed blueprint
-ports), `1797897660000` (X1 session search/archive + H2 bundling),
-`1797854520000` (H1 + H2 spec), `1797854640000` (P1-7 seams),
-`1797899000000` (W1 chat-session worktrees).
+ports), `1797897660000` (X1 session search/archive), `1797854640000`
+(P1-7 seams), `1797899000000` (W1 chat-session worktrees).
 
 **Decisions taken during review (2026-12-21):**
 - The UI never executes an agent. Panels are observability only; agent
@@ -244,8 +243,6 @@ of scope by operator decision, deliberately not tracked here.)
 
 | # | Component | Status / effort |
 | --- | --- | --- |
-| H1 | Structured feedback contract (`local_exec` envelope exists; add `file:line` diagnostics extraction + JSON run events) | open, S–M |
-| H2 | Cached project map per project root (detected build/test/lint) | open, M |
 | H5 | Intake → draft-PR loop with structured report; PR creation human-gated by default, optional per-task `auto_create_draft_pr` (draft-only, never push/merge) | open, M — builds on landed write tools |
 | H7 | Headless safety rails (scoped grants + `pending_approvals` landed; writes never L3; push never; scoped-grant first use = per-task `auto_create_draft_pr`) | partly landed, M |
 | H8 | Run observability (run ids in logs, `/metrics`, debug log, CI link) | open, S–M |
@@ -307,7 +304,6 @@ autonomous work done through nagent) ÷ effort. P0 = start now.
 | Rank | Item | Why now | Effort |
 | --- | --- | --- | --- |
 | **P0-4** | N5 dropped-sibling warning on the approval card (+ `decision: "dropped"` history rows) | Daily leverage in the chat, the main surface | S |
-| **P1-1** | H1 + H2: `file:line` diagnostics + cached project map per root (`1797854520000`) | Makes agent loops on user projects deterministic | S–M |
 | **P1-2** | Config unification (drop `config/agents.rs` mirrors, ~2k LOC) | Fewer files to touch per agent/config knob | M |
 | **P1-3** | X1, X2 (read-only catalog), X8, X9 | Depth in the main panels | M |
 | **P1-5** | Dev loop v1: terminal `tool.github_create_pr` node + `[blueprints]` skill reference | The full autonomous dev loop, behind human checkpoints | L |

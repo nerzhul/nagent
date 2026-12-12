@@ -1,14 +1,10 @@
-# X1 + H2 — chat session search/archive, and the cached project map (H2 spec: plan 1797854520000)
+# X1 — chat session search/archive
 
-Status: **plan, not started** (written 2026-12-22). Anchors verified
-against HEAD `fa4b687`. Source: roadmap `1796658886857` §1.3 **X1**
-("In-session + session search/archive", S–M, no deps, ranked under
-**P1-3**) and §5 **H2** ("cached project map per allowed root", M).
-
-Note on H2: a full implementation spec for H1+H2 already exists — plan
-`1797854520000` (P1-1). This plan does **not** re-specify H2; §4 below
-only fixes the bundling (migration numbering + sequencing) with X1.
-Implement H2 from `1797854520000`.
+Status: **plan, not started**. Source: roadmap `1796658886857` §1.3
+**X1** ("In-session + session search/archive", S–M, no deps, ranked
+under **P1-3**). The H2 half of the original plan landed with plan
+`1797854520000` (migration `0033_project_maps`, committed `039da99`) and
+this file is now X1 only.
 
 ## 0. Measured today (why X1 needs work)
 
@@ -109,29 +105,14 @@ Implement H2 from `1797854520000`.
    one loads/scrolls to it (the message is fetched with the session
    on open).
 
-## 4. Phase 4 — H2 bundling (spec lives in 1797854520000)
-
-- H2 (cached project map per project root) **landed** per plan
-  `1797854520000` phase 2 — migration `0033_project_maps`,
-  `GET /api/sandboxes/:id/project-map?repo=<dest>` + `…/project-maps`,
-  compact maps injected into run LLM prompts.
-- Only coordination point: **migration numbering**. `0029` (worktree),
-  `0030` (`require_green_ci`), `0031` (`run_events`), `0032`
-  (`chat_tool_events`) and `0033` (`project_maps`, H2) are taken, so
-  X1's archive migration takes the next free number (`0034`).
-- No other interface: X1 touches `chat/` + `documents/routes.rs` +
-  `app-sidebar.js`; H2 touches `sandboxes/` + `nagent-support` +
-  `local_exec`. They can land as two commits in either order.
-
-## 5. Phasing
+## 4. Phasing
 
 | Phase | Content | Effort | Depends on |
 | --- | --- | --- | --- |
-| 1 | migration `0034` + repo methods + 3 route extensions + unit tests (both engines) | S–M | none |
+| 1 | migration `0034` (`0032` = `chat_tool_events`, `0033` = `project_maps` are taken) + repo methods + 3 route extensions + unit tests (both engines) | S–M | none |
 | 2 | sidebar search input + archive/unarchive UI | S–M | phase 1 |
 | 3 | in-session filter bar + server full-history search | S | phase 1 (server part), 1791234616248 A4 for the UX pattern |
-| 4 | H2 per plan `1797854520000` | M | none (numbering note above) |
-| 5 | docs (`docs/ui_features.md` §4.1, `docs/architecture.md` chat routes) + e2e | S | phases 1–3 |
+| 4 | docs (`docs/ui_features.md` §4.1, `docs/architecture.md` chat routes) + e2e | S | phases 1–3 |
 
 ## 6. Invariants (never regress)
 
@@ -165,5 +146,3 @@ Implement H2 from `1797854520000`.
    (`chat_sessions.rs:121`) so a scheduled run does not resume an
    archived chat? (Recommend: yes — one-line filter, but verify no
    scheduler test depends on it.)
-4. H2 cache in DB (`0030`) vs in-memory `ttl_map` — already decided
-   "recommend DB" in `1797854520000` §6.1; confirm at implementation.
