@@ -518,6 +518,14 @@ lines containing `error` / `failed` / `panicked` (capped), and the
 tail of the output — while the raw payload stays available to the human
 (`content_llm` records exactly what the model received).
 
+The same cap is applied **server-side to the client-sent history**:
+the browser re-sends the full `messages` array on every turn, so
+`llm/proxy.rs` rewrites any incoming `role: "tool"` string `content`
+over `tool_prompt_max_chars` through the same summarizer before
+forwarding (`summarize_client_tool_history` in `llm/tool_output.rs`).
+Without this, a dev session with a few large `local_exec` outputs
+exceeds the model's context window on the next turn.
+
 The summarizer is a non-streaming request to the same model with
 `tools` stripped and `max_tokens = compact_summary_max_tokens`. Its
 system prompt requires verbatim preservation of file paths, commands,

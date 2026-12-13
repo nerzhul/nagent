@@ -58,6 +58,48 @@ fn summarize(tool_name: &str, payload: &str) -> String {
     out
 }
 
+/// Rewrite the `content` of client-sent `role: "tool"` history
+/// messages that exceed `tool_prompt_max_chars`, so the next turn's
+/// prompt does not re-carry raw tool output (the client re-sends the
+/// full history every turn — see roadmap §1.2 pain point 1). In-loop
+/// results are already summarized by the tool loop; this covers only
+/// the history the client sends back. Non-string `content` (multimodal
+/// arrays) is left untouched. Returns the number of rewritten
+/// messages. The input is untrusted (AGENTS.md §6): same rules as
+/// in-loop results.
+pub(crate) fn summarize_client_tool_history(
+    body: &mut serde_json::Value,
+    cfg: &LlmConfig,
+) -> usize {
+    if !cfg.tool_prompt_summarize {
+        return 0;
+    }
+    let Some(messages) = body.get_mut("messages").and_then(|m| m.as_array_mut()) else {
+        return 0;
+    };
+    let mut rewritten = 0;
+    for m in messages.iter_mut() {
+        if m.get("role").and_then(|r| r.as_str()) != Some("tool") {
+            continue;
+        }
+        let Some(content) = m.get("content").and_then(|c| c.as_str()) else {
+            continue;
+        };
+        if content.chars().count() <= cfg.tool_prompt_max_chars as usize {
+            continue;
+        }
+        let name = m
+            .get("name")
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .to_string();
+        let summarized = llm_visible_tool_content(&name, content, cfg);
+        m["content"] = serde_json::Value::String(summarized);
+        rewritten += 1;
+    }
+    rewritten
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +149,41 @@ mod tests {
         let c = cfg(true, 10);
         let exact = "a".repeat(10);
         assert_eq!(llm_visible_tool_content("t", &exact, &c), exact);
+    }
+
+    #[test]
+    fn client_history_tool_messages_over_cap_are_summarized() {
+        let c = cfg(true, 100);
+        let big = "y".repeat(500);
+        let mut body = serde_json::json!({
+            "messages": [
+                { "role": "user", "content": "run the tests" },
+                { "role": "assistant", "content": null, "tool_calls": [{ "id": "t1" }] },
+                { "role": "tool", "tool_call_id": "t1", "name": "local_exec", "content": big },
+                { "role": "tool", "tool_call_id": "t2", "name": "local_read_file", "content": "small" },
+                { "role": "tool", "tool_call_id": "t3", "content": [{ "type": "text" }] },
+                { "role": "user", "content": "and now?" },
+            ]
+        });
+        let n = summarize_client_tool_history(&mut body, &c);
+        assert_eq!(n, 1);
+        let msgs = body["messages"].as_array().unwrap();
+        let summarized = msgs[2]["content"].as_str().unwrap();
+        assert!(summarized.contains("[tool output summarized: local_exec"));
+        assert!(!summarized.contains(&"y".repeat(500)));
+        assert_eq!(msgs[3]["content"], "small");
+        assert!(msgs[4]["content"].is_array());
+    }
+
+    #[test]
+    fn client_history_kill_switch_leaves_everything() {
+        let c = cfg(false, 10);
+        let mut body = serde_json::json!({
+            "messages": [
+                { "role": "tool", "tool_call_id": "t1", "name": "local_exec", "content": "z".repeat(500) },
+            ]
+        });
+        assert_eq!(summarize_client_tool_history(&mut body, &c), 0);
+        assert_eq!(body["messages"][0]["content"].as_str().unwrap().len(), 500);
     }
 }

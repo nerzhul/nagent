@@ -68,15 +68,12 @@ ports), `1797897660000` (X1 session search/archive), `1797854640000`
 
 ### 1.2 Open pain points
 
-1. **Context leak on every turn (worst):** the client stores full tool
-   output in history (`chat/tools.js`) and `toWireMessages`
-   (`chat-fork-core.js`) re-sends `role:"tool"` content verbatim each
-   turn; only in-loop results get `llm_visible_tool_content`. A dev
-   session with a few `cargo test` outputs re-sends tens of KiB per
-   turn and blows the local model's window (observed: 182k prompt vs
-   131k window, hard 400 — reactive `shrink_history` cannot recover
-   because the kept units still carry huge tool messages). Fixes:
-   proxy-side rewrite of client-sent tool content (quick win) then
+1. **Context leak on every turn (mostly fixed):** the client stores full
+   tool output in history (`chat/tools.js`) and `toWireMessages`
+   (`chat-fork-core.js`) re-sends `role:"tool"` content each turn; the
+   proxy now caps oversized client-sent tool messages server-side
+   (`summarize_client_tool_history`, P0-1 done). Residual: the client
+   still re-sends everything under the cap, and the durable fix is the
    L7 server-side rebuild.
 2. Sibling tool calls of a gated round are dropped without any UI
    signal (the tool loop parks on the first gated call and leaves the
@@ -319,7 +316,7 @@ turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Why now | Effort |
 | --- | --- | --- | --- |
-| **P0-1** | Context leak quick win: in `llm/proxy.rs`, rewrite client-sent `role:"tool"` `content` through `llm_visible_tool_content` before forwarding (untrusted input, same rules as in-loop results) | Kills the observed 182k-vs-131k hard 400 today; makes reactive `shrink_history` effective again | S |
+| ~~P0-1~~ | Context leak quick win — **done**: `summarize_client_tool_history` in `llm/tool_output.rs` rewrites client-sent `role:"tool"` content over the cap in `llm/proxy.rs` before round 0 | Killed the 182k-vs-131k hard 400; reactive `shrink_history` effective again | S |
 | **P0-2** | N5 dropped-sibling warning on the approval card (+ `decision: "dropped"` history rows) | Daily leverage in the chat, the main surface | S |
 | **P1-1** | L7 server-side LLM context rebuild: persist `role:"tool"` rows + assistant `tool_calls`, rebuild the loop context from `chat_messages` instead of the client body | Durable fix for the leak; unblocks `output.chat_session` (§3.3 item 5) | M |
 | **P1-2** | W1 chat-session worktrees (`1797899000000`) | Isolated per-session work in chat — the base of local agentic dev | M |

@@ -20,7 +20,7 @@ use secrecy::ExposeSecret;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::agents::{AgentRegistry, AgentRegistryNewtype, ResolverSecretSource};
 use crate::config::LlmConfig;
@@ -587,6 +587,20 @@ pub async fn chat_completions(
         Some((new_body, frames)) => (new_body, frames),
         None => (forward_body, Vec::new()),
     };
+
+    // Roadmap P0-1: the client re-sends the full history every turn,
+    // including raw `role: "tool"` output; cap those messages server-side
+    // (same summarizer as in-loop results) so a dev session with big
+    // build logs does not blow the model's context window. Untrusted
+    // input, same rules as in-loop results (AGENTS.md §6).
+    let summarized_tools =
+        crate::llm::tool_output::summarize_client_tool_history(&mut body_for_loop, &cfg);
+    if summarized_tools > 0 {
+        info!(
+            summarized_tools,
+            "chat: summarized oversized client-sent tool history before round 0"
+        );
+    }
 
     // Plan 1796922474025 phase 1: server-side turn persistence. With
     // a bound chat session and the messages subsystem wired, upsert

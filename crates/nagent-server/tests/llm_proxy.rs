@@ -2118,3 +2118,50 @@ async fn context_400_on_round_zero_surfaces_typed_error() {
         "only the extracted message may cross, not the upstream envelope: {encoded}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proxy_summarizes_oversized_client_tool_history_before_forwarding() {
+    let (_upstream_url, _on_headers, on_body) = spawn_capturing_upstream(sse_body(&["ok"])).await;
+    let (chat_url, _) = start_test_server_with_llm(_upstream_url, None).await;
+
+    let big = "x".repeat(20_000);
+    let body = serde_json::json!({
+        "messages": [
+            { "role": "user", "content": "run tests" },
+            { "role": "assistant", "content": null,
+              "tool_calls": [
+                { "id": "call-1", "type": "function", "function": { "name": "local_exec" } },
+                { "id": "call-2", "type": "function", "function": { "name": "local_read_file" } },
+              ] },
+            { "role": "tool", "tool_call_id": "call-1", "name": "local_exec", "content": big },
+            { "role": "tool", "tool_call_id": "call-2", "name": "local_read_file", "content": "small file" },
+            { "role": "user", "content": "what failed?" },
+        ],
+        "stream": true,
+        "model": "llama3.1",
+    });
+    let resp = reqwest::Client::new()
+        .post(format!("{chat_url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .expect("post chat");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let _ = resp.bytes().await;
+
+    let captured = on_body.lock().await.take().expect("captured body");
+    let messages = captured["messages"].as_array().expect("messages array");
+    let tool_msgs: Vec<&Value> = messages.iter().filter(|m| m["role"] == "tool").collect();
+    assert_eq!(tool_msgs.len(), 2);
+    let big_out = tool_msgs[0]["content"].as_str().expect("string content");
+    assert!(
+        big_out.contains("[tool output summarized: local_exec"),
+        "oversized tool history must be summarized, got {big_out:.120}"
+    );
+    assert!(
+        !big_out.contains(&"x".repeat(20_000)),
+        "raw 20k payload must not reach the upstream"
+    );
+    assert_eq!(tool_msgs[1]["content"], "small file");
+}
