@@ -66,6 +66,13 @@ fn missing_field(field: &str) -> AgentError {
     ))
 }
 
+crate::agents::agent_descriptor!(
+    DeleteEventAgent,
+    "caldav_delete_event",
+    "caldav-agent",
+    |cfgs, _pool| { Ok(Box::new(DeleteEventAgent::new(cfgs.caldav.clone(),))) }
+);
+
 #[async_trait]
 impl Agent for DeleteEventAgent {
     fn name(&self) -> &str {

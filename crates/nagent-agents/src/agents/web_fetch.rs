@@ -123,6 +123,13 @@ fn egress_config_for(cfg: &WebFetchAgentConfig) -> EgressConfig {
     web_egress_config(cfg)
 }
 
+crate::agents::agent_descriptor!(WebFetchAgent, "web_fetch", "web-agent", |cfgs, pool| {
+    Ok(Box::new(WebFetchAgent::with_pool(
+        pool.strict(),
+        cfgs.web_fetch.clone(),
+    )))
+});
+
 #[async_trait]
 impl Agent for WebFetchAgent {
     fn name(&self) -> &str {

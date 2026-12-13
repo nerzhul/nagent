@@ -23,6 +23,17 @@ impl SearchStoriesAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    SearchStoriesAgent,
+    "shortcut_search_stories",
+    "shortcut-agent",
+    |cfgs, pool| {
+        Ok(Box::new(SearchStoriesAgent::new(
+            crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for SearchStoriesAgent {
     fn name(&self) -> &str {

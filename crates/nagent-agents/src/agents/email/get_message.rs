@@ -42,6 +42,19 @@ impl GetMessageAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    GetMessageAgent,
+    "email_get_message",
+    "email-agent",
+    |cfgs, _pool| {
+        Ok(Box::new(GetMessageAgent::new(
+            std::sync::Arc::new(cfgs.email.clone()),
+            None,
+            cfgs.email.imap_allowlist.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for GetMessageAgent {
     fn name(&self) -> &str {

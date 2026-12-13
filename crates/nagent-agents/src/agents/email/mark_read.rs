@@ -42,6 +42,19 @@ impl MarkReadAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    MarkReadAgent,
+    "email_mark_read",
+    "email-agent",
+    |cfgs, _pool| {
+        Ok(Box::new(MarkReadAgent::new(
+            std::sync::Arc::new(cfgs.email.clone()),
+            None,
+            cfgs.email.imap_allowlist.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for MarkReadAgent {
     fn name(&self) -> &str {

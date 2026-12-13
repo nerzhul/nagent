@@ -38,6 +38,17 @@ impl GetJobLogAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    GetJobLogAgent,
+    "github_get_job_log",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(GetJobLogAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for GetJobLogAgent {
     fn name(&self) -> &str {

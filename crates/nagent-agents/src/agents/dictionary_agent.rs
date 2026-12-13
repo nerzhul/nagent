@@ -108,6 +108,18 @@ fn egress_config_for(cfg: &DictionaryAgentConfig) -> EgressConfig {
     )
 }
 
+crate::agents::agent_descriptor!(
+    DictionaryAgent,
+    "dictionary",
+    "dictionary-agent",
+    |cfgs, pool| {
+        Ok(Box::new(DictionaryAgent::with_shared_pool(
+            pool.public(),
+            cfgs.dictionary.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for DictionaryAgent {
     fn name(&self) -> &str {

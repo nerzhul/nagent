@@ -23,6 +23,17 @@ impl ListTeamsAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ListTeamsAgent,
+    "shortcut_list_teams",
+    "shortcut-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListTeamsAgent::new(
+            crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListTeamsAgent {
     fn name(&self) -> &str {

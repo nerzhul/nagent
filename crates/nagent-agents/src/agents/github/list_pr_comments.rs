@@ -26,6 +26,17 @@ impl ListPrCommentsAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ListPrCommentsAgent,
+    "github_list_pr_comments",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListPrCommentsAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListPrCommentsAgent {
     fn name(&self) -> &str {

@@ -21,6 +21,12 @@ impl GetPrAgent {
     }
 }
 
+crate::agents::agent_descriptor!(GetPrAgent, "github_get_pr", "github-agent", |cfgs, pool| {
+    Ok(Box::new(GetPrAgent::new(
+        crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+    )))
+});
+
 #[async_trait]
 impl Agent for GetPrAgent {
     fn name(&self) -> &str {

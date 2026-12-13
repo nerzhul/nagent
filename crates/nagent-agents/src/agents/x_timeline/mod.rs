@@ -198,6 +198,13 @@ struct ClientCreds {
     client_secret: Option<String>,
 }
 
+crate::agents::agent_descriptor!(XTimelineAgent, "x_timeline", "x-agent", |cfgs, pool| {
+    Ok(Box::new(XTimelineAgent::new(
+        cfgs.x_timeline.clone(),
+        pool.public(),
+    )))
+});
+
 #[async_trait]
 impl Agent for XTimelineAgent {
     fn name(&self) -> &str {

@@ -53,6 +53,24 @@ impl WriteFileAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    WriteFileAgent,
+    "local_write_file",
+    "local-write-agent",
+    |cfgs, _pool| {
+        // Plan 1796759253278: the local_* tools also register
+        // when [sandboxes] is enabled with empty allowed_roots —
+        // they then only work inside an active per-user sandbox.
+        if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+            return Err(
+                        "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                            .into(),
+                    );
+        }
+        Ok(Box::new(WriteFileAgent::from_config(cfgs.local_fs.clone())))
+    }
+);
+
 #[async_trait]
 impl Agent for WriteFileAgent {
     fn name(&self) -> &str {

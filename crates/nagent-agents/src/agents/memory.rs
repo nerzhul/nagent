@@ -67,6 +67,42 @@ impl MemoryStoreAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    MemoryStoreAgent,
+    "memory_store",
+    "memory-agent",
+    |cfgs, _pool| { Ok(Box::new(MemoryStoreAgent::from_config(cfgs.memory.clone()))) }
+);
+
+crate::agents::agent_descriptor!(
+    MemoryRecallAgent,
+    "memory_recall",
+    "memory-agent",
+    |cfgs, _pool| {
+        Ok(Box::new(MemoryRecallAgent::from_config(
+            cfgs.memory.clone(),
+        )))
+    }
+);
+
+crate::agents::agent_descriptor!(
+    MemoryListAgent,
+    "memory_list",
+    "memory-agent",
+    |cfgs, _pool| { Ok(Box::new(MemoryListAgent::from_config(cfgs.memory.clone(),))) }
+);
+
+crate::agents::agent_descriptor!(
+    MemoryForgetAgent,
+    "memory_forget",
+    "memory-agent",
+    |cfgs, _pool| {
+        Ok(Box::new(MemoryForgetAgent::from_config(
+            cfgs.memory.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for MemoryStoreAgent {
     fn name(&self) -> &str {

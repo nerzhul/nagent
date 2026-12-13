@@ -52,6 +52,21 @@ impl FindFileAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    FindFileAgent,
+    "local_find",
+    "local-fs-agent",
+    |cfgs, _pool| {
+        if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+            return Err(
+                        "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                            .into(),
+                    );
+        }
+        Ok(Box::new(FindFileAgent::from_config(cfgs.local_fs.clone())))
+    }
+);
+
 #[async_trait]
 impl Agent for FindFileAgent {
     fn name(&self) -> &str {

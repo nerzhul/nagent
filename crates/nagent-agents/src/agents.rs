@@ -1369,8 +1369,12 @@ pub struct AgentSummary {
 // 2. add the agent's per-feature config to `crate::config::AgentConfigs`,
 // 3. add the agent's `mod <name>;` declaration (cargo-feature gated)
 //    to the sub-modules section below,
-// 4. add one `AgentDescriptor` entry to [`AGENT_DESCRIPTORS`],
-// 5. add the new agent's feature to the crate's `[features]` section
+// 4. in the agent's own file, call [`agent_descriptor`] with the
+//    agent type, its id, its cargo feature and its build closure —
+//    this defines `Type::DESCRIPTOR`,
+// 5. add one `Type::DESCRIPTOR` line (with its `#[cfg(feature)]`)
+//    to [`AGENT_DESCRIPTORS`] below,
+// 6. add the new agent's feature to the crate's `[features]` section
 //    in `Cargo.toml` and to the `all-agents` meta-feature.
 //
 // The descriptor's `build` closure is invoked by
@@ -1389,8 +1393,41 @@ pub type AgentBuildError = Box<dyn std::error::Error + Send + Sync>;
 pub type AgentBuildFn =
     fn(&crate::config::AgentConfigs, &EgressPool) -> Result<Box<dyn Agent>, AgentBuildError>;
 
-/// Factory + identity for one agent. Constructed inline by
-/// [`AGENT_DESCRIPTORS`] so the entry has no allocation cost.
+/// Defines an agent's registration descriptor next to its own
+/// `impl Agent` block: the agent owns its id, cargo feature and
+/// build closure, and [`AGENT_DESCRIPTORS`] only references
+/// `Type::DESCRIPTOR`.
+macro_rules! agent_descriptor {
+    ($agent:ident, $id:literal, $feature:literal, |$cfgs:ident, $pool:ident| $body:block) => {
+        agent_descriptor! { $agent, DESCRIPTOR, $id, $feature, |$cfgs, $pool| $body }
+    };
+    ($agent:ident, $desc:ident, $id:literal, $feature:literal, |$cfgs:ident, $pool:ident| $body:block) => {
+        impl $agent {
+            pub const $desc: $crate::agents::AgentDescriptor = {
+                fn build(
+                    $cfgs: &$crate::config::AgentConfigs,
+                    $pool: &$crate::egress::EgressPool,
+                ) -> ::std::result::Result<
+                    ::std::boxed::Box<dyn $crate::agents::Agent>,
+                    $crate::agents::AgentBuildError,
+                > {
+                    $body
+                }
+                $crate::agents::AgentDescriptor {
+                    id: $id,
+                    feature: $feature,
+                    build,
+                }
+            };
+        }
+    };
+}
+pub(crate) use agent_descriptor;
+
+/// Factory + identity for one agent. Owned by the agent itself as
+/// `Type::DESCRIPTOR` (see the `agent_descriptor` macro);
+/// [`AGENT_DESCRIPTORS`] only references those consts, so each
+/// entry has no allocation cost.
 pub struct AgentDescriptor {
     /// Agent id. Must match the `Agent::name()` of the
     /// constructed instance — the LLM tool loop uses it as the
@@ -1410,113 +1447,33 @@ pub struct AgentDescriptor {
     pub build: AgentBuildFn,
 }
 
-/// Static factory table. Walked by
-/// [`AgentRegistry::from_config`]; every entry is gated by its
+/// Static registry of every agent's own `DESCRIPTOR` const. Walked
+/// by [`AgentRegistry::from_config`]; every entry is gated by its
 /// own cargo feature so a slim build drops the heavy machinery
 /// (one cargo feature per agent).
 pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     #[cfg(feature = "web-agent")]
-    AgentDescriptor {
-        id: "web_fetch",
-        feature: "web-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(web_fetch::WebFetchAgent::with_pool(
-                pool.strict(),
-                cfgs.web_fetch.clone(),
-            )))
-        },
-    },
+    web_fetch::WebFetchAgent::DESCRIPTOR,
     // Plan B5: `link_preview` rides on the same `web-agent`
     // feature, the same `WebFetchAgentConfig` knobs, and the
     // same strict egress pool as `web_fetch` — it only reads
     // the first 256 KiB and extracts OG/Twitter meta.
     #[cfg(feature = "web-agent")]
-    AgentDescriptor {
-        id: "link_preview",
-        feature: "web-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(link_preview::LinkPreviewAgent::with_pool(
-                pool.strict(),
-                cfgs.web_fetch.clone(),
-            )))
-        },
-    },
+    link_preview::LinkPreviewAgent::DESCRIPTOR,
     #[cfg(feature = "datetime-agent")]
-    AgentDescriptor {
-        id: "get_datetime",
-        feature: "datetime-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(datetime_agent::DateTimeAgent::from_config(
-                cfgs.datetime.clone(),
-            )))
-        },
-    },
+    datetime_agent::DateTimeAgent::DESCRIPTOR,
     #[cfg(feature = "weather-agent")]
-    AgentDescriptor {
-        id: "get_weather",
-        feature: "weather-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(weather_agent::WeatherAgent::with_shared_pool(
-                pool.public(),
-                cfgs.weather.clone(),
-            )))
-        },
-    },
+    weather_agent::WeatherAgent::DESCRIPTOR,
     #[cfg(feature = "stock-agent")]
-    AgentDescriptor {
-        id: "get_stock_quote",
-        feature: "stock-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(stock_agent::StockAgent::with_shared_pool(
-                pool.public(),
-                cfgs.stock.clone(),
-            )))
-        },
-    },
+    stock_agent::StockAgent::DESCRIPTOR,
     #[cfg(feature = "calculate-agent")]
-    AgentDescriptor {
-        id: "calculate",
-        feature: "calculate-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(calculate_agent::CalculateAgent::from_config(
-                cfgs.calculate.clone(),
-            )))
-        },
-    },
+    calculate_agent::CalculateAgent::DESCRIPTOR,
     #[cfg(feature = "unit-convert-agent")]
-    AgentDescriptor {
-        id: "unit_convert",
-        feature: "unit-convert-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(unit_convert_agent::UnitConvertAgent::new(
-                cfgs.unit_convert.clone(),
-            )))
-        },
-    },
+    unit_convert_agent::UnitConvertAgent::DESCRIPTOR,
     #[cfg(feature = "wikipedia-agent")]
-    AgentDescriptor {
-        id: "wikipedia",
-        feature: "wikipedia-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(wikipedia_agent::WikipediaAgent::with_shared_pool(
-                pool.public(),
-                cfgs.wikipedia.clone(),
-            )))
-        },
-    },
+    wikipedia_agent::WikipediaAgent::DESCRIPTOR,
     #[cfg(feature = "dictionary-agent")]
-    AgentDescriptor {
-        id: "dictionary",
-        feature: "dictionary-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(
-                dictionary_agent::DictionaryAgent::with_shared_pool(
-                    pool.public(),
-                    cfgs.dictionary.clone(),
-                ),
-            ))
-        },
-    },
+    dictionary_agent::DictionaryAgent::DESCRIPTOR,
     // Plan 1790963194218 + the B2 follow-up: the CalDAV plugin
     // ships five LLM tools (list / get / create / update /
     // delete). They share the same `CalDavAgentConfig` and the
@@ -1526,71 +1483,22 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // setup-only HTTP endpoint, so the LLM tool loop returns
     // "unknown tool" if it tries.
     #[cfg(feature = "caldav-agent")]
-    AgentDescriptor {
-        id: "caldav_list_events",
-        feature: "caldav-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(caldav::list_events::ListEventsAgent::new(
-                cfgs.caldav.clone(),
-            )))
-        },
-    },
+    caldav::list_events::ListEventsAgent::DESCRIPTOR,
     #[cfg(feature = "caldav-agent")]
-    AgentDescriptor {
-        id: "caldav_get_event",
-        feature: "caldav-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(caldav::get_event::GetEventAgent::new(
-                cfgs.caldav.clone(),
-            )))
-        },
-    },
+    caldav::get_event::GetEventAgent::DESCRIPTOR,
     #[cfg(feature = "caldav-agent")]
-    AgentDescriptor {
-        id: "caldav_create_event",
-        feature: "caldav-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(caldav::create_event::CreateEventAgent::new(
-                cfgs.caldav.clone(),
-            )))
-        },
-    },
+    caldav::create_event::CreateEventAgent::DESCRIPTOR,
     #[cfg(feature = "caldav-agent")]
-    AgentDescriptor {
-        id: "caldav_update_event",
-        feature: "caldav-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(caldav::update_event::UpdateEventAgent::new(
-                cfgs.caldav.clone(),
-            )))
-        },
-    },
+    caldav::update_event::UpdateEventAgent::DESCRIPTOR,
     #[cfg(feature = "caldav-agent")]
-    AgentDescriptor {
-        id: "caldav_delete_event",
-        feature: "caldav-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(caldav::delete_event::DeleteEventAgent::new(
-                cfgs.caldav.clone(),
-            )))
-        },
-    },
+    caldav::delete_event::DeleteEventAgent::DESCRIPTOR,
     // Plan 1790695073418: X timeline agent. Read-only v1; refresh
     // is handled inside the agent itself when X returns 401
     // (locked decision). The shared client is `pool.public()`
     // because `api.x.com` is a public host (with the agent's
     // `allowlist` enforcing exactly that host).
     #[cfg(feature = "x-agent")]
-    AgentDescriptor {
-        id: "x_timeline",
-        feature: "x-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(x_timeline::XTimelineAgent::new(
-                cfgs.x_timeline.clone(),
-                pool.public(),
-            )))
-        },
-    },
+    x_timeline::XTimelineAgent::DESCRIPTOR,
     // Plan 1791267136806 §2.3: four memory agents (memory_store /
     // memory_recall / memory_list / memory_forget). They share the
     // `MemoryAgentConfig` knob (currently just `recalled_top_k`)
@@ -1599,45 +1507,13 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // side). The agents themselves are stateless — every
     // store / recall / forget round-trips through the trait.
     #[cfg(feature = "memory-agent")]
-    AgentDescriptor {
-        id: "memory_store",
-        feature: "memory-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(memory::MemoryStoreAgent::from_config(
-                cfgs.memory.clone(),
-            )))
-        },
-    },
+    memory::MemoryStoreAgent::DESCRIPTOR,
     #[cfg(feature = "memory-agent")]
-    AgentDescriptor {
-        id: "memory_recall",
-        feature: "memory-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(memory::MemoryRecallAgent::from_config(
-                cfgs.memory.clone(),
-            )))
-        },
-    },
+    memory::MemoryRecallAgent::DESCRIPTOR,
     #[cfg(feature = "memory-agent")]
-    AgentDescriptor {
-        id: "memory_list",
-        feature: "memory-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(memory::MemoryListAgent::from_config(
-                cfgs.memory.clone(),
-            )))
-        },
-    },
+    memory::MemoryListAgent::DESCRIPTOR,
     #[cfg(feature = "memory-agent")]
-    AgentDescriptor {
-        id: "memory_forget",
-        feature: "memory-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(memory::MemoryForgetAgent::from_config(
-                cfgs.memory.clone(),
-            )))
-        },
-    },
+    memory::MemoryForgetAgent::DESCRIPTOR,
     // Plan 1796053196518 phase 2: the two skill meta-agents
     // (`load_skill` read-only / `save_skill` confirm-on-write). Both
     // are stateless — every call round-trips through
@@ -1645,27 +1521,9 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // (`SKILLS_ENABLED=false`) the build refuses so the registry
     // skips them (same warn-and-skip path as an invalid config).
     #[cfg(feature = "skills-agent")]
-    AgentDescriptor {
-        id: "load_skill",
-        feature: "skills-agent",
-        build: |cfgs, _pool| {
-            if !cfgs.skills.enabled {
-                return Err("skills subsystem disabled (SKILLS_ENABLED=false)".into());
-            }
-            Ok(Box::new(skills::LoadSkillAgent::new()))
-        },
-    },
+    skills::LoadSkillAgent::DESCRIPTOR,
     #[cfg(feature = "skills-agent")]
-    AgentDescriptor {
-        id: "save_skill",
-        feature: "skills-agent",
-        build: |cfgs, _pool| {
-            if !cfgs.skills.enabled {
-                return Err("skills subsystem disabled (SKILLS_ENABLED=false)".into());
-            }
-            Ok(Box::new(skills::SaveSkillAgent::new()))
-        },
-    },
+    skills::SaveSkillAgent::DESCRIPTOR,
     // Plan 1791317253718: `search_tools` meta-agent. The router
     // is wired post-construction by the server's boot path
     // (`AgentRegistry::wire_router`); the descriptor table only
@@ -1673,15 +1531,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // tool loop treats it like every other agent — the generic
     // `agents.get(&name)` dispatch is unchanged.
     #[cfg(feature = "tool-search-agent")]
-    AgentDescriptor {
-        id: "search_tools",
-        feature: "tool-search-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(tool_search::ToolSearchAgent::from_config(
-                cfgs.tool_search.clone(),
-            )))
-        },
-    },
+    tool_search::ToolSearchAgent::DESCRIPTOR,
     // Plan 1791566269874: IMAP/SMTP email agent family. v1 ships
     // five LLM tools (read + flag-set + send); the wire client
     // itself is a Phase 3-5 follow-up so the agents return a
@@ -1702,77 +1552,15 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // in this context")` so a caller that reaches them sees a
     // clear, actionable error instead of a silent success.
     #[cfg(feature = "email-agent")]
-    AgentDescriptor {
-        id: "email_list_inbox",
-        feature: "email-agent",
-        build: |cfgs, _pool| {
-            // IMAP-side agent: thread the IMAP allow-list so a
-            // permissive read posture cannot accidentally
-            // expose a write path. `imap: None` is the wire-
-            // layer placeholder (the descriptor-level factory
-            // cannot reach the per-user secret resolver; the
-            // server wires the real `EmailImapImpl` at boot).
-            Ok(Box::new(email::list_inbox::ListInboxAgent::new(
-                std::sync::Arc::new(cfgs.email.clone()),
-                None,
-                cfgs.email.imap_allowlist.clone(),
-            )))
-        },
-    },
+    email::list_inbox::ListInboxAgent::DESCRIPTOR,
     #[cfg(feature = "email-agent")]
-    AgentDescriptor {
-        id: "email_get_message",
-        feature: "email-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(email::get_message::GetMessageAgent::new(
-                std::sync::Arc::new(cfgs.email.clone()),
-                None,
-                cfgs.email.imap_allowlist.clone(),
-            )))
-        },
-    },
+    email::get_message::GetMessageAgent::DESCRIPTOR,
     #[cfg(feature = "email-agent")]
-    AgentDescriptor {
-        id: "email_search",
-        feature: "email-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(email::search::SearchAgent::new(
-                std::sync::Arc::new(cfgs.email.clone()),
-                None,
-                cfgs.email.imap_allowlist.clone(),
-            )))
-        },
-    },
+    email::search::SearchAgent::DESCRIPTOR,
     #[cfg(feature = "email-agent")]
-    AgentDescriptor {
-        id: "email_send",
-        feature: "email-agent",
-        build: |cfgs, _pool| {
-            // SMTP-side agent: thread the SMTP allow-list.
-            // The split from the IMAP list keeps an operator
-            // who only allows read access from a personal
-            // mailbox (e.g. `imap_allowlist = ["*"]` for
-            // any server) from accidentally exposing the
-            // corporate write path.
-            Ok(Box::new(email::send::SendAgent::new(
-                std::sync::Arc::new(cfgs.email.clone()),
-                None,
-                cfgs.email.smtp_allowlist.clone(),
-            )))
-        },
-    },
+    email::send::SendAgent::DESCRIPTOR,
     #[cfg(feature = "email-agent")]
-    AgentDescriptor {
-        id: "email_mark_read",
-        feature: "email-agent",
-        build: |cfgs, _pool| {
-            Ok(Box::new(email::mark_read::MarkReadAgent::new(
-                std::sync::Arc::new(cfgs.email.clone()),
-                None,
-                cfgs.email.imap_allowlist.clone(),
-            )))
-        },
-    },
+    email::mark_read::MarkReadAgent::DESCRIPTOR,
     // Plan 1795597719368: ten read-only GitHub tools. All share
     // the `GithubAgentConfig` and drain the shared
     // `pool.public()` client; each descriptor builds its own
@@ -1780,295 +1568,73 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // tools (create issue / PR / comment) are deliberately NOT
     // registered — the tool loop returns "unknown tool".
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_me",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::me::MeAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::me::MeAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_list_repos",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::list_repos::ListReposAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::list_repos::ListReposAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_get_repo",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::get_repo::GetRepoAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::get_repo::GetRepoAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_list_issues",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::list_issues::ListIssuesAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::list_issues::ListIssuesAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_get_issue",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::get_issue::GetIssueAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::get_issue::GetIssueAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_list_prs",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::list_prs::ListPrsAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::list_prs::ListPrsAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_get_pr",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::get_pr::GetPrAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::get_pr::GetPrAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_list_notifications",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(
-                github::list_notifications::ListNotificationsAgent::new(github::GithubClient::new(
-                    cfgs.github.clone(),
-                    pool.public(),
-                )),
-            ))
-        },
-    },
+    github::list_notifications::ListNotificationsAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_search_issues",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::search_issues::SearchIssuesAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::search_issues::SearchIssuesAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_read_file",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::read_file::ReadFileAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::read_file::ReadFileAgent::DESCRIPTOR,
     // Plan 1795793328177: `github_list_accounts` — vault-only
     // account discovery (name / username / scopes / is_default,
     // never tokens) so the LLM can pick an `account` argument
     // for the other `github_*` tools.
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_list_accounts",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::list_accounts::ListAccountsAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::list_accounts::ListAccountsAgent::DESCRIPTOR,
     // Plan 1795894436141 §1: nine more read-only tools for
     // real project analysis — PR files / diff / commits /
     // reviews / comments, repo tree, code search, org repos,
     // commit detail. Same config, same shared pool, same
     // per-call confirmation posture as the eleven above.
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_get_pr_files",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::get_pr_files::GetPrFilesAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::get_pr_files::GetPrFilesAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_get_pr_diff",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::get_pr_diff::GetPrDiffAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::get_pr_diff::GetPrDiffAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_list_pr_commits",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::list_pr_commits::ListPrCommitsAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::list_pr_commits::ListPrCommitsAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_list_pr_reviews",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::list_pr_reviews::ListPrReviewsAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::list_pr_reviews::ListPrReviewsAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_list_pr_comments",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(
-                github::list_pr_comments::ListPrCommentsAgent::new(github::GithubClient::new(
-                    cfgs.github.clone(),
-                    pool.public(),
-                )),
-            ))
-        },
-    },
+    github::list_pr_comments::ListPrCommentsAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_get_repo_tree",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::get_repo_tree::GetRepoTreeAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::get_repo_tree::GetRepoTreeAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_search_code",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::search_code::SearchCodeAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::search_code::SearchCodeAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_list_org_repos",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::list_org_repos::ListOrgReposAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::list_org_repos::ListOrgReposAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_get_commit",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::get_commit::GetCommitAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::get_commit::GetCommitAgent::DESCRIPTOR,
     // Plan 1796022909851 gap G2: CI observability (read-only,
     // `actions:read` scope) so the dev loop can read its own CI
     // failures.
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_list_workflow_runs",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(
-                github::list_workflow_runs::ListWorkflowRunsAgent::new(github::GithubClient::new(
-                    cfgs.github.clone(),
-                    pool.public(),
-                )),
-            ))
-        },
-    },
+    github::list_workflow_runs::ListWorkflowRunsAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_get_job_log",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::get_job_log::GetJobLogAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::get_job_log::GetJobLogAgent::DESCRIPTOR,
     // Plan 1796658886857 §4.2 P1-2: the scope-limited write tools.
     // Confirm-on-write, never L3 (`allow_session_override` = false),
     // and `github_create_pr` is hardcoded to draft — the agent never
     // opens a mergeable PR and never pushes (AGENTS.md §7).
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_create_issue",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::create_issue::CreateIssueAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::create_issue::CreateIssueAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_create_issue_comment",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(
-                github::create_comment::CreateIssueCommentAgent::issue(github::GithubClient::new(
-                    cfgs.github.clone(),
-                    pool.public(),
-                )),
-            ))
-        },
-    },
+    github::create_comment::CreateIssueCommentAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_add_pr_comment",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(
-                github::create_comment::CreateIssueCommentAgent::pull_request(
-                    github::GithubClient::new(cfgs.github.clone(), pool.public()),
-                ),
-            ))
-        },
-    },
+    github::create_comment::CreateIssueCommentAgent::DESCRIPTOR_PR,
     #[cfg(feature = "github-agent")]
-    AgentDescriptor {
-        id: "github_create_pr",
-        feature: "github-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(github::create_pr::CreatePrAgent::new(
-                github::GithubClient::new(cfgs.github.clone(), pool.public()),
-            )))
-        },
-    },
+    github::create_pr::CreatePrAgent::DESCRIPTOR,
     // Plan 1795597719369: the read-only Shortcut tools plus
     // `shortcut_list_teams` / `shortcut_list_templates` (local
     // vault read) / `shortcut_create_story` (the first write
@@ -2079,140 +1645,37 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // `nagent-shortcut` but no `shortcut_add_comment` agent is
     // registered yet — the tool loop returns "unknown tool".
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_me",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::me::MeAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::me::MeAgent::DESCRIPTOR,
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_list_workflows",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::list_workflows::ListWorkflowsAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::list_workflows::ListWorkflowsAgent::DESCRIPTOR,
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_list_projects",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::list_projects::ListProjectsAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::list_projects::ListProjectsAgent::DESCRIPTOR,
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_list_epics",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::list_epics::ListEpicsAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::list_epics::ListEpicsAgent::DESCRIPTOR,
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_get_epic",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::get_epic::GetEpicAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::get_epic::GetEpicAgent::DESCRIPTOR,
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_list_iterations",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(
-                shortcut::list_iterations::ListIterationsAgent::new(shortcut::ShortcutClient::new(
-                    cfgs.shortcut.clone(),
-                    pool.public(),
-                )),
-            ))
-        },
-    },
+    shortcut::list_iterations::ListIterationsAgent::DESCRIPTOR,
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_search_stories",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::search_stories::SearchStoriesAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::search_stories::SearchStoriesAgent::DESCRIPTOR,
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_list_backlog",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::list_backlog::ListBacklogAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::list_backlog::ListBacklogAgent::DESCRIPTOR,
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_get_story",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::get_story::GetStoryAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::get_story::GetStoryAgent::DESCRIPTOR,
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_list_labels",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::list_labels::ListLabelsAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::list_labels::ListLabelsAgent::DESCRIPTOR,
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_list_teams",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::list_teams::ListTeamsAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::list_teams::ListTeamsAgent::DESCRIPTOR,
     // Local read of the per-user `story_templates` vault field —
     // no Shortcut API call, so no client is needed.
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_list_templates",
-        feature: "shortcut-agent",
-        build: |_cfgs, _pool| Ok(Box::new(shortcut::list_templates::ListTemplatesAgent::new())),
-    },
+    shortcut::list_templates::ListTemplatesAgent::DESCRIPTOR,
     // First Shortcut WRITE tool: POST /stories with template /
     // default_team / owner / auto-epic resolution. Strict
     // per-call confirmation; the session-wide override is
     // allowed (trait default).
     #[cfg(feature = "shortcut-agent")]
-    AgentDescriptor {
-        id: "shortcut_create_story",
-        feature: "shortcut-agent",
-        build: |cfgs, pool| {
-            Ok(Box::new(shortcut::create_story::CreateStoryAgent::new(
-                shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
-            )))
-        },
-    },
+    shortcut::create_story::CreateStoryAgent::DESCRIPTOR,
     // Plan 1795894436141 residual §2: the local-fs read-only
     // tools. Both are gated on the `local-fs-agent` feature AND
     // on a non-empty `allowed_roots` — an empty list disables
@@ -2220,78 +1683,16 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // skips the agents with a warning instead of exposing a
     // tool that could read the whole disk.
     #[cfg(feature = "local-fs-agent")]
-    AgentDescriptor {
-        id: "local_list_files",
-        feature: "local-fs-agent",
-        build: |cfgs, _pool| {
-            // Plan 1796759253278: the local_* tools also register
-            // when [sandboxes] is enabled with empty allowed_roots —
-            // they then only work inside an active per-user sandbox.
-            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
-                return Err(
-                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
-                        .into(),
-                );
-            }
-            Ok(Box::new(local_fs::ListFilesAgent::from_config(
-                cfgs.local_fs.clone(),
-            )))
-        },
-    },
+    local_fs::ListFilesAgent::DESCRIPTOR,
     #[cfg(feature = "local-fs-agent")]
-    AgentDescriptor {
-        id: "local_read_file",
-        feature: "local-fs-agent",
-        build: |cfgs, _pool| {
-            // Plan 1796759253278: the local_* tools also register
-            // when [sandboxes] is enabled with empty allowed_roots —
-            // they then only work inside an active per-user sandbox.
-            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
-                return Err(
-                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
-                        .into(),
-                );
-            }
-            Ok(Box::new(local_fs::ReadFileAgent::from_config(
-                cfgs.local_fs.clone(),
-            )))
-        },
-    },
+    local_fs::ReadFileAgent::DESCRIPTOR,
     // Plan 1796759253278 §3.7: `local_find` / `local_grep` — basename
     // glob search and literal content search, read-only, same
     // gating as the other local-fs tools.
     #[cfg(feature = "local-fs-agent")]
-    AgentDescriptor {
-        id: "local_find",
-        feature: "local-fs-agent",
-        build: |cfgs, _pool| {
-            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
-                return Err(
-                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
-                        .into(),
-                );
-            }
-            Ok(Box::new(local_fs::FindFileAgent::from_config(
-                cfgs.local_fs.clone(),
-            )))
-        },
-    },
+    local_fs::FindFileAgent::DESCRIPTOR,
     #[cfg(feature = "local-fs-agent")]
-    AgentDescriptor {
-        id: "local_grep",
-        feature: "local-fs-agent",
-        build: |cfgs, _pool| {
-            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
-                return Err(
-                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
-                        .into(),
-                );
-            }
-            Ok(Box::new(local_fs::GrepFileAgent::from_config(
-                cfgs.local_fs.clone(),
-            )))
-        },
-    },
+    local_fs::GrepFileAgent::DESCRIPTOR,
     // Roadmap P0-4: the sandboxed WRITE tools `local_write_file` /
     // `local_edit_file`, reusing the same FsSandbox confinement as
     // the read tools (writes to new targets go through
@@ -2301,88 +1702,21 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // fail-closed posture. Writes always require per-call
     // confirmation.
     #[cfg(feature = "local-write-agent")]
-    AgentDescriptor {
-        id: "local_write_file",
-        feature: "local-write-agent",
-        build: |cfgs, _pool| {
-            // Plan 1796759253278: the local_* tools also register
-            // when [sandboxes] is enabled with empty allowed_roots —
-            // they then only work inside an active per-user sandbox.
-            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
-                return Err(
-                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
-                        .into(),
-                );
-            }
-            Ok(Box::new(local_fs::WriteFileAgent::from_config(
-                cfgs.local_fs.clone(),
-            )))
-        },
-    },
+    local_fs::WriteFileAgent::DESCRIPTOR,
     #[cfg(feature = "local-write-agent")]
-    AgentDescriptor {
-        id: "local_edit_file",
-        feature: "local-write-agent",
-        build: |cfgs, _pool| {
-            // Plan 1796759253278: the local_* tools also register
-            // when [sandboxes] is enabled with empty allowed_roots —
-            // they then only work inside an active per-user sandbox.
-            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
-                return Err(
-                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
-                        .into(),
-                );
-            }
-            Ok(Box::new(local_fs::EditFileAgent::from_config(
-                cfgs.local_fs.clone(),
-            )))
-        },
-    },
+    local_fs::EditFileAgent::DESCRIPTOR,
     // Plan 1796759253278 §3.7: `local_delete_file` — delete one file
     // (dirs and symlinks refused), same write-feature gating as the
     // other write tools.
     #[cfg(feature = "local-write-agent")]
-    AgentDescriptor {
-        id: "local_delete_file",
-        feature: "local-write-agent",
-        build: |cfgs, _pool| {
-            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
-                return Err(
-                    "local-fs disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
-                        .into(),
-                );
-            }
-            Ok(Box::new(local_fs::DeleteFileAgent::from_config(
-                cfgs.local_fs.clone(),
-            )))
-        },
-    },
+    local_fs::DeleteFileAgent::DESCRIPTOR,
     // Plan 1796022909851 gap G1: `local_exec` — run ONE allowlisted
     // command (argv array, no shell) inside the same `allowed_roots`
     // sandbox. Gated on the `local-exec-agent` feature (part of
     // `all-agents`) AND on a non-empty `allowed_roots` (or
     // `[sandboxes]` enabled), same fail-closed posture as local-fs.
     #[cfg(feature = "local-exec-agent")]
-    AgentDescriptor {
-        id: "local_exec",
-        feature: "local-exec-agent",
-        build: |cfgs, _pool| {
-            // Plan 1796759253278: same relaxed gating as the fs
-            // tools — with [sandboxes] on, exec works inside an
-            // active sandbox even with empty allowed_roots.
-            if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
-                return Err(
-                    "local-exec disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
-                        .into(),
-                );
-            }
-            Ok(Box::new(local_exec::ExecAgent::from_config_with_sandbox(
-                cfgs.local_fs.clone(),
-                cfgs.local_exec.clone(),
-                cfgs.sandboxes.clone(),
-            )))
-        },
-    },
+    local_exec::ExecAgent::DESCRIPTOR,
 ];
 
 #[cfg(test)]

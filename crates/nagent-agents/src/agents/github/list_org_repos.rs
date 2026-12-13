@@ -45,6 +45,17 @@ fn parse_org(args: &Value) -> Result<String, AgentError> {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ListOrgReposAgent,
+    "github_list_org_repos",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListOrgReposAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListOrgReposAgent {
     fn name(&self) -> &str {

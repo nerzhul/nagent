@@ -22,6 +22,17 @@ impl GetRepoTreeAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    GetRepoTreeAgent,
+    "github_get_repo_tree",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(GetRepoTreeAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for GetRepoTreeAgent {
     fn name(&self) -> &str {

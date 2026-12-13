@@ -37,6 +37,17 @@ fn decode_content(content: &str) -> Result<String, AgentError> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+crate::agents::agent_descriptor!(
+    ReadFileAgent,
+    "github_read_file",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ReadFileAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ReadFileAgent {
     fn name(&self) -> &str {

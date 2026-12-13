@@ -54,6 +54,20 @@ impl SendAgent {
     }
 }
 
+crate::agents::agent_descriptor!(SendAgent, "email_send", "email-agent", |cfgs, _pool| {
+    // SMTP-side agent: thread the SMTP allow-list.
+    // The split from the IMAP list keeps an operator
+    // who only allows read access from a personal
+    // mailbox (e.g. `imap_allowlist = ["*"]` for
+    // any server) from accidentally exposing the
+    // corporate write path.
+    Ok(Box::new(SendAgent::new(
+        std::sync::Arc::new(cfgs.email.clone()),
+        None,
+        cfgs.email.smtp_allowlist.clone(),
+    )))
+});
+
 #[async_trait]
 impl Agent for SendAgent {
     fn name(&self) -> &str {

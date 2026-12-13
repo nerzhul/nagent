@@ -19,6 +19,17 @@ impl GetRepoAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    GetRepoAgent,
+    "github_get_repo",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(GetRepoAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for GetRepoAgent {
     fn name(&self) -> &str {

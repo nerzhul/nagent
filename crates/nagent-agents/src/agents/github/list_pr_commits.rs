@@ -21,6 +21,17 @@ impl ListPrCommitsAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ListPrCommitsAgent,
+    "github_list_pr_commits",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListPrCommitsAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListPrCommitsAgent {
     fn name(&self) -> &str {

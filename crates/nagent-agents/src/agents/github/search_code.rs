@@ -28,6 +28,17 @@ fn requires_repo_qualifier(query: &str) -> bool {
         .any(|tok| tok.starts_with("repo:") && tok.len() > "repo:".len())
 }
 
+crate::agents::agent_descriptor!(
+    SearchCodeAgent,
+    "github_search_code",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(SearchCodeAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for SearchCodeAgent {
     fn name(&self) -> &str {

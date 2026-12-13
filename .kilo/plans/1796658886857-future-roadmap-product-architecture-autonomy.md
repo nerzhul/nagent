@@ -1,6 +1,6 @@
 # nagent roadmap — product/UX, architecture, autonomy, dev harness
 
-Status: re-baselined 2026-12-11 against HEAD `1470480`. Backlog only:
+Status: re-baselined 2026-12-12 against HEAD `ddf4364`. Backlog only:
 every landed item is removed rather than kept as a trophy line.
 Originally written 2026-12-07 against `021b606` by four parallel analysis
 agents; this is the consolidated, pruned version.
@@ -68,15 +68,25 @@ ports), `1797897660000` (X1 session search/archive), `1797854640000`
 
 ### 1.2 Open pain points
 
-1. Sibling tool calls of a gated round are dropped without any UI
+1. **Context leak on every turn (worst):** the client stores full tool
+   output in history (`chat/tools.js`) and `toWireMessages`
+   (`chat-fork-core.js`) re-sends `role:"tool"` content verbatim each
+   turn; only in-loop results get `llm_visible_tool_content`. A dev
+   session with a few `cargo test` outputs re-sends tens of KiB per
+   turn and blows the local model's window (observed: 182k prompt vs
+   131k window, hard 400 — reactive `shrink_history` cannot recover
+   because the kept units still carry huge tool messages). Fixes:
+   proxy-side rewrite of client-sent tool content (quick win) then
+   L7 server-side rebuild.
+2. Sibling tool calls of a gated round are dropped without any UI
    signal (the tool loop parks on the first gated call and leaves the
    loop); the transcript does not mark them as dropped.
-2. Mobile patchwork remains outside Tasks/Blueprints: wrapping tab bar,
+3. Mobile patchwork remains outside Tasks/Blueprints: wrapping tab bar,
    no drawer, no `visualViewport`, hover-only actions.
-3. Theme is tracked twice (`store.ui.theme` mirroring
+4. Theme is tracked twice (`store.ui.theme` mirroring
    `window.__nagentTheme`); CalDAV/email/X have no dashboard; settings
    has no search.
-4. Settings export writes preferences, integrations, blueprints and
+5. Settings export writes preferences, integrations, blueprints and
    tasks only — schedules and skills are not covered.
 
 ### 1.3 UI backlog
@@ -100,10 +110,10 @@ ports), `1797897660000` (X1 session search/archive), `1797854640000`
 
 ## 2. Architecture
 
-### 2.1 Measured state (2026-12-11)
+### 2.1 Measured state (2026-12-12)
 
-- 11 crates, ~165k Rust LOC; **32 migration pairs**; 344 runtime
-  `sqlx::query`, 0 compile-time macros; 241 env-var names in
+- 11 crates, ~166k Rust LOC; **33 migration pairs** (latest `0033_project_maps`);
+  ~344 runtime `sqlx::query`, 0 compile-time macros; 241 env-var names in
   `config*`; **75** `AGENT_DESCRIPTORS` entries; **26** remaining
   `#[allow(dead_code)]`.
 - Release: `lto="thin"`, `codegen-units=1`, `strip`; `rust-embed` bakes
@@ -112,8 +122,13 @@ ports), `1797897660000` (X1 session search/archive), `1797854640000`
 - Frontend: 62 eager `<script>` tags; no root `deno.json`, no
   `vendor/MANIFEST.json`, no layering test.
 - God functions: `llm/proxy.rs` 1518 LOC with `chat_completions` at
-  `proxy.rs:86`; `llm/tool_loop.rs` 1850 LOC with `run_tool_loop`
+  `proxy.rs:86`; `llm/tool_loop.rs` ~1.9k LOC with `run_tool_loop`
   taking 23 positional parameters.
+- `local_fs` since `ddf4364`: one shared DFS walker with `.git` /
+  build-dir / `.gitignore` skips (`detect_project_dirs`), grep context
+  lines, `local_read_file` line window, `local_exec` head+tail on
+  over-cap output (16 KiB tail, `LOCAL_EXEC_OUTPUT_TAIL_BYTES`);
+  `local-exec-agent` + `local-write-agent` are now in `all-agents`.
 
 ### 2.2 Findings
 
@@ -298,23 +313,25 @@ fixtures carry no real data.
 
 ## 8. Ranked backlog (everything above, one list)
 
-Criterion: weekly productivity gain (for the nagent developer and for
-autonomous work done through nagent) ÷ effort. P0 = start now.
+Criterion, re-weighted 2026-12-12 toward **local agentic dev on small
+context windows**: tokens/context saved per dev session and wall-clock
+turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Why now | Effort |
 | --- | --- | --- | --- |
-| **P0-4** | N5 dropped-sibling warning on the approval card (+ `decision: "dropped"` history rows) | Daily leverage in the chat, the main surface | S |
-| **P1-2** | Config unification (drop `config/agents.rs` mirrors, ~2k LOC) | Fewer files to touch per agent/config knob | M |
-| **P1-3** | X1, X2 (read-only catalog), X8, X9 | Depth in the main panels | M |
-| **P1-5** | Dev loop v1: terminal `tool.github_create_pr` node + `[blueprints]` skill reference | The full autonomous dev loop, behind human checkpoints | L |
+| **P0-1** | Context leak quick win: in `llm/proxy.rs`, rewrite client-sent `role:"tool"` `content` through `llm_visible_tool_content` before forwarding (untrusted input, same rules as in-loop results) | Kills the observed 182k-vs-131k hard 400 today; makes reactive `shrink_history` effective again | S |
+| **P0-2** | N5 dropped-sibling warning on the approval card (+ `decision: "dropped"` history rows) | Daily leverage in the chat, the main surface | S |
+| **P1-1** | L7 server-side LLM context rebuild: persist `role:"tool"` rows + assistant `tool_calls`, rebuild the loop context from `chat_messages` instead of the client body | Durable fix for the leak; unblocks `output.chat_session` (§3.3 item 5) | M |
+| **P1-2** | W1 chat-session worktrees (`1797899000000`) | Isolated per-session work in chat — the base of local agentic dev | M |
+| **P1-3** | X1 (session search/archive), X2 (read-only catalog), X8, X9 | Depth in the main panels; X1 helps navigate long dev sessions | M |
+| **P1-4** | Config unification (drop `config/agents.rs` mirrors, ~2k LOC) | Fewer files to touch per agent/config knob | M |
+| **P1-5** | P1-7 seams: shared `nagent_support::rest`, `nagent-llm` extract, `ToolLoopCtx`, slim voice image (`1797854640000`) | Cleaner seams for everything after | M |
 | **P1-6** | Frontend globals removal, `useStatus`, lazy vendor, descriptor-driven confirmation policy | Smaller transfers, reviewable security policy | M |
-| **P1-7** | Shared `nagent_support::rest`, `nagent-llm` extract, `ToolLoopCtx`, slim voice image (`1797854640000`) | Cleaner seams for everything after | M |
-| **P1-8** | L7 server-side LLM context rebuild (persist `role: "tool"` rows + assistant `tool_calls`) | Unblocks `output.chat_session` and removes the client-supplied context | M |
+| **P1-7** | Dev loop v1: terminal `tool.github_create_pr` node + `[blueprints]` skill reference | The full autonomous dev loop, behind human checkpoints | L |
 | **P2-1** | §3.3: webhook→runs drain + polling monitors with cursors | Scale of autonomy beyond the daily loop | M |
 | **P3-1** | X5–X6, L1, L3–L6 (memory browser, documents tab, activity center, gallery, vision/maps, PWA, HA/translate) | Breadth once the core loop is solid | M each |
 | **P3-2** | H5, H8, H9, H10: intake→draft-PR loop (human-gated by default, optional per-task `auto_create_draft_pr`), observability, eval, checkpoint UI | End-to-end harness, measured | M–L |
 | **P3-3** | Axis-2 big bets: TS migration, trust-zone split, binary-size program, sqlx macros | Quarter-scale maintainability/security | L |
-| **P3-4** | W1 chat-session worktrees (`1797899000000`) | Needed for chat-driven multi-repo work | M |
 
 Out of scope by operator decision (2026-12-21): repo DX — Makefile
 dev-loop targets, CI gates, devcontainer, `docs/development.md`,

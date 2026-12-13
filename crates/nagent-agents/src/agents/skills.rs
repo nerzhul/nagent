@@ -73,6 +73,30 @@ impl LoadSkillAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    LoadSkillAgent,
+    "load_skill",
+    "skills-agent",
+    |cfgs, _pool| {
+        if !cfgs.skills.enabled {
+            return Err("skills subsystem disabled (SKILLS_ENABLED=false)".into());
+        }
+        Ok(Box::new(LoadSkillAgent::new()))
+    }
+);
+
+crate::agents::agent_descriptor!(
+    SaveSkillAgent,
+    "save_skill",
+    "skills-agent",
+    |cfgs, _pool| {
+        if !cfgs.skills.enabled {
+            return Err("skills subsystem disabled (SKILLS_ENABLED=false)".into());
+        }
+        Ok(Box::new(SaveSkillAgent::new()))
+    }
+);
+
 #[async_trait]
 impl Agent for LoadSkillAgent {
     fn name(&self) -> &str {

@@ -18,6 +18,17 @@ impl GetEpicAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    GetEpicAgent,
+    "shortcut_get_epic",
+    "shortcut-agent",
+    |cfgs, pool| {
+        Ok(Box::new(GetEpicAgent::new(
+            crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for GetEpicAgent {
     fn name(&self) -> &str {

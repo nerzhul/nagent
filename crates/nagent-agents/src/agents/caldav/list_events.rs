@@ -85,6 +85,13 @@ fn missing_field(field: &str) -> AgentError {
     ))
 }
 
+crate::agents::agent_descriptor!(
+    ListEventsAgent,
+    "caldav_list_events",
+    "caldav-agent",
+    |cfgs, _pool| { Ok(Box::new(ListEventsAgent::new(cfgs.caldav.clone(),))) }
+);
+
 #[async_trait]
 impl Agent for ListEventsAgent {
     fn name(&self) -> &str {

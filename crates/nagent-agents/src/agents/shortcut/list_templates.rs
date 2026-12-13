@@ -28,6 +28,13 @@ impl Default for ListTemplatesAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ListTemplatesAgent,
+    "shortcut_list_templates",
+    "shortcut-agent",
+    |_cfgs, _pool| { Ok(Box::new(ListTemplatesAgent::new())) }
+);
+
 #[async_trait]
 impl Agent for ListTemplatesAgent {
     fn name(&self) -> &str {

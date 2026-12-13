@@ -21,6 +21,17 @@ impl ListBacklogAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ListBacklogAgent,
+    "shortcut_list_backlog",
+    "shortcut-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListBacklogAgent::new(
+            crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListBacklogAgent {
     fn name(&self) -> &str {

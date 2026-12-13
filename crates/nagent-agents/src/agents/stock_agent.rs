@@ -223,6 +223,18 @@ fn egress_config_for(cfg: &StockAgentConfig) -> EgressConfig {
     )
 }
 
+crate::agents::agent_descriptor!(
+    StockAgent,
+    "get_stock_quote",
+    "stock-agent",
+    |cfgs, pool| {
+        Ok(Box::new(StockAgent::with_shared_pool(
+            pool.public(),
+            cfgs.stock.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for StockAgent {
     fn name(&self) -> &str {

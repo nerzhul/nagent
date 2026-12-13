@@ -39,6 +39,17 @@ fn project_epic(e: &Value) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(
+    ListEpicsAgent,
+    "shortcut_list_epics",
+    "shortcut-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListEpicsAgent::new(
+            crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListEpicsAgent {
     fn name(&self) -> &str {

@@ -41,6 +41,17 @@ fn project_repo(r: &Value) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(
+    ListReposAgent,
+    "github_list_repos",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListReposAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListReposAgent {
     fn name(&self) -> &str {

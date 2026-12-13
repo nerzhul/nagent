@@ -534,6 +534,28 @@ impl StreamCapture {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ExecAgent,
+    "local_exec",
+    "local-exec-agent",
+    |cfgs, _pool| {
+        // Plan 1796759253278: same relaxed gating as the fs
+        // tools — with [sandboxes] on, exec works inside an
+        // active sandbox even with empty allowed_roots.
+        if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
+            return Err(
+                        "local-exec disabled: [agents.local_fs].allowed_roots is empty and [sandboxes] is off"
+                            .into(),
+                    );
+        }
+        Ok(Box::new(ExecAgent::from_config_with_sandbox(
+            cfgs.local_fs.clone(),
+            cfgs.local_exec.clone(),
+            cfgs.sandboxes.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ExecAgent {
     fn name(&self) -> &str {

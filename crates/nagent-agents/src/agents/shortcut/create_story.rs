@@ -400,6 +400,17 @@ async fn auto_classify_epic(
     }
 }
 
+crate::agents::agent_descriptor!(
+    CreateStoryAgent,
+    "shortcut_create_story",
+    "shortcut-agent",
+    |cfgs, pool| {
+        Ok(Box::new(CreateStoryAgent::new(
+            crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for CreateStoryAgent {
     fn name(&self) -> &str {

@@ -39,6 +39,17 @@ fn project_pr(p: &Value) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(
+    ListPrsAgent,
+    "github_list_prs",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListPrsAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListPrsAgent {
     fn name(&self) -> &str {

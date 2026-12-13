@@ -32,6 +32,17 @@ impl CreateIssueAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    CreateIssueAgent,
+    "github_create_issue",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(CreateIssueAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for CreateIssueAgent {
     fn name(&self) -> &str {

@@ -55,6 +55,25 @@ impl ListInboxAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ListInboxAgent,
+    "email_list_inbox",
+    "email-agent",
+    |cfgs, _pool| {
+        // IMAP-side agent: thread the IMAP allow-list so a
+        // permissive read posture cannot accidentally
+        // expose a write path. `imap: None` is the wire-
+        // layer placeholder (the descriptor-level factory
+        // cannot reach the per-user secret resolver; the
+        // server wires the real `EmailImapImpl` at boot).
+        Ok(Box::new(ListInboxAgent::new(
+            std::sync::Arc::new(cfgs.email.clone()),
+            None,
+            cfgs.email.imap_allowlist.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListInboxAgent {
     fn name(&self) -> &str {

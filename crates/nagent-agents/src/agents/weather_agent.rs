@@ -162,6 +162,18 @@ fn egress_config_for(cfg: &WeatherAgentConfig) -> EgressConfig {
     )
 }
 
+crate::agents::agent_descriptor!(
+    WeatherAgent,
+    "get_weather",
+    "weather-agent",
+    |cfgs, pool| {
+        Ok(Box::new(WeatherAgent::with_shared_pool(
+            pool.public(),
+            cfgs.weather.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for WeatherAgent {
     fn name(&self) -> &str {

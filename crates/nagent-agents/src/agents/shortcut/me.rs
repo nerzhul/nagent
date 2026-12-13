@@ -22,6 +22,13 @@ impl MeAgent {
     }
 }
 
+crate::agents::agent_descriptor!(MeAgent, "shortcut_me", "shortcut-agent", |cfgs, pool| {
+    Ok(Box::new(MeAgent::new(ShortcutClient::new(
+        cfgs.shortcut.clone(),
+        pool.public(),
+    ))))
+});
+
 #[async_trait]
 impl Agent for MeAgent {
     fn name(&self) -> &str {

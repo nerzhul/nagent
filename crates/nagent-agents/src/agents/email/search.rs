@@ -43,6 +43,14 @@ impl SearchAgent {
     }
 }
 
+crate::agents::agent_descriptor!(SearchAgent, "email_search", "email-agent", |cfgs, _pool| {
+    Ok(Box::new(SearchAgent::new(
+        std::sync::Arc::new(cfgs.email.clone()),
+        None,
+        cfgs.email.imap_allowlist.clone(),
+    )))
+});
+
 #[async_trait]
 impl Agent for SearchAgent {
     fn name(&self) -> &str {

@@ -47,6 +47,17 @@ fn project_hit(i: &Value) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(
+    SearchIssuesAgent,
+    "github_search_issues",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(SearchIssuesAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for SearchIssuesAgent {
     fn name(&self) -> &str {

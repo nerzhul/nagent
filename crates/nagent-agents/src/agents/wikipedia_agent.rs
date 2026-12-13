@@ -114,6 +114,18 @@ fn egress_config_for(cfg: &WikipediaAgentConfig) -> EgressConfig {
     )
 }
 
+crate::agents::agent_descriptor!(
+    WikipediaAgent,
+    "wikipedia",
+    "wikipedia-agent",
+    |cfgs, pool| {
+        Ok(Box::new(WikipediaAgent::with_shared_pool(
+            pool.public(),
+            cfgs.wikipedia.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for WikipediaAgent {
     fn name(&self) -> &str {

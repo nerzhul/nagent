@@ -94,6 +94,17 @@ impl ListWorkflowRunsAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ListWorkflowRunsAgent,
+    "github_list_workflow_runs",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListWorkflowRunsAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListWorkflowRunsAgent {
     fn name(&self) -> &str {

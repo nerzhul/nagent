@@ -117,6 +117,13 @@ impl UnitConvertAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    UnitConvertAgent,
+    "unit_convert",
+    "unit-convert-agent",
+    |cfgs, _pool| { Ok(Box::new(UnitConvertAgent::new(cfgs.unit_convert.clone(),))) }
+);
+
 #[async_trait]
 impl Agent for UnitConvertAgent {
     fn name(&self) -> &str {

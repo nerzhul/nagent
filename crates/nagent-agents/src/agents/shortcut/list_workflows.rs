@@ -46,6 +46,17 @@ fn project_workflow(w: &Value) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(
+    ListWorkflowsAgent,
+    "shortcut_list_workflows",
+    "shortcut-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListWorkflowsAgent::new(
+            crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListWorkflowsAgent {
     fn name(&self) -> &str {

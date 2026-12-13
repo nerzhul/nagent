@@ -95,6 +95,18 @@ impl LinkPreviewAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    LinkPreviewAgent,
+    "link_preview",
+    "web-agent",
+    |cfgs, pool| {
+        Ok(Box::new(LinkPreviewAgent::with_pool(
+            pool.strict(),
+            cfgs.web_fetch.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for LinkPreviewAgent {
     fn name(&self) -> &str {

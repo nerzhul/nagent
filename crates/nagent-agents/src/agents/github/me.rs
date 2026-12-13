@@ -36,6 +36,12 @@ fn project_me(raw: &Value) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(MeAgent, "github_me", "github-agent", |cfgs, pool| {
+    Ok(Box::new(MeAgent::new(
+        crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+    )))
+});
+
 #[async_trait]
 impl Agent for MeAgent {
     fn name(&self) -> &str {

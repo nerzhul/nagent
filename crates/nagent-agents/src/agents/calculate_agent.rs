@@ -89,6 +89,17 @@ impl CalculateAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    CalculateAgent,
+    "calculate",
+    "calculate-agent",
+    |cfgs, _pool| {
+        Ok(Box::new(CalculateAgent::from_config(
+            cfgs.calculate.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for CalculateAgent {
     fn name(&self) -> &str {

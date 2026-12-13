@@ -53,6 +53,13 @@ impl DateTimeAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    DateTimeAgent,
+    "get_datetime",
+    "datetime-agent",
+    |cfgs, _pool| { Ok(Box::new(DateTimeAgent::from_config(cfgs.datetime.clone(),))) }
+);
+
 #[async_trait]
 impl Agent for DateTimeAgent {
     fn name(&self) -> &str {

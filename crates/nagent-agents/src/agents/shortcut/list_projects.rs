@@ -32,6 +32,17 @@ fn project_project(p: &Value) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(
+    ListProjectsAgent,
+    "shortcut_list_projects",
+    "shortcut-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListProjectsAgent::new(
+            crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListProjectsAgent {
     fn name(&self) -> &str {

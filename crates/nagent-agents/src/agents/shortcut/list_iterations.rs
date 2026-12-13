@@ -34,6 +34,17 @@ fn project_iteration(i: &Value) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(
+    ListIterationsAgent,
+    "shortcut_list_iterations",
+    "shortcut-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListIterationsAgent::new(
+            crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListIterationsAgent {
     fn name(&self) -> &str {

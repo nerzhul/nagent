@@ -83,6 +83,29 @@ impl CreateIssueCommentAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    CreateIssueCommentAgent,
+    "github_create_issue_comment",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(CreateIssueCommentAgent::issue(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
+crate::agents::agent_descriptor!(
+    CreateIssueCommentAgent,
+    DESCRIPTOR_PR,
+    "github_add_pr_comment",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(CreateIssueCommentAgent::pull_request(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for CreateIssueCommentAgent {
     fn name(&self) -> &str {

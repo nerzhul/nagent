@@ -43,6 +43,17 @@ fn project_issue(i: &Value, cfg: &crate::GithubAgentConfig) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(
+    ListIssuesAgent,
+    "github_list_issues",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListIssuesAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListIssuesAgent {
     fn name(&self) -> &str {

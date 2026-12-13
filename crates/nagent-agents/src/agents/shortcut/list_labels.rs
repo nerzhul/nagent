@@ -29,6 +29,17 @@ fn project_label(l: &Value) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(
+    ListLabelsAgent,
+    "shortcut_list_labels",
+    "shortcut-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListLabelsAgent::new(
+            crate::agents::shortcut::ShortcutClient::new(cfgs.shortcut.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListLabelsAgent {
     fn name(&self) -> &str {

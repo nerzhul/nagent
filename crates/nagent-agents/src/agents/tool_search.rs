@@ -100,6 +100,17 @@ impl ToolSearchAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ToolSearchAgent,
+    "search_tools",
+    "tool-search-agent",
+    |cfgs, _pool| {
+        Ok(Box::new(ToolSearchAgent::from_config(
+            cfgs.tool_search.clone(),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ToolSearchAgent {
     fn name(&self) -> &str {

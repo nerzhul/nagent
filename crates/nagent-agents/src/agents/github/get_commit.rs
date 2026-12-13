@@ -22,6 +22,17 @@ impl GetCommitAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    GetCommitAgent,
+    "github_get_commit",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(GetCommitAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for GetCommitAgent {
     fn name(&self) -> &str {

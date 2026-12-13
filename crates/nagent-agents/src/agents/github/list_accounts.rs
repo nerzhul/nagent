@@ -25,6 +25,17 @@ impl ListAccountsAgent {
     }
 }
 
+crate::agents::agent_descriptor!(
+    ListAccountsAgent,
+    "github_list_accounts",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListAccountsAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListAccountsAgent {
     fn name(&self) -> &str {

@@ -31,6 +31,17 @@ fn project_notification(n: &Value) -> Value {
     })
 }
 
+crate::agents::agent_descriptor!(
+    ListNotificationsAgent,
+    "github_list_notifications",
+    "github-agent",
+    |cfgs, pool| {
+        Ok(Box::new(ListNotificationsAgent::new(
+            crate::agents::github::GithubClient::new(cfgs.github.clone(), pool.public()),
+        )))
+    }
+);
+
 #[async_trait]
 impl Agent for ListNotificationsAgent {
     fn name(&self) -> &str {
