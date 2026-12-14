@@ -29,6 +29,12 @@ pub struct ChatWorktreeBinding {
     pub dest: String,
     /// Directory name under `<root>/worktrees/` (the session id).
     pub name: String,
+    /// The commit the worktree was created at (its diff base). Stored
+    /// so the diff endpoint stays exact even when the clone moves on;
+    /// `None` on rows written before this field existed — the diff
+    /// endpoint then falls back to the merge-base with the clone HEAD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 impl ChatWorktreeBinding {
@@ -165,9 +171,18 @@ pub async fn create(
     let repo_dir =
         diff::resolve_repo_dir(&git_canon, dest).map_err(ChatWorktreeError::BadRequest)?;
     let path = worktree::create_chat_worktree(&repo_dir, &root, session_id, base).await?;
+    // Record the creation commit as the diff base: a fresh worktree
+    // sits exactly at it, and storing it keeps the diff endpoint exact
+    // even after the clone moves on (rows without it fall back to the
+    // merge-base with the clone HEAD).
+    let base_sha = worktree::git_wt(&path, &["rev-parse", "HEAD"])
+        .await
+        .ok()
+        .map(|s| s.trim().to_string());
     let binding = ChatWorktreeBinding {
         dest: dest.to_string(),
         name: session_id.to_string(),
+        base: base_sha,
     };
     let row = binding.to_row()?;
     let updated = sessions
@@ -238,6 +253,111 @@ pub async fn remove(
         .await
         .map_err(|e| ChatWorktreeError::Internal(e.to_string()))?;
     Ok(removed)
+}
+
+/// Diff of the chat worktree of `session_id`: everything the session
+/// changed there (committed + uncommitted) against the commit the
+/// worktree was created at. The base is the stored creation sha when
+/// the row carries it; rows written before that field fell back to the
+/// merge-base of the worktree HEAD and the clone HEAD (same rule as
+/// the per-run worktree diff, plan 1797854580000 phase 3). Read-only
+/// git verbs only; the worktree path is canonicalised and confined
+/// under the sandbox root before any git call.
+pub async fn diff(
+    store: &nagent_db::Db,
+    sb: &SandboxesState,
+    user_id: Uuid,
+    session_id: Uuid,
+    expected_sandbox: Option<Uuid>,
+    base: Option<&str>,
+    format: Option<&str>,
+) -> Result<diff::DiffOutcome, ChatWorktreeError> {
+    let resolved = resolve_worktree(store, sb, user_id, session_id, expected_sandbox).await?;
+    let base = match base {
+        Some(b) => Some(b.to_string()),
+        None => {
+            if let Some(stored) = resolved.binding.base.as_deref() {
+                Some(stored.to_string())
+            } else {
+                let main_head = worktree::git_wt(&resolved.repo_dir, &["rev-parse", "HEAD"])
+                    .await
+                    .map_err(ChatWorktreeError::Internal)?;
+                let mb = worktree::git_wt(&resolved.wt, &["merge-base", "HEAD", main_head.trim()])
+                    .await
+                    .map_err(ChatWorktreeError::Internal)?;
+                Some(mb.trim().to_string())
+            }
+        }
+    };
+
+    diff::diff_for_dir(
+        &resolved.wt,
+        &resolved.binding.dest,
+        base.as_deref(),
+        None,
+        format,
+    )
+    .await
+    .map_err(ChatWorktreeError::BadRequest)
+}
+
+/// The resolved pieces every chat-worktree read/mutation needs: the
+/// sandbox root, the canonical `git/` dir, the binding row (repo
+/// `dest` + creation base) and the canonicalised, root-confined
+/// worktree directory.
+#[derive(Debug)]
+pub struct ResolvedWorktree {
+    pub root: std::path::PathBuf,
+    pub git_canon: std::path::PathBuf,
+    pub binding: ChatWorktreeBinding,
+    pub wt: std::path::PathBuf,
+    pub repo_dir: std::path::PathBuf,
+    /// The effective write capability of the session's sandbox (the
+    /// sync mutation requires it, like the repo Pull button).
+    pub write: bool,
+}
+
+/// Resolve + confine the chat worktree of `session_id` (ownership and
+/// the sandbox binding checked; the directory canonicalised and
+/// verified under the sandbox root).
+pub async fn resolve_worktree(
+    store: &nagent_db::Db,
+    sb: &SandboxesState,
+    user_id: Uuid,
+    session_id: Uuid,
+    expected_sandbox: Option<Uuid>,
+) -> Result<ResolvedWorktree, ChatWorktreeError> {
+    let (resolved, _) =
+        resolve_session_sandbox(store, sb, user_id, session_id, expected_sandbox).await?;
+    let root = resolved.root;
+    let write = resolved.write;
+    let git_canon = git_dir_of(&root).await?;
+    let sessions = store.for_user(user_id).chat_sessions();
+    let row = sessions
+        .get_worktree(&session_id.to_string())
+        .await
+        .map_err(|e| ChatWorktreeError::Internal(e.to_string()))?
+        .ok_or(ChatWorktreeError::NotFound)?;
+    let binding = ChatWorktreeBinding::from_row(&row).ok_or(ChatWorktreeError::NotFound)?;
+    let wt = worktree::chat_worktree_path(&root, session_id);
+    let wt_canon = tokio::fs::canonicalize(&wt)
+        .await
+        .map_err(|_| ChatWorktreeError::NotFound)?;
+    if !wt_canon.starts_with(&root) {
+        return Err(ChatWorktreeError::Internal(
+            "chat worktree escaped the sandbox root".into(),
+        ));
+    }
+    let repo_dir =
+        diff::resolve_repo_dir(&git_canon, &binding.dest).map_err(ChatWorktreeError::BadRequest)?;
+    Ok(ResolvedWorktree {
+        root,
+        git_canon,
+        binding,
+        wt: wt_canon,
+        repo_dir,
+        write,
+    })
 }
 
 /// Best-effort cleanup used by the session-delete cascade (plan

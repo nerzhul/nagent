@@ -1649,6 +1649,172 @@ async fn tool_search_round_trip() {
     );
 }
 
+// ---- Plan/Act mode (plan 1797985400000 H4) --------------------------------
+//
+// `body.plan_mode` is server-side only: the proxy strips it, filters
+// the round-0 `tools=[]` to the read-only set, injects the plan-mode
+// system block, and the tool loop gates dispatch — a hallucinated
+// write-tool call comes back as a tool error instead of mutating
+// anything.
+
+async fn spawn_plan_mode_upstream(
+    captured_bodies: Arc<tokio::sync::Mutex<Vec<serde_json::Value>>>,
+    first_call: Arc<Once>,
+) -> String {
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |_headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+            let captured_bodies = Arc::clone(&captured_bodies);
+            let first_call = Arc::clone(&first_call);
+            async move {
+                let parsed: serde_json::Value = serde_json::from_slice(&body)
+                    .unwrap_or_else(|_| serde_json::json!({}));
+                captured_bodies.lock().await.push(parsed.clone());
+                let mut is_first = false;
+                first_call.call_once(|| {
+                    is_first = true;
+                });
+                let sse_body = if is_first {
+                    // Round 1: hallucinate a WRITE tool call — the
+                    // plan-mode gate must answer it with a tool error.
+                    "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n\
+                     data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"local_write_file\",\"arguments\":\"{\\\"path\\\":\\\"x.txt\\\",\\\"content\\\":\\\"y\\\"}\"}}]},\"finish_reason\":null}]}\n\n\
+                     data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n\
+                     data: [DONE]\n\n"
+                } else {
+                    "data: {\"id\":\"2\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Plan: do X.\"},\"finish_reason\":null}]}\n\n\
+                     data: {\"id\":\"2\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+                     data: [DONE]\n\n"
+                };
+                (
+                    StatusCode::OK,
+                    [(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("text/event-stream"),
+                    )],
+                    sse_body,
+                )
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plan_mode_filters_tools_and_gates_dispatch() {
+    let captured_bodies: Arc<tokio::sync::Mutex<Vec<serde_json::Value>>> =
+        Arc::new(tokio::sync::Mutex::new(Vec::new()));
+    let first_call = Arc::new(Once::new());
+    let upstream_url = spawn_plan_mode_upstream(captured_bodies.clone(), first_call).await;
+    let url = start_test_server_with_llm_and_agents(upstream_url).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(
+            r#"{"messages":[{"role":"user","content":"Refactor the sandbox."}],"stream":true,"model":"llama3.1","plan_mode":true}"#,
+        )
+        .send()
+        .await
+        .expect("post");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.text().await.expect("body");
+    assert!(
+        body.contains("data: [DONE]"),
+        "stream must end with [DONE]; got: {body}"
+    );
+
+    let bodies = captured_bodies.lock().await.clone();
+    assert!(
+        bodies.len() >= 2,
+        "expected 2 upstream rounds, got {}",
+        bodies.len()
+    );
+
+    // The internal switch never reaches the upstream.
+    assert!(
+        bodies[0].get("plan_mode").is_none(),
+        "`plan_mode` must be stripped before the upstream; body[0] = {}",
+        bodies[0]
+    );
+
+    // Round 0 carries the read-only surface only.
+    let round0_names: Vec<String> = bodies[0]["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no tools array on round 0: {}", bodies[0]))
+        .iter()
+        .filter_map(|t| {
+            t.get("function")
+                .and_then(|f| f.get("name"))
+                .and_then(|n| n.as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    let readonly: &[&str] = &[
+        "local_list_files",
+        "local_read_file",
+        "local_find",
+        "local_grep",
+        "web_fetch",
+        "memory_recall",
+        "memory_list",
+    ];
+    assert!(
+        round0_names.iter().all(|n| readonly.contains(&n.as_str())),
+        "round 0 tools must be read-only only; got: {round0_names:?}"
+    );
+    assert!(
+        !round0_names.contains(&"search_tools".to_string()),
+        "search_tools is not read-only; got: {round0_names:?}"
+    );
+
+    // The plan-mode system block reached the model.
+    let saw_plan_block = bodies[0]["messages"]
+        .as_array()
+        .map(|msgs| {
+            msgs.iter().any(|m| {
+                m.get("role").and_then(|r| r.as_str()) == Some("system")
+                    && m.get("content")
+                        .and_then(|c| c.as_str())
+                        .map(|c| c.contains("Plan mode is active"))
+                        .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+    assert!(saw_plan_block, "round 0 must carry the plan-mode block");
+
+    // Round 2 sees the tool error answering the hallucinated write call.
+    let round2 = &bodies[1];
+    let saw_gate_error = round2["messages"]
+        .as_array()
+        .map(|msgs| {
+            msgs.iter().any(|m| {
+                m.get("role").and_then(|r| r.as_str()) == Some("tool")
+                    && m.get("content")
+                        .and_then(|c| c.as_str())
+                        .map(|c| c.contains("Plan mode is active"))
+                        .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+    assert!(
+        saw_gate_error,
+        "round 2 must carry the plan-mode tool error; messages = {}",
+        round2["messages"]
+    );
+    // And the write tool was never dispatched: no file side effects and
+    // no get_weather-style success event for local_write_file.
+    assert!(
+        !body.contains("\"name\":\"local_write_file\",\"ok\":true"),
+        "the write call must not be dispatched in plan mode; got: {body}"
+    );
+}
+
 // ---- Provider selection (`[llm].provider`) ----------------------------------
 //
 // Plan 1795597719367: `provider = "mistral"` must forward the body

@@ -79,6 +79,24 @@ pub const SANDBOX_PINNED_LOCAL_TOOLS: &[&str] = &[
     "local_grep",
 ];
 
+/// Plan-mode read-only tool set (plan 1797985400000 H4): when the
+/// session is in Plan mode the tool surface is restricted to exactly
+/// these — reading the codebase, fetching the web, recalling memory.
+/// Everything else (writes, deletes, sends, calendar/email mutations,
+/// skill saves, worktree creation) is Act-mode only. The tool loop
+/// filters the request's `tools` array and gates dispatch on this set;
+/// the prompt block in `inject_plan_mode_block` tells the model the
+/// same contract so it plans instead of attempting mutations.
+pub const PLAN_MODE_TOOLS: &[&str] = &[
+    "local_list_files",
+    "local_read_file",
+    "local_find",
+    "local_grep",
+    "web_fetch",
+    "memory_recall",
+    "memory_list",
+];
+
 /// Marker prefix for the per-user long-term memory system block
 /// (plan 1791267136806, §1.5). When the authenticated user has
 /// opted in (`memory_enabled` on `user_preferences`) AND has at
@@ -453,6 +471,25 @@ pub fn chat_worktree_hint_line(rel: &str, branch: &str) -> String {
         "Chat worktree: `{rel}` on branch `{branch}` — the `local_*` tools work inside it \
          like any directory; `local_git_worktree` (create/list/remove) manages it."
     )
+}
+
+/// Plan-mode system block (plan 1797985400000 H4): tells the model the
+/// session is read-only and what to produce instead. Ephemeral —
+/// injected per request, never persisted (same rules as the sandbox
+/// hint). The server-side filter in `tool_loop` enforces the same set
+/// regardless of what the model reads here.
+pub fn inject_plan_mode_block(forward_body: &mut Value, tools: &[&str]) {
+    let names = tools.join(", ");
+    inject_sandbox_hint(
+        forward_body,
+        &format!(
+            "Plan mode is active for this session: the tool surface is restricted to \
+             read-only tools ({names}). Do not attempt writes, deletes, sends or any \
+             mutation — instead produce a concrete implementation plan, including the \
+             verification steps (commands to run, tests to add or update) that Act mode \
+             will execute. The user switches the session to Act mode to apply the plan."
+        ),
+    );
 }
 
 /// Build the ephemeral project-map system block (plan 1797854520000

@@ -6,9 +6,14 @@ workstream (reasoning controls) closed 2026-12-14** across three rounds
 backlog-only convention — the landed surface lives in
 `docs/ui_features.md` §4.6.6, `docs/llm-configuration.md` and the git
 history; the only R survivor is the deferred Anthropic signature
-re-send (§1). This file now tracks the remainder: workstreams H
-(Kilo-Code-inspired harness, minus the landed H1) and Q (editable
-queue).
+re-send (§1). **H3 (checkpoints), H4 (Plan/Apply mode) and H5 (project
+rules injection) landed 2026-12-14** and are removed per the same
+convention — see `docs/integrations/sandboxes.md` §"Project rules
+injection" + §"Chat-session worktrees" (checkpoints),
+`docs/ui_features.md` §1.4b / §4.6 (Plan/Apply dropdown + chat-header context icons) and the git
+history. This file now tracks the remainder: workstreams H2 (@-mention
+context injection), H7 (self-check verify hook), H6 (flagged, not v1)
+and Q (editable queue).
 Source: operator
 feedback — (1) "how does thinking work, is it enabled? we don't see it
 in the UI at all — can it be enabled and the levels changed in the UI
@@ -168,6 +173,17 @@ product-harness items.
 `docs/llm-configuration.md` §"Proactive condensing" + the
 `context_compacted` SSE contract.)
 
+(H3 — per-turn checkpoints + restore, H4 — Plan/Apply mode separation,
+H5 — project rules auto-injection — landed 2026-12-14 and are removed
+per the same convention: checkpoints + restore routes and the
+`nagent-checkpoint:` commit hook live in `sandboxes/checkpoints.rs` +
+the tool loop; the Plan/Apply icon dropdown sends `plan_mode` and the loop filters
+the tool surface to `PLAN_MODE_TOOLS` + gates dispatch; rules injection
+reads each clone's `AGENTS.md` only (operator decision 2026-12-14: no
+`CLAUDE.md`, no `.kilo/rules`) with a per-sandbox opt-out in migration
+`0036`. Surfaces: `docs/integrations/sandboxes.md`,
+`docs/ui_features.md` §1.4b + §4.6.)
+
 ### H2. @-mention context injection in the composer — M–L
 
 - `@file:<path>`, `@folder:<path>`, `@url:<link>`, `@diff` (sandbox
@@ -180,39 +196,6 @@ product-harness items.
   UI lives in the `chat-composer-view.js` template, wired after mount
   (AGENTS.md §8 item 2 trap).
 - v1 scope: files / folders / url / diff (open question 2).
-
-### H3. Per-turn checkpoints + restore in chat sessions — M (on W1)
-
-- Build on the W1 chat-session worktrees (landed 2026-12-14 in
-  `a5ab696`; the spec file is deleted — see `docs/integrations/
-  sandboxes.md` §"Chat-session worktrees"): auto-commit a checkpoint
-  **before each agent write round** (`local_write_file` /
-  `local_edit_file` / `local_delete_file`) on the chat branch; UI
-  "restore to checkpoint N" (one click, `nagentConfirm`, destructive),
-  listing in the worktree badge / Sandboxes tab. Local git verbs only
-  through the `git_wt`-shaped scrubbed spawns; never pushed (AGENTS.md
-  §7 product invariant).
-- Roadmap tie: P1-2. Depends on W1 phase 1 — **satisfied** (W1 landed).
-
-### H4. Plan/Act mode separation in chat — M
-
-- A "Plan" toggle restricting the toolset to read-only tools
-  (`local_read_file`, `local_grep`, `local_find`, `local_list_files`,
-  `web_fetch`, memory reads) until the user flips to Act; enforced
-  **server-side** in the tool loop (tool-registry filter per mode), not
-  client-side only. The plan the model produces can carry a verify
-  step (feeds H7).
-- Reuses the pending-approval plumbing for the mode flip confirmation.
-  Roadmap tie: extends the permission ladder (L1 preview) with a
-  conversational mode.
-
-### H5. Project rules auto-injection from the sandbox repo — S–M
-
-- When a sandbox is attached, read `AGENTS.md` / `CLAUDE.md` /
-  `.kilo/rules` from the repo root (capped ~16 KiB, fenced) and inject
-  into the system prompt (same prompt-block injection pattern as
-  skills); per-sandbox opt-out. Extends the ephemeral sandbox hint
-  builder.
 
 ### H6. Flagged, not v1 — browser automation + subtask isolation
 
@@ -266,14 +249,14 @@ topology).
 
 | Phase | Content | Effort | Depends on |
 | --- | --- | --- | --- |
-| H5 | sandbox rules injection | S–M | none |
-| H4 | Plan/Act mode | M | none |
-| H7 | self-check verify hook | S | none (folds into H4 optionally) |
-| H3 | checkpoints/restore | M | W1 — **landed 2026-12-14** (`a5ab696`, spec deleted), H3 unblocked |
 | H2 | @-mentions | M–L | none |
+| H7 | self-check verify hook | S | none (folds into H4 optionally) |
 | Q1 | queue item editing | S | none |
 
-Suggested order: **Q1** → **H5** → **H4** (+H7) → **H3** → **H2**.
+(H1, H3, H4, H5 landed 2026-12-14 and are removed per the
+backlog-only convention.)
+
+Suggested order: **Q1** → **H7** → **H2**.
 
 ## 5. Invariants (never regress)
 
@@ -304,7 +287,10 @@ Suggested order: **Q1** → **H5** → **H4** (+H7) → **H3** → **H2**.
 (The R-round questions — reasoning default, dropped-level signal,
 trace persistence — were resolved 2026-12-14 and are removed per the
 backlog-only convention; the decisions live in `docs/llm-configuration.md`
-and `docs/ui_features.md` §4.6.6.)
+and `docs/ui_features.md` §4.6.6. The H-round questions — Plan-mode
+read-only set (landed as the proposed set in `PLAN_MODE_TOOLS`) and
+checkpoint granularity (landed per write round) — were resolved by the
+H3/H4 landing and are removed as well.)
 
 1. **Levels per provider**: the implemented presets are Low /
    Medium / High mapped per provider (Ollama effort names, OpenAI
@@ -312,7 +298,3 @@ and `docs/ui_features.md` §4.6.6.)
    expose the raw budget/effort values?
 2. **@-mention v1 scope**: files / folders / url / diff (recommended)
    vs also `@code` (definition lookup)?
-3. **Plan-mode read-only set**: confirm the tool list in H4 (adds
-   `web_fetch` + memory reads on top of the local_fs read tools).
-4. **Checkpoint granularity** (H3): per write round (recommended) vs
-   per user turn vs per tool call?

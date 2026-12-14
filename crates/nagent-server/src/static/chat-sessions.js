@@ -1,3 +1,5 @@
+import { syncPlanModeSession } from "/static/chat/plan-mode.js";
+
 export const HISTORY_CAP = 200;
 export const TITLE_MAX = 60;
 export const DEFAULT_TITLE = "New chat";
@@ -45,6 +47,10 @@ export function getActiveId() {
 
 export function setActiveId(id) {
   activeId = id || "";
+  // Plan/Apply is a per-session choice (plan 1797985400000 ergonomics
+  // follow-up): every session starts in Apply unless the user switched
+  // it for THAT session. Re-anchor on every active-session change.
+  syncPlanModeSession(id || "");
 }
 
 export function loadSelectedModel() {

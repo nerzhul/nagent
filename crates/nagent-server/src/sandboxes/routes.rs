@@ -7,6 +7,12 @@
 //! - `DELETE /api/sandboxes/:id`             — hard delete (confined)
 //! - `GET/POST/DELETE /api/sandboxes/:id/chat-worktrees[/:session_id]`
 //!   — chat-session worktree lifecycle (plan 1797899000000 W1 phase 1)
+//! - `GET /api/sandboxes/:id/chat-worktrees/:session_id/diff` —
+//!   read-only diff of a chat-session worktree against its creation
+//!   commit (JSON hunks or `application/x-patch`)
+//! - `POST /api/sandboxes/:id/chat-worktrees/:session_id/sync` —
+//!   fetch + rebase a chat-session worktree onto the fresh upstream;
+//!   a conflict leaves the rebase stopped for the chat session to fix
 //! - `GET    /v1/chat/session/:sid`          — `{id, sandbox_id}` of the session
 //! - `PATCH  /v1/chat/session/:sid {sandbox}` — attach/detach a sandbox to the session
 //!
@@ -37,7 +43,7 @@ use axum::Extension as AxumExtension;
 
 use super::{
     SandboxError, SandboxesState, clone, create_sandbox, delete_sandbox, resolve_for_chat,
-    resolve_sandbox, sandbox_size, user_total_bytes,
+    resolve_sandbox, sandbox_size, user_total_bytes, worktree,
 };
 
 fn sandboxes_state(state: &Arc<AppState>) -> Result<&SandboxesState, AuthError> {
@@ -68,12 +74,32 @@ fn record_audit(store: &nagent_db::Db, user_id: Uuid, kind: &str) {
     });
 }
 
+/// Count the top-level directories under `<root>/<sub>` — the number
+/// of worktrees currently living there (chat sessions / runs). Any
+/// error (missing dir, unreadable root) counts as zero: the widget
+/// and the tab both degrade to "nothing here" rather than failing.
+fn count_worktree_dirs(root: &std::path::Path, sub: &str) -> u64 {
+    let Ok(rd) = std::fs::read_dir(root.join(sub)) else {
+        return 0;
+    };
+    let mut n = 0u64;
+    for entry in rd.flatten() {
+        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            n += 1;
+        }
+    }
+    n
+}
+
 fn to_json(state: &SandboxesState, row: &nagent_db::sandboxes::SandboxRow) -> Value {
     json!({
         "id": row.id,
         "name": row.name,
         "root": row.root,
         "size_bytes": sandbox_size(state, &row.root),
+        "chat_worktrees": count_worktree_dirs(std::path::Path::new(&row.root), worktree::CHAT_WORKTREES_DIR_NAME),
+        "run_worktrees": count_worktree_dirs(std::path::Path::new(&row.root), worktree::RUNS_DIR_NAME),
+        "rules_opt_out": row.rules_opt_out,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     })
@@ -166,7 +192,12 @@ pub async fn get_handler(
 
 #[derive(Debug, Deserialize)]
 pub struct PatchSandboxBody {
+    #[serde(default)]
     pub name: Option<String>,
+    /// Per-sandbox opt-out for the project-rules injection (plan
+    /// 1797985400000 H5, migration 0036).
+    #[serde(default)]
+    pub rules_opt_out: Option<bool>,
 }
 
 pub async fn rename_handler(
@@ -180,19 +211,37 @@ pub async fn rename_handler(
     let sb = sandboxes_state(&state)?;
     let store = auth_store(&state)?;
     let id = parse_id(&path)?;
-    let Some(name) = body.name else {
+    if body.name.is_none() && body.rules_opt_out.is_none() {
         return Err(AuthError::BadRequest("nothing to update".into()));
+    }
+    let mut row = match body.name.as_deref() {
+        Some(name) => store
+            .for_user(user.id)
+            .sandboxes()
+            .rename(id, name)
+            .await
+            .map_err(|e| match e {
+                nagent_db::Error::Conflict(m) => AuthError::Conflict(m),
+                other => AuthError::from(other),
+            })?
+            .ok_or(AuthError::NotFound)?,
+        None => store
+            .for_user(user.id)
+            .sandboxes()
+            .get(id)
+            .await
+            .map_err(AuthError::from)?
+            .ok_or(AuthError::NotFound)?,
     };
-    let row = store
-        .for_user(user.id)
-        .sandboxes()
-        .rename(id, &name)
-        .await
-        .map_err(|e| match e {
-            nagent_db::Error::Conflict(m) => AuthError::Conflict(m),
-            other => AuthError::from(other),
-        })?
-        .ok_or(AuthError::NotFound)?;
+    if let Some(opt_out) = body.rules_opt_out {
+        row = store
+            .for_user(user.id)
+            .sandboxes()
+            .set_rules_opt_out(id, opt_out)
+            .await
+            .map_err(AuthError::from)?
+            .unwrap_or(row);
+    }
     let _ = sb;
     record_audit(&store, user.id, "sandbox_update_ok");
     Ok(Json(to_json(sb, &row)).into_response())
@@ -963,6 +1012,152 @@ pub struct ChatWorktreePath {
     pub session_id: String,
 }
 
+/// `GET /api/sandboxes/:id/chat-worktrees/:session_id/diff` — the
+/// diff of a chat-session worktree (what the session changed there,
+/// committed + uncommitted, against the creation commit). Read-only
+/// git verbs only; JSON hunks or `application/x-patch` download.
+pub async fn chat_worktree_diff_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<ChatWorktreePath>,
+    axum::extract::Query(q): axum::extract::Query<DiffQuery>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    let outcome = super::chat_worktree::diff(
+        &store,
+        sb,
+        user.id,
+        session_id,
+        Some(id),
+        q.base.as_deref(),
+        q.format.as_deref(),
+    )
+    .await
+    .map_err(|e| chat_worktree_err(&e))?;
+    diff_outcome_response(outcome)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyncBody {
+    #[serde(default)]
+    pub account: Option<String>,
+}
+
+/// `POST /api/sandboxes/:id/chat-worktrees/:session_id/sync` — fetch
+/// the clone's origin and rebase the chat worktree's branch onto the
+/// fresh upstream (the remote branch of the clone's current branch
+/// when the fetch yields one, else the clone HEAD). A rebase conflict
+/// leaves the worktree **stopped in the conflicted state** with the
+/// file list reported, so the chat session can resolve it (`rebase` is
+/// in `git_write_verbs`). CSRF + write capability; audit
+/// `sandbox_chat_worktree_sync_ok` / `_failed`.
+pub async fn chat_worktree_sync_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<ChatWorktreePath>,
+    Json(body): Json<SyncBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    let resolved =
+        super::chat_worktree::resolve_worktree(&store, sb, user.id, session_id, Some(id))
+            .await
+            .map_err(|e| chat_worktree_err(&e))?;
+    if !resolved.write {
+        return Err(AuthError::Forbidden);
+    }
+    let out = super::pull::sync_worktree(
+        sb,
+        user.id,
+        body.account.as_deref(),
+        &resolved.repo_dir,
+        &resolved.wt,
+        super::pull::DEFAULT_PULL_TIMEOUT_MS,
+        super::pull::DEFAULT_MAX_PULL_OUTPUT_BYTES,
+    )
+    .await
+    .map_err(AuthError::BadRequest)?;
+    record_audit(
+        &store,
+        user.id,
+        if out.ok {
+            "sandbox_chat_worktree_sync_ok"
+        } else {
+            "sandbox_chat_worktree_sync_failed"
+        },
+    );
+    Ok(Json(out).into_response())
+}
+
+/// `GET /api/sandboxes/:id/chat-worktrees/:session_id/checkpoints` —
+/// the checkpoint commits of the chat worktree, newest first (plan
+/// 1797985400000 H3). Read-only local git.
+pub async fn chat_worktree_checkpoints_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<ChatWorktreePath>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    let resolved =
+        super::chat_worktree::resolve_worktree(&store, sb, user.id, session_id, Some(id))
+            .await
+            .map_err(|e| chat_worktree_err(&e))?;
+    let list = super::checkpoints::list_checkpoints(&resolved.wt)
+        .await
+        .map_err(AuthError::Internal)?;
+    let count = list.len();
+    Ok(Json(json!({ "data": list, "count": count })).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RestoreCheckpointBody {
+    pub sha: String,
+}
+
+/// `POST /api/sandboxes/:id/chat-worktrees/:session_id/checkpoints/restore`
+/// — reset the chat worktree to one of its checkpoints (plan
+/// 1797985400000 H3). Destructive (commits after the checkpoint are
+/// discarded) — CSRF + write capability; the UI confirms first.
+pub async fn chat_worktree_restore_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<ChatWorktreePath>,
+    Json(body): Json<RestoreCheckpointBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    let resolved =
+        super::chat_worktree::resolve_worktree(&store, sb, user.id, session_id, Some(id))
+            .await
+            .map_err(|e| chat_worktree_err(&e))?;
+    if !resolved.write {
+        return Err(AuthError::Forbidden);
+    }
+    super::checkpoints::restore_checkpoint(&resolved.wt, &body.sha)
+        .await
+        .map_err(AuthError::BadRequest)?;
+    record_audit(&store, user.id, "sandbox_chat_worktree_restore_ok");
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
 /// `DELETE /api/sandboxes/:id/chat-worktrees/:session_id` — remove
 /// one chat-session worktree (plan 1797899000000 W1 phase 1): local
 /// `git worktree remove --force` + `worktree prune`, confinement
@@ -1103,6 +1298,22 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/sandboxes/:id/chat-worktrees/:session_id",
             delete(delete_chat_worktree_handler),
+        )
+        .route(
+            "/api/sandboxes/:id/chat-worktrees/:session_id/diff",
+            get(chat_worktree_diff_handler),
+        )
+        .route(
+            "/api/sandboxes/:id/chat-worktrees/:session_id/sync",
+            post(chat_worktree_sync_handler),
+        )
+        .route(
+            "/api/sandboxes/:id/chat-worktrees/:session_id/checkpoints",
+            get(chat_worktree_checkpoints_handler),
+        )
+        .route(
+            "/api/sandboxes/:id/chat-worktrees/:session_id/checkpoints/restore",
+            post(chat_worktree_restore_handler),
         )
         .route(
             "/v1/chat/session/:sid",

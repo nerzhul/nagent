@@ -156,6 +156,79 @@ async fn run_git(
     })
 }
 
+/// Run a credential-free git command in `cwd` with the scrubbed env
+/// (no askpass, no token to scrub) — used by the worktree sync for the
+/// local-only steps (`status`, `rebase`, `rev-parse`).
+async fn run_git_local(
+    cwd: &Path,
+    argv: &[&str],
+    timeout_ms: u64,
+    cap: usize,
+) -> Result<PullStep, SandboxError> {
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.args(argv)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        cmd.env("HOME", home);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| SandboxError::Io(format!("cannot spawn `git`: {e}")))?;
+    let mut out = child.stdout.take().expect("stdout piped");
+    let mut err = child.stderr.take().expect("stderr piped");
+    let read = async {
+        let mut ob = Vec::new();
+        let mut eb = Vec::new();
+        let mut ochunk = [0u8; 8192];
+        let mut echunk = [0u8; 8192];
+        loop {
+            tokio::select! {
+                n = out.read(&mut ochunk) => match n {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => read_capped_bytes(&mut ob, &ochunk[..n], cap),
+                },
+                n = err.read(&mut echunk) => match n {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => read_capped_bytes(&mut eb, &echunk[..n], cap),
+                },
+            }
+        }
+        (ob, eb)
+    };
+    let waited = tokio::time::timeout(Duration::from_millis(timeout_ms.max(1)), async {
+        let (ob, eb) = read.await;
+        let status = child.wait().await;
+        (ob, eb, status)
+    })
+    .await;
+    let (ob, eb, code, timed_out) = match waited {
+        Ok((ob, eb, status)) => {
+            let code = status
+                .map_err(|e| SandboxError::Io(format!("wait: {e}")))?
+                .code();
+            (ob, eb, code, false)
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            (Vec::new(), Vec::new(), None, true)
+        }
+    };
+    Ok(PullStep {
+        argv: format!("git {}", argv.join(" ")),
+        exit_code: code,
+        stdout: String::from_utf8_lossy(&ob).into_owned(),
+        stderr: String::from_utf8_lossy(&eb).into_owned(),
+        timed_out,
+    })
+}
+
 /// Read `remote.origin.url` of a repo; `None` when unset.
 pub async fn origin_url(repo_dir: &Path) -> Option<String> {
     let out = tokio::process::Command::new("git")
@@ -355,6 +428,228 @@ fn finish(
         duration_ms: started.elapsed().as_millis(),
         steps: steps.into_iter().map(PullStepView::from).collect(),
     }
+}
+
+/// Result of a chat-worktree sync (fetch + rebase), serialised for
+/// the Sandboxes tab. `ok` drives the UI; on `conflict` the rebase is
+/// left **stopped in the conflicted state** on purpose — the chat
+/// session resolves it there (`rebase` is in `git_write_verbs`, so the
+/// agent can `git rebase --continue` / `--abort` through `local_exec`).
+#[derive(Debug, Default, serde::Serialize)]
+pub struct SyncOutcome {
+    pub ok: bool,
+    pub conflict: bool,
+    /// Whether `fetch origin` actually ran (false when the clone has
+    /// no usable origin — the rebase then targets the clone HEAD).
+    pub fetched: bool,
+    /// The clone's current branch (the upstream context).
+    pub branch: String,
+    /// The ref the worktree was rebased onto.
+    pub onto: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub conflicted_files: Vec<String>,
+    pub message: String,
+    pub steps: Vec<PullStepView>,
+}
+
+/// Fetch the clone's origin and rebase a linked worktree's branch onto
+/// the fresh upstream (the remote branch of the clone's current
+/// branch when the fetch yields one, else the clone HEAD).
+///
+/// Refuses — without touching anything — when the worktree carries
+/// uncommitted tracked changes (git would refuse anyway; the message
+/// tells the user to commit or stash them through the chat session).
+/// On a rebase conflict the stopped state is **kept** so the chat
+/// session can fix it; the conflicted file list is reported. Local
+/// verbs only; the branch is never pushed; credentials ride the
+/// clone's askpass posture and are scrubbed from every captured
+/// stream (same rules as [`pull_clean`]).
+pub async fn sync_worktree(
+    state: &SandboxesState,
+    user_id: uuid::Uuid,
+    account: Option<&str>,
+    repo_dir: &Path,
+    wt_dir: &Path,
+    timeout_ms: u64,
+    cap: usize,
+) -> Result<SyncOutcome, String> {
+    let mut out = SyncOutcome::default();
+
+    let branch = current_branch(repo_dir)
+        .await
+        .ok_or_else(|| "the clone's HEAD is detached — check out a branch first".to_string())?;
+    out.branch = branch.clone();
+
+    // Uncommitted tracked changes would make git refuse the rebase;
+    // refuse early with an actionable message instead.
+    let dirty = run_git_local(
+        wt_dir,
+        &["status", "--porcelain", "--untracked-files=no"],
+        timeout_ms,
+        cap,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if dirty.ok() && !dirty.stdout.trim().is_empty() {
+        let files: Vec<&str> = dirty
+            .stdout
+            .lines()
+            .map(|l| l[3..].trim())
+            .filter(|f| !f.is_empty())
+            .take(8)
+            .collect();
+        return Err(format!(
+            "the worktree has uncommitted changes ({}{}) — commit or stash them in the chat session first",
+            files.join(", "),
+            if dirty.stdout.lines().count() > files.len() {
+                "…"
+            } else {
+                ""
+            }
+        ));
+    }
+
+    out.before = head_sha(wt_dir).await;
+
+    // Fetch when the clone has a pullable origin; a missing or broken
+    // origin is not fatal — the rebase then targets the clone HEAD.
+    let mut fetched = false;
+    if let Some(url) = origin_url(repo_dir).await
+        && validate_origin(&url).is_ok()
+    {
+        let (_account_name, token) = clone::resolve_github_token(state, user_id, account)
+            .await
+            .map_err(|e| match e {
+                TokenError::NotConfigured => {
+                    "no GitHub account configured — add one in Settings → Integrations (github)"
+                        .into()
+                }
+                TokenError::UnknownAccount(n) => format!("unknown GitHub account `{n}`"),
+                TokenError::Vault(m) => format!("the saved github.accounts blob is invalid: {m}"),
+            })?;
+        let guard = AskpassGuard::new(&token).map_err(|e| e.to_string())?;
+        let fetch = run_git(
+            repo_dir,
+            &[
+                String::from("git"),
+                "fetch".into(),
+                "--prune".into(),
+                "origin".into(),
+            ],
+            &guard,
+            &token,
+            timeout_ms,
+            cap,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let fetch_ok = fetch.ok();
+        let fetch_stderr = fetch.stderr.clone();
+        out.steps.push(fetch.into());
+        if !fetch_ok {
+            return Err(format!(
+                "`git fetch origin` failed: {}",
+                fetch_stderr.trim()
+            ));
+        }
+        fetched = true;
+    }
+
+    // Rebase target: the fresh remote branch when it exists, else the
+    // clone HEAD.
+    let remote_ref = format!("refs/remotes/origin/{branch}");
+    let has_remote: Option<bool> = if fetched {
+        Some(
+            run_git_local(
+                repo_dir,
+                &["rev-parse", "--verify", "--quiet", &remote_ref],
+                timeout_ms,
+                cap,
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .ok(),
+        )
+    } else {
+        None
+    };
+    let (onto, onto_label) = match has_remote {
+        Some(true) => (remote_ref.clone(), format!("origin/{branch}")),
+        _ => {
+            let head = head_sha(repo_dir)
+                .await
+                .ok_or_else(|| "the clone has no commit to rebase onto".to_string())?;
+            (head.clone(), head)
+        }
+    };
+    out.onto = onto_label.clone();
+    out.fetched = fetched;
+
+    let rebase = run_git_local(
+        wt_dir,
+        &crate::sandboxes::checkpoints::identity_args_with(&["rebase", &onto]),
+        timeout_ms,
+        cap,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let rebase_ok = rebase.ok();
+    let rebase_stderr = rebase.stderr.clone();
+    out.steps.push(rebase.into());
+
+    if rebase_ok {
+        out.ok = true;
+        out.after = head_sha(wt_dir).await;
+        out.message = format!("Rebased onto {onto_label}.");
+        return Ok(out);
+    }
+
+    // A stopped rebase means a conflict: keep the state for the chat
+    // session and report the conflicted files.
+    let git_path = run_git_local(
+        wt_dir,
+        &["rev-parse", "--git-path", "rebase-merge"],
+        timeout_ms,
+        cap,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let in_rebase = match git_path.exit_code {
+        Some(0) => {
+            let p = git_path.stdout.trim();
+            !p.is_empty() && std::path::Path::new(p).exists()
+        }
+        _ => false,
+    };
+    if in_rebase {
+        out.conflict = true;
+        // Unmerged paths from `status --porcelain` (XY where X or Y is
+        // `U`) — more reliable across git versions than the diff
+        // `--diff-filter=U` filter during an in-progress rebase.
+        let status = run_git_local(wt_dir, &["status", "--porcelain"], timeout_ms, cap)
+            .await
+            .map_err(|e| e.to_string())?;
+        out.conflicted_files = status
+            .stdout
+            .lines()
+            .filter_map(|l| {
+                let xy = l.get(..2)?;
+                if xy.contains('U') {
+                    Some(l.get(3..).unwrap_or("").trim().to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        out.message = format!(
+            "Rebase stopped on a conflict ({} file(s)) — resolve it in the chat session (`git rebase --continue` / `--abort` are allowed there), or abort the rebase to get back.",
+            out.conflicted_files.len()
+        );
+        return Ok(out);
+    }
+
+    Err(format!("`git rebase` failed: {}", rebase_stderr.trim()))
 }
 
 #[cfg(test)]

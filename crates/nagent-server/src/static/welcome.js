@@ -5,6 +5,7 @@
   const STORIES_PATH = "/api/integrations/shortcut/stories";
   const RUNS_PATH = "/api/tasks/runs?limit=5";
   const AGENTS_PATH = "/v1/agents";
+  const SANDBOXES_PATH = "/api/sandboxes";
   const SUGGESTION_LIMIT = 6;
   const FETCH_TIMEOUT_MS = 20_000;
 
@@ -31,6 +32,11 @@
     return [
       { id: "prs", enabled: () => !!mode?.prsEnabled?.() },
       { id: "stories", enabled: () => !!mode?.storiesEnabled?.() },
+      {
+        id: "worktrees",
+        enabled: () => !!mode?.sandboxesEnabled?.(),
+        disabledHint: "Server feature off",
+      },
     ];
   }
 
@@ -38,7 +44,11 @@
     const hook = globalThis.__nagentWelcome;
     if (!hook) return;
     if (!w.enabled()) {
-      hook.setWidget(w.id, { state: "disabled", countText: "—", hint: "Connect in Settings" });
+      hook.setWidget(w.id, {
+        state: "disabled",
+        countText: "—",
+        hint: w.disabledHint || "Connect in Settings",
+      });
       return;
     }
     hook.setWidget(w.id, { state: "loading", countText: "…", hint: "" });
@@ -48,10 +58,27 @@
         const body = await apiFetch(`${PRS_PATH}?state=open&limit=1`, loadCtrl?.signal);
         const d = body?.data ?? body;
         count = d && typeof d.total === "number" ? d.total : (d?.count ?? 0);
-      } else {
+      } else if (w.id === "stories") {
         const body = await apiFetch(`${STORIES_PATH}?limit=1`, loadCtrl?.signal);
         const d = body?.data ?? body;
         count = d && typeof d.total === "number" ? d.total : (d?.count ?? 0);
+      } else {
+        const body = await apiFetch(SANDBOXES_PATH, loadCtrl?.signal);
+        const rows = (body && body.data) || [];
+        let chat = 0;
+        let runs = 0;
+        for (const r of rows) {
+          chat += Number(r.chat_worktrees) || 0;
+          runs += Number(r.run_worktrees) || 0;
+        }
+        count = chat + runs;
+        hook.setWidget(w.id, {
+          state: count > 0 ? "ok" : "zero",
+          count,
+          countText: String(count),
+          hint: `${chat} chat · ${runs} run`,
+        });
+        return;
       }
       hook.setWidget(w.id, {
         state: count > 0 ? "ok" : "zero",

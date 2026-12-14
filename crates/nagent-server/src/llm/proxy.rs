@@ -37,12 +37,15 @@ use crate::llm::privacy::{
 use crate::llm::prompt::{
     SANDBOX_PINNED_LOCAL_TOOLS, build_memories_block, build_reply_language_block,
     build_sandbox_hint, build_shortcut_language_block, build_skills_block,
-    inject_default_system_prompt, inject_memories_block, inject_reply_language_block,
-    inject_sandbox_hint, inject_shortcut_language_block, inject_skills_block,
+    inject_default_system_prompt, inject_memories_block, inject_plan_mode_block,
+    inject_reply_language_block, inject_sandbox_hint, inject_shortcut_language_block,
+    inject_skills_block,
 };
 use crate::llm::provider::adapt_request_body;
 use crate::llm::sse::sse_context_compacted_event;
-use crate::llm::tool_loop::{SandboxAttachment, pre_send_shrink, run_tool_loop};
+use crate::llm::tool_loop::{
+    SandboxAttachment, filter_tools_for_plan_mode, pre_send_shrink, run_tool_loop,
+};
 use crate::state::AppState;
 use crate::state::ArcDiscoveredToolsStore;
 use crate::state::ArcPermissionStore;
@@ -168,6 +171,21 @@ pub async fn chat_completions(
     }
     // Drop the `services` shadow so the parameter is used.
     let _ = services;
+
+    // Plan/Act mode (plan 1797985400000 H4): `body.plan_mode` is a
+    // server-side-only switch — the key is removed here so it never
+    // reaches the upstream; the tool loop filters the tool surface to
+    // the read-only set and gates dispatch on it. The prompt block
+    // tells the model the same contract so it plans instead of
+    // attempting mutations.
+    let plan_mode = forward_body
+        .as_object_mut()
+        .and_then(|obj| obj.remove("plan_mode"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if plan_mode {
+        inject_plan_mode_block(&mut forward_body, crate::llm::prompt::PLAN_MODE_TOOLS);
+    }
 
     // Prepend the admin-configured system prompt (env `LLM_SYSTEM_PROMPT`
     // or TOML `[llm].system_prompt`) as `messages[0]`. The browser's
@@ -343,6 +361,10 @@ pub async fn chat_completions(
         .as_object_mut()
         .and_then(|obj| obj.remove("sandbox"));
     let mut sandbox_attach: Option<SandboxAttachment> = None;
+    // Plan 1797985400000 H3: when the session owns a chat worktree and
+    // a sandbox is attached, the tool loop checkpoints that worktree
+    // before each write round. `None` otherwise.
+    let mut chat_worktree_root: Option<std::path::PathBuf> = None;
     if let Some(sv) = sandbox_value
         && !sv.is_null()
     {
@@ -410,6 +432,7 @@ pub async fn chat_completions(
                         Ok(Some(_))
                     );
                     if has_worktree {
+                        chat_worktree_root = Some(root.clone());
                         format!(
                             "{hint}\n{}",
                             crate::llm::prompt::chat_worktree_hint_line(
@@ -424,6 +447,25 @@ pub async fn chat_completions(
                     hint
                 };
                 inject_sandbox_hint(&mut forward_body, &hint);
+                // Plan 1797985400000 H5: project rules — each clone's
+                // `AGENTS.md`, fenced, injected as its own ephemeral
+                // block. Per-sandbox opt-out lives on the row
+                // (migration 0036).
+                let rules_opt_out = match auth.store.for_user(user.id).sandboxes().get(sid).await {
+                    Ok(Some(row)) => row.rules_opt_out,
+                    _ => false,
+                };
+                let rules_block =
+                    crate::sandboxes::rules::project_rules_block(&root, rules_opt_out).await;
+                if !rules_block.is_empty() {
+                    inject_sandbox_hint(
+                        &mut forward_body,
+                        &format!(
+                            "Project rules from the attached sandbox repo — follow them unless \
+                             the user overrides.\n{rules_block}"
+                        ),
+                    );
+                }
                 sandbox_attach = Some(SandboxAttachment {
                     root,
                     write,
@@ -472,6 +514,12 @@ pub async fn chat_completions(
             merged.extend(client_tools);
             obj.insert("tools".into(), Value::Array(merged));
         }
+    }
+    // Plan/Act mode (plan 1797985400000 H4): round 0 ships the
+    // read-only surface only; rounds 1+ re-apply the filter in the
+    // tool loop after every rebuild.
+    if plan_mode {
+        filter_tools_for_plan_mode(&mut forward_body);
     }
 
     // Forward a few well-known request headers. `Authorization` is
@@ -928,6 +976,13 @@ pub async fn chat_completions(
             // Plan 1797899000000 W1 phase 2: chat-session worktree
             // lifecycle for the `local_git_worktree` tool.
             chat_worktrees,
+            // Plan/Act mode (plan 1797985400000 H4): read-only tool
+            // surface + dispatch gate for this request.
+            plan_mode,
+            // Plan 1797985400000 H3: chat worktree root to checkpoint
+            // before each write round (None when the session owns no
+            // worktree or no sandbox is attached).
+            chat_worktree_root,
             // Plan 1796156438437: tool-call debug log sink.
             tool_debug_log,
             // Plan 1796922474025 phase 1: persist the final

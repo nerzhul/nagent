@@ -17,12 +17,14 @@
 //! contents (AGENTS.md §6).
 
 pub mod chat_worktree;
+pub mod checkpoints;
 pub mod ci;
 pub mod clone;
 pub mod diff;
 pub mod project_map;
 pub mod pull;
 pub mod routes;
+pub mod rules;
 pub mod worktree;
 
 use std::path::{Path, PathBuf};
@@ -327,6 +329,9 @@ pub struct ResolvedSandbox {
     pub root: PathBuf,
     pub write: bool,
     pub exec_: bool,
+    /// Per-sandbox opt-out for the project-rules injection (migration
+    /// 0036, plan 1797985400000 H5).
+    pub rules_opt_out: bool,
 }
 
 /// Resolve a sandbox id for a user with an ownership check and the
@@ -337,9 +342,17 @@ pub async fn resolve_sandbox(
     user_id: Uuid,
     sandbox_id: Uuid,
 ) -> Result<Option<ResolvedSandbox>, SandboxError> {
-    let Some(root) = resolve_for_chat(state, user_id, sandbox_id).await? else {
+    let Some(row) = state
+        .store
+        .for_user(user_id)
+        .sandboxes()
+        .resolve(sandbox_id)
+        .await
+        .map_err(SandboxError::from)?
+    else {
         return Ok(None);
     };
+    let root = check_root_under_base(state, &row.root)?;
     let prefs = store.for_user(user_id).preferences().get().await.ok();
     let write = state
         .cfg
@@ -356,6 +369,7 @@ pub async fn resolve_sandbox(
         root,
         write,
         exec_,
+        rules_opt_out: row.rules_opt_out,
     }))
 }
 

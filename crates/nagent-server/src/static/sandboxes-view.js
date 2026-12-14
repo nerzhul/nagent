@@ -1,5 +1,6 @@
-import { getServerSessionId } from "/static/chat/server-sync.js";
+import { getServerSessionId, refreshSessionsFromServer } from "/static/chat/server-sync.js";
 import { subscribeFeatures, feature } from "/static/chat/features.js";
+import { openDrawerRoot, closeDrawerRoot } from "/static/drawer.js";
 
 const LIST_PATH = "/api/sandboxes";
 const GH_ACCOUNTS_PATH = "/api/integrations/github/accounts";
@@ -15,6 +16,8 @@ let selectedId = "";
 let ghAccounts = null;       
 const openDetails = new Set(); 
 const pullState = new Map();  
+const activeTab = new Map();  
+let activeDrawer = null;      
 
 const $ = (id) => document.getElementById(id);
 
@@ -229,10 +232,6 @@ function buildDetailRow(sb) {
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
 
-  const diffHost = document.createElement("div");
-  diffHost.className = "sandbox-diff-host";
-  diffHost.hidden = true;
-
   const wtHeader = document.createElement("div");
   wtHeader.className = "sandbox-worktrees-header";
   const wtTitle = document.createElement("strong");
@@ -253,7 +252,7 @@ function buildDetailRow(sb) {
   wtTable.className = "prs-table sandbox-worktrees-table";
   const wtHead = document.createElement("thead");
   const wtHeadRow = document.createElement("tr");
-  for (const h of ["Run", "Branch", "Head", "Size", "State", ""]) {
+  for (const h of ["Run", "Branch", "Head", "Size", ""]) {
     const th = document.createElement("th");
     th.scope = "col";
     th.textContent = h;
@@ -279,7 +278,7 @@ function buildDetailRow(sb) {
   cwtTable.className = "prs-table sandbox-worktrees-table sandbox-chat-worktrees-table";
   const cwtHead = document.createElement("thead");
   const cwtHeadRow = document.createElement("tr");
-  for (const h of ["Session", "Repo", "Branch", "Head", "Size", "State", ""]) {
+  for (const h of ["Session", "Repo", "Branch", "Head", "Size", ""]) {
     const th = document.createElement("th");
     th.scope = "col";
     th.textContent = h;
@@ -291,16 +290,117 @@ function buildDetailRow(sb) {
   cwtBody.className = "sandbox-chat-worktrees-list";
   cwtTable.appendChild(cwtBody);
 
-  td.appendChild(reposTable);
-  td.appendChild(form);
-  td.appendChild(wtHeader);
-  td.appendChild(wtTable);
-  td.appendChild(cwtHeader);
-  td.appendChild(cwtTable);
+  const panelRepos = document.createElement("div");
+  panelRepos.className = "sandbox-detail-panel";
+  panelRepos.dataset.panel = "repos";
+  panelRepos.appendChild(reposTable);
+  panelRepos.appendChild(form);
+
+  const panelRuns = document.createElement("div");
+  panelRuns.className = "sandbox-detail-panel";
+  panelRuns.dataset.panel = "runs";
+  panelRuns.hidden = true;
+  panelRuns.appendChild(wtHeader);
+  panelRuns.appendChild(wtTable);
+
+  const panelChat = document.createElement("div");
+  panelChat.className = "sandbox-detail-panel";
+  panelChat.dataset.panel = "chat";
+  panelChat.hidden = true;
+  panelChat.appendChild(cwtHeader);
+  panelChat.appendChild(cwtTable);
+
+  const tabBar = document.createElement("div");
+  tabBar.className = "sandbox-detail-tabs";
+  tabBar.setAttribute("role", "tablist");
+  for (const t of [
+    { id: "repos", label: "Repos" },
+    { id: "runs", label: "Run worktrees" },
+    { id: "chat", label: "Chat worktrees" },
+  ]) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sandbox-detail-tab";
+    btn.dataset.tab = t.id;
+    btn.setAttribute("role", "tab");
+    btn.textContent = t.label;
+    btn.addEventListener("click", () => selectDetailTab(sb, t.id));
+    tabBar.appendChild(btn);
+  }
+
+  const rulesWrap = document.createElement("label");
+  rulesWrap.className = "sandbox-rules-optout";
+  const rulesCb = document.createElement("input");
+  rulesCb.type = "checkbox";
+  rulesCb.checked = sb.rules_opt_out !== true;
+  rulesCb.title =
+    "When checked, each clone's AGENTS.md is injected (fenced) into chat prompts for this sandbox";
+  rulesCb.addEventListener("change", () => {
+    void toggleRulesOptOut(sb, rulesCb.checked, rulesCb);
+  });
+  const rulesTxt = document.createElement("span");
+  rulesTxt.textContent = "Inject each clone's AGENTS.md into chat prompts";
+  rulesWrap.appendChild(rulesCb);
+  rulesWrap.appendChild(rulesTxt);
+
+  td.appendChild(tabBar);
+  td.appendChild(rulesWrap);
+  td.appendChild(panelRepos);
+  td.appendChild(panelRuns);
+  td.appendChild(panelChat);
   td.appendChild(status);
-  td.appendChild(diffHost);
   tr.appendChild(td);
+  applyDetailTab(tr, sb, activeTab.get(sb.id) || "repos");
   return tr;
+}
+
+function applyDetailTab(row, sb, tabId) {
+  activeTab.set(sb.id, tabId);
+  for (const btn of row.querySelectorAll(".sandbox-detail-tab")) {
+    const on = btn.dataset.tab === tabId;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  }
+  for (const panel of row.querySelectorAll(".sandbox-detail-panel")) {
+    panel.hidden = panel.dataset.panel !== tabId;
+  }
+}
+
+function selectDetailTab(sb, tabId) {
+  const row = document.querySelector(
+    `tr.sandbox-detail-row[data-id="${CSS.escape(sb.id)}"]`,
+  );
+  if (!row) return;
+  applyDetailTab(row, sb, tabId);
+}
+
+async function toggleRulesOptOut(sb, checked, cb) {
+  try {
+    await apiFetch(`${LIST_PATH}/${encodeURIComponent(sb.id)}`, "PATCH", {
+      rules_opt_out: !checked,
+    });
+    sb.rules_opt_out = !checked;
+    setDetailStatus(
+      sb,
+      checked
+        ? "Project rules (AGENTS.md) will be injected for this sandbox."
+        : "Project rules will not be injected for this sandbox.",
+    );
+  } catch (err) {
+    cb.checked = sb.rules_opt_out !== true;
+    setDetailStatus(sb, `Could not update: ${err.message}`, true);
+  }
+}
+
+function setTabCount(sb, tabId, count) {
+  const row = document.querySelector(
+    `tr.sandbox-detail-row[data-id="${CSS.escape(sb.id)}"]`,
+  );
+  if (!row) return;
+  const btn = row.querySelector(`.sandbox-detail-tab[data-tab="${tabId}"]`);
+  if (!btn) return;
+  const labels = { repos: "Repos", runs: "Run worktrees", chat: "Chat worktrees" };
+  btn.textContent = count > 0 ? `${labels[tabId]} (${count})` : labels[tabId];
 }
 
 function detailStatusEl(sb) {
@@ -375,7 +475,9 @@ async function refreshRepos(sb) {
   if (!tbody) return;
   try {
     const body = await apiFetch(reposPath(sb.id), "GET");
-    renderRepos(tbody, sb, (body && body.data) || []);
+    const repos = (body && body.data) || [];
+    renderRepos(tbody, sb, repos);
+    setTabCount(sb, "repos", repos.length);
   } catch (err) {
     tbody.textContent = "";
     const tr = document.createElement("tr");
@@ -466,7 +568,14 @@ function renderRepos(tbody, sb, repos) {
     diffBtn.type = "button";
     diffBtn.className = "ghost";
     diffBtn.textContent = "Diff";
-    diffBtn.addEventListener("click", () => toggleRepoDiff(sb, r.dest));
+    diffBtn.title = "Open the diff of this clone in the side panel";
+    diffBtn.addEventListener("click", () => openDiffDrawer(sb, {
+      title: `Diff: ${r.dest}`,
+      subtitle: `${r.branch || "HEAD"} @ ${r.commit || "—"}`,
+      url: `${reposPath(sb.id)}/${encodeURIComponent(r.dest)}/diff`,
+      patchUrl: `${reposPath(sb.id)}/${encodeURIComponent(r.dest)}/diff?format=patch`,
+      patchName: `${r.dest}.patch`,
+    }));
     const pullBtn = document.createElement("button");
     pullBtn.type = "button";
     pullBtn.className = "ghost sandbox-pull-btn";
@@ -485,23 +594,14 @@ function renderRepos(tbody, sb, repos) {
   }
 }
 
-function diffHostEl(sb) {
-  return document.querySelector(
-    `tr.sandbox-detail-row[data-id="${CSS.escape(sb.id)}"] .sandbox-diff-host`,
-  );
-}
-
 function diffLineClass(prefix) {
   return prefix === "+" ? "diff-add" : prefix === "-" ? "diff-del" : "diff-ctx";
 }
 
-function renderRepoDiff(host, sb, dest, d) {
+function renderDiffBody(host, d, download) {
   host.textContent = "";
   const header = document.createElement("div");
   header.className = "sandbox-diff-header";
-  const title = document.createElement("strong");
-  title.textContent = `Diff: ${dest}`;
-  header.appendChild(title);
   const stats = document.createElement("span");
   stats.className = "sandbox-diff-stats";
   const s = d && d.stats;
@@ -511,7 +611,7 @@ function renderRepoDiff(host, sb, dest, d) {
   dlBtn.type = "button";
   dlBtn.className = "ghost";
   dlBtn.textContent = "Download patch";
-  dlBtn.addEventListener("click", () => downloadRepoDiff(sb, dest));
+  dlBtn.addEventListener("click", download);
   header.appendChild(dlBtn);
   host.appendChild(header);
 
@@ -561,54 +661,202 @@ function renderRepoDiff(host, sb, dest, d) {
   }
 }
 
-async function toggleRepoDiff(sb, dest) {
-  const host = diffHostEl(sb);
-  if (!host) return;
-  if (host.dataset.open === dest) {
-    host.textContent = "";
-    host.hidden = true;
-    delete host.dataset.open;
-    return;
-  }
-  host.dataset.open = dest;
-  host.hidden = false;
-  host.textContent = "";
-  const loading = document.createElement("p");
-  loading.className = "prs-status";
-  loading.textContent = `Loading diff for ${dest}…`;
-  host.appendChild(loading);
+async function downloadPatch(sb, url, name) {
   try {
-    const d = await apiFetch(`${reposPath(sb.id)}/${encodeURIComponent(dest)}/diff`, "GET");
-    renderRepoDiff(host, sb, dest, d);
-  } catch (err) {
-    host.textContent = "";
-    const p = document.createElement("p");
-    p.className = "prs-status";
-    p.dataset.state = "error";
-    p.textContent = `Could not load diff: ${err.message}`;
-    host.appendChild(p);
-  }
-}
-
-async function downloadRepoDiff(sb, dest) {
-  try {
-    const resp = await fetch(`${reposPath(sb.id)}/${encodeURIComponent(dest)}/diff?format=patch`, {
+    const resp = await fetch(url, {
       credentials: "same-origin",
       cache: "no-store",
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const text = await resp.text();
     const blob = new Blob([text], { type: "application/x-patch;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
+    const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url;
-    a.download = `${dest}.patch`;
+    a.href = objectUrl;
+    a.download = name;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
   } catch (err) {
     setDetailStatus(sb, `Could not download patch: ${err.message}`, true);
+  }
+}
+
+function closeActiveDrawer() {
+  if (!activeDrawer) return;
+  const state = activeDrawer;
+  activeDrawer = null;
+  document.removeEventListener("keydown", state.onKeydown, true);
+  closeDrawerRoot(state.overlay, { remove: true });
+}
+
+// The right-side drawer shell (diff + checkpoints list): one instance
+// at a time; Escape, the scrim and the × all close it. Returns the
+// body container to fill and a close handle.
+function makeDrawer(title, subtitle) {
+  closeActiveDrawer();
+  const overlay = document.createElement("div");
+  overlay.className = "drawer";
+  overlay.hidden = true;
+  overlay.dataset.open = "false";
+  const scrim = document.createElement("button");
+  scrim.type = "button";
+  scrim.className = "drawer__scrim";
+  scrim.tabIndex = -1;
+  scrim.setAttribute("aria-label", "Close");
+  const panel = document.createElement("aside");
+  panel.className = "drawer__panel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-label", title);
+
+  const head = document.createElement("header");
+  head.className = "drawer__head";
+  const headMain = document.createElement("div");
+  const titleEl = document.createElement("h2");
+  titleEl.className = "drawer__title";
+  titleEl.textContent = title;
+  headMain.appendChild(titleEl);
+  if (subtitle) {
+    const subEl = document.createElement("p");
+    subEl.className = "drawer__subtitle";
+    subEl.textContent = subtitle;
+    headMain.appendChild(subEl);
+  }
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "drawer__close";
+  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.textContent = "×";
+  head.append(headMain, closeBtn);
+  panel.appendChild(head);
+
+  const body = document.createElement("div");
+  body.className = "drawer__body sandbox-diff-drawer-body";
+  panel.appendChild(body);
+
+  const state = { overlay, onKeydown: null };
+  const onKeydown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeActiveDrawer();
+    }
+  };
+  state.onKeydown = onKeydown;
+  scrim.addEventListener("click", closeActiveDrawer);
+  closeBtn.addEventListener("click", closeActiveDrawer);
+  document.addEventListener("keydown", onKeydown, true);
+
+  overlay.appendChild(scrim);
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
+  openDrawerRoot(overlay);
+  activeDrawer = state;
+  return { body };
+}
+
+function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName }) {
+  const { body } = makeDrawer(title, subtitle);
+  const loading = document.createElement("p");
+  loading.className = "prs-status";
+  loading.textContent = "Loading diff…";
+  body.appendChild(loading);
+
+  apiFetch(url, "GET")
+    .then((d) => {
+      renderDiffBody(body, d, () => downloadPatch(sb, patchUrl, patchName));
+    })
+    .catch((err) => {
+      body.textContent = "";
+      const p = document.createElement("p");
+      p.className = "prs-status";
+      p.dataset.state = "error";
+      p.textContent = `Could not load diff: ${err.message}`;
+      body.appendChild(p);
+    });
+}
+
+// Checkpoints drawer (plan 1797985400000 H3): lists the chat
+// worktree's checkpoint commits, newest first, each with a
+// destructive one-click restore behind `nagentConfirm`.
+function openCheckpointsDrawer(sb, w) {
+  const label = (w.title && String(w.title).trim()) || String(w.session_id || "").slice(0, 8);
+  const { body } = makeDrawer(`Checkpoints: ${w.dest}`, label);
+  const loading = document.createElement("p");
+  loading.className = "prs-status";
+  loading.textContent = "Loading checkpoints…";
+  body.appendChild(loading);
+  apiFetch(`${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/checkpoints`, "GET")
+    .then((out) => renderCheckpoints(body, sb, w, (out && out.data) || []))
+    .catch((err) => {
+      body.textContent = "";
+      const p = document.createElement("p");
+      p.className = "prs-status";
+      p.dataset.state = "error";
+      p.textContent = `Could not load checkpoints: ${err.message}`;
+      body.appendChild(p);
+    });
+}
+
+function renderCheckpoints(body, sb, w, list) {
+  body.textContent = "";
+  if (!list.length) {
+    const p = document.createElement("p");
+    p.className = "sandbox-diff-empty";
+    p.textContent =
+      "No checkpoints yet — the tool loop commits one before each agent write round on this worktree.";
+    body.appendChild(p);
+    return;
+  }
+  const ul = document.createElement("ul");
+  ul.className = "sandbox-checkpoints";
+  for (const c of list) {
+    const li = document.createElement("li");
+    li.className = "sandbox-checkpoint";
+    const code = document.createElement("code");
+    code.textContent = c.short || String(c.sha || "").slice(0, 8);
+    code.title = c.sha || "";
+    li.appendChild(code);
+    const meta = document.createElement("span");
+    meta.className = "sandbox-checkpoint-meta";
+    const when = c.time ? new Date(c.time * 1000) : null;
+    meta.textContent =
+      `${c.message || "checkpoint"}${when ? ` · ${fmtDate(when.toISOString())}` : ""}`;
+    li.appendChild(meta);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ghost danger";
+    btn.textContent = "Restore";
+    btn.title = "Reset the worktree to this checkpoint (commits after it are discarded)";
+    btn.addEventListener("click", () => restoreCheckpoint(sb, w, c, btn));
+    li.appendChild(btn);
+    ul.appendChild(li);
+  }
+  body.appendChild(ul);
+}
+
+async function restoreCheckpoint(sb, w, c, btn) {
+  const ok = await window.nagentConfirm(
+    `Restore the chat worktree to checkpoint ${c.short || String(c.sha || "").slice(0, 8)}? ` +
+      "Commits made after it are discarded — the worktree goes back to this state.",
+    { confirmLabel: "Restore" },
+  );
+  if (!ok) return;
+  btn.disabled = true;
+  try {
+    await apiFetch(
+      `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/checkpoints/restore`,
+      "POST",
+      { sha: c.sha },
+    );
+    setDetailStatus(sb, `Worktree restored to ${c.short || String(c.sha || "").slice(0, 8)}.`);
+    closeActiveDrawer();
+    await refreshChatWorktrees(sb);
+  } catch (err) {
+    btn.disabled = false;
+    setDetailStatus(sb, `Could not restore checkpoint: ${err.message}`, true);
   }
 }
 
@@ -619,12 +867,14 @@ async function refreshWorktrees(sb) {
   if (!tbody) return;
   try {
     const body = await apiFetch(worktreesPath(sb.id), "GET");
-    renderWorktrees(tbody, sb, (body && body.data) || []);
+    const list = (body && body.data) || [];
+    renderWorktrees(tbody, sb, list);
+    setTabCount(sb, "runs", list.length);
   } catch (err) {
     tbody.textContent = "";
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 6;
+    td.colSpan = 5;
     td.textContent = `Could not load worktrees: ${err.message}`;
     tr.appendChild(td);
     tbody.appendChild(tr);
@@ -637,7 +887,7 @@ function renderWorktrees(tbody, sb, list) {
     const tr = document.createElement("tr");
     tr.className = "sandbox-worktrees-empty";
     const td = document.createElement("td");
-    td.colSpan = 6;
+    td.colSpan = 5;
     td.textContent = "No run worktrees — runs attached to this sandbox execute in runs/<run id>.";
     tr.appendChild(td);
     tbody.appendChild(tr);
@@ -660,9 +910,6 @@ function renderWorktrees(tbody, sb, list) {
     const sizeTd = document.createElement("td");
     sizeTd.textContent = w.size_bytes == null ? "unknown" : fmtSize(w.size_bytes);
     tr.appendChild(sizeTd);
-    const stateTd = document.createElement("td");
-    stateTd.textContent = w.dirty ? "dirty" : "clean";
-    tr.appendChild(stateTd);
     const actionsTd = document.createElement("td");
     actionsTd.className = "sandbox-actions-cell";
     const clearBtn = document.createElement("button");
@@ -700,12 +947,14 @@ async function refreshChatWorktrees(sb) {
   if (!tbody) return;
   try {
     const body = await apiFetch(chatWorktreesPath(sb.id), "GET");
-    renderChatWorktrees(tbody, sb, (body && body.data) || []);
+    const list = (body && body.data) || [];
+    renderChatWorktrees(tbody, sb, list);
+    setTabCount(sb, "chat", list.length);
   } catch (err) {
     tbody.textContent = "";
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 7;
+    td.colSpan = 6;
     td.textContent = `Could not load chat worktrees: ${err.message}`;
     tr.appendChild(td);
     tbody.appendChild(tr);
@@ -718,7 +967,7 @@ function renderChatWorktrees(tbody, sb, list) {
     const tr = document.createElement("tr");
     tr.className = "sandbox-worktrees-empty";
     const td = document.createElement("td");
-    td.colSpan = 7;
+    td.colSpan = 6;
     td.textContent = "No chat worktrees — the local_git_worktree tool creates one per chat session under worktrees/<session id>.";
     tr.appendChild(td);
     tbody.appendChild(tr);
@@ -727,13 +976,16 @@ function renderChatWorktrees(tbody, sb, list) {
   for (const w of list) {
     const tr = document.createElement("tr");
     const sessionTd = document.createElement("td");
-    const code = document.createElement("code");
+    const sessionLink = document.createElement("button");
+    sessionLink.type = "button";
+    sessionLink.className = "sandbox-session-link";
     const title = w.title && String(w.title).trim();
-    code.textContent = title || String(w.session_id || "").slice(0, 8);
-    code.title = title
-      ? `${w.session_id} — ${w.path || ""}`
-      : w.path || "";
-    sessionTd.appendChild(code);
+    sessionLink.textContent = title || String(w.session_id || "").slice(0, 8);
+    sessionLink.title = title
+      ? `${w.session_id} — open this chat session`
+      : `Open this chat session (${w.session_id})`;
+    sessionLink.addEventListener("click", () => openChatSession(w.session_id));
+    sessionTd.appendChild(sessionLink);
     tr.appendChild(sessionTd);
     const destTd = document.createElement("td");
     destTd.textContent = w.dest || "—";
@@ -747,11 +999,35 @@ function renderChatWorktrees(tbody, sb, list) {
     const sizeTd = document.createElement("td");
     sizeTd.textContent = w.size_bytes == null ? "unknown" : fmtSize(w.size_bytes);
     tr.appendChild(sizeTd);
-    const stateTd = document.createElement("td");
-    stateTd.textContent = w.dirty ? "dirty" : "clean";
-    tr.appendChild(stateTd);
     const actionsTd = document.createElement("td");
     actionsTd.className = "sandbox-actions-cell";
+    const diffBtn = document.createElement("button");
+    diffBtn.type = "button";
+    diffBtn.className = "ghost";
+    diffBtn.textContent = "Diff";
+    diffBtn.title = "Open the worktree diff (session changes vs its creation commit) in the side panel";
+    diffBtn.addEventListener("click", () => openDiffDrawer(sb, {
+      title: `Diff: ${w.dest} @ ${w.branch || "worktree"}`,
+      subtitle: title || String(w.session_id || "").slice(0, 8),
+      url: `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/diff`,
+      patchUrl: `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/diff?format=patch`,
+      patchName: `${w.dest}-chat-worktree.patch`,
+    }));
+    actionsTd.appendChild(diffBtn);
+    const syncBtn = document.createElement("button");
+    syncBtn.type = "button";
+    syncBtn.className = "ghost sandbox-sync-btn";
+    syncBtn.textContent = "Sync";
+    syncBtn.title = "Fetch the clone's origin and rebase this worktree onto the fresh upstream";
+    syncBtn.addEventListener("click", () => syncChatWorktree(sb, w, syncBtn));
+    actionsTd.appendChild(syncBtn);
+    const cpBtn = document.createElement("button");
+    cpBtn.type = "button";
+    cpBtn.className = "ghost";
+    cpBtn.textContent = "Checkpoints";
+    cpBtn.title = "List the checkpoint commits of this worktree and restore one";
+    cpBtn.addEventListener("click", () => openCheckpointsDrawer(sb, w));
+    actionsTd.appendChild(cpBtn);
     const clearBtn = document.createElement("button");
     clearBtn.type = "button";
     clearBtn.className = "ghost danger";
@@ -761,6 +1037,63 @@ function renderChatWorktrees(tbody, sb, list) {
     actionsTd.appendChild(clearBtn);
     tr.appendChild(actionsTd);
     tbody.appendChild(tr);
+  }
+}
+
+// Jump to the Discussion mode with the given chat session loaded.
+// The session list is refreshed first so the switch resolves even for
+// a session this tab never rendered.
+async function openChatSession(sessionId) {
+  try {
+    await refreshSessionsFromServer();
+  } catch (_e) {
+    // The switch still resolves from the cached list when present.
+  }
+  window.__nagentMode?.show("discussion", sessionId);
+}
+
+// Fetch + rebase a chat worktree onto the fresh upstream. A conflict
+// leaves the rebase stopped in the worktree: the status line points at
+// the chat session (the session link is in the same row) because the
+// agent can resolve it there — `rebase` is allowed through
+// `local_exec`'s git verbs.
+async function syncChatWorktree(sb, w, btn) {
+  const label = (w.title && String(w.title).trim()) || String(w.session_id || "").slice(0, 8);
+  const ok = await window.nagentConfirm(
+    `Fetch + rebase the chat worktree “${label}” onto ${w.dest}@${w.branch || "HEAD"}? ` +
+      "If the rebase conflicts it stops mid-conflict — resolve it in the chat session " +
+      "(open the session link in this row; `git rebase --continue` / `--abort` are allowed there), " +
+      "or remove the worktree.",
+    { confirmLabel: "Sync" },
+  );
+  if (!ok) return;
+  btn.disabled = true;
+  setDetailStatus(sb, "Syncing worktree…");
+  try {
+    const out = await apiFetch(
+      `${chatWorktreesPath(sb.id)}/${encodeURIComponent(w.session_id)}/sync`,
+      "POST",
+      {},
+    );
+    if (out && out.ok) {
+      setDetailStatus(sb, out.message || "Worktree synced.");
+    } else if (out && out.conflict) {
+      const files = Array.isArray(out.conflicted_files)
+        ? out.conflicted_files.join(", ")
+        : "";
+      setDetailStatus(
+        sb,
+        `${out.message || "Rebase stopped on a conflict."}${files ? ` Files: ${files}.` : ""} Open the session to fix it.`,
+        true,
+      );
+    } else {
+      setDetailStatus(sb, (out && out.message) || "Sync failed.", true);
+    }
+    await refreshChatWorktrees(sb);
+  } catch (err) {
+    setDetailStatus(sb, `Could not sync worktree: ${err.message}`, true);
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -947,7 +1280,7 @@ async function refreshSandboxes() {
   const body = await apiFetch(LIST_PATH, "GET");
   sandboxes = (body && body.data) || [];
   renderList();
-  renderPillOptions();
+  renderPill();
 
   if (selectedId && !sandboxes.some((s) => s.id === selectedId)) {
     selectedId = "";
@@ -961,37 +1294,77 @@ async function createSandbox(name) {
   await refreshSandboxes();
 }
 
-function renderPillOptions() {
-  const sel = $("chat-sandbox");
-  if (!sel) return;
-  const current = sel.value;
-  sel.textContent = "";
-  const none = document.createElement("option");
-  none.value = "";
-  none.textContent = "No sandbox";
-  sel.appendChild(none);
-  for (const sb of sandboxes) {
-    const opt = document.createElement("option");
-    opt.value = sb.id;
-    opt.textContent = sb.name;
-    sel.appendChild(opt);
+function renderSandboxMenu() {
+  const menu = $("chat-sandbox-menu");
+  if (!menu) return;
+  menu.textContent = "";
+  const mk = (id, label, active) => {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("role", "menuitemradio");
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+    btn.className = "chat-header-menu-item";
+    if (active) btn.classList.add("is-active");
+    const name = document.createElement("span");
+    name.className = "chat-header-menu-name";
+    name.textContent = label;
+    btn.appendChild(name);
+    btn.addEventListener("click", () => {
+      closeSandboxMenu();
+      void pickSandbox(id);
+    });
+    li.appendChild(btn);
+    menu.appendChild(li);
+  };
+  mk("", "No sandbox", !selectedId);
+  for (const sb of sandboxes) mk(sb.id, sb.name, sb.id === selectedId);
+}
+
+function closeSandboxMenu() {
+  const menu = $("chat-sandbox-menu");
+  const btn = $("chat-sandbox-btn");
+  if (menu) menu.hidden = true;
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+async function pickSandbox(id) {
+  selectedId = id || "";
+  renderPill();
+  try {
+    await persistSessionSandbox(selectedId || null);
+  } catch (err) {
+    setStatus(`Could not attach the sandbox to this session: ${err.message}`, true);
   }
-  sel.value = sandboxes.some((s) => s.id === current) ? current : "";
+  // The worktree belongs to the session's sandbox binding; after a
+  // switch, re-resolve the icon against the new sandbox (a worktree
+  // left in the old one is not listed there and the icon hides until
+  // the session points back at it).
+  void refreshWorktreeIcon(cachedSessionId);
 }
 
 function renderPill() {
-  const sel = $("chat-sandbox");
   const wrap = $("chat-sandbox-wrap");
   if (wrap) wrap.hidden = !enabled;
-  const badge = $("chat-worktree-badge");
-  if (badge && !enabled) badge.hidden = true;
-  if (sel) sel.value = selectedId || "";
+  const wtBtn = $("chat-worktree-btn");
+  if (wtBtn && !enabled) wtBtn.hidden = true;
+  const btn = $("chat-sandbox-btn");
+  if (btn) {
+    const active = sandboxes.find((s) => s.id === selectedId);
+    btn.title = enabled
+      ? active
+        ? `Sandbox: ${active.name}`
+        : "No sandbox"
+      : "";
+    btn.classList.toggle("chat-icon-btn--active", Boolean(active));
+  }
+  renderSandboxMenu();
 }
 
 async function loadSessionSandbox() {
   const sid = await getServerSessionId();
-  if (!sid) { selectedId = ""; renderPill(); renderWorktreeBadge(null); return; }
-  if (cachedSessionId === sid) { void refreshWorktreeBadge(sid); return; }
+  if (!sid) { selectedId = ""; renderPill(); refreshWorktreeIcon(null); return; }
+  if (cachedSessionId === sid) { void refreshWorktreeIcon(sid); return; }
   cachedSessionId = sid;
   try {
     const info = await apiFetch(`/v1/chat/session/${encodeURIComponent(sid)}`, "GET");
@@ -1000,19 +1373,19 @@ async function loadSessionSandbox() {
     selectedId = "";
   }
   renderPill();
-  void refreshWorktreeBadge(sid);
+  void refreshWorktreeIcon(sid);
 }
 
-// Plan 1797899000000 W1 phase 3: small badge next to the sandbox
-// pill showing the active chat worktree branch of the current
-// session (tooltip = path · repo · head · dirty). Decorative — any
-// failure keeps it hidden.
-async function refreshWorktreeBadge(sid) {
-  const badge = $("chat-worktree-badge");
-  if (!badge) return;
-  badge.hidden = true;
-  badge.textContent = "";
-  badge.title = "";
+// Plan 1797985400000 follow-up: the chat header carries the session
+// context as discreet icons — the sandbox picker (icon dropdown) and
+// the chat worktree (icon + tooltip, click jumps to the Sandboxes tab
+// where diff / checkpoints / sync live). Decorative lookups fail
+// hidden.
+async function refreshWorktreeIcon(sid) {
+  const btn = $("chat-worktree-btn");
+  if (!btn) return;
+  btn.hidden = true;
+  btn.title = "";
   if (!enabled || !sid) return;
   const sandboxId = selectedId || await currentSandboxIdForSend();
   if (!sandboxId) return;
@@ -1021,13 +1394,45 @@ async function refreshWorktreeBadge(sid) {
     const list = (body && body.data) || [];
     const w = list.find((entry) => entry.session_id === sid);
     if (!w) return;
-    badge.textContent = w.branch || "worktree";
-    const parts = [w.path, w.dest && `repo ${w.dest}`, w.head, w.dirty ? "dirty" : ""]
-      .filter(Boolean);
-    badge.title = parts.join(" · ");
-    badge.hidden = false;
+    const parts = [
+      w.branch || "worktree",
+      w.dest && `repo ${w.dest}`,
+      w.head,
+      w.dirty ? "dirty" : "",
+      w.path,
+    ].filter(Boolean);
+    btn.title = `Open the worktree diff · ${parts.join(" · ")}`;
+    btn.hidden = false;
   } catch (_e) {
-    // The badge is decorative; a failed lookup leaves it hidden.
+    // The icon is decorative; a failed lookup leaves it hidden.
+  }
+}
+
+// Plan 1797985400000 ergonomics follow-up: open the current
+// session's chat-worktree diff straight from the chat header (the
+// worktree icon click). Returns false when no worktree could be
+// resolved (caller then falls back to the Sandboxes tab).
+async function openChatWorktreeDiff() {
+  if (!enabled) return false;
+  const sid = await getServerSessionId();
+  if (!sid) return false;
+  const sandboxId = selectedId || await currentSandboxIdForSend();
+  if (!sandboxId) return false;
+  try {
+    const body = await apiFetch(chatWorktreesPath(sandboxId), "GET");
+    const list = (body && body.data) || [];
+    const w = list.find((entry) => entry.session_id === sid);
+    if (!w) return false;
+    openDiffDrawer({ id: sandboxId }, {
+      title: `Diff: ${w.dest} @ ${w.branch || "worktree"}`,
+      subtitle: (w.title && String(w.title).trim()) || String(sid).slice(0, 8),
+      url: `${chatWorktreesPath(sandboxId)}/${encodeURIComponent(sid)}/diff`,
+      patchUrl: `${chatWorktreesPath(sandboxId)}/${encodeURIComponent(sid)}/diff?format=patch`,
+      patchName: `${w.dest}-chat-worktree.patch`,
+    });
+    return true;
+  } catch (_e) {
+    return false;
   }
 }
 
@@ -1049,24 +1454,36 @@ export async function currentSandboxIdForSend() {
 }
 
 function wirePill() {
-  const sel = $("chat-sandbox");
-  if (!sel || sel.__nagentWired) return;
-  sel.__nagentWired = true;
-  sel.addEventListener("change", async () => {
-    selectedId = sel.value || "";
-    renderPill();
-    try {
-      await persistSessionSandbox(selectedId || null);
-    } catch (err) {
-      setStatus(`Could not attach the sandbox to this session: ${err.message}`, true);
-    }
-    // The worktree belongs to the session's sandbox binding; after
-    // a switch, re-resolve the badge against the new sandbox (a
-    // worktree left in the old one is not listed there and the
-    // badge hides until the session points back at it).
-    void refreshWorktreeBadge(cachedSessionId);
+  const btn = $("chat-sandbox-btn");
+  if (!btn || btn.__nagentWired) return;
+  btn.__nagentWired = true;
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const menu = $("chat-sandbox-menu");
+    if (!menu) return;
+    const open = menu.hidden;
+    if (open) renderSandboxMenu();
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
   });
-  renderPillOptions();
+  const wtBtn = $("chat-worktree-btn");
+  if (wtBtn && !wtBtn.__nagentWired) {
+    wtBtn.__nagentWired = true;
+    wtBtn.addEventListener("click", async () => {
+      // Direct diff access from the chat (plan 1797985400000
+      // ergonomics follow-up); fall back to the Sandboxes tab when no
+      // worktree could be resolved (fetch error, deleted binding).
+      const ok = await openChatWorktreeDiff();
+      if (!ok) globalThis.__nagentRouter?.go?.("sandboxes", "");
+    });
+  }
+  document.addEventListener("click", (ev) => {
+    const wrap = $("chat-sandbox-wrap");
+    if (wrap && !wrap.contains(ev.target)) closeSandboxMenu();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") closeSandboxMenu();
+  });
   renderPill();
 }
 

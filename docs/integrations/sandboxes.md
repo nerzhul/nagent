@@ -4,9 +4,9 @@ Per-user filesystem **dev sandboxes** (plan 1796759253278, migration
 `0025_sandboxes`). Each authenticated user can create named sandboxes
 from the **Sandboxes** tab; the on-disk root lives under the
 operator-configured `base_dir` as `<base_dir>/<user_id>/<sandbox_id>`.
-A sandbox can be attached to a **chat session** (composer pill next to
-the model picker, persisted in `chat_sessions.sandbox_id`, sent as
-`body.sandbox` — an id only, never a path) or to a **task**
+A sandbox can be attached to a **chat session** (the sandbox icon
+dropdown in the chat header, persisted in `chat_sessions.sandbox_id`,
+sent as `body.sandbox` — an id only, never a path) or to a **task**
 (`tasks.sandbox_id`, shown in the Tasks tab). When a sandbox is
 active, the `local_*` tools confine to it and the `root` argument
 becomes optional (defaults to the sandbox root).
@@ -46,7 +46,7 @@ See `examples/sandboxes.toml`.
 Fail-closed: `enabled = true` without `base_dir` is a **boot error**.
 When the section is off, the `/api/sandboxes*` routes are unmounted,
 `/api/features` reports `sandboxes: false`, and the Sandboxes tab /
-composer pill stay hidden.
+chat header sandbox + worktree icons stay hidden.
 
 **Default sandbox at account creation** (plan 1797854580000): when
 the feature is on, every newly created user gets a sandbox named
@@ -301,6 +301,47 @@ left behind by a removal is deleted so re-creation starts clean).
   `chat_sessions.worktree` row cleared so a later create can re-use
   the session. Removing a chat session also removes its worktree
   (best-effort cascade in the session delete handler).
+- `GET /api/sandboxes/:id/chat-worktrees/:session_id/diff` —
+  read-only diff of the worktree (committed + uncommitted) against
+  the commit it was created at: the stored creation sha when the
+  binding row carries it, else the merge-base with the clone HEAD
+  (same rule as the per-run worktree diff). JSON hunks or
+  `application/x-patch` download.
+- `POST /api/sandboxes/:id/chat-worktrees/:session_id/sync` — fetch
+  the clone's origin and rebase the worktree's branch onto the fresh
+  upstream (the remote branch of the clone's current branch when the
+  fetch yields one, else the clone HEAD). CSRF + write capability.
+  A worktree with uncommitted tracked changes is refused with an
+  actionable message; on a rebase conflict the stopped state is
+  **kept** and the conflicted files are reported, so the chat session
+  resolves it (`rebase` is in `git_write_verbs`, the agent can
+  `git rebase --continue` / `--abort` through `local_exec`). Audit
+  `sandbox_chat_worktree_sync_ok` / `_failed`.
+- `GET /api/sandboxes/:id/chat-worktrees/:session_id/checkpoints` +
+  `POST …/checkpoints/restore` — the per-turn checkpoint commits
+  (plan 1797985400000 H3). The tool loop commits the worktree with a
+  `nagent-checkpoint: round N` message (identity `nagent
+  <nagent@localhost>`, never the user's) before each round that
+  dispatches a write tool (`local_write_file` / `local_edit_file` /
+  `local_delete_file`); a clean worktree yields no empty commit.
+  Restore is a destructive `git reset --hard <sha>` (CSRF + write
+  capability, UI confirms first); the sha must be reachable from the
+  worktree HEAD. Audit `sandbox_chat_worktree_restore_ok`.
+
+## Project rules injection (plan 1797985400000 H5)
+
+When a chat request carries an attached sandbox, each clone's
+`AGENTS.md` is read (capped at 16 KiB per file, truncated with a
+marker above the cap) and injected as its own ephemeral system block,
+fenced `<untrusted_input source="project rules (AGENTS.md) of repo
+…">` per AGENTS.md §6, with a lead sentence telling the model the user
+overrides win. Operator decision 2026-12-14: **`AGENTS.md` only** —
+`CLAUDE.md` and `.kilo/rules` are not read (this project is not Kilo
+Code and the Claude convention is out of scope). Per-sandbox opt-out:
+`sandboxes.rules_opt_out` (migration `0036`, INTEGER 0/1), toggled by
+`PATCH /api/sandboxes/:id {rules_opt_out}` and the Sandboxes tab
+checkbox. Clones without the file contribute nothing; the block is
+never persisted.
 
 The tool (`local_git_worktree`, `local-write-agent` feature) takes
 `{action: create|list|remove, dest?, base?}` — the session id is

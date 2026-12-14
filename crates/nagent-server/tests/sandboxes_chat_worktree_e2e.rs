@@ -265,6 +265,19 @@ async fn chat_worktree_lifecycle_over_http() {
         "{body}"
     );
 
+    // The sandbox list carries the worktree counts the welcome widget
+    // sums (plan: welcome counter widget).
+    let (status, list) = call_json(&h, "GET", "/api/sandboxes", None, &h.bearer_a).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let row = list["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"].as_str() == Some(sb_id.to_string().as_str()))
+        .expect("sandbox row");
+    assert_eq!(row["chat_worktrees"], 1, "{row}");
+    assert_eq!(row["run_worktrees"], 0, "{row}");
+
     // The worktree exists on disk, on its own local branch, at the
     // clone HEAD.
     let wt = root.join("worktrees").join(session.to_string());
@@ -513,6 +526,341 @@ async fn chat_worktree_service_path_matches_the_tool_surface() {
     .expect("tool remove");
     assert_eq!(removed["removed"], true, "{removed}");
     assert!(!root.join("worktrees").join(session.to_string()).exists());
+}
+
+#[tokio::test]
+async fn chat_worktree_diff_shows_session_changes_against_creation_commit() {
+    let h = boot().await;
+    let (sb_id, root) = create_sandbox(&h, "cwt-diff").await;
+    make_repo(&root, "fixture");
+    let session = bind_chat_session(&h, h.user_a, Some(sb_id)).await;
+
+    let (status, _) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees"),
+        Some(serde_json::json!({ "session_id": session, "dest": "fixture" })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let wt = root.join("worktrees").join(session.to_string());
+
+    // A clean worktree diffs to nothing.
+    let (status, body) = call_json(
+        &h,
+        "GET",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/diff"),
+        None,
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["files"].as_array().map(|f| f.len()), Some(0), "{body}");
+
+    // Committed + uncommitted changes both show up against the
+    // creation commit.
+    std::fs::write(wt.join("feature.txt"), "hello\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-m", "feature"]);
+    std::fs::write(wt.join("feature.txt"), "hello\nworld\n").unwrap();
+
+    let (status, body) = call_json(
+        &h,
+        "GET",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/diff"),
+        None,
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let files = body["files"].as_array().expect("files array");
+    assert_eq!(files.len(), 1, "{body}");
+    assert_eq!(files[0]["path"], "feature.txt", "{body}");
+    assert_eq!(files[0]["status"], "added", "{body}");
+
+    // The patch download works too.
+    let resp = h
+        .app
+        .clone()
+        .oneshot(
+            HttpRequest::builder()
+                .method("GET")
+                .uri(format!(
+                    "/api/sandboxes/{sb_id}/chat-worktrees/{session}/diff?format=patch"
+                ))
+                .header(axum::http::header::AUTHORIZATION, &h.bearer_a)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let content_type = resp
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert_eq!(content_type, "application/x-patch");
+
+    // Cross-user probes stay indistinguishable 404s.
+    let (status, _) = call(
+        &h,
+        "GET",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/diff"),
+        None,
+        &h.bearer_b,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A session without a worktree is a 404.
+    let no_wt = bind_chat_session(&h, h.user_a, Some(sb_id)).await;
+    let (status, _) = call(
+        &h,
+        "GET",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{no_wt}/diff"),
+        None,
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn chat_worktree_sync_rebases_onto_the_advanced_clone() {
+    let h = boot().await;
+    let (sb_id, root) = create_sandbox(&h, "cwt-sync").await;
+    let repo = make_repo(&root, "fixture");
+    let _ = repo;
+    let session = bind_chat_session(&h, h.user_a, Some(sb_id)).await;
+
+    let (status, _) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees"),
+        Some(serde_json::json!({ "session_id": session, "dest": "fixture" })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let wt = root.join("worktrees").join(session.to_string());
+    let clone_dir = root.join("git").join("fixture");
+
+    // The session commits on its worktree…
+    std::fs::write(wt.join("agent.txt"), "agent work\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-m", "agent work"]);
+
+    // …and the clone moves on with a different commit.
+    std::fs::write(clone_dir.join("upstream.txt"), "upstream\n").unwrap();
+    git(&clone_dir, &["add", "."]);
+    git(&clone_dir, &["commit", "-m", "upstream move"]);
+
+    // Sync (no origin on the fixture → fetch skipped, rebase onto the
+    // clone HEAD) replays the agent commit on top.
+    let (status, body) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/sync"),
+        Some(serde_json::json!({})),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true, "{body}");
+    assert_eq!(body["conflict"], false, "{body}");
+    assert_eq!(body["fetched"], false, "no origin on the fixture: {body}");
+    let log = git(&wt, &["log", "--oneline"]);
+    assert!(log.contains("agent work"), "agent commit kept: {log}");
+    assert!(
+        log.contains("upstream move"),
+        "clone commit replayed under it: {log}"
+    );
+
+    // A worktree with uncommitted TRACKED changes is refused with an
+    // actionable message (untracked files are tolerated by git rebase
+    // and must not block the sync).
+    std::fs::write(wt.join("file.txt"), "one\nlocal edit\n").unwrap();
+    let (status, body) = call(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/sync"),
+        Some(serde_json::json!({})),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("uncommitted changes"),
+        "actionable message expected: {body}"
+    );
+}
+
+#[tokio::test]
+async fn chat_worktree_sync_stops_on_conflict_for_the_chat_to_fix() {
+    let h = boot().await;
+    let (sb_id, root) = create_sandbox(&h, "cwt-conflict").await;
+    make_repo(&root, "fixture");
+    let session = bind_chat_session(&h, h.user_a, Some(sb_id)).await;
+
+    let (status, _) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees"),
+        Some(serde_json::json!({ "session_id": session, "dest": "fixture" })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let wt = root.join("worktrees").join(session.to_string());
+    let clone_dir = root.join("git").join("fixture");
+
+    // Both sides change the same line differently.
+    std::fs::write(wt.join("file.txt"), "one\nTWO-agent\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-m", "agent line"]);
+    std::fs::write(clone_dir.join("file.txt"), "one\nTWO-upstream\n").unwrap();
+    git(&clone_dir, &["add", "."]);
+    git(&clone_dir, &["commit", "-m", "upstream line"]);
+
+    let (status, body) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/sync"),
+        Some(serde_json::json!({})),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], false, "{body}");
+    assert_eq!(body["conflict"], true, "{body}");
+    let files = body["conflicted_files"].as_array().expect("files");
+    assert_eq!(files.len(), 1, "{body}");
+    assert_eq!(files[0], "file.txt", "{body}");
+    assert!(
+        body["message"].as_str().unwrap().contains("chat session"),
+        "the message must point at the chat fix: {body}"
+    );
+
+    // The rebase is left stopped in the worktree (the chat session
+    // resolves it there): git reports an ongoing rebase.
+    let st = git(&wt, &["status"]);
+    assert!(st.contains("rebase in progress"), "got: {st}");
+}
+
+#[tokio::test]
+async fn chat_worktree_checkpoints_round_trip_and_restore() {
+    let h = boot().await;
+    let (sb_id, root) = create_sandbox(&h, "cwt-cp").await;
+    make_repo(&root, "fixture");
+    let session = bind_chat_session(&h, h.user_a, Some(sb_id)).await;
+
+    let (status, _) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees"),
+        Some(serde_json::json!({ "session_id": session, "dest": "fixture" })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let wt = root.join("worktrees").join(session.to_string());
+
+    // A clean worktree yields no checkpoint (no empty commits).
+    assert_eq!(
+        nagent_server::sandboxes::checkpoints::checkpoint_worktree(&wt, 0)
+            .await
+            .unwrap(),
+        None
+    );
+
+    // First write round → checkpoint 1.
+    std::fs::write(wt.join("a.txt"), "one\n").unwrap();
+    let sha1 = nagent_server::sandboxes::checkpoints::checkpoint_worktree(&wt, 1)
+        .await
+        .unwrap()
+        .expect("checkpoint 1");
+
+    // Second write round → checkpoint 2, then a destructive change.
+    std::fs::write(wt.join("b.txt"), "two\n").unwrap();
+    let sha2 = nagent_server::sandboxes::checkpoints::checkpoint_worktree(&wt, 2)
+        .await
+        .unwrap()
+        .expect("checkpoint 2");
+    std::fs::write(wt.join("a.txt"), "broken\n").unwrap();
+
+    // The list shows both checkpoints, newest first.
+    let list = nagent_server::sandboxes::checkpoints::list_checkpoints(&wt)
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    assert_eq!(list[0].sha, sha2, "newest first");
+    assert_eq!(list[1].sha, sha1);
+    assert_eq!(list[0].message, "round 2");
+
+    // Restoring checkpoint 1 rewinds the worktree to its state.
+    nagent_server::sandboxes::checkpoints::restore_checkpoint(&wt, &sha1)
+        .await
+        .expect("restore");
+    assert_eq!(
+        std::fs::read_to_string(wt.join("a.txt")).unwrap(),
+        "one\n",
+        "the restore must rewind a.txt"
+    );
+    assert!(
+        !wt.join("b.txt").exists(),
+        "the restore must drop b.txt (created after the checkpoint)"
+    );
+
+    // The HTTP surface lists the remaining checkpoint and restores it.
+    let (status, body) = call_json(
+        &h,
+        "GET",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/checkpoints"),
+        None,
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let data = body["data"].as_array().expect("data");
+    assert_eq!(data.len(), 1, "{body}");
+
+    std::fs::write(wt.join("c.txt"), "three\n").unwrap();
+    nagent_server::sandboxes::checkpoints::checkpoint_worktree(&wt, 3)
+        .await
+        .unwrap()
+        .expect("checkpoint 3");
+    let (status, body) = call_json(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/checkpoints/restore"),
+        Some(serde_json::json!({ "sha": sha1 })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!wt.join("c.txt").exists(), "restore rewound c.txt");
+
+    // Restoring an unknown sha is a 400, and a cross-user probe 404s.
+    let (status, _) = call(
+        &h,
+        "POST",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/checkpoints/restore"),
+        Some(serde_json::json!({ "sha": "0000000000000000000000000000000000000000" })),
+        &h.bearer_a,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(
+        &h,
+        "GET",
+        &format!("/api/sandboxes/{sb_id}/chat-worktrees/{session}/checkpoints"),
+        None,
+        &h.bearer_b,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

@@ -20,8 +20,8 @@ use crate::pool::AnyPool;
 pub struct SandboxRow {
     pub id: Uuid,
     pub name: String,
-    /// Absolute canonical path of the sandbox root on the server disk.
     pub root: String,
+    pub rules_opt_out: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -104,6 +104,21 @@ impl Sandboxes {
         }
     }
 
+    /// Per-sandbox opt-out for the project-rules injection (migration
+    /// 0036, plan 1797985400000 H5). Returns the updated row, or
+    /// `Ok(None)` for a foreign / unknown id.
+    pub async fn set_rules_opt_out(
+        &self,
+        user_id: Uuid,
+        id: Uuid,
+        opt_out: bool,
+    ) -> Result<Option<SandboxRow>, Error> {
+        match self {
+            Sandboxes::Sqlite(s) => s.set_rules_opt_out(user_id, id, opt_out).await,
+            Sandboxes::Postgres(s) => s.set_rules_opt_out(user_id, id, opt_out).await,
+        }
+    }
+
     pub async fn delete(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
         match self {
             Sandboxes::Sqlite(s) => s.delete(user_id, id).await,
@@ -154,6 +169,16 @@ impl ScopedSandboxes {
         self.inner.rename(self.user_id, id, name).await
     }
 
+    pub async fn set_rules_opt_out(
+        &self,
+        id: Uuid,
+        opt_out: bool,
+    ) -> Result<Option<SandboxRow>, Error> {
+        self.inner
+            .set_rules_opt_out(self.user_id, id, opt_out)
+            .await
+    }
+
     pub async fn delete(&self, id: Uuid) -> Result<u64, Error> {
         self.inner.delete(self.user_id, id).await
     }
@@ -169,6 +194,7 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<SandboxRow, Error> {
         id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
         name: row.try_get("name")?,
         root: row.try_get("root")?,
+        rules_opt_out: row.try_get::<i64, _>("rules_opt_out")? != 0,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -182,6 +208,7 @@ fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<SandboxRow, Error> {
         id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
         name: row.try_get("name")?,
         root: row.try_get("root")?,
+        rules_opt_out: row.try_get::<i64, _>("rules_opt_out")? != 0,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -206,7 +233,7 @@ pub(crate) mod sqlite {
 
         pub async fn list(&self, user_id: Uuid) -> Result<Vec<SandboxRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, name, root, created_at, updated_at FROM sandboxes \
+                "SELECT id, name, root, rules_opt_out, created_at, updated_at FROM sandboxes \
                  WHERE user_id = ? ORDER BY created_at ASC",
             )
             .bind(user_id.to_string())
@@ -217,7 +244,7 @@ pub(crate) mod sqlite {
 
         pub async fn get(&self, user_id: Uuid, id: Uuid) -> Result<Option<SandboxRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, name, root, created_at, updated_at FROM sandboxes \
+                "SELECT id, name, root, rules_opt_out, created_at, updated_at FROM sandboxes \
                  WHERE user_id = ? AND id = ?",
             )
             .bind(user_id.to_string())
@@ -267,6 +294,27 @@ pub(crate) mod sqlite {
             self.get(user_id, id).await
         }
 
+        pub async fn set_rules_opt_out(
+            &self,
+            user_id: Uuid,
+            id: Uuid,
+            opt_out: bool,
+        ) -> Result<Option<SandboxRow>, Error> {
+            let res = sqlx::query(
+                "UPDATE sandboxes SET rules_opt_out = ?, updated_at = CURRENT_TIMESTAMP \
+                 WHERE user_id = ? AND id = ?",
+            )
+            .bind(i64::from(opt_out))
+            .bind(user_id.to_string())
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+            if res.rows_affected() == 0 {
+                return Ok(None);
+            }
+            self.get(user_id, id).await
+        }
+
         pub async fn delete(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM sandboxes WHERE user_id = ? AND id = ?")
                 .bind(user_id.to_string())
@@ -308,7 +356,7 @@ pub(crate) mod postgres {
 
         pub async fn list(&self, user_id: Uuid) -> Result<Vec<SandboxRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, name, root, created_at, updated_at FROM sandboxes \
+                "SELECT id, name, root, rules_opt_out, created_at, updated_at FROM sandboxes \
                  WHERE user_id = $1 ORDER BY created_at ASC",
             )
             .bind(user_id.to_string())
@@ -319,7 +367,7 @@ pub(crate) mod postgres {
 
         pub async fn get(&self, user_id: Uuid, id: Uuid) -> Result<Option<SandboxRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, name, root, created_at, updated_at FROM sandboxes \
+                "SELECT id, name, root, rules_opt_out, created_at, updated_at FROM sandboxes \
                  WHERE user_id = $1 AND id = $2",
             )
             .bind(user_id.to_string())
@@ -363,6 +411,27 @@ pub(crate) mod postgres {
             .execute(&self.pool)
             .await
             .map_err(|e| conflict_if_unique_violation(e, name))?;
+            if res.rows_affected() == 0 {
+                return Ok(None);
+            }
+            self.get(user_id, id).await
+        }
+
+        pub async fn set_rules_opt_out(
+            &self,
+            user_id: Uuid,
+            id: Uuid,
+            opt_out: bool,
+        ) -> Result<Option<SandboxRow>, Error> {
+            let res = sqlx::query(
+                "UPDATE sandboxes SET rules_opt_out = $3, updated_at = NOW() \
+                 WHERE user_id = $1 AND id = $2",
+            )
+            .bind(user_id.to_string())
+            .bind(id.to_string())
+            .bind(i64::from(opt_out))
+            .execute(&self.pool)
+            .await?;
             if res.rows_affected() == 0 {
                 return Ok(None);
             }

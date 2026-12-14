@@ -208,19 +208,28 @@ or `AudioCapture` — only the DOM anchor changes.
   size, creation date, inline rename and delete behind
   `window.nagentConfirm` (hard delete server-side). No file
   explorer, no preview.
-- **Repos panel** (plan 1796827409303): a "Repos" button per row
-  expands a detail row with the cloned git repos of that sandbox
-  (`GET /api/sandboxes/:id/repos`: dest, current branch, remote,
-  size, delete behind `window.nagentConfirm` via
+- **Detail row with tabs** — the "Repos" button per row expands a
+  detail row organised as three tabs (`.sandbox-detail-tabs`:
+  **Repos** / **Run worktrees** / **Chat worktrees**, counts in the
+  labels, selection remembered per sandbox): one table visible at a
+  time instead of a stacked wall of sections. Above the tabs a
+  checkbox (`.sandbox-rules-optout`) toggles the per-sandbox
+  project-rules opt-out (`PATCH /api/sandboxes/:id {rules_opt_out}`,
+  plan 1797985400000 H5, migration 0036): when checked, each clone's
+  `AGENTS.md` is injected (fenced, capped at 16 KiB) into the chat
+  prompts of sessions working in this sandbox.
+- **Repos tab** (plan 1796827409303): the cloned git repos of that
+  sandbox (`GET /api/sandboxes/:id/repos`: dest, current branch,
+  remote, size, delete behind `window.nagentConfirm` via
   `DELETE /api/sandboxes/:id/repos/:dest`) and a clone form
   (`POST /api/sandboxes/:id/clone`: repo `owner/repo` or https URL,
   GitHub account dropdown fed by `GET /api/integrations/github/accounts`,
   optional branch, local dir under the sandbox's `git/` — default the
   repo name — and `--depth`, default 1). The clone authenticates with
   the saved GitHub account; the token never leaves the server
-  (temp `GIT_ASKPASS`, AGENTS.md §6).
-- **Worktrees panel** (plan 1797854580000 phase 3): inside the same
-  per-sandbox detail row, a "Worktrees" section lists the per-run
+  (temp `GIT_ASKPASS`, AGENTS.md §6). Per-row **Diff** opens the
+  side-panel diff drawer below.
+- **Run worktrees tab** (plan 1797854580000 phase 3): the per-run
   worktrees (`GET /api/sandboxes/:id/worktrees`: run id, branch
   `nagent/run-<id>`, head, size, clean/dirty) with a per-entry
   **Clear** button and a **Clear all** button (`DELETE
@@ -228,30 +237,62 @@ or `AudioCapture` — only the DOM anchor changes.
   `window.nagentConfirm`; local `git worktree remove --force`, never a
   remote verb). Run rows expose `worktree` + `isolated` in the run
   JSON, and the run drawer's Diff section reads the run's worktree.
-- **Chat worktrees panel** (plan 1797899000000 W1 phase 3): below the
-  run worktrees, a "Chat worktrees" section lists the per-chat-session
-  worktrees (`GET /api/sandboxes/:id/chat-worktrees`: session title or
-  id, repo `dest`, branch `nagent/chat-<session>`, head, size,
-  clean/dirty) with a per-entry **Remove** button (`DELETE
-  /api/sandboxes/:id/chat-worktrees/:session_id`, behind
-  `window.nagentConfirm`). The worktrees themselves are created by the
-  LLM through the `local_git_worktree` tool (inline approval card,
-  like the other `local_*` tools) or by the session's composer hint;
-  deleting the chat session cascade-removes its worktree.
-- **Composer pill** (`#chat-sandbox-wrap` / `#chat-sandbox`, next to
-  `#chat-model-wrap` and `#chat-location-pill`): "No sandbox" + one
-  entry per sandbox. The choice is persisted server-side on the chat
-  session (`PATCH /v1/chat/session/:sid {sandbox}`, loaded via `GET
-  /v1/chat/session/:sid` on session switch) and sent on every turn as
-  `body.sandbox` (id only — `chat/stream.js`), which the proxy
-  resolves + strips before forwarding upstream. If the selected
-  sandbox is deleted, the pill falls back to "No sandbox".
-- **Composer worktree badge** (`#chat-worktree-badge`, plan
-  1797899000000 W1 phase 3): a small pill next to the sandbox pill
-  showing the active chat worktree's branch when the current session
-  owns one (tooltip = path · repo · head · dirty); decorative, hidden
-  on any lookup failure, and re-resolved when the sandbox pill
-  changes.
+- **Chat worktrees tab** (plan 1797899000000 W1 phase 3): the
+  per-chat-session worktrees (`GET /api/sandboxes/:id/chat-worktrees`:
+  session title or id, repo `dest`, branch `nagent/chat-<session>`,
+  head, size, clean/dirty). Per entry:
+  - the session cell is a **link button** — clicking it refreshes the
+    session list and jumps to Discussion with that session loaded;
+  - **Diff** opens the side-panel diff drawer against the worktree's
+    creation commit (`GET
+    /api/sandboxes/:id/chat-worktrees/:session_id/diff`);
+  - **Sync** fetches the clone's origin and rebases the worktree onto
+    the fresh upstream (`POST …/sync`, behind `window.nagentConfirm`
+    which warns that a conflict stops the rebase mid-flight and points
+    at the chat session to fix it — `rebase` is allowed through
+    `local_exec`'s git verbs); the conflicted file list lands in the
+    detail status line;
+  - **Checkpoints** opens the side drawer listing the worktree's
+    checkpoint commits (plan 1797985400000 H3 — the tool loop commits
+    one with a `nagent-checkpoint:` message before each agent write
+    round), each with a **Restore** button (`POST …/checkpoints/restore`,
+    destructive `git reset --hard`, behind `window.nagentConfirm`);
+  - **Remove** (`DELETE
+    /api/sandboxes/:id/chat-worktrees/:session_id`, behind
+    `window.nagentConfirm`). The worktrees themselves are created by
+    the LLM through the `local_git_worktree` tool (inline approval
+    card, like the other `local_*` tools) or by the session's composer
+    hint; deleting the chat session cascade-removes its worktree.
+- **Diff drawer** (right side, `.drawer` overlay): both the repo and
+  the chat-worktree **Diff** buttons open it — title + subtitle, base
+  stats, per-file hunks, **Download patch** (`?format=patch`). One
+  instance at a time; Escape / scrim / × close it. Replaces the old
+  inline diff host inside the detail row.
+- **Session context icons in the chat header** (plan 1797985400000
+  ergonomics follow-up): the session-scoped context moved out of the
+  composer row into `.chat-header` —
+  - **Mode icon** (`#chat-mode-btn` inside `#chat-mode-wrap`): bolt
+    icon = Apply, clipboard icon = Plan (accent-coloured while Plan is
+    on); the dropdown lists both modes with a one-line description and
+    marks the active one. Per-session default Apply — see §4.6.
+  - **Sandbox icon** (`#chat-sandbox-btn` inside `#chat-sandbox-wrap`):
+    a cube icon button opening a small dropdown menu (`#chat-sandbox-
+    menu`: "No sandbox" + one entry per sandbox, active one marked).
+    The choice is persisted server-side on the chat session
+    (`PATCH /v1/chat/session/:sid {sandbox}`, loaded via `GET
+    /v1/chat/session/:sid` on session switch) and sent on every turn
+    as `body.sandbox` (id only — `chat/stream.js`), which the proxy
+    resolves + strips before forwarding upstream. If the selected
+    sandbox is deleted, the icon falls back to "No sandbox".
+  - **Worktree icon** (`#chat-worktree-btn`): a git-branch icon shown
+    only when the current session owns a chat worktree (tooltip =
+    branch · repo · head · dirty · path); clicking it opens the
+    **diff drawer** for that worktree directly from the chat (plan
+    1797985400000 ergonomics follow-up), falling back to the Sandboxes
+    tab when no worktree could be resolved (checkpoints and sync stay
+    in the Sandboxes tab). Decorative lookups fail hidden.
+  The composer row keeps only per-send controls (model, Think,
+  attach, location, mic, send).
 
 ### 1.5 Blueprints tab (node-graph editor)
 
@@ -350,9 +391,16 @@ or `AudioCapture` — only the DOM anchor changes.
     wraps the client payload in `data`); the card reads `data.total`,
     which the server computes before the limit truncation, so `limit=1`
     is enough. Links to `#/prs`.
-  - **Stories card** — `GET /api/integrations/shortcut/stories?limit=1`,
-    reads `data.total` (falling back to `data.count`); links to
-    `#/stories`.
+   - **Stories card** — `GET /api/integrations/shortcut/stories?limit=1`,
+     reads `data.total` (falling back to `data.count`); links to
+     `#/stories`.
+   - **Active worktrees card** (plan 1797985400000 follow-up) — sums
+     `chat_worktrees` + `run_worktrees` over `GET /api/sandboxes` (the
+     list response carries both counts per sandbox, computed from the
+     `worktrees/` / `runs/` directories); the hint shows the breakdown
+     (`N chat · M run`). Gated on `sandboxesEnabled()`; when the
+     feature is off the card shows "Server feature off". Links to
+     `#/sandboxes`.
   - Both cards are gated on the same `show_dashboard` flags as their
     tabs (`__nagentMode.prsEnabled()` / `storiesEnabled()`); when the tab
     is disabled the card shows a "Connect in Settings" state linking to
@@ -922,6 +970,22 @@ falling back to defaults.
   (`nagent.chat.reasoningLevel`, `chat/reasoning-prefs.js`); every
   turn sends the choice as `reasoning.level` unless Auto, and the
   proxy maps it onto the provider's own knob (see §4.6.6).
+- **Session mode (Plan/Apply)** — lives in the **chat header** (icon
+  dropdown next to the sandbox / worktree icons, see §1.4b), not in
+  the composer row: the composer stays about sending. **Every session
+  starts in Apply**; Plan is a per-session choice
+  (`nagent.chat.planModeBySession` map keyed by session id,
+  `chat/plan-mode.js`, re-anchored on every active-session change via
+  `setActiveId`). While Plan is on, every turn sends `plan_mode:
+  true`; the proxy strips the key before the upstream, filters the
+  tool surface to `PLAN_MODE_TOOLS` (`local_read_file`, `local_grep`,
+  `local_find`, `local_list_files`, `web_fetch`, `memory_recall`,
+  `memory_list`), injects a system block telling the model to produce
+  a plan with verification steps, and the tool loop rejects any
+  dispatched call outside the read-only set with a tool error.
+  Switching **Plan → Apply** re-enables writes and asks for
+  confirmation first (`nagentConfirm`); switching back to Plan is
+  unconfirmed. The header menu closes on outside click and Escape.
 - `#chat-location-pill`: the single location affordance in the
   composer action row, right after the model picker. First click
   calls `navigator.geolocation.getCurrentPosition` (opt-in); once a

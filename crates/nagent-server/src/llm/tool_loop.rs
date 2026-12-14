@@ -325,6 +325,15 @@ pub(crate) async fn run_tool_loop(
     // `UserContext`. `None` when `[sandboxes]` is off or no auth DB
     // is wired — the tool then fails closed.
     chat_worktrees: Option<Arc<dyn nagent_agents::agents::ChatWorktreeSource>>,
+    // Plan/Act mode (plan 1797985400000 H4): when true the tool
+    // surface is filtered to `PLAN_MODE_TOOLS` on every round and
+    // dispatch rejects anything outside that set with a tool error.
+    plan_mode: bool,
+    // Plan 1797985400000 H3: sandbox root whose chat worktree (of
+    // `chat_session_id`) is checkpointed before each write round.
+    // `None` when the session owns no worktree or no sandbox is
+    // attached — no checkpoints, no restore points.
+    checkpoint_root: Option<std::path::PathBuf>,
     tool_debug_log: Option<Arc<ToolDebugLog>>,
     chat_messages: Option<nagent_db::chat_messages::ScopedChatMessages>,
     chat_tool_events: Option<nagent_db::chat_tool_events::ScopedChatToolEvents>,
@@ -356,6 +365,12 @@ pub(crate) async fn run_tool_loop(
     // loop correct even when a future caller hands it an unadapted
     // body.
     adapt_request_body(&mut body, &llm_cfg);
+    // Plan/Act mode (plan 1797985400000 H4): round 0's body arrives
+    // already filtered by the proxy; rounds 1+ are filtered right
+    // after the rebuild below.
+    if plan_mode {
+        filter_tools_for_plan_mode(&mut body);
+    }
     let mut tool_round: u32 = 0;
     let mut auto_continue_count: u32 = 0;
     let mut search_only_streak: u32 = 0;
@@ -421,6 +436,12 @@ pub(crate) async fn run_tool_loop(
                     search_blocked,
                     pinned,
                 );
+                // Plan/Act mode (plan 1797985400000 H4): the rebuild
+                // may re-admit write tools (history names, client
+                // tools) — re-apply the read-only filter every round.
+                if plan_mode {
+                    filter_tools_for_plan_mode(&mut body);
+                }
 
                 // Plan 1796220971384 phase 3: anthropic providers need the
                 // OpenAI-shaped body translated to `/v1/messages` on every
@@ -990,6 +1011,41 @@ pub(crate) async fn run_tool_loop(
         });
         messages.push(assistant_entry);
 
+        // Plan 1797985400000 H3: checkpoint the chat worktree before
+        // each round that dispatches a write tool, so the session
+        // always keeps a known-good restore point (the Sandboxes tab
+        // lists + restores them). Best effort: a failed checkpoint
+        // logs and the round proceeds — losing a restore point must
+        // never lose the work itself.
+        if let (Some(root), Some(sid)) = (&checkpoint_root, chat_session_id)
+            && outcome.tool_calls.iter().any(|tc| {
+                tc.name
+                    .as_deref()
+                    .map(|n| crate::sandboxes::checkpoints::WRITE_TOOLS.contains(&n))
+                    .unwrap_or(false)
+            })
+        {
+            let wt = crate::sandboxes::worktree::chat_worktree_path(root, sid);
+            match crate::sandboxes::checkpoints::checkpoint_worktree(&wt, tool_round).await {
+                Ok(Some(sha)) => {
+                    debug!(
+                        session_id = %sid,
+                        sha = %sha,
+                        round = tool_round,
+                        "tool loop: chat worktree checkpoint committed"
+                    );
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    warn!(
+                        error = %e,
+                        round = tool_round,
+                        "tool loop: chat worktree checkpoint failed"
+                    );
+                }
+            }
+        }
+
         for tc in &outcome.tool_calls {
             // The model is required to set `function.name` before
             // emitting `finish_reason: "tool_calls"`. Defensively
@@ -1030,6 +1086,44 @@ pub(crate) async fn run_tool_loop(
                     continue;
                 }
             };
+            // Plan/Act mode (plan 1797985400000 H4): Plan mode is
+            // read-only — a call outside the read-only set is answered
+            // with a tool error so the model can recover (keep
+            // planning, or ask the user to switch to Act) instead of
+            // dispatching a mutation. The `tools` filter already keeps
+            // these off the wire; this gate catches hallucinated calls.
+            if plan_mode && !crate::llm::prompt::PLAN_MODE_TOOLS.contains(&name.as_str()) {
+                let payload = format!(
+                    "[error] Plan mode is active: /{name} is disabled — this session is \
+                     read-only. Use the read-only tools, or ask the user to switch the \
+                     session to Act mode."
+                );
+                let _ = tx
+                    .send(Ok(Bytes::from(sse_tool_result_event(
+                        &tc.id, &name, false, &payload, None,
+                    ))))
+                    .await;
+                let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
+                persist_tool_event(
+                    &chat_tool_events,
+                    chat_session_id,
+                    ToolEventDraft {
+                        tool_call_id: &tc.id,
+                        name: &name,
+                        ok: false,
+                        content_full: &payload,
+                        content_llm: &llm_content,
+                        duration_ms: None,
+                    },
+                )
+                .await;
+                messages.push(json!({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": llm_content,
+                }));
+                continue;
+            }
             let _ = tx
                 .send(Ok(Bytes::from(sse_tool_call_event(
                     &tc.id,
@@ -1548,6 +1642,23 @@ pub(crate) async fn run_tool_loop(
 // - `body["tools"]` is missing (the LLM never asked for any
 //   tool surface — leave it alone so a `curl` caller that
 //   omitted the field stays a passthrough).
+/// Plan-mode enforcement (plan 1797985400000 H4): keep only the
+/// read-only tools of [`crate::llm::prompt::PLAN_MODE_TOOLS`] in the
+/// request's `tools` array. Client-supplied tools are dropped too —
+/// Plan mode is read-only by definition. Tools without a function name
+/// are dropped as well (they can never be dispatched meaningfully).
+pub(crate) fn filter_tools_for_plan_mode(body: &mut Value) {
+    if let Some(tools) = body.get_mut("tools").and_then(|v| v.as_array_mut()) {
+        tools.retain(|t| {
+            t.get("function")
+                .and_then(|f| f.get("name"))
+                .and_then(|n| n.as_str())
+                .map(|n| crate::llm::prompt::PLAN_MODE_TOOLS.contains(&n))
+                .unwrap_or(false)
+        });
+    }
+}
+
 fn rebuild_tools_for_next_round(
     body: &mut Value,
     agents: Option<&AgentRegistry>,
@@ -1822,6 +1933,34 @@ mod tests {
             reasoning.as_deref(),
             Some("Je lis les fichiers clés.\n\nJ'ai toute la structure.")
         );
+    }
+
+    #[test]
+    fn plan_mode_filter_keeps_only_readonly_tools() {
+        let mut body = json!({
+            "tools": [
+                {"type": "function", "function": {"name": "local_read_file", "parameters": {}}},
+                {"type": "function", "function": {"name": "local_grep", "parameters": {}}},
+                {"type": "function", "function": {"name": "local_write_file", "parameters": {}}},
+                {"type": "function", "function": {"name": "search_tools", "parameters": {}}},
+                {"type": "function", "function": {"parameters": {}}},
+            ]
+        });
+        filter_tools_for_plan_mode(&mut body);
+        let names: Vec<&str> = body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["function"]["name"].as_str())
+            .collect();
+        assert_eq!(names, vec!["local_read_file", "local_grep"]);
+    }
+
+    #[test]
+    fn plan_mode_filter_leaves_bodies_without_tools_alone() {
+        let mut body = json!({"messages": []});
+        filter_tools_for_plan_mode(&mut body);
+        assert_eq!(body, json!({"messages": []}));
     }
 
     #[test]

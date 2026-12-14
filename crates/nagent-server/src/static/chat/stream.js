@@ -20,6 +20,7 @@ import { chatSessionsReady } from "/static/chat/sessions.js";
 import { toWireMessages } from "/static/chat-fork-core.js";
 import { getTtsSettings, sanitizeForTts } from "/static/chat/tts.js";
 import { createLiveReasoningBlock, mountSettledReasoning } from "/static/chat/reasoning.js";
+import { getPlanMode } from "/static/chat/plan-mode.js";
 import { currentSandboxIdForSend } from "/static/sandboxes-view.js";
 import { clearContextUsage, setContextUsage } from "/static/chat/context-pill.js";
 
@@ -160,6 +161,9 @@ export async function streamReply(sessionId, userText, opts = {}) {
   if (model) body.model = model;
   const reasoningLevel = reasoningEl()?.value || "auto";
   if (reasoningLevel !== "auto") body.reasoning = { level: reasoningLevel };
+  // Plan/Act mode (plan 1797985400000 H4): server-side-only switch —
+  // the proxy strips it before the upstream ever sees it.
+  if (getPlanMode()) body.plan_mode = true;
 
   const sandboxId = await currentSandboxIdForSend();
   if (sandboxId) body.sandbox = sandboxId;
