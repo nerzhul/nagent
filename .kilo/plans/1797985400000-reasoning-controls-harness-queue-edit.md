@@ -1,75 +1,14 @@
 # Plan — reasoning controls, Kilo-Code-inspired dev harness, editable queue
 
-Status: written 2026-12-14 against HEAD `7d9d2eb`. **The whole R
-workstream (reasoning controls) closed 2026-12-14** across three rounds
-(final round `a5ab696`) and is removed from this file per the
-backlog-only convention — the landed surface lives in
-`docs/ui_features.md` §4.6.6, `docs/llm-configuration.md` and the git
-history; the only R survivor is the deferred Anthropic signature
-re-send (§1). **H3 (checkpoints), H4 (Plan/Apply mode) and H5 (project
-rules injection) landed 2026-12-14** and are removed per the same
-convention — see `docs/integrations/sandboxes.md` §"Project rules
-injection" + §"Chat-session worktrees" (checkpoints),
-`docs/ui_features.md` §1.4b / §4.6 (Plan/Apply dropdown + chat-header context icons) and the git
-history. This file now tracks the remainder: workstreams H2 (@-mention
-context injection), H7 (self-check verify hook) and H6 (flagged, not
-v1). **Q1 (editable queued messages) landed 2026-12-14** and is
-removed per the same convention — the pure state moves live in
-`chat/outbox-core.js` + `chat/queue.js` (drain waits while an item
-is edited), the composer renders the inline ✎ editor, and
-`scripts/verify-chat-queue.ts` guards it; the surface is documented in
-`docs/ui_features.md` §4.5.
-Source: operator
-feedback — (1) "how does thinking work, is it enabled? we don't see it
-in the UI at all — can it be enabled and the levels changed in the UI
-per model?"; (2) if thinking is on by default it is invisible in the
-UI, take that into account; (3) Kilo Code
-(https://github.com/Kilo-Org/kilocode) does local dev better than nagent,
-especially tooling and context management — analyze it and propose how
-nagent's harness can do much better for coding locally; (4) allow
-editing queued messages before they are sent.
+> **Superseded** by `.kilo/plans/1797281405596-consolidated-global-plan.md`
+> §1.1 (R survivors) and §2.1 (H2/H6/H7), 2026-12-14. The R workstream
+> is closed, H1/H3/H4/H5 and Q1 have landed, and the remaining work
+> items live in the consolidated plan. This annex retains the two
+> baseline records the harness work keeps referring back to: the
+> context-management inventory and the Kilo Code comparison table. The
+> full original is in the git history.
 
-Companion plans referenced, not re-proposed: roadmap `1796658886857`
-(§4 dev-on-user-projects, §5 harness, §8 P1-1/L7), W1
-`1797899000000` (chat-session worktrees — the checkpoint base;
-**landed 2026-12-14 in `a5ab696`, spec file deleted** — the landed
-surface lives in `docs/integrations/sandboxes.md` + git history), P1-7
-`1797854640000` (seams), X1 `1797897660000`.
-
-## 0. Measured today (verified 2026-12-14 against `7d9d2eb`)
-
-### 0.1 Reasoning/thinking — R round CLOSED 2026-12-14
-
-Landed (details removed per the backlog-only convention): the
-per-turn `reasoning.level` request field and provider-knob mapping,
-the composer Think selector with per-browser persistence, the
-auto-expand/collapse pill + keep-expanded preference, the Anthropic
-`thinking` block + `thinking_delta` → `delta.reasoning` stream
-translation, docs, and the unit/e2e/static-asset test suite. Landed
-in the follow-up rounds: the generic OpenAI-compatible
-`reasoning_effort` path (Ollama included), the operator-configurable
-capability map (`[llm].reasoning_models`), the server-side
-`[llm].reasoning_default`, the persisted `chat_messages.reasoning`
-trace, and — on 2026-12-14 in `a5ab696` — the capability feedback
-(`/v1/models` + features hints, Think-selector filtering +
-dropped-level badge, Settings → LLM surface) and the R4 tests
-(reload e2e, selector/pill Deno scripts). The full R record lives in
-`docs/ui_features.md` §4.6.6, `docs/llm-configuration.md` and the git
-history; the only R survivor is the deferred Anthropic signature
-re-send (§1).
-
-Gaps from the original list that remain open:
-
-1. **Anthropic signatures** — `signature_delta` / thinking blocks are
-   not re-sent on follow-up turns (deferred: display only, see §1).
-2. **Context sizing for thinking models** — Ollama's default
-    `num_ctx` of 2048 cuts thinking models off mid-thought (the
-    auto-continue heuristic papers over it at the cost of rounds);
-    nothing nudges the operator to set `ollama_num_ctx` when a
-    thinking model is selected. (Not tracked elsewhere — keep on the
-    radar for a future round.)
-
-### 0.2 Context management — what exists (harness comparison base)
+## Context management — what exists (harness comparison base)
 
 - `estimate_prompt_tokens` + `Budget` (`context_budget.rs`),
   `auto_compact` with `max_compactions_per_turn`, reactive compaction
@@ -92,7 +31,7 @@ Gaps from the original list that remain open:
   in `a5ab696` — `local_git_worktree` tool, `<root>/worktrees/
   <session>`, migration `0035`; spec file deleted).
 
-### 0.3 Kilo Code comparison (repo reviewed 2026-12-14)
+## Kilo Code comparison (repo reviewed 2026-12-14)
 
 Kilo Code = open-source coding agent for VS Code / JetBrains / CLI
 (MIT; CLI forked from OpenCode). README-verified surface: 500+ models
@@ -130,157 +69,9 @@ the harness (running inside it) adds:
 | Plan/Act modes | permission ladder + **Plan/Apply per-session mode, read-only toolset (H4, landed)** | covered |
 | diff-based edits | `local_edit_file` (targeted string replacement) | covered |
 | task progress list | tasks tab + run events | mostly covered |
-| @-mention context injection | attachments + documents drawer | gap = **@-mentions in the composer** (H2, §2 below) |
+| @-mention context injection | attachments + documents drawer | gap = **@-mentions in the composer** (H2) |
 | codebase semantic index | `local_grep` + project maps + BM25 tool search | optional gap (heavy) — deferred |
 | browser automation | none (`web_fetch` only) | heavy — deferred (flagged, not v1) |
 | subtask isolation (LLM-spawned) | blueprints (static graphs, wave concurrency) | heavy — deferred (flagged, not v1) |
-| self-check loop | manual test runs via `local_exec` | gap = **post-edit verify hook** (H7, §2 below) |
-| reasoning display + control | Think selector, capability hints, persisted trace (R round, §1) | covered (only Anthropic signature re-send deferred, §1) |
-
-### 0.4 Queue — what exists
-
-`a24cad4` landed mid-turn queuing: `chat/queue.js` (`outbox` reactive
-array, `enqueueMessage` / `removeFromOutbox`, `drainOutbox` with
-`waitForIdle` 120 ms polling, `turnInFlight` = `chatRuntime.inflight`
-|| `store.chat.paused`), `chat-composer-view.js` renders `#chat-outbox`
-with a per-item ✕ remove button (`dropQueued`). **No edit path**: items
-are immutable text once queued.
-
-## 1. Workstream R — reasoning (CLOSED 2026-12-14; one deferral)
-
-All R items landed across three rounds (R1-a/b/c + R2/R3/R5 earlier,
-then R1-e + R4 on 2026-12-14) and are removed per the backlog-only
-convention — the landed surface lives in `docs/ui_features.md` §4.6.6,
-`docs/llm-configuration.md` and the git history. What survives here:
-
-- **Anthropic `signature_delta` re-send — deferred (v1: display
-  only, operator-confirmed by the plan itself).** Signed thinking
-  blocks are not re-sent on follow-up turns, so extended thinking with
-  tool use loses continuity in strict multi-turn setups. The deferral
-  is pinned in code (`llm/anthropic.rs`, `signature_delta` arm) and in
-  `docs/ui_features.md` §4.6.6. A future round needs signature
-  plumbing through the OpenAI-shaped message history (no slot for
-  signatures today) + a persistence decision (column vs sidecar).
-- **Live-wire verification — operator task, not automatable here:**
-  OpenAI `reasoning_effort` on custom bases, Anthropic budget vs
-  per-model limits. The mapping itself is unit/e2e-covered against
-  mock upstreams.
-
-## 2. Workstream H — Kilo-Code-inspired harness for local coding
-
-Prioritized; each item independently shippable; ties into roadmap
-`1796658886857` §4/§5 where they exist. Repo DX (Makefile/CI/devcontainer)
-stays out of scope by the 2026-12-21 operator decision — these are all
-product-harness items.
-
-(H1 — proactive context condensing + pre-send budget gate — landed
-2026-12-14 and is removed per the backlog-only convention; see
-`docs/llm-configuration.md` §"Proactive condensing" + the
-`context_compacted` SSE contract.)
-
-(H3 — per-turn checkpoints + restore, H4 — Plan/Apply mode separation,
-H5 — project rules auto-injection — landed 2026-12-14 and are removed
-per the same convention: checkpoints + restore routes and the
-`nagent-checkpoint:` commit hook live in `sandboxes/checkpoints.rs` +
-the tool loop; the Plan/Apply icon dropdown sends `plan_mode` and the loop filters
-the tool surface to `PLAN_MODE_TOOLS` + gates dispatch; rules injection
-reads each clone's `AGENTS.md` only (operator decision 2026-12-14: no
-`CLAUDE.md`, no `.kilo/rules`) with a per-sandbox opt-out in migration
-`0036`. Surfaces: `docs/integrations/sandboxes.md`,
-`docs/ui_features.md` §1.4b + §4.6.)
-
-### H2. @-mention context injection in the composer — M–L
-
-- `@file:<path>`, `@folder:<path>`, `@url:<link>`, `@diff` (sandbox
-  git diff), `@doc:<id>` resolved **server-side at send time**:
-  files/folders read through the attached sandbox (confined roots,
-  size caps, untrusted-fenced per AGENTS.md §6), URLs through the
-  egress client (SSRF pre-flight), diffs via `sandboxes/diff.rs`.
-- Injected as a fenced context block, never raw trust; mention chips
-  render in the composer. `#chat-form` is a Vue mount point — the chip
-  UI lives in the `chat-composer-view.js` template, wired after mount
-  (AGENTS.md §8 item 2 trap).
-- v1 scope: files / folders / url / diff (open question 2).
-
-### H6. Flagged, not v1 — browser automation + subtask isolation
-
-Both are large bets (Playwright-style verify loop; LLM-spawned
-parallel subtasks with isolated contexts). Record in roadmap §7 open
-decisions. The revisit condition ("after H1–H5 land") is met — H1–H5
-landed 2026-12-14 — but both remain flagged, not v1, until the
-operator picks one up. Kilo Code's marketplace /
-JetBrains / CLI parity is likewise out of scope (single-binary
-topology).
-
-### H7. Self-check verify hook — S
-
-- After a write round in a sandbox session, optionally run a configured
-  verify command (project test/lint via the `local_exec` allowlist) and
-  feed the result back as a bounded observation (e.g. max 1 auto-run
-  per write batch) — Kilo Code's "self-checking". Config:
-  `[sandboxes] verify_command` (allowlist-gated). Can fold into H4's
-  plan-approval flow (the plan includes a verify step).
-
-## 3. Workstream Q — editable queued messages (operator point 4)
-
-(Q1 — outbox item editing — landed 2026-12-14 and is removed per the
-backlog-only convention: `chat/outbox-core.js` holds the pure state
-moves (validate / begin / cancel / apply / drain-skip predicate),
-`chat/queue.js` gates the drain on `isEditing` and reports the
-already-shifted race, `chat-composer-view.js` renders the inline
-textarea editor (Enter/✓ save, Esc/✕ cancel, autofocus), and
-`scripts/verify-chat-queue.ts` guards the core. Surface:
-`docs/ui_features.md` §4.5.)
-
-## 4. Phasing
-
-| Phase | Content | Effort | Depends on |
-| --- | --- | --- | --- |
-| H2 | @-mentions | M–L | none |
-| H7 | self-check verify hook | S | none (folds into H4 optionally) |
-
-(H1, H3, H4, H5, Q1 landed 2026-12-14 and are removed per the
-backlog-only convention.)
-
-Suggested order: **H7** → **H2**.
-
-## 5. Invariants (never regress)
-
-- AGENTS.md §6: reasoning content is model output — fenced like any
-  untrusted input when re-injected; @-mention file contents and rules
-  files fenced (`<untrusted_input>`); no credential in any error path,
-  log, UI line, or audit row.
-- AGENTS.md §9: no new HTTP agent-dispatch routes; thinking params and
-  @-mentions ride the existing `/v1/chat/completions` body; capability
-  hints ride `/v1/models`.
-- Provider fail-open: unknown model + reasoning request → drop the
-  parameter, log debug, never 400 the user.
-- Anthropic `max_tokens` must stay above `thinking.budget_tokens`
-  (raise it; never silently lower the budget).
-- Queue editing never loses a message silently (save = in-place
-  replace; send-race = toast).
-- Compaction changes keep the `context_compacted` SSE contract + the
-  context-pill UI working; the e2e suites (`round_halts.rs`,
-  `tool_permissions_e2e.rs`, voice integration) stay green.
-- Zero-warning build, `cargo fmt` / `clippy` / `cargo audit` clean
-  (§2); English-only content (§1); docs synced in the same commit
-  (§5); zero comments in JS/CSS/HTML (§4); `[hidden]` + Vue
-  mount-point traps respected (§8); checkpoint/restore stays local git
-  verbs only, never pushed (§7 product invariant).
-
-## 6. Open questions (operator)
-
-(The R-round questions — reasoning default, dropped-level signal,
-trace persistence — were resolved 2026-12-14 and are removed per the
-backlog-only convention; the decisions live in `docs/llm-configuration.md`
-and `docs/ui_features.md` §4.6.6. The H-round questions — Plan-mode
-read-only set (landed as the proposed set in `PLAN_MODE_TOOLS`) and
-checkpoint granularity (landed per write round) — were resolved by the
-H3/H4 landing and are removed as well.)
-
-1. **Levels per provider**: the implemented presets are Low /
-   Medium / High mapped per provider (Ollama effort names, OpenAI
-   effort, Anthropic budgets 2 048 / 8 192 / 16 384). Keep, or
-   expose the raw budget/effort values?
-2. **@-mention v1 scope**: files / folders / url / diff (recommended)
-   vs also `@code` (definition lookup)?
+| self-check loop | manual test runs via `local_exec` | gap = **post-edit verify hook** (H7) |
+| reasoning display + control | Think selector, capability hints, persisted trace (R round) | covered (only Anthropic signature re-send deferred) |
