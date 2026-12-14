@@ -292,11 +292,9 @@ pub struct RoundOutcome {
     /// the first chunk, …) — the tool loop then falls back to an
     /// estimate rather than pretending to know.
     pub prompt_tokens: Option<u64>,
-    /// Completion size of the round in tokens, when reported.
     pub completion_tokens: Option<u64>,
 }
 
-/// SSE event we have parsed out of the upstream byte stream.
 pub struct SseEvent {
     pub name: Option<String>,
     pub data: String,

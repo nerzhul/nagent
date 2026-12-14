@@ -106,7 +106,6 @@ pub struct TtsSettings {
     pub voice_fr: String,
     /// Default language code used when the request omits one.
     pub default_lang: String,
-    /// Hard cap on `input` length in characters.
     pub max_input_chars: usize,
     /// Max concurrent Piper-rs synthesis calls on the bounded
     /// blocking pool. Piper-rs is single-threaded in practice; `1`
@@ -424,7 +423,6 @@ impl PiperSynthesizer {
         match cache.entry(voice_id.to_string()) {
             Entry::Occupied(e) => Ok(e.into_mut()),
             Entry::Vacant(v) => {
-                // Sanity check: the voice id must be in the discovered list.
                 if !self.voices.iter().any(|v| v.id == voice_id) {
                     return Err(TtsError::VoiceNotFound(voice_id.to_string()));
                 }
@@ -529,7 +527,6 @@ pub struct TtsEngine {
     /// so we can map the empty-string hint to a real default without
     /// re-reading the config every request.
     default_lang: String,
-    /// Hard cap on `input` length in characters.
     max_input_chars: usize,
     /// Serialises the (set_length_scale + synth) pair per request so
     /// two concurrent requests with different speeds do not race on

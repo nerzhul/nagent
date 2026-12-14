@@ -122,9 +122,6 @@ async fn sticky_dispatch_serializes_same_session_across_workers() {
         delay * 2,
     );
     assert!(total < delay * 5, "jobs took suspiciously long: {total:?}");
-    // The first response should land in roughly `delay` time, the
-    // second in another `delay`. We sanity-check that ordering is
-    // respected at the wall-clock level.
     assert!(
         first_elapsed < total,
         "first response must arrive before second ({first_elapsed:?} >= {total:?})"
@@ -191,7 +188,6 @@ async fn different_sessions_can_run_in_parallel() {
         total < delay * 2,
         "two sessions ran serially, not in parallel: {total:?}"
     );
-    // And obviously they must still take at least one delay.
     assert!(total >= delay, "jobs returned suspiciously fast: {total:?}");
 
     pool.shutdown().await.unwrap();

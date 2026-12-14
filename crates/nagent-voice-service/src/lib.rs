@@ -33,9 +33,6 @@ use std::sync::atomic::AtomicBool;
 use stt_core::{WhisperBackend, WorkerPool, default_worker_count};
 use tokio::sync::mpsc;
 
-/// Build the STT sub-state: backend (`[stt].backend` — whisper-rs by
-/// default, `mock` for tests/smoke runs), worker pool, session map,
-/// result router, watchdog, rate limiter, concurrency caps.
 pub async fn build_stt_state(cfg: &config::VoiceServiceConfig) -> anyhow::Result<Option<SttState>> {
     if !cfg.stt.enabled {
         tracing::info!("STT pipeline disabled ([stt].enabled = false); /ws not registered");

@@ -223,7 +223,6 @@ mod chat_sessions {
             Some(row.to_string())
         );
 
-        // The binding shows up on the session list row.
         let listed = scoped.list(10).await.unwrap();
         assert_eq!(
             listed
@@ -233,7 +232,6 @@ mod chat_sessions {
             Some(row)
         );
 
-        // A foreign user can neither read nor write the binding.
         let other = db
             .admin()
             .users
@@ -260,7 +258,6 @@ mod chat_sessions {
             "the owner's binding must survive the foreign write"
         );
 
-        // Clearing works for the owner.
         let updated = scoped
             .set_worktree(&session.to_string(), None)
             .await

@@ -137,7 +137,6 @@ impl std::fmt::Display for PoolSendError {
 impl std::error::Error for PoolSendError {}
 
 impl PoolDispatch {
-    /// Number of workers in the pool this handle targets.
     pub fn worker_count(&self) -> usize {
         self.senders.len()
     }

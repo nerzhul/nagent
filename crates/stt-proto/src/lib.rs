@@ -16,9 +16,7 @@ use serde::{Deserialize, Serialize};
 pub enum Tag {
     /// PCM Float32 mono audio chunk, posted by the client.
     AudioFrame = 0x01,
-    /// Client asks the server to begin a session.
     StartSession = 0x10,
-    /// Client asks the server to end the current session.
     StopSession = 0x11,
     /// Client changes runtime configuration (language, translate).
     Config = 0x12,
@@ -26,7 +24,6 @@ pub enum Tag {
     PartialTranscript = 0x20,
     /// Server emits a final transcript after decoding finishes.
     FinalTranscript = 0x21,
-    /// Server reports a protocol or runtime error.
     Error = 0x30,
     /// Server advertises which model + GPU backend is in use.
     BackendInfo = 0x31,
@@ -64,11 +61,9 @@ pub struct StartSession {
     pub sample_rate: u32,
 }
 
-/// Empty payload that ends the session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StopSession;
 
-/// Runtime configuration update.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     /// Override language (`None` = auto-detect).
@@ -111,7 +106,6 @@ pub struct ErrorMessage {
     pub message: String,
 }
 
-/// Stable numeric error codes.
 pub mod error_code {
     pub const UNKNOWN: u16 = 0;
     pub const INVALID_FRAME: u16 = 1;

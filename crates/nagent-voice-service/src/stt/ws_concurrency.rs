@@ -75,7 +75,6 @@ impl std::fmt::Debug for WsConcurrency {
 }
 
 impl WsConcurrency {
-    /// Build a new concurrency counter with the supplied caps.
     pub fn new(global_cap: usize, per_ip_cap: usize) -> Self {
         Self {
             inner: Arc::new(WsConcurrencyInner {

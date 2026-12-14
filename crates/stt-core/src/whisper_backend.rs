@@ -356,7 +356,6 @@ mod tests {
             4,
             "500 MiB exactly must still be treated as 'small'"
         );
-        // 500 MiB + 1 byte must drop to 2.
         assert_eq!(
             default_recommended_workers("vulkan", 500 * 1024 * 1024 + 1),
             2,
