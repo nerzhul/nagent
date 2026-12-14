@@ -445,9 +445,7 @@ impl EgressClient {
 /// Successful outcome of [`EgressClient::validate`].
 #[derive(Debug)]
 pub struct ValidateOk {
-    /// The parsed URL.
     pub url: url::Url,
-    /// Lowercased hostname (no scheme, no port).
     pub host: String,
     /// All addresses returned by `lookup_host`, already validated
     /// against the IP policy when the hostname was NOT in the

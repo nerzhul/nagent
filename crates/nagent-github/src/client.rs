@@ -1630,7 +1630,6 @@ pub async fn list_owner_repos(
                 .map(|l| l.eq_ignore_ascii_case(owner))
                 .unwrap_or(false)
         })
-        // Archived repos are hidden unless explicitly requested.
         .filter(|r| {
             include_archived || !r.get("archived").and_then(|a| a.as_bool()).unwrap_or(false)
         })
@@ -2347,8 +2346,6 @@ pub async fn list_dashboard_prs_multi(
                     .iter()
                     .map(|(n, t)| AccountToken { name: n, token: t })
                     .collect();
-                // Resolve the account that can read this repo, then
-                // fetch the PRs with that account's token.
                 let (account, token) =
                     match resolve_repo_account(&client, &refs, user_id, &full, persisted.as_ref())
                         .await

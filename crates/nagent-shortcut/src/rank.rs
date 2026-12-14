@@ -13,12 +13,10 @@ use serde_json::Value;
 
 use crate::{label_names, truncate};
 
-/// One ranked epic candidate.
 #[derive(Debug, Clone)]
 pub struct EpicCandidate {
     /// Shortcut epic id (positive integer).
     pub id: u64,
-    /// Epic name.
     pub name: String,
     /// BM25 score against the story text (higher = better match).
     pub score: f64,
