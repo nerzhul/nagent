@@ -10,6 +10,7 @@ import {
 } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { safeHostOf } from "/static/chat/text.js";
 import { settledReasoningLabel } from "/static/chat/reasoning.js";
+import { expandReasoningByDefault } from "/static/chat/reasoning-prefs.js";
 
 export const Modal = {
   props: {
@@ -160,9 +161,12 @@ export const ReasoningDetails = {
     label() {
       return settledReasoningLabel(this.durationMs);
     },
+    expandDefault() {
+      return expandReasoningByDefault();
+    },
   },
   template: `
-    <details class="chat-message__reasoning" data-live="false">
+    <details class="chat-message__reasoning" data-live="false" :open="expandDefault">
       <summary>
         <span class="rz__icon" aria-hidden="true">
           <svg class="rz__spark" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false">

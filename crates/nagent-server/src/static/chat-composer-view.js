@@ -8,6 +8,7 @@ import {
   closeSlashMenu,
 } from "/static/chat/slash.js";
 import { outbox, enqueueMessage, removeFromOutbox } from "/static/chat/queue.js";
+import { getReasoningLevel, setReasoningLevel } from "/static/chat/reasoning-prefs.js";
 import { store } from "/static/store.js";
 
 const SlashMenu = {
@@ -99,9 +100,13 @@ const ComposerView = {
     const dropQueued = (id) => removeFromOutbox(id);
     const queuing = computed(() => streamingUi.value || store.chat.paused);
 
+    const reasoningLevel = ref(getReasoningLevel());
+    const onReasoningChange = () => setReasoningLevel(reasoningLevel.value);
+
     return {
       text, streamingUi, inputRef, menuRef, outbox, queuing,
       slashState, send, stop, onKey, onInput, onPick, dropQueued,
+      reasoningLevel, onReasoningChange,
     };
   },
   template: `
@@ -148,12 +153,23 @@ const ComposerView = {
       <select id="chat-model" hidden data-combo-skip></select>
       <div id="chat-model-combo"></div>
     </div>
+    <div class="chat-model" id="chat-reasoning-wrap">
+      <span class="chat-model-label">Think</span>
+      <select id="chat-reasoning" v-model="reasoningLevel" @change="onReasoningChange"
+              title="How much the model reasons before answering — Auto follows the provider default"
+              aria-label="Reasoning effort">
+        <option value="off">Off</option>
+        <option value="auto">Auto</option>
+        <option value="low">Low</option>
+        <option value="medium">Medium</option>
+        <option value="high">High</option>
+      </select>
+    </div>
     <button id="chat-location-pill" type="button" class="chat-location-pill"
-            hidden title="Share your approximate location with the LLM">
+            hidden aria-label="Share your approximate location with the LLM">
       <svg class="chat-location-pill-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 8.5c0 5.25 7 13.5 7 13.5s7-8.25 7-13.5C19 5.13 15.87 2 12 2zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
       </svg>
-      <span id="chat-location-pill-text">Share location</span>
     </button>
     <button id="chat-record-btn" type="button" data-state="idle"
             aria-label="Start voice recording (Ctrl+Shift+D)"

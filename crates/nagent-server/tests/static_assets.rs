@@ -2616,12 +2616,14 @@ async fn chat_settings_live_in_one_drawer_not_a_duplicated_bar() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reasoning_pill_shows_a_duration_and_stays_collapsed() {
-    // Reasoning traces used to render as an always-open `<details>` whose
-    // summary was the bare word "Reasoning": every reasoning turn dumped a
-    // wall of chain-of-thought above the answer. The pill now reads
-    // "Thinking… 6s" while the model works and "Thought for 9s" once the
-    // answer starts, collapsed by default.
+async fn reasoning_pill_auto_expands_while_live_and_collapses_on_settle() {
+    // The pill used to stay collapsed at all times, so streamed
+    // thinking was invisible unless the user happened to notice the
+    // summary row (plan 1797985400000 R3). It now opens on the first
+    // live reasoning delta and collapses again when the answer starts
+    // ("Thought for 9s") — unless the user enabled "keep the thinking
+    // trace expanded" in Chat settings. The labels and the duration
+    // round trip are unchanged.
     let base = serve_once().await;
     let js = reqwest::get(format!("{base}/static/chat/reasoning.js"))
         .await
@@ -2642,8 +2644,17 @@ async fn reasoning_pill_shows_a_duration_and_stays_collapsed() {
     );
     assert!(
         js.contains("details.open = false"),
-        "the reasoning pill must start collapsed — an open one puts a wall of \
-         chain-of-thought above every answer"
+        "the reasoning pill must still start collapsed — expanding before the \
+         first delta arrives would flash an empty trace"
+    );
+    assert!(
+        js.contains("details.open = true"),
+        "the live pill must auto-expand on the first reasoning delta — a \
+         collapsed one hides the thinking entirely (plan 1797985400000 R3)"
+    );
+    assert!(
+        js.contains("expandReasoningByDefault"),
+        "the collapse-on-settle must respect the keep-expanded preference"
     );
 
     // The streaming island has to keep the duration in the in-memory
@@ -2690,6 +2701,48 @@ async fn reasoning_pill_shows_a_duration_and_stays_collapsed() {
         "chat-sessions.js still persists chat sessions/history/active id \
          in localStorage — they are server-side now (only the model picker \
          pref may stay local)"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reasoning_selector_feeds_the_request_body() {
+    // Plan 1797985400000 R2: the composer carries the Off/Auto/Low/
+    // Medium/High selector and `chat/stream.js` sends the choice as
+    // `reasoning.level` on every turn; the preference module owns the
+    // localStorage keys.
+    let base = serve_once().await;
+    let composer = reqwest::get(format!("{base}/static/chat-composer-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        composer.contains("chat-reasoning") && composer.contains("getReasoningLevel"),
+        "chat-composer-view.js lost the reasoning selector or its \
+         preference-backed initial value"
+    );
+    let stream = reqwest::get(format!("{base}/static/chat/stream.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        stream.contains("body.reasoning"),
+        "chat/stream.js no longer sends the selected reasoning level as \
+         `reasoning.level` — the provider knob would silently stop working"
+    );
+    let prefs = reqwest::get(format!("{base}/static/chat/reasoning-prefs.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        prefs.contains("nagent.chat.reasoningLevel")
+            && prefs.contains("nagent.chat.reasoningExpand"),
+        "chat/reasoning-prefs.js lost the preference keys"
     );
 }
 

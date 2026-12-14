@@ -68,6 +68,7 @@ const inputEl = () => $("chat-input");
 const modelEl = () => $("chat-model");
 const systemEl = () => $("chat-system");
 const tempEl = () => $("chat-temperature");
+const reasoningEl = () => $("chat-reasoning");
 
 let lastAudioStatus = { text: "idle", cls: "idle" };
 let lastStreamState = null; 
@@ -157,6 +158,8 @@ export async function streamReply(sessionId, userText, opts = {}) {
   const temperature = parseFloat(tempEl().value);
   if (Number.isFinite(temperature)) body.temperature = temperature;
   if (model) body.model = model;
+  const reasoningLevel = reasoningEl()?.value || "auto";
+  if (reasoningLevel !== "auto") body.reasoning = { level: reasoningLevel };
 
   const sandboxId = await currentSandboxIdForSend();
   if (sandboxId) body.sandbox = sandboxId;

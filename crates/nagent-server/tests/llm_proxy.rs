@@ -449,32 +449,59 @@ async fn spawn_capturing_upstream(
     let on_request = Arc::new(tokio::sync::Mutex::new(None::<axum::http::HeaderMap>));
     let on_body = Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
 
-    let app = Router::new().route(
-        "/v1/chat/completions",
-        post({
-            let on_request = Arc::clone(&on_request);
-            let on_body = Arc::clone(&on_body);
-            let body = body.clone();
-            move |headers: axum::http::HeaderMap, req_body: axum::body::Bytes| {
+    let app = Router::new()
+        .route(
+            "/v1/chat/completions",
+            post({
                 let on_request = Arc::clone(&on_request);
                 let on_body = Arc::clone(&on_body);
                 let body = body.clone();
-                async move {
-                    *on_request.lock().await = Some(headers);
-                    *on_body.lock().await =
-                        Some(serde_json::from_slice(&req_body).unwrap_or(Value::Null));
-                    (
-                        StatusCode::OK,
-                        [(
-                            header::CONTENT_TYPE,
-                            HeaderValue::from_static("text/event-stream"),
-                        )],
-                        body,
-                    )
+                move |headers: axum::http::HeaderMap, req_body: axum::body::Bytes| {
+                    let on_request = Arc::clone(&on_request);
+                    let on_body = Arc::clone(&on_body);
+                    let body = body.clone();
+                    async move {
+                        *on_request.lock().await = Some(headers);
+                        *on_body.lock().await =
+                            Some(serde_json::from_slice(&req_body).unwrap_or(Value::Null));
+                        (
+                            StatusCode::OK,
+                            [(
+                                header::CONTENT_TYPE,
+                                HeaderValue::from_static("text/event-stream"),
+                            )],
+                            body,
+                        )
+                    }
                 }
-            }
-        }),
-    );
+            }),
+        )
+        .route(
+            "/v1/messages",
+            post({
+                let on_request = Arc::clone(&on_request);
+                let on_body = Arc::clone(&on_body);
+                let body = body.clone();
+                move |headers: axum::http::HeaderMap, req_body: axum::body::Bytes| {
+                    let on_request = Arc::clone(&on_request);
+                    let on_body = Arc::clone(&on_body);
+                    let body = body.clone();
+                    async move {
+                        *on_request.lock().await = Some(headers);
+                        *on_body.lock().await =
+                            Some(serde_json::from_slice(&req_body).unwrap_or(Value::Null));
+                        (
+                            StatusCode::OK,
+                            [(
+                                header::CONTENT_TYPE,
+                                HeaderValue::from_static("text/event-stream"),
+                            )],
+                            body,
+                        )
+                    }
+                }
+            }),
+        );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -2164,4 +2191,73 @@ async fn proxy_summarizes_oversized_client_tool_history_before_forwarding() {
         "raw 20k payload must not reach the upstream"
     );
     assert_eq!(tool_msgs[1]["content"], "small file");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reasoning_level_maps_to_ollama_think_and_is_stripped() {
+    // Plan 1797985400000 R2: the chat client sends
+    // `reasoning: {"level": …}`; the proxy maps it onto the
+    // provider's own knob and never forwards the client-facing field.
+    let (upstream, on_request, on_body) = spawn_capturing_upstream(sse_body(&["ok"])).await;
+    let cfg = provider_test_cfg(upstream.clone(), LlmProvider::Ollama);
+    let chat_url = start_test_server_with_llm_cfg(cfg).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{chat_url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(
+            r#"{"model":"qwen3:32b","stream":true,"messages":[{"role":"user","content":"hi"}],"reasoning":{"level":"low"}}"#,
+        )
+        .send()
+        .await
+        .expect("post chat");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let _ = resp.bytes().await;
+
+    let _ = on_request
+        .lock()
+        .await
+        .take()
+        .expect("upstream must have received a request");
+    let body = on_body.lock().await.take().expect("captured body");
+    assert_eq!(body["think"], Value::from("low"));
+    assert!(
+        body.get("reasoning").is_none(),
+        "the client-facing field must not reach the upstream, got: {body}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn anthropic_reasoning_level_becomes_a_thinking_block_upstream() {
+    // The Anthropic path keeps `reasoning` through
+    // `adapt_request_body` and turns it into the `thinking` block in
+    // `to_anthropic_body` on every send (plan 1797985400000 R1/R2).
+    let (upstream, on_request, on_body) = spawn_capturing_upstream(sse_body(&["ok"])).await;
+    let cfg = provider_test_cfg(upstream.clone(), LlmProvider::Anthropic);
+    let chat_url = start_test_server_with_llm_cfg(cfg).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{chat_url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(
+            r#"{"model":"claude-sonnet-4-5","stream":true,"messages":[{"role":"user","content":"hi"}],"reasoning":{"level":"medium"}}"#,
+        )
+        .send()
+        .await
+        .expect("post chat");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let _ = resp.bytes().await;
+
+    let _ = on_request
+        .lock()
+        .await
+        .take()
+        .expect("upstream must have received a request");
+    let body = on_body.lock().await.take().expect("captured body");
+    assert_eq!(body["thinking"]["type"], Value::from("enabled"));
+    assert_eq!(body["thinking"]["budget_tokens"], Value::from(8192));
+    assert!(
+        body.get("reasoning").is_none(),
+        "the client-facing field must not reach the Anthropic wire, got: {body}"
+    );
 }

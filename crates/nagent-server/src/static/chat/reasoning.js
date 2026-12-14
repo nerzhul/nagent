@@ -1,4 +1,5 @@
 import { nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { expandReasoningByDefault } from "/static/chat/reasoning-prefs.js";
 
 export const THINKING_LABEL = "Thinking…";
 
@@ -82,6 +83,7 @@ export function createLiveReasoningBlock(startedAt) {
     startedAt: Number.isFinite(startedAt) ? startedAt : Date.now(),
     finishedMs: null,
   };
+  let autoExpanded = false;
 
   const paint = () => {
     label.textContent = state.label;
@@ -107,6 +109,10 @@ export function createLiveReasoningBlock(startedAt) {
     append(delta) {
       state.text += delta;
       if (state.finishedMs === null) state.label = lastReasoningLine(state.text) || THINKING_LABEL;
+      if (state.finishedMs === null && !autoExpanded && !details.open) {
+        details.open = true;
+        autoExpanded = true;
+      }
       paint();
       if (details.open) renderBody();
     },
@@ -115,6 +121,7 @@ export function createLiveReasoningBlock(startedAt) {
       if (state.finishedMs !== null) return;
       state.finishedMs = Math.max(0, Date.now() - (startedAtValue ?? state.startedAt));
       state.label = settledReasoningLabel(state.finishedMs);
+      if (autoExpanded && !expandReasoningByDefault()) details.open = false;
       paint();
     },
 

@@ -20,6 +20,7 @@ use futures_util::Stream;
 use serde_json::{Value, json};
 
 use crate::config::{LlmConfig, LlmProvider};
+use crate::llm::provider::ReasoningLevel;
 use crate::llm::sse::UpstreamByteStream;
 
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -73,12 +74,57 @@ pub(crate) fn auth_headers(cfg: &LlmConfig) -> Vec<(HeaderName, HeaderValue)> {
     }
 }
 
+/// Extended-thinking budget presets for the three UI effort levels
+/// (plan `1797985400000` R1/R2). Anthropic requires
+/// `max_tokens > budget_tokens`; [`to_anthropic_body`] raises the
+/// request's `max_tokens` when the budget would not fit.
+fn thinking_budget(level: &ReasoningLevel) -> Option<u32> {
+    match level {
+        ReasoningLevel::Low => Some(2_048),
+        ReasoningLevel::Medium => Some(8_192),
+        ReasoningLevel::High => Some(16_384),
+        ReasoningLevel::Off | ReasoningLevel::Auto => None,
+    }
+}
+
+/// Resolve the client's `reasoning.level` (plan `1797985400000` R2)
+/// into an Anthropic `thinking` budget, gated on the model: only the
+/// Claude families with known extended-thinking support accept it
+/// (3.7 Sonnet, the 4.x line, and any future "fable" models). The
+/// check looks for version-shaped substrings rather than a bare
+/// "4", so the dated 3.5/2.x ids cannot match on their date digits.
+/// Everything else fails open — no `thinking` block, provider
+/// default stands.
+fn anthropic_thinking_budget(body: &Value) -> Option<u32> {
+    let raw = body.pointer("/reasoning/level").and_then(Value::as_str)?;
+    let level = ReasoningLevel::parse(raw)?;
+    let budget = thinking_budget(&level)?;
+    let model = body.get("model").and_then(Value::as_str).unwrap_or("");
+    let m = model.to_ascii_lowercase();
+    let supported = m.contains("claude")
+        && (m.contains("3-7")
+            || m.contains("sonnet-4")
+            || m.contains("opus-4")
+            || m.contains("haiku-4")
+            || m.contains("fable"));
+    if !supported {
+        tracing::debug!(
+            model = %model,
+            "reasoning level requested for a model without known Anthropic extended-thinking support; leaving provider default"
+        );
+        return None;
+    }
+    Some(budget)
+}
+
 /// Rewrite an OpenAI-shaped chat body into an Anthropic
 /// `/v1/messages` body. `tools` / `tool_calls` / `tool` result
 /// messages are remapped to Anthropic content blocks; `system`
 /// messages are joined into the top-level `system` field;
 /// `max_tokens` defaults to 4096 (Anthropic rejects requests
-/// without it).
+/// without it). A `reasoning.level` field becomes the `thinking`
+/// block (see [`anthropic_thinking_budget`]); the client-facing
+/// field itself is never copied to the wire.
 pub(crate) fn to_anthropic_body(body: &Value) -> Value {
     let obj = body.as_object().cloned().unwrap_or_default();
     let mut out = serde_json::Map::new();
@@ -91,7 +137,27 @@ pub(crate) fn to_anthropic_body(body: &Value) -> Value {
         obj.get("max_tokens").cloned().unwrap_or(json!(4096)),
     );
     out.insert("stream".into(), json!(true));
+    let thinking = anthropic_thinking_budget(body);
+    if let Some(budget) = thinking {
+        out.insert(
+            "thinking".into(),
+            json!({ "type": "enabled", "budget_tokens": budget }),
+        );
+        // Anthropic rejects `max_tokens <= budget_tokens`; leave 4096
+        // tokens of answer headroom beyond the thinking budget.
+        let current = out
+            .get("max_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(4096);
+        if current <= u64::from(budget) {
+            out.insert("max_tokens".into(), json!(u64::from(budget) + 4096));
+        }
+    }
     for key in ["temperature", "top_p", "stop_sequences"] {
+        // Extended thinking forbids temperature/top_p overrides.
+        if thinking.is_some() && matches!(key, "temperature" | "top_p") {
+            continue;
+        }
         if let Some(v) = obj.get(key) {
             out.insert(key.into(), v.clone());
         }
@@ -327,6 +393,13 @@ impl AnthropicTranslator {
                         .unwrap_or("");
                     self.chunk(json!({ "content": text }), Value::Null)
                 }
+                Some("thinking_delta") => {
+                    let text = v
+                        .pointer("/delta/thinking")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("");
+                    self.chunk(json!({ "reasoning": text }), Value::Null)
+                }
                 Some("input_json_delta") => {
                     if let Some((_, _, args)) = self.pending_tool.as_mut() {
                         args.push_str(
@@ -521,5 +594,95 @@ mod tests {
         s.push_str("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n");
         s.push_str("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
         s
+    }
+
+    #[test]
+    fn thinking_block_maps_reasoning_levels_to_budgets() {
+        let body = json!({
+            "model": "claude-sonnet-4-5",
+            "max_tokens": 4096,
+            "temperature": 0.7,
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning": {"level": "medium"},
+        });
+        let out = to_anthropic_body(&body);
+        assert_eq!(out["thinking"]["type"], json!("enabled"));
+        assert_eq!(out["thinking"]["budget_tokens"], json!(8192));
+        assert_eq!(
+            out["max_tokens"],
+            json!(12288),
+            "8192 budget + 4096 answer headroom"
+        );
+        assert!(
+            out.get("temperature").is_none(),
+            "extended thinking forbids temperature overrides"
+        );
+        assert!(
+            out.get("reasoning").is_none(),
+            "the client-facing field must not appear on the Anthropic wire"
+        );
+    }
+
+    #[test]
+    fn thinking_keeps_a_max_tokens_already_large_enough() {
+        let body = json!({
+            "model": "claude-opus-4-1",
+            "max_tokens": 32768,
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning": {"level": "high"},
+        });
+        let out = to_anthropic_body(&body);
+        assert_eq!(out["thinking"]["budget_tokens"], json!(16384));
+        assert_eq!(out["max_tokens"], json!(32768));
+    }
+
+    #[test]
+    fn thinking_is_skipped_for_unsupported_models_and_passive_levels() {
+        for model in ["claude-3-5-sonnet-20241022", "gpt-5"] {
+            let body = json!({
+                "model": model,
+                "messages": [{"role": "user", "content": "hi"}],
+                "temperature": 0.7,
+                "reasoning": {"level": "high"},
+            });
+            let out = to_anthropic_body(&body);
+            assert!(
+                out.get("thinking").is_none(),
+                "{model} must not get a thinking block"
+            );
+            assert_eq!(
+                out["temperature"],
+                json!(0.7),
+                "without a thinking block the temperature survives"
+            );
+        }
+        let body = json!({
+            "model": "claude-sonnet-4-5",
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning": {"level": "auto"},
+        });
+        assert!(to_anthropic_body(&body).get("thinking").is_none());
+    }
+
+    #[tokio::test]
+    async fn thinking_delta_translates_to_reasoning_deltas() {
+        let mut frames = String::new();
+        frames.push_str("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"content_block\":{\"type\":\"thinking\"}}\n\n");
+        frames.push_str("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hmm\"}}\n\n");
+        frames.push_str("event: content_block_stop\ndata: {\"type\":\"content_block_stop\"}\n\n");
+        frames.push_str("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"answer\"}}\n\n");
+        frames.push_str("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n");
+        let raw: Vec<Result<bytes::Bytes, reqwest::Error>> = vec![Ok(bytes::Bytes::from(frames))];
+        let stream: UpstreamByteStream = Box::pin(futures_util::stream::iter(raw.into_iter()));
+        let mut out = wrap_stream(stream, &cfg(), "claude-sonnet-4-5");
+        let mut text = String::new();
+        while let Some(chunk) = out.next().await {
+            text.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+        }
+        assert!(
+            text.contains("\"reasoning\":\"Hmm"),
+            "thinking deltas must surface as delta.reasoning for the existing UI path"
+        );
+        assert!(text.contains("\"content\":\"answer"));
     }
 }

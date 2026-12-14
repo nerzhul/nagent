@@ -1,6 +1,17 @@
 # Plan — reasoning controls, Kilo-Code-inspired dev harness, editable queue
 
-Status: written 2026-12-14 against HEAD `7d9d2eb`. Source: operator
+Status: written 2026-12-14 against HEAD `7d9d2eb`; **R2 + R3 landed
+2026-12-14** and are removed from this file per the backlog-only
+convention (the landed surface lives in `docs/ui_features.md` §4.6.6
+and the git history). The R1-a round landed the same day: the
+generic OpenAI-compatible `reasoning_effort` path (Ollama included —
+the Ollama-bound `think` knob is gone) plus the operator-configurable
+capability map (`[llm].reasoning_models` / `LLM_REASONING_MODELS`,
+qwen4 in the built-in families). This file now tracks what remains:
+the R1 leftovers (server-side default level, capability feedback,
+trace persistence, Anthropic signatures) and workstreams H
+(Kilo-Code-inspired harness) and Q (editable queue).
+Source: operator
 feedback — (1) "how does thinking work, is it enabled? we don't see it
 in the UI at all — can it be enabled and the levels changed in the UI
 per model?"; (2) if thinking is on by default it is invisible in the
@@ -17,44 +28,47 @@ Companion plans referenced, not re-proposed: roadmap `1796658886857`
 
 ## 0. Measured today (verified 2026-12-14 against `7d9d2eb`)
 
-### 0.1 Reasoning/thinking — the display path exists; nothing turns thinking on
+### 0.1 Reasoning/thinking — landed 2026-12-14; what still blocks real use
 
-- **Wire**: the proxy forwards upstream SSE verbatim, including
-  `delta.reasoning` (`llm/sse.rs` — "Reasoning deltas
-  (`delta.reasoning`) flow through this verbatim path too, so the chat
-  UI receives them in real time"); `reasoning_chars` is counted per
-  round for diagnostics only (`sse.rs:104-207`), and the tool loop uses
-  it for truncation recovery (`tool_loop.rs:766-841`: length-truncated
-  with reasoning only → auto-continue with a "finish the answer"
-  nudge).
-- **Anthropic**: `to_anthropic_body` (`anthropic.rs:82`) inserts
-  model/max_tokens/stream/temperature/top_p/stop_sequences — **no
-  `thinking` block**, so extended thinking is never requested; the
-  stream translator (`anthropic.rs:286-360`) maps `text_delta` +
-  `input_json_delta` and **silently drops `thinking_delta`**
-  (`_ => String::new()`).
-- **Ollama / OpenAI-compatible**: `adapt_request_body` (`provider.rs:36`)
-  injects only `num_predict`/`num_ctx` (Ollama) and `max_tokens` — no
-  `think` / `reasoning_effort` parameter anywhere. Whether a model
-  thinks is 100% provider/model default (qwen3 via Ollama may think by
-  default; deepseek-r1 always; OpenAI reasoning models need params the
-  client never sends).
-- **UI**: `chat/reasoning.js` builds a live `<details>` block
-  ("Thinking…" → "Thought for Xs" via `settledReasoningLabel` /
-  `formatThoughtDuration`), **collapsed by default
-  (`details.open = false`, `reasoning.js:77`)**; `chat/stream.js:301-348`
-  appends reasoning deltas into it, inserts it at the top of the
-  assistant bubble, settles on first content, and shows a
-  "[reasoning only — no answer received]" note when a round produced
-  reasoning but no text. Persistence: `chat_messages.reasoning`
-  (migration `0017`), restored on reload (`chat/server-sync.js:120`,
-  `chat/messages.js:109-110`). CSS: `style.css:4580+`
-  (`.chat-message__reasoning`, `.rz__*`).
-- **Net effect** (matches the operator report): reasoning *is* rendered
-  when a provider emits `delta.reasoning`, but (a) nagent never asks
-  any provider to think, (b) Anthropic thinking deltas would be dropped
-  even if emitted, (c) the block is collapsed by default with a small
-  summary line, so it is easy to miss entirely.
+Landed (details removed per the backlog-only convention): the
+per-turn `reasoning.level` request field and provider-knob mapping,
+the composer Think selector with per-browser persistence, the
+auto-expand/collapse pill + keep-expanded preference, the Anthropic
+`thinking` block + `thinking_delta` → `delta.reasoning` stream
+translation, docs, and the unit/e2e/static-asset test suite. Landed
+in the follow-up round: the generic OpenAI-compatible
+`reasoning_effort` path (Ollama included — Ollama's own docs list
+`reasoning_effort` as the supported control on
+`/v1/chat/completions`, not `think`), the operator-configurable
+capability map (`[llm].reasoning_models` / `LLM_REASONING_MODELS`,
+additive on the built-in families, which now include qwen4), and the
+config plumbing (TOML + env + validation).
+
+Verified gaps that still keep thinking from being used for real:
+
+1. **No server-side default** — no `[llm]` config key for a default
+   level; the level lives in per-browser localStorage, so every
+   fresh profile starts at Auto (= provider default = usually no
+   thinking), and there is no Settings → LLM surface for operator
+   defaults.
+2. **No capability feedback** — `/v1/models` carries no thinking
+   hints, the selector shows all five levels for every model, and
+   nothing tells the user when the resolved model dropped their
+   level (fail-open is silent by design; a badge/warn is missing).
+3. **Anthropic signatures** — `signature_delta` / thinking blocks
+   are not re-sent on follow-up turns, so extended thinking with
+   tool use loses continuity (and may be rejected in strict
+   multi-turn setups).
+4. **The trace is not persisted server-side** — the streaming path
+   persists assistant turns with `reasoning = None` (the
+   `chat_messages.reasoning` column from 0017 and the append API
+   exist, but nothing fills them); after a full page reload the pill
+   degrades to a trace-less bubble.
+5. **Context sizing for thinking models** — Ollama's default
+   `num_ctx` of 2048 cuts thinking models off mid-thought (the
+   auto-continue heuristic papers over it at the cost of rounds);
+   nothing nudges the operator to set `ollama_num_ctx` when a
+   thinking model is selected.
 
 ### 0.2 Context management — what exists (harness comparison base)
 
@@ -132,81 +146,43 @@ array, `enqueueMessage` / `removeFromOutbox`, `drainOutbox` with
 with a per-item ✕ remove button (`dropQueued`). **No edit path**: items
 are immutable text once queued.
 
-## 1. Workstream R — reasoning/thinking: enable, control, surface
+## 1. Workstream R — reasoning remainder (R2/R3/R5 landed)
 
-### R1. Provider-side thinking parameters (server)
+### R1-remainder. Server-side defaults, feedback, persistence
 
-- Config: `[llm]` reasoning defaults + a static, config-overridable
-  per-model capability map (model-id patterns → supported levels),
-  since `/v1/models` does not expose thinking support. Injection points:
-  `provider.rs::adapt_request_body` (Ollama / OpenAI-compatible) and
-  `anthropic.rs::to_anthropic_body` (Anthropic):
-  - **Ollama**: inject `think: true|false|"low"|"medium"|"high"` for
-    thinking-capable families (qwen3, deepseek-r1…);
-  - **OpenAI / OpenAI-compatible**: `reasoning_effort:
-    "minimal"|"low"|"medium"|"high"` for reasoning models;
-  - **Anthropic**: `thinking: {"type": "enabled", "budget_tokens": N}`
-    — and raise `max_tokens` above the budget (Anthropic requires
-    `max_tokens > budget_tokens`); respect the provider's
-    temperature/top-p constraints when thinking is enabled;
-  - **Unknown / unsupported model**: send nothing (fail-open), never
-    break a non-reasoning model, log at debug.
-- Anthropic stream: translate `thinking_delta` → `delta.reasoning`
-  chunks so the existing UI path works unchanged; handle
-  `content_block_start` type `thinking` (map to a reasoning marker or
-  skip); keep `signature_delta` handling for multi-turn tool use as a
-  documented follow-up (v1: display only, signatures not re-sent).
-- Capability metadata exposed to the UI: extend the `/v1/models`
-  response entries with a `reasoning: { levels: [...] }` hint when
-  known (`models_list` re-export in `proxy.rs`) — the model combo
-  already fetches that list, so no new route (AGENTS.md §9 safe).
+(Landed this round: the generic OpenAI-compatible `reasoning_effort`
+path — Ollama included — gated on the capability map, and the
+operator-configurable `[llm].reasoning_models` /
+`LLM_REASONING_MODELS` map with qwen4 in the built-in families.)
 
-### R2. UI controls (per model)
+- `[llm]` config: a default reasoning level (and per-provider
+  overrides) applied when the request carries no `reasoning` field;
+  env-documented per AGENTS.md §5 (`docs/llm-configuration.md`).
+- Verify the remaining wire shapes against live servers: OpenAI
+  `reasoning_effort` on custom bases, Anthropic budget vs per-model
+  limits.
+- Persist the trace on the streaming path (fill
+  `chat_messages.reasoning` + a duration column or reuse
+  `reasoningMs` server-side) so a reload keeps the pill; then the
+  R4 persistence e2e becomes writable.
+- Anthropic `signature_delta` capture + re-send for multi-turn tool
+  use (v1 deferred: display only).
+- Surface capability: `/v1/models` entries gain a
+  `reasoning: { levels: [...] }` hint; the composer selector filters
+  to the selected model's levels and shows a warn/badge when the
+  resolved model cannot honour the requested level (fail-open stays,
+  but it stops being invisible).
+- Settings → LLM: show the active server default + the capability
+  map source.
 
-- A thinking selector next to the model combo (composer chrome):
-  Off / Auto / Low / Medium / High, filtered by the selected model's
-  advertised levels; preset labels map to each provider's knob
-  (Ollama think level, OpenAI effort, Anthropic budget preset).
-- Persisted per user (preferences pattern, like `temperature`) **and**
-  sent with each chat request (body field, e.g.
-  `reasoning: { "level": "medium" }`); the server maps it to the
-  provider parameter for the resolved model — the client never sends
-  raw provider parameters.
-- Settings → LLM: show the active default + the capability map source;
-  operator can set a server-side default.
+### R4-remainder. Tests
 
-### R3. Visibility (operator point 2 — "on par défaut, on ne le voit pas")
-
-- **Auto-expand** the reasoning `<details>` while reasoning deltas are
-  actively streaming (open on first delta), collapse on settle with the
-  existing "Thought for Xs" summary — today `details.open = false`
-  always, which is why streamed thinking is easy to miss;
-- a "Thinking…" stream-state indicator while reasoning deltas arrive
-  and no content yet (`stream.js` already has `setStreamState`; add the
-  branch keyed on `accumulatedReasoning` growth);
-- keep the settled label + the "[reasoning only — no answer received]"
-  note; reasoning-token share already lands in the per-round debug log
-  (`reasoning_chars`);
-- a user preference "expand reasoning by default" for users who want it
-  permanently open (default: auto-expand-while-streaming only).
-
-### R4. Tests
-
-- Unit: parameter injection per provider (Ollama `think`, OpenAI
-  `reasoning_effort`, Anthropic `thinking` + `max_tokens` raise,
-  fail-open on unknown models); Anthropic `thinking_delta` translation
-  (extend the `concat_frames` / `stream_translation_emits_openai_chunks`
-  fixtures);
+- Deno verify script for the selector state machine +
+  auto-expand/collapse transitions (the pure logic of
+  `chat/reasoning-prefs.js` is already pinned by `static_assets.rs`).
 - e2e: mock upstream emitting `delta.reasoning` → assert the
-  persistence path (`chat_messages.reasoning`, reload restore);
-- UI: Deno verify script (`scripts/verify-*.ts` pattern) for the
-  selector state machine + auto-expand/collapse transitions.
-
-### R5. Docs (AGENTS.md §5, same commit)
-
-`docs/llm-configuration.md` (new `[llm]` keys + env), `docs/ui_features.md`
-(reasoning block behavior + selector), README feature table if
-operator-visible.
+  server-persisted trace survives a reload (blocked by the
+  persistence item above).
 
 ## 2. Workstream H — Kilo-Code-inspired harness for local coding
 
@@ -325,20 +301,20 @@ topology).
 
 | Phase | Content | Effort | Depends on |
 | --- | --- | --- | --- |
-| Q1 | queue item editing | S | none |
-| R1 | server thinking params (3 providers) + Anthropic `thinking_delta` translation | M | none |
-| R2+R3 | UI selector + visibility (auto-expand, Thinking… indicator, pref) | M | R1 |
+| R1-b | `[llm]` default level + Settings → LLM surface (capability map landed) | S | none |
+| R1-c | server-side trace persistence + reload e2e + Deno verify script | M | R1-b |
+| R1-d | Anthropic signature re-send for multi-turn tool use | S–M | none |
+| R1-e | `/v1/models` capability hints + selector filtering + dropped-level warn | M | R1-b |
 | H5 | sandbox rules injection | S–M | none |
 | H1 | proactive compaction + pre-send gate | M | none |
 | H4 | Plan/Act mode | M | none |
 | H7 | self-check verify hook | S | none (folds into H4 optionally) |
 | H3 | checkpoints/restore | M | W1 (`1797899000000`) |
 | H2 | @-mentions | M–L | none |
-| R4/R5 | tests + docs per phase | — | each |
+| Q1 | queue item editing | S | none |
 
-Suggested order: **Q1** (quick win, operator-requested) → **R1** →
-**R2/R3** → **H5** → **H1** → **H4** (+H7) → **H3** (after W1) →
-**H2**.
+Suggested order: **Q1** → **R1-b** → **R1-e** → **H5** → **H1** →
+**H4** (+H7) → **R1-c** → **R1-d** → **H3** (after W1) → **H2**.
 
 ## 5. Invariants (never regress)
 
@@ -366,20 +342,21 @@ Suggested order: **Q1** (quick win, operator-requested) → **R1** →
 
 ## 6. Open questions (operator)
 
-1. **Reasoning default**: keep the provider/model default (no behavior
-   change) vs default-ON for thinking-capable models? (Recommend: keep
-   the default, add the explicit control.)
-2. **Levels per provider**: Ollama `think` (bool + low/medium/high for
-   qwen3), OpenAI `reasoning_effort` (minimal→high), Anthropic
-   `budget_tokens` (slider vs presets)? (Recommend: presets Low /
-   Medium / High mapped per provider; exact wire shapes verified
-   against provider docs during R1 implementation.)
-3. **Reasoning block default**: auto-expand while streaming + collapse
-   on settle (recommended) vs a permanent "always expand" preference vs
-   status quo?
-4. **@-mention v1 scope**: files / folders / url / diff (recommended)
+1. **Reasoning default**: server-side `[llm]` default level
+   (recommended: `auto` = provider default, with the operator able
+   to set a floor) vs always-on for thinking-capable models?
+2. **Levels per provider**: the implemented presets are Low /
+   Medium / High mapped per provider (Ollama effort names, OpenAI
+   effort, Anthropic budgets 2 048 / 8 192 / 16 384). Keep, or
+   expose the raw budget/effort values?
+3. **Dropped-level signal**: badge on the selector, toast on send,
+   or debug-log only (status quo)?
+4. **Trace persistence**: persist the reasoning trace server-side
+   (recommended — enables reload + export fidelity) or keep it
+   in-page only?
+5. **@-mention v1 scope**: files / folders / url / diff (recommended)
    vs also `@code` (definition lookup)?
-5. **Plan-mode read-only set**: confirm the tool list in H4 (adds
+6. **Plan-mode read-only set**: confirm the tool list in H4 (adds
    `web_fetch` + memory reads on top of the local_fs read tools).
-6. **Checkpoint granularity** (H3): per write round (recommended) vs
+7. **Checkpoint granularity** (H3): per write round (recommended) vs
    per user turn vs per tool call?

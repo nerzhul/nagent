@@ -589,9 +589,11 @@ width instead of losing a fixed 260px rail on every screen.
   `#chat-status` for 4 s, preserving the old composer status-line
   behavior.
 - `#chat-location-pill`: lives in the prompt bar next to the model
-  picker (not in the header). With no cached position its click runs
-  the geolocation opt-in; once a position is cached it shows
-  `±<accuracy> m · <age> ago` and navigates to the Settings tab →
+  picker (not in the header). It is an icon-only pin button: with no
+  cached position its click runs the geolocation opt-in; once a
+  position is cached the accuracy / age / last-updated detail is
+  exposed as a hover (and focus-visible) tooltip via `data-tip`
+  (`chat/location.js`), and the click navigates to the Settings tab →
   Privacy & context section for location management (see §4.4a).
   Hidden outright when `window.isSecureContext === false`.
 
@@ -899,14 +901,20 @@ falling back to defaults.
   - **`/`**: opens the task autocomplete (see §1.4); selecting a `/name`
     opens the referenced blueprint's run view prefilled with the task's
     stored params — it does not fill the composer.
+- `#chat-reasoning` (Think select): Off / Auto / Low / Medium / High
+  reasoning effort for the turn, persisted per browser
+  (`nagent.chat.reasoningLevel`, `chat/reasoning-prefs.js`); every
+  turn sends the choice as `reasoning.level` unless Auto, and the
+  proxy maps it onto the provider's own knob (see §4.6.6).
 - `#chat-location-pill`: the single location affordance in the
   composer action row, right after the model picker. First click
   calls `navigator.geolocation.getCurrentPosition` (opt-in); once a
-  position is cached the pill shows its accuracy/age and opens the
-  Settings-tab Privacy controls on click (see §4.4a). Hidden
-  outright when `window.isSecureContext === false` (e.g. plain-HTTP
-  LAN deploy). The old footer `#chat-location-share` button was
-  removed — the pill replaces it.
+  position is cached the pill is an icon-only button whose hover
+  tooltip (`data-tip`) carries the accuracy / age / last-updated
+  detail, and the click opens the Settings-tab Privacy controls
+  (see §4.4a). Hidden outright when `window.isSecureContext === false`
+  (e.g. plain-HTTP LAN deploy). The old footer `#chat-location-share`
+  button was removed — the pill replaces it.
 - `#chat-record-btn` (mic toggle): shared `AudioCapture` instance
   routed to chat. The mic closes (`audioCapture.stop()`) as soon as
   the FinalTranscript triggers the LLM request; the user can re-click
@@ -1163,12 +1171,43 @@ with a tool that has no widget renderer has no widget inset, and so on.
   `<details class="chat-message__reasoning">` pill at the **top**
   of the assistant bubble (above the markdown prose).
 - **One calm row, not a box.** The pill is a borderless inline row —
-  sparkle icon, label, live counter, chevron — collapsed by default.
-  The DOM is built by `crates/nagent-server/src/static/chat/reasoning.js`
+  sparkle icon, label, live counter, chevron. It starts collapsed,
+  **auto-expands on the first live reasoning delta** so streamed
+  thinking is actually visible, and collapses again at `settle()` —
+  unless the user enabled *Keep the thinking trace expanded*
+  (Chat settings → Reasoning, persisted as
+  `nagent.chat.reasoningExpand` via `chat/reasoning-prefs.js`), in
+  which case the trace stays open, including on committed bubbles
+  (`ReasoningDetails` binds `:open` to the same preference). The DOM
+  is built by `crates/nagent-server/src/static/chat/reasoning.js`
   for the live stream and by the `ReasoningDetails` component
   (`vue-components.js`) for committed bubbles; both emit the same
   markup, so the hand-over at stream end neither moves nor restyles
   it.
+- **Per-turn effort selector** (plan `1797985400000` R2): the
+  composer carries a **Think** select (`#chat-reasoning`, next to
+  `#chat-model-wrap`) with Off / Auto / Low / Medium / High,
+  persisted per browser (`nagent.chat.reasoningLevel`). Every turn
+  sends the choice (unless `Auto`) as `body.reasoning = {"level": …}`;
+  the proxy consumes and strips the field and maps it onto the
+  provider's own knob, gated on a static model-capability list
+  (unknown models fail open — the parameter is dropped, the provider
+  default stands):
+  - **Ollama** (`think`): qwen3 receives the effort level
+    (`"low"`/`"medium"`/`"high"`); deepseek-r1 is binary (`true`, or
+    `false` for Off).
+  - **OpenAI-compatible** (`reasoning_effort`): the o1/o3/o4/gpt-5
+    families; `Off` maps to `minimal` on gpt-5 and is dropped on the
+    o-series (they always reason).
+  - **Anthropic** (`thinking`): `{"type": "enabled",
+    "budget_tokens": N}` with presets Low 2 048 / Medium 8 192 /
+    High 16 384; `max_tokens` is raised above the budget (Anthropic
+    requires `max_tokens > budget_tokens`) and `temperature`/`top_p`
+    are dropped (forbidden with extended thinking). Claude models
+    outside the known extended-thinking families (3.5/2.x) fail open
+    like the others. Anthropic `thinking_delta` stream frames are
+    translated to `delta.reasoning` on the way back, so the pill
+    works unchanged for Anthropic extended thinking.
 - **Labels** (`reasoning.js`):
   - while the model thinks and no content has arrived:
     `Thinking…` plus the **live** counter (`6s`, `1m 04s`), and the
@@ -1217,9 +1256,16 @@ with a tool that has no widget renderer has no widget inset, and so on.
   in Markdown and HTML exports; the JSON export passes the
   `reasoning` field through untouched.
 - **Regression guard**:
-  `static_assets.rs::reasoning_pill_shows_a_duration_and_stays_collapsed`
-  pins the two labels, the collapsed default, and the duration round
-  trip.
+  `static_assets.rs::reasoning_pill_auto_expands_while_live_and_collapses_on_settle`
+  pins the two labels, the collapsed start, the auto-expand /
+  collapse-on-settle contract and the duration round trip;
+  `static_assets.rs::reasoning_selector_feeds_the_request_body` pins
+  the composer selector + `body.reasoning` wiring;
+  `llm_proxy.rs::reasoning_level_maps_to_ollama_think_and_is_stripped`
+  and
+  `llm_proxy.rs::anthropic_reasoning_level_becomes_a_thinking_block_upstream`
+  pin the provider mapping end to end (including that the
+  client-facing `reasoning` field never reaches the upstream).
 
 #### 4.6.7 Fork-from-here button (C5)
 
@@ -1538,8 +1584,9 @@ Behaviour:
   short.
 - The initial opt-in path is the `#chat-location-pill` in the
   composer action row (next to the model picker); once granted, the
-  same pill shows the cached accuracy/age and the Settings-tab
-  Privacy controls (see §4.4a) expose toggle / refresh / forget.
+  same icon-only pill exposes the cached accuracy / age in its hover
+  tooltip and the Settings-tab Privacy controls (see §4.4a) expose
+  toggle / refresh / forget.
 
 ## 6. Vendored assets
 

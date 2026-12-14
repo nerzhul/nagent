@@ -459,6 +459,19 @@
               </button>
             </div>
           </section>
+
+          <section class="drawer__section">
+            <h3 class="drawer__section-title">Reasoning</h3>
+            <label class="drawer__check">
+              <input type="checkbox" id="chat-reasoning-expand-check">
+              Keep the thinking trace expanded
+            </label>
+            <p class="drawer__help">
+              The reasoning trace opens while the model thinks and collapses
+              when the answer starts. Enable this to keep it open, including
+              on messages already in the conversation.
+            </p>
+          </section>
         </div>
       </aside>
     </div>
@@ -589,11 +602,10 @@
 
       <button id="chat-location-pill" type="button" class="chat-location-pill"
               hidden
-              title="Share your approximate location with the LLM">
+              aria-label="Share your approximate location with the LLM">
         <svg class="chat-location-pill-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path fill="currentColor" d="M12 2C8.13 2 5 5.13 5 8.5c0 5.25 7 13.5 7 13.5s7-8.25 7-13.5C19 5.13 15.87 2 12 2zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
         </svg>
-        <span id="chat-location-pill-text">Share location</span>
       </button>
       <button id="chat-record-btn" type="button" data-state="idle"
               aria-label="Start voice recording (Ctrl+Shift+D)"

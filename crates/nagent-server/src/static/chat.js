@@ -28,6 +28,10 @@ import {
   refreshReplayButtonVisibility,
 } from "/static/chat/tts.js";
 import {
+  expandReasoningByDefault,
+  setExpandReasoningByDefault,
+} from "/static/chat/reasoning-prefs.js";
+import {
   syncModelButton,
 } from "/static/chat-model-combo.js";
 import {
@@ -594,6 +598,13 @@ function wireTtsControls() {
   });
 }
 
+function wireReasoningExpand() {
+  const check = $("chat-reasoning-expand-check");
+  if (!check) return;
+  check.checked = expandReasoningByDefault();
+  check.addEventListener("change", () => setExpandReasoningByDefault(check.checked));
+}
+
 let _ttsAudioCtx = null;
 function ensureTtsAudioContext() {
   if (_ttsAudioCtx) return _ttsAudioCtx;
@@ -622,6 +633,8 @@ function getOrCreateTtsPlayer() {
 }
 
 wireTtsControls();
+
+wireReasoningExpand();
 
 bootLocationUi();
 

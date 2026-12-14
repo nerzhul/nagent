@@ -5432,11 +5432,35 @@ kbd {
 #chat-form > #chat-sandbox-wrap:not([hidden]) + .chat-model {
   margin-left: 0.15rem;
 }
+#chat-form > #chat-model-wrap + #chat-reasoning-wrap {
+  margin-left: 0.15rem;
+}
 
 #chat-form > #chat-location-pill {
   order: 1;
   flex: 0 0 auto;
   margin-left: 0.15rem;
+  position: relative;
+  padding: 0 0.5rem;
+}
+
+#chat-form > #chat-location-pill[data-tip]:hover::after,
+#chat-form > #chat-location-pill[data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: -0.4rem;
+  bottom: calc(100% + 0.45rem);
+  padding: 0.32rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-refined);
+  background: var(--bg-elev-2);
+  color: var(--fg);
+  font-size: 0.72rem;
+  font-weight: 400;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 40;
+  box-shadow: 0 8px 20px rgb(0 0 0 / 0.35);
 }
 
 #chat-form > .chat-attach-btn {

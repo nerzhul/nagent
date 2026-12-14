@@ -27,7 +27,6 @@ import { TIMEZONE_ENABLED_KEY } from "/static/chat-sessions.js";
 import { preselectFromBrowser } from "/static/lang-preselect.js";
 
 const locationPill      = () => $("chat-location-pill");
-const locationPillText  = () => $("chat-location-pill-text");
 const locationAdvBox    = () => $("chat-location-advanced");
 const locationToggleEl  = () => $("chat-location-toggle");
 const locationStatusEl  = () => $("chat-location-status");
@@ -202,34 +201,32 @@ export function renderLocationUi() {
     && window.isSecureContext !== false);
 
   const hasLoc = !!cached;
-  if (locationPill()) {
-    locationPill().hidden = !inSecureContext;
-    if (!inSecureContext) {
-      locationPill().title = "Geolocation requires HTTPS or localhost";
-    } else if (hasLoc) {
-      locationPill().title = "Open location settings (Settings → Privacy & context)";
-    } else {
-      locationPill().title = "Share your approximate location with the LLM";
-    }
-  }
-  if (locationPillText() && !hasLoc) {
-    locationPillText().textContent = "Share location";
-  }
-  if (locationAdvBox()) locationAdvBox().hidden = !hasLoc;
-
+  let pillTip = "Share your approximate location with the LLM";
   if (hasLoc) {
     const acc = Math.max(0, Math.round(cached.accuracy));
     const ageText = formatRelativeTime(Date.now() - cached.timestamp);
-    if (locationPillText()) {
-      locationPillText().textContent = `±${acc} m · ${ageText} ago`;
-    }
+    const captured = new Date(cached.timestamp)
+      .toISOString().replace(/\.\d{3}Z$/, "Z");
+    pillTip = `±${acc} m · ${ageText} ago · updated ${captured}`;
     if (locationStatusEl()) {
-      const captured = new Date(cached.timestamp)
-        .toISOString().replace(/\.\d{3}Z$/, "Z");
       locationStatusEl().textContent =
         `Last updated: ${captured} · ±${acc} m · ${ageText} ago`;
     }
   }
+  if (!inSecureContext) {
+    pillTip = "Geolocation requires HTTPS or localhost";
+  }
+  if (locationPill()) {
+    locationPill().hidden = !inSecureContext;
+    locationPill().dataset.tip = pillTip;
+    locationPill().setAttribute(
+      "aria-label",
+      hasLoc && inSecureContext
+        ? `Your approximate location: ${pillTip}. Activate to open location settings.`
+        : pillTip,
+    );
+  }
+  if (locationAdvBox()) locationAdvBox().hidden = !hasLoc;
 
   if (locationToggleEl()) {
     locationToggleEl().checked = enabled;
