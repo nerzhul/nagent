@@ -47,6 +47,8 @@ move down one rank.
 | GitHub 22 read + 4 write tools (draft-only PR, never push), Shortcut, CalDAV, email, X, MCP, memory (4 agents), local_fs/local_exec (allowlist + `git_write_verbs`), skills | `agents/`, `credentials/`, `mcp/` |
 | `project_maps` detection cache (`0033`), diagnostics (H1), BM25 `search_tools` | `sandboxes/project_map.rs`, `nagent-support/src/bm25.rs` |
 | Chat sessions server-side + worktrees + fork/export | `chat/sessions.rs`, `chat/` module tree |
+| **PM1** per-project learned memory — encrypted `project_memories` (migration `0037`), 3 agents (`project_memory_store`/`project_recall`/`project_memory_forget`), `<project_memory>` auto-inject, redaction scan | `nagent-db/src/project_memories.rs`, `nagent-agents/src/agents/project_memory.rs`, `nagent-server/src/project_memories/` (`a674584`, `5f2ec4a`) |
+| **P1-7 seams** — shared `nagent_support::rest` client, `ToolLoopCtx`, `nagent-llm` crate (incremental: `sse` + `context_budget` + layering test) | `nagent-support/src/rest.rs`, `nagent-server/src/llm/tool_loop.rs`, `crates/nagent-llm/`, `nagent-server/tests/layering.rs` (`b3bb486`, `a674584`) |
 
 ### 0.2 Reading guide
 
@@ -611,9 +613,7 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | **P0-2** | H7 self-check verify hook | A | Closes the self-check loop immediately; folds into Plan/Apply | S |
 | **P1-1** | Strata live-wire verification + capability-map entries + `num_ctx` nudge | §1 | Completes the backend pillar; the response side is already normalized | S |
 | **P1-2** | H2 @-mention context injection | A | User-controlled precise context; the biggest composer UX gap vs Kilo Code | M–L |
-| **P1-3** | PM1 per-project memory | A | Kills the re-discovery cost on every dev session/worktree; the top tokens-saved lever | M |
 | **P1-4** | L7 server-side context rebuild | §1 | Durable leak fix; unblocks `output.chat_session` | M |
-| **P1-5** | P1-7 seams: `rest` + `ToolLoopCtx` + `nagent-llm` extract | §4/§1 | Cleaner seams for everything after | M |
 | **P1-6** | X1 session search/archive | B | Navigate long dev sessions + everyday history | S–M |
 | **P1-7** | L1 reminders + timers + activity center | B | Canonical assistant expectation; WebSocket plumbing exists | M |
 | **P2-1** | HL1 + HL2 + dev loop v1 (terminal `github_create_pr` node, `[blueprints]` skill ref, scoped grants, per-task `auto_create_draft_pr`) | A | The full autonomous dev loop behind human checkpoints | L |
