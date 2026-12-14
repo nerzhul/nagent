@@ -9,7 +9,16 @@ import {
 } from "/static/chat/slash.js";
 import { outbox, enqueueMessage, removeFromOutbox } from "/static/chat/queue.js";
 import { getReasoningLevel, setReasoningLevel } from "/static/chat/reasoning-prefs.js";
+import { resolveReasoningOptions, reasoningCapsFor } from "/static/chat/reasoning-caps.js";
 import { store } from "/static/store.js";
+
+const REASONING_LABELS = {
+  off: "Off",
+  auto: "Auto",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+};
 
 const SlashMenu = {
   props: ["state"],
@@ -103,10 +112,44 @@ const ComposerView = {
     const reasoningLevel = ref(getReasoningLevel());
     const onReasoningChange = () => setReasoningLevel(reasoningLevel.value);
 
+    const selectedModel = ref("");
+    const capsVersion = ref(0);
+    const syncSelectedModel = () => {
+      const el = document.getElementById("chat-model");
+      selectedModel.value = el ? el.value : "";
+    };
+    const onCapsUpdated = () => {
+      capsVersion.value += 1;
+      syncSelectedModel();
+    };
+    const onModelSelected = () => syncSelectedModel();
+    const reasoningLabel = (lvl) => REASONING_LABELS[lvl] || lvl;
+    const reasoningView = computed(() => {
+      void capsVersion.value;
+      return resolveReasoningOptions(
+        reasoningCapsFor(selectedModel.value),
+        reasoningLevel.value,
+      );
+    });
+
+    onMounted(() => {
+      syncSelectedModel();
+      document.getElementById("chat-model")
+        ?.addEventListener("change", onModelSelected);
+      document.addEventListener("nagent:model-selected", onModelSelected);
+      document.addEventListener("nagent:reasoning-caps-updated", onCapsUpdated);
+    });
+    onBeforeUnmount(() => {
+      document.getElementById("chat-model")
+        ?.removeEventListener("change", onModelSelected);
+      document.removeEventListener("nagent:model-selected", onModelSelected);
+      document.removeEventListener("nagent:reasoning-caps-updated", onCapsUpdated);
+    });
+
     return {
       text, streamingUi, inputRef, menuRef, outbox, queuing,
       slashState, send, stop, onKey, onInput, onPick, dropQueued,
-      reasoningLevel, onReasoningChange,
+      reasoningLevel, onReasoningChange, reasoningView, reasoningLabel,
     };
   },
   template: `
@@ -148,6 +191,8 @@ const ComposerView = {
         <option value="">No sandbox</option>
       </select>
     </div>
+    <span id="chat-worktree-badge" class="chat-worktree-badge" hidden
+          title="" aria-label="Chat worktree"></span>
     <div class="chat-model" id="chat-model-wrap">
       <span class="chat-model-label">Model</span>
       <select id="chat-model" hidden data-combo-skip></select>
@@ -158,12 +203,10 @@ const ComposerView = {
       <select id="chat-reasoning" v-model="reasoningLevel" @change="onReasoningChange"
               title="How much the model reasons before answering — Auto follows the provider default"
               aria-label="Reasoning effort">
-        <option value="off">Off</option>
-        <option value="auto">Auto</option>
-        <option value="low">Low</option>
-        <option value="medium">Medium</option>
-        <option value="high">High</option>
+        <option v-for="lvl in reasoningView.options" :key="lvl" :value="lvl">{{ reasoningLabel(lvl) }}</option>
       </select>
+      <span v-if="reasoningView.dropped" class="chat-reasoning-warn" role="status"
+            title="The selected model cannot honour this reasoning level — it will be ignored for this turn">!</span>
     </div>
     <button id="chat-location-pill" type="button" class="chat-location-pill"
             hidden aria-label="Share your approximate location with the LLM">

@@ -76,6 +76,7 @@ async fn start_test_server_with(
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     };
     builder = builder.with_llm_rate_per_min(rate_limit.llm_per_min);
     if llm_enabled {

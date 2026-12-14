@@ -106,7 +106,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::config::ReasoningModelCapability;
+use crate::config::{ReasoningDefaultLevel, ReasoningModelCapability};
 
 /// Root of the optional TOML configuration file.
 ///
@@ -417,6 +417,11 @@ pub struct TomlLlmConfig {
     /// set. Empty by default.
     #[serde(default)]
     pub reasoning_models: Vec<ReasoningModelCapability>,
+    /// Server-side default reasoning level for chat requests without
+    /// a `reasoning` field; mirrors `LLM_REASONING_DEFAULT` when that
+    /// env var is set; env wins when both are set. Defaults to `auto`.
+    #[serde(default)]
+    pub reasoning_default: Option<ReasoningDefaultLevel>,
     /// Number of most-recent conversation units kept verbatim when the
     /// history is shrunk or compacted. Mirrors
     /// `LLM_CONTEXT_KEEP_LAST_MESSAGES`. Defaults to `8`.
@@ -1635,6 +1640,7 @@ fn merge_toml_llm(
             } else {
                 l.reasoning_models.clone()
             },
+            reasoning_default: l.reasoning_default.or(e.reasoning_default),
             context_keep_last_messages: l
                 .context_keep_last_messages
                 .or(e.context_keep_last_messages),

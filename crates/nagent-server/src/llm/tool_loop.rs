@@ -320,6 +320,11 @@ pub(crate) async fn run_tool_loop(
     tools_router: Option<Arc<ToolsRouter>>,
     discovered_tools: Option<DiscoveredTools>,
     sandbox: Option<SandboxAttachment>,
+    // Plan 1797899000000 W1 phase 2: chat-session worktree lifecycle
+    // for the `local_git_worktree` tool, attached to every per-round
+    // `UserContext`. `None` when `[sandboxes]` is off or no auth DB
+    // is wired — the tool then fails closed.
+    chat_worktrees: Option<Arc<dyn nagent_agents::agents::ChatWorktreeSource>>,
     tool_debug_log: Option<Arc<ToolDebugLog>>,
     chat_messages: Option<nagent_db::chat_messages::ScopedChatMessages>,
     chat_tool_events: Option<nagent_db::chat_tool_events::ScopedChatToolEvents>,
@@ -381,6 +386,12 @@ pub(crate) async fn run_tool_loop(
     // text truncated the beginning of multi-round answers on reload.
     let mut turn_assistant_text = String::new();
     let mut round_texts: Vec<String> = Vec::new();
+    // `delta.reasoning` trace of every round of this turn, in order —
+    // persisted with the assistant message so a reload keeps the
+    // reasoning pill for reasoning-channel models (plan 1797985400000
+    // R1-c). Narration-in-content models fill the same column from
+    // `round_texts`; the two are concatenated when both exist.
+    let mut reasoning_trace = String::new();
     info!(
         "tool loop: starting (max_rounds={max_rounds}, \
          max_auto_continues={max_auto_continues})"
@@ -611,6 +622,7 @@ pub(crate) async fn run_tool_loop(
         };
         turn_assistant_text.push_str(&outcome.assistant_text);
         round_texts.push(outcome.assistant_text.clone());
+        reasoning_trace.push_str(&outcome.reasoning_text);
 
         // Plan 1796156438437: what the upstream produced this round —
         // finish_reason, reasoning size, assistant text and every
@@ -866,7 +878,8 @@ pub(crate) async fn run_tool_loop(
                     .get("model")
                     .and_then(|m| m.as_str())
                     .map(str::to_string);
-                let (content, reasoning) = split_persisted_turn(&round_texts, &turn_assistant_text);
+                let (content, reasoning) =
+                    split_persisted_turn(&round_texts, &turn_assistant_text, &reasoning_trace);
                 let msg = nagent_db::chat_messages::NewMessage {
                     id: uuid::Uuid::new_v4(),
                     role: "assistant".to_string(),
@@ -1160,6 +1173,11 @@ pub(crate) async fn run_tool_loop(
             if let Some(sb) = &sandbox {
                 ctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
             }
+            // Plan 1797899000000 W1 phase 2: attach the chat-session
+            // worktree lifecycle (if wired) so `local_git_worktree`
+            // can create / list / remove the session's worktree
+            // through the server-side service.
+            ctx.set_chat_worktrees(chat_worktrees.clone());
             // `record_invocation` is moved to the Allow path
             // below — it must only fire when the tool is actually
             // dispatched, so cross-tool gates (`web_fetch` after
@@ -1677,6 +1695,45 @@ fn suggest_similar_tool_names(agents: &AgentRegistry, name: &str) -> Vec<String>
 /// accumulated. Persisting only the last round truncated the beginning
 /// of answers that had tool rounds with visible text, so a page reload
 /// showed a message starting mid-sentence.
+/// Pre-send gate (plan `1797985400000` H1): the client-sent history
+/// can already sit at or above the proactive share of the window
+/// before round 0 — P0-1 caps tool content, not the whole history.
+/// Shrink the oldest non-tool units instead of letting the upstream
+/// 400 on the first round. Returns the before/after unit counts plus
+/// the estimate and window so the caller can emit the compaction
+/// event.
+pub(crate) async fn pre_send_shrink(
+    body: &mut Value,
+    llm_cfg: &LlmConfig,
+    http: &reqwest::Client,
+) -> Option<(usize, usize, u64, u64)> {
+    if !llm_cfg.auto_compact {
+        return None;
+    }
+    let window = resolve_context_window(
+        body.get("model").and_then(Value::as_str).unwrap_or(""),
+        llm_cfg,
+        http,
+    )
+    .await?;
+    if window == 0 {
+        return None;
+    }
+    let estimated = estimate_prompt_tokens(body);
+    if estimated * 100 < (llm_cfg.auto_compact_threshold_pct as u64) * window {
+        return None;
+    }
+    let budget = Budget {
+        keep_last: llm_cfg.context_keep_last_messages as usize,
+    };
+    let before = split_units(&body_messages(body)).1.len();
+    if !shrink_history(body, budget) {
+        return None;
+    }
+    let after = split_units(&body_messages(body)).1.len();
+    Some((before, after, estimated, window))
+}
+
 /// Split a finished turn into the persisted visible answer and the
 /// persisted reasoning trace (plan `1797985400000`): rounds that
 /// ended with a tool dispatch are narration — for chat templates
@@ -1685,12 +1742,21 @@ fn suggest_similar_tool_names(agents: &AgentRegistry, name: &str) -> Vec<String>
 /// the concatenation left a wall of narration in the bubble;
 /// persisting only the last round truncated turns whose answer text
 /// started in an earlier round.
-fn split_persisted_turn(round_texts: &[String], turn_text: &str) -> (String, Option<String>) {
+fn split_persisted_turn(
+    round_texts: &[String],
+    turn_text: &str,
+    reasoning_trace: &str,
+) -> (String, Option<String>) {
+    let trace = if reasoning_trace.trim().is_empty() {
+        None
+    } else {
+        Some(reasoning_trace.to_string())
+    };
     let Some(answer) = round_texts.last() else {
-        return (turn_text.to_string(), None);
+        return (turn_text.to_string(), trace);
     };
     if answer.trim().is_empty() {
-        return (turn_text.to_string(), None);
+        return (turn_text.to_string(), trace);
     }
     let narration = round_texts[..round_texts.len() - 1]
         .iter()
@@ -1698,12 +1764,17 @@ fn split_persisted_turn(round_texts: &[String], turn_text: &str) -> (String, Opt
         .cloned()
         .collect::<Vec<_>>()
         .join("\n\n");
+    let parts = [narration, trace.unwrap_or_default()]
+        .into_iter()
+        .filter(|s| !s.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     (
         answer.clone(),
-        if narration.trim().is_empty() {
+        if parts.trim().is_empty() {
             None
         } else {
-            Some(narration)
+            Some(parts)
         },
     )
 }
@@ -1745,7 +1816,7 @@ mod tests {
             "J'ai toute la structure.".to_string(),
             "Voici une recette de tarte aux poires 🍐".to_string(),
         ];
-        let (content, reasoning) = split_persisted_turn(&rounds, &rounds.concat());
+        let (content, reasoning) = split_persisted_turn(&rounds, &rounds.concat(), "");
         assert_eq!(content, "Voici une recette de tarte aux poires 🍐");
         assert_eq!(
             reasoning.as_deref(),
@@ -1756,7 +1827,7 @@ mod tests {
     #[test]
     fn split_persisted_turn_keeps_a_single_round_answer_clean() {
         let rounds = vec!["Réponse finale".to_string()];
-        let (content, reasoning) = split_persisted_turn(&rounds, "Réponse finale");
+        let (content, reasoning) = split_persisted_turn(&rounds, "Réponse finale", "");
         assert_eq!(content, "Réponse finale");
         assert_eq!(reasoning, None);
     }
@@ -1764,13 +1835,37 @@ mod tests {
     #[test]
     fn split_persisted_turn_falls_back_to_the_whole_turn() {
         assert_eq!(
-            split_persisted_turn(&[], "texte du tour"),
+            split_persisted_turn(&[], "texte du tour", ""),
             ("texte du tour".to_string(), None)
         );
         let rounds = vec!["narration".to_string(), String::new()];
         assert_eq!(
-            split_persisted_turn(&rounds, "narration"),
+            split_persisted_turn(&rounds, "narration", ""),
             ("narration".to_string(), None)
+        );
+    }
+
+    #[test]
+    fn split_persisted_turn_persists_the_reasoning_channel_trace() {
+        let rounds = vec!["Réponse finale".to_string()];
+        let (content, reasoning) =
+            split_persisted_turn(&rounds, "Réponse finale", "Hmm, je vérifie d'abord.");
+        assert_eq!(content, "Réponse finale");
+        assert_eq!(reasoning.as_deref(), Some("Hmm, je vérifie d'abord."));
+    }
+
+    #[test]
+    fn split_persisted_turn_concatenates_narration_and_trace() {
+        let rounds = vec![
+            "Je lis les fichiers.".to_string(),
+            "Voici la réponse.".to_string(),
+        ];
+        let (content, reasoning) =
+            split_persisted_turn(&rounds, &rounds.concat(), "Je pense d'abord.");
+        assert_eq!(content, "Voici la réponse.");
+        assert_eq!(
+            reasoning.as_deref(),
+            Some("Je lis les fichiers.\n\nJe pense d'abord.")
         );
     }
 

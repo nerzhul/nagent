@@ -117,6 +117,32 @@ fn model_matches_pattern(model: &str, pattern: &str) -> bool {
     true
 }
 
+/// Capability hint for one model id (plan `1797985400000` R1-e): the
+/// reasoning levels the resolved provider would honour for this model,
+/// as wire strings. `None` = the model sits outside every known family
+/// — the composer selector then shows every level and no dropped-level
+/// badge, because the server cannot know. `anthropic` selects the
+/// Claude family set; every other provider family uses the generic
+/// OpenAI-compatible set. The operator's `[llm].reasoning_models` map
+/// is additive on both.
+pub(crate) fn reasoning_capability_hint(
+    model: &str,
+    cfg: &LlmConfig,
+    anthropic: bool,
+) -> Option<Vec<String>> {
+    let builtins: &[&str] = if anthropic {
+        crate::llm::anthropic::ANTHROPIC_REASONING_FAMILIES
+    } else {
+        OPENAI_REASONING_FAMILIES
+    };
+    reasoning_levels_for(model, cfg, builtins).map(|levels| {
+        levels
+            .iter()
+            .filter_map(|l| l.wire().map(str::to_string))
+            .collect()
+    })
+}
+
 /// Resolve the reasoning levels a model honours: built-in families
 /// first, then the operator's `[llm].reasoning_models` entries
 /// (additive). `None` = no known support.
@@ -888,5 +914,68 @@ mod tests {
         adapt_request_body(&mut b, &cfg);
         assert_eq!(b, once);
         assert_eq!(b["reasoning_effort"], json!("high"));
+    }
+
+    #[test]
+    fn capability_hint_lists_levels_for_builtin_families() {
+        let cfg = cfg(LlmProvider::Ollama);
+        assert_eq!(
+            reasoning_capability_hint("qwen3:32b", &cfg, false),
+            Some(vec![
+                "low".to_string(),
+                "medium".to_string(),
+                "high".to_string()
+            ])
+        );
+        assert_eq!(
+            reasoning_capability_hint("gpt-5-mini", &cfg, false),
+            Some(vec![
+                "low".to_string(),
+                "medium".to_string(),
+                "high".to_string()
+            ])
+        );
+        assert_eq!(
+            reasoning_capability_hint("llama3.1", &cfg, false),
+            None,
+            "models outside every family carry no hint"
+        );
+    }
+
+    #[test]
+    fn capability_hint_uses_the_anthropic_families_when_asked() {
+        let cfg = cfg(LlmProvider::Anthropic);
+        assert_eq!(
+            reasoning_capability_hint("claude-sonnet-4-5", &cfg, true),
+            Some(vec![
+                "low".to_string(),
+                "medium".to_string(),
+                "high".to_string()
+            ])
+        );
+        assert_eq!(
+            reasoning_capability_hint("claude-3-5-sonnet", &cfg, true),
+            None,
+            "claude-3-5 sits outside the extended-thinking families"
+        );
+        assert_eq!(
+            reasoning_capability_hint("qwen3:32b", &cfg, true),
+            None,
+            "the Anthropic family set does not cover OpenAI-compatible families"
+        );
+    }
+
+    #[test]
+    fn capability_hint_is_additive_on_the_operator_map() {
+        let mut cfg = cfg(LlmProvider::Ollama);
+        cfg.reasoning_models = vec![ReasoningModelCapability {
+            patterns: vec!["local-thinker*".into()],
+            levels: vec!["medium".into()],
+        }];
+        assert_eq!(
+            reasoning_capability_hint("local-thinker:7b", &cfg, false),
+            Some(vec!["medium".to_string()])
+        );
+        assert_eq!(reasoning_capability_hint("llama3.1", &cfg, false), None);
     }
 }

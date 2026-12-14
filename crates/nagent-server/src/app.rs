@@ -97,24 +97,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // documents table lives in the auth DB so `auth_store` must be
     // `Some`). The check runs early — a misconfigured server refuses
     // to boot with a clear error instead of 500-ing on every upload.
-    let chat_sessions_state = auth_store.clone().map(|s| ChatSessionsState {
-        sessions: crate::chat::sessions::ChatSessions::new(s.admin().chat_sessions),
-    });
-    // The chat-messages handle is paired with the chat-sessions
-    // handle so the per-row routes can re-verify the
-    // `(user, session)` binding on every request. Built only
-    // when both are available so a half-built state cannot
-    // surface a route that 500s on the binding check.
-    let chat_messages_state = match (auth_store.clone(), chat_sessions_state.clone()) {
-        (Some(store), Some(sessions)) => Some(ChatMessagesState {
-            messages: crate::chat::messages::ChatMessages::new(
-                store.admin().chat_messages,
-                sessions.sessions,
-            ),
-            tool_events: store.admin().chat_tool_events,
-        }),
-        _ => None,
-    };
     let documents_state = if cfg.documents.enabled {
         let store = match auth_store.clone() {
             Some(s) => s,
@@ -298,6 +280,43 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         )
     };
     info!("{credentials_key_init_log}");
+
+    // ---- Per-user dev sandboxes (plan 1796759253278, migration 0025) ------
+    //
+    // Per-user subsystem (rows are scoped by user_id), so the state
+    // needs the auth DB and is `None` (routes unmounted, feature flag
+    // off) without it — same posture as blueprints / webhooks. Built
+    // here (before the chat-session state) because the session-delete
+    // cascade cleans chat worktrees up through this handle (plan
+    // 1797899000000 W1 phase 1).
+    let sandboxes_state = auth_store.clone().and_then(|store| {
+        crate::sandboxes::build_sandboxes_state(
+            &cfg.sandboxes,
+            store,
+            credentials_key.clone(),
+            &cfg.agents.github,
+        )
+    });
+
+    let chat_sessions_state = auth_store.clone().map(|s| ChatSessionsState {
+        sessions: crate::chat::sessions::ChatSessions::new(s.admin().chat_sessions),
+        sandboxes: sandboxes_state.clone(),
+    });
+    // The chat-messages handle is paired with the chat-sessions
+    // handle so the per-row routes can re-verify the
+    // `(user, session)` binding on every request. Built only
+    // when both are available so a half-built state cannot
+    // surface a route that 500s on the binding check.
+    let chat_messages_state = match (auth_store.clone(), chat_sessions_state.clone()) {
+        (Some(store), Some(sessions)) => Some(ChatMessagesState {
+            messages: crate::chat::messages::ChatMessages::new(
+                store.admin().chat_messages,
+                sessions.sessions,
+            ),
+            tool_events: store.admin().chat_tool_events,
+        }),
+        _ => None,
+    };
 
     // ---- GitHub persistent L2 cache (plan 1795894436141 residual §1) ----
     //
@@ -557,20 +576,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // the auth DB and is `None` (route unmounted) without it.
     let webhooks_state = auth_store.clone().and_then(|store| {
         crate::webhooks::build_webhooks_state(&cfg.webhooks, store, &cfg.rate_limit)
-    });
-
-    // ---- Per-user dev sandboxes (plan 1796759253278, migration 0025) ------
-    //
-    // Per-user subsystem (rows are scoped by user_id), so the state
-    // needs the auth DB and is `None` (routes unmounted, feature flag
-    // off) without it — same posture as blueprints / webhooks.
-    let sandboxes_state = auth_store.clone().and_then(|store| {
-        crate::sandboxes::build_sandboxes_state(
-            &cfg.sandboxes,
-            store,
-            auth.as_ref().and_then(|a| a.credentials_key.clone()),
-            &cfg.agents.github,
-        )
     });
 
     Ok(Arc::new(AppState {

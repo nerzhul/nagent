@@ -294,10 +294,24 @@ impl AppStateBuilder {
         });
 
         let documents = self.documents.map(|store| DocumentsState { store });
+        // Plan 1797899000000 W1 phase 1: the sandboxes handle is
+        // built before the chat-session state so the session-delete
+        // cascade can reach it (mirrors `app.rs`).
+        let sandboxes = self.auth_store.clone().and_then(|store| {
+            crate::sandboxes::build_sandboxes_state(
+                &self.config.sandboxes,
+                store,
+                self.credentials_key.clone(),
+                &self.config.agents.github,
+            )
+        });
         let chat_sessions = self
             .chat_sessions
             .clone()
-            .map(|sessions| ChatSessionsState { sessions });
+            .map(|sessions| ChatSessionsState {
+                sessions,
+                sandboxes: sandboxes.clone(),
+            });
         // Plan 1791464974103: the chat-messages handle is paired
         // with the chat-sessions handle (so the per-row routes
         // can re-verify the `(user, session)` binding). The test
@@ -348,14 +362,7 @@ impl AppStateBuilder {
                 )
             }),
             blueprints,
-            sandboxes: self.auth_store.clone().and_then(|store| {
-                crate::sandboxes::build_sandboxes_state(
-                    &self.config.sandboxes,
-                    store,
-                    self.credentials_key.clone(),
-                    &self.config.agents.github,
-                )
-            }),
+            sandboxes,
             config: self.config,
             #[cfg(feature = "mcp-agent")]
             mcp: self.mcp,
@@ -444,6 +451,7 @@ fn default_test_config() -> Config {
             context_warn_pct: 80,
 
             reasoning_models: Vec::new(),
+            reasoning_default: crate::config::ReasoningDefaultLevel::default(),
         },
         chat: crate::config::ChatConfig::default(),
         agents: AgentConfig::default(),

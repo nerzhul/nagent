@@ -799,6 +799,12 @@ pub struct UserContext {
     /// sandbox. `None` in test contexts — writes then skip the quota
     /// check (the confinement layers still apply).
     sandbox_quota: Option<Arc<dyn SandboxQuotaSource>>,
+    /// Chat-session worktree lifecycle (plan 1797899000000 W1
+    /// phase 2), attached by the tool loop the same way as the
+    /// sandbox. `None` when `[sandboxes]` is off or the build has no
+    /// auth DB — the `local_git_worktree` tool then fails closed with
+    /// a clear error.
+    chat_worktrees: Option<Arc<dyn ChatWorktreeSource>>,
 }
 
 /// Per-user disk-quota check for writes inside a dev sandbox (plan
@@ -811,6 +817,36 @@ pub trait SandboxQuotaSource: Send + Sync {
     /// over their total sandbox quota. `Err(reason)` is surfaced to
     /// the LLM as a tool error (sizes only, never paths content).
     async fn check_write(&self, user_id: Uuid, incoming_bytes: u64) -> Result<(), String>;
+}
+
+/// Chat-session worktree lifecycle (plan 1797899000000 W1 phase 2).
+/// Implemented server-side over `sandboxes/chat_worktree.rs` — the
+/// agents crate only sees this trait, keeping the crate boundary
+/// clean (same pattern as [`SandboxQuotaSource`]). Every method is
+/// scoped to `(user_id, session_id)` and resolves the sandbox from
+/// the session's own binding server-side: the LLM never sends a
+/// sandbox id, a worktree path, or a git argv — only a repo `dest`
+/// (validated against the clone list) and an optional `base` ref.
+#[async_trait]
+pub trait ChatWorktreeSource: Send + Sync {
+    /// Create the chat worktree of `session_id` from the clone `dest`
+    /// (based on `base`, default the clone HEAD). Metadata envelope
+    /// only — never file contents.
+    async fn create(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+        dest: &str,
+        base: Option<&str>,
+    ) -> Result<Value, AgentError>;
+
+    /// The chat worktrees of the session's sandbox, each with its
+    /// session binding, plus the repos available as `dest`.
+    async fn list(&self, user_id: Uuid, session_id: Uuid) -> Result<Value, AgentError>;
+
+    /// Remove the session's chat worktree (local verbs only, never
+    /// pushed) and clear its binding row.
+    async fn remove(&self, user_id: Uuid, session_id: Uuid) -> Result<Value, AgentError>;
 }
 
 impl std::fmt::Debug for UserContext {
@@ -827,6 +863,13 @@ impl std::fmt::Debug for UserContext {
             .field("skills", &self.skills.as_ref().map(|_| "<skill source>"))
             .field("cache_entries", &self.cache.len())
             .field("chat_session_id", &self.chat_session_id)
+            .field(
+                "chat_worktrees",
+                &self
+                    .chat_worktrees
+                    .as_ref()
+                    .map(|_| "<chat worktree source>"),
+            )
             .field("invoked_this_turn", &self.invoked_this_turn)
             .finish()
     }
@@ -856,6 +899,7 @@ impl UserContext {
             sandbox_write: true,
             sandbox_exec: true,
             sandbox_quota: None,
+            chat_worktrees: None,
         }
     }
 
@@ -880,6 +924,7 @@ impl UserContext {
             sandbox_write: true,
             sandbox_exec: true,
             sandbox_quota: None,
+            chat_worktrees: None,
         }
     }
 
@@ -908,6 +953,7 @@ impl UserContext {
             sandbox_write: true,
             sandbox_exec: true,
             sandbox_quota: None,
+            chat_worktrees: None,
         }
     }
 
@@ -942,6 +988,7 @@ impl UserContext {
             sandbox_write: true,
             sandbox_exec: true,
             sandbox_quota: None,
+            chat_worktrees: None,
         }
     }
 
@@ -1007,6 +1054,19 @@ impl UserContext {
                 .map_err(AgentError::SandboxDenied)?;
         }
         Ok(())
+    }
+
+    /// Chat-session worktree lifecycle (plan 1797899000000 W1 phase
+    /// 2). `None` when `[sandboxes]` is off or no auth DB is wired —
+    /// the `local_git_worktree` tool fails closed in that case.
+    pub fn chat_worktrees(&self) -> Option<&dyn ChatWorktreeSource> {
+        self.chat_worktrees.as_deref()
+    }
+
+    /// Attach the chat-worktree lifecycle source (server-side call,
+    /// same pattern as [`UserContext::set_sandbox`]).
+    pub fn set_chat_worktrees(&mut self, source: Option<Arc<dyn ChatWorktreeSource>>) {
+        self.chat_worktrees = source;
     }
 
     /// The calling user's UUID. Agents can use it for audit rows
@@ -1710,6 +1770,13 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // other write tools.
     #[cfg(feature = "local-write-agent")]
     local_fs::DeleteFileAgent::DESCRIPTOR,
+    // Plan 1797899000000 W1 phase 2: `local_git_worktree` — the
+    // chat-session worktree lifecycle over the server-side
+    // `ChatWorktreeSource`; same write-feature gating, fails closed
+    // when no source is wired or no sandbox is attached to the
+    // session.
+    #[cfg(feature = "local-write-agent")]
+    chat_worktree::GitWorktreeAgent::DESCRIPTOR,
     // Plan 1796022909851 gap G1: `local_exec` — run ONE allowlisted
     // command (argv array, no shell) inside the same `allowed_roots`
     // sandbox. Gated on the `local-exec-agent` feature (part of
@@ -1770,6 +1837,14 @@ pub mod shortcut;
 
 #[cfg(feature = "calculate-agent")]
 pub mod calculate_agent;
+/// Plan 1797899000000 W1 phase 2: `local_git_worktree` — the
+/// chat-session worktree lifecycle (create / list / remove) over the
+/// server-side [`ChatWorktreeSource`] capability trait. Gated on
+/// `local-write-agent` (it creates and removes directories); the
+/// runtime fail-closed gate is the attached source + the session's
+/// own sandbox binding.
+#[cfg(feature = "local-write-agent")]
+pub mod chat_worktree;
 #[cfg(feature = "datetime-agent")]
 pub mod datetime_agent;
 #[cfg(feature = "dictionary-agent")]

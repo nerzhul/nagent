@@ -228,6 +228,16 @@ or `AudioCapture` — only the DOM anchor changes.
   `window.nagentConfirm`; local `git worktree remove --force`, never a
   remote verb). Run rows expose `worktree` + `isolated` in the run
   JSON, and the run drawer's Diff section reads the run's worktree.
+- **Chat worktrees panel** (plan 1797899000000 W1 phase 3): below the
+  run worktrees, a "Chat worktrees" section lists the per-chat-session
+  worktrees (`GET /api/sandboxes/:id/chat-worktrees`: session title or
+  id, repo `dest`, branch `nagent/chat-<session>`, head, size,
+  clean/dirty) with a per-entry **Remove** button (`DELETE
+  /api/sandboxes/:id/chat-worktrees/:session_id`, behind
+  `window.nagentConfirm`). The worktrees themselves are created by the
+  LLM through the `local_git_worktree` tool (inline approval card,
+  like the other `local_*` tools) or by the session's composer hint;
+  deleting the chat session cascade-removes its worktree.
 - **Composer pill** (`#chat-sandbox-wrap` / `#chat-sandbox`, next to
   `#chat-model-wrap` and `#chat-location-pill`): "No sandbox" + one
   entry per sandbox. The choice is persisted server-side on the chat
@@ -236,6 +246,12 @@ or `AudioCapture` — only the DOM anchor changes.
   `body.sandbox` (id only — `chat/stream.js`), which the proxy
   resolves + strips before forwarding upstream. If the selected
   sandbox is deleted, the pill falls back to "No sandbox".
+- **Composer worktree badge** (`#chat-worktree-badge`, plan
+  1797899000000 W1 phase 3): a small pill next to the sandbox pill
+  showing the active chat worktree's branch when the current session
+  owns one (tooltip = path · repo · head · dirty); decorative, hidden
+  on any lookup failure, and re-resolved when the sandbox pill
+  changes.
 
 ### 1.5 Blueprints tab (node-graph editor)
 
@@ -1210,7 +1226,24 @@ with a tool that has no widget renderer has no widget inset, and so on.
     outside the known extended-thinking families (3.5/2.x) fail open
     like the others. Anthropic `thinking_delta` stream frames are
     translated to `delta.reasoning` on the way back, so the pill
-    works unchanged for Anthropic extended thinking.
+    works unchanged for Anthropic extended thinking. Anthropic
+    `signature_delta` frames are display-only in v1 (plan
+    `1797985400000` R1): signed thinking blocks are not re-sent on
+    follow-up turns yet.
+- **Capability feedback** (plan `1797985400000` R1-e): model lists
+  carry a per-model `reasoning: {"levels": […]}` hint —
+  `GET /v1/models` entries and `llm_model_groups[].models[]` in
+  `GET /api/features` (absent when the model sits outside every
+  known family). The composer Think select filters its options to
+  the selected model's levels (`chat/reasoning-caps.js`, pure
+  module verified by `scripts/verify-reasoning-caps.ts`); when the
+  saved level is not one the model honours, the level stays
+  selected (fail-open is unchanged) but a `!` badge
+  (`.chat-reasoning-warn`) explains it will be ignored for this
+  turn. Settings → LLM shows the server-side default
+  (`[llm].reasoning_default`) and the capability-map source
+  (built-in families + `[llm].reasoning_models` entry count) from
+  the new `llm_reasoning` features field.
 - **Labels** (`reasoning.js`):
   - while the model thinks and no content has arrived:
     `Thinking…` plus the **live** counter (`6s`, `1m 04s`), and the
@@ -1244,7 +1277,11 @@ with a tool that has no widget renderer has no widget inset, and so on.
   narration lands in `chat_messages.reasoning` (the column from
   migration 0017), so after a reload the bubble renders a collapsed
   reasoning pill plus the clean answer instead of one concatenated
-  wall. The live stream reflows the same way at finish: narration
+  wall. Reasoning-channel models (a real `delta.reasoning` stream)
+  take the same path (plan `1797985400000` R1-c): every round's trace
+  is accumulated and concatenated with the narration before the
+  write, so the reload pill shows the real thinking, not just the
+  narration. The live stream reflows the same way at finish: narration
   moves into a settled pill, the final round stays as visible
   content, and the tool trace stays collapsed behind its "N tools
   used" summary. `reasoningMs` (pill duration) stays in the per-page
@@ -1269,7 +1306,13 @@ with a tool that has no widget renderer has no widget inset, and so on.
   and
   `llm_proxy.rs::anthropic_reasoning_level_becomes_a_thinking_block_upstream`
   pin the provider mapping end to end (including that the
-  client-facing `reasoning` field never reaches the upstream).
+  client-facing `reasoning` field never reaches the upstream);
+  `chat_reasoning_persist_e2e.rs::reasoning_trace_survives_a_reload`
+  drives a mock upstream emitting `delta.reasoning` through a bound
+  chat session and asserts the persisted trace comes back on the
+  reload read; `scripts/verify-reasoning-{prefs,caps,pill}.ts`
+  (Deno) pin the preference keys, the selector state machine and the
+  pill DOM transitions.
 
 #### 4.6.7 Fork-from-here button (C5)
 

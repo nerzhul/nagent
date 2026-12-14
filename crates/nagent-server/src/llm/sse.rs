@@ -102,6 +102,7 @@ pub(crate) async fn drain_upstream_round(
     // emitting visible text" without re-parsing every SSE frame.
     // Diagnostic only — never surfaced to the client.
     let mut reasoning_chars: usize = 0;
+    let mut reasoning_text = String::new();
     // `finish_reason` of the round's last chunk. The OpenAI spec
     // emits it on the final SSE frame of the round ("stop",
     // "tool_calls", "length", or "content_filter"). Empty until the
@@ -149,6 +150,7 @@ pub(crate) async fn drain_upstream_round(
             return Ok(RoundOutcome {
                 assistant_text,
                 reasoning_chars,
+                reasoning_text,
                 finish_reason,
                 tool_calls: acc.into_sorted(),
                 prompt_tokens,
@@ -185,6 +187,7 @@ pub(crate) async fn drain_upstream_round(
                     }
                     if let Some(reasoning) = delta.get("reasoning").and_then(|v| v.as_str()) {
                         reasoning_chars += reasoning.len();
+                        reasoning_text.push_str(reasoning);
                     }
                     if let Some(tcs) = delta.get("tool_calls") {
                         acc.apply_delta(tcs);
@@ -205,6 +208,7 @@ pub(crate) async fn drain_upstream_round(
     Ok(RoundOutcome {
         assistant_text,
         reasoning_chars,
+        reasoning_text,
         finish_reason,
         tool_calls: acc.into_sorted(),
         prompt_tokens,
@@ -220,6 +224,11 @@ pub(crate) struct RoundOutcome {
     /// text" — the latter triggers the auto-continue heuristic.
     /// Diagnostic only; never forwarded to the client.
     pub(crate) reasoning_chars: usize,
+    /// Concatenated `delta.reasoning` text streamed this round. The
+    /// tool loop accumulates it across the turn and persists it with
+    /// the assistant message so a reload keeps the reasoning pill
+    /// (plan `1797985400000` R1-c).
+    pub(crate) reasoning_text: String,
     pub(crate) finish_reason: Option<String>,
     pub(crate) tool_calls: Vec<PendingToolCall>,
     /// Prompt size of the round in tokens, as reported by the upstream.
@@ -505,6 +514,23 @@ mod tests {
             name: name.map(str::to_owned),
             arguments: "{}".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn drain_upstream_round_accumulates_reasoning_text() {
+        let frames = concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning\":\"Hmm\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"reasoning\":\"…\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let raw: Vec<Result<bytes::Bytes, reqwest::Error>> = vec![Ok(bytes::Bytes::from(frames))];
+        let stream = futures_util::stream::iter(raw.into_iter());
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let outcome = drain_upstream_round(stream, std::time::Duration::from_secs(5), &tx)
+            .await
+            .unwrap();
+        assert_eq!(outcome.reasoning_text, "Hmm…");
+        assert_eq!(outcome.assistant_text, "ok");
     }
 
     #[test]

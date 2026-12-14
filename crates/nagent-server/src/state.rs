@@ -229,6 +229,11 @@ pub struct DocumentsState {
 #[derive(Clone, Debug)]
 pub struct ChatSessionsState {
     pub sessions: crate::chat::sessions::ChatSessions,
+    /// Sandboxes subsystem handle (plan 1797899000000 W1 phase 1):
+    /// `None` when `[sandboxes].enabled = false` — the session-delete
+    /// cascade then skips the chat-worktree cleanup (there is none to
+    /// clean).
+    pub sandboxes: Option<crate::sandboxes::SandboxesState>,
 }
 
 /// Per-session chat message store sub-state (plan

@@ -575,6 +575,7 @@ truncated to 300 characters.
 | `[llm].context_warn_pct` | `LLM_CONTEXT_WARN_PCT` | `80` | 1–100 |
 | `[llm.model_context_lengths]` | `LLM_MODEL_CONTEXT_LENGTHS` (JSON object) | empty | — |
 | `[llm].reasoning_models` | `LLM_REASONING_MODELS` (JSON array) | empty | — |
+| `[llm].reasoning_default` | `LLM_REASONING_DEFAULT` | `auto` | auto/off/low/medium/high |
 
 For local models served by an external harness, fill
 `[llm.model_context_lengths]` with their exact window (e.g.
@@ -602,6 +603,17 @@ The env var carries the same array as JSON
 wholesale when set. Models outside both the built-ins and the map
 fail open: the requested level is dropped and the provider default
 stands.
+
+`[llm].reasoning_default` (plan `1797985400000` R1-b) is the
+server-side default for chat requests that carry no `reasoning`
+field: `auto` sends no knob at all (provider default), the other
+levels are injected as `reasoning: {"level": …}` and then gated by
+the capability map exactly like a client-supplied choice. The
+proactive compaction also gates **before round 0** (plan
+`1797985400000` H1): when the client-sent history already sits at or
+above `auto_compact_threshold_pct` of the window, the oldest non-tool
+units are shrunk before the first upstream call instead of letting
+the provider 400.
 
 Env wins over TOML, which wins over the default, like every other
 `[llm]` key.

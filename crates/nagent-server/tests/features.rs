@@ -421,6 +421,7 @@ async fn features_llm_models_reflects_upstream_list() {
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     };
     let llm_client = nagent_server::llm::LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new must succeed");
@@ -468,6 +469,177 @@ async fn features_llm_models_reflects_upstream_list() {
         body["llm_provider"].as_str(),
         Some("mistral"),
         "llm_provider must surface the resolved [llm].provider so the chat UI can pick the right model_not_found hint"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn features_llm_reasoning_hints_and_defaults() {
+    use axum::Router;
+    use axum::routing::get;
+
+    // One reasoning-capable builtin (qwen3), one outside every family
+    // (llama3.1), one matched by an operator map entry.
+    let app_upstream = Router::new().route(
+        "/v1/models",
+        get(|| async {
+            (
+                StatusCode::OK,
+                [(
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderValue::from_static("application/json"),
+                )],
+                r#"{"object":"list","data":[{"id":"qwen3:32b","object":"model"},{"id":"llama3.1","object":"model"},{"id":"local-thinker:7b","object":"model"}]}"#,
+            )
+        }),
+    );
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_url = format!("http://{}", upstream_listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(upstream_listener, app_upstream).await;
+    });
+
+    let auth_cfg = AuthConfig {
+        enabled: true,
+        backends: vec![AuthBackendKind::Local],
+        public_url: "https://example.com".into(),
+        session_ttl_days: 7,
+        csrf_header: "x-csrf-token".into(),
+        db: AuthDbConfig {
+            backend: "sqlite".into(),
+            url: format!(
+                "sqlite://file:features_reasoning_{}?mode=memory&cache=shared",
+                Uuid::new_v4()
+            ),
+            max_connections: 1,
+            auto_migrate: true,
+        },
+        ..AuthConfig::default()
+    };
+    let auth_store = connect_db(&auth_cfg).await;
+    auth_store.migrate().await.expect("migrations must apply");
+
+    let llm_cfg = LlmConfig {
+        enabled: true,
+        base_url: upstream_url,
+        default_model: "llama3.1".into(),
+        visible_models: "\"all\"".into(),
+        api_key: None,
+        inbound_auth_key: None,
+        auth_mode: nagent_server::config::LlmAuthMode::Forward,
+        request_timeout: Duration::from_secs(120),
+        cors_allow_origins: vec![],
+        system_prompt: None,
+        allow_user_location: true,
+        allow_user_timezone: true,
+        allow_user_reply_language: true,
+        allow_user_memory: true,
+        allow_user_shortcut_language: true,
+        allow_user_skills: true,
+        allow_permanent_tool_permissions: true,
+        llm_max_tool_rounds: 4,
+        llm_max_auto_continues: 0,
+        ollama_num_predict: None,
+        ollama_num_ctx: None,
+        provider: LlmProvider::Ollama,
+        max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
+        context_usage_in_ui: true,
+        auto_compact: true,
+        auto_compact_threshold_pct: 95,
+        compact_summary_max_tokens: 2048,
+        model_context_lengths: std::collections::BTreeMap::new(),
+        context_keep_last_messages: 8,
+        max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
+
+        reasoning_models: vec![nagent_server::config::ReasoningModelCapability {
+            patterns: vec!["local-thinker*".into()],
+            levels: vec!["medium".into()],
+        }],
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::Low,
+    };
+    let llm_client = nagent_server::llm::LlmClient::new(Arc::new(llm_cfg.clone()))
+        .expect("LlmClient::new must succeed");
+
+    let mut builder = app_state();
+    Arc::make_mut(&mut builder.config).auth = auth_cfg;
+    Arc::make_mut(&mut builder.config).llm = llm_cfg;
+    builder = builder.with_auth(auth_store.clone());
+    builder = builder.with_llm(llm_client);
+    builder = builder.with_chat_sessions(nagent_server::chat::sessions::ChatSessions::new(
+        auth_store.admin().chat_sessions.clone(),
+    ));
+    let state = builder.build();
+
+    let app = build_router(state);
+    let cookie = login_cookie(&auth_store, "carol@test.invalid").await;
+
+    let resp = app
+        .oneshot(
+            HttpRequest::builder()
+                .uri("/api/features")
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body_bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+
+    // Plan 1797985400000 R1-e: the Settings → LLM surface reads the
+    // server default + the capability-map source from here.
+    assert_eq!(
+        body["llm_reasoning"]["default"].as_str(),
+        Some("low"),
+        "llm_reasoning.default must mirror [llm].reasoning_default"
+    );
+    assert_eq!(
+        body["llm_reasoning"]["operator_entries"].as_u64(),
+        Some(1),
+        "llm_reasoning.operator_entries must count the [llm].reasoning_models entries"
+    );
+
+    let group = body["llm_model_groups"][0]["models"]
+        .as_array()
+        .expect("internal group models");
+    let levels_of = |id: &str| -> Option<Vec<String>> {
+        group
+            .iter()
+            .find(|m| m["id"].as_str() == Some(id))
+            .and_then(|m| {
+                m["reasoning"]["levels"].as_array().map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+            })
+    };
+    assert_eq!(
+        levels_of("qwen3:32b"),
+        Some(vec![
+            "low".to_string(),
+            "medium".to_string(),
+            "high".to_string()
+        ]),
+        "builtin reasoning families must carry the full level hint"
+    );
+    assert_eq!(
+        levels_of("llama3.1"),
+        None,
+        "models outside every family must carry no hint (selector shows every level)"
+    );
+    assert_eq!(
+        levels_of("local-thinker:7b"),
+        Some(vec!["medium".to_string()]),
+        "the operator map must extend the hints additively"
     );
 }
 
@@ -532,6 +704,7 @@ async fn features_llm_models_falls_back_when_upstream_unreachable() {
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     };
     let llm_client = nagent_server::llm::LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new must succeed");

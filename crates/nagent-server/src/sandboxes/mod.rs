@@ -16,6 +16,7 @@
 //! [`nagent_db::sandboxes`]. Rows and error strings never carry file
 //! contents (AGENTS.md §6).
 
+pub mod chat_worktree;
 pub mod ci;
 pub mod clone;
 pub mod diff;

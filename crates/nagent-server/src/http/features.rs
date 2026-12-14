@@ -22,6 +22,10 @@
 //! "llm": true,                // LLM proxy is wired
 //! "llm_models": ["qwen2.5:14b", "llama3.1"], // upstream models (or [default_model] fallback)
 //! "llm_provider": "ollama",   // [llm].provider ("ollama" | "openai-compatible" | "mistral")
+//! "llm_reasoning": {           // plan 1797985400000 R1-e: Settings → LLM surface
+//!   "default": "auto",         // [llm].reasoning_default
+//!   "operator_entries": 0      // [llm].reasoning_models entry count
+//! },
 //! "voice_embedded": false,    // always false now: STT/TTS run in nagent-voice-service
 //! "stt": true,                // [voice.external] configured (voice served externally)
 //! "tts": true,                // same as stt (the voice service exposes both)
@@ -64,6 +68,36 @@ use axum::extract::State;
 pub struct ModelEntry {
     pub id: String,
     pub full_id: String,
+    /// Reasoning capability hint (plan `1797985400000` R1-e): the
+    /// levels the resolved provider honours for this model, or
+    /// `None` when the model sits outside every known family — the
+    /// composer selector then shows every level and no warn badge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ReasoningHint>,
+}
+
+/// The `reasoning` object of a [`ModelEntry`]: the wire-spelled
+/// reasoning levels (`low` / `medium` / `high`) the model honours.
+/// An empty list means "known, no levels" — the selector then offers
+/// only Off/Auto.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReasoningHint {
+    pub levels: Vec<String>,
+}
+
+/// Server-side reasoning posture shown in Settings → LLM (plan
+/// `1797985400000` R1-e): the effective default level for requests
+/// without a `reasoning` field, plus where the capability map comes
+/// from (built-in families and how many operator entries extend
+/// them).
+#[derive(Debug, Clone, Serialize)]
+pub struct LlmReasoningInfo {
+    /// `[llm].reasoning_default` (`auto`, `off`, `low`, `medium`,
+    /// `high`).
+    pub default: String,
+    /// Number of `[llm].reasoning_models` entries on top of the
+    /// built-in families.
+    pub operator_entries: usize,
 }
 
 /// One provider's slice of the model list (plan 1796220971384).
@@ -131,6 +165,11 @@ pub struct Features {
     /// the dropdown" for a hosted provider instead of `ollama pull`).
     #[serde(rename = "llm_provider")]
     pub llm_provider: Option<String>,
+    /// Server-side reasoning posture (plan `1797985400000` R1-e):
+    /// effective default level + capability-map source, rendered in
+    /// Settings → LLM. `None` when the LLM proxy is not wired.
+    #[serde(rename = "llm_reasoning")]
+    pub llm_reasoning: Option<LlmReasoningInfo>,
     /// The external voice service is configured
     /// (`[voice.external]` present): the browser can mint a JWT via
     /// `GET /api/voice/token` and reach the voice service's `/ws`
@@ -250,6 +289,12 @@ impl Features {
             .llm
             .as_ref()
             .map(|llm_state| llm_state.cfg.provider.as_str().to_string());
+        // Plan 1797985400000 R1-e: surface the server-side reasoning
+        // default + capability-map source in Settings → LLM.
+        let llm_reasoning = state.llm.as_ref().map(|llm_state| LlmReasoningInfo {
+            default: llm_state.cfg.reasoning_default.as_str().to_string(),
+            operator_entries: llm_state.cfg.reasoning_models.len(),
+        });
 
         // Plan 1796220971384 phase 2: per-provider model groups —
         // `internal` first, then the caller's enabled user providers.
@@ -295,6 +340,7 @@ impl Features {
             llm_models,
             llm_model_groups,
             llm_provider,
+            llm_reasoning,
             stt_enabled,
             tts_enabled,
             agents_enabled,
@@ -358,6 +404,7 @@ async fn build_model_groups(
     if internal_enabled {
         let internal_models = crate::llm::proxy::fetch_upstream_model_list(&llm_state.client).await;
         let internal_models = filter_visible(internal_models, &internal_visible);
+        let anthropic = matches!(cfg.provider, crate::config::LlmProvider::Anthropic);
         groups.push(ModelGroup {
             provider: INTERNAL_PROVIDER_ID.to_string(),
             scope: "internal",
@@ -365,9 +412,15 @@ async fn build_model_groups(
             kind: cfg.provider.as_str().to_string(),
             models: internal_models
                 .into_iter()
-                .map(|id| ModelEntry {
-                    full_id: format!("{INTERNAL_PROVIDER_ID}/{id}"),
-                    id,
+                .map(|id| {
+                    let reasoning =
+                        crate::llm::provider::reasoning_capability_hint(&id, cfg, anthropic)
+                            .map(|levels| ReasoningHint { levels });
+                    ModelEntry {
+                        full_id: format!("{INTERNAL_PROVIDER_ID}/{id}"),
+                        id,
+                        reasoning,
+                    }
                 })
                 .collect(),
         });
@@ -420,6 +473,11 @@ async fn build_model_groups(
         .await;
         let models = filter_visible(models, &row.visible_models);
         let provider_name = row.name.clone();
+        // Plan 1797985400000 R1-e: the capability map is global
+        // (`[llm].reasoning_models`), but the family set follows the
+        // user provider's kind — Anthropic models get the Claude
+        // families, everything else the OpenAI-compatible set.
+        let anthropic = row.kind == "anthropic";
         groups.push(ModelGroup {
             provider: provider_name.clone(),
             scope: "user",
@@ -427,9 +485,15 @@ async fn build_model_groups(
             kind: row.kind,
             models: models
                 .into_iter()
-                .map(|id| ModelEntry {
-                    full_id: format!("{provider_name}/{id}"),
-                    id,
+                .map(|id| {
+                    let reasoning =
+                        crate::llm::provider::reasoning_capability_hint(&id, cfg, anthropic)
+                            .map(|levels| ReasoningHint { levels });
+                    ModelEntry {
+                        full_id: format!("{provider_name}/{id}"),
+                        id,
+                        reasoning,
+                    }
                 })
                 .collect(),
         });

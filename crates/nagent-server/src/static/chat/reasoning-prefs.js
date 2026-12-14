@@ -1,4 +1,4 @@
-import { lsGet, lsSet, lsGetBool } from "/static/chat/prefs.js";
+import { lsGet, lsSet, lsGetBool } from "./prefs.js";
 
 export const REASONING_LEVEL_KEY = "nagent.chat.reasoningLevel";
 export const REASONING_EXPAND_KEY = "nagent.chat.reasoningExpand";

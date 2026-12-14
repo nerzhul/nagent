@@ -31,6 +31,7 @@ import {
   expandReasoningByDefault,
   setExpandReasoningByDefault,
 } from "/static/chat/reasoning-prefs.js";
+import { registerReasoningCaps } from "/static/chat/reasoning-caps.js";
 import {
   syncModelButton,
 } from "/static/chat-model-combo.js";
@@ -249,6 +250,13 @@ function loadModels() {
           .map((id) => ({ id, full_id: `internal/${id}` })),
       }];
 
+  // Plan 1797985400000 R1-e: publish the per-model reasoning
+  // capability hints so the composer's Think selector can filter its
+  // levels and badge a dropped one. Registered even when the list is
+  // empty so a previous provider's hints never linger.
+  registerReasoningCaps(groups);
+  document.dispatchEvent(new CustomEvent("nagent:reasoning-caps-updated"));
+
   modelEl().innerHTML = "";
   const flat = [];
   if (groups.every((g) => !Array.isArray(g.models) || g.models.length === 0)) {
@@ -282,8 +290,17 @@ function loadModels() {
     _modelChangeWired = true;
     modelEl().addEventListener("change", () => {
       saveSelectedModel(modelEl().value);
+      document.dispatchEvent(new CustomEvent("nagent:model-selected", {
+        detail: { value: modelEl().value },
+      }));
     });
   }
+  // The saved-model pick above sets the value without a change event;
+  // announce it so the composer's Think selector resolves its options
+  // against the model that is actually selected.
+  document.dispatchEvent(new CustomEvent("nagent:model-selected", {
+    detail: { value: modelEl().value },
+  }));
   modelsLoaded = true;
 }
 

@@ -1,4 +1,4 @@
-import { expandReasoningByDefault } from "/static/chat/reasoning-prefs.js";
+import { expandReasoningByDefault } from "./reasoning-prefs.js";
 
 export const THINKING_LABEL = "Thinking…";
 

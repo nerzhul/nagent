@@ -145,6 +145,7 @@
 # [[llm.reasoning_models]]                 # reasoning-capability map: model-id patterns + honoured levels, additive on the built-in families (env LLM_REASONING_MODELS as a JSON array)
 # patterns = ["local-thinker*"]
 # levels = ["low", "medium"]
+# reasoning_default = "auto"               # server-side default reasoning level for requests without a reasoning field (env LLM_REASONING_DEFAULT)
 
 # `web_fetch` agent — sandbox + transfer knobs
 # [agents.web_fetch]

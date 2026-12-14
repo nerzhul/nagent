@@ -23,7 +23,7 @@ use std::time::Duration;
 use tracing::{debug, info, warn};
 
 use crate::agents::{AgentRegistry, AgentRegistryNewtype, ResolverSecretSource};
-use crate::config::LlmConfig;
+use crate::config::{LlmConfig, LlmProvider, ReasoningDefaultLevel};
 use crate::credentials::{EncryptedSecret, decrypt};
 use crate::llm::client::{LlmError, parse_chat_session_header};
 use crate::llm::debug_log::{ToolDebugLog, obj as dbg_obj, tool_names};
@@ -41,7 +41,8 @@ use crate::llm::prompt::{
     inject_sandbox_hint, inject_shortcut_language_block, inject_skills_block,
 };
 use crate::llm::provider::adapt_request_body;
-use crate::llm::tool_loop::{SandboxAttachment, run_tool_loop};
+use crate::llm::sse::sse_context_compacted_event;
+use crate::llm::tool_loop::{SandboxAttachment, pre_send_shrink, run_tool_loop};
 use crate::state::AppState;
 use crate::state::ArcDiscoveredToolsStore;
 use crate::state::ArcPermissionStore;
@@ -175,6 +176,14 @@ pub async fn chat_completions(
     // here; the tool loop below reuses the same `forward_body` for
     // every round, so the prepend propagates automatically.
     inject_default_system_prompt(&mut forward_body, cfg.system_prompt.as_deref());
+    // Server-side default reasoning level (plan 1797985400000 R1-b):
+    // injected exactly as the client would send it, then gated by the
+    // capability map like any client-supplied choice.
+    if forward_body.get("reasoning").is_none()
+        && !matches!(cfg.reasoning_default, ReasoningDefaultLevel::Auto)
+    {
+        forward_body["reasoning"] = json!({ "level": cfg.reasoning_default.as_str() });
+    }
     adapt_request_body(&mut forward_body, &cfg);
     if let (Some(axum::Extension(user)), Some(auth_arc)) =
         (auth_user.as_ref(), auth_state.0.as_ref())
@@ -387,6 +396,33 @@ pub async fn chat_completions(
                     })
                     .unwrap_or_default();
                 let hint = build_sandbox_hint(&root, &registered_names);
+                // Plan 1797899000000 W1 phase 2: when the session
+                // has a chat worktree, announce it in the same
+                // ephemeral hint (never persisted — same rules as
+                // the sandbox hint itself).
+                let hint = if let Some(sid) = chat_session_id {
+                    let has_worktree = matches!(
+                        auth.store
+                            .for_user(user.id)
+                            .chat_sessions()
+                            .get_worktree(&sid.to_string())
+                            .await,
+                        Ok(Some(_))
+                    );
+                    if has_worktree {
+                        format!(
+                            "{hint}\n{}",
+                            crate::llm::prompt::chat_worktree_hint_line(
+                                &crate::sandboxes::worktree::chat_worktree_rel(sid),
+                                &crate::sandboxes::worktree::chat_branch(sid),
+                            )
+                        )
+                    } else {
+                        hint
+                    }
+                } else {
+                    hint
+                };
                 inject_sandbox_hint(&mut forward_body, &hint);
                 sandbox_attach = Some(SandboxAttachment {
                     root,
@@ -503,6 +539,23 @@ pub async fn chat_completions(
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(8);
 
     let http = llm.http.clone();
+    // Pre-send gate (plan 1797985400000 H1): the client-sent history
+    // can already sit at or above the proactive share of the window
+    // before round 0 — P0-1 caps tool content, not the whole history.
+    // Shrink the oldest non-tool units instead of letting the upstream
+    // 400 on the first round.
+    if let Some((before, after, estimated, window)) =
+        pre_send_shrink(&mut forward_body, &cfg, &http).await
+    {
+        let _ = tx
+            .send(Ok(Bytes::from(sse_context_compacted_event(
+                before,
+                after,
+                Some(estimated),
+                Some(window),
+            ))))
+            .await;
+    }
     let headers_clone = fwd.clone();
     let url_clone = upstream_url.clone();
     // SEV 2 fix: thread the authenticated user id into the tool
@@ -524,6 +577,21 @@ pub async fn chat_completions(
     } else {
         None
     };
+    // Plan 1797899000000 W1 phase 2: the chat-session worktree
+    // lifecycle for the `local_git_worktree` tool. Wired when
+    // `[sandboxes]` is enabled and the auth DB is reachable — the
+    // service resolves the sandbox from the session's own binding,
+    // so the LLM never sends a sandbox id or a worktree path.
+    let chat_worktrees: Option<std::sync::Arc<dyn nagent_agents::agents::ChatWorktreeSource>> =
+        match (app.sandboxes.as_ref(), app.auth.as_ref()) {
+            (Some(sb), Some(auth)) => Some(std::sync::Arc::new(
+                crate::sandboxes::chat_worktree::ChatWorktreeService::new(
+                    auth.store.clone(),
+                    sb.clone(),
+                ),
+            )),
+            _ => None,
+        };
     // Wire the per-user credential resolver into the tool loop
     // so agents that read `ctx.secret(...)` (currently
     // `caldav_list_events` / `caldav_get_event` /
@@ -857,6 +925,9 @@ pub async fn chat_completions(
             // Plan 1796759253278: active dev sandbox for this request
             // (resolved server-side above from `body.sandbox`).
             sandbox_attach,
+            // Plan 1797899000000 W1 phase 2: chat-session worktree
+            // lifecycle for the `local_git_worktree` tool.
+            chat_worktrees,
             // Plan 1796156438437: tool-call debug log sink.
             tool_debug_log,
             // Plan 1796922474025 phase 1: persist the final
@@ -1222,12 +1293,26 @@ pub(crate) const UPSTREAM_MODELS_TIMEOUT: Duration = Duration::from_secs(3);
 /// keep working without modification.
 pub async fn models_list(State(llm_state): State<ArcLlmState>) -> Result<Response, LlmError> {
     let llm = &llm_state.client;
+    let cfg = llm.cfg();
+    let anthropic = matches!(cfg.provider, LlmProvider::Anthropic);
     let models = fetch_upstream_model_list(llm).await;
     let body = json!({
         "object": "list",
         "data": models
             .into_iter()
-            .map(|id| json!({ "id": id, "object": "model" }))
+            .map(|id| {
+                let mut entry = json!({ "id": id, "object": "model" });
+                // Plan 1797985400000 R1-e: reasoning capability hint —
+                // present only when the model sits inside a known
+                // family (built-in or operator map), so clients can
+                // filter the Think selector without probing.
+                if let Some(levels) =
+                    crate::llm::provider::reasoning_capability_hint(&id, cfg, anthropic)
+                {
+                    entry["reasoning"] = json!({ "levels": levels });
+                }
+                entry
+            })
             .collect::<Vec<_>>()
     })
     .to_string();

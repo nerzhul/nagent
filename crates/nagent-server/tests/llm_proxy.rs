@@ -135,6 +135,7 @@ async fn start_test_server_with_llm_and_system_prompt(
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -626,6 +627,7 @@ async fn start_test_server_with_llm_ollama_predict(
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -696,6 +698,7 @@ async fn start_test_server_with_llm_ollama_ctx(
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -900,6 +903,7 @@ async fn start_test_server_with_llm_auth(
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1332,6 +1336,7 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1516,6 +1521,7 @@ async fn start_test_server_with_llm_and_agents(upstream_url: String) -> String {
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1697,6 +1703,7 @@ fn provider_test_cfg(upstream_url: String, provider: LlmProvider) -> LlmConfig {
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     }
 }
 
@@ -1934,6 +1941,79 @@ async fn models_list_parses_mistral_shaped_catalog() {
             "mistral-small-latest",
             "codestral-latest"
         ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn models_list_carries_reasoning_capability_hints() {
+    // Plan 1797985400000 R1-e: `/v1/models` entries gain a
+    // `reasoning: {"levels": […]}` hint for models inside a known
+    // family (built-in or operator map); models outside both carry no
+    // hint so clients can tell "unknown" from "no levels".
+    let app = Router::new().route(
+        "/v1/models",
+        get(|| async {
+            (
+                StatusCode::OK,
+                [(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                )],
+                r#"{"object":"list","data":[
+                    {"id":"qwen3:32b","object":"model"},
+                    {"id":"llama3.1","object":"model"},
+                    {"id":"local-thinker:7b","object":"model"}
+                ]}"#,
+            )
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let mut cfg = provider_test_cfg(format!("http://{addr}"), LlmProvider::Ollama);
+    cfg.reasoning_models = vec![nagent_server::config::ReasoningModelCapability {
+        patterns: vec!["local-thinker*".into()],
+        levels: vec!["medium".into()],
+    }];
+    let chat_url = start_test_server_with_llm_cfg(cfg).await;
+
+    let resp = reqwest::Client::new()
+        .get(format!("{chat_url}/v1/models"))
+        .send()
+        .await
+        .expect("get models");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = resp.json().await.expect("json");
+    let data = body["data"].as_array().expect("data array");
+    let levels_of = |id: &str| -> Option<Vec<String>> {
+        data.iter()
+            .find(|m| m["id"].as_str() == Some(id))
+            .and_then(|m| {
+                m["reasoning"]["levels"].as_array().map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+            })
+    };
+    assert_eq!(
+        levels_of("qwen3:32b"),
+        Some(vec![
+            "low".to_string(),
+            "medium".to_string(),
+            "high".to_string()
+        ])
+    );
+    assert_eq!(
+        levels_of("llama3.1"),
+        None,
+        "models outside every family carry no hint"
+    );
+    assert_eq!(
+        levels_of("local-thinker:7b"),
+        Some(vec!["medium".to_string()])
     );
 }
 

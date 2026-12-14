@@ -96,10 +96,12 @@ may be any allowed root for the fs tools):
 | `local_edit_file(root?, path, old_string, new_string, replace_all?)` | same |
 | `local_delete_file(root?, path)` | new — files only, symlinks refused; requires the write capability |
 | `local_exec(root?, argv, cwd?)` | `root` optional; confined to the sandbox root ONLY; allowlist = `[sandboxes].allowed_commands`; git verbs = read-only ∪ `git_write_verbs` |
+| `local_git_worktree(action, dest?, base?)` | new (plan 1797899000000 W1 phase 2) — the chat-session worktree lifecycle (`create` / `list` / `remove`); the session id is resolved server-side, argv is built server-side from validated inputs only, never a raw git escape hatch |
 
 Registration gating: the `local-fs-agent` feature registers the read
 tools (plus `local_find` / `local_grep`); `local-write-agent` adds the
-write/delete tools; `local-exec-agent` adds `local_exec`. When
+write/delete tools **and `local_git_worktree`**; `local-exec-agent` adds
+`local_exec`. When
 `[sandboxes].enabled = true` the `local_*` agents register even with
 an empty `[agents.local_fs].allowed_roots` — they then only work
 inside an active sandbox. The per-call enabled check runs on the
@@ -267,6 +269,54 @@ Semantics:
   removed and the request fails with 409.
 - Audit rows: `sandbox_clone_ok` / `sandbox_clone_failed` /
   `sandbox_repo_delete_ok` — kind only, never a token.
+
+## Chat-session worktrees (`worktrees/`, plan 1797899000000 W1)
+
+A chat session with an attached sandbox can own a dedicated git
+worktree `<sandbox_root>/worktrees/<session_id>` on the local branch
+`nagent/chat-<session_id>`, created from one clone under
+`<root>/git/<dest>`. The binding lives in `chat_sessions.worktree`
+(migration `0035`, JSON `{"dest": …, "name": …}`) and is exposed on
+the session list (`GET /v1/chat/sessions` → `worktree` field). The
+LLM creates / lists / removes it through the `local_git_worktree`
+tool (or the user through the Sandboxes tab); the `local_*` file
+tools work inside it like any directory (it sits under the sandbox
+root). One worktree per session in v1 — the session picks one `dest`
+at create time and keeps it (re-create after removal; a stale branch
+left behind by a removal is deleted so re-creation starts clean).
+
+- `POST /api/sandboxes/:id/chat-worktrees` — body
+  `{session_id, dest, base?}`. The session must belong to the caller
+  and be attached to sandbox `:id` (a foreign or mismatched pair is
+  an indistinguishable 404); `dest` resolves through the same
+  confinement as the diff endpoint; a session that already has a
+  worktree is a 409. CSRF on the mutation; audit
+  `sandbox_chat_worktree_ok` / `_failed` (kind only).
+- `GET /api/sandboxes/:id/chat-worktrees` —
+  `{data: [{session_id, title, dest, path, branch, head, size_bytes,
+  dirty}], count}` across all clones of the sandbox (`worktrees/`
+  entries only; list capped at 100).
+- `DELETE /api/sandboxes/:id/chat-worktrees/:session_id` —
+  `git worktree remove --force` + `prune`, CSRF, and the
+  `chat_sessions.worktree` row cleared so a later create can re-use
+  the session. Removing a chat session also removes its worktree
+  (best-effort cascade in the session delete handler).
+
+The tool (`local_git_worktree`, `local-write-agent` feature) takes
+`{action: create|list|remove, dest?, base?}` — the session id is
+resolved server-side from the request context (never client-sent),
+argv is built server-side from validated inputs only, and every call
+surfaces the inline approval card like the other `local_*` tools.
+When the session has a worktree, the ephemeral sandbox hint gains one
+sentence announcing it (never persisted).
+
+Invariants: worktree add/remove stay **local git verbs only** through
+the `git_wt`-shaped scrubbed spawns; no `worktree` verb is added to
+`[sandboxes].git_write_verbs` (the tool is the only way chat
+worktrees come into existence, so policy stays auditable in one
+place); the branch is never pushed; paths are canonicalised and
+required under the canonical sandbox root; foreign
+sandbox/session → indistinguishable 404.
 
 ## Reviewing diffs (plan 1797854580000 phase 1)
 

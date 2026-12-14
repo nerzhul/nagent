@@ -305,5 +305,6 @@ fn _suppress_unused_warnings() {
         context_warn_pct: 80,
 
         reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
     };
 }

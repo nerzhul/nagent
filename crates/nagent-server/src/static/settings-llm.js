@@ -1,7 +1,8 @@
-import { reactive, computed, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { reactive, computed, nextTick, ref, onMounted, onBeforeUnmount } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi } from "/static/vue-support.js";
 import { Field } from "/static/vue-components.js";
 import { openDrawerRoot, closeDrawerRoot } from "/static/drawer.js";
+import { nagentFeatures, subscribeFeatures } from "/static/chat/features.js";
 import {
   currentFlags,
   defaults as preferenceDefaults,
@@ -605,10 +606,29 @@ const ProviderForm = {
   },
 };
 
+const LlmReasoningInfoBlock = {
+  setup() {
+    const info = ref(nagentFeatures.llm_reasoning || null);
+    let unsubscribe = null;
+    const update = () => {
+      info.value = nagentFeatures.llm_reasoning || null;
+    };
+    onMounted(() => {
+      update();
+      unsubscribe = subscribeFeatures(update);
+    });
+    onBeforeUnmount(() => {
+      if (unsubscribe) unsubscribe();
+    });
+    return { info };
+  },
+};
+
 function mountLlmSettings() {
   mountApp("#settings-llm .llm-providers-block", ProvidersLists);
   mountApp("#llm-provider-editor", ProviderForm);
   mountApp("#settings-llm .settings-llm-defaults", LlmDefaultsForm);
+  mountApp("#settings-llm-reasoning", LlmReasoningInfoBlock);
   load();
 }
 

@@ -1097,6 +1097,20 @@
         Reset to defaults
       </button>
       </div>
+      <div class="settings-row llm-reasoning-info" id="settings-llm-reasoning">
+        <h4 class="settings-subtitle">Reasoning</h4>
+        <p class="settings-section-help" v-if="info">
+          Server default: <strong>{{ info.default }}</strong> — applied when a
+          chat request carries no explicit level. Capability map: built-in
+          model families<template v-if="info.operator_entries"> plus
+            {{ info.operator_entries }} operator
+            entries (<code>[llm].reasoning_models</code>)</template><template v-else>
+            only — no operator entries configured</template>.
+        </p>
+        <p class="settings-section-help" v-else>
+          Reasoning capabilities follow the server operator configuration.
+        </p>
+      </div>
       <div class="settings-row llm-providers-block">
         <h4 class="settings-subtitle">LLM providers</h4>
         <p class="settings-section-help">

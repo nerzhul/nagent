@@ -153,6 +153,12 @@ pub struct ChatSessionSummaryResponse {
     /// Migration 0028; empty string when not derived yet.
     #[serde(default)]
     pub title: String,
+    /// Migration 0035 (plan 1797899000000 W1): the chat-session
+    /// worktree binding — `{"dest": …, "name": …}` when the session
+    /// has a worktree, absent otherwise. The composer badge reads it
+    /// to show the active worktree branch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<serde_json::Value>,
 }
 
 /// HTTP handler for `GET /v1/chat/sessions`. Returns the caller's
@@ -171,6 +177,10 @@ pub async fn list_handler(
             llm_provider: r.llm_provider,
             sandbox_id: r.sandbox_id,
             title: r.title,
+            worktree: r
+                .worktree
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok()),
         })
         .collect();
     let count = data.len();
@@ -272,6 +282,22 @@ pub async fn delete_handler(
     axum::extract::Path(path): axum::extract::Path<SidPath>,
 ) -> Result<axum::response::Response, RouteError> {
     crate::auth::middleware::check_csrf(&headers, &user).map_err(|_| RouteError::Forbidden)?;
+    // Plan 1797899000000 W1 phase 1 item 4: deleting a session also
+    // removes its chat worktree. The disk cleanup runs first (it
+    // reads the `worktree` + `sandbox_id` rows, which the DELETE
+    // below is about to drop) and is fully scoped by `user_id`, so a
+    // foreign session id cleans nothing and deletes nothing.
+    if let Some(sid) = uuid::Uuid::parse_str(&path.sid).ok()
+        && let Some(sb) = state.sandboxes.as_ref()
+    {
+        crate::sandboxes::chat_worktree::cleanup_session_worktree(
+            &sb.store,
+            Some(sb),
+            user.id,
+            sid,
+        )
+        .await;
+    }
     let deleted = state.sessions.for_user(user.id).delete(&path.sid).await?;
     if deleted == 0 {
         return Ok((

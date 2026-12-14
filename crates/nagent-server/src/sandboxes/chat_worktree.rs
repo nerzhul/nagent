@@ -1,0 +1,431 @@
+//! Chat-session worktrees (plan 1797899000000 W1 phase 1): the
+//! service layer shared by the HTTP routes
+//! (`/api/sandboxes/:id/chat-worktrees*`) and the `local_git_worktree`
+//! agent tool.
+//!
+//! Layout: `<sandbox_root>/worktrees/<session_id>` on local branch
+//! `nagent/chat-<session_id>`, created from one clone under
+//! `<root>/git/<dest>`. One worktree per chat session in v1 — the
+//! session picks one `dest` at create time and keeps it (re-create
+//! after removal). The binding lives in `chat_sessions.worktree`
+//! (migration 0035) as JSON `{"dest": …, "name": …}`.
+//!
+//! Every git call goes through [`worktree::git_wt`]-shaped scrubbed
+//! spawns (local verbs only, hermetic env, never pushed — AGENTS.md
+//! §7); no `worktree` verb is added to `[sandboxes].git_write_verbs`,
+//! so this module is the only way chat worktrees come into existence
+//! and policy stays auditable in one place.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{SandboxesState, clone, diff, worktree};
+
+/// The persisted `chat_sessions.worktree` binding (migration 0035).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatWorktreeBinding {
+    /// Repo clone directory under `<root>/git/`.
+    pub dest: String,
+    /// Directory name under `<root>/worktrees/` (the session id).
+    pub name: String,
+}
+
+impl ChatWorktreeBinding {
+    /// Serialize for the `chat_sessions.worktree` column.
+    pub fn to_row(&self) -> Result<String, String> {
+        serde_json::to_string(self).map_err(|e| format!("cannot encode binding: {e}"))
+    }
+
+    /// Parse the column value; `None` on anything malformed (the row
+    /// is then treated as absent and re-creation is allowed).
+    pub fn from_row(raw: &str) -> Option<Self> {
+        serde_json::from_str(raw).ok()
+    }
+}
+
+/// Service-level failure, mapped to HTTP status by the routes and to
+/// [`nagent_agents::agents::AgentError`] by the tool impl.
+#[derive(Debug, thiserror::Error)]
+pub enum ChatWorktreeError {
+    #[error("{0}")]
+    BadRequest(String),
+    #[error("{0}")]
+    Conflict(String),
+    #[error("chat session not found")]
+    NotFound,
+    #[error("{0}")]
+    Internal(String),
+}
+
+impl ChatWorktreeError {
+    pub fn status_code(&self) -> u16 {
+        match self {
+            Self::BadRequest(_) => 400,
+            Self::Conflict(_) => 409,
+            Self::NotFound => 404,
+            Self::Internal(_) => 500,
+        }
+    }
+}
+
+impl From<String> for ChatWorktreeError {
+    fn from(m: String) -> Self {
+        Self::BadRequest(m)
+    }
+}
+
+/// Verify the session belongs to `user_id` and resolve the sandbox
+/// it is attached to. `expected_sandbox` (the route's `:id`) must
+/// match the session's own binding when given — a foreign or
+/// mismatched pair answers [`ChatWorktreeError::NotFound`] so
+/// cross-user probes stay indistinguishable.
+async fn resolve_session_sandbox(
+    store: &nagent_db::Db,
+    sb: &SandboxesState,
+    user_id: Uuid,
+    session_id: Uuid,
+    expected_sandbox: Option<Uuid>,
+) -> Result<(super::ResolvedSandbox, Uuid), ChatWorktreeError> {
+    let sessions = store.for_user(user_id).chat_sessions();
+    let sid = session_id.to_string();
+    sessions
+        .touch_and_verify(session_id)
+        .await
+        .map_err(|_| ChatWorktreeError::NotFound)?;
+    let sandbox_id = sessions
+        .get_sandbox(&sid)
+        .await
+        .map_err(|e| ChatWorktreeError::Internal(e.to_string()))?
+        .ok_or_else(|| ChatWorktreeError::BadRequest("session has no sandbox attached".into()))?;
+    if let Some(expected) = expected_sandbox
+        && expected != sandbox_id
+    {
+        return Err(ChatWorktreeError::NotFound);
+    }
+    let resolved = super::resolve_sandbox(sb, store, user_id, sandbox_id)
+        .await
+        .map_err(|e| ChatWorktreeError::Internal(e.to_string()))?
+        .ok_or(ChatWorktreeError::NotFound)?;
+    Ok((resolved, sandbox_id))
+}
+
+/// Canonical `git/` dir of the sandbox root, confined under the root.
+async fn git_dir_of(root: &std::path::Path) -> Result<std::path::PathBuf, ChatWorktreeError> {
+    let git = root.join(clone::GIT_DIR_NAME);
+    let canon = tokio::fs::canonicalize(&git)
+        .await
+        .map_err(|_| ChatWorktreeError::BadRequest("sandbox has no git/ dir".into()))?;
+    if !canon.starts_with(root) {
+        return Err(ChatWorktreeError::Internal(
+            "sandbox git/ dir escaped the root".into(),
+        ));
+    }
+    Ok(canon)
+}
+
+/// Create the chat worktree of `session_id` from the clone `dest`
+/// (based on `base`, default the clone `HEAD`), record the binding
+/// row, and return it. Refuses when the session already has a
+/// worktree ([`ChatWorktreeError::Conflict`]) — removal first, then
+/// re-create.
+pub async fn create(
+    store: &nagent_db::Db,
+    sb: &SandboxesState,
+    user_id: Uuid,
+    session_id: Uuid,
+    expected_sandbox: Option<Uuid>,
+    dest: &str,
+    base: Option<&str>,
+) -> Result<ChatWorktreeBinding, ChatWorktreeError> {
+    let dest = dest.trim();
+    if dest.is_empty() {
+        return Err(ChatWorktreeError::BadRequest("empty repo dest".into()));
+    }
+    if let Some(base) = base {
+        diff::validate_base(base).map_err(ChatWorktreeError::BadRequest)?;
+    }
+    let (resolved, _) =
+        resolve_session_sandbox(store, sb, user_id, session_id, expected_sandbox).await?;
+    let root = resolved.root;
+    let git_canon = git_dir_of(&root).await?;
+
+    let sessions = store.for_user(user_id).chat_sessions();
+    let sid = session_id.to_string();
+    let existing = sessions
+        .get_worktree(&sid)
+        .await
+        .map_err(|e| ChatWorktreeError::Internal(e.to_string()))?;
+    if existing.is_some() {
+        return Err(ChatWorktreeError::Conflict(
+            "session already has a worktree — remove it first".into(),
+        ));
+    }
+
+    let repo_dir =
+        diff::resolve_repo_dir(&git_canon, dest).map_err(ChatWorktreeError::BadRequest)?;
+    let path = worktree::create_chat_worktree(&repo_dir, &root, session_id, base).await?;
+    let binding = ChatWorktreeBinding {
+        dest: dest.to_string(),
+        name: session_id.to_string(),
+    };
+    let row = binding.to_row()?;
+    let updated = sessions
+        .set_worktree(&sid, Some(&row))
+        .await
+        .map_err(|e| ChatWorktreeError::Internal(e.to_string()))?;
+    if updated == 0 {
+        // The worktree exists on disk but the row vanished mid-flight
+        // (concurrent session delete): clean up so no orphan remains.
+        let _ = worktree::remove_chat_worktree(&root, &git_canon, session_id).await;
+        return Err(ChatWorktreeError::NotFound);
+    }
+    tracing::debug!(
+        session_id = %session_id,
+        dest = %dest,
+        path = %path.display(),
+        "chat worktree created"
+    );
+    Ok(binding)
+}
+
+/// List the chat worktrees of the sandbox `session_id` is attached
+/// to (the route's `:id` sandbox when given), each entry labelled
+/// with its repo `dest`.
+pub async fn list(
+    store: &nagent_db::Db,
+    sb: &SandboxesState,
+    user_id: Uuid,
+    session_id: Option<Uuid>,
+    expected_sandbox: Option<Uuid>,
+) -> Result<Vec<worktree::ChatWorktreeInfo>, ChatWorktreeError> {
+    let (resolved, _) = match session_id {
+        Some(sid) => resolve_session_sandbox(store, sb, user_id, sid, expected_sandbox).await?,
+        None => {
+            let sandbox_id = expected_sandbox.ok_or(ChatWorktreeError::BadRequest(
+                "pass a session id or a sandbox id".into(),
+            ))?;
+            let resolved = super::resolve_sandbox(sb, store, user_id, sandbox_id)
+                .await
+                .map_err(|e| ChatWorktreeError::Internal(e.to_string()))?
+                .ok_or(ChatWorktreeError::NotFound)?;
+            (resolved, sandbox_id)
+        }
+    };
+    let root = resolved.root;
+    let git_canon = git_dir_of(&root).await?;
+    Ok(worktree::list_chat_worktrees(&root, &git_canon).await)
+}
+
+/// Remove the chat worktree of `session_id` (local verbs only) and
+/// clear its binding row. Returns `Ok(false)` when the session had
+/// no worktree.
+pub async fn remove(
+    store: &nagent_db::Db,
+    sb: &SandboxesState,
+    user_id: Uuid,
+    session_id: Uuid,
+    expected_sandbox: Option<Uuid>,
+) -> Result<bool, ChatWorktreeError> {
+    let (resolved, _) =
+        resolve_session_sandbox(store, sb, user_id, session_id, expected_sandbox).await?;
+    let root = resolved.root;
+    let git_canon = git_dir_of(&root).await?;
+    let removed = worktree::remove_chat_worktree(&root, &git_canon, session_id).await?;
+    let sessions = store.for_user(user_id).chat_sessions();
+    sessions
+        .set_worktree(&session_id.to_string(), None)
+        .await
+        .map_err(|e| ChatWorktreeError::Internal(e.to_string()))?;
+    Ok(removed)
+}
+
+/// Best-effort cleanup used by the session-delete cascade (plan
+/// 1797899000000 W1 phase 1 item 4): removes the on-disk worktree of
+/// a session row that is about to disappear, then nothing else — the
+/// row itself is deleted by the caller. Never fails the delete.
+pub async fn cleanup_session_worktree(
+    store: &nagent_db::Db,
+    sb: Option<&SandboxesState>,
+    user_id: Uuid,
+    session_id: Uuid,
+) {
+    let Some(sb) = sb else { return };
+    let sessions = store.for_user(user_id).chat_sessions();
+    let sid = session_id.to_string();
+    let row = match sessions.get_worktree(&sid).await {
+        Ok(Some(raw)) => raw,
+        _ => return,
+    };
+    let Some(binding) = ChatWorktreeBinding::from_row(&row) else {
+        return;
+    };
+    let sandbox_id = match sessions.get_sandbox(&sid).await {
+        Ok(Some(id)) => id,
+        _ => return,
+    };
+    let Ok(Some(resolved)) = super::resolve_sandbox(sb, store, user_id, sandbox_id).await else {
+        return;
+    };
+    let root = resolved.root;
+    let Ok(git_canon) = tokio::fs::canonicalize(root.join(clone::GIT_DIR_NAME)).await else {
+        return;
+    };
+    if !git_canon.starts_with(&root) {
+        return;
+    }
+    let session_uuid = Uuid::parse_str(&binding.name).unwrap_or(session_id);
+    if let Err(e) = worktree::remove_chat_worktree(&root, &git_canon, session_uuid).await {
+        tracing::warn!(session_id = %session_id, error = %e, "chat worktree cleanup failed");
+    }
+}
+
+/// The JSON envelope the `local_git_worktree` tool returns for one
+/// action (metadata only — never file contents, never credentials).
+pub fn tool_envelope(action: &str, payload: Value) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("ok".into(), json!(true));
+    map.insert("action".into(), json!(action));
+    if let Value::Object(fields) = payload {
+        for (k, v) in fields {
+            map.insert(k, v);
+        }
+    }
+    Value::Object(map)
+}
+
+/// Tool-facing view of [`create`]: resolves the sandbox from the
+/// session (the LLM never sends one) and renders the binding.
+pub async fn tool_create(
+    store: &nagent_db::Db,
+    sb: &SandboxesState,
+    user_id: Uuid,
+    session_id: Uuid,
+    dest: &str,
+    base: Option<&str>,
+) -> Result<Value, ChatWorktreeError> {
+    let binding = create(store, sb, user_id, session_id, None, dest, base).await?;
+    Ok(tool_envelope(
+        "create",
+        json!({
+            "dest": binding.dest,
+            "path": worktree::chat_worktree_rel(session_id),
+            "branch": worktree::chat_branch(session_id),
+        }),
+    ))
+}
+
+/// Tool-facing view of [`list`]: the sandbox's chat worktrees, each
+/// with its session binding, plus the repos available as `dest`.
+pub async fn tool_list(
+    store: &nagent_db::Db,
+    sb: &SandboxesState,
+    user_id: Uuid,
+    session_id: Uuid,
+) -> Result<Value, ChatWorktreeError> {
+    let worktrees = list(store, sb, user_id, Some(session_id), None).await?;
+    let (resolved, _) = resolve_session_sandbox(store, sb, user_id, session_id, None).await?;
+    let git_canon = git_dir_of(&resolved.root).await?;
+    let repos: Vec<Value> = clone::list_repos(&git_canon)
+        .await
+        .into_iter()
+        .map(|r| json!({ "dest": r.dest, "branch": r.branch }))
+        .collect();
+    let current = worktrees
+        .iter()
+        .find(|w| w.session_id == session_id.to_string())
+        .map(|w| {
+            json!({
+                "dest": w.dest,
+                "path": w.path,
+                "branch": w.branch,
+                "head": w.head,
+                "dirty": w.dirty,
+            })
+        });
+    Ok(tool_envelope(
+        "list",
+        json!({ "repos": repos, "current": current }),
+    ))
+}
+
+/// Tool-facing view of [`remove`].
+pub async fn tool_remove(
+    store: &nagent_db::Db,
+    sb: &SandboxesState,
+    user_id: Uuid,
+    session_id: Uuid,
+) -> Result<Value, ChatWorktreeError> {
+    let removed = remove(store, sb, user_id, session_id, None).await?;
+    Ok(tool_envelope("remove", json!({ "removed": removed })))
+}
+
+fn service_err(e: ChatWorktreeError) -> nagent_agents::agents::AgentError {
+    use nagent_agents::agents::AgentError;
+    match e {
+        ChatWorktreeError::BadRequest(m) => AgentError::InvalidArguments(m),
+        ChatWorktreeError::Conflict(m) => AgentError::AgentFailed(m),
+        ChatWorktreeError::NotFound => AgentError::AgentFailed("chat session not found".into()),
+        ChatWorktreeError::Internal(m) => AgentError::AgentFailed(m),
+    }
+}
+
+/// Server-side [`nagent_agents::agents::ChatWorktreeSource`] impl
+/// (plan 1797899000000 W1 phase 2): wraps the [`tool_create`] /
+/// [`tool_list`] / [`tool_remove`] service functions so the
+/// `local_git_worktree` tool and the HTTP routes share one code
+/// path. Attached to the per-round `UserContext` by the tool loop
+/// when `[sandboxes]` is enabled and the auth DB is wired.
+#[derive(Debug)]
+pub struct ChatWorktreeService {
+    store: nagent_db::Db,
+    sandboxes: SandboxesState,
+}
+
+impl ChatWorktreeService {
+    pub fn new(store: nagent_db::Db, sandboxes: SandboxesState) -> Self {
+        Self { store, sandboxes }
+    }
+}
+
+#[async_trait::async_trait]
+impl nagent_agents::agents::ChatWorktreeSource for ChatWorktreeService {
+    async fn create(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+        dest: &str,
+        base: Option<&str>,
+    ) -> Result<Value, nagent_agents::agents::AgentError> {
+        tool_create(
+            &self.store,
+            &self.sandboxes,
+            user_id,
+            session_id,
+            dest,
+            base,
+        )
+        .await
+        .map_err(service_err)
+    }
+
+    async fn list(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+    ) -> Result<Value, nagent_agents::agents::AgentError> {
+        tool_list(&self.store, &self.sandboxes, user_id, session_id)
+            .await
+            .map_err(service_err)
+    }
+
+    async fn remove(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+    ) -> Result<Value, nagent_agents::agents::AgentError> {
+        tool_remove(&self.store, &self.sandboxes, user_id, session_id)
+            .await
+            .map_err(service_err)
+    }
+}

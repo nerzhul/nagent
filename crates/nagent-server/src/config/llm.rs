@@ -160,6 +160,45 @@ impl From<String> for LlmProvider {
 }
 
 /// Configuration for the optional server-side Ollama proxy.
+/// Server-side default reasoning level applied when a chat request
+/// carries no `reasoning` field (plan `1797985400000` R1-b). `Auto`
+/// keeps the provider default and sends no knob at all; the other
+/// levels are injected as `reasoning: {"level": …}` and then gated by
+/// the capability map exactly like a client-supplied choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningDefaultLevel {
+    #[default]
+    Auto,
+    Off,
+    Low,
+    Medium,
+    High,
+}
+
+impl ReasoningDefaultLevel {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "off" => Some(Self::Off),
+            "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
 /// One entry of the reasoning-capability map (plan `1797985400000`
 /// R1): which model families honour a reasoning level, and which
 /// levels they honour. Consulted by
@@ -477,6 +516,11 @@ pub struct LlmConfig {
     /// key `[llm].reasoning_models`; env wins wholesale when set.
     /// Empty by default.
     pub reasoning_models: Vec<ReasoningModelCapability>,
+    /// Server-side default reasoning level for chat requests that
+    /// carry no `reasoning` field (plan `1797985400000` R1-b). Env var
+    /// `LLM_REASONING_DEFAULT`, TOML key `[llm].reasoning_default`.
+    /// Defaults to `auto` (provider default, no knob sent).
+    pub reasoning_default: ReasoningDefaultLevel,
     /// Number of most-recent conversation units kept verbatim when the
     /// history is shrunk or compacted. Env var
     /// `LLM_CONTEXT_KEEP_LAST_MESSAGES`, TOML key
@@ -550,6 +594,7 @@ impl Default for LlmConfig {
             compact_summary_max_tokens: 2048,
             model_context_lengths: std::collections::BTreeMap::new(),
             reasoning_models: Vec::new(),
+            reasoning_default: ReasoningDefaultLevel::default(),
             context_keep_last_messages: 8,
             max_context_retries: 2,
             max_compactions_per_turn: 3,
@@ -844,6 +889,17 @@ impl LlmConfig {
             }
             _ => toml.reasoning_models.clone(),
         };
+        let reasoning_default = match env_opt("LLM_REASONING_DEFAULT").as_deref() {
+            Some(raw) if !raw.trim().is_empty() => {
+                ReasoningDefaultLevel::parse(raw).ok_or_else(|| {
+                    ConfigError::InvalidEnv(
+                        "LLM_REASONING_DEFAULT".into(),
+                        format!("expected auto, off, low, medium or high, got `{raw}`"),
+                    )
+                })?
+            }
+            _ => toml.reasoning_default.unwrap_or_default(),
+        };
 
         Ok(Self {
             enabled,
@@ -877,6 +933,7 @@ impl LlmConfig {
             compact_summary_max_tokens,
             model_context_lengths,
             reasoning_models,
+            reasoning_default,
             context_keep_last_messages,
             max_context_retries,
             max_compactions_per_turn,

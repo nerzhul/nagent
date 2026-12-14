@@ -191,6 +191,86 @@ mod chat_sessions {
             "wrong user must surface NotBound, got {res:?}"
         );
     }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn worktree_binding_round_trips_and_is_user_scoped() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("wt-alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let scoped = db.for_user(user).chat_sessions();
+        let session = Uuid::new_v4();
+        scoped.bind(session).await.expect("bind");
+
+        assert_eq!(
+            scoped.get_worktree(&session.to_string()).await.unwrap(),
+            None,
+            "a fresh session has no worktree binding"
+        );
+
+        let row = r#"{"dest":"demo","name":"wt-session"}"#;
+        let updated = scoped
+            .set_worktree(&session.to_string(), Some(row))
+            .await
+            .unwrap();
+        assert_eq!(updated, 1);
+        assert_eq!(
+            scoped.get_worktree(&session.to_string()).await.unwrap(),
+            Some(row.to_string())
+        );
+
+        // The binding shows up on the session list row.
+        let listed = scoped.list(10).await.unwrap();
+        assert_eq!(
+            listed
+                .iter()
+                .find(|s| s.id == session)
+                .and_then(|s| s.worktree.as_deref()),
+            Some(row)
+        );
+
+        // A foreign user can neither read nor write the binding.
+        let other = db
+            .admin()
+            .users
+            .create("wt-bob@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let other_scoped = db.for_user(other).chat_sessions();
+        assert_eq!(
+            other_scoped
+                .get_worktree(&session.to_string())
+                .await
+                .unwrap(),
+            None,
+            "a foreign session reads as unbound"
+        );
+        let updated = other_scoped
+            .set_worktree(&session.to_string(), None)
+            .await
+            .unwrap();
+        assert_eq!(updated, 0, "a foreign write must affect no row");
+        assert_eq!(
+            scoped.get_worktree(&session.to_string()).await.unwrap(),
+            Some(row.to_string()),
+            "the owner's binding must survive the foreign write"
+        );
+
+        // Clearing works for the owner.
+        let updated = scoped
+            .set_worktree(&session.to_string(), None)
+            .await
+            .unwrap();
+        assert_eq!(updated, 1);
+        assert_eq!(
+            scoped.get_worktree(&session.to_string()).await.unwrap(),
+            None
+        );
+    }
 }
 
 #[cfg(test)]

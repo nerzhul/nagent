@@ -443,6 +443,18 @@ pub fn inject_sandbox_hint(forward_body: &mut Value, block: &str) {
     messages.insert(insert_at, json!({ "role": "system", "content": block }));
 }
 
+/// Chat-session worktree line (plan 1797899000000 W1 phase 2):
+/// appended to the sandbox hint when the session has a worktree, so
+/// the LLM knows it can work inside it with the `local_*` tools and
+/// manage it with `local_git_worktree`. Ephemeral — injected per
+/// request, never persisted (same rules as the sandbox hint).
+pub fn chat_worktree_hint_line(rel: &str, branch: &str) -> String {
+    format!(
+        "Chat worktree: `{rel}` on branch `{branch}` — the `local_*` tools work inside it \
+         like any directory; `local_git_worktree` (create/list/remove) manages it."
+    )
+}
+
 /// Build the ephemeral project-map system block (plan 1797854520000
 /// phase 2 H2): the compact detected maps of the sandbox's clones, so
 /// the LLM picks the right `cwd` without an extra call. The block is

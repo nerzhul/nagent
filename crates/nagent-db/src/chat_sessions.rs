@@ -46,6 +46,11 @@ pub struct ChatSessionSummary {
     /// Migration 0028. Empty = not derived yet (set from the first
     /// user message by the LLM proxy, or via the rename route).
     pub title: String,
+    /// Migration 0035 (plan 1797899000000 W1): the chat-session
+    /// worktree binding as raw JSON (`{"dest": …, "name": …}`),
+    /// `None` when the session has no worktree. Parsed by the
+    /// server layer; the DB only stores and forwards the text.
+    pub worktree: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +169,35 @@ impl ChatSessions {
         }
     }
 
+    /// Chat-session worktree binding (migration 0035, plan
+    /// 1797899000000 W1): raw JSON text or `None`. Scoped by
+    /// `user_id` — a foreign session reads as `None`.
+    pub async fn get_worktree(
+        &self,
+        session_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Option<String>, ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.get_worktree(session_id, user_id).await,
+            ChatSessions::Postgres(s) => s.get_worktree(session_id, user_id).await,
+        }
+    }
+
+    /// Set (or clear with `None`) the worktree binding of a session.
+    /// Returns the row count so the caller can map 0 to a 404
+    /// (foreign or missing session).
+    pub async fn set_worktree(
+        &self,
+        session_id: Uuid,
+        user_id: Uuid,
+        worktree: Option<&str>,
+    ) -> Result<u64, ChatSessionError> {
+        match self {
+            ChatSessions::Sqlite(s) => s.set_worktree(session_id, user_id, worktree).await,
+            ChatSessions::Postgres(s) => s.set_worktree(session_id, user_id, worktree).await,
+        }
+    }
+
     /// Rename a session (migration 0028). Returns the row count so
     /// the caller can map 0 to a 404 (foreign or missing session —
     /// indistinguishable, plan 1796922474025 phase 0).
@@ -261,6 +295,24 @@ impl ScopedChatSessions {
     ) -> Result<(), ChatSessionError> {
         let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
         self.inner.set_sandbox(id, self.user_id, sandbox_id).await
+    }
+
+    /// Chat-session worktree binding (migration 0035), raw JSON text
+    /// or `None`.
+    pub async fn get_worktree(&self, session_id: &str) -> Result<Option<String>, ChatSessionError> {
+        let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
+        self.inner.get_worktree(id, self.user_id).await
+    }
+
+    /// Set (or clear with `None`) the worktree binding; returns the
+    /// row count (0 = foreign or missing session).
+    pub async fn set_worktree(
+        &self,
+        session_id: &str,
+        worktree: Option<&str>,
+    ) -> Result<u64, ChatSessionError> {
+        let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;
+        self.inner.set_worktree(id, self.user_id, worktree).await
     }
 
     pub async fn set_title(&self, session_id: &str, title: &str) -> Result<u64, ChatSessionError> {
@@ -393,7 +445,7 @@ pub(crate) mod sqlite {
         ) -> Result<Vec<ChatSessionSummary>, ChatSessionError> {
             use sqlx::Row;
             let rows = sqlx::query(
-                "SELECT id, user_id, created_at, last_seen_at, llm_provider, sandbox_id, title \
+                "SELECT id, user_id, created_at, last_seen_at, llm_provider, sandbox_id, title, worktree \
                  FROM chat_sessions WHERE user_id = ?1 ORDER BY last_seen_at DESC LIMIT ?2",
             )
             .bind(user_id.to_string())
@@ -418,6 +470,7 @@ pub(crate) mod sqlite {
                             .flatten()
                             .and_then(|s| Uuid::parse_str(&s).ok()),
                         title: r.try_get::<String, _>("title").unwrap_or_default(),
+                        worktree: r.try_get::<Option<String>, _>("worktree").ok().flatten(),
                     })
                 })
                 .collect())
@@ -462,6 +515,38 @@ pub(crate) mod sqlite {
                 return Err(ChatSessionError::NotBound(session_id, user_id));
             }
             Ok(())
+        }
+
+        pub async fn get_worktree(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+        ) -> Result<Option<String>, ChatSessionError> {
+            let row =
+                sqlx::query("SELECT worktree FROM chat_sessions WHERE id = ?1 AND user_id = ?2")
+                    .bind(session_id.to_string())
+                    .bind(user_id.to_string())
+                    .fetch_optional(&self.pool)
+                    .await?;
+            use sqlx::Row;
+            Ok(row.and_then(|r| r.try_get::<Option<String>, _>("worktree").ok().flatten()))
+        }
+
+        pub async fn set_worktree(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+            worktree: Option<&str>,
+        ) -> Result<u64, ChatSessionError> {
+            let res = sqlx::query(
+                "UPDATE chat_sessions SET worktree = ?3 WHERE id = ?1 AND user_id = ?2",
+            )
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
+            .bind(worktree)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
         }
 
         pub async fn set_title(
@@ -621,7 +706,7 @@ pub(crate) mod postgres {
         ) -> Result<Vec<ChatSessionSummary>, ChatSessionError> {
             use sqlx::Row;
             let rows = sqlx::query(
-                "SELECT id, user_id, created_at, last_seen_at, llm_provider, sandbox_id, title \
+                "SELECT id, user_id, created_at, last_seen_at, llm_provider, sandbox_id, title, worktree \
                  FROM chat_sessions WHERE user_id = $1 ORDER BY last_seen_at DESC LIMIT $2",
             )
             .bind(user_id)
@@ -642,6 +727,7 @@ pub(crate) mod postgres {
                             .flatten(),
                         sandbox_id: r.try_get::<Option<Uuid>, _>("sandbox_id").ok().flatten(),
                         title: r.try_get::<String, _>("title").unwrap_or_default(),
+                        worktree: r.try_get::<Option<String>, _>("worktree").ok().flatten(),
                     })
                 })
                 .collect())
@@ -686,6 +772,38 @@ pub(crate) mod postgres {
                 return Err(ChatSessionError::NotBound(session_id, user_id));
             }
             Ok(())
+        }
+
+        pub async fn get_worktree(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+        ) -> Result<Option<String>, ChatSessionError> {
+            let row =
+                sqlx::query("SELECT worktree FROM chat_sessions WHERE id = $1 AND user_id = $2")
+                    .bind(session_id)
+                    .bind(user_id)
+                    .fetch_optional(&self.pool)
+                    .await?;
+            use sqlx::Row;
+            Ok(row.and_then(|r| r.try_get::<Option<String>, _>("worktree").ok().flatten()))
+        }
+
+        pub async fn set_worktree(
+            &self,
+            session_id: Uuid,
+            user_id: Uuid,
+            worktree: Option<&str>,
+        ) -> Result<u64, ChatSessionError> {
+            let res = sqlx::query(
+                "UPDATE chat_sessions SET worktree = $3 WHERE id = $1 AND user_id = $2",
+            )
+            .bind(session_id)
+            .bind(user_id)
+            .bind(worktree)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
         }
 
         pub async fn set_title(

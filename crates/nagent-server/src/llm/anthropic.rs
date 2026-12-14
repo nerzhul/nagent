@@ -421,6 +421,12 @@ impl AnthropicTranslator {
                     }
                     String::new()
                 }
+                // `signature_delta` (extended-thinking signatures) is
+                // intentionally dropped: v1 is display-only per plan
+                // `1797985400000` R1 — re-sending signed thinking
+                // blocks across multi-turn tool use is deferred, it
+                // needs signature plumbing through the OpenAI-shaped
+                // message history, which has no slot for them.
                 _ => String::new(),
             },
             "content_block_stop" => {

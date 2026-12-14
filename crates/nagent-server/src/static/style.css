@@ -1222,6 +1222,22 @@ select, input[type="checkbox"] {
   font-family: inherit;
 }
 
+.chat-reasoning-warn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  margin-left: 0.25rem;
+  border-radius: 50%;
+  background: var(--warn);
+  color: var(--bg);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+}
+
 .chat-model-btn {
   padding: 0.3rem 0.6rem;
   background: var(--bg-elev);
@@ -5437,7 +5453,30 @@ kbd {
 #chat-form > #chat-sandbox-wrap:not([hidden]) + .chat-model {
   margin-left: 0.15rem;
 }
+#chat-form > #chat-sandbox-wrap:not([hidden]) + #chat-worktree-badge + .chat-model {
+  margin-left: 0.15rem;
+}
 #chat-form > #chat-model-wrap + #chat-reasoning-wrap {
+  margin-left: 0.15rem;
+}
+
+#chat-form > #chat-worktree-badge {
+  align-self: center;
+  margin-left: auto;
+  max-width: 13rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.14rem 0.5rem;
+  border: 1px solid var(--border-refined);
+  border-radius: 999px;
+  background: var(--bg-elev);
+  color: var(--fg-mute);
+  font-size: 0.72rem;
+  line-height: 1.25;
+  cursor: help;
+}
+#chat-form > #chat-sandbox-wrap:not([hidden]) + #chat-worktree-badge {
   margin-left: 0.15rem;
 }
 
@@ -5483,7 +5522,8 @@ kbd {
 #chat-stop[hidden],
 #chat-attach-btn[hidden],
 #chat-location-pill[hidden],
-#chat-sandbox-wrap[hidden] {
+#chat-sandbox-wrap[hidden],
+#chat-worktree-badge[hidden] {
   display: none !important;
 }
 

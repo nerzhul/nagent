@@ -5,6 +5,8 @@
 //! - `GET    /api/sandboxes/:id`             — one sandbox (+ size)
 //! - `PATCH  /api/sandboxes/:id {name?}`     — rename
 //! - `DELETE /api/sandboxes/:id`             — hard delete (confined)
+//! - `GET/POST/DELETE /api/sandboxes/:id/chat-worktrees[/:session_id]`
+//!   — chat-session worktree lifecycle (plan 1797899000000 W1 phase 1)
 //! - `GET    /v1/chat/session/:sid`          — `{id, sandbox_id}` of the session
 //! - `PATCH  /v1/chat/session/:sid {sandbox}` — attach/detach a sandbox to the session
 //!
@@ -847,6 +849,151 @@ pub struct ProjectMapQuery {
     pub path: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct CreateChatWorktreeBody {
+    pub session_id: Uuid,
+    pub dest: String,
+    #[serde(default)]
+    pub base: Option<String>,
+}
+
+fn chat_worktree_err(e: &super::chat_worktree::ChatWorktreeError) -> AuthError {
+    match e {
+        super::chat_worktree::ChatWorktreeError::BadRequest(m) => AuthError::BadRequest(m.clone()),
+        super::chat_worktree::ChatWorktreeError::Conflict(m) => AuthError::Conflict(m.clone()),
+        super::chat_worktree::ChatWorktreeError::NotFound => AuthError::NotFound,
+        super::chat_worktree::ChatWorktreeError::Internal(m) => AuthError::Internal(m.clone()),
+    }
+}
+
+/// `POST /api/sandboxes/:id/chat-worktrees` — create the chat-session
+/// worktree (plan 1797899000000 W1 phase 1): `<root>/worktrees/
+/// <session_id>` on branch `nagent/chat-<session_id>`, from the clone
+/// `dest`. The session must belong to the caller and be attached to
+/// sandbox `:id` (a foreign or mismatched pair is an indistinguishable
+/// 404); a session that already has a worktree is a 409. CSRF on the
+/// mutation; local git verbs only, never pushed.
+pub async fn create_chat_worktree_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<IdPath>,
+    Json(body): Json<CreateChatWorktreeBody>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_id(&path)?;
+    match super::chat_worktree::create(
+        &store,
+        sb,
+        user.id,
+        body.session_id,
+        Some(id),
+        &body.dest,
+        body.base.as_deref(),
+    )
+    .await
+    {
+        Ok(binding) => {
+            record_audit(&store, user.id, "sandbox_chat_worktree_ok");
+            Ok((
+                StatusCode::CREATED,
+                Json(json!({
+                    "dest": binding.dest,
+                    "path": super::worktree::chat_worktree_rel(body.session_id),
+                    "branch": super::worktree::chat_branch(body.session_id),
+                })),
+            )
+                .into_response())
+        }
+        Err(e) => {
+            record_audit(&store, user.id, "sandbox_chat_worktree_failed");
+            Err(chat_worktree_err(&e))
+        }
+    }
+}
+
+/// `GET /api/sandboxes/:id/chat-worktrees` — the chat-session
+/// worktrees of the sandbox (plan 1797899000000 W1 phase 1): session
+/// id, repo `dest`, relative path, branch, head, capped size, dirty,
+/// plus the session `title` (empty when the session has none).
+/// Ownership-checked, token-free local git.
+pub async fn list_chat_worktrees_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    Path(path): Path<IdPath>,
+) -> Result<Response, AuthError> {
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_id(&path)?;
+    let worktrees = match super::chat_worktree::list(&store, sb, user.id, None, Some(id)).await {
+        Ok(w) => w,
+        Err(e) => return Err(chat_worktree_err(&e)),
+    };
+    // Session titles for the UI rows (best effort — an empty title
+    // renders as the bare session id).
+    let titles: std::collections::HashMap<String, String> = store
+        .for_user(user.id)
+        .chat_sessions()
+        .list(100)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| (s.id.to_string(), s.title))
+        .collect();
+    let data: Vec<Value> = worktrees
+        .into_iter()
+        .map(|w| {
+            let mut entry = serde_json::to_value(&w).unwrap_or(json!({}));
+            if let Some(obj) = entry.as_object_mut() {
+                let title = titles.get(&w.session_id).cloned().unwrap_or_default();
+                obj.insert("title".into(), json!(title));
+            }
+            entry
+        })
+        .collect();
+    let count = data.len();
+    Ok(Json(json!({ "data": data, "count": count })).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChatWorktreePath {
+    pub id: String,
+    pub session_id: String,
+}
+
+/// `DELETE /api/sandboxes/:id/chat-worktrees/:session_id` — remove
+/// one chat-session worktree (plan 1797899000000 W1 phase 1): local
+/// `git worktree remove --force` + `worktree prune`, confinement
+/// under `<root>/worktrees/`, CSRF on the mutation, and the
+/// `chat_sessions.worktree` row cleared so a later create can re-use
+/// the session.
+pub async fn delete_chat_worktree_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: HeaderMap,
+    Path(path): Path<ChatWorktreePath>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let sb = sandboxes_state(&state)?;
+    let store = auth_store(&state)?;
+    let id = parse_uuid(&path.id)?;
+    let session_id = Uuid::parse_str(&path.session_id)
+        .map_err(|_| AuthError::BadRequest("invalid session id".into()))?;
+    match super::chat_worktree::remove(&store, sb, user.id, session_id, Some(id)).await {
+        Ok(true) => {
+            record_audit(&store, user.id, "sandbox_chat_worktree_ok");
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        Ok(false) => Err(AuthError::NotFound),
+        Err(e) => {
+            record_audit(&store, user.id, "sandbox_chat_worktree_failed");
+            Err(chat_worktree_err(&e))
+        }
+    }
+}
+
 /// `GET /api/sandboxes/:id/project-map?repo=<dest>` (or `?path=<rel>`
 /// for a non-git subdir) — the cached project map of one project root
 /// in the sandbox (plan 1797854520000 phase 2 H2): detected ecosystem
@@ -948,6 +1095,14 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/sandboxes/:id/worktrees/:run_id",
             delete(delete_worktree_handler),
+        )
+        .route(
+            "/api/sandboxes/:id/chat-worktrees",
+            get(list_chat_worktrees_handler).post(create_chat_worktree_handler),
+        )
+        .route(
+            "/api/sandboxes/:id/chat-worktrees/:session_id",
+            delete(delete_chat_worktree_handler),
         )
         .route(
             "/v1/chat/session/:sid",

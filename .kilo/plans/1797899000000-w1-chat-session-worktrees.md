@@ -1,8 +1,16 @@
 # W1 — chat-session worktrees: let the agent create its own worktree from a chat session
 
-Status: **plan, not started** — re-audited 2026-12-14 against HEAD
-`7d9d2eb` (written 2026-12-22, original anchors `f99a0f8`;
-`git_write_verbs` verified unchanged, still no `worktree` verb). Source:
+Status: **landed 2026-12-14** — all four phases implemented
+(migration `0035_chat_sessions_worktree`, `sandboxes/chat_worktree.rs`
+service + routes, the `local_git_worktree` tool, the Sandboxes tab
+panel + composer badge, docs, and
+`tests/sandboxes_chat_worktree_e2e.rs`); the landed surface lives in
+`docs/integrations/sandboxes.md` §"Chat-session worktrees",
+`docs/ui_features.md` §1.4b and the git history — removed from this
+file per the backlog-only convention below. Re-audited 2026-12-14
+against HEAD `7d9d2eb` (written 2026-12-22, original anchors
+`f99a0f8`; `git_write_verbs` verified unchanged, still no `worktree`
+verb — the invariant held: no `worktree` verb was added). Source:
 user request after plan
 `1797897660000` (X1+H2) — the agent currently cannot create a
 worktree, because `local_exec` git policy has no `worktree` verb and
@@ -15,126 +23,81 @@ list / remove it from the Sandboxes tab. The clone itself stays
 untouched — the feature is the chat analogue of the per-run worktrees
 of plan `1797854580000` phases 3-4 (`sandboxes/worktree.rs`).
 
-## 0. Measured today (why this needs work)
+## Deviations from the original plan (landed as described)
 
-- Per-run worktrees exist: `<sandbox_root>/runs/<run_id>` on branch
-  `nagent/run-<run_id>`, created by `sandboxes/worktree.rs::
-  create_run_worktree` from the clone at `<root>/git/<dest>`, recorded
-  in `blueprint_runs.worktree` (migration `0029`); listed via
-  `GET /api/sandboxes/:id/worktrees` (`sandboxes/routes.rs:769-790`)
-  and removed via `DELETE …/worktrees/:run_id` (`:799-840`). All git
-  calls go through `worktree::git_wt` — local verbs only, scrubbed
-  hermetic env, canonicalised paths, never pushed.
-- The chat agent cannot do any of this: `local_exec` git verbs are
-  the read-only set ∪ `[sandboxes].git_write_verbs`, and that list
-  (`init clone add commit branch checkout switch restore mv rm merge
-  rebase reset tag stash`) deliberately has **no `worktree`** —
-  `git worktree add` is refused today (this exact gap blocked plan
-  `1797897660000`). `push` / `remote` stay refused regardless.
-- `local_exec` inside a sandbox is confined to the sandbox root only
-  (`local_exec.rs` sandbox-confinement block, ~`:700-760`) — a worktree
-  under `<root>/worktrees/…` is inside that root, so fs tools and exec
-  already work there once the directory exists.
-- The ephemeral sandbox hint (docs `sandboxes.md`, "Tool surface")
-  tells the LLM the sandbox root; nothing tells it about worktrees.
+- **Migration number**: `0035` taken (X1 `1797897660000` had not
+  landed; the free-number rule gave it to W1).
+- **Re-create after removal**: `git worktree remove` keeps the
+  branch, so `create_chat_worktree` deletes a stale
+  `nagent/chat-<session>` branch first (the run flow never
+  re-creates, so it had no precedent for this).
+- **Session list**: `GET /v1/chat/sessions` entries gained a
+  `worktree` field (parsed from the `chat_sessions.worktree` JSON
+  column) — the composer badge and the Sandboxes tab read it.
+- **Session title in the chat-worktrees list**: the list route joins
+  the session titles (best effort) so the Sandboxes tab shows the
+  session name, not just the id.
 
-## 1. Phase 1 — server: chat worktrees lifecycle
+## 0. What landed (removed per the backlog-only convention)
 
-Reuse `worktree.rs` machinery; do not fork `git_wt`.
+The four phases shipped 2026-12-14; the landed surface lives in
+`docs/integrations/sandboxes.md` §"Chat-session worktrees" +
+"Tool surface inside a sandbox", `docs/ui_features.md` §1.4b,
+`docs/architecture.md` (route list + tool table) and the git history.
+Compact record of where each piece lives:
 
-1. Layout: worktrees live at `<sandbox_root>/worktrees/<session_id>`
-   on local branch `nagent/chat-<session_id>` (mirror `run_branch` /
-   `worktree_rel` / `worktree_path` with a `chat_` prefix; new const
-   `CHAT_WORKTREES_DIR_NAME = "worktrees"`). One worktree per chat
-   session, per repo is **not** allowed in v1 — the session picks one
-   `dest` when creating and keeps it (re-create after removal).
-2. Persistence: migration `0035` or `0036_chat_sessions_worktree`
-   (`0032` = `chat_tool_events`, `0033` = `project_maps`, `0034` =
-   `chat_tool_events_duration` are taken; X1 targets `0035` per plan
-   `1797897660000` §4 — whoever lands second takes the next free
-   number, same convention):
-   `ALTER TABLE chat_sessions ADD COLUMN worktree TEXT` — a single
-   directory name under `worktrees/` plus the repo `dest`, stored as
-   JSON `{"dest": ..., "name": ...}` or two columns; engine-portable
-   single up/down pair (0028 pattern). `ChatSessionSummary` gains the
-   field with `#[serde(default)]`.
-3. Routes in `sandboxes/routes.rs` next to the run-worktree pair,
-   same auth + CSRF + ownership-checked sandbox id + write-capability
-   gates (foreign sandbox → 404, cross-user indistinguishable):
-   - `POST /api/sandboxes/:id/chat-worktrees` — body
-     `{session_id, dest, base?}`. Validates `session_id` belongs to
-     the caller and its sandbox is `id`; resolves `dest` through
-     `diff::resolve_repo_dir` (confined under `<root>/git/`); refuses
-     when the session already has a worktree (409); calls
-     `worktree::create_run_worktree`-shaped `create_chat_worktree`
-     with a session-derived branch; records the row. Audit
-     `sandbox_chat_worktree_ok` / `_failed` (kind only).
-   - `GET /api/sandboxes/:id/chat-worktrees` — list `{data:
-     [{session_id, dest, path, branch, head, size_bytes, dirty}]}`,
-     reusing the porcelain parse of `list_worktrees` filtered to the
-     `worktrees/` dir; cap 100.
-   - `DELETE /api/sandboxes/:id/chat-worktrees/:session_id` —
-     `remove_worktree_at` + `worktree prune`, clears the session row.
-   - Session delete already cascades: hook removal there too (mirror
-     the run-delete behaviour).
-4. Unit tests in `worktree.rs` (branch/name helpers, confinement
-   refusal on escape) mirroring `branch_and_rel_are_stable_and_safe`.
-
-## 2. Phase 2 — agent tool: `local_git_worktree`
-
-One new granular tool in `nagent-agents` (registered with
-`local-write-agent`, so it needs the write capability):
-
-- `local_git_worktree(action, dest?, session_id?)` — actions
-  `create` / `list` / `remove`. It is **not** a raw git escape hatch:
-  argv is built server-side from validated inputs only (`dest` must
-  resolve to an existing clone; `base` must pass `diff::
-  validate_base`), and the call goes through the same sandbox-confined
-  paths as the routes (the tool handler calls the same service
-  functions, not `local_exec`'s validator). Inline approval card as
-  every `local_*` call (session "always allow" applies).
-- `session_id` defaults to the chat session the tool call belongs to
-  (server-resolved, never client-sent) — the LLM cannot target
-  another user's session.
-- The ephemeral sandbox hint gains one sentence when the session has
-  a worktree: `Chat worktree: worktrees/<name> on branch
-  nagent/chat-… — local_* tools work inside it like any directory.`
-  Injected per-request, never persisted (same rules as the sandbox
-  hint).
-
-## 3. Phase 3 — UI (Sandboxes tab)
-
-- Per-repo row gains a "Worktrees" affordance listing chat worktrees
-  (session name, branch, head, dirty) with a Remove button
-  (`nagentConfirm`, destructive). Reuses the run-worktree list
-  rendering in `static/sandboxes-view.js`.
-- The chat composer pill area shows the active worktree branch as a
-  small badge next to the sandbox pill when the session has one;
-  tooltip = path + head. No new mount point — plain DOM inside the
-  existing composer row.
-
-## 4. Phase 4 — docs + e2e
-
-- `docs/integrations/sandboxes.md`: new section "Chat-session
-  worktrees" (layout, routes, tool, invariants); `docs/architecture.md`
-  route table. Same commit as code (AGENTS.md §5).
-- e2e `crates/nagent-server/tests/sandboxes_chat_worktree_e2e.rs`,
-  modelled on `sandboxes_worktree_e2e.rs`: create via route →
-  worktree exists on branch `nagent/chat-…` → `local_exec` (or the
-  tool) can `add`/`commit` inside it → list shows dirty → remove
-  clears dir + row → cross-user 404 everywhere → second create is a
-  409. Real git fixtures, sqlite.
+- **Phase 1 — server lifecycle**: migration
+  `0035_chat_sessions_worktree` (`chat_sessions.worktree TEXT`, JSON
+  `{"dest": …, "name": …}`; engine-portable up/down);
+  `nagent-db/src/chat_sessions.rs` (`ChatSessionSummary.worktree`,
+  `get_worktree` / `set_worktree` on both engines + scoped views,
+  user-scoped tests); `sandboxes/worktree.rs` (`CHAT_WORKTREES_DIR_NAME`,
+  `chat_branch` / `chat_worktree_rel` / `chat_worktree_path`,
+  `create_chat_worktree` with stale-branch cleanup,
+  `list_chat_worktrees`, `remove_chat_worktree`, shared porcelain
+  parse); `sandboxes/chat_worktree.rs` (the service layer shared by
+  the routes and the tool: `create` / `list` / `remove`, binding
+  parse/serialize, best-effort `cleanup_session_worktree` cascade,
+  `ChatWorktreeService` trait impl); three routes in
+  `sandboxes/routes.rs` (`POST/GET/DELETE
+  /api/sandboxes/:id/chat-worktrees[/:session_id]`, audit
+  `sandbox_chat_worktree_ok` / `_failed`, session titles joined into
+  the list); `ChatSessionSummaryResponse.worktree` + the
+  session-delete cascade in `chat/sessions.rs`; `ChatSessionsState`
+  carries the sandboxes handle (built before it in `app.rs` /
+  `testing.rs`).
+- **Phase 2 — the tool**: `nagent_agents::agents::ChatWorktreeSource`
+  trait (agents crate) + `UserContext::chat_worktrees()` /
+  `set_chat_worktrees()`; `agents/chat_worktree.rs`
+  (`local_git_worktree`, `local-write-agent` feature, session id
+  resolved server-side, argv server-built, confirm-per-call, fails
+  closed); wired in `llm/proxy.rs` (source built when `[sandboxes]` +
+  auth DB; ephemeral hint sentence via
+  `prompt::chat_worktree_hint_line` when the session has a worktree)
+  and `llm/tool_loop.rs` (attached to every per-round `UserContext`).
+- **Phase 3 — UI**: `static/sandboxes-view.js` ("Chat worktrees"
+  panel in the per-sandbox detail row with a Remove button behind
+  `nagentConfirm`; composer badge `#chat-worktree-badge` resolved
+  from the sandbox's chat-worktree list, decorative, re-resolved on
+  sandbox-pill switch); badge element in the `chat-composer-view.js`
+  template (inside the `#chat-form` Vue mount point — no new mount
+  trap); `.chat-worktree-badge` CSS + the `#id[hidden]` trap entry in
+  `style.css`.
+- **Phase 4 — docs + e2e**: the docs listed above;
+  `tests/sandboxes_chat_worktree_e2e.rs` (4 tests: full HTTP
+  lifecycle incl. commit-then-dirty, cross-user 404s, 409/400
+  guards, re-create after removal; sandbox-less + foreign-session
+  guards; the tool-surface service path; the session-delete
+  cascade). Real git fixtures, sqlite.
 
 ## 5. Phasing
 
-| Phase | Content | Effort | Depends on |
-| --- | --- | --- | --- |
-| 1 | migration `0035`/`0036` + service fns + 3 routes + unit tests | M | none (numbering follows landing order with X1) |
-| 2 | `local_git_worktree` tool + hint sentence | S–M | phase 1 |
-| 3 | Sandboxes tab list/remove + composer badge | S | phase 1 |
-| 4 | docs + e2e | S | phases 1–2 |
-
-Phases 2 and 3 are independent and can land in either order.
+| Phase | Content | Status |
+| --- | --- | --- |
+| 1 | migration `0035` + service fns + 3 routes + unit tests | landed |
+| 2 | `local_git_worktree` tool + hint sentence | landed |
+| 3 | Sandboxes tab list/remove + composer badge | landed |
+| 4 | docs + e2e | landed |
 
 ## 6. Invariants (never regress)
 
@@ -160,18 +123,20 @@ Phases 2 and 3 are independent and can land in either order.
   archiving (X1) does **not** — an archived session keeps its
   worktree until removed manually.
 
-## 7. Open questions
+## 7. Open questions — resolved by the landing
 
-1. Branch-per-session vs branch-per-repo-per-session: v1 = one
-   worktree per session pinned to one `dest` (simplest lifecycle).
+1. Branch-per-session vs branch-per-repo-per-session: **v1 single
+   repo** landed (one worktree per session pinned to one `dest`).
    Multi-repo sessions later = `worktrees/<session_id>/<dest>` (would
-   need a JSON list column). (Recommend: v1 single repo.)
+   need a JSON list column).
 2. Should `local_exec` gain the `worktree` verb outright instead of a
-   dedicated tool? (Recommend: no — a structured tool keeps argv
-   server-built and the audit trail clean; raw `worktree add` with an
-   arbitrary path is exactly what the confinement model avoids.)
-3. Auto-remove on session delete: yes (phase 1 item 4). Auto-remove
-   on sandbox delete falls out of the sandbox hard delete.
+   dedicated tool? **No** — the structured tool landed; argv stays
+   server-built and the audit trail clean; `git_write_verbs` still
+   has no `worktree`.
+3. Auto-remove on session delete: **yes** — the delete cascade
+   landed (`cleanup_session_worktree`, best-effort, e2e-covered).
+   Auto-remove on sandbox delete falls out of the sandbox hard
+   delete.
 4. Interaction with plan `1797897660000` (X1): none at the interface
-   level; only migration numbering (`0035` vs `0036`) is shared —
-   whoever lands second renumbers.
+   level; migration numbering shared — **W1 landed first and took
+   `0035`**; X1 renumbers to `0036` when it lands.

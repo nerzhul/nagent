@@ -263,6 +263,7 @@ fn make_server_cfg(upstream_url: String) -> ServerConfig {
             context_warn_pct: 80,
 
             reasoning_models: Vec::new(),
+            reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
         },
         agents: AgentConfig::default(),
         auth: nagent_server::config::AuthConfig::default(),
