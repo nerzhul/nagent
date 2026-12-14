@@ -682,6 +682,69 @@ mod sessions {
 }
 
 #[cfg(test)]
+mod chat_tool_events {
+    use super::*;
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn append_round_trips_duration_ms() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let session = Uuid::new_v4();
+        db.for_user(alice)
+            .chat_sessions()
+            .bind(session)
+            .await
+            .unwrap();
+        let events = db.for_user(alice).chat_tool_events();
+
+        let ran = events
+            .append(
+                session,
+                crate::chat_tool_events::NewToolEvent {
+                    id: Uuid::new_v4(),
+                    tool_call_id: "call_1".into(),
+                    name: "local_exec".into(),
+                    ok: true,
+                    content_full: "{}".into(),
+                    content_llm: "{}".into(),
+                    duration_ms: Some(1234),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(ran.duration_ms, Some(1234));
+
+        let refused = events
+            .append(
+                session,
+                crate::chat_tool_events::NewToolEvent {
+                    id: Uuid::new_v4(),
+                    tool_call_id: "call_2".into(),
+                    name: "<denied>".into(),
+                    ok: false,
+                    content_full: "{}".into(),
+                    content_llm: "{}".into(),
+                    duration_ms: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(refused.duration_ms, None);
+
+        let listed = events.list(session).await.unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].duration_ms, Some(1234));
+        assert_eq!(listed[1].duration_ms, None);
+    }
+}
+
+#[cfg(test)]
 mod documents {
     use super::*;
 

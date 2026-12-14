@@ -55,6 +55,7 @@ export async function loadSessionIntoStore(sessionId) {
             needs_approval: m.needs_approval === true,
             prompt: m.prompt || null,
             decision: m.decision || null,
+            duration_ms: typeof m.duration_ms === "number" ? m.duration_ms : undefined,
           };
           if (m.needs_approval === true) {
             prev.paused = true;

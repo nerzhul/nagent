@@ -32,6 +32,9 @@ pub struct ToolEventRecord {
     pub content_full: String,
     /// The (possibly summarized) content that entered the model context.
     pub content_llm: String,
+    /// Wall-clock time spent inside `Agent::invoke`; `None` when the call
+    /// never ran (denied, blocked, unknown tool).
+    pub duration_ms: Option<i64>,
     pub ts: chrono::DateTime<chrono::Utc>,
 }
 
@@ -43,6 +46,7 @@ pub struct NewToolEvent {
     pub ok: bool,
     pub content_full: String,
     pub content_llm: String,
+    pub duration_ms: Option<i64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -144,7 +148,7 @@ pub(crate) mod sqlite {
             session_id: Uuid,
         ) -> Result<Vec<ToolEventRecord>, ToolEventError> {
             let rows = sqlx::query(
-                "SELECT id, session_id, user_id, ordinal, tool_call_id, name, ok, content_full, content_llm, ts \
+                "SELECT id, session_id, user_id, ordinal, tool_call_id, name, ok, content_full, content_llm, duration_ms, ts \
                  FROM chat_tool_events \
                  WHERE user_id = ?1 AND session_id = ?2 \
                  ORDER BY ordinal ASC",
@@ -173,8 +177,8 @@ pub(crate) mod sqlite {
             let now = Utc::now();
             sqlx::query(
                 "INSERT INTO chat_tool_events \
-                 (id, session_id, user_id, ordinal, tool_call_id, name, ok, content_full, content_llm, ts) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 (id, session_id, user_id, ordinal, tool_call_id, name, ok, content_full, content_llm, duration_ms, ts) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )
             .bind(ev.id.to_string())
             .bind(session_id.to_string())
@@ -185,6 +189,7 @@ pub(crate) mod sqlite {
             .bind(ev.ok)
             .bind(&ev.content_full)
             .bind(&ev.content_llm)
+            .bind(ev.duration_ms)
             .bind(now.to_rfc3339())
             .execute(&self.pool)
             .await?;
@@ -198,6 +203,7 @@ pub(crate) mod sqlite {
                 ok: ev.ok,
                 content_full: ev.content_full,
                 content_llm: ev.content_llm,
+                duration_ms: ev.duration_ms,
                 ts: now,
             })
         }
@@ -221,6 +227,7 @@ pub(crate) mod sqlite {
             ok: r.try_get("ok")?,
             content_full: r.try_get("content_full")?,
             content_llm: r.try_get("content_llm")?,
+            duration_ms: r.try_get("duration_ms")?,
             ts,
         })
     }
@@ -249,7 +256,7 @@ pub(crate) mod postgres {
             session_id: Uuid,
         ) -> Result<Vec<ToolEventRecord>, ToolEventError> {
             let rows = sqlx::query(
-                "SELECT id, session_id, user_id, ordinal, tool_call_id, name, ok, content_full, content_llm, ts \
+                "SELECT id, session_id, user_id, ordinal, tool_call_id, name, ok, content_full, content_llm, duration_ms, ts \
                  FROM chat_tool_events \
                  WHERE user_id = $1 AND session_id = $2 \
                  ORDER BY ordinal ASC",
@@ -278,8 +285,8 @@ pub(crate) mod postgres {
             let now = Utc::now();
             sqlx::query(
                 "INSERT INTO chat_tool_events \
-                 (id, session_id, user_id, ordinal, tool_call_id, name, ok, content_full, content_llm, ts) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                 (id, session_id, user_id, ordinal, tool_call_id, name, ok, content_full, content_llm, duration_ms, ts) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             )
             .bind(ev.id.to_string())
             .bind(session_id.to_string())
@@ -290,6 +297,7 @@ pub(crate) mod postgres {
             .bind(ev.ok)
             .bind(&ev.content_full)
             .bind(&ev.content_llm)
+            .bind(ev.duration_ms)
             .bind(now.to_rfc3339())
             .execute(&self.pool)
             .await?;
@@ -303,6 +311,7 @@ pub(crate) mod postgres {
                 ok: ev.ok,
                 content_full: ev.content_full,
                 content_llm: ev.content_llm,
+                duration_ms: ev.duration_ms,
                 ts: now,
             })
         }
@@ -326,6 +335,7 @@ pub(crate) mod postgres {
             ok: r.try_get("ok")?,
             content_full: r.try_get("content_full")?,
             content_llm: r.try_get("content_llm")?,
+            duration_ms: r.try_get("duration_ms")?,
             ts,
         })
     }

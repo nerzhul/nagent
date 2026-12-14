@@ -606,6 +606,42 @@ async fn chat_js_parses_tool_call_and_tool_result_sse_events() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_js_restores_tool_entries_after_reload() {
+    // `chat_messages` persists only the final assistant text — tool calls
+    // and their results live in the browser's local history and in
+    // `chat_tool_events`. A reload that rebuilt the list purely from the
+    // server response therefore dropped every tool entry, so the user saw
+    // no tool output at all after CTRL+F5. The merge in chat/server-sync.js
+    // must keep the local rows that carry `tool_calls` and re-attach the
+    // persisted events onto `tool_results`, which is what
+    // chat-messages-view.js `toolEntries` reads.
+    let base = serve_once().await;
+    let sync = reqwest::get(format!("{base}/static/chat/server-sync.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    assert!(
+        sync.contains("Array.isArray(m.tool_calls) && m.tool_calls.length > 0"),
+        "chat/server-sync.js no longer keeps local history rows that carry `tool_calls`. `chat_messages` never stores them, so dropping them here erases every tool entry on reload."
+    );
+    assert!(
+        sync.contains("mergeServerToolEvents"),
+        "chat/server-sync.js no longer merges `GET /v1/chat/session/:sid/tool-events` into the reloaded history. Tool results disappear from the restored conversation."
+    );
+    assert!(
+        sync.contains("target.tool_results[ev.tool_call_id] ="),
+        "chat/server-sync.js no longer writes persisted tool events into `tool_results`. `toolEntries` in chat-messages-view.js reads that map, so the entries render empty."
+    );
+    assert!(
+        sync.contains("function anchorForToolRow("),
+        "chat/server-sync.js no longer anchors a tool-bearing local row on the assistant message that follows its user prompt. Falling back to a plain timestamp sort puts the tool block above the user message it answered."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn chat_js_render_history_avoids_duplicate_tool_bubble_after_refresh() {
     // Regression guard for the "tool running…" pill that used to stick
     // around on past assistant turns after a page refresh. The
@@ -732,8 +768,8 @@ async fn chat_js_renders_weather_widget_for_get_weather() {
         "chat/tools.js no longer keys the weather widget path on `name === \"get_weather\"`. The widget will not render (or will render for every tool)."
     );
     assert!(
-        body.contains("renderWeatherWidget(div,"),
-        "chat/tools.js does not call `renderWeatherWidget(div, ...)` from inside the `name === \"get_weather\"` branch. The card is wired but never attached."
+        body.contains("renderWeatherWidget(entry,"),
+        "chat/tools.js does not call `renderWeatherWidget(entry, ...)` from inside the `name === \"get_weather\"` branch. The card is wired but never attached."
     );
     assert!(
         body.contains("get_weather: \""),
@@ -799,8 +835,8 @@ async fn chat_js_places_weather_card_outside_the_tool_trace() {
     // trace <details> via .closest() and insert the card as a sibling
     // of it — not as a child via `parentEl.insertAdjacentElement`.
     assert!(
-        body.contains("parentEl.closest(\"details.chat-message__tool-usage\")"),
-        "chat/tools.js `renderWeatherWidget` no longer looks up the enclosing tool trace <details> via .closest(). Per docs/ui_features.md §4.6.3 the weather card must live as a sibling of the <details> so collapsing the tool summary doesn't hide the answer."
+        body.contains("parentEl.closest(\".chat-tool-entry-host\")"),
+        "chat/tools.js `renderWeatherWidget` no longer looks up the enclosing tool entry via .closest(). Per docs/ui_features.md §4.6.3 the weather card must live as a sibling of the tool entry so collapsing it doesn't hide the answer."
     );
 
     // The card must NOT be inserted via `parentEl.insertAdjacentElement`,

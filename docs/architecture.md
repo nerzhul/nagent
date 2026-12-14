@@ -1060,7 +1060,14 @@ in the file.
 Every `tool_result` frame carries the **full** payload to the UI and is
 persisted whole in `chat_tool_events.content_full` (migration `0032`,
 served back by `GET /v1/chat/session/:sid/tool-events` so a reload
-re-renders the complete flow). The `role: "tool"` message pushed into
+re-renders the complete flow). It also carries `duration_ms`, the
+wall-clock time spent inside `Agent::invoke` — `null` when nothing was
+dispatched (denied, blocked, unknown tool). The same value is persisted
+in `chat_tool_events.duration_ms` (migration `0034`) and served back by
+the tool-events route, so the badge survives a reload; the value is
+`NULL` for the refused/blocked rows, matching the frame. The chat UI
+renders it as a badge on the tool entry, live and after a reload, so the
+user can tell a fast lookup from a long `local_exec` run. The `role: "tool"` message pushed into
 the next round's prompt is produced by `llm::tool_output`: when
 `[llm].tool_prompt_summarize` is on and the payload exceeds
 `[llm].tool_prompt_max_chars`, it is replaced by a structured summary

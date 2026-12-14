@@ -529,11 +529,14 @@ width instead of losing a fixed 260px rail on every screen.
   the next turn, regardless of `auto_compact_threshold_pct`).
 - **Tool trace on reload**: tool results stream live as bubbles during a
   turn and are persisted server-side (`chat_tool_events`, migration
-  `0032`; `GET /v1/chat/session/:sid/tool-events`). On session load
-  (`server-sync.js`) each event is attached to its turn and rendered as
-  a collapsible `ok/err · <tool name>` entry with the full payload in a
-  `<pre>` — the model only ever received the summarized copy
-  (`llm/tool_output.rs`).
+  `0032`; `GET /v1/chat/session/:sid/tool-events`). `chat_messages`
+  stores only the final assistant text, so tool calls and their results
+  live in the browser's local history plus those events. On session load
+  (`server-sync.js`) the merge keeps the local rows that carry
+  `tool_calls` and attaches each persisted event to its `tool_results`
+  entry, which is what `toolEntries` (`chat-messages-view.js`) renders.
+  Live and reloaded sessions therefore show the same per-tool block, and
+  the model only ever received the summarized copy (`llm/tool_output.rs`).
 - **Layout**: the conversation is not a framed panel. Turns flow on the
   page background inside one reading column (`--chat-read`, 60rem,
   applied by `.chat-messages > *` and by `#chat-form`), so the composer
@@ -973,24 +976,30 @@ with a tool that has no widget renderer has no widget inset, and so on.
   `chat-message--streaming`); on tool error
   `resolveToolBubble` collapses the entry eagerly so a failed
   tool trace does not stay expanded in front of the error prose.
-- **Per-entry layout**: `<icon> <name> <status> <caption>` — the
+- **Per-entry layout**: `<icon> <name> <duration> <caption>` — the
   caption is a human-readable one-liner produced by
   `describeTool` (chat.js). `get_datetime` shows the local
   timestamp; `caldav_list_events` shows the date range and count;
   `web_fetch` shows the URL; `wikipedia` shows the query; etc.
-  The args / result JSON live behind nested
-  `<details class="chat-tool-args">` and
-  `<details class="chat-tool-result">` toggles (Decision B) so
-  the user sees a clean line by default and dives into the
-  payload on demand.
+  `<duration>` is the `duration_ms` carried by the `tool_result`
+  SSE frame, rendered by `formatToolDuration`; it is absent when
+  the call never ran (denied, blocked, unknown tool). The args
+  JSON lives behind a nested
+  `<details class="chat-tool-args">` toggle and the payload is the
+  `<pre class="chat-tool-result">` body, so the user sees a clean
+  line by default and dives into the arguments on demand.
 - **Implementation**: the footer is a
   `<details class="chat-message__tools-summary">` lazily created
-  by `ensureToolsFooter` (chat.js); its body is a
-  `<div class="chat-message__tools-list">` that grows one
-  `<details class="chat-message__tool-entry">` per `tool_call`
-  SSE event. The entry carries `.chat-message__tool-usage` as a
-  back-compat alias so existing selectors (weather-widget
-  walk, sanity tests) keep matching. The footer survives the
+  by `ensureToolsFooter` (chat/tools.js); its body is a
+  `<div class="chat-message__tools-list">`. Each entry is the Vue
+  `ToolEntry` component mounted per `tool_call` SSE event into a
+  `<div class="chat-tool-entry-host">` by `mountToolEntry`
+  (vue-components.js), then updated in place by
+  `resolveToolBubble` through the host's `_view`. Live and
+  reloaded sessions therefore share one template: the same
+  component renders the entries restored from history by
+  `toolEntries` (chat-messages-view.js), so the two paths cannot
+  drift again. The footer survives the
   per-tick `innerHTML = ""` reset in `applyMarkdown` via the
   bubble's `_toolsFooterEl` tracker (mirroring `_weatherCards`).
 - **Visibility during tool runs**: while a tool call is in flight,
@@ -1020,8 +1029,8 @@ with a tool that has no widget renderer has no widget inset, and so on.
 
 #### 4.6.3 Widget inset
 
-- **Position**: the widget slot is a *sibling* of the tool trace
-  `<details class="chat-message__tool-usage">`, NOT a child of it.
+- **Position**: the widget slot is a *sibling* of the tool entry
+  `<div class="chat-tool-entry-host">`, NOT a child of it.
   Putting the card inside the `<details>` made it disappear the
   moment the user collapsed the tool summary (the card was the
   visible answer — losing it with the trace defeated the point of

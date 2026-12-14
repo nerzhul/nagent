@@ -13,10 +13,11 @@ import {
   safeNum,
   safeStr,
   sanitizeDenyReason,
+  formatToolDuration,
   toolIcon,
-  truncateSummary,
 } from "/static/chat/text.js";
 import { renderStoryPreviewCard } from "/static/chat/slash.js";
+import { mountToolEntry } from "/static/vue-components.js";
 
 const setStreamState = (...a) => chatRuntime.deps.setStreamState(...a);
 const enqueueTurn = (...a) => chatRuntime.deps.enqueueTurn(...a);
@@ -408,59 +409,28 @@ export function appendToolBubble(
 ) {
   if (assistantEl && id) {
     const existing = assistantEl.querySelector(
-      `details.chat-message__tool-entry[data-tool-id="${CSS.escape(id)}"]`,
+      `.chat-tool-entry-host[data-tool-id="${CSS.escape(id)}"]`,
     );
     if (existing) return existing;
   }
   const footer = ensureToolsFooter(assistantEl);
   const list = footer ? footer._listEl : null;
-  const entry = document.createElement("details");
-  entry.className = "chat-message__tool-entry chat-message__tool-usage";
+  const host = document.createElement("div");
+  host.className = "chat-tool-entry-host";
+  const view = mountToolEntry(host, {
+    id,
+    name,
+    args: args ?? {},
+    state: "pending",
+    caption: describeTool(name, args),
+    result: "…",
+    icon: toolIcon(name),
+    duration: null,
+  });
+  const entry = view ? host : null;
+  if (!entry) return null;
   entry.dataset.toolId = id;
   entry.dataset.toolName = name;
-  entry.dataset.state = "pending";
-  entry.open = false;
-
-  const summary = document.createElement("summary");
-  const icon = document.createElement("span");
-  icon.className = "chat-tool-icon";
-  icon.textContent = toolIcon(name);
-  const nameEl = document.createElement("span");
-  nameEl.className = "chat-tool-name";
-  nameEl.textContent = name;
-  const statusEl = document.createElement("span");
-  statusEl.className = "chat-tool-status";
-  statusEl.textContent = "⏳";
-  const captionEl = document.createElement("span");
-  captionEl.className = "chat-tool-caption";
-  captionEl.textContent = describeTool(name, args);
-  summary.appendChild(icon);
-  summary.appendChild(nameEl);
-  summary.appendChild(statusEl);
-  summary.appendChild(captionEl);
-  entry.appendChild(summary);
-
-  const body = document.createElement("div");
-  body.className = "chat-tool-body";
-  const argsDetails = document.createElement("details");
-  argsDetails.className = "chat-tool-args";
-  const argsSummary = document.createElement("summary");
-  argsSummary.textContent = "Arguments";
-  argsDetails.appendChild(argsSummary);
-  const argsPre = document.createElement("pre");
-  argsPre.textContent = JSON.stringify(args ?? {}, null, 2);
-  argsDetails.appendChild(argsPre);
-  body.appendChild(argsDetails);
-  const resultDetails = document.createElement("details");
-  resultDetails.className = "chat-tool-result";
-  const resultSummary = document.createElement("summary");
-  resultSummary.textContent = "Result";
-  resultDetails.appendChild(resultSummary);
-  const resultPre = document.createElement("pre");
-  resultPre.textContent = "…";
-  resultDetails.appendChild(resultPre);
-  body.appendChild(resultDetails);
-  entry.appendChild(body);
 
   if (list) {
     list.appendChild(entry);
@@ -474,10 +444,8 @@ export function appendToolBubble(
   } else {
     messagesEl().appendChild(entry);
   }
-  entry._resultPre = resultPre;
-  entry._captionEl = captionEl;
-  entry._statusEl = statusEl;
-  entry._argsPre = argsPre;
+  entry._view = view;
+  entry._args = args ?? {};
 
   if (assistantEl && !assistantEl._toolUsageEls) {
     assistantEl._toolUsageEls = [];
@@ -523,46 +491,35 @@ export function appendToolBubble(
   return entry;
 }
 
+function toolEntryState({ ok, needs_approval, prompt, decision }) {
+  if (needs_approval && !decision) return "needs-approval";
+  if (decision === "deny") return "denied";
+  if (decision === "always") return "approved-always";
+  if (decision === "permanent") return "approved-permanent";
+  return ok ? "approved" : "errored";
+}
+
 export function resolveToolBubble(
   sessionId,
-  { id, name, ok, summary, content, needs_approval, prompt, decision = null },
+  { id, name, ok, summary, content, needs_approval, prompt, decision = null, duration_ms = null },
 ) {
   const entries = id
-    ? messagesEl().querySelectorAll(
-        `details.chat-message__tool-entry[data-tool-id="${CSS.escape(id)}"], ` +
-        `details.chat-message__tool-usage[data-tool-id="${CSS.escape(id)}"]`,
-      )
+    ? messagesEl().querySelectorAll(`[data-tool-id="${CSS.escape(id)}"]`)
     : [];
   for (const entry of entries) {
-    const div = entry; 
-    const statusEl = entry._statusEl || entry.querySelector(".chat-tool-status");
-    const captionEl = entry._captionEl || entry.querySelector(".chat-tool-caption");
-    const resultPre = entry._resultPre || entry.querySelector(".chat-tool-result pre");
-    if (resultPre) resultPre.textContent = String(content ?? "");
-    if (statusEl) {
-      if (needs_approval) {
-        statusEl.textContent = "⚠ Autorisation requise";
-      } else if (ok) {
-        statusEl.textContent = `✓ ${truncateSummary(summary)}`;
-      } else {
-        statusEl.textContent = `⚠ ${truncateSummary(summary)}`;
-      }
-    }
-    if (captionEl) {
-      captionEl.textContent = describeTool(name, guessArgs(entry), summary);
-    }
-
+    const view = entry._view;
+    const args = entry._args ?? guessArgs(entry);
     const priorDecision = entry.dataset.decision || decision;
-    if (needs_approval && !priorDecision) {
-      entry.dataset.state = "needs-approval";
-    } else if (priorDecision === "deny") {
-      entry.dataset.state = "denied";
-    } else if (priorDecision === "always") {
-      entry.dataset.state = "approved-always";
-    } else if (priorDecision === "permanent") {
-      entry.dataset.state = "approved-permanent";
-    } else {
-      entry.dataset.state = ok ? "approved" : "errored";
+    const nextState = toolEntryState({ ok, needs_approval, prompt, decision: priorDecision });
+    entry.dataset.state = nextState;
+    if (view) {
+      view.update({
+        args: args ?? {},
+        state: nextState,
+        caption: describeTool(name, args, summary),
+        result: String(content ?? ""),
+        duration: Number.isFinite(duration_ms) ? formatToolDuration(duration_ms) : null,
+      });
     }
 
     if (needs_approval && prompt && !priorDecision) {
@@ -572,16 +529,13 @@ export function resolveToolBubble(
           toolCallId: id,
           toolName: name,
           prompt,
-          args: guessArgs(entry),
+          args,
         });
       }
-    } else {
-      if (!ok) {
-        entry.open = false;
-        const assistantEl = findAssistantBubble(entry);
-        if (assistantEl?.classList?.contains("chat-message--tool-pending")) {
-          setAssistantToolPending(assistantEl, false);
-        }
+    } else if (!ok) {
+      const assistantEl = findAssistantBubble(entry);
+      if (assistantEl?.classList?.contains("chat-message--tool-pending")) {
+        setAssistantToolPending(assistantEl, false);
       }
     }
     scrollMessagesToBottom();
@@ -592,7 +546,7 @@ export function resolveToolBubble(
         if (data) {
           const mode = detectWeatherMode(data);
 
-          renderWeatherWidget(div, data, mode);
+          renderWeatherWidget(entry, data, mode);
           const inf = inflight();
           if (inf && inf.sessionId === sessionId) {
             inf.weatherFinalizeEl = entry;
@@ -610,7 +564,7 @@ export function resolveToolBubble(
       try {
         const parsed = JSON.parse(content);
         if (parsed && parsed.data && parsed.data.preview === true) {
-          renderStoryPreviewCard(div, parsed.data);
+          renderStoryPreviewCard(entry, parsed.data);
         }
       } catch (e) {
         console.warn("story preview render failed:", e);
@@ -627,6 +581,7 @@ export function resolveToolBubble(
     needs_approval: needs_approval === true,
     prompt: needs_approval ? prompt || null : null,
     decision: (entries[0] && entries[0].dataset.decision) || decision || undefined,
+    duration_ms: Number.isFinite(duration_ms) ? duration_ms : undefined,
   });
   if (sessionId) {
     const h = loadHistory(sessionId);
@@ -639,6 +594,7 @@ export function resolveToolBubble(
       needs_approval: needs_approval === true,
       prompt: needs_approval ? prompt || null : null,
       decision: (entries[0] && entries[0].dataset.decision) || decision || undefined,
+      duration_ms: Number.isFinite(duration_ms) ? duration_ms : undefined,
       ts: Date.now(),
     };
     const idx = id
@@ -694,8 +650,7 @@ export function sendPermissionDecision(toolCallId, toolName, kind, reason = null
   } else return;
 
   const entry = messagesEl().querySelector(
-    `.chat-message__tool-entry[data-tool-id="${CSS.escape(toolCallId)}"], ` +
-    `.chat-message__tool-usage[data-tool-id="${CSS.escape(toolCallId)}"]`,
+    `.chat-tool-entry-host[data-tool-id="${CSS.escape(toolCallId)}"]`,
   );
   if (entry) {
     entry.dataset.decision = kind === "allow" ? "allow"
@@ -740,9 +695,7 @@ export function applyRoundPaused(evt) {
       .querySelectorAll('.chat-message__tool-entry[data-state="pending"]')
       .forEach((entry) => {
         entry.dataset.state = "cancelled";
-        const statusEl = entry._statusEl
-          || entry.querySelector(".chat-tool-status");
-        if (statusEl) statusEl.textContent = "⏸ interrompu (round en pause)";
+        entry._view?.update({ state: "cancelled", caption: "⏸ interrompu (round en pause)" });
       });
     updateToolsSummaryLabel(streamingAssistant._toolsFooterEl);
   }
@@ -777,7 +730,7 @@ export function clearRoundPaused() {
 export function renderWeatherWidget(parentEl, data, mode) {
   if (!parentEl || !messagesEl().contains(parentEl)) return null;
 
-  const details = parentEl.closest("details.chat-message__tool-usage")
+  const details = parentEl.closest(".chat-tool-entry-host")
     || parentEl.closest("details.chat-message__tool-entry")
     || parentEl.closest(".chat-tool-bubble");
   const assistantEl = details?.parentElement?.closest(".chat-assistant");
@@ -1000,7 +953,7 @@ export function finalizeAssistantForToolResult(toolBubble, assistantEl) {
 
   const keep = new Set();
   for (const child of Array.from(assistantEl.children)) {
-    if (child.classList?.contains("chat-message__tool-usage")
+    if (child.classList?.contains("chat-tool-entry-host")
         || child.classList?.contains("chat-weather-card")
         || child.classList?.contains("chat-message-replay")) {
       keep.add(child);

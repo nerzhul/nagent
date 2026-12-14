@@ -1,5 +1,6 @@
 import {
   createApp,
+  h,
   reactive,
   ref,
   computed,
@@ -187,17 +188,17 @@ export const ToolEntry = {
     },
   },
   template: `
-    <details class="chat-message__tool-entry chat-message__tool-usage"
+    <details class="chat-message__tool-entry chat-tool-event"
              :data-tool-id="entry.id" :data-state="entry.state">
       <summary>
         <span class="chat-tool-icon">{{ entry.icon }}</span>
         <span class="chat-tool-name">{{ entry.name }}</span>
-        <span class="chat-tool-status">{{ entry.status }}</span>
+        <span v-if="entry.duration" class="chat-tool-duration">{{ entry.duration }}</span>
         <span class="chat-tool-caption">{{ entry.caption }}</span>
       </summary>
       <div class="chat-tool-body">
         <details class="chat-tool-args"><summary>Arguments</summary><pre>{{ argsJson }}</pre></details>
-        <details class="chat-tool-result"><summary>Result</summary><pre>{{ entry.result }}</pre></details>
+        <pre class="chat-tool-result">{{ entry.result }}</pre>
       </div>
     </details>`,
 };
@@ -936,6 +937,24 @@ export function enhanceAll(root) {
   for (const sel of scope.querySelectorAll("select")) {
     mountCombo(sel, { filter: true });
   }
+}
+
+export function mountToolEntry(el, entry) {
+  if (!el) return null;
+  const state = reactive({ entry: { ...entry } });
+  const app = createApp({
+    setup: () => () => h(ToolEntry, { entry: state.entry }),
+  });
+  app.mount(el);
+  return {
+    el,
+    update(patch) {
+      Object.assign(state.entry, patch);
+    },
+    unmount() {
+      app.unmount();
+    },
+  };
 }
 
 mountDialogHost();

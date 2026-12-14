@@ -249,30 +249,37 @@ async fn summarize_history(
     if text.is_empty() { None } else { Some(text) }
 }
 
+/// One tool outcome awaiting persistence. `content_full` is what streamed
+/// to the UI, `content_llm` is what entered the prompt.
+struct ToolEventDraft<'a> {
+    tool_call_id: &'a str,
+    name: &'a str,
+    ok: bool,
+    content_full: &'a str,
+    content_llm: &'a str,
+    duration_ms: Option<u64>,
+}
+
 /// Best-effort persistence of one tool result into `chat_tool_events`
-/// (migration `0032`): `content_full` is what streamed to the UI,
-/// `content_llm` is what entered the prompt. Failures are logged, never
-/// fail the turn; without a bound session the event is dropped (the UI
-/// still saw it live over SSE).
+/// (migration `0032`). Failures are logged, never fail the turn; without
+/// a bound session the event is dropped (the UI still saw it live over
+/// SSE).
 async fn persist_tool_event(
     store: &Option<nagent_db::chat_tool_events::ScopedChatToolEvents>,
     chat_session_id: Option<uuid::Uuid>,
-    tool_call_id: &str,
-    name: &str,
-    ok: bool,
-    content_full: &str,
-    content_llm: &str,
+    draft: ToolEventDraft<'_>,
 ) {
     let (Some(store), Some(sid)) = (store, chat_session_id) else {
         return;
     };
     let ev = nagent_db::chat_tool_events::NewToolEvent {
         id: uuid::Uuid::new_v4(),
-        tool_call_id: tool_call_id.to_string(),
-        name: name.to_string(),
-        ok,
-        content_full: content_full.to_string(),
-        content_llm: content_llm.to_string(),
+        tool_call_id: draft.tool_call_id.to_string(),
+        name: draft.name.to_string(),
+        ok: draft.ok,
+        content_full: draft.content_full.to_string(),
+        content_llm: draft.content_llm.to_string(),
+        duration_ms: draft.duration_ms.map(|ms| ms as i64),
     };
     if let Err(e) = store.append(sid, ev).await {
         warn!(error = %e, "tool loop: failed to persist tool event");
@@ -985,17 +992,21 @@ pub(crate) async fn run_tool_loop(
                             "<unknown>",
                             false,
                             &payload,
+                            None,
                         ))))
                         .await;
                     let llm_content = llm_visible_tool_content("<unknown>", &payload, &llm_cfg);
                     persist_tool_event(
                         &chat_tool_events,
                         chat_session_id,
-                        &tc.id,
-                        "<unknown>",
-                        false,
-                        &payload,
-                        &llm_content,
+                        ToolEventDraft {
+                            tool_call_id: &tc.id,
+                            name: "<unknown>",
+                            ok: false,
+                            content_full: &payload,
+                            content_llm: &llm_content,
+                            duration_ms: None,
+                        },
                     )
                     .await;
                     messages.push(json!({
@@ -1074,18 +1085,21 @@ pub(crate) async fn run_tool_loop(
                 );
                 let _ = tx
                     .send(Ok(Bytes::from(sse_tool_result_event(
-                        &tc.id, &name, false, &payload,
+                        &tc.id, &name, false, &payload, None,
                     ))))
                     .await;
                 let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
                 persist_tool_event(
                     &chat_tool_events,
                     chat_session_id,
-                    &tc.id,
-                    &name,
-                    false,
-                    &payload,
-                    &llm_content,
+                    ToolEventDraft {
+                        tool_call_id: &tc.id,
+                        name: &name,
+                        ok: false,
+                        content_full: &payload,
+                        content_llm: &llm_content,
+                        duration_ms: None,
+                    },
                 )
                 .await;
                 messages.push(json!({
@@ -1263,11 +1277,14 @@ pub(crate) async fn run_tool_loop(
                             persist_tool_event(
                                 &chat_tool_events,
                                 chat_session_id,
-                                &tc.id,
-                                &name,
-                                false,
-                                &wait_message,
-                                &llm_content,
+                                ToolEventDraft {
+                                    tool_call_id: &tc.id,
+                                    name: &name,
+                                    ok: false,
+                                    content_full: &wait_message,
+                                    content_llm: &llm_content,
+                                    duration_ms: None,
+                                },
                             )
                             .await;
                             messages.push(json!({
@@ -1350,18 +1367,25 @@ pub(crate) async fn run_tool_loop(
                     }
                     let _ = tx
                         .send(Ok(Bytes::from(sse_tool_result_event(
-                            &tc.id, &name, ok, &payload,
+                            &tc.id,
+                            &name,
+                            ok,
+                            &payload,
+                            Some(dispatch_ms),
                         ))))
                         .await;
                     let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
                     persist_tool_event(
                         &chat_tool_events,
                         chat_session_id,
-                        &tc.id,
-                        &name,
-                        ok,
-                        &payload,
-                        &llm_content,
+                        ToolEventDraft {
+                            tool_call_id: &tc.id,
+                            name: &name,
+                            ok,
+                            content_full: &payload,
+                            content_llm: &llm_content,
+                            duration_ms: Some(dispatch_ms),
+                        },
                     )
                     .await;
                     messages.push(json!({
@@ -1442,18 +1466,21 @@ pub(crate) async fn run_tool_loop(
                     }
                     let _ = tx
                         .send(Ok(Bytes::from(sse_tool_result_event(
-                            &tc.id, &name, false, &payload,
+                            &tc.id, &name, false, &payload, None,
                         ))))
                         .await;
                     let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
                     persist_tool_event(
                         &chat_tool_events,
                         chat_session_id,
-                        &tc.id,
-                        &name,
-                        false,
-                        &payload,
-                        &llm_content,
+                        ToolEventDraft {
+                            tool_call_id: &tc.id,
+                            name: &name,
+                            ok: false,
+                            content_full: &payload,
+                            content_llm: &llm_content,
+                            duration_ms: None,
+                        },
                     )
                     .await;
                     messages.push(json!({

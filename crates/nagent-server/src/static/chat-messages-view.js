@@ -18,7 +18,7 @@ import {
   buildWeatherCard,
 } from "/static/chat/tools.js";
 import { renderStoryPreviewCard } from "/static/chat/slash.js";
-import { toolIcon, truncateSummary, detectWeatherMode } from "/static/chat/text.js";
+import { toolIcon, detectWeatherMode, formatToolDuration } from "/static/chat/text.js";
 
 let hostEl = null;
 let savedVoiceGraph = null;
@@ -45,11 +45,7 @@ function toolEntries(m) {
     const r = results[id] || null;
     const decision = (r && r.decision) || null;
     let state = "pending";
-    let status = "⏳";
     if (r) {
-      if (r.needs_approval && !decision) status = "⚠ Autorisation requise";
-      else if (r.ok) status = `✓ ${truncateSummary(r.summary)}`;
-      else status = `⚠ ${truncateSummary(r.summary)}`;
       if (r.needs_approval && !decision) state = "needs-approval";
       else if (decision === "deny") state = "denied";
       else if (decision === "always") state = "approved-always";
@@ -61,13 +57,13 @@ function toolEntries(m) {
       name,
       args,
       state,
-      status,
       caption: describeTool(name, args, r ? r.summary : undefined),
       result: r ? String(r.content ?? "") : "…",
       icon: toolIcon(name),
       needsApproval: !!(r && r.needs_approval),
       decision,
       prompt: (r && r.prompt) || null,
+      duration: r && typeof r.duration_ms === "number" ? formatToolDuration(r.duration_ms) : null,
     };
   });
 }
@@ -271,10 +267,6 @@ const MessagesView = {
                          :url="safeHttpsUrl(m.linkPreview.final_url || m.linkPreview.url) || ''" />
         <template v-if="m.role === 'assistant'">
           <ToolsFooter v-if="toolEntries(m).length > 0" :entries="toolEntries(m)" />
-          <details v-for="te in (m.toolEvents || [])" :key="te.id" class="chat-tool-event">
-            <summary>{{ te.ok ? "ok" : "err" }} · {{ te.name }}</summary>
-            <pre>{{ te.content_full }}</pre>
-          </details>
           <ApprovalCard v-for="c in approvalCards(m)" :key="c.toolCallId" v-bind="c" />
           <WeatherCard v-for="(w, i) in weatherWidgets(m)" :key="'w' + i" :data="w.data" :mode="w.mode" />
           <StoryPreviewCard v-for="(s, i) in storyPreviews(m)" :key="'s' + i" :data="s" />

@@ -332,7 +332,16 @@ pub(crate) fn sse_tool_call_event(id: &str, name: &str, arguments: &str, index: 
     format!("event: tool_call\ndata: {payload}\n\n")
 }
 
-pub(crate) fn sse_tool_result_event(id: &str, name: &str, ok: bool, payload: &str) -> String {
+/// `duration_ms` is the wall-clock time spent inside `Agent::invoke`, or
+/// `None` when no dispatch happened (refused, denied, blocked, unknown
+/// tool). The UI renders it next to the tool name.
+pub(crate) fn sse_tool_result_event(
+    id: &str,
+    name: &str,
+    ok: bool,
+    payload: &str,
+    duration_ms: Option<u64>,
+) -> String {
     let summary = if ok {
         // Pull a short "summary" out of the JSON payload when
         // possible so the bubble can show something more useful than
@@ -351,6 +360,7 @@ pub(crate) fn sse_tool_result_event(id: &str, name: &str, ok: bool, payload: &st
         "ok": ok,
         "summary": summary,
         "content": payload,
+        "duration_ms": duration_ms,
     });
     format!("event: tool_result\ndata: {payload_json}\n\n")
 }
@@ -495,6 +505,32 @@ mod tests {
             name: name.map(str::to_owned),
             arguments: "{}".into(),
         }
+    }
+
+    #[test]
+    fn tool_result_event_carries_dispatch_duration_for_the_ui() {
+        let frame = sse_tool_result_event("call_1", "local_exec", true, "{}", Some(1234));
+        let payload: Value = serde_json::from_str(
+            frame
+                .lines()
+                .find_map(|l| l.strip_prefix("data: "))
+                .expect("data line"),
+        )
+        .expect("valid json payload");
+        assert_eq!(payload["duration_ms"], 1234);
+
+        let no_dispatch = sse_tool_result_event("call_2", "<denied>", false, "{}", None);
+        let payload: Value = serde_json::from_str(
+            no_dispatch
+                .lines()
+                .find_map(|l| l.strip_prefix("data: "))
+                .expect("data line"),
+        )
+        .expect("valid json payload");
+        assert!(
+            payload["duration_ms"].is_null(),
+            "a refused call ran nothing and must not claim a duration"
+        );
     }
 
     #[test]

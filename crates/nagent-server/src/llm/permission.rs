@@ -898,15 +898,18 @@ pub(crate) async fn run_permission_intercept(
                 ctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
             }
             ctx.record_invocation(&pending.tool_name);
+            let dispatch_started = std::time::Instant::now();
             let (ok, payload) = match agent.invoke(&ctx, pending.args.clone()).await {
                 Ok(s) => (true, s),
                 Err(e) => (false, format!("[error] {e}")),
             };
+            let dispatch_ms = dispatch_started.elapsed().as_millis() as u64;
             frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_result_event(
                 &tool_call_id,
                 &pending.tool_name,
                 ok,
                 &payload,
+                Some(dispatch_ms),
             )));
             splice_tool_result(
                 new_messages,
@@ -1016,6 +1019,7 @@ pub(crate) async fn run_permission_intercept(
                 "<denied>",
                 false,
                 &deny_msg,
+                None,
             )));
             splice_tool_result(new_messages, &tool_call_id, None, json!(deny_msg));
             ensure_servable_tail(new_messages);

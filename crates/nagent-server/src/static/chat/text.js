@@ -115,6 +115,13 @@ export function truncateSummary(s) {
   const str = String(s);
   return str.length > 120 ? str.slice(0, 117) + "…" : str;
 }
+export function formatToolDuration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, "0")}s`;
+}
 export function detectBrowserTimezone() {
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;

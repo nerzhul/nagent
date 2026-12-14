@@ -1183,8 +1183,12 @@ select, input[type="checkbox"] {
   border-style: dashed;
 }
 
+.chat-tool-entry-host {
+  display: block;
+}
+
 .chat-tool-event {
-  margin-top: 0.35rem;
+  margin: 0.35rem 0.4rem 0;
   font-size: 0.75rem;
   color: var(--fg-mute);
 }
@@ -1202,6 +1206,10 @@ select, input[type="checkbox"] {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.4rem 0.5rem;
+}
+
+.chat-tool-result {
+  margin: 0;
 }
 
 
@@ -2445,20 +2453,28 @@ select, input[type="checkbox"] {
   color: var(--fg-mute);
   font-weight: 400;
 }
+.chat-tool-duration {
+  flex: 0 0 auto;
+  padding: 0 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--fg-mute);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
 .chat-tool-body {
   padding: 0.25rem 0.4rem 0.4rem 1.6rem;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
 }
-.chat-tool-args,
-.chat-tool-result {
+.chat-tool-args {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-elev);
 }
-.chat-tool-args > summary,
-.chat-tool-result > summary {
+.chat-tool-args > summary {
   list-style: none;
   cursor: pointer;
   padding: 0.2rem 0.45rem;
@@ -2467,12 +2483,10 @@ select, input[type="checkbox"] {
   font-family: var(--font-mono);
   user-select: none;
 }
-.chat-tool-args > summary::-webkit-details-marker,
-.chat-tool-result > summary::-webkit-details-marker {
+.chat-tool-args > summary::-webkit-details-marker {
   display: none;
 }
-.chat-tool-args pre,
-.chat-tool-result pre {
+.chat-tool-args pre {
   margin: 0;
   padding: 0.4rem 0.6rem;
   max-height: 12rem;
