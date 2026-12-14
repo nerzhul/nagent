@@ -348,7 +348,7 @@ export function ensureToolsFooter(assistantEl) {
   if (footer && footer.isConnected) return footer;
   footer = document.createElement("details");
   footer.className = "chat-message__tools-summary";
-  footer.open = true;
+  footer.open = false;
   const summary = document.createElement("summary");
   const icon = document.createElement("span");
   icon.className = "chat-message__tools-icon";

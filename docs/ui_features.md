@@ -1236,19 +1236,20 @@ with a tool that has no widget renderer has no widget inset, and so on.
 - During a tool run the reasoning pill stays visible (CSS
   exemption in `.chat-message--tool-pending`) and is force-collapsed
   so it does not dominate the bubble.
-- **Persistence**: the trace is stored on the in-memory message record
-  (`reasoning` field, plus `reasoningMs` for the pill duration) in the
-  per-page cache of `chat-sessions.js` — never in localStorage. The
-  server keeps only the visible answer in `chat_messages` (the proxy
-  persists the assistant turn with `reasoning = None`; the
-  `chat_messages.reasoning` column from migration 0017 stays available
-  for the explicit append API but the streaming path does not fill
-  it), so after a full page reload the pill degrades to a plain
-  collapsed trace-less bubble; within a page lifetime
-  `chat/messages.js` carries the fields through the tool-round merge
-  and `loadSessionIntoStore` → the view's `v-for` re-creates the same
-  collapsed pill. The `reasoning` field is omitted from the JSON when
-  empty so older rows keep their shape.
+- **Persistence**: the tool loop splits a finished turn before
+  persisting it (plan `1797985400000`): rounds that ended with a tool
+  dispatch are narration — for chat templates without a think channel
+  the model writes its thinking in the content channel — and the
+  final round is the answer. `content` gets the answer only; the
+  narration lands in `chat_messages.reasoning` (the column from
+  migration 0017), so after a reload the bubble renders a collapsed
+  reasoning pill plus the clean answer instead of one concatenated
+  wall. The live stream reflows the same way at finish: narration
+  moves into a settled pill, the final round stays as visible
+  content, and the tool trace stays collapsed behind its "N tools
+  used" summary. `reasoningMs` (pill duration) stays in the per-page
+  cache of `chat-sessions.js`; the `reasoning` field is omitted from
+  the JSON when empty so older rows keep their shape.
 - **Not re-sent to the LLM**: `toWireMessages` (chat-fork-core.js)
   projects history onto `{role, content, tool_calls?}` only — the
   reasoning trace is a display/export artifact, never part of the

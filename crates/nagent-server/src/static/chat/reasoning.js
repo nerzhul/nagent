@@ -1,4 +1,3 @@
-import { nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { expandReasoningByDefault } from "/static/chat/reasoning-prefs.js";
 
 export const THINKING_LABEL = "Thinking…";
@@ -143,30 +142,28 @@ export function createLiveReasoningBlock(startedAt) {
 
 export function mountSettledReasoning(hostEl, text, durationMs) {
   if (!hostEl || !text) return null;
-  nextTick(() => {
-    const details = document.createElement("details");
-    details.className = "chat-message__reasoning";
-    details.dataset.live = "false";
-    const summary = document.createElement("summary");
-    const icon = document.createElement("span");
-    icon.className = "rz__icon";
-    icon.setAttribute("aria-hidden", "true");
-    icon.appendChild(sparkleIcon());
-    const label = document.createElement("span");
-    label.className = "rz__label";
-    label.textContent = settledReasoningLabel(durationMs);
-    const chev = document.createElement("span");
-    chev.className = "rz__chev";
-    chev.setAttribute("aria-hidden", "true");
-    chev.textContent = "›";
-    summary.append(icon, label, chev);
-    const body = document.createElement("div");
-    body.className = "chat-message__reasoning-body";
-    body.tabIndex = 0;
-    body.setAttribute("aria-label", "Model reasoning");
-    body.textContent = text;
-    details.append(summary, body);
-    hostEl.insertBefore(details, hostEl.firstChild);
-  });
-  return null;
+  const details = document.createElement("details");
+  details.className = "chat-message__reasoning";
+  details.dataset.live = "false";
+  const summary = document.createElement("summary");
+  const icon = document.createElement("span");
+  icon.className = "rz__icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.appendChild(sparkleIcon());
+  const label = document.createElement("span");
+  label.className = "rz__label";
+  label.textContent = settledReasoningLabel(durationMs);
+  const chev = document.createElement("span");
+  chev.className = "rz__chev";
+  chev.setAttribute("aria-hidden", "true");
+  chev.textContent = "›";
+  summary.append(icon, label, chev);
+  const body = document.createElement("div");
+  body.className = "chat-message__reasoning-body";
+  body.tabIndex = 0;
+  body.setAttribute("aria-label", "Model reasoning");
+  body.textContent = text;
+  details.append(summary, body);
+  hostEl.insertBefore(details, hostEl.firstChild);
+  return details;
 }

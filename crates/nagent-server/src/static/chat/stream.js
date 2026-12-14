@@ -19,7 +19,7 @@ import { refreshExportMenuVisibility } from "/static/chat/session-export.js";
 import { chatSessionsReady } from "/static/chat/sessions.js";
 import { toWireMessages } from "/static/chat-fork-core.js";
 import { getTtsSettings, sanitizeForTts } from "/static/chat/tts.js";
-import { createLiveReasoningBlock } from "/static/chat/reasoning.js";
+import { createLiveReasoningBlock, mountSettledReasoning } from "/static/chat/reasoning.js";
 import { currentSandboxIdForSend } from "/static/sandboxes-view.js";
 import { clearContextUsage, setContextUsage } from "/static/chat/context-pill.js";
 
@@ -166,6 +166,14 @@ export async function streamReply(sessionId, userText, opts = {}) {
 
   let accumulated = "";
   let accumulatedReasoning = "";
+  // Per-round visible content: models whose template has no think
+  // channel narrate in the content channel between tool rounds. The
+  // rounds are kept apart so the finish path can move the narration
+  // into the reasoning pill and keep only the final round as the
+  // visible answer (matching the server-side split).
+  const roundContents = [];
+  let currentRound = "";
+  let reflowNarration = null;
   let savedServerMessageId = null;
 
   let reasoningTrace = null;
@@ -221,6 +229,8 @@ export async function streamReply(sessionId, userText, opts = {}) {
             try {
               const evt = JSON.parse(dataPayload.trim());
               appendToolBubble(sessionId, evt, assistantEl);
+              roundContents.push(currentRound);
+              currentRound = "";
               setStreamState({ text: `Working…`, cls: "connecting" });
             } catch (e) {
               console.warn("tool_call parse failed:", e, dataPayload);
@@ -333,6 +343,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
               setStreamState({ text: "Streaming…", cls: "connecting" });
             }
             accumulated += contentDelta;
+            currentRound += contentDelta;
             scheduleMarkdownRender(assistantEl, () => accumulated);
             scrollMessagesToBottom();
             if (tts) tts.feed(sanitizeForTts(contentDelta));
@@ -342,6 +353,35 @@ export async function streamReply(sessionId, userText, opts = {}) {
     }
     finalSource = accumulated;
     if (reasoningTrace) reasoningTrace.finish();
+    // Narration-in-content models: rounds that ended with tool calls
+    // are thinking narration, not the answer. Move them into the
+    // reasoning pill and keep only the final round visible, so the
+    // live bubble matches what the server persists and what a reload
+    // renders.
+    if (
+      roundContents.length > 1 &&
+      (roundContents[roundContents.length - 1] ?? "").trim().length > 0
+    ) {
+      const narration = roundContents
+        .slice(0, -1)
+        .filter((r) => r.trim().length > 0)
+        .join("\n\n");
+      if (narration.trim().length > 0) {
+        const answer = roundContents[roundContents.length - 1];
+        const pill = mountSettledReasoning(
+          assistantEl,
+          narration,
+          Math.max(0, Date.now() - streamStartedAt),
+        );
+        if (pill) {
+          reflowNarration = narration;
+          finalSource = answer;
+          accumulated = answer;
+          assistantEl._reasoningEl = pill;
+          chatRuntime.deps.applyMarkdown?.(assistantEl, finalSource);
+        }
+      }
+    }
     if (finalSource.length === 0 && accumulatedReasoning.length > 0) {
       finalSource = "[reasoning only — no answer received]";
       const note = document.createElement("p");
@@ -413,7 +453,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
       ts: Date.now(),
       model,
       version: 1,
-      reasoning: accumulatedReasoning ? accumulatedReasoning : undefined,
+      reasoning: reflowNarration ?? (accumulatedReasoning ? accumulatedReasoning : undefined),
       reasoningMs,
     });
     saveHistory(targetSessionId, h);

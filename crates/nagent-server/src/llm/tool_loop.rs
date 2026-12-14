@@ -380,6 +380,7 @@ pub(crate) async fn run_tool_loop(
     // Persisted as the assistant message; using only the last round's
     // text truncated the beginning of multi-round answers on reload.
     let mut turn_assistant_text = String::new();
+    let mut round_texts: Vec<String> = Vec::new();
     info!(
         "tool loop: starting (max_rounds={max_rounds}, \
          max_auto_continues={max_auto_continues})"
@@ -609,6 +610,7 @@ pub(crate) async fn run_tool_loop(
             }
         };
         turn_assistant_text.push_str(&outcome.assistant_text);
+        round_texts.push(outcome.assistant_text.clone());
 
         // Plan 1796156438437: what the upstream produced this round —
         // finish_reason, reasoning size, assistant text and every
@@ -864,15 +866,13 @@ pub(crate) async fn run_tool_loop(
                     .get("model")
                     .and_then(|m| m.as_str())
                     .map(str::to_string);
+                let (content, reasoning) = split_persisted_turn(&round_texts, &turn_assistant_text);
                 let msg = nagent_db::chat_messages::NewMessage {
                     id: uuid::Uuid::new_v4(),
                     role: "assistant".to_string(),
-                    content: persisted_assistant_text(
-                        &turn_assistant_text,
-                        &outcome.assistant_text,
-                    ),
+                    content,
                     model,
-                    reasoning: None,
+                    reasoning,
                 };
                 match scoped.append_or_get(sid, msg).await {
                     Ok(rec) => {
@@ -1677,12 +1677,35 @@ fn suggest_similar_tool_names(agents: &AgentRegistry, name: &str) -> Vec<String>
 /// accumulated. Persisting only the last round truncated the beginning
 /// of answers that had tool rounds with visible text, so a page reload
 /// showed a message starting mid-sentence.
-fn persisted_assistant_text(turn_text: &str, last_round_text: &str) -> String {
-    if turn_text.is_empty() {
-        last_round_text.to_string()
-    } else {
-        turn_text.to_string()
+/// Split a finished turn into the persisted visible answer and the
+/// persisted reasoning trace (plan `1797985400000`): rounds that
+/// ended with a tool dispatch are narration — for chat templates
+/// without a think channel the model writes its thinking in the
+/// content channel — while the final round is the answer. Persisting
+/// the concatenation left a wall of narration in the bubble;
+/// persisting only the last round truncated turns whose answer text
+/// started in an earlier round.
+fn split_persisted_turn(round_texts: &[String], turn_text: &str) -> (String, Option<String>) {
+    let Some(answer) = round_texts.last() else {
+        return (turn_text.to_string(), None);
+    };
+    if answer.trim().is_empty() {
+        return (turn_text.to_string(), None);
     }
+    let narration = round_texts[..round_texts.len() - 1]
+        .iter()
+        .filter(|s| !s.trim().is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    (
+        answer.clone(),
+        if narration.trim().is_empty() {
+            None
+        } else {
+            Some(narration)
+        },
+    )
 }
 
 fn history_tool_call_names(messages: Option<&Value>) -> Vec<String> {
@@ -1716,19 +1739,39 @@ mod tests {
     use nagent_agents::agents::{Agent, AgentError};
 
     #[test]
-    fn persisted_assistant_text_prefers_the_whole_turn_over_the_last_round() {
+    fn split_persisted_turn_moves_narration_to_reasoning() {
+        let rounds = vec![
+            "Je lis les fichiers clés.".to_string(),
+            "J'ai toute la structure.".to_string(),
+            "Voici une recette de tarte aux poires 🍐".to_string(),
+        ];
+        let (content, reasoning) = split_persisted_turn(&rounds, &rounds.concat());
+        assert_eq!(content, "Voici une recette de tarte aux poires 🍐");
         assert_eq!(
-            persisted_assistant_text(
-                "Voici une recette de tarte aux poires 🍐",
-                "de tarte aux poires 🍐"
-            ),
-            "Voici une recette de tarte aux poires 🍐"
+            reasoning.as_deref(),
+            Some("Je lis les fichiers clés.\n\nJ'ai toute la structure.")
         );
     }
 
     #[test]
-    fn persisted_assistant_text_falls_back_to_last_round_when_turn_is_empty() {
-        assert_eq!(persisted_assistant_text("", "last round"), "last round");
+    fn split_persisted_turn_keeps_a_single_round_answer_clean() {
+        let rounds = vec!["Réponse finale".to_string()];
+        let (content, reasoning) = split_persisted_turn(&rounds, "Réponse finale");
+        assert_eq!(content, "Réponse finale");
+        assert_eq!(reasoning, None);
+    }
+
+    #[test]
+    fn split_persisted_turn_falls_back_to_the_whole_turn() {
+        assert_eq!(
+            split_persisted_turn(&[], "texte du tour"),
+            ("texte du tour".to_string(), None)
+        );
+        let rounds = vec!["narration".to_string(), String::new()];
+        assert_eq!(
+            split_persisted_turn(&rounds, "narration"),
+            ("narration".to_string(), None)
+        );
     }
 
     struct StubAgent {
