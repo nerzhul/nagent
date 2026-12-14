@@ -22,13 +22,12 @@ this file is now X1 only.
   (`chat/messages.rs:280`) returns **all** messages oldest-first, no
   search.
 - DB layer: `ScopedChatSessions::list(limit)`
-  (`nagent-db/src/chat_sessions.rs:248`, Sqlite/Postgres enum dispatch
-  at `:131`), `ScopedChatMessages::list(session_id)`
-  (`nagent-db/src/chat_messages.rs:354`). Migrations are flat
+  (`nagent-db/src/chat_sessions.rs`, Sqlite/Postgres enum dispatch),
+  `ScopedChatMessages::list(session_id)`. Migrations are flat
   `<version>_<name>.{up,down}.sql` pairs in
-  `crates/nagent-db/src/migrations/`, latest at HEAD = `0034`
-  (`0034_chat_tool_events_duration`; single engine-portable pairs,
-  cf. `0028_chat_sessions_title.up.sql`).
+  `crates/nagent-db/src/migrations/`, latest at HEAD = `0035`
+  (`0035_chat_sessions_worktree`, landed 2026-12-14 in `a5ab696`;
+  single engine-portable pairs, cf. `0028_chat_sessions_title.up.sql`).
 - Client: `chat-sessions.js` keeps an in-memory cache only
   (`HISTORY_CAP = 200` per session), `chat/sessions.js` renders the
   sidebar list via `window.__nagentSessionList.setSessions(...)`, and
@@ -45,9 +44,11 @@ this file is now X1 only.
 
 ## 1. Phase 1 — server: archive flag + search endpoints
 
-1. Migration `0035_chat_sessions_archived` (`0032` = `chat_tool_events`,
-   `0033` = `project_maps`, `0034` = `chat_tool_events_duration` are
-   taken; renumber if another pair lands first): `ALTER TABLE chat_sessions ADD COLUMN
+1. Migration `0036_chat_sessions_archived` (`0032` = `chat_tool_events`,
+   `0033` = `project_maps`, `0034` = `chat_tool_events_duration`,
+   `0035` = `chat_sessions_worktree` — W1, landed 2026-12-14 in
+   `a5ab696` — are taken; renumber if another pair lands first):
+   `ALTER TABLE chat_sessions ADD COLUMN
    archived <bool> NOT NULL DEFAULT false` — same single-file
    engine-portable pattern as `0028`.
 2. Repo layer (`nagent-db/src/chat_sessions.rs`, both engine arms):
@@ -112,7 +113,7 @@ this file is now X1 only.
 
 | Phase | Content | Effort | Depends on |
 | --- | --- | --- | --- |
-| 1 | migration `0035` (`0032`–`0034` are taken: `chat_tool_events`, `project_maps`, `chat_tool_events_duration`) + repo methods + 3 route extensions + unit tests (both engines) | S–M | none |
+| 1 | migration `0036` (`0032`–`0035` are taken: `chat_tool_events`, `project_maps`, `chat_tool_events_duration`, `chat_sessions_worktree`) + repo methods + 3 route extensions + unit tests (both engines) | S–M | none |
 | 2 | sidebar search input + archive/unarchive UI | S–M | phase 1 |
 | 3 | in-session filter bar + server full-history search | S | phase 1 (server part), 1791234616248 A4 for the UX pattern |
 | 4 | docs (`docs/ui_features.md` §4.1, `docs/architecture.md` chat routes) + e2e | S | phases 1–3 |
@@ -134,6 +135,10 @@ this file is now X1 only.
 - Archive ≠ delete: archived sessions keep their messages, stay
   bindable (`touch_and_verify` unchanged), and simply leave the
   default list; no auto-archive policy in v1 (manual only).
+- Archive ≠ worktree removal: an archived session **keeps its chat
+  worktree** (`chat_sessions.worktree`, migration `0035`, W1) until
+  removed manually or the session is deleted — the W1 delete cascade
+  stays delete-only (landed invariant, `a5ab696`).
 - English-only content (§1); docs synced in the same commit (§5);
   existing e2e suites stay green.
 

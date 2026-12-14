@@ -1,26 +1,14 @@
 # Plan — reasoning controls, Kilo-Code-inspired dev harness, editable queue
 
-Status: written 2026-12-14 against HEAD `7d9d2eb`; **R2 + R3 landed
-2026-12-14** and are removed from this file per the backlog-only
-convention (the landed surface lives in `docs/ui_features.md` §4.6.6
-and the git history). The R1-a round landed the same day: the
-generic OpenAI-compatible `reasoning_effort` path (Ollama included —
-the Ollama-bound `think` knob is gone) plus the operator-configurable
-capability map (`[llm].reasoning_models` / `LLM_REASONING_MODELS`,
-qwen4 in the built-in families). A second round landed R1-b
-(`[llm].reasoning_default` server-side default level), R1-c's
-persistence half (the `delta.reasoning` trace and the content-channel
-narration now land in `chat_messages.reasoning`, so a reload keeps the
-pill), H1 (pre-send gate: the oldest non-tool units shrink before
-round 0 when the client history already sits over the proactive
-threshold) and the R4 Deno prefs script. **The R round closed
-2026-12-14**: R1-e (capability hints on `/v1/models` +
-`llm_model_groups`, Think-selector filtering, dropped-level badge) and
-the R4 remainder (reload e2e + selector/pill Deno scripts) landed —
-removed per the backlog-only convention; the only R survivor is the
-deferred Anthropic signature re-send (§1). This file now tracks the
-remainder: workstreams H (Kilo-Code-inspired harness, minus H1) and Q
-(editable queue).
+Status: written 2026-12-14 against HEAD `7d9d2eb`. **The whole R
+workstream (reasoning controls) closed 2026-12-14** across three rounds
+(final round `a5ab696`) and is removed from this file per the
+backlog-only convention — the landed surface lives in
+`docs/ui_features.md` §4.6.6, `docs/llm-configuration.md` and the git
+history; the only R survivor is the deferred Anthropic signature
+re-send (§1). This file now tracks the remainder: workstreams H
+(Kilo-Code-inspired harness, minus the landed H1) and Q (editable
+queue).
 Source: operator
 feedback — (1) "how does thinking work, is it enabled? we don't see it
 in the UI at all — can it be enabled and the levels changed in the UI
@@ -33,12 +21,14 @@ editing queued messages before they are sent.
 
 Companion plans referenced, not re-proposed: roadmap `1796658886857`
 (§4 dev-on-user-projects, §5 harness, §8 P1-1/L7), W1
-`1797899000000` (chat-session worktrees — the checkpoint base), P1-7
+`1797899000000` (chat-session worktrees — the checkpoint base;
+**landed 2026-12-14 in `a5ab696`, spec file deleted** — the landed
+surface lives in `docs/integrations/sandboxes.md` + git history), P1-7
 `1797854640000` (seams), X1 `1797897660000`.
 
 ## 0. Measured today (verified 2026-12-14 against `7d9d2eb`)
 
-### 0.1 Reasoning/thinking — landed 2026-12-14; what still blocks real use
+### 0.1 Reasoning/thinking — R round CLOSED 2026-12-14
 
 Landed (details removed per the backlog-only convention): the
 per-turn `reasoning.level` request field and provider-knob mapping,
@@ -46,34 +36,28 @@ the composer Think selector with per-browser persistence, the
 auto-expand/collapse pill + keep-expanded preference, the Anthropic
 `thinking` block + `thinking_delta` → `delta.reasoning` stream
 translation, docs, and the unit/e2e/static-asset test suite. Landed
-in the follow-up round: the generic OpenAI-compatible
-`reasoning_effort` path (Ollama included — Ollama's own docs list
-`reasoning_effort` as the supported control on
-`/v1/chat/completions`, not `think`), the operator-configurable
-capability map (`[llm].reasoning_models` / `LLM_REASONING_MODELS`,
-additive on the built-in families, which now include qwen4), and the
-config plumbing (TOML + env + validation).
+in the follow-up rounds: the generic OpenAI-compatible
+`reasoning_effort` path (Ollama included), the operator-configurable
+capability map (`[llm].reasoning_models`), the server-side
+`[llm].reasoning_default`, the persisted `chat_messages.reasoning`
+trace, and — on 2026-12-14 in `a5ab696` — the capability feedback
+(`/v1/models` + features hints, Think-selector filtering +
+dropped-level badge, Settings → LLM surface) and the R4 tests
+(reload e2e, selector/pill Deno scripts). The full R record lives in
+`docs/ui_features.md` §4.6.6, `docs/llm-configuration.md` and the git
+history; the only R survivor is the deferred Anthropic signature
+re-send (§1).
 
-Verified gaps that still keep thinking from being used for real:
+Gaps from the original list that remain open:
 
-1. **No capability feedback** — `/v1/models` carries no thinking
-   hints, the selector shows all five levels for every model, and
-   nothing tells the user when the resolved model dropped their
-   level (fail-open is silent by design; a badge/warn is missing).
-2. **Anthropic signatures** — `signature_delta` / thinking blocks
-   are not re-sent on follow-up turns, so extended thinking with
-   tool use loses continuity (and may be rejected in strict
-   multi-turn setups).
-3. **Context sizing for thinking models** — Ollama's default
-   `num_ctx` of 2048 cuts thinking models off mid-thought (the
-   auto-continue heuristic papers over it at the cost of rounds);
-   nothing nudges the operator to set `ollama_num_ctx` when a
-   thinking model is selected.
-4. **No reload e2e for the persisted trace** — the persistence path
-   is unit-tested (`split_persisted_turn`, sse accumulation), but no
-   e2e drives a mock upstream emitting `delta.reasoning` through a
-   session and asserts the pill survives a reload; the session
-   harness needs auth-enabled app state + login + CSRF.
+1. **Anthropic signatures** — `signature_delta` / thinking blocks are
+   not re-sent on follow-up turns (deferred: display only, see §1).
+2. **Context sizing for thinking models** — Ollama's default
+    `num_ctx` of 2048 cuts thinking models off mid-thought (the
+    auto-continue heuristic papers over it at the cost of rounds);
+    nothing nudges the operator to set `ollama_num_ctx` when a
+    thinking model is selected. (Not tracked elsewhere — keep on the
+    radar for a future round.)
 
 ### 0.2 Context management — what exists (harness comparison base)
 
@@ -94,8 +78,9 @@ Verified gaps that still keep thinking from being used for real:
   `local_edit_file` targeted string replacement, `local_find`,
   `local_list_files`), `local_exec` with `DEV_LOOP_ALLOWED_COMMANDS` +
   `git_write_verbs` + 16 KiB head/tail output caps, run worktrees +
-  per-run CI (`0030`), W1 chat-worktrees plan (`1797899000000`, not
-  started).
+  per-run CI (`0030`), chat-session worktrees (W1, landed 2026-12-14
+  in `a5ab696` — `local_git_worktree` tool, `<root>/worktrees/
+  <session>`, migration `0035`; spec file deleted).
 
 ### 0.3 Kilo Code comparison (repo reviewed 2026-12-14)
 
@@ -131,7 +116,7 @@ the harness (running inside it) adds:
 | mid-task model switching | model combo (per-send model pick) | covered |
 | terminal allow/deny + auto-approve | `DEV_LOOP_ALLOWED_COMMANDS`, `git_write_verbs`, permission ladder L0–L3 | covered |
 | skills / rules files | skills (per-user runbooks, prompt-block injection) | gap = **project rules auto-injection from the attached repo** (§2.5) |
-| run/checkpoint isolation | run worktrees + `git pull`-back; W1 chat worktrees planned | gap = **per-turn checkpoints + restore** (§2.3, builds on W1) |
+| run/checkpoint isolation | run worktrees + `git pull`-back; W1 chat worktrees landed (`a5ab696`) | gap = **per-turn checkpoints + restore** (§2.3, builds on W1) |
 | Plan/Act modes | permission ladder only | gap = **read-only Plan mode in chat** (§2.4) |
 | diff-based edits | `local_edit_file` (targeted string replacement) | covered |
 | task progress list | tasks tab + run events | mostly covered |
@@ -178,19 +163,10 @@ Prioritized; each item independently shippable; ties into roadmap
 stays out of scope by the 2026-12-21 operator decision — these are all
 product-harness items.
 
-### H1. Proactive context condensing + pre-send budget gate — M
-
-- Today compaction is reactive (after a 400) or manual (pill click).
-  Add a configurable **proactive threshold** (compact before the round
-  when `estimate_prompt_tokens` exceeds X% of the window, default
-  ~85%) reusing `compacted_messages` + the summary-prompt path; the
-  `context_compacted` SSE event + pill already surface it.
-- **Pre-send gate**: in `chat_completions` before round 0, if the
-  client-sent body already exceeds the window (P0-1 caps tool content
-  but not the whole history), summarize the oldest non-tool turns first
-  (`shrink_history`) instead of letting the provider 400.
-- Keeps the `context_compacted` contract + pill UI working. Roadmap
-  tie: strengthens P1-1 (L7) but does not replace it.
+(H1 — proactive context condensing + pre-send budget gate — landed
+2026-12-14 and is removed per the backlog-only convention; see
+`docs/llm-configuration.md` §"Proactive condensing" + the
+`context_compacted` SSE contract.)
 
 ### H2. @-mention context injection in the composer — M–L
 
@@ -203,18 +179,20 @@ product-harness items.
   render in the composer. `#chat-form` is a Vue mount point — the chip
   UI lives in the `chat-composer-view.js` template, wired after mount
   (AGENTS.md §8 item 2 trap).
-- v1 scope: files / folders / url / diff (open question 4).
+- v1 scope: files / folders / url / diff (open question 2).
 
 ### H3. Per-turn checkpoints + restore in chat sessions — M (on W1)
 
-- Build on W1 (`1797899000000`) chat-session worktrees: auto-commit a
-  checkpoint **before each agent write round**
-  (`local_write_file` / `local_edit_file` / `local_delete_file`) on the
-  chat branch; UI "restore to checkpoint N" (one click,
-  `nagentConfirm`, destructive), listing in the worktree badge /
-  Sandboxes tab. Local git verbs only through the `git_wt`-shaped
-  scrubbed spawns; never pushed (AGENTS.md §7 product invariant).
-- Roadmap tie: P1-2. Depends on W1 phase 1.
+- Build on the W1 chat-session worktrees (landed 2026-12-14 in
+  `a5ab696`; the spec file is deleted — see `docs/integrations/
+  sandboxes.md` §"Chat-session worktrees"): auto-commit a checkpoint
+  **before each agent write round** (`local_write_file` /
+  `local_edit_file` / `local_delete_file`) on the chat branch; UI
+  "restore to checkpoint N" (one click, `nagentConfirm`, destructive),
+  listing in the worktree badge / Sandboxes tab. Local git verbs only
+  through the `git_wt`-shaped scrubbed spawns; never pushed (AGENTS.md
+  §7 product invariant).
+- Roadmap tie: P1-2. Depends on W1 phase 1 — **satisfied** (W1 landed).
 
 ### H4. Plan/Act mode separation in chat — M
 
@@ -288,16 +266,14 @@ topology).
 
 | Phase | Content | Effort | Depends on |
 | --- | --- | --- | --- |
-| R1-e | ~~`/v1/models` capability hints + selector filtering + dropped-level warn~~ **landed 2026-12-14** | M | none |
 | H5 | sandbox rules injection | S–M | none |
 | H4 | Plan/Act mode | M | none |
 | H7 | self-check verify hook | S | none (folds into H4 optionally) |
-| H3 | checkpoints/restore | M | W1 (`1797899000000`) — **W1 landed 2026-12-14**, H3 unblocked |
+| H3 | checkpoints/restore | M | W1 — **landed 2026-12-14** (`a5ab696`, spec deleted), H3 unblocked |
 | H2 | @-mentions | M–L | none |
 | Q1 | queue item editing | S | none |
 
-Suggested order: **Q1** → ~~**R1-e**~~ → **H5** → **H4** (+H7) →
-**H3** → **H2**.
+Suggested order: **Q1** → **H5** → **H4** (+H7) → **H3** → **H2**.
 
 ## 5. Invariants (never regress)
 
@@ -325,26 +301,18 @@ Suggested order: **Q1** → ~~**R1-e**~~ → **H5** → **H4** (+H7) →
 
 ## 6. Open questions (operator)
 
-1. **Reasoning default**: ~~server-side `[llm]` default level
-   (recommended: `auto` = provider default, with the operator able
-   to set a floor) vs always-on for thinking-capable models?~~
-   **Resolved 2026-12-14** by R1-b: `[llm].reasoning_default`
-   (default `auto`), server-side, Settings → LLM surfaces it.
-2. **Levels per provider**: the implemented presets are Low /
+(The R-round questions — reasoning default, dropped-level signal,
+trace persistence — were resolved 2026-12-14 and are removed per the
+backlog-only convention; the decisions live in `docs/llm-configuration.md`
+and `docs/ui_features.md` §4.6.6.)
+
+1. **Levels per provider**: the implemented presets are Low /
    Medium / High mapped per provider (Ollama effort names, OpenAI
    effort, Anthropic budgets 2 048 / 8 192 / 16 384). Keep, or
    expose the raw budget/effort values?
-3. **Dropped-level signal**: ~~badge on the selector, toast on send,
-   or debug-log only (status quo)?~~ **Resolved 2026-12-14** by
-   R1-e: badge on the selector (`.chat-reasoning-warn`), fail-open
-   unchanged.
-4. **Trace persistence**: ~~persist the reasoning trace server-side
-   (recommended — enables reload + export fidelity) or keep it
-   in-page only?~~ **Resolved 2026-12-14** by R1-c: persisted in
-   `chat_messages.reasoning`; the reload e2e guards it.
-5. **@-mention v1 scope**: files / folders / url / diff (recommended)
+2. **@-mention v1 scope**: files / folders / url / diff (recommended)
    vs also `@code` (definition lookup)?
-6. **Plan-mode read-only set**: confirm the tool list in H4 (adds
+3. **Plan-mode read-only set**: confirm the tool list in H4 (adds
    `web_fetch` + memory reads on top of the local_fs read tools).
-7. **Checkpoint granularity** (H3): per write round (recommended) vs
+4. **Checkpoint granularity** (H3): per write round (recommended) vs
    per user turn vs per tool call?

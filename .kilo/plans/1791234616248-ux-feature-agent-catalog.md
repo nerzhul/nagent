@@ -82,13 +82,6 @@ Existing reference points:
 - **UX gap**: 2. **Effort**: S. **Dependencies**: none today;
   later folds into the per-session store.
 
-### A7. Mobile / tablet responsive layout — **LANDED 2026-12-14 pass**
-
-Mobile layouts for Tasks/Blueprints/PRs/Stories landed in `d1fbaed`.
-The remaining chat-surface mobile work (drawer sidebar, composer above
-keyboard, touch actions) is tracked as roadmap **N8** — not re-proposed
-here.
-
 ### A8. PWA / install-to-home-screen
 
 - **Problem**: users on iPad / Android who treat the page as an app

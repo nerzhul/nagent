@@ -2,7 +2,9 @@
 
 Status: re-audited 2026-12-14 against HEAD `7d9d2eb` (re-baselined
 2026-12-12 against `ddf4364`; P0-1 marked done in `1f72721`; tool
-duration + reload restore landed in `7d9d2eb`). Backlog only:
+duration + reload restore landed in `7d9d2eb`; **W1 chat-session
+worktrees landed 2026-12-14 in `a5ab696`** — removed per the
+backlog-only convention, and its spec file deleted). Backlog only:
 every landed item is removed rather than kept as a trophy line.
 Originally written 2026-12-07 against `021b606` by four parallel analysis
 agents; this is the consolidated, pruned version.
@@ -10,9 +12,8 @@ agents; this is the consolidated, pruned version.
 Companion plans referenced, not re-proposed: `1796633920624` (frontend
 TS), `1791234616248` (UX catalogue), `1796738091518` (typed blueprint
 ports), `1797897660000` (X1 session search/archive), `1797854640000`
-(P1-7 seams), `1797899000000` (W1 chat-session worktrees),
-`1797985400000` (reasoning controls, Kilo-Code-inspired harness,
-editable queue).
+(P1-7 seams), `1797985400000` (reasoning controls — **R closed
+2026-12-14**; remaining: Kilo-Code-inspired harness + editable queue).
 
 **Decisions taken during review (2026-12-21):**
 - The UI never executes an agent. Panels are observability only; agent
@@ -246,9 +247,6 @@ resource exhaustion (slots, intervals, caps); L3 egress via
   settings + terminal `tool.github_create_pr` node in the `issue-to-pr`
   example (decisions at the top; folds into H5/H7).
 - `[blueprints]`-level skill reference (§3.3 item 3).
-- Chat-session worktrees: the agent cannot create a worktree from a
-  chat session — `git_write_verbs` has no `worktree` verb. Spec:
-  `1797899000000`.
 
 ## 5. Harness (H1–H10) — product feature
 
@@ -323,7 +321,6 @@ turns avoided ÷ effort. P0 = start now.
 | --- | --- | --- | --- |
 | **P0-2** | N5 dropped-sibling warning on the approval card (+ `decision: "dropped"` history rows) | Daily leverage in the chat, the main surface | S |
 | **P1-1** | L7 server-side LLM context rebuild: persist assistant `tool_calls` (the tool-result side already lives in `chat_tool_events`, `0032`/`0034`), rebuild the loop context from the store instead of the client body | Durable fix for the leak; unblocks `output.chat_session` (§3.3 item 5) | M |
-| **P1-2** | W1 chat-session worktrees (`1797899000000`) | Isolated per-session work in chat — the base of local agentic dev | M |
 | **P1-3** | X1 (session search/archive), X2 (read-only catalog), X8, X9 | Depth in the main panels; X1 helps navigate long dev sessions | M |
 | **P1-4** | Config unification (drop `config/agents.rs` mirrors, ~2k LOC) | Fewer files to touch per agent/config knob | M |
 | **P1-5** | P1-7 seams: shared `nagent_support::rest`, `nagent-llm` extract, `ToolLoopCtx`, slim voice image (`1797854640000`) | Cleaner seams for everything after | M |

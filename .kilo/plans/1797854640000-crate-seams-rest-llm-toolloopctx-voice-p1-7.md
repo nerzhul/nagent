@@ -131,17 +131,13 @@ integration client one shared reqwest builder in `nagent-support`,
     e2e suites (`round_halts.rs`, `tool_permissions_e2e.rs`) are the
     regression net.
 
-## 4. Workstream D — slim voice image (D1 already satisfied; D2 open)
+## 4. Workstream D — slim voice image (D2 open)
 
-1. ~~Multi-stage `Dockerfile.voice` + slim runtime~~ — **already in
-    place**: the image has been two-stage since the voice split
-    (`rust:1.100-trixie` builder with libclang-dev/cmake/make;
-    `debian:trixie-slim` runtime copying only the
-    `nagent-voice-service` binary, non-root user, healthcheck). Dev
-    headers never reach the final image and no model is baked in
-    (`ggml-base.bin` stays an operator mount; the no-model smoke path is
-    `VOICE_STT_BACKEND=mock` per the file header). Nothing to do here.
-2. Optional (separate commit if it grows): whisper worker pool — the
+D1 (multi-stage `Dockerfile.voice` + slim runtime) is already
+satisfied — see the status header; removed per the backlog-only
+convention.
+
+1. Optional (separate commit if it grows): whisper worker pool — the
     single-mutex serialization (`stt-core/src/whisper_backend.rs`,
     roadmap §2.2) becomes a small pool of N workers; the service stays
     stateless + JWT-gated + concurrency-capped.
@@ -154,7 +150,6 @@ integration client one shared reqwest builder in `nagent-support`,
 | C | `ToolLoopCtx` mechanical refactor | S | none |
 | B1 | `nagent-llm` crate skeleton + move provider-side modules + re-exports | M | none |
 | B2 | `tests/layering.rs` + move `proxy`/`tool_loop`-adjacent shared bits + decompose `chat_completions` | M | B1, C |
-| ~~D1~~ | ~~multi-stage `Dockerfile.voice`~~ — already in place (see §4) | — | — |
 | D2 | whisper worker pool (optional) | M | none |
 | docs | `docs/architecture.md` crate table + subsystem sections updated in the same commits (AGENTS.md §5); `docs/llm-configuration.md` if module paths are referenced | S | each |
 
