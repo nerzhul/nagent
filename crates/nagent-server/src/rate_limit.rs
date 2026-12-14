@@ -206,7 +206,6 @@ pub fn resolve_client_ip(
     if !trusted.is_trusted(peer) {
         return peer;
     }
-    // Peer is trusted — honour `X-Forwarded-For`.
     let Some(raw) = headers.get("x-forwarded-for") else {
         return peer;
     };

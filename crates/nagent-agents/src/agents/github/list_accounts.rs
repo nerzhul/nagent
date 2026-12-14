@@ -86,8 +86,6 @@ impl Agent for ListAccountsAgent {
     async fn invoke(&self, ctx: &UserContext, _args: Value) -> Result<String, AgentError> {
         let metas = accounts::list_accounts(ctx, &self.client.cfg).await?;
         let rows: Vec<Value> = metas.iter().map(|m| m.to_json()).collect();
-        // Envelope is tiny and vault-sourced; cache it under the
-        // default account so repeated discovery calls stay free.
         let out = json!({
             "ok": true,
             "data": {

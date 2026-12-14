@@ -11,7 +11,6 @@
 use crate::config::file::TomlChatConfig;
 use crate::config::{ConfigError, env_opt, resolve_primitive};
 
-/// Runtime configuration of the chat feature.
 #[derive(Debug, Clone)]
 pub struct ChatConfig {
     /// Master switch for the Discussion-mode chat UI. When `false`

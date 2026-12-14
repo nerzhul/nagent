@@ -10,7 +10,6 @@
 use crate::config::file::TomlBlueprintsConfig;
 use crate::config::{ConfigError, env_opt, resolve_primitive};
 
-/// Configuration for the blueprint pipeline subsystem.
 #[derive(Debug, Clone)]
 pub struct BlueprintsConfig {
     /// Master switch for the `/api/blueprints*` + `/api/tasks*` routes.

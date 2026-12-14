@@ -33,7 +33,6 @@ use nagent_db::{MigrationRow, MigrationStatus};
 use crate::cli::shared::{check_running_server, ensure_sqlite_parent_dir};
 use crate::config::Config;
 
-/// Top-level `migrate` subcommand.
 #[derive(Debug, Parser)]
 #[command(
     about = "Operator CLI for auth DB migrations",
@@ -77,7 +76,6 @@ pub enum MigrateAction {
     },
 }
 
-/// Dispatch the parsed [`MigrateCmd`].
 pub async fn run(cmd: MigrateCmd, config: Option<&Path>) -> Result<ExitCode, anyhow::Error> {
     match cmd.action {
         MigrateAction::Up { force } => up(force, config).await,
@@ -267,7 +265,6 @@ async fn down(
         return Ok(ExitCode::from(0));
     }
 
-    // Print the plan and require explicit confirmation.
     eprintln!("migration plan:");
     for v in &reverting {
         let label = status
@@ -351,7 +348,6 @@ fn print_status_table(status: &MigrationStatus) {
     println!("pending: {}", status.pending.len());
 }
 
-/// Map a `nagent_db::Error` to the CLI's `anyhow` error type.
 fn map_db_err(e: nagent_db::Error) -> anyhow::Error {
     anyhow::anyhow!("{e}")
 }

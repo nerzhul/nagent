@@ -191,9 +191,7 @@ impl ProbeConfig for GithubConfig {
 /// writes.
 #[derive(Clone)]
 pub struct ProbeState<C: ProbeConfig> {
-    /// The agent's per-integration config.
     pub cfg: Arc<C>,
-    /// The shared `nagent_db::Db` for the audit row.
     pub store: nagent_db::Db,
 }
 

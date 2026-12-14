@@ -156,7 +156,6 @@ impl MeAgent {
             call,
         )
         .await?;
-        // Join the stored scopes metadata (token-free) per account.
         let metas = accounts::list_accounts(ctx, &self.client.cfg)
             .await
             .unwrap_or_default();

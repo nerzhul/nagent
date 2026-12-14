@@ -23,10 +23,8 @@ use crate::config::voice_external::VoiceConfig;
 use crate::config::webhooks::WebhooksConfig;
 use crate::config::x_oauth::XOAuthConfig;
 
-/// Runtime configuration of the server.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// Address the HTTP server binds to.
     pub bind_addr: SocketAddr,
     /// Optional LLM/Ollama proxy config. When `llm.enabled` is `false`
     /// only the instance-wide `internal` provider is disabled — the

@@ -89,7 +89,6 @@ impl Agent for GetRepoAgent {
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
-        // Accept either `repo: "owner/repo"` or `owner` + `repo` separately.
         let (owner, repo) = match args.get("repo").and_then(|v| v.as_str()) {
             Some(r) if r.contains('/') => parse_repo(&args)?,
             _ => {

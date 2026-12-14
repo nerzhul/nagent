@@ -12,7 +12,6 @@
 use crate::config::file::TomlAuthConfig;
 use crate::config::{ConfigError, env_opt, resolve_csv, resolve_opt_string, resolve_primitive};
 
-/// Authentication & user-identity subsystem .
 #[derive(Debug, Clone)]
 pub struct AuthConfig {
     /// Master switch. When `false`, no auth routes are registered
@@ -188,7 +187,7 @@ fn default_hash_concurrency() -> usize {
     let cores = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
-    let half = cores.div_ceil(2); // ceiling of half
+    let half = cores.div_ceil(2);
     half.clamp(1, 32)
 }
 

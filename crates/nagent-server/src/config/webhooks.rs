@@ -24,7 +24,6 @@
 use crate::config::file::TomlWebhooksConfig;
 use crate::config::{ConfigError, env_opt, resolve_opt_string, resolve_primitive};
 
-/// Configuration for the inbound webhook receiver.
 #[derive(Clone)]
 pub struct WebhooksConfig {
     /// Master switch for `POST /api/webhooks/:source`.

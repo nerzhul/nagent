@@ -36,7 +36,6 @@ pub fn check_running_server(force: bool) -> Result<(), anyhow::Error> {
     };
     let pid_num: u64 = match pid.parse() {
         Ok(n) => n,
-        // Stale PID file → silently allow the CLI to proceed.
         Err(_) => return Ok(()),
     };
     if force {
@@ -55,8 +54,6 @@ pub fn check_running_server(force: bool) -> Result<(), anyhow::Error> {
             pid_num,
             pid_path.display()
         )),
-        // PID gone (process exited without removing the file):
-        // silently allow the CLI to proceed.
         _ => Ok(()),
     }
 }

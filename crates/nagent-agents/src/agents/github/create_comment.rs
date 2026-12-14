@@ -23,7 +23,6 @@ use crate::agents::{Agent, AgentError, UserContext};
 /// stay reviewable, not become a second diff.
 const MAX_COMMENT_CHARS: usize = 20_000;
 
-/// Which endpoint a comment lands on.
 #[derive(Clone, Copy)]
 enum CommentTarget {
     Issue,

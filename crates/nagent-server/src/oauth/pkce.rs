@@ -63,10 +63,6 @@ impl PkcePair {
     /// match. Constant-time comparison is not required here — the
     /// challenge is not a secret.
     pub fn verify(&self, challenge: &str) -> bool {
-        // The IdP sends back the *challenge* it received on the
-        // /authorize call; we recompute the challenge from our
-        // stored verifier and compare. If they match, the IdP's
-        // record is consistent with ours.
         challenge == self.challenge
     }
 }

@@ -590,7 +590,6 @@ pub(crate) async fn execute_run(
     permit: tokio::sync::OwnedSemaphorePermit,
     sandbox: Option<crate::sandboxes::ResolvedSandbox>,
 ) -> Result<RunHandle, AuthError> {
-    // Cap the run-time input overrides.
     for (node_id, text) in inputs.iter_mut() {
         if text.len() > bp.cfg.max_text_bytes {
             return Err(AuthError::BadRequest(format!(

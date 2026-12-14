@@ -54,7 +54,6 @@ use crate::auth::error::AuthError;
 use crate::config::agents::EmailConfig;
 use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState};
 
-/// Request body for the IMAP probe.
 #[derive(Debug, Deserialize)]
 pub struct ProbeImapBody {
     pub host: String,
@@ -67,7 +66,6 @@ pub struct ProbeImapBody {
     pub tls_mode: String,
 }
 
-/// Request body for the SMTP probe.
 #[derive(Debug, Deserialize)]
 pub struct ProbeSmtpBody {
     pub host: String,
@@ -78,7 +76,6 @@ pub struct ProbeSmtpBody {
     pub from_address: String,
 }
 
-/// JSON shape returned by the IMAP probe.
 #[derive(Debug, Serialize)]
 pub struct ProbeImapResponse {
     /// Mailboxes the IMAP server advertised on `LIST "" *"`
@@ -92,7 +89,6 @@ pub struct ProbeImapResponse {
     pub imap_ok: bool,
 }
 
-/// One mailbox entry surfaced by the IMAP probe.
 #[derive(Debug, Serialize)]
 pub struct MailboxEntry {
     pub name: String,
@@ -100,7 +96,6 @@ pub struct MailboxEntry {
     pub total: Option<u32>,
 }
 
-/// JSON shape returned by the SMTP probe.
 #[derive(Debug, Serialize)]
 pub struct ProbeSmtpResponse {
     /// Server capabilities (`SIZE 10485760`, `8BITMIME`,

@@ -524,7 +524,6 @@ fn extract_html_text(html: &str) -> (String, String) {
             let needle = if in_script { "</script" } else { "</style" };
             if let Some(pos) = lower[i..].find(needle) {
                 i += pos + needle.len();
-                // Skip to the closing '>'.
                 while i < bytes.len() && bytes[i] != b'>' {
                     i += 1;
                 }

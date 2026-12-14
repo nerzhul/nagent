@@ -159,7 +159,6 @@ impl From<String> for LlmProvider {
     }
 }
 
-/// Configuration for the optional server-side Ollama proxy.
 /// Server-side default reasoning level applied when a chat request
 /// carries no `reasoning` field (plan `1797985400000` R1-b). `Auto`
 /// keeps the provider default and sends no knob at all; the other

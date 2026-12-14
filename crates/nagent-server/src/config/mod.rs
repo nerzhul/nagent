@@ -438,7 +438,6 @@ mod tests {
         // agents.web_fetch.max_bytes only in system → kept.
         assert_eq!(wf.max_bytes, Some(1024));
 
-        // Cleanup.
         let _ = std::fs::remove_file(&system);
         let _ = std::fs::remove_file(&xdg);
         let _ = std::fs::remove_dir(&dir);

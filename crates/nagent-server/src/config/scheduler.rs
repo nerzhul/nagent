@@ -14,7 +14,6 @@
 use crate::config::file::TomlSchedulerConfig;
 use crate::config::{ConfigError, env_opt, resolve_primitive};
 
-/// Configuration for the scheduler subsystem.
 #[derive(Debug, Clone)]
 pub struct SchedulerConfig {
     /// Master switch for the `/api/schedules*` routes + supervisor.

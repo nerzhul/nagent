@@ -54,7 +54,6 @@ use crate::auth::error::AuthError;
 use crate::config::agents::CalDavConfig;
 use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
 
-/// Request body shape.
 #[derive(Debug, Deserialize)]
 pub struct ProbeCalendarsBody {
     pub principal_url: String,
@@ -62,7 +61,6 @@ pub struct ProbeCalendarsBody {
     pub password: String,
 }
 
-/// One calendar entry in the response.
 #[derive(Debug, Serialize)]
 pub struct CalendarEntry {
     pub href: String,
@@ -71,7 +69,6 @@ pub struct CalendarEntry {
     pub ctag: Option<String>,
 }
 
-/// JSON shape returned by the probe endpoint.
 #[derive(Debug, Serialize)]
 pub struct ProbeResponse {
     pub data: Vec<CalendarEntry>,
@@ -82,8 +79,6 @@ struct ProbeErrorBody {
     error: String,
 }
 
-/// Handler: probe the CalDAV server with the supplied
-/// credentials and return the discovered calendars.
 pub async fn probe_calendars(
     State(state): State<ProbeState<CalDavConfig>>,
     axum::Extension(user): axum::Extension<AuthUser>,

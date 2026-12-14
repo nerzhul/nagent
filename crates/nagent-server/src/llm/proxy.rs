@@ -1461,7 +1461,6 @@ pub async fn agents_list(State(agents): State<AgentRegistryNewtype>) -> Result<R
     crate::agents::routes::agents_list(State(agents)).await
 }
 
-// methods.
 #[allow(dead_code)]
 fn _phantom(_: &LlmConfig, _: &AgentRegistry) {}
 

@@ -63,15 +63,8 @@ use nagent_agents::agents::SkillSource;
 /// poke at the inner `Config` (e.g. `auth_gating.rs`) can keep
 /// doing so without going through a setter.
 pub struct AppStateBuilder {
-    /// Configuration to share with the `AppState`. Mutated by
-    /// the `with_*` setters that need to flip a runtime flag
-    /// (e.g. `with_auth_enabled`).
     pub config: Arc<Config>,
-    /// Pre-built `LlmClient`. `None` by default; set via
-    /// [`Self::with_llm`].
     pub llm: Option<LlmClient>,
-    /// Pre-built `AgentRegistry`. `None` by default; set via
-    /// [`Self::with_agents`].
     pub agents: Option<AgentRegistry>,
     /// Pre-built `AuthStore` (sqlite / postgres). `None` by
     /// default; set via [`Self::with_auth`].
@@ -83,8 +76,6 @@ pub struct AppStateBuilder {
     /// `None` by default; tests that exercise passkey routes
     /// build their own.
     pub auth_passkey: Option<crate::auth::PasskeyState>,
-    /// Per-user credential resolver to attach to
-    /// `state.auth.credential_resolver`. `None` by default.
     pub credential_resolver: Option<Arc<CredentialResolver>>,
     /// Per-user credential encryption key. `None` by default;
     /// when set together with `credential_resolver`, the
@@ -93,21 +84,14 @@ pub struct AppStateBuilder {
     /// Per-user integrations registry. Defaults to
     /// `ServiceRegistry::empty()`.
     pub services: Option<Arc<ServiceRegistry>>,
-    /// Document store. `None` by default; set via
-    /// [`Self::with_documents`].
     pub documents: Option<crate::documents::DocumentStore>,
-    /// Chat session binding handle. `None` by default.
     pub chat_sessions: Option<crate::chat::sessions::ChatSessions>,
     /// Custom LLM rate limiter policy (per-minute cap). Defaults
     /// to the config default. Tests that exercise the rate
     /// limiter override via [`Self::with_llm_rate_per_min`].
     pub llm_rate_per_min: Option<u32>,
-    /// MCP sub-state. `None` by default; set via
-    /// [`Self::with_mcp`] (feature `mcp-agent`).
     #[cfg(feature = "mcp-agent")]
     pub mcp: Option<crate::mcp::McpState>,
-    /// Per-user skills source for `LlmState.skill_source`. `None`
-    /// by default; set via [`Self::with_skill_source`].
     pub skill_source: Option<Arc<dyn SkillSource>>,
 }
 

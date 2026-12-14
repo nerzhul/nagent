@@ -28,7 +28,6 @@ use clap::{Parser, Subcommand};
 use crate::cli::shared::{check_running_server, ensure_sqlite_parent_dir};
 use crate::config::Config;
 
-/// Top-level `documents` subcommand.
 #[derive(Debug, Parser)]
 #[command(
     about = "Operator CLI for the documents subsystem",
@@ -59,7 +58,6 @@ pub enum DocumentsAction {
     },
 }
 
-/// Dispatch the parsed [`DocumentsCmd`].
 pub async fn run(cmd: DocumentsCmd, config: Option<&Path>) -> Result<ExitCode, anyhow::Error> {
     match cmd.action {
         DocumentsAction::Purge {

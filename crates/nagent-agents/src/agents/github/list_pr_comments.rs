@@ -152,7 +152,6 @@ impl Agent for ListPrCommentsAgent {
                 }
             }
         }
-        // Oldest first; missing dates sort last.
         comments.sort_by(|a, b| {
             let ka = a.get("created_at").and_then(|v| v.as_str()).unwrap_or("");
             let kb = b.get("created_at").and_then(|v| v.as_str()).unwrap_or("");
