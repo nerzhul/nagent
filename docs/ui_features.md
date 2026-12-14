@@ -1245,11 +1245,20 @@ with a tool that has no widget renderer has no widget inset, and so on.
 
 - Reasoning-capable models (qwen3.5 with reasoning on, DeepSeek-R1,
   o1/o3, …) stream a separate `delta.reasoning` field in the
-  upstream SSE before the visible `delta.content`. The proxy
-  forwards it verbatim; `streamReply` accumulates it into
+  upstream SSE before the visible `delta.content`. The proxy forwards
+  it verbatim; `streamReply` accumulates it into
   `accumulatedReasoning` and renders it as a
   `<details class="chat-message__reasoning">` pill at the **top**
   of the assistant bubble (above the markdown prose).
+- **Dialect normalization** (Strata / vLLM / SGLang / DeepSeek-style
+  OpenAI-compatible servers): the thinking trace sometimes arrives
+  under a non-standard delta field — `reasoning_content` (vLLM /
+  SGLang / DeepSeek dialects, Strata included) or `thinking`
+  (Ollama-native style). The proxy rewrites those onto the OpenAI
+  `reasoning` field before forwarding (standard field wins when both
+  are present; the alias is dropped), so the client pill, the round
+  accumulation and the persisted trace all see one shape. Frames
+  without an alias are forwarded byte-for-byte as before.
 - **One calm row, not a box.** The pill is a borderless inline row —
   sparkle icon, label, live counter, chevron. It starts collapsed,
   **auto-expands on the first live reasoning delta** so streamed
@@ -1374,7 +1383,11 @@ with a tool that has no widget renderer has no widget inset, and so on.
   `chat_reasoning_persist_e2e.rs::reasoning_trace_survives_a_reload`
   drives a mock upstream emitting `delta.reasoning` through a bound
   chat session and asserts the persisted trace comes back on the
-  reload read; `scripts/verify-reasoning-{prefs,caps,pill}.ts`
+  reload read;
+  `chat_reasoning_persist_e2e.rs::dialect_reasoning_content_is_normalized_to_the_openai_field`
+  does the same for the vLLM / Strata `reasoning_content` dialect and
+  asserts the wire + the store both carry the normalized field;
+  `scripts/verify-reasoning-{prefs,caps,pill}.ts`
   (Deno) pin the preference keys, the selector state machine and the
   pill DOM transitions.
 

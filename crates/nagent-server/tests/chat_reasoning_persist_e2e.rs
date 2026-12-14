@@ -32,15 +32,22 @@ const REASONING_UPSTREAM_BODY: &str = concat!(
     "data: [DONE]\n\n",
 );
 
-async fn spawn_upstream() -> String {
+/// Same turn, but the upstream speaks the vLLM / SGLang / Strata
+/// dialect: the thinking trace arrives as `delta.reasoning_content`.
+/// The proxy must normalize it to `delta.reasoning` on the wire and
+/// accumulate + persist it exactly like the standard field.
+const REASONING_CONTENT_UPSTREAM_BODY: &str = concat!(
+    "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"Je vérifie la recette.\\n\"},\"finish_reason\":null}]}\n\n",
+    "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Les poires doivent être mûres.\"},\"finish_reason\":null}]}\n\n",
+    "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Voici la recette de tarte aux poires.\"},\"finish_reason\":null}]}\n\n",
+    "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    "data: [DONE]\n\n",
+);
+
+async fn spawn_upstream(body: &'static str) -> String {
     let app = Router::new().route(
         "/v1/chat/completions",
-        post(|| async {
-            (
-                [(header::CONTENT_TYPE, "text/event-stream")],
-                REASONING_UPSTREAM_BODY,
-            )
-        }),
+        post(move || async move { ([(header::CONTENT_TYPE, "text/event-stream")], body) }),
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -55,7 +62,7 @@ struct Harness {
     token: String,
 }
 
-async fn boot() -> Harness {
+async fn boot(body: &'static str) -> Harness {
     let store_cfg = nagent_server::config::AuthConfig {
         enabled: true,
         backends: vec![AuthBackendKind::Local],
@@ -89,7 +96,7 @@ async fn boot() -> Harness {
         .await
         .expect("create auth session");
 
-    let upstream_url = spawn_upstream().await;
+    let upstream_url = spawn_upstream(body).await;
     let llm_cfg = LlmConfig {
         enabled: true,
         base_url: upstream_url,
@@ -126,7 +133,7 @@ async fn boot() -> Harness {
 
 #[tokio::test]
 async fn reasoning_trace_survives_a_reload() {
-    let h = boot().await;
+    let h = boot(REASONING_UPSTREAM_BODY).await;
     let client = reqwest::Client::new();
 
     // Mint the chat session the completions call will bind to.
@@ -205,5 +212,71 @@ async fn reasoning_trace_survives_a_reload() {
     assert!(
         reasoning.contains("Les poires doivent être mûres."),
         "trace fragment 2 missing: {reasoning}"
+    );
+}
+
+#[tokio::test]
+async fn dialect_reasoning_content_is_normalized_to_the_openai_field() {
+    // Strata / vLLM-style upstream: the trace arrives as
+    // `delta.reasoning_content`; the client must see the normalized
+    // `delta.reasoning` and the store must carry the same trace.
+    let h = boot(REASONING_CONTENT_UPSTREAM_BODY).await;
+    let client = reqwest::Client::new();
+
+    let resp = client
+        .post(format!("{}/v1/chat/session", h.base))
+        .bearer_auth(&h.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let sid: String = resp.json::<serde_json::Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let resp = client
+        .post(format!("{}/v1/chat/completions", h.base))
+        .bearer_auth(&h.token)
+        .header("X-Chat-Session-Id", &sid)
+        .json(&serde_json::json!({
+            "model": "qwen3:32b",
+            "stream": true,
+            "messages": [{ "role": "user", "content": "Une recette ?" }],
+            "reasoning": { "level": "medium" },
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let stream = resp.text().await.unwrap();
+    assert!(
+        stream.contains("\"reasoning\":\"Je vérifie la recette."),
+        "the dialect alias must be rewritten on the wire: {stream}"
+    );
+    assert!(
+        !stream.contains("reasoning_content"),
+        "the dialect alias must not leak to the client: {stream}"
+    );
+
+    let resp = client
+        .get(format!("{}/v1/chat/session/{sid}/messages", h.base))
+        .bearer_auth(&h.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    let assistant = body["data"]
+        .as_array()
+        .expect("data array")
+        .iter()
+        .find(|m| m["role"] == "assistant")
+        .expect("assistant message persisted");
+    let reasoning = assistant["reasoning"].as_str().expect("persisted trace");
+    assert!(reasoning.contains("Je vérifie la recette."), "{reasoning}");
+    assert!(
+        reasoning.contains("Les poires doivent être mûres."),
+        "{reasoning}"
     );
 }

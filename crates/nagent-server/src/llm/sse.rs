@@ -87,6 +87,42 @@ pub(crate) fn tool_call_names(tool_calls: &[PendingToolCall]) -> String {
 /// `tool_calls` deltas internally and report them in the returned
 /// [`RoundOutcome`] so the caller can decide whether to start a new
 /// round.
+/// Non-standard delta fields carrying the thinking trace on
+/// OpenAI-compatible gateways: vLLM / SGLang / DeepSeek-style servers
+/// (Strata included) use `reasoning_content`, Ollama-native-style
+/// ones use `thinking`. The standard OpenAI field stays `reasoning`.
+const REASONING_ALIASES: &[&str] = &["reasoning_content", "thinking"];
+
+/// Move dialect reasoning aliases onto the OpenAI `reasoning` field.
+/// Returns the rewritten chunk when an alias was present (the standard
+/// field wins when both exist; the alias is dropped either way), or
+/// `None` when the chunk needs no rewrite — callers then forward the
+/// raw bytes verbatim.
+fn rewrite_reasoning_aliases(value: &Value) -> Option<Value> {
+    let mut out = value.clone();
+    let mut rewritten = false;
+    let choices = out.get_mut("choices").and_then(Value::as_array_mut)?;
+    for choice in choices {
+        for slot in ["delta", "message"] {
+            let Some(obj) = choice.get_mut(slot).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            for alias in REASONING_ALIASES {
+                if !obj.contains_key(*alias) {
+                    continue;
+                }
+                let moved = obj.remove(*alias);
+                let is_str = moved.as_ref().map(|v| v.is_string()).unwrap_or(false);
+                if obj.get("reasoning").is_none() && is_str {
+                    obj.insert("reasoning".into(), moved.unwrap());
+                }
+                rewritten = true;
+            }
+        }
+    }
+    rewritten.then_some(out)
+}
+
 pub(crate) async fn drain_upstream_round(
     upstream_bytes: impl Stream<Item = Result<Bytes, reqwest::Error>> + Unpin,
     idle_timeout: Duration,
@@ -134,7 +170,8 @@ pub(crate) async fn drain_upstream_round(
         if event.data.trim() == "[DONE]" {
             break;
         }
-        // Forward the event verbatim, then parse it for tool_calls.
+        // Forward the event (normalized when a dialect alias is
+        // present, verbatim otherwise), then parse it for tool_calls.
         // We *only* add an `event:` line when the upstream named the
         // event; this preserves the original SSE framing (no
         // synthetic `event: message`) so existing clients that expect
@@ -142,9 +179,29 @@ pub(crate) async fn drain_upstream_round(
         // deltas (`delta.reasoning`) flow through this verbatim path
         // too, so the chat UI receives them in real time without us
         // having to re-parse the round on the server.
+        let parsed: Value = match serde_json::from_str(&event.data) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        // Dialect normalization: OpenAI-compatible gateways that are
+        // not Ollama stream the thinking trace under non-standard
+        // delta fields (`reasoning_content` on vLLM / SGLang /
+        // DeepSeek-style servers — Strata included — `thinking` on
+        // Ollama-native-style ones). Move them onto the OpenAI
+        // `reasoning` field so the client, the round accumulation and
+        // the persistence all see one shape; frames without an alias
+        // are forwarded byte-for-byte as before.
+        let mut acc_value = parsed;
+        let data = match rewrite_reasoning_aliases(&acc_value) {
+            Some(v) => {
+                acc_value = v;
+                serde_json::to_string(&acc_value).unwrap_or_else(|_| event.data.clone())
+            }
+            None => event.data.clone(),
+        };
         let frame = match &event.name {
-            Some(name) => format!("event: {name}\ndata: {d}\n\n", d = event.data),
-            None => format!("data: {d}\n\n", d = event.data),
+            Some(name) => format!("event: {name}\ndata: {d}\n\n", d = data),
+            None => format!("data: {d}\n\n", d = data),
         };
         if tx.send(Ok(Bytes::from(frame))).await.is_err() {
             return Ok(RoundOutcome {
@@ -157,10 +214,7 @@ pub(crate) async fn drain_upstream_round(
                 completion_tokens,
             });
         }
-        let parsed: Value = match serde_json::from_str(&event.data) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
+        let parsed = acc_value;
         if let Some(usage) = parsed.get("usage") {
             prompt_tokens = usage
                 .get("prompt_tokens")
@@ -531,6 +585,76 @@ mod tests {
             .unwrap();
         assert_eq!(outcome.reasoning_text, "Hmm…");
         assert_eq!(outcome.assistant_text, "ok");
+    }
+
+    #[tokio::test]
+    async fn drain_upstream_round_normalizes_dialect_reasoning_aliases() {
+        // Strata / vLLM-style `reasoning_content` and Ollama-style
+        // `thinking` must reach the client and the accumulation as the
+        // OpenAI `reasoning` field.
+        let frames = concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Hmm\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"thinking\":\"…\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let raw: Vec<Result<bytes::Bytes, reqwest::Error>> = vec![Ok(bytes::Bytes::from(frames))];
+        let stream = futures_util::stream::iter(raw.into_iter());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let outcome = drain_upstream_round(stream, std::time::Duration::from_secs(5), &tx)
+            .await
+            .unwrap();
+        drop(tx);
+        let mut forwarded = String::new();
+        while let Some(Ok(chunk)) = rx.recv().await {
+            forwarded.push_str(&String::from_utf8_lossy(&chunk));
+        }
+        assert_eq!(outcome.reasoning_text, "Hmm…");
+        assert_eq!(outcome.assistant_text, "ok");
+        assert!(
+            forwarded.contains("\"reasoning\":\"Hmm\""),
+            "alias must be rewritten to the OpenAI field: {forwarded}"
+        );
+        assert!(
+            forwarded.contains("\"reasoning\":\"…\""),
+            "thinking alias must be rewritten too: {forwarded}"
+        );
+        assert!(
+            !forwarded.contains("reasoning_content") && !forwarded.contains("\"thinking\""),
+            "aliases must not leak to the client: {forwarded}"
+        );
+    }
+
+    #[test]
+    fn rewrite_reasoning_aliases_leaves_standard_chunks_alone() {
+        let plain = json!({"choices":[{"delta":{"content":"hi"}}]});
+        assert!(rewrite_reasoning_aliases(&plain).is_none());
+        let standard = json!({"choices":[{"delta":{"reasoning":"r","content":"hi"}}]});
+        assert!(rewrite_reasoning_aliases(&standard).is_none());
+    }
+
+    #[test]
+    fn rewrite_reasoning_aliases_prefers_the_standard_field() {
+        let both = json!({
+            "choices":[{"delta":{"reasoning":"std","reasoning_content":"dialect"}}]
+        });
+        let out = rewrite_reasoning_aliases(&both).expect("rewritten");
+        assert_eq!(out["choices"][0]["delta"]["reasoning"], "std");
+        assert!(
+            out["choices"][0]["delta"]
+                .get("reasoning_content")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn rewrite_reasoning_aliases_handles_message_slots_and_non_strings() {
+        let msg = json!({"choices":[{"message":{"thinking":"t"}}]});
+        let out = rewrite_reasoning_aliases(&msg).expect("rewritten");
+        assert_eq!(out["choices"][0]["message"]["reasoning"], "t");
+        let non_str = json!({"choices":[{"delta":{"thinking":{"nested":true}}}]});
+        let out = rewrite_reasoning_aliases(&non_str).expect("rewritten");
+        assert!(out["choices"][0]["delta"].get("reasoning").is_none());
+        assert!(out["choices"][0]["delta"].get("thinking").is_none());
     }
 
     #[test]
