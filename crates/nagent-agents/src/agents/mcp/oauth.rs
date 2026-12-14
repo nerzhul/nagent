@@ -69,8 +69,18 @@ pub async fn refresh_oauth_tokens(
     {
         allowlist.push(host.to_string());
     }
+    // The shared client below is only used by `EgressClient::validate`
+    // (DNS + IP pre-flight), but it is still built through the shared
+    // `rest` seam so the construction defaults stay in one place
+    // (plan P1-7 workstream A).
+    let validate_http = nagent_support::rest::client(&nagent_support::rest::RestConfig {
+        connect_timeout_ms: cfg.connect_timeout_ms,
+        user_agent: "nagent-mcp".to_string(),
+        ..nagent_support::rest::RestConfig::default()
+    })
+    .map_err(|e| AgentError::AgentFailed(format!("mcp oauth validate client: {e}")))?;
     let egress = nagent_support::egress::EgressClient::from_shared_client(
-        reqwest::Client::new(),
+        validate_http,
         nagent_support::egress::EgressConfig::new(
             cfg.connect_timeout_ms,
             cfg.allow_public,

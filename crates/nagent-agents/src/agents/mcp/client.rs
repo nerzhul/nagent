@@ -37,6 +37,7 @@ use tokio::sync::Mutex;
 use nagent_support::egress::{
     EgressClient, EgressConfig, EgressError, MAX_REDIRECTS, host_matches_allowlist, is_addr_allowed,
 };
+use nagent_support::rest;
 use nagent_support::ttl_map::TtlMap;
 
 use crate::agents::AgentError;
@@ -187,8 +188,18 @@ impl McpClient {
             max_schema_bytes,
             user_agent,
         } = params;
+        // The shared client below is only used by `EgressClient::validate`
+        // (DNS + IP pre-flight), but it is still built through the shared
+        // `rest` seam so the construction defaults stay in one place
+        // (plan P1-7 workstream A).
+        let validate_http = rest::client(&rest::RestConfig {
+            connect_timeout_ms: connect_timeout.as_millis() as u64,
+            user_agent: user_agent.clone(),
+            ..rest::RestConfig::default()
+        })
+        .map_err(|e| AgentError::AgentFailed(format!("mcp validate client: {e}")))?;
         let egress = EgressClient::from_shared_client(
-            reqwest::Client::new(),
+            validate_http,
             EgressConfig::new(
                 connect_timeout.as_millis() as u64,
                 allow_public,

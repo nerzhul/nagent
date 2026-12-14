@@ -88,6 +88,7 @@ use uuid::Uuid;
 use nagent_db::NewAuthEvent;
 use nagent_github::{GithubClient, GithubError};
 use nagent_shortcut::{ShortcutAuth, ShortcutClient};
+use nagent_support::rest;
 
 use crate::auth::AuthUser;
 use crate::auth::error::AuthError;
@@ -1381,22 +1382,24 @@ pub fn build_github_api_router(state: Arc<crate::AppState>) -> axum::Router<Arc<
     }
     let store = auth.store.clone();
     let cfg: nagent_github::GithubConfig = state.config.agents.github.clone().into();
-    let http = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .pool_max_idle_per_host(8)
-        .build()
-        .expect("github api client must build");
+    let http = rest::client(&rest::RestConfig {
+        connect_timeout_ms: 30_000,
+        max_connections_per_host: 8,
+        ..rest::RestConfig::default()
+    })
+    .expect("github api client must build");
     // The Shortcut wire client backs the per-PR story-link endpoint;
     // built once here so its connection pool stays warm too. Its
     // config is always present in the config layer — when the
     // `shortcut` vault service has no token, the handler just reports
     // `configured: false`.
     let shortcut_cfg: nagent_shortcut::ShortcutConfig = state.config.agents.shortcut.clone().into();
-    let shortcut_http = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .pool_max_idle_per_host(8)
-        .build()
-        .expect("shortcut api client must build");
+    let shortcut_http = rest::client(&rest::RestConfig {
+        connect_timeout_ms: 30_000,
+        max_connections_per_host: 8,
+        ..rest::RestConfig::default()
+    })
+    .expect("shortcut api client must build");
     let api_state = GithubApiState {
         store,
         key: state.credential_encryption_key(),

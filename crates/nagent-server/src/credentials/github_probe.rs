@@ -48,6 +48,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use nagent_agents::egress::{EgressClient, EgressConfig, EgressError, host_matches_allowlist};
+use nagent_support::rest;
 
 use crate::auth::AuthUser;
 use crate::auth::error::AuthError;
@@ -163,10 +164,11 @@ pub async fn probe_github(
         }
     };
 
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(state.cfg.timeout_ms()))
-        .build()
-        .map_err(|e| AuthError::Internal(format!("probe client: {e}")))?;
+    let http = rest::client(&rest::RestConfig {
+        timeout_ms: state.cfg.timeout_ms(),
+        ..rest::RestConfig::default()
+    })
+    .map_err(|e| AuthError::Internal(format!("probe client: {e}")))?;
     // The token is only ever placed in the Authorization header;
     // no error path below formats it (AGENTS.md §6).
     let resp = http

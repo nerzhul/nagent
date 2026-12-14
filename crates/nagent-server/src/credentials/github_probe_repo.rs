@@ -59,6 +59,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use nagent_github::{GithubClient, GithubError};
+use nagent_support::rest;
 
 use crate::auth::AuthUser;
 use crate::auth::error::AuthError;
@@ -443,11 +444,12 @@ pub fn build_github_probe_repo_router(
         return axum::Router::new();
     }
     let cfg = state.config.agents.github.clone();
-    let http = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .pool_max_idle_per_host(8)
-        .build()
-        .expect("github probe-repo client must build");
+    let http = rest::client(&rest::RestConfig {
+        connect_timeout_ms: 30_000,
+        max_connections_per_host: 8,
+        ..rest::RestConfig::default()
+    })
+    .expect("github probe-repo client must build");
     let probe_state = GithubProbeRepoState {
         probe: ProbeState {
             cfg: Arc::new(GithubProbeRepoConfig(cfg.clone())),

@@ -13,6 +13,12 @@
 //! - [`egress`] — hardened HTTP egress client (SSRF pre-flight,
 //!   hostname allow-list, timeouts, body-size budget) shared by
 //!   every network agent and wire client.
+//! - [`rest`] — shared REST client for operator-configured
+//!   integration endpoints (GitHub / Shortcut API, MCP servers,
+//!   credential probes): one `RestConfig` + `client()` builder so
+//!   timeouts / pool / UA / redirect defaults stop drifting between
+//!   call sites. Never the untrusted-fetch path — that stays
+//!   [`egress`]'s exclusive job.
 //! - [`bm25`] — tiny dependency-free BM25 ranker shared by the
 //!   tools router and local document-ranking callers (e.g.
 //!   Shortcut epic auto-classification).
@@ -28,4 +34,5 @@ pub mod diagnostics;
 pub mod egress;
 pub mod jwt;
 pub mod ratelimit;
+pub mod rest;
 pub mod ttl_map;

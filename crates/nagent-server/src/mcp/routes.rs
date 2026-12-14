@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 
 use nagent_agents::agents::mcp::McpEndpoint;
 use nagent_agents::egress::{EgressClient, EgressConfig, EgressError};
+use nagent_support::rest;
 use secrecy::ExposeSecret;
 
 use crate::AppState;
@@ -198,8 +199,18 @@ fn validate_body(
 /// Validate the endpoint URL against the egress policy (async
 /// pre-flight: scheme + DNS + IP blocklist + hostname allowlist).
 async fn validate_url(url: &str, cfg: &nagent_agents::McpAgentConfig) -> Result<(), AuthError> {
+    // The shared client below is only used by `EgressClient::validate`
+    // (DNS + IP pre-flight), but it is still built through the shared
+    // `rest` seam so the construction defaults stay in one place
+    // (plan P1-7 workstream A).
+    let http = rest::client(&rest::RestConfig {
+        connect_timeout_ms: cfg.connect_timeout_ms,
+        user_agent: "nagent-mcp".to_string(),
+        ..rest::RestConfig::default()
+    })
+    .map_err(|e| AuthError::Internal(format!("mcp validate client: {e}")))?;
     let egress = EgressClient::from_shared_client(
-        reqwest::Client::new(),
+        http,
         EgressConfig::new(
             cfg.connect_timeout_ms,
             cfg.allow_public,

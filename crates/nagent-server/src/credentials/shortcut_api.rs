@@ -69,6 +69,7 @@ use uuid::Uuid;
 
 use nagent_db::NewAuthEvent;
 use nagent_shortcut::{ShortcutAuth, ShortcutClient, ShortcutError};
+use nagent_support::rest;
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::auth::AuthUser;
@@ -760,11 +761,12 @@ pub fn build_shortcut_api_router(
     }
     let store = auth.store.clone();
     let cfg: nagent_shortcut::ShortcutConfig = state.config.agents.shortcut.clone().into();
-    let http = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .pool_max_idle_per_host(8)
-        .build()
-        .expect("shortcut api client must build");
+    let http = rest::client(&rest::RestConfig {
+        connect_timeout_ms: 30_000,
+        max_connections_per_host: 8,
+        ..rest::RestConfig::default()
+    })
+    .expect("shortcut api client must build");
     let api_state = ShortcutApiState {
         store,
         key: state.credential_encryption_key(),

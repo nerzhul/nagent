@@ -52,6 +52,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use nagent_agents::egress::{EgressClient, EgressConfig, EgressError, host_matches_allowlist};
+use nagent_support::rest;
 
 use crate::auth::AuthUser;
 use crate::auth::error::AuthError;
@@ -201,10 +202,11 @@ pub async fn probe_shortcut(
         }
     };
 
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(state.cfg.timeout_ms()))
-        .build()
-        .map_err(|e| AuthError::Internal(format!("probe client: {e}")))?;
+    let http = rest::client(&rest::RestConfig {
+        timeout_ms: state.cfg.timeout_ms(),
+        ..rest::RestConfig::default()
+    })
+    .map_err(|e| AuthError::Internal(format!("probe client: {e}")))?;
     // The credential is only ever placed in its auth header
     // (`Shortcut-Token` or `Authorization: Bearer`); no error path
     // below formats it (AGENTS.md §6).
@@ -454,10 +456,11 @@ pub async fn probe_teams(
         ));
     };
     let wire_cfg: nagent_shortcut::ShortcutConfig = state.cfg.0.clone().into();
-    let http = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| AuthError::Internal(format!("probe client: {e}")))?;
+    let http = rest::client(&rest::RestConfig {
+        connect_timeout_ms: 30_000,
+        ..rest::RestConfig::default()
+    })
+    .map_err(|e| AuthError::Internal(format!("probe client: {e}")))?;
     let client = nagent_shortcut::ShortcutClient::new(wire_cfg, http);
     let result = nagent_shortcut::fetch_groups(&client, &auth).await;
     match result {
@@ -644,10 +647,11 @@ pub async fn probe_workflows(
         ));
     };
     let wire_cfg: nagent_shortcut::ShortcutConfig = state.cfg.0.clone().into();
-    let http = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| AuthError::Internal(format!("probe client: {e}")))?;
+    let http = rest::client(&rest::RestConfig {
+        connect_timeout_ms: 30_000,
+        ..rest::RestConfig::default()
+    })
+    .map_err(|e| AuthError::Internal(format!("probe client: {e}")))?;
     let client = nagent_shortcut::ShortcutClient::new(wire_cfg, http);
     let result = nagent_shortcut::fetch_workflows(&client, &auth).await;
     match result {
