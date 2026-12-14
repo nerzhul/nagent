@@ -400,6 +400,20 @@ pub(crate) fn approval_prompt(tool_name: &str, args: &serde_json::Value) -> Appr
                 danger: Danger::Medium,
             }
         }
+        // Consolidated plan §2.2 PM1: `project_memory_forget` is the
+        // only destructive project-memory tool, so it is the only one
+        // that reaches this approval card (store / recall are `Allow`).
+        "project_memory_forget" => {
+            let body =
+                "The assistant wants to permanently remove a note it learned about this project. \
+                 Please confirm before it is deleted."
+                    .to_string();
+            ApprovalPrompt {
+                title: "Oublier une note projet ?".to_string(),
+                body,
+                danger: Danger::Medium,
+            }
+        }
         name if name.starts_with("github_") => {
             let body = format!(
                 "The assistant wants to read your GitHub account via `{name}` using your \
@@ -797,6 +811,13 @@ pub(crate) async fn run_permission_intercept(
     // parked `local_*` approval executes with the same confinement /
     // capability gates as the in-loop dispatch.
     sandbox: Option<crate::llm::tool_loop::SandboxAttachment>,
+    // Consolidated plan §2.2 PM1: per-project learned-memory source +
+    // resolved `project_key`, so a parked `project_memory_forget`
+    // approval re-invokes the agent with the same wiring as the
+    // in-loop dispatch (otherwise the approved forget fails closed with
+    // "source not wired").
+    project_memory_source: Option<std::sync::Arc<dyn nagent_agents::agents::ProjectMemorySource>>,
+    project_key: Option<String>,
 ) -> Option<(serde_json::Value, Vec<bytes::Bytes>)> {
     let messages = body.get("messages")?.as_array()?;
     let last_user_idx = messages
@@ -897,6 +918,10 @@ pub(crate) async fn run_permission_intercept(
             if let Some(sb) = &sandbox {
                 ctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
             }
+            // Consolidated plan §2.2 PM1: wire the per-project
+            // learned-memory source + key so a parked
+            // `project_memory_forget` approval can actually forget.
+            ctx.set_project_memories(project_memory_source.clone(), project_key.clone());
             ctx.record_invocation(&pending.tool_name);
             let dispatch_started = std::time::Instant::now();
             let (ok, payload) = match agent.invoke(&ctx, pending.args.clone()).await {

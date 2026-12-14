@@ -293,52 +293,124 @@ fn body_messages(body: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_tool_loop(
-    http: reqwest::Client,
-    headers: reqwest::header::HeaderMap,
-    url: String,
-    initial_body: Value,
-    // Resolved `[llm]` config — the loop re-applies
-    // `provider::adapt_request_body` on the outgoing body before every
-    // round it opens itself, so round 1+ carry the same provider-shaped
-    // body as round 0 (which the proxy already adapted).
-    llm_cfg: Arc<LlmConfig>,
-    agents: Option<AgentRegistry>,
-    max_rounds: u32,
-    max_auto_continues: u32,
-    idle_timeout: Duration,
-    tx: tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
-    first_stream: UpstreamByteStream,
-    chat_session_id: Option<uuid::Uuid>,
-    user_id: uuid::Uuid,
-    resolver: Option<Arc<dyn SecretSource>>,
-    memory_source: Option<Arc<dyn MemorySource>>,
-    skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
-    permission_store: PermissionStore,
-    tool_perms: Option<nagent_db::Db>,
-    tools_router: Option<Arc<ToolsRouter>>,
-    discovered_tools: Option<DiscoveredTools>,
-    sandbox: Option<SandboxAttachment>,
-    // Plan 1797899000000 W1 phase 2: chat-session worktree lifecycle
-    // for the `local_git_worktree` tool, attached to every per-round
-    // `UserContext`. `None` when `[sandboxes]` is off or no auth DB
-    // is wired — the tool then fails closed.
-    chat_worktrees: Option<Arc<dyn nagent_agents::agents::ChatWorktreeSource>>,
-    // Plan/Act mode (plan 1797985400000 H4): when true the tool
-    // surface is filtered to `PLAN_MODE_TOOLS` on every round and
-    // dispatch rejects anything outside that set with a tool error.
-    plan_mode: bool,
-    // Plan 1797985400000 H3: sandbox root whose chat worktree (of
-    // `chat_session_id`) is checkpointed before each write round.
-    // `None` when the session owns no worktree or no sandbox is
-    // attached — no checkpoints, no restore points.
-    checkpoint_root: Option<std::path::PathBuf>,
-    tool_debug_log: Option<Arc<ToolDebugLog>>,
-    chat_messages: Option<nagent_db::chat_messages::ScopedChatMessages>,
-    chat_tool_events: Option<nagent_db::chat_tool_events::ScopedChatToolEvents>,
-    compact_requests: crate::state::CompactRequests,
-) {
+/// Bundled inputs for [`run_tool_loop`] (consolidated plan §1.2
+/// workstream C — P1-7 seams). The tool loop used to take ~29
+/// positional parameters, which made the single call site
+/// (`llm::proxy::chat_completions`) easy to mis-order and hard to
+/// read. Grouping them into one documented struct keeps the call site
+/// self-describing; [`run_tool_loop`] destructures it back into the
+/// same local names on entry, so the loop body is unchanged.
+#[allow(clippy::struct_field_names)]
+pub(crate) struct ToolLoopCtx {
+    /// Shared upstream HTTP client (connection pool reused across
+    /// rounds).
+    pub http: reqwest::Client,
+    /// Upstream auth headers forwarded on every round.
+    pub headers: reqwest::header::HeaderMap,
+    /// Upstream `/v1/chat/completions` URL.
+    pub url: String,
+    /// The request body as adapted for round 0.
+    pub initial_body: Value,
+    /// Resolved `[llm]` config — the loop re-applies
+    /// `provider::adapt_request_body` on the outgoing body before every
+    /// round it opens itself, so round 1+ carry the same provider-shaped
+    /// body as round 0 (which the proxy already adapted).
+    pub llm_cfg: Arc<LlmConfig>,
+    /// The agent registry; `None`/empty falls back to an empty registry.
+    pub agents: Option<AgentRegistry>,
+    /// Hard cap on tool rounds.
+    pub max_rounds: u32,
+    /// Hard cap on auto-continues.
+    pub max_auto_continues: u32,
+    /// Per-round idle timeout.
+    pub idle_timeout: Duration,
+    /// SSE frame sink for the streaming response.
+    pub tx: tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
+    /// The round-0 upstream byte stream (already opened by the proxy).
+    pub first_stream: UpstreamByteStream,
+    /// Chat-session id when the request is session-bound.
+    pub chat_session_id: Option<uuid::Uuid>,
+    /// Calling user.
+    pub user_id: uuid::Uuid,
+    /// Per-user credential resolver for the per-round `UserContext`.
+    pub resolver: Option<Arc<dyn SecretSource>>,
+    /// Per-user long-term memory source (plan 1791267136806 §2.2).
+    pub memory_source: Option<Arc<dyn MemorySource>>,
+    /// Per-project learned-memory source + the resolved `project_key`
+    /// (consolidated plan §2.2 PM1), attached to every per-round
+    /// `UserContext` so the `project_memory_*` / `project_recall` agents
+    /// can run. `None` source = killed; `None` key = no sandbox attached
+    /// / memory off — the agents then fail closed.
+    pub project_memory_source: Option<Arc<dyn nagent_agents::agents::ProjectMemorySource>>,
+    pub project_key: Option<String>,
+    /// Per-user skills source (plan 1796053196518 phase 2).
+    pub skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
+    /// In-memory permission/confirmation store for the approval flow.
+    pub permission_store: PermissionStore,
+    /// Auth DB for permanent tool grants; `None` on the trust boundary.
+    pub tool_perms: Option<nagent_db::Db>,
+    /// BM25 tool router for per-round pre-selection.
+    pub tools_router: Option<Arc<ToolsRouter>>,
+    /// Per-session discovered-tools store.
+    pub discovered_tools: Option<DiscoveredTools>,
+    /// Active dev sandbox for this request (resolved server-side).
+    pub sandbox: Option<SandboxAttachment>,
+    /// Chat-session worktree lifecycle for the `local_git_worktree`
+    /// tool (plan 1797899000000 W1 phase 2). `None` when `[sandboxes]`
+    /// is off or no auth DB is wired — the tool then fails closed.
+    pub chat_worktrees: Option<Arc<dyn nagent_agents::agents::ChatWorktreeSource>>,
+    /// Plan/Act mode (plan 1797985400000 H4): when true the tool
+    /// surface is filtered to `PLAN_MODE_TOOLS` on every round and
+    /// dispatch rejects anything outside that set with a tool error.
+    pub plan_mode: bool,
+    /// Sandbox root whose chat worktree (of `chat_session_id`) is
+    /// checkpointed before each write round (plan 1797985400000 H3).
+    /// `None` when the session owns no worktree or no sandbox is
+    /// attached — no checkpoints, no restore points.
+    pub checkpoint_root: Option<std::path::PathBuf>,
+    /// Optional JSONL tool-call debug log sink.
+    pub tool_debug_log: Option<Arc<ToolDebugLog>>,
+    /// Scoped chat-messages writer for turn persistence.
+    pub chat_messages: Option<nagent_db::chat_messages::ScopedChatMessages>,
+    /// Scoped chat-tool-events writer for the persisted tool trace.
+    pub chat_tool_events: Option<nagent_db::chat_tool_events::ScopedChatToolEvents>,
+    /// One-shot history-compaction request set.
+    pub compact_requests: crate::state::CompactRequests,
+}
+
+pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
+    let ToolLoopCtx {
+        http,
+        headers,
+        url,
+        initial_body,
+        llm_cfg,
+        agents,
+        max_rounds,
+        max_auto_continues,
+        idle_timeout,
+        tx,
+        first_stream,
+        chat_session_id,
+        user_id,
+        resolver,
+        memory_source,
+        project_memory_source,
+        project_key,
+        skill_source,
+        permission_store,
+        tool_perms,
+        tools_router,
+        discovered_tools,
+        sandbox,
+        chat_worktrees,
+        plan_mode,
+        checkpoint_root,
+        tool_debug_log,
+        chat_messages,
+        chat_tool_events,
+        compact_requests,
+    } = ctx;
     let agents = agents.unwrap_or_else(AgentRegistry::empty);
     let permanent_grants: std::collections::HashSet<String> = match &tool_perms {
         Some(db) if user_id != uuid::Uuid::nil() => db
@@ -1261,6 +1333,12 @@ pub(crate) async fn run_tool_loop(
             // Plan 1796053196518 phase 2: attach the per-user skills
             // source (same pattern as `set_sandbox` below).
             ctx.set_skills(skill_source.clone());
+            // Consolidated plan §2.2 PM1: attach the per-project
+            // learned-memory source + the resolved `project_key` (same
+            // pattern as `set_skills`). `None` / `None` when the
+            // subsystem is killed or no sandbox is attached — the
+            // project-memory agents then fail closed.
+            ctx.set_project_memories(project_memory_source.clone(), project_key.clone());
             // Plan 1796759253278: attach the active dev sandbox (if
             // any) so the `local_*` tools confine to it and apply
             // the write/exec capability + quota gates.

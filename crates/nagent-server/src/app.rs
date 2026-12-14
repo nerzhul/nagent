@@ -239,6 +239,10 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             // in scope yet at this point — they live behind the
             // `has_credentials` gate a few lines below).
             memory_source: None,
+            // Consolidated plan §2.2 PM1: per-project learned memory,
+            // filled in by the same post-boot patch (shares the
+            // credentials key + DB with the per-user memory source).
+            project_memory_source: None,
             skill_source: None,
             // Plan 1791317253718: filled in after the agent
             // registry is built (the router needs the registry's
@@ -491,6 +495,11 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // (which runs after this closure) can share the key + DB.
     let auth_credentials_key_for_memory = credentials_key.clone();
     let auth_store_for_memory = auth_store.clone();
+    // Consolidated plan §2.2 PM1: the per-project memory source shares
+    // the same key + DB; captured as separate clones because
+    // `build_memory_source` consumes its pair.
+    let auth_credentials_key_for_project_memory = credentials_key.clone();
+    let auth_store_for_project_memory = auth_store.clone();
     let auth = auth_store.clone().map(|store: nagent_db::Db| {
         let hash_concurrency = cfg.auth.password.hash_concurrency.max(1);
         AuthState {
@@ -520,6 +529,14 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     if let Some(llm_ref) = llm.as_mut() {
         llm_ref.memory_source =
             build_memory_source(&cfg, auth_credentials_key_for_memory, auth_store_for_memory);
+        // Consolidated plan §2.2 PM1: the per-project learned-memory
+        // source, killed by the same `LLM_ALLOW_USER_MEMORY` switch
+        // (one user opt-in for both memory surfaces, no new knob).
+        llm_ref.project_memory_source = build_project_memory_source(
+            &cfg,
+            auth_credentials_key_for_project_memory,
+            auth_store_for_project_memory,
+        );
         // Plan 1796053196518 phase 2: the skills source needs no
         // credentials key (skills are plaintext), only the auth DB —
         // and it is killed by `LLM_ALLOW_USER_SKILLS=false` OR
@@ -627,6 +644,31 @@ fn build_memory_source(
         return None;
     };
     let source = crate::memories::adapter::UserDbMemorySource::new(db, key.clone());
+    Some(Arc::new(source))
+}
+
+/// Build the per-project learned-memory source (consolidated plan
+/// §2.2 PM1). Mirrors [`build_memory_source`]: killed by the same
+/// `LLM_ALLOW_USER_MEMORY` operator switch (one user opt-in covers both
+/// the per-user and per-project memory surfaces — no new knob), and
+/// `None` without a credentials key or DB. Returning `None` is the safe
+/// degraded mode: the proxy threads a `None` into every chat-session
+/// `UserContext` and the `project_memory_*` / `project_recall` agents
+/// surface a clean `AgentFailed` instead of attempting to encrypt.
+fn build_project_memory_source(
+    cfg: &Config,
+    credentials_key: Option<Arc<crate::credentials::CredentialsKey>>,
+    db: Option<nagent_db::Db>,
+) -> Option<Arc<dyn nagent_agents::agents::ProjectMemorySource>> {
+    if !cfg.llm.allow_user_memory {
+        info!("project memory subsystem killed by LLM_ALLOW_USER_MEMORY=false");
+        return None;
+    }
+    let (Some(key), Some(db)) = (credentials_key, db) else {
+        info!("project memory subsystem disabled (no credentials key or DB)");
+        return None;
+    };
+    let source = crate::project_memories::adapter::UserDbProjectMemorySource::new(db, key.clone());
     Some(Arc::new(source))
 }
 

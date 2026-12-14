@@ -31,6 +31,12 @@ email-agent = ["dep:imap", "dep:imap-proto", "dep:async-smtp", "dep:mailparse", 
 # `secrecy` + `chrono` deps; encryption is server-side and
 # the agents reach the per-user store via `MemorySource`.
 memory-agent = []
+# `project_memory_*` / `project_recall` chat tools (consolidated plan
+# §2.2 PM1 — per-project learned memory). Same dep footprint as
+# `memory-agent` (encryption is server-side; the agents reach the
+# per-project store via `ProjectMemorySource` + the resolved
+# `project_key` on the context).
+project-memory-agent = []
 # `load_skill` / `save_skill` chat tools (plan 1796053196518 phase
 # 2). The agents only need `serde_json`; the per-user store is
 # reached via the `SkillSource` capability on `UserContext`.
@@ -74,6 +80,7 @@ all-agents = [
     "x-agent",
     "email-agent",
     "memory-agent",
+    "project-memory-agent",
     "skills-agent",
     "tool-search-agent",
     "github-agent",

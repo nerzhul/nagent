@@ -108,6 +108,9 @@ sha2 = "0.10"
 
 [dependencies]
 nagent-support     = { path = "../nagent-support" }
+# Consolidated plan §1.2 B (P1-5): the provider-facing, DB-free LLM
+# primitives extracted out of `src/llm` (`sse`, `context_budget`).
+nagent-llm          = { path = "../nagent-llm" }
 nagent-shortcut    = { path = "../nagent-shortcut" }
 nagent-github      = { path = "../nagent-github" }
 nagent-blueprints  = { path = "../nagent-blueprints" }

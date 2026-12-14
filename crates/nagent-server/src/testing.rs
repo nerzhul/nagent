@@ -266,6 +266,7 @@ impl AppStateBuilder {
             rate_limiter: llm_limiter.clone(),
             cfg: self.config.llm.clone(),
             memory_source: None,
+            project_memory_source: None,
             skill_source: self.skill_source,
             tools_router: None,
             tool_debug_log: None,

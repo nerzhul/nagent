@@ -72,6 +72,15 @@ pub struct LlmState {
     /// `Arc<dyn MemorySource>` into every chat-session
     /// `UserContext` so the four `memory_*` agents can run.
     pub memory_source: Option<Arc<dyn nagent_agents::agents::MemorySource>>,
+    /// Per-project learned-memory source (consolidated plan §2.2 PM1).
+    /// `None` when the operator killed the subsystem
+    /// (`LLM_ALLOW_USER_MEMORY=false` / no `[auth.credentials].key`).
+    /// The proxy resolves the attached sandbox's `project_key` and
+    /// threads this source + the key into every chat-session
+    /// `UserContext` so the `project_memory_*` / `project_recall`
+    /// agents can run and the `<project_memory>` block can be
+    /// injected.
+    pub project_memory_source: Option<Arc<dyn nagent_agents::agents::ProjectMemorySource>>,
     /// Per-user skills source (plan 1796053196518 phase 2). `None`
     /// when the subsystem is killed (`SKILLS_ENABLED=false` /
     /// `LLM_ALLOW_USER_SKILLS=false` / no auth DB). The proxy reads it
@@ -110,6 +119,13 @@ impl std::fmt::Debug for LlmState {
             .field(
                 "memory_source",
                 &self.memory_source.as_ref().map(|_| "<memory source>"),
+            )
+            .field(
+                "project_memory_source",
+                &self
+                    .project_memory_source
+                    .as_ref()
+                    .map(|_| "<project memory source>"),
             )
             .field(
                 "skill_source",

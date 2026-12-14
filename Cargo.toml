@@ -4,6 +4,7 @@ members = [
     "crates/stt-proto",
     "crates/stt-core",
     "crates/nagent-support",
+    "crates/nagent-llm",
     "crates/nagent-shortcut",
     "crates/nagent-github",
     "crates/nagent-db",

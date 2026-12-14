@@ -20,14 +20,14 @@ use serde_json::{Value, json};
 
 /// How much of the conversation the compaction keeps verbatim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Budget {
+pub struct Budget {
     /// Number of trailing units kept verbatim.
     pub keep_last: usize,
 }
 
 /// One indivisible chunk of the conversation.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Unit {
+pub struct Unit {
     /// Indexes into the original `messages` array.
     pub indexes: Vec<usize>,
 }
@@ -36,7 +36,7 @@ pub(crate) struct Unit {
 ///
 /// Returns `(system_count, units)`: how many leading system messages were
 /// kept aside, and the units built from the rest.
-pub(crate) fn split_units(messages: &[Value]) -> (usize, Vec<Unit>) {
+pub fn split_units(messages: &[Value]) -> (usize, Vec<Unit>) {
     let system_count = messages
         .iter()
         .position(|m| m.get("role").and_then(Value::as_str) != Some("system"))
@@ -66,7 +66,7 @@ pub(crate) fn split_units(messages: &[Value]) -> (usize, Vec<Unit>) {
 /// Drop the oldest non-system units until at most `budget.keep_last`
 /// remain. System messages always survive. Returns `true` when the
 /// history actually changed.
-pub(crate) fn shrink_history(body: &mut Value, budget: Budget) -> bool {
+pub fn shrink_history(body: &mut Value, budget: Budget) -> bool {
     let Some(messages) = body.get("messages").and_then(Value::as_array).cloned() else {
         return false;
     };
@@ -88,11 +88,7 @@ pub(crate) fn shrink_history(body: &mut Value, budget: Budget) -> bool {
 /// keeping the last `budget.keep_last` units verbatim. Returns `None`
 /// when there is nothing worth compacting (the older set is empty or
 /// consists only of the units we would have kept).
-pub(crate) fn compacted_messages(
-    messages: &[Value],
-    budget: Budget,
-    summary: &str,
-) -> Option<Vec<Value>> {
+pub fn compacted_messages(messages: &[Value], budget: Budget, summary: &str) -> Option<Vec<Value>> {
     let (system_count, units) = split_units(messages);
     if units.len() <= budget.keep_last {
         return None;
@@ -115,7 +111,7 @@ pub(crate) fn compacted_messages(
 
 /// Build the conversation to hand to the summarizer: the leading system
 /// messages plus the older units, with the trailing ones dropped.
-pub(crate) fn messages_to_summarize(messages: &[Value], budget: Budget) -> Option<Vec<Value>> {
+pub fn messages_to_summarize(messages: &[Value], budget: Budget) -> Option<Vec<Value>> {
     let (system_count, units) = split_units(messages);
     if units.len() <= budget.keep_last {
         return None;
@@ -145,7 +141,7 @@ fn rebuild(
 /// Rough prompt size of `messages`, in tokens (`chars / 4`). Only used
 /// when the upstream reports no usage of its own; the result is always
 /// flagged as an estimate so the UI can render it with a `~`.
-pub(crate) fn estimate_prompt_tokens(messages: &Value) -> u64 {
+pub fn estimate_prompt_tokens(messages: &Value) -> u64 {
     fn text_of(v: &Value) -> usize {
         match v {
             Value::String(s) => s.len(),

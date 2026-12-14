@@ -31,9 +31,6 @@
 
 pub mod anthropic;
 pub mod client;
-/// History rewriting for context-window management: tool-call-aware
-/// unit grouping, shrink-drop and summary substitution.
-pub mod context_budget;
 /// Context-window resolution (config map → Ollama `/api/show` →
 /// llama.cpp `/slots` → `ollama_num_ctx`) backing the context-usage
 /// indicator and the auto-compaction threshold.
@@ -54,7 +51,6 @@ pub mod provider;
 pub mod providers;
 pub mod proxy;
 pub mod resolve;
-pub mod sse;
 pub mod tool_loop;
 /// Tool-result summarization for the model side of the prompt: the full
 /// payload streams to the UI, only a summary enters the history when
@@ -67,3 +63,8 @@ pub mod tool_output;
 pub use client::{CHAT_SESSION_HEADER, LlmClient, LlmError, parse_chat_session_header};
 pub use privacy::{strip_user_location_if_disabled, strip_user_timezone_if_disabled};
 pub use proxy::{agents_list, chat_completions, models_list};
+// Consolidated plan §1.2 B (P1-5): `sse` + `context_budget` moved to
+// the `nagent-llm` crate (the first increment of the extraction — the
+// two fully self-contained modules). Re-exported here so the existing
+// `crate::llm::{sse, context_budget}::*` call sites keep working.
+pub use nagent_llm::{context_budget, sse};

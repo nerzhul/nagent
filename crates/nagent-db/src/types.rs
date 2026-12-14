@@ -230,6 +230,41 @@ pub struct NewMemoryRequest {
     pub source_kind: String,
 }
 
+/// One per-project learned-memory row (plan §2.2 PM1, migration
+/// 0037). `content_nonce` / `content_ciphertext` are the AES-256-GCM
+/// sealed fact; decryption happens in the `nagent-server`
+/// `ProjectMemorySource` adapter, never here. `project_key` and
+/// `kind` are plaintext so the recall query stays an index scan.
+#[derive(Debug, Clone)]
+pub struct ProjectMemoryRow {
+    pub id: Uuid,
+    pub project_key: String,
+    pub kind: String,
+    pub content_nonce: Vec<u8>,
+    pub content_ciphertext: Vec<u8>,
+    pub confidence: f32,
+    pub source_session_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// Parameters for `ProjectMemories::store`. The caller (the
+/// `ProjectMemorySource` adapter in `nagent-server`) encrypts the
+/// content before constructing this struct; the repository stores the
+/// bytes verbatim. `kind` is one of `fact` / `gotcha` / `decision` /
+/// `digest` (validated at the agent layer).
+#[derive(Debug, Clone)]
+pub struct NewProjectMemory {
+    pub project_key: String,
+    pub kind: String,
+    pub content_nonce: Vec<u8>,
+    pub content_ciphertext: Vec<u8>,
+    pub confidence: f32,
+    pub source_session_id: Option<String>,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UserPreferences {
     pub share_location_enabled: bool,

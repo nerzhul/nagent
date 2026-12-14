@@ -2598,6 +2598,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagent-llm"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "nagent-server"
 version = "0.1.0"
 dependencies = [
@@ -2625,6 +2636,7 @@ dependencies = [
  "nagent-blueprints",
  "nagent-db",
  "nagent-github",
+ "nagent-llm",
  "nagent-server",
  "nagent-shortcut",
  "nagent-support",

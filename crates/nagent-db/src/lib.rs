@@ -67,6 +67,7 @@ pub mod pending_approvals;
 pub mod pool;
 pub mod preferences;
 pub mod project_maps;
+pub mod project_memories;
 pub mod run_events;
 pub mod sandboxes;
 pub mod schedules;
@@ -93,11 +94,12 @@ pub use types::{
     AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow, GithubCacheRow,
     LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
     NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
-    NewMemoryRequest, NewPasskeyRecord, NewPendingApproval, NewRunArtifact, NewRunEvent,
-    NewSchedule, NewSkill, NewTask, NewWebhookEvent, PasskeyRecord, PendingApprovalRow,
-    RecentRunRow, RunArtifactRow, RunEventRow, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES,
-    ScheduleRow, SessionRecord, SessionSource, SessionTokenHash, SkillRow, TaskRow,
-    ToolPermissionRow, UserCredentialRow, UserPreferences, WebhookEventRow,
+    NewMemoryRequest, NewPasskeyRecord, NewPendingApproval, NewProjectMemory, NewRunArtifact,
+    NewRunEvent, NewSchedule, NewSkill, NewTask, NewWebhookEvent, PasskeyRecord,
+    PendingApprovalRow, ProjectMemoryRow, RecentRunRow, RunArtifactRow, RunEventRow,
+    SESSION_HASH_BYTES, SESSION_TOKEN_BYTES, ScheduleRow, SessionRecord, SessionSource,
+    SessionTokenHash, SkillRow, TaskRow, ToolPermissionRow, UserCredentialRow, UserPreferences,
+    WebhookEventRow,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -186,6 +188,7 @@ impl Db {
             tasks: tasks::Tasks::new(&self.pool),
             sandboxes: sandboxes::Sandboxes::new(&self.pool),
             project_maps: project_maps::ProjectMaps::new(&self.pool),
+            project_memories: project_memories::ProjectMemories::new(&self.pool),
             schedules: schedules::Schedules::new(&self.pool),
             pending_approvals: pending_approvals::PendingApprovals::new(&self.pool),
             github_cache: github_cache::GithubCache::new(&self.pool),
@@ -494,6 +497,15 @@ impl UserDb {
         project_maps::ProjectMaps::new(&self.inner.pool).for_user(self.user_id)
     }
 
+    /// Scoped per-project learned memories (consolidated plan §2.2
+    /// PM1, migration 0037): every per-row method filters by
+    /// `user_id` automatically, and the content stays encrypted at
+    /// rest (the server-side `ProjectMemorySource` adapter owns the
+    /// `[auth.credentials].key` and decrypts inside the request).
+    pub fn project_memories(&self) -> project_memories::ScopedProjectMemories {
+        project_memories::ProjectMemories::new(&self.inner.pool).for_user(self.user_id)
+    }
+
     /// Scoped schedules (plan 1796658886857 Axis 3, migration 0023):
     /// schedules reference tasks; all per-row methods filter by
     /// `user_id` automatically, so a route handler cannot read or
@@ -576,6 +588,7 @@ pub struct AdminDb {
     pub tasks: tasks::Tasks,
     pub sandboxes: sandboxes::Sandboxes,
     pub project_maps: project_maps::ProjectMaps,
+    pub project_memories: project_memories::ProjectMemories,
     pub schedules: schedules::Schedules,
     pub pending_approvals: pending_approvals::PendingApprovals,
     pub github_cache: github_cache::GithubCache,
@@ -605,6 +618,7 @@ impl AdminDb {
             tasks: tasks::Tasks::new(pool),
             sandboxes: sandboxes::Sandboxes::new(pool),
             project_maps: project_maps::ProjectMaps::new(pool),
+            project_memories: project_memories::ProjectMemories::new(pool),
             schedules: schedules::Schedules::new(pool),
             pending_approvals: pending_approvals::PendingApprovals::new(pool),
             github_cache: github_cache::GithubCache::new(pool),

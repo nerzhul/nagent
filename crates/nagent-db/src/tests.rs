@@ -1599,6 +1599,210 @@ mod memories {
 }
 
 #[cfg(test)]
+mod project_memories {
+    use super::*;
+
+    use crate::types::NewProjectMemory;
+
+    const KEY: &str = "git:github.com/acme/widget";
+
+    fn sample(
+        project_key: &str,
+        kind: &str,
+        content_ct: &[u8],
+        confidence: f32,
+    ) -> NewProjectMemory {
+        NewProjectMemory {
+            project_key: project_key.into(),
+            kind: kind.into(),
+            content_nonce: vec![0xAA; 12],
+            content_ciphertext: content_ct.to_vec(),
+            confidence,
+            source_session_id: None,
+            expires_at: None,
+        }
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn project_memories_store_and_recall_round_trip() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("pm@example.com", "PM", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let pm = db.for_user(user).project_memories();
+        let id = pm
+            .store(sample(KEY, "gotcha", b"build needs MAKEFLAGS=-j4", 1.0))
+            .await
+            .expect("store");
+        let rows = pm.recall(KEY, None, 64).await.expect("recall");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, id);
+        assert_eq!(rows[0].project_key, KEY);
+        assert_eq!(rows[0].kind, "gotcha");
+        assert_eq!(rows[0].content_ciphertext, b"build needs MAKEFLAGS=-j4");
+        assert_eq!(rows[0].content_nonce, vec![0xAA; 12]);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn project_memories_isolates_per_user() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bob = db
+            .admin()
+            .users
+            .create("bob@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+        db.for_user(alice)
+            .project_memories()
+            .store(sample(KEY, "fact", b"a-doc", 1.0))
+            .await
+            .unwrap();
+        let bob_rows = db
+            .for_user(bob)
+            .project_memories()
+            .recall(KEY, None, 64)
+            .await
+            .unwrap();
+        assert!(bob_rows.is_empty(), "bob must not see alice's memory");
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn project_memories_isolates_per_project_key() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("keys@example.com", "Keys", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let pm = db.for_user(user).project_memories();
+        pm.store(sample("git:github.com/acme/one", "fact", b"one", 1.0))
+            .await
+            .unwrap();
+        pm.store(sample("git:github.com/acme/two", "fact", b"two", 1.0))
+            .await
+            .unwrap();
+        let one = pm
+            .recall("git:github.com/acme/one", None, 64)
+            .await
+            .unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].content_ciphertext, b"one");
+        let two = pm
+            .recall("git:github.com/acme/two", None, 64)
+            .await
+            .unwrap();
+        assert_eq!(two.len(), 1);
+        assert_eq!(two[0].content_ciphertext, b"two");
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn project_memories_recall_filters_kind() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("kind@example.com", "Kind", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let pm = db.for_user(user).project_memories();
+        pm.store(sample(KEY, "fact", b"f", 1.0)).await.unwrap();
+        pm.store(sample(KEY, "gotcha", b"g", 1.0)).await.unwrap();
+        pm.store(sample(KEY, "decision", b"d", 1.0)).await.unwrap();
+        let facts = pm.recall(KEY, Some("fact"), 64).await.unwrap();
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].content_ciphertext, b"f");
+        let all = pm.recall(KEY, None, 64).await.unwrap();
+        assert_eq!(all.len(), 3);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn project_memories_recall_orders_by_confidence_and_respects_limit() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("order@example.com", "Order", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let pm = db.for_user(user).project_memories();
+        for i in 0..8 {
+            let conf = 1.0 - (i as f32) * 0.1;
+            pm.store(sample(KEY, "fact", format!("v-{i}").as_bytes(), conf))
+                .await
+                .unwrap();
+        }
+        let rows = pm.recall(KEY, None, 3).await.unwrap();
+        assert_eq!(rows.len(), 3);
+        let confidences: Vec<f32> = rows.iter().map(|r| r.confidence).collect();
+        let mut sorted = confidences.clone();
+        sorted.sort_by(|a, b| b.partial_cmp(a).unwrap());
+        assert_eq!(confidences, sorted, "recall returns confidence-DESC order");
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn project_memories_forget_scoped_to_user() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bob = db
+            .admin()
+            .users
+            .create("bob@example.com", "Bob", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let id = db
+            .for_user(alice)
+            .project_memories()
+            .store(sample(KEY, "fact", b"x", 1.0))
+            .await
+            .unwrap();
+        // Bob forgetting Alice's row returns Ok(0): indistinguishable
+        // from a non-existent id.
+        let deleted = db
+            .for_user(bob)
+            .project_memories()
+            .forget(id)
+            .await
+            .unwrap();
+        assert_eq!(deleted, 0);
+        let alice_rows = db
+            .for_user(alice)
+            .project_memories()
+            .recall(KEY, None, 64)
+            .await
+            .unwrap();
+        assert_eq!(alice_rows.len(), 1);
+        let deleted = db
+            .for_user(alice)
+            .project_memories()
+            .forget(id)
+            .await
+            .unwrap();
+        assert_eq!(deleted, 1);
+    }
+}
+
+#[cfg(test)]
 mod github_cache {
     use super::*;
     use crate::types::NewGithubCacheEntry;

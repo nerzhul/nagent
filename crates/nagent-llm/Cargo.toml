@@ -1,0 +1,32 @@
+[package]
+name = "nagent-llm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Provider-facing, DB-free LLM primitives (SSE framing, context-budget history rewriting). Consolidated plan §1.2 workstream B (P1-7 seams)."
+
+# Layering boundary (consolidated plan §1.2 B, P1-7 seams): this crate
+# holds the provider-facing, DB-free LLM modules extracted out of
+# `nagent-server/src/llm`. It may depend on `nagent-support` only —
+# never on `nagent-server`, `nagent-db`, or `nagent-agents`. The
+# boundary is enforced by `crates/nagent-server/tests/layering.rs`.
+#
+# The first increment (P1-5) extracts the two modules that are already
+# fully self-contained (`sse`, `context_budget`); the config-coupled
+# modules (`provider`, `client`, `anthropic`, `context_window`) and the
+# server-coupled ones (`prompt`, `privacy`, `providers`, `resolve`)
+# stay in `nagent-server` until their dependencies are untangled in a
+# re-planned follow-up.
+
+[dependencies]
+# `sse` streams the upstream byte stream and re-frames SSE events; it
+# names `reqwest::Error` in the stream item types. Same inline pin as
+# `nagent-server` / `nagent-agents` so one reqwest build is shared.
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls"] }
+bytes = "1"
+futures-util = "0.3"
+# `sse` wraps each upstream read in `tokio::time::timeout`.
+tokio = { workspace = true }
+# Both modules speak JSON (the OpenAI-compatible wire format).
+serde_json = "1"

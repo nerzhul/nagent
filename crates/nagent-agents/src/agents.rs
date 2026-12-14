@@ -592,6 +592,110 @@ pub struct MemoryMeta {
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
+/// Per-project learned-memory source (consolidated plan §2.2 PM1).
+/// Every method takes the `user_id` first, so a cross-user access is
+/// impossible by construction; the server-side adapter scopes the
+/// repository with `store.for_user(user_id)`.
+///
+/// The content is encrypted at rest with the server-side
+/// `[auth.credentials].key` (a secret stored in project memory is a
+/// secret at rest, AGENTS.md §6); decryption happens in-process in
+/// the adapter. The `project_key` identifies the project (a
+/// normalized remote URL or a canonical path) and is resolved
+/// server-side — the agents crate never shells out to git.
+#[async_trait]
+pub trait ProjectMemorySource: Send + Sync {
+    /// Persist one (plaintext) learned fact for `user_id` under
+    /// `project_key`. The implementation encrypts `content` and
+    /// appends the row through `nagent_db::project_memories`. Returns
+    /// the new memory id.
+    async fn store(
+        &self,
+        user_id: Uuid,
+        request: ProjectMemoryWriteRequest,
+    ) -> Result<Uuid, AgentError>;
+
+    /// Decrypt + return up to `limit` learned facts for `user_id`
+    /// under `project_key`, optionally filtered by `kind`. When
+    /// `query` is `Some`, the adapter BM25-ranks the decrypted
+    /// entries against it (the `project_recall` agent); when `None`,
+    /// the entries come back in `confidence DESC, last_used_at DESC`
+    /// order (the auto-injected block). `limit` is hard-capped at the
+    /// repository level (`project_memories::RECALL_HARD_LIMIT`).
+    async fn recall(
+        &self,
+        user_id: Uuid,
+        project_key: &str,
+        query: Option<&str>,
+        kind: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<DecryptedProjectMemory>, AgentError>;
+
+    /// Forget one project memory by id. Cross-user attempts return
+    /// `AgentError::AgentFailed` so the LLM cannot tell "exists but
+    /// other user" from "does not exist".
+    async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<(), AgentError>;
+}
+
+/// Plaintext input to [`ProjectMemorySource::store`]. Lives at the
+/// agents layer (not under `nagent_db`) for the same layering reason
+/// as [`MemoryWriteRequest`]; the `nagent-server` adapter encrypts
+/// `content` with the server-side `[auth.credentials].key`.
+#[derive(Clone)]
+pub struct ProjectMemoryWriteRequest {
+    pub project_key: String,
+    /// One of `fact` / `gotcha` / `decision` / `digest`.
+    pub kind: String,
+    pub content: secrecy::SecretString,
+    pub confidence: f32,
+    pub source_session_id: Option<String>,
+}
+
+impl std::fmt::Debug for ProjectMemoryWriteRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProjectMemoryWriteRequest")
+            .field("project_key", &self.project_key)
+            .field("kind", &self.kind)
+            .field("content", &"<redacted SecretString>")
+            .field("confidence", &self.confidence)
+            .field("source_session_id", &self.source_session_id)
+            .finish()
+    }
+}
+
+/// Decrypted view of one project memory row. Returned by
+/// [`ProjectMemorySource::recall`]. The `content` field is a
+/// `SecretString` so the plaintext buffer zeroises on drop; the
+/// `Debug` impl never prints it (same posture as [`DecryptedMemory`]).
+#[derive(Clone)]
+pub struct DecryptedProjectMemory {
+    pub id: Uuid,
+    pub project_key: String,
+    pub kind: String,
+    pub content: secrecy::SecretString,
+    pub confidence: f32,
+    pub source_session_id: Option<String>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl std::fmt::Debug for DecryptedProjectMemory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecryptedProjectMemory")
+            .field("id", &self.id)
+            .field("project_key", &self.project_key)
+            .field("kind", &self.kind)
+            .field("content", &"<redacted SecretString>")
+            .field("confidence", &self.confidence)
+            .field("source_session_id", &self.source_session_id)
+            .field("created_at", &self.created_at)
+            .field("last_used_at", &self.last_used_at)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
 /// Outcome of [`Agent::requires_confirmation`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -767,6 +871,20 @@ pub struct UserContext {
     /// `LLM_ALLOW_USER_SKILLS=false`); the `load_skill` /
     /// `save_skill` agents then fail closed.
     skills: Option<Arc<dyn SkillSource>>,
+    /// Per-project learned-memory source (consolidated plan §2.2
+    /// PM1), attached by the tool loop the same way as `memories`.
+    /// `None` when the subsystem is killed
+    /// (`LLM_ALLOW_USER_MEMORY=false`) or no credentials key / DB is
+    /// wired; the `project_memory_*` / `project_recall` agents then
+    /// fail closed.
+    project_memories: Option<Arc<dyn ProjectMemorySource>>,
+    /// Resolved `project_key` for the request's attached sandbox
+    /// (consolidated plan §2.2 PM1): a normalized remote URL
+    /// (`git:<host>/<owner>/<repo>`) or `path:<canonical root>` for
+    /// non-git roots. Resolved server-side (the agents crate has no
+    /// git helpers) and attached by the tool loop; `None` when no
+    /// sandbox is attached or the project cannot be identified.
+    project_key: Option<String>,
     cache: crate::agents::credential_cache::SecretCache,
     /// Active chat session id, when the agent was invoked from the
     /// `/v1/chat/completions` tool loop. The id is propagated from
@@ -861,6 +979,14 @@ impl std::fmt::Debug for UserContext {
                 &self.memories.as_ref().map(|_| "<memory source>"),
             )
             .field("skills", &self.skills.as_ref().map(|_| "<skill source>"))
+            .field(
+                "project_memories",
+                &self
+                    .project_memories
+                    .as_ref()
+                    .map(|_| "<project memory source>"),
+            )
+            .field("project_key", &self.project_key)
             .field("cache_entries", &self.cache.len())
             .field("chat_session_id", &self.chat_session_id)
             .field(
@@ -892,6 +1018,8 @@ impl UserContext {
             sink: None,
             memories: None,
             skills: None,
+            project_memories: None,
+            project_key: None,
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: None,
             invoked_this_turn: Vec::new(),
@@ -917,6 +1045,8 @@ impl UserContext {
             sink: None,
             memories: None,
             skills: None,
+            project_memories: None,
+            project_key: None,
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: None,
             invoked_this_turn: Vec::new(),
@@ -946,6 +1076,8 @@ impl UserContext {
             sink,
             memories: None,
             skills: None,
+            project_memories: None,
+            project_key: None,
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: Some(chat_session_id),
             invoked_this_turn: Vec::new(),
@@ -981,6 +1113,8 @@ impl UserContext {
             sink,
             memories: Some(memory_source),
             skills: None,
+            project_memories: None,
+            project_key: None,
             cache: crate::agents::credential_cache::SecretCache::new(),
             chat_session_id: Some(chat_session_id),
             invoked_this_turn: Vec::new(),
@@ -1185,6 +1319,36 @@ impl UserContext {
     /// [`UserContext::set_sandbox`]).
     pub fn set_skills(&mut self, source: Option<Arc<dyn SkillSource>>) {
         self.skills = source;
+    }
+
+    /// Borrow the wired [`ProjectMemorySource`] (consolidated plan
+    /// §2.2 PM1). `None` when the subsystem is not wired in this
+    /// context — the `project_memory_store` / `project_recall` /
+    /// `project_memory_forget` agents fail closed.
+    pub fn project_memories(&self) -> Option<&dyn ProjectMemorySource> {
+        self.project_memories.as_deref()
+    }
+
+    /// The resolved `project_key` for the request's attached sandbox
+    /// (consolidated plan §2.2 PM1): a normalized remote URL
+    /// (`git:<host>/<owner>/<repo>`) or `path:<canonical root>`.
+    /// `None` when no sandbox is attached or the project cannot be
+    /// identified — the project-memory agents then fail closed with a
+    /// clear error instead of writing to an anonymous bucket.
+    pub fn project_key(&self) -> Option<&str> {
+        self.project_key.as_deref()
+    }
+
+    /// Attach the per-project learned-memory source + the resolved
+    /// project key. Called by the LLM tool loop right after the
+    /// context is built (same pattern as [`UserContext::set_skills`]).
+    pub fn set_project_memories(
+        &mut self,
+        source: Option<Arc<dyn ProjectMemorySource>>,
+        project_key: Option<String>,
+    ) {
+        self.project_memories = source;
+        self.project_key = project_key;
     }
 }
 
@@ -1574,6 +1738,18 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     memory::MemoryListAgent::DESCRIPTOR,
     #[cfg(feature = "memory-agent")]
     memory::MemoryForgetAgent::DESCRIPTOR,
+    // Consolidated plan §2.2 PM1: the three per-project learned-memory
+    // agents (`project_memory_store` / `project_recall` /
+    // `project_memory_forget`). Stateless — every round-trip goes
+    // through `UserContext::project_memories()` + the resolved
+    // `project_key`. Gated on the `LLM_ALLOW_USER_MEMORY` kill-switch
+    // server-side (the source is simply not wired when off).
+    #[cfg(feature = "project-memory-agent")]
+    project_memory::ProjectMemoryStoreAgent::DESCRIPTOR,
+    #[cfg(feature = "project-memory-agent")]
+    project_memory::ProjectRecallAgent::DESCRIPTOR,
+    #[cfg(feature = "project-memory-agent")]
+    project_memory::ProjectMemoryForgetAgent::DESCRIPTOR,
     // Plan 1796053196518 phase 2: the two skill meta-agents
     // (`load_skill` read-only / `save_skill` confirm-on-write). Both
     // are stateless — every call round-trips through
@@ -1869,6 +2045,12 @@ pub mod local_fs;
 pub mod mcp;
 #[cfg(feature = "memory-agent")]
 pub mod memory;
+/// Consolidated plan §2.2 PM1: per-project learned memory. The three
+/// `project_memory_*` / `project_recall` agents reach the encrypted
+/// store through the [`crate::agents::ProjectMemorySource`] capability
+/// trait + the resolved `project_key` on the context.
+#[cfg(feature = "project-memory-agent")]
+pub mod project_memory;
 #[cfg(feature = "read-document-agent")]
 pub mod read_document;
 #[cfg(feature = "skills-agent")]

@@ -30,9 +30,10 @@ use crate::llm::debug_log::{ToolDebugLog, obj as dbg_obj, tool_names};
 use crate::llm::discovered_tools::DiscoveredTools;
 use crate::llm::permission::run_permission_intercept;
 use crate::llm::privacy::{
-    strip_user_location_if_disabled, strip_user_memories_if_disabled,
-    strip_user_reply_language_if_disabled, strip_user_shortcut_language_if_disabled,
-    strip_user_skills_if_disabled, strip_user_timezone_if_disabled,
+    strip_project_memory_if_disabled, strip_user_location_if_disabled,
+    strip_user_memories_if_disabled, strip_user_reply_language_if_disabled,
+    strip_user_shortcut_language_if_disabled, strip_user_skills_if_disabled,
+    strip_user_timezone_if_disabled,
 };
 use crate::llm::prompt::{
     SANDBOX_PINNED_LOCAL_TOOLS, build_memories_block, build_reply_language_block,
@@ -44,7 +45,7 @@ use crate::llm::prompt::{
 use crate::llm::provider::adapt_request_body;
 use crate::llm::sse::sse_context_compacted_event;
 use crate::llm::tool_loop::{
-    SandboxAttachment, filter_tools_for_plan_mode, pre_send_shrink, run_tool_loop,
+    SandboxAttachment, ToolLoopCtx, filter_tools_for_plan_mode, pre_send_shrink, run_tool_loop,
 };
 use crate::state::AppState;
 use crate::state::ArcDiscoveredToolsStore;
@@ -344,6 +345,9 @@ pub async fn chat_completions(
     strip_user_timezone_if_disabled(&mut forward_body, cfg.allow_user_timezone);
     strip_user_reply_language_if_disabled(&mut forward_body, cfg.allow_user_reply_language);
     strip_user_memories_if_disabled(&mut forward_body, cfg.allow_user_memory);
+    // Consolidated plan §2.2 PM1: the per-project memory block shares
+    // the `LLM_ALLOW_USER_MEMORY` kill-switch (defence-in-depth strip).
+    strip_project_memory_if_disabled(&mut forward_body, cfg.allow_user_memory);
     strip_user_shortcut_language_if_disabled(&mut forward_body, cfg.allow_user_shortcut_language);
     // Plan 1796053196518 phase 2: the skills kill-switch. When
     // `LLM_ALLOW_USER_SKILLS=false`, strip the `USER_SKILLS_MARKER`-
@@ -365,6 +369,15 @@ pub async fn chat_completions(
     // a sandbox is attached, the tool loop checkpoints that worktree
     // before each write round. `None` otherwise.
     let mut chat_worktree_root: Option<std::path::PathBuf> = None;
+    // The session's chat-worktree-bound clone `dest` (repo under
+    // `<root>/git/`), used to disambiguate the project identity of a
+    // multi-repo sandbox. `None` when the session has no worktree.
+    let mut worktree_dest: Option<String> = None;
+    // Consolidated plan §2.2 PM1: the resolved `project_key` of the
+    // attached sandbox, threaded into the tool loop so the
+    // `project_memory_*` / `project_recall` agents file under the right
+    // project. `None` when no sandbox is attached or memory is off.
+    let mut project_key: Option<String> = None;
     if let Some(sv) = sandbox_value
         && !sv.is_null()
     {
@@ -423,16 +436,20 @@ pub async fn chat_completions(
                 // ephemeral hint (never persisted — same rules as
                 // the sandbox hint itself).
                 let hint = if let Some(sid) = chat_session_id {
-                    let has_worktree = matches!(
-                        auth.store
-                            .for_user(user.id)
-                            .chat_sessions()
-                            .get_worktree(&sid.to_string())
-                            .await,
-                        Ok(Some(_))
-                    );
-                    if has_worktree {
+                    let worktree_raw = auth
+                        .store
+                        .for_user(user.id)
+                        .chat_sessions()
+                        .get_worktree(&sid.to_string())
+                        .await
+                        .ok()
+                        .flatten();
+                    let binding = worktree_raw
+                        .as_deref()
+                        .and_then(crate::sandboxes::chat_worktree::ChatWorktreeBinding::from_row);
+                    if binding.is_some() {
                         chat_worktree_root = Some(root.clone());
+                        worktree_dest = binding.as_ref().map(|b| b.dest.clone());
                         format!(
                             "{hint}\n{}",
                             crate::llm::prompt::chat_worktree_hint_line(
@@ -465,6 +482,50 @@ pub async fn chat_completions(
                              the user overrides.\n{rules_block}"
                         ),
                     );
+                }
+                // Consolidated plan §2.2 PM1: per-project learned
+                // memory. Resolved from the attached sandbox's repo (or
+                // the session's worktree-bound repo), gated on the same
+                // `memory_enabled` opt-in + `LLM_ALLOW_USER_MEMORY`
+                // kill-switch as the per-user memory block (the source
+                // is `None` when killed, so the inject is skipped).
+                // Injected right after the H5 rules block.
+                if let Some(pm_src) = llm_state.project_memory_source.as_ref()
+                    && prefs.as_ref().map(|p| p.memory_enabled).unwrap_or(false)
+                {
+                    let key = crate::project_memories::identity::resolve_project_key(
+                        &root,
+                        worktree_dest.as_deref(),
+                    )
+                    .await;
+                    if let Some(key) = key {
+                        project_key = Some(key.clone());
+                        match pm_src
+                            .recall(
+                                user.id,
+                                &key,
+                                None,
+                                None,
+                                crate::llm::prompt::PROJECT_MEMORY_INJECT_TOP_K,
+                            )
+                            .await
+                        {
+                            Ok(rows) => {
+                                if let Some(block) =
+                                    crate::llm::prompt::build_project_memory_block(&rows, &key)
+                                {
+                                    inject_sandbox_hint(&mut forward_body, &block);
+                                }
+                            }
+                            Err(e) => {
+                                warn!(
+                                    user_id = %user.id,
+                                    error = %e,
+                                    "failed to recall project memories for injection; skipping"
+                                );
+                            }
+                        }
+                    }
                 }
                 sandbox_attach = Some(SandboxAttachment {
                     root,
@@ -664,6 +725,15 @@ pub async fn chat_completions(
     // not loaded at boot, in which case the agents fail closed.
     let memory_source: Option<std::sync::Arc<dyn nagent_agents::agents::MemorySource>> =
         llm_state.memory_source.clone();
+    // Consolidated plan §2.2 PM1: the per-project learned-memory source
+    // + the resolved `project_key`, threaded into the tool loop so the
+    // `project_memory_*` / `project_recall` agents can run. `None`
+    // source = killed (`LLM_ALLOW_USER_MEMORY=false`); `None` key = no
+    // sandbox attached or memory off — the agents then fail closed.
+    let project_memory_source: Option<
+        std::sync::Arc<dyn nagent_agents::agents::ProjectMemorySource>,
+    > = llm_state.project_memory_source.clone();
+    // `project_key` (resolved above) is moved into the tool loop below.
     // Plan 4.C: the tool loop is now generic over
     // `Agent::requires_confirmation`. The cross-agent rule (e.g.
     // "`read_document` → `web_fetch` needs confirmation") lives
@@ -697,6 +767,10 @@ pub async fn chat_completions(
         // Plan 1796759253278: parked approvals on sandbox tools run
         // with the same confinement as in-loop dispatches.
         sandbox_attach.clone(),
+        // Consolidated plan §2.2 PM1: so a parked `project_memory_forget`
+        // approval re-invokes with the project-memory wiring.
+        project_memory_source.clone(),
+        project_key.clone(),
     )
     .await
     {
@@ -939,60 +1013,53 @@ pub async fn chat_completions(
     }
     let tool_debug_log: Option<std::sync::Arc<ToolDebugLog>> = llm_state.tool_debug_log.clone();
     tokio::spawn(async move {
-        run_tool_loop(
+        run_tool_loop(ToolLoopCtx {
             http,
-            headers_clone,
-            url_clone,
-            body_for_loop,
+            headers: headers_clone,
+            url: url_clone,
+            initial_body: body_for_loop,
             llm_cfg,
             agents,
             max_rounds,
             max_auto_continues,
-            timeout,
+            idle_timeout: timeout,
             tx,
             first_stream,
             chat_session_id,
             user_id,
             resolver,
             memory_source,
-            // Plan 1796053196518 phase 2: per-user skills source for
-            // the `load_skill` / `save_skill` agents.
-            llm_state.skill_source.clone(),
-            permission_store.0,
-            // Plan 1796470390095: permanent tool grants for the
-            // bypass check (already gated by the kill-switch when
-            // `tool_perms` was built above).
+            // Consolidated plan §2.2 PM1: per-project learned-memory
+            // source + the resolved `project_key`.
+            project_memory_source,
+            project_key,
+            // Plan 1796053196518 phase 2: per-user skills source.
+            skill_source: llm_state.skill_source.clone(),
+            permission_store: permission_store.0,
+            // Plan 1796470390095: permanent tool grants (kill-switch
+            // gated when `tool_perms` was built above).
             tool_perms,
-            llm_state.tools_router.clone(),
-            // Plan 1791317253718: the per-session discovered-tools
-            // store the tool loop writes to after every successful
-            // dispatch and reads from on every round-level rebuild.
-            // The boot path always builds the store so this is
-            // `Some` in production.
-            Some(discovered_tools.0.clone()),
-            // Plan 1796759253278: active dev sandbox for this request
-            // (resolved server-side above from `body.sandbox`).
-            sandbox_attach,
+            tools_router: llm_state.tools_router.clone(),
+            // Plan 1791317253718: per-session discovered-tools store.
+            discovered_tools: Some(discovered_tools.0.clone()),
+            // Plan 1796759253278: active dev sandbox for this request.
+            sandbox: sandbox_attach,
             // Plan 1797899000000 W1 phase 2: chat-session worktree
             // lifecycle for the `local_git_worktree` tool.
             chat_worktrees,
-            // Plan/Act mode (plan 1797985400000 H4): read-only tool
-            // surface + dispatch gate for this request.
+            // Plan/Act mode (plan 1797985400000 H4).
             plan_mode,
-            // Plan 1797985400000 H3: chat worktree root to checkpoint
-            // before each write round (None when the session owns no
-            // worktree or no sandbox is attached).
-            chat_worktree_root,
+            // Plan 1797985400000 H3: chat worktree root to checkpoint.
+            checkpoint_root: chat_worktree_root,
             // Plan 1796156438437: tool-call debug log sink.
             tool_debug_log,
-            // Plan 1796922474025 phase 1: persist the final
-            // assistant message at turn end.
+            // Plan 1796922474025 phase 1: persist the final assistant
+            // message at turn end.
             chat_messages,
-            // Migration 0032: persist every tool result (full payload
-            // for the UI, summarized variant for the prompt).
+            // Migration 0032: persist every tool result.
             chat_tool_events,
-            llm_state.compact_requests.clone(),
-        )
+            compact_requests: llm_state.compact_requests.clone(),
+        })
         .await;
     });
 

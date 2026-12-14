@@ -133,8 +133,53 @@ audit kind table.
 - A future per-user quota (count + bytes) is deferred — see plan
   §6.
 
+## Per-project learned memory (`project-memory-agent`)
+
+> **Status**: shipped behind the `project-memory-agent` cargo
+> feature (part of `all-agents`) and the same `LLM_ALLOW_USER_MEMORY`
+> knob. Consolidated plan §2.2 PM1.
+
+Where the per-user memory above stores facts about the **user**, the
+per-project memory stores what the agent **learned about a cloned
+project** — build quirks, failing tests, decisions — so every dev
+session (and every W1 worktree) does not re-discover them. It is the
+complement of `project_maps` (migration `0033`): project_maps answers
+"what **is** this repo" (detected, path-keyed, swept on sandbox
+deletion); `project_memories` (migration `0037`) answers "what have
+**we learned** about it" (remembered, URL-keyed, outlives the
+sandbox).
+
+- **Project identity** — rows are keyed by a `project_key`: a
+  normalized remote URL `git:<host>/<owner>/<repo>` when the attached
+  sandbox is a git clone (so the memory survives re-clones and unifies
+  the main clone with its session worktrees, which share
+  `remote.origin.url`), or `path:<canonical root>` for a non-git root.
+  Resolution lives in `crates/nagent-server/src/project_memories/identity.rs`.
+- **Encryption at rest** — the content is AES-256-GCM sealed with the
+  same `[auth.credentials].key` as the per-user memory (a secret stored
+  in project memory is a secret at rest, AGENTS.md §6). `project_key`
+  and `kind` (`fact` / `gotcha` / `decision` / `digest`) stay plaintext
+  so recall is an index scan.
+- **Three agents** — `project_memory_store` (`Allow`, but a redaction
+  scan rejects any content that looks like a secret — API keys, tokens,
+  private keys — before the write reaches the store), `project_recall`
+  (`Allow`, BM25-ranked over the decrypted entries, `limit` ≤ 50, listed
+  in `PLAN_MODE_TOOLS`), and `project_memory_forget`
+  (`NeedsConfirmation`, "forget this note?" bubble).
+- **Auto-injection** — when a sandbox is attached AND the user has
+  opted in (`memory_enabled`) AND the kill-switch is on, the proxy
+  resolves the project and injects a fenced `<project_memory …>` block
+  (≤ ~4 KB, top ~20 entries by `confidence` then `last_used_at`) right
+  after the H5 project-rules block. One user opt-in
+  (`memory_enabled` + `LLM_ALLOW_USER_MEMORY`) covers both memory
+  surfaces — no new knob.
+- **Audit rows** — `project_memory_store` / `project_memory_recall` /
+  `project_memory_forget` / `project_memory_decrypt_failed`, with
+  `target_service = "project_memory"`; never the content.
+
 ## See also
 
 - `docs/architecture.md` §2.4 — agents table.
 - `docs/architecture.md` §1.1 — composition tree.
 - `.kilo/plans/1791267136806-memory-agent-plan.md` — full plan.
+- `.kilo/plans/1797281405596-consolidated-global-plan.md` §2.2 — PM1.

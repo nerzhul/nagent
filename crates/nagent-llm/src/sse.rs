@@ -19,7 +19,8 @@ use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use serde_json::{Value, json};
 
-pub(crate) struct ToolCallAccumulator {
+#[derive(Default)]
+pub struct ToolCallAccumulator {
     /// Buffered tool calls keyed by their `index` field in the SSE
     /// delta. Multiple `index` values are possible when the LLM emits
     /// parallel tool calls in one round (rare with the supported
@@ -28,19 +29,19 @@ pub(crate) struct ToolCallAccumulator {
 }
 
 #[derive(Debug, Default, Clone)]
-pub(crate) struct PendingToolCall {
-    pub(crate) id: String,
-    pub(crate) name: Option<String>,
-    pub(crate) arguments: String,
+pub struct PendingToolCall {
+    pub id: String,
+    pub name: Option<String>,
+    pub arguments: String,
 }
 
 impl ToolCallAccumulator {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             by_index: std::collections::BTreeMap::new(),
         }
     }
-    pub(crate) fn apply_delta(&mut self, raw: &Value) {
+    pub fn apply_delta(&mut self, raw: &Value) {
         let Some(arr) = raw.as_array() else { return };
         for tc in arr {
             let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
@@ -58,7 +59,7 @@ impl ToolCallAccumulator {
             }
         }
     }
-    pub(crate) fn into_sorted(self) -> Vec<PendingToolCall> {
+    pub fn into_sorted(self) -> Vec<PendingToolCall> {
         self.by_index.into_values().collect()
     }
 }
@@ -71,7 +72,7 @@ impl ToolCallAccumulator {
 /// line is unambiguous. Arguments / payloads are deliberately omitted
 /// — operators only need to know *which* agents ran, not *what they
 /// were called with*.
-pub(crate) fn tool_call_names(tool_calls: &[PendingToolCall]) -> String {
+pub fn tool_call_names(tool_calls: &[PendingToolCall]) -> String {
     tool_calls
         .iter()
         .map(|tc| tc.name.as_deref().unwrap_or("<unknown>"))
@@ -123,7 +124,7 @@ fn rewrite_reasoning_aliases(value: &Value) -> Option<Value> {
     rewritten.then_some(out)
 }
 
-pub(crate) async fn drain_upstream_round(
+pub async fn drain_upstream_round(
     upstream_bytes: impl Stream<Item = Result<Bytes, reqwest::Error>> + Unpin,
     idle_timeout: Duration,
     tx: &tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
@@ -270,35 +271,35 @@ pub(crate) async fn drain_upstream_round(
     })
 }
 
-pub(crate) struct RoundOutcome {
-    pub(crate) assistant_text: String,
+pub struct RoundOutcome {
+    pub assistant_text: String,
     /// Total bytes of `delta.reasoning` streamed this round. Lets the
     /// tool loop distinguish "model produced visible text and was
     /// truncated" from "model only thought and produced no visible
     /// text" — the latter triggers the auto-continue heuristic.
     /// Diagnostic only; never forwarded to the client.
-    pub(crate) reasoning_chars: usize,
+    pub reasoning_chars: usize,
     /// Concatenated `delta.reasoning` text streamed this round. The
     /// tool loop accumulates it across the turn and persists it with
     /// the assistant message so a reload keeps the reasoning pill
     /// (plan `1797985400000` R1-c).
-    pub(crate) reasoning_text: String,
-    pub(crate) finish_reason: Option<String>,
-    pub(crate) tool_calls: Vec<PendingToolCall>,
+    pub reasoning_text: String,
+    pub finish_reason: Option<String>,
+    pub tool_calls: Vec<PendingToolCall>,
     /// Prompt size of the round in tokens, as reported by the upstream.
     /// `None` when the provider reports no usage at all (a server that
     /// ignores `stream_options.include_usage`, an error frame before
     /// the first chunk, …) — the tool loop then falls back to an
     /// estimate rather than pretending to know.
-    pub(crate) prompt_tokens: Option<u64>,
+    pub prompt_tokens: Option<u64>,
     /// Completion size of the round in tokens, when reported.
-    pub(crate) completion_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
 }
 
 /// SSE event we have parsed out of the upstream byte stream.
-pub(crate) struct SseEvent {
-    pub(crate) name: Option<String>,
-    pub(crate) data: String,
+pub struct SseEvent {
+    pub name: Option<String>,
+    pub data: String,
 }
 
 /// Line-oriented SSE parser wrapped around a byte stream with an
@@ -306,7 +307,7 @@ pub(crate) struct SseEvent {
 /// `event: name\ndata: …\n\n` (or just `data: …\n\n`); we accumulate
 /// until we see a blank line, then yield the event. We tolerate CRLF
 /// and tolerate comments / unknown fields.
-pub(crate) struct SseStream<S> {
+pub struct SseStream<S> {
     src: S,
     timeout: Duration,
     buf: String,
@@ -316,7 +317,7 @@ impl<S> SseStream<S>
 where
     S: Stream<Item = Result<Bytes, reqwest::Error>> + Unpin,
 {
-    pub(crate) fn new(timeout: Duration, src: S) -> Self {
+    pub fn new(timeout: Duration, src: S) -> Self {
         Self {
             src,
             timeout,
@@ -324,7 +325,7 @@ where
         }
     }
 
-    pub(crate) async fn next_event(&mut self) -> Result<Option<SseEvent>, std::io::Error> {
+    pub async fn next_event(&mut self) -> Result<Option<SseEvent>, std::io::Error> {
         loop {
             if let Some(idx) = self.buf.find("\n\n") {
                 let raw = self.buf[..idx].to_string();
@@ -378,7 +379,7 @@ fn parse_sse_frame(raw: &str) -> SseEvent {
     }
 }
 
-pub(crate) fn sse_tool_call_event(id: &str, name: &str, arguments: &str, index: u32) -> String {
+pub fn sse_tool_call_event(id: &str, name: &str, arguments: &str, index: u32) -> String {
     // `arguments` may be partial JSON if the model split the call
     // across SSE chunks — we forward what we have at the moment we
     // decide to dispatch. The browser is the only consumer of this
@@ -398,7 +399,7 @@ pub(crate) fn sse_tool_call_event(id: &str, name: &str, arguments: &str, index: 
 /// `duration_ms` is the wall-clock time spent inside `Agent::invoke`, or
 /// `None` when no dispatch happened (refused, denied, blocked, unknown
 /// tool). The UI renders it next to the tool name.
-pub(crate) fn sse_tool_result_event(
+pub fn sse_tool_result_event(
     id: &str,
     name: &str,
     ok: bool,
@@ -435,7 +436,7 @@ pub(crate) fn sse_tool_result_event(
 /// sentinel. `payload` is the agent's own reason text — fed to the LLM
 /// verbatim so the model still sees the request if the user types a
 /// plain-text "yes" in the chat.
-pub(crate) fn sse_tool_result_needs_approval(
+pub fn sse_tool_result_needs_approval(
     id: &str,
     name: &str,
     payload: &str,
@@ -462,7 +463,7 @@ pub(crate) fn sse_tool_result_needs_approval(
 /// the upstream reported no usage of its own. `suggest_compact` is set
 /// when `pct` reaches `warn_pct` so the UI can offer a one-click
 /// compaction (plan: context-optimization, `[llm].context_warn_pct`).
-pub(crate) fn sse_context_usage_event(
+pub fn sse_context_usage_event(
     prompt_tokens: u64,
     completion_tokens: Option<u64>,
     window: Option<u64>,
@@ -485,7 +486,7 @@ pub(crate) fn sse_context_usage_event(
 }
 
 /// Announce that older history was replaced by a summary.
-pub(crate) fn sse_context_compacted_event(
+pub fn sse_context_compacted_event(
     before_units: usize,
     after_units: usize,
     prompt_tokens: Option<u64>,
@@ -502,7 +503,7 @@ pub(crate) fn sse_context_compacted_event(
 
 /// Typed `error` frame for "the prompt does not fit". `error.type` lets
 /// the chat UI render hints instead of the raw upstream text.
-pub(crate) fn sse_context_exceeded_event(detail: &str, hints: &[&str]) -> String {
+pub fn sse_context_exceeded_event(detail: &str, hints: &[&str]) -> String {
     let payload = json!({
         "error": "context_length_exceeded",
         "type": "context_length_exceeded",
@@ -512,7 +513,7 @@ pub(crate) fn sse_context_exceeded_event(detail: &str, hints: &[&str]) -> String
     format!("event: error\ndata: {payload}\n\n")
 }
 
-pub(crate) fn sse_error_event(reason: &str, detail: &str) -> String {
+pub fn sse_error_event(reason: &str, detail: &str) -> String {
     let payload = json!({
         "error": reason,
         "detail": detail,
@@ -532,7 +533,7 @@ pub(crate) fn sse_error_event(reason: &str, detail: &str) -> String {
 /// Carries `id` (the gated `tool_call_id`), `name` (the tool
 /// that asked), and the agent's `reason` text so the UI can
 /// quote it on the pill without re-fetching.
-pub(crate) fn sse_round_paused(id: &str, name: &str, reason: &str) -> String {
+pub fn sse_round_paused(id: &str, name: &str, reason: &str) -> String {
     let payload = json!({
         "id": id,
         "name": name,
@@ -546,15 +547,15 @@ pub(crate) fn sse_round_paused(id: &str, name: &str, reason: &str) -> String {
 /// turn, right before `[DONE]`. Carries the server-side `message_id`
 /// so the client knows the turn is durable even if it disconnects
 /// from here on.
-pub(crate) fn sse_message_saved_event(message_id: &str) -> String {
+pub fn sse_message_saved_event(message_id: &str) -> String {
     let payload = json!({ "message_id": message_id });
     format!("event: message_saved\ndata: {payload}\n\n")
 }
 
-pub(crate) type UpstreamByteStream =
+pub type UpstreamByteStream =
     std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<Bytes, reqwest::Error>> + Send>>;
 
-pub(crate) fn tool_call_names_pub(tool_calls: &[PendingToolCall]) -> String {
+pub fn tool_call_names_pub(tool_calls: &[PendingToolCall]) -> String {
     tool_call_names(tool_calls)
 }
 
