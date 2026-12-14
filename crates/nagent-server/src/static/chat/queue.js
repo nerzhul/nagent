@@ -1,5 +1,11 @@
 import { reactive } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { store, chatRuntime } from "/static/store.js";
+import {
+  applyOutboxEdit,
+  beginOutboxEdit,
+  cancelOutboxEdit,
+  isEditing,
+} from "./outbox-core.js";
 
 export const outbox = reactive({ items: [] });
 
@@ -20,7 +26,7 @@ function turnInFlight() {
 }
 
 async function waitForIdle() {
-  while (turnInFlight()) {
+  while (turnInFlight() || isEditing(outbox.items)) {
     await new Promise((r) => setTimeout(r, IDLE_POLL_MS));
   }
 }
@@ -37,6 +43,18 @@ export function enqueueMessage(text, id) {
 export function removeFromOutbox(id) {
   const index = outbox.items.findIndex((i) => i.id === id);
   if (index >= 0) outbox.items.splice(index, 1);
+}
+
+export function startEdit(id) {
+  return beginOutboxEdit(outbox.items, id);
+}
+
+export function cancelEdit(id) {
+  return cancelOutboxEdit(outbox.items, id);
+}
+
+export function saveEdit(id, text) {
+  return applyOutboxEdit(outbox.items, id, text);
 }
 
 async function drainOutbox() {

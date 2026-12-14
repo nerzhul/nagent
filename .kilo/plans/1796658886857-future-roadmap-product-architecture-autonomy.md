@@ -12,8 +12,9 @@ agents; this is the consolidated, pruned version.
 Companion plans referenced, not re-proposed: `1796633920624` (frontend
 TS), `1791234616248` (UX catalogue), `1796738091518` (typed blueprint
 ports), `1797897660000` (X1 session search/archive), `1797854640000`
-(P1-7 seams), `1797985400000` (reasoning controls — **R closed
-2026-12-14**; remaining: Kilo-Code-inspired harness + editable queue).
+(P1-7 seams), `1797985400000` (reasoning controls — **R closed and
+H3/H4/H5 landed 2026-12-14**; remaining: H2 @-mentions, H7 verify hook,
+Q1 editable queue).
 
 **Decisions taken during review (2026-12-21):**
 - The UI never executes an agent. Panels are observability only; agent

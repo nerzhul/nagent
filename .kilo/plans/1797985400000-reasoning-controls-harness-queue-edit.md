@@ -12,8 +12,13 @@ convention — see `docs/integrations/sandboxes.md` §"Project rules
 injection" + §"Chat-session worktrees" (checkpoints),
 `docs/ui_features.md` §1.4b / §4.6 (Plan/Apply dropdown + chat-header context icons) and the git
 history. This file now tracks the remainder: workstreams H2 (@-mention
-context injection), H7 (self-check verify hook), H6 (flagged, not v1)
-and Q (editable queue).
+context injection), H7 (self-check verify hook) and H6 (flagged, not
+v1). **Q1 (editable queued messages) landed 2026-12-14** and is
+removed per the same convention — the pure state moves live in
+`chat/outbox-core.js` + `chat/queue.js` (drain waits while an item
+is edited), the composer renders the inline ✎ editor, and
+`scripts/verify-chat-queue.ts` guards it; the surface is documented in
+`docs/ui_features.md` §4.5.
 Source: operator
 feedback — (1) "how does thinking work, is it enabled? we don't see it
 in the UI at all — can it be enabled and the levels changed in the UI
@@ -117,20 +122,20 @@ the harness (running inside it) adds:
 
 | Kilo Code capability | nagent today | Gap |
 | --- | --- | --- |
-| auto condensing + budget indicator | `auto_compact` + reactive-after-400 + manual `/compact` + context pill (`suggest_compact`) | mostly covered; gap = **proactive threshold** + pre-send gate (§2.1) |
+| auto condensing + budget indicator | `auto_compact` + reactive-after-400 + manual `/compact` + context pill (`suggest_compact`) + **proactive threshold + pre-send gate (H1, landed)** | covered |
 | mid-task model switching | model combo (per-send model pick) | covered |
 | terminal allow/deny + auto-approve | `DEV_LOOP_ALLOWED_COMMANDS`, `git_write_verbs`, permission ladder L0–L3 | covered |
-| skills / rules files | skills (per-user runbooks, prompt-block injection) | gap = **project rules auto-injection from the attached repo** (§2.5) |
-| run/checkpoint isolation | run worktrees + `git pull`-back; W1 chat worktrees landed (`a5ab696`) | gap = **per-turn checkpoints + restore** (§2.3, builds on W1) |
-| Plan/Act modes | permission ladder only | gap = **read-only Plan mode in chat** (§2.4) |
+| skills / rules files | skills (per-user runbooks, prompt-block injection) + **AGENTS.md auto-injection per attached sandbox (H5, landed)** | covered |
+| run/checkpoint isolation | run worktrees + `git pull`-back; W1 chat worktrees; **per-turn checkpoints + restore (H3, landed)** | covered |
+| Plan/Act modes | permission ladder + **Plan/Apply per-session mode, read-only toolset (H4, landed)** | covered |
 | diff-based edits | `local_edit_file` (targeted string replacement) | covered |
 | task progress list | tasks tab + run events | mostly covered |
-| @-mention context injection | attachments + documents drawer | gap = **@-mentions in the composer** (§2.2) |
-| codebase semantic index | `local_grep` + project maps (H2) + BM25 tool search | optional gap (heavy) — deferred |
+| @-mention context injection | attachments + documents drawer | gap = **@-mentions in the composer** (H2, §2 below) |
+| codebase semantic index | `local_grep` + project maps + BM25 tool search | optional gap (heavy) — deferred |
 | browser automation | none (`web_fetch` only) | heavy — deferred (flagged, not v1) |
 | subtask isolation (LLM-spawned) | blueprints (static graphs, wave concurrency) | heavy — deferred (flagged, not v1) |
-| self-check loop | manual test runs via `local_exec` | gap = **post-edit verify hook** (§2.7) |
-| reasoning display + control | reasoning block exists; no enable/level control; Anthropic `thinking_delta` dropped | gap = §1 (this plan) |
+| self-check loop | manual test runs via `local_exec` | gap = **post-edit verify hook** (H7, §2 below) |
+| reasoning display + control | Think selector, capability hints, persisted trace (R round, §1) | covered (only Anthropic signature re-send deferred, §1) |
 
 ### 0.4 Queue — what exists
 
@@ -201,7 +206,9 @@ reads each clone's `AGENTS.md` only (operator decision 2026-12-14: no
 
 Both are large bets (Playwright-style verify loop; LLM-spawned
 parallel subtasks with isolated contexts). Record in roadmap §7 open
-decisions; revisit after H1–H5 land. Kilo Code's marketplace /
+decisions. The revisit condition ("after H1–H5 land") is met — H1–H5
+landed 2026-12-14 — but both remain flagged, not v1, until the
+operator picks one up. Kilo Code's marketplace /
 JetBrains / CLI parity is likewise out of scope (single-binary
 topology).
 
@@ -216,34 +223,14 @@ topology).
 
 ## 3. Workstream Q — editable queued messages (operator point 4)
 
-### Q1. Outbox item editing — S
-
-- `chat-composer-view.js`: add a ✎ edit button per `#chat-outbox` item
-  (next to the existing ✕ `dropQueued`); click → the item enters edit
-  mode: **inline textarea** in place (chosen over load-into-composer to
-  preserve queue position and avoid composer state collisions).
-- `chat/queue.js`: `updateOutboxItem(id, text)` — validates (trim,
-  non-empty, same caps as `enqueueMessage`), replaces `item.text`
-  in place (position preserved), clears the `editing` flag; items in
-  edit mode are flagged `editing: true` and `drainOutbox` **waits
-  while any item is editing** (order-preserving guarantee: nothing is
-  sent "avant qu'il soit édité" — the drain loop checks the flag
-  before each shift); Esc/cancel clears the flag, Enter/✓ saves.
-- Race guard: if the drain already shifted the item (turn went idle
-  between click and save), the save is a no-op with a toast "already
-  sent" — no silent loss, no re-queue.
-- i18n strings (`i18n.js` pattern), aria-labels/titles, CSS
-  (`.chat-outbox__edit*` mirroring `__drop`), **zero comments in
-  JS/CSS/HTML** (AGENTS.md §4), `[hidden]` entries if toggled
-  (§8 item 3). The outbox already lives inside the
-  `chat-composer-view.js` template — no new mount-point trap.
-- Tests: `scripts/verify-chat-queue.ts` (Deno) for
-  `updateOutboxItem` + drain-skip logic — `queue.js` imports
-  `store.js`, so if that blocks a Deno import, extract the pure
-  outbox logic into a testable module (the `chat-fork-core.js`
-  pattern); manual smoke via `make run` (queue a message mid-turn,
-  edit it, verify it sends after the turn).
-- Docs: `docs/ui_features.md` queue section, same commit (§5).
+(Q1 — outbox item editing — landed 2026-12-14 and is removed per the
+backlog-only convention: `chat/outbox-core.js` holds the pure state
+moves (validate / begin / cancel / apply / drain-skip predicate),
+`chat/queue.js` gates the drain on `isEditing` and reports the
+already-shifted race, `chat-composer-view.js` renders the inline
+textarea editor (Enter/✓ save, Esc/✕ cancel, autofocus), and
+`scripts/verify-chat-queue.ts` guards the core. Surface:
+`docs/ui_features.md` §4.5.)
 
 ## 4. Phasing
 
@@ -251,12 +238,11 @@ topology).
 | --- | --- | --- | --- |
 | H2 | @-mentions | M–L | none |
 | H7 | self-check verify hook | S | none (folds into H4 optionally) |
-| Q1 | queue item editing | S | none |
 
-(H1, H3, H4, H5 landed 2026-12-14 and are removed per the
+(H1, H3, H4, H5, Q1 landed 2026-12-14 and are removed per the
 backlog-only convention.)
 
-Suggested order: **Q1** → **H7** → **H2**.
+Suggested order: **H7** → **H2**.
 
 ## 5. Invariants (never regress)
 

@@ -1002,6 +1002,19 @@ falling back to defaults.
 - `#chat-send`: SVG send icon, submits the form.
 - `#chat-stop` (hidden by default): stops an in-flight LLM stream via
   `AbortController`.
+- **Mid-turn outbox editing** (plan 1797985400000 Q1): messages
+  queued mid-turn (`#chat-outbox`, `chat/queue.js`) render with a ✎
+  **edit** button next to the ✕ remove. Clicking it swaps the item for
+  an inline textarea (draft held in a per-item reactive map,
+  autofocus + caret at end): Enter or ✓ saves (trimmed, non-empty),
+  Esc or ✕ cancels. The drain loop **waits while any item is editing**
+  (`isEditing` gate in `waitForIdle`), so nothing is sent before it is
+  edited and queue order is preserved; the save replaces the text
+  in place (position kept). If the drain already shifted the item
+  between click and save (turn went idle), the save is a no-op with an
+  "already sent" toast — no silent loss, no re-queue. The pure state
+  moves live in `chat/outbox-core.js` (no Vue/store), verified by
+  `scripts/verify-chat-queue.ts`.
 
 ### 4.6 Assistant message rendering
 

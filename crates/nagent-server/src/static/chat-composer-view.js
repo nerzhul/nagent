@@ -1,4 +1,4 @@
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { ref, computed, reactive, watch, nextTick, onMounted, onBeforeUnmount } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 import {
   slashState,
@@ -7,7 +7,14 @@ import {
   applySlashMatch,
   closeSlashMenu,
 } from "/static/chat/slash.js";
-import { outbox, enqueueMessage, removeFromOutbox } from "/static/chat/queue.js";
+import {
+  outbox,
+  enqueueMessage,
+  removeFromOutbox,
+  startEdit,
+  cancelEdit,
+  saveEdit,
+} from "/static/chat/queue.js";
 import { getReasoningLevel, setReasoningLevel } from "/static/chat/reasoning-prefs.js";
 import { resolveReasoningOptions, reasoningCapsFor } from "/static/chat/reasoning-caps.js";
 import { store } from "/static/store.js";
@@ -107,6 +114,30 @@ const ComposerView = {
     };
     const onPick = (p) => applySlashMatch(p);
     const dropQueued = (id) => removeFromOutbox(id);
+    const editDraft = reactive({});
+    const startEditItem = async (id) => {
+      const item = outbox.items.find((i) => i.id === id);
+      if (!item) return;
+      editDraft[id] = item.text;
+      startEdit(id);
+      await nextTick();
+      const el = document.getElementById(`chat-outbox-edit-${id}`);
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    };
+    const cancelEditItem = (id) => {
+      cancelEdit(id);
+      delete editDraft[id];
+    };
+    const saveEditItem = (id) => {
+      const status = saveEdit(id, editDraft[id] ?? "");
+      delete editDraft[id];
+      if (status === "race") {
+        window.nagentUi?.n("That queued message was already sent.", "info");
+      }
+    };
     const queuing = computed(() => streamingUi.value || store.chat.paused);
 
     const reasoningLevel = ref(getReasoningLevel());
@@ -149,6 +180,7 @@ const ComposerView = {
     return {
       text, streamingUi, inputRef, menuRef, outbox, queuing,
       slashState, send, stop, onKey, onInput, onPick, dropQueued,
+      editDraft, startEditItem, cancelEditItem, saveEditItem,
       reasoningLevel, onReasoningChange, reasoningView, reasoningLabel,
     };
   },
@@ -158,13 +190,36 @@ const ComposerView = {
         {{ outbox.items.length }} queued — sending after this turn ends
       </div>
       <ul class="chat-outbox__list">
-        <li v-for="item in outbox.items" :key="item.id" class="chat-outbox__item">
-          <span class="chat-outbox__text">{{ item.text }}</span>
-          <button type="button" class="chat-outbox__drop"
-                  :data-outbox-id="item.id"
-                  aria-label="Remove queued message"
-                  title="Remove from the queue"
-                  @click="dropQueued(item.id)">✕</button>
+        <li v-for="item in outbox.items" :key="item.id"
+            class="chat-outbox__item" :class="{ 'chat-outbox__item--editing': item.editing }">
+          <template v-if="item.editing">
+            <textarea :id="`chat-outbox-edit-${item.id}`" class="chat-outbox__edit-input"
+                      v-model="editDraft[item.id]" rows="2"
+                      aria-label="Edit queued message"
+                      @keydown.enter.exact.prevent="saveEditItem(item.id)"
+                      @keydown.esc.prevent="cancelEditItem(item.id)"></textarea>
+            <button type="button" class="chat-outbox__edit"
+                    aria-label="Save queued message"
+                    title="Save (Enter)"
+                    @click="saveEditItem(item.id)">✓</button>
+            <button type="button" class="chat-outbox__drop"
+                    aria-label="Cancel editing queued message"
+                    title="Cancel (Esc)"
+                    @click="cancelEditItem(item.id)">✕</button>
+          </template>
+          <template v-else>
+            <span class="chat-outbox__text">{{ item.text }}</span>
+            <button type="button" class="chat-outbox__edit"
+                    :data-outbox-id="item.id"
+                    aria-label="Edit queued message"
+                    title="Edit before it is sent"
+                    @click="startEditItem(item.id)">✎</button>
+            <button type="button" class="chat-outbox__drop"
+                    :data-outbox-id="item.id"
+                    aria-label="Remove queued message"
+                    title="Remove from the queue"
+                    @click="dropQueued(item.id)">✕</button>
+          </template>
         </li>
       </ul>
     </div>
