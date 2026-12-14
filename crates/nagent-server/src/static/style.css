@@ -4687,6 +4687,11 @@ kbd {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.chat-message-stopped-note {
+  margin: 0.35rem 0 0;
+  color: var(--fg-mute);
+  font-size: 0.85rem;
+}
 @keyframes rz-unfold {
   from { opacity: 0; transform: translateY(-3px); }
 }

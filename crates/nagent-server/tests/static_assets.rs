@@ -2656,6 +2656,12 @@ async fn reasoning_pill_auto_expands_while_live_and_collapses_on_settle() {
         js.contains("expandReasoningByDefault"),
         "the collapse-on-settle must respect the keep-expanded preference"
     );
+    assert!(
+        js.contains("userToggled"),
+        "the live pill must re-open on every new reasoning delta unless the \
+         user collapsed it by hand — tool rounds force-collapse the pill, and \
+         a one-shot auto-expand leaves the rest of the turn invisible"
+    );
 
     // The streaming island has to keep the duration in the in-memory
     // session cache, otherwise switching sessions loses the
@@ -2671,6 +2677,12 @@ async fn reasoning_pill_auto_expands_while_live_and_collapses_on_settle() {
         "chat/stream.js no longer keeps `reasoningMs` with the trace — the \
          duration disappears from the pill when the session is reloaded \
          in-page"
+    );
+    assert!(
+        stream.contains("chat-message-stopped-note"),
+        "the AbortError path must keep the bubble's children (reasoning \
+         pill + tool trace) and append a stopped note — wiping the bubble \
+         with textContent leaves a cancelled turn without its trace"
     );
     // The server is the source of truth (plan 1796922474025 phase 2): the
     // browser no longer pushes messages or stores chat state in

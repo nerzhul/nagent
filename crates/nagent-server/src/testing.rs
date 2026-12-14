@@ -442,6 +442,8 @@ fn default_test_config() -> Config {
             tool_prompt_summarize: true,
             tool_prompt_max_chars: 8000,
             context_warn_pct: 80,
+
+            reasoning_models: Vec::new(),
         },
         chat: crate::config::ChatConfig::default(),
         agents: AgentConfig::default(),

@@ -77,13 +77,17 @@ export function createLiveReasoningBlock(startedAt) {
   details.dataset.live = "true";
   details.open = false;
 
+  let userToggled = false;
+  summary.addEventListener("click", () => {
+    userToggled = true;
+  });
+
   const state = {
     text: "",
     label: THINKING_LABEL,
     startedAt: Number.isFinite(startedAt) ? startedAt : Date.now(),
     finishedMs: null,
   };
-  let autoExpanded = false;
 
   const paint = () => {
     label.textContent = state.label;
@@ -109,9 +113,11 @@ export function createLiveReasoningBlock(startedAt) {
     append(delta) {
       state.text += delta;
       if (state.finishedMs === null) state.label = lastReasoningLine(state.text) || THINKING_LABEL;
-      if (state.finishedMs === null && !autoExpanded && !details.open) {
+      // Re-open on every new live delta unless the user collapsed it by
+      // hand: tool rounds force-collapse the pill, and without this the
+      // rest of the turn would stream thinking invisibly.
+      if (state.finishedMs === null && !userToggled && !details.open) {
         details.open = true;
-        autoExpanded = true;
       }
       paint();
       if (details.open) renderBody();
@@ -121,7 +127,7 @@ export function createLiveReasoningBlock(startedAt) {
       if (state.finishedMs !== null) return;
       state.finishedMs = Math.max(0, Date.now() - (startedAtValue ?? state.startedAt));
       state.label = settledReasoningLabel(state.finishedMs);
-      if (autoExpanded && !expandReasoningByDefault()) details.open = false;
+      if (!userToggled && !expandReasoningByDefault()) details.open = false;
       paint();
     },
 

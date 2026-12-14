@@ -160,6 +160,31 @@ impl From<String> for LlmProvider {
 }
 
 /// Configuration for the optional server-side Ollama proxy.
+/// One entry of the reasoning-capability map (plan `1797985400000`
+/// R1): which model families honour a reasoning level, and which
+/// levels they honour. Consulted by
+/// `crate::llm::provider::adapt_request_body` for the gated
+/// providers; additive on top of the built-in families.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct ReasoningModelCapability {
+    /// Case-insensitive model-id patterns. `*` is the only wildcard
+    /// (ordered-segment match); a pattern without `*` matches by
+    /// prefix.
+    pub patterns: Vec<String>,
+    /// Reasoning levels honoured for matching models (`low`,
+    /// `medium`, `high`). Defaults to all three; an explicit empty
+    /// list means "no reasoning support".
+    #[serde(default = "default_reasoning_levels")]
+    pub levels: Vec<String>,
+}
+
+fn default_reasoning_levels() -> Vec<String> {
+    ["low", "medium", "high"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
+}
+
 ///
 /// When `enabled` is `false` only the instance-wide `internal`
 /// provider is disabled: the `/v1/*` routes stay registered and
@@ -444,6 +469,14 @@ pub struct LlmConfig {
     /// `LLM_MODEL_CONTEXT_LENGTHS` (a JSON object), TOML table
     /// `[llm.model_context_lengths]`. Empty by default.
     pub model_context_lengths: std::collections::BTreeMap<String, u64>,
+    /// Reasoning-capability map (plan `1797985400000` R1): model-id
+    /// patterns and the reasoning levels they honour, consulted for
+    /// the gated providers (OpenAI-compatible `reasoning_effort`,
+    /// Anthropic `thinking`). Additive on top of the built-in
+    /// families. Env var `LLM_REASONING_MODELS` (a JSON array), TOML
+    /// key `[llm].reasoning_models`; env wins wholesale when set.
+    /// Empty by default.
+    pub reasoning_models: Vec<ReasoningModelCapability>,
     /// Number of most-recent conversation units kept verbatim when the
     /// history is shrunk or compacted. Env var
     /// `LLM_CONTEXT_KEEP_LAST_MESSAGES`, TOML key
@@ -516,6 +549,7 @@ impl Default for LlmConfig {
             auto_compact_threshold_pct: 70,
             compact_summary_max_tokens: 2048,
             model_context_lengths: std::collections::BTreeMap::new(),
+            reasoning_models: Vec::new(),
             context_keep_last_messages: 8,
             max_context_retries: 2,
             max_compactions_per_turn: 3,
@@ -796,6 +830,20 @@ impl LlmConfig {
             })?,
             _ => toml.model_context_lengths.clone(),
         };
+        // The env var carries a JSON array; TOML carries the table
+        // array. Env wins wholesale when it parses, mirroring
+        // `LLM_MODEL_CONTEXT_LENGTHS`.
+        let reasoning_models = match env_opt("LLM_REASONING_MODELS") {
+            Some(raw) if !raw.trim().is_empty() => {
+                serde_json::from_str::<Vec<ReasoningModelCapability>>(&raw).map_err(|e| {
+                    ConfigError::Invalid(format!(
+                        "LLM_REASONING_MODELS must be a JSON array of \
+                         {{\"patterns\": [...], \"levels\": [...]}} entries: {e}"
+                    ))
+                })?
+            }
+            _ => toml.reasoning_models.clone(),
+        };
 
         Ok(Self {
             enabled,
@@ -828,6 +876,7 @@ impl LlmConfig {
             auto_compact_threshold_pct,
             compact_summary_max_tokens,
             model_context_lengths,
+            reasoning_models,
             context_keep_last_messages,
             max_context_retries,
             max_compactions_per_turn,
@@ -857,6 +906,21 @@ impl LlmConfig {
     /// Skipped entirely when `enabled = false` (the `/v1/*` routes
     /// are not registered, so the values are inert).
     pub fn validate(&self) -> Result<(), ConfigError> {
+        for entry in &self.reasoning_models {
+            if entry.patterns.is_empty() {
+                return Err(ConfigError::Invalid(
+                    "[llm].reasoning_models entries need at least one pattern".into(),
+                ));
+            }
+            for level in &entry.levels {
+                if !matches!(level.as_str(), "low" | "medium" | "high") {
+                    return Err(ConfigError::Invalid(format!(
+                        "[llm].reasoning_models: unknown reasoning level `{level}` \
+                         (expected low, medium or high)"
+                    )));
+                }
+            }
+        }
         if !self.enabled {
             return Ok(());
         }
@@ -1145,6 +1209,56 @@ mod tests {
         assert!(matches!(cfg.provider, LlmProvider::Mistral));
         assert_eq!(cfg.base_url, "https://api.mistral.ai/v1");
         assert_eq!(cfg.default_model, "mistral-small-latest");
+    }
+
+    #[test]
+    fn reasoning_models_load_from_toml_with_level_default() {
+        let toml: crate::config::file::TomlLlmConfig = toml::from_str(
+            r#"
+                [[reasoning_models]]
+                patterns = ["qwen4*"]
+                levels = ["low", "medium"]
+            "#,
+        )
+        .unwrap();
+        let cfg = LlmConfig::from_env_with_toml(Some(&toml)).expect("config must load");
+        assert_eq!(cfg.reasoning_models.len(), 1);
+        assert_eq!(cfg.reasoning_models[0].patterns, vec!["qwen4*"]);
+        assert_eq!(cfg.reasoning_models[0].levels, vec!["low", "medium"]);
+
+        // Levels omitted => all three honoured.
+        let toml: crate::config::file::TomlLlmConfig = toml::from_str(
+            r#"
+                [[reasoning_models]]
+                patterns = ["local-thinker*"]
+            "#,
+        )
+        .unwrap();
+        let cfg = LlmConfig::from_env_with_toml(Some(&toml)).expect("config must load");
+        assert_eq!(cfg.reasoning_models[0].levels.len(), 3);
+    }
+
+    #[test]
+    fn reasoning_models_validation_rejects_bad_entries() {
+        let mut cfg = LlmConfig {
+            enabled: true,
+            ..LlmConfig::default()
+        };
+        cfg.reasoning_models = vec![ReasoningModelCapability {
+            patterns: vec![],
+            levels: vec![],
+        }];
+        assert!(cfg.validate().is_err(), "empty patterns must fail");
+        cfg.reasoning_models = vec![ReasoningModelCapability {
+            patterns: vec!["qwen4*".into()],
+            levels: vec!["banana".into()],
+        }];
+        assert!(cfg.validate().is_err(), "unknown levels must fail");
+        cfg.reasoning_models = vec![ReasoningModelCapability {
+            patterns: vec!["qwen4*".into()],
+            levels: vec!["high".into()],
+        }];
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]

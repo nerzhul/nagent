@@ -134,6 +134,8 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
             tool_prompt_summarize: true,
             tool_prompt_max_chars: 8000,
             context_warn_pct: 80,
+
+            reasoning_models: Vec::new(),
         },
         agents: AgentConfig::default(),
         auth: nagent_server::config::AuthConfig::default(),

@@ -353,11 +353,21 @@ export async function streamReply(sessionId, userText, opts = {}) {
     if (tts) tts.flush();
   } catch (e) {
     if (e?.name === "AbortError") {
+      // Settle the trace first so a cancelled turn never leaves the
+      // reasoning pill open as a wall of raw text, then keep the
+      // bubble's children (pill + tool trace) and mark the answer
+      // stopped instead of wiping them with textContent.
+      if (reasoningTrace) reasoningTrace.settle();
+      assistantEl.querySelector(".chat-message__tool-loading")?.remove();
+      assistantEl.classList.remove("chat-message--tool-pending");
       if (accumulated) {
         chatRuntime.deps.applyMarkdown?.(assistantEl, accumulated);
         finalSource = accumulated;
       } else {
-        assistantEl.textContent = "(stopped)";
+        const note = document.createElement("p");
+        note.className = "chat-message-stopped-note";
+        note.textContent = "(stopped)";
+        assistantEl.appendChild(note);
         finalSource = "(stopped)";
       }
       if (tts) tts.stopAll();

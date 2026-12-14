@@ -574,11 +574,34 @@ truncated to 300 characters.
 | `[llm].tool_prompt_max_chars` | `LLM_TOOL_PROMPT_MAX_CHARS` | `8000` | 256–1048576 |
 | `[llm].context_warn_pct` | `LLM_CONTEXT_WARN_PCT` | `80` | 1–100 |
 | `[llm.model_context_lengths]` | `LLM_MODEL_CONTEXT_LENGTHS` (JSON object) | empty | — |
+| `[llm].reasoning_models` | `LLM_REASONING_MODELS` (JSON array) | empty | — |
 
 For local models served by an external harness, fill
 `[llm.model_context_lengths]` with their exact window (e.g.
 `"qwen3.5:35b" = 131072`) so the window is known without an upstream
 probe — the threshold and the pill then work from the first round.
+
+`[llm].reasoning_models` is the reasoning-capability map (plan
+`1797985400000` R1): each entry pairs case-insensitive model-id
+patterns (`*` is the only wildcard; a pattern without `*` matches by
+prefix) with the reasoning levels they honour (`low`, `medium`,
+`high`; omit the key for all three). It is additive on top of the
+built-in families — qwen3/qwen4, deepseek-r1, o1/o3/o4 and gpt-5 on
+the OpenAI-compatible path (Ollama included), and the Claude 3-7 /
+4.x / fable families on Anthropic — so local builds and vLLM-served
+models work without a code change:
+
+```toml
+[[llm.reasoning_models]]
+patterns = ["local-thinker*"]
+levels = ["low", "medium"]
+```
+
+The env var carries the same array as JSON
+(`LLM_REASONING_MODELS='[{"patterns":["qwen4*"]}]'`) and wins
+wholesale when set. Models outside both the built-ins and the map
+fail open: the requested level is dropped and the provider default
+stands.
 
 Env wins over TOML, which wins over the default, like every other
 `[llm]` key.

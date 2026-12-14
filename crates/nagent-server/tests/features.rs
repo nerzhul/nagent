@@ -419,6 +419,8 @@ async fn features_llm_models_reflects_upstream_list() {
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     };
     let llm_client = nagent_server::llm::LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new must succeed");
@@ -528,6 +530,8 @@ async fn features_llm_models_falls_back_when_upstream_unreachable() {
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     };
     let llm_client = nagent_server::llm::LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new must succeed");

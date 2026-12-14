@@ -221,7 +221,7 @@ async fn summarize_history(
     }
     let wire_body = match crate::llm::anthropic::wire_format(cfg) {
         crate::llm::anthropic::WireFormat::Anthropic => {
-            crate::llm::anthropic::to_anthropic_body(&request)
+            crate::llm::anthropic::to_anthropic_body(&request, cfg)
         }
         crate::llm::anthropic::WireFormat::OpenAi => request,
     };
@@ -415,7 +415,7 @@ pub(crate) async fn run_tool_loop(
                 // round the loop opens itself.
                 let wire_body = match crate::llm::anthropic::wire_format(&llm_cfg) {
                     crate::llm::anthropic::WireFormat::Anthropic => {
-                        crate::llm::anthropic::to_anthropic_body(&body)
+                        crate::llm::anthropic::to_anthropic_body(&body, &llm_cfg)
                     }
                     crate::llm::anthropic::WireFormat::OpenAi => body.clone(),
                 };

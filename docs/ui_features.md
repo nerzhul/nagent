@@ -1190,15 +1190,18 @@ with a tool that has no widget renderer has no widget inset, and so on.
   persisted per browser (`nagent.chat.reasoningLevel`). Every turn
   sends the choice (unless `Auto`) as `body.reasoning = {"level": …}`;
   the proxy consumes and strips the field and maps it onto the
-  provider's own knob, gated on a static model-capability list
-  (unknown models fail open — the parameter is dropped, the provider
-  default stands):
-  - **Ollama** (`think`): qwen3 receives the effort level
-    (`"low"`/`"medium"`/`"high"`); deepseek-r1 is binary (`true`, or
-    `false` for Off).
-  - **OpenAI-compatible** (`reasoning_effort`): the o1/o3/o4/gpt-5
-    families; `Off` maps to `minimal` on gpt-5 and is dropped on the
-    o-series (they always reason).
+  provider's own knob, gated on the capability map — built-in
+  families plus `[llm].reasoning_models` / `LLM_REASONING_MODELS`
+  (models outside both fail open: the parameter is dropped, the
+  provider default stands):
+  - **OpenAI-compatible family, Ollama included**
+    (`reasoning_effort` — the field Ollama documents for its
+    `/v1/chat/completions` endpoint as well as OpenAI's own, so
+    there is no Ollama-bound `think` knob): the built-in families
+    (qwen3/qwen4, deepseek-r1, o1/o3/o4, gpt-5) plus whatever the
+    capability map adds; `Off` maps to `"none"` on Ollama and to
+    `minimal` on gpt-5 (dropped on the o-series, which always
+    reason).
   - **Anthropic** (`thinking`): `{"type": "enabled",
     "budget_tokens": N}` with presets Low 2 048 / Medium 8 192 /
     High 16 384; `max_tokens` is raised above the budget (Anthropic

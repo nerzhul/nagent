@@ -80,36 +80,108 @@ fn take_reasoning_level(body: &mut Value) -> Option<ReasoningLevel> {
     }
 }
 
-/// Static capability gate for the Ollama `think` knob: only the model
-/// families Ollama documents as thinking-capable accept it. Unknown
-/// models fail open — the parameter is dropped and the provider
-/// default stands. A config-overridable map is R1 of plan
-/// `1797985400000`; this list is the conservative v1.
-fn model_supports_ollama_think(model: &str) -> bool {
+/// Built-in model families whose reasoning levels the generic
+/// OpenAI-compatible `reasoning_effort` knob honours. Operator
+/// config (`[llm].reasoning_models`, plan `1797985400000` R1) adds
+/// families on top; anything outside both fails open — the knob is
+/// dropped and the provider default stands.
+pub(crate) const OPENAI_REASONING_FAMILIES: &[&str] = &[
+    "qwen3*",
+    "qwen4*",
+    "deepseek-r1*",
+    "o1*",
+    "o3*",
+    "o4*",
+    "gpt-5*",
+];
+
+/// Case-insensitive glob match: `*` is the only wildcard (ordered
+/// segment match); a pattern without `*` matches by prefix — the
+/// historical gate semantics.
+fn model_matches_pattern(model: &str, pattern: &str) -> bool {
     let m = model.to_ascii_lowercase();
-    m.starts_with("qwen3") || m.starts_with("deepseek-r1")
+    let p = pattern.to_ascii_lowercase();
+    if !p.contains('*') {
+        return m.starts_with(&p);
+    }
+    let mut cursor = m.as_str();
+    for segment in p.split('*') {
+        if segment.is_empty() {
+            continue;
+        }
+        match cursor.find(segment) {
+            Some(pos) => cursor = &cursor[pos + segment.len()..],
+            None => return false,
+        }
+    }
+    true
 }
 
-/// Static capability gate for the OpenAI-style `reasoning_effort`
-/// parameter: the OpenAI reasoning families. Everything else (plain
-/// gpt-4o, vLLM-served models, Mistral) fails open.
-fn model_supports_openai_reasoning(model: &str) -> bool {
-    let m = model.to_ascii_lowercase();
-    m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || m.starts_with("gpt-5")
+/// Resolve the reasoning levels a model honours: built-in families
+/// first, then the operator's `[llm].reasoning_models` entries
+/// (additive). `None` = no known support.
+pub(crate) fn reasoning_levels_for(
+    model: &str,
+    cfg: &LlmConfig,
+    builtins: &[&str],
+) -> Option<Vec<ReasoningLevel>> {
+    for pattern in builtins {
+        if model_matches_pattern(model, pattern) {
+            return Some(vec![
+                ReasoningLevel::Low,
+                ReasoningLevel::Medium,
+                ReasoningLevel::High,
+            ]);
+        }
+    }
+    for entry in &cfg.reasoning_models {
+        if entry
+            .patterns
+            .iter()
+            .any(|p| model_matches_pattern(model, p))
+        {
+            return Some(
+                entry
+                    .levels
+                    .iter()
+                    .filter_map(|l| ReasoningLevel::parse(l))
+                    .collect(),
+            );
+        }
+    }
+    None
 }
 
-/// Map a requested reasoning level onto Ollama's `think` knob.
-/// qwen3 accepts the effort levels; deepseek-r1 is binary (thinking
-/// on or off), so any level collapses to `true` and `Off` to `false`.
-fn inject_ollama_think(body: &mut Value, model: &str, level: Option<ReasoningLevel>) {
+/// Map a requested reasoning level onto the generic OpenAI-compatible
+/// `reasoning_effort` knob — the field Ollama documents for its
+/// `/v1/chat/completions` endpoint as well as OpenAI's own, so the
+/// whole OpenAI-compatible family (Ollama included) shares one path
+/// instead of an Ollama-bound special case. `Off` is dialect-specific:
+/// Ollama documents `"none"` as the disable value, real OpenAI only
+/// accepts `minimal` (gpt-5) and the o-series cannot disable reasoning
+/// at all (dropped with a debug log). Models outside the capability
+/// map fail open.
+fn inject_openai_reasoning(
+    body: &mut Value,
+    model: &str,
+    level: Option<ReasoningLevel>,
+    cfg: &LlmConfig,
+) {
     let Some(level) = level else { return };
     if level == ReasoningLevel::Auto {
         return;
     }
-    if !model_supports_ollama_think(model) {
+    let Some(levels) = reasoning_levels_for(model, cfg, OPENAI_REASONING_FAMILIES) else {
         tracing::debug!(
             model = %model,
-            "reasoning level requested for a model outside the known Ollama thinking families; leaving provider default"
+            "reasoning level requested for a model outside the capability map; leaving provider default"
+        );
+        return;
+    };
+    if level != ReasoningLevel::Off && !levels.contains(&level) {
+        tracing::debug!(
+            model = %model,
+            "requested reasoning level is not in the model's supported set; leaving provider default"
         );
         return;
     }
@@ -118,48 +190,14 @@ fn inject_ollama_think(body: &mut Value, model: &str, level: Option<ReasoningLev
     };
     match level {
         ReasoningLevel::Off => {
-            obj.insert("think".into(), json!(false));
-        }
-        ReasoningLevel::Low | ReasoningLevel::Medium | ReasoningLevel::High => {
-            let qwen3 = model.to_ascii_lowercase().starts_with("qwen3");
-            let value = if qwen3 {
-                json!(level.wire().unwrap_or("medium"))
-            } else {
-                json!(true)
-            };
-            obj.insert("think".into(), value);
-        }
-        ReasoningLevel::Auto => {}
-    }
-}
-
-/// Map a requested reasoning level onto the OpenAI-style
-/// `reasoning_effort` parameter. `Off` is only expressible on gpt-5
-/// (`minimal`); the o-series always reasons, so it is dropped with a
-/// debug log instead of sending a value the upstream rejects.
-fn inject_reasoning_effort(body: &mut Value, model: &str, level: Option<ReasoningLevel>) {
-    let Some(level) = level else { return };
-    if level == ReasoningLevel::Auto {
-        return;
-    }
-    if !model_supports_openai_reasoning(model) {
-        tracing::debug!(
-            model = %model,
-            "reasoning level requested for a model without known OpenAI reasoning support; leaving provider default"
-        );
-        return;
-    }
-    let Some(obj) = body.as_object_mut() else {
-        return;
-    };
-    match level {
-        ReasoningLevel::Off => {
-            if model.to_ascii_lowercase().starts_with("gpt-5") {
+            if cfg.provider == LlmProvider::Ollama {
+                obj.insert("reasoning_effort".into(), json!("none"));
+            } else if model.to_ascii_lowercase().starts_with("gpt-5") {
                 obj.insert("reasoning_effort".into(), json!("minimal"));
             } else {
                 tracing::debug!(
                     model = %model,
-                    "o-series models cannot disable reasoning; leaving provider default"
+                    "this upstream cannot disable reasoning; leaving provider default"
                 );
             }
         }
@@ -207,7 +245,7 @@ pub(crate) fn adapt_request_body(body: &mut Value, cfg: &LlmConfig) {
             inject_ollama_num_predict(body, cfg.ollama_num_predict);
             inject_ollama_num_ctx(body, cfg.ollama_num_ctx);
             let level = take_reasoning_level(body);
-            inject_ollama_think(body, &model, level);
+            inject_openai_reasoning(body, &model, level, cfg);
         }
         LlmProvider::OpenAiCompatible | LlmProvider::Mistral | LlmProvider::Anthropic => {
             if let Some(obj) = body.as_object_mut() {
@@ -232,11 +270,12 @@ pub(crate) fn adapt_request_body(body: &mut Value, cfg: &LlmConfig) {
             // Anthropic deliberately keeps the client's `reasoning`
             // field: the Anthropic wire translation consumes it on
             // every send and whitelists its output keys, so it never
-            // reaches the Anthropic wire. Every other provider strips
-            // it here and speaks the mapped `reasoning_effort` knob.
+            // reaches the Anthropic wire. The OpenAI-compatible family
+            // (Ollama included) strips it here and speaks the generic
+            // `reasoning_effort` knob.
             if !matches!(cfg.provider, LlmProvider::Anthropic) {
                 let level = take_reasoning_level(body);
-                inject_reasoning_effort(body, &model, level);
+                inject_openai_reasoning(body, &model, level, cfg);
             }
         }
     }
@@ -429,6 +468,7 @@ pub(crate) fn inject_ollama_num_ctx(forward_body: &mut Value, ollama_num_ctx: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ReasoningModelCapability;
 
     fn cfg(provider: LlmProvider) -> LlmConfig {
         LlmConfig {
@@ -700,11 +740,16 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_low_maps_to_ollama_think_for_qwen3() {
+    fn reasoning_low_maps_to_reasoning_effort_for_qwen3_ollama() {
         let cfg = cfg(LlmProvider::Ollama);
         let mut b = body_with_reasoning("qwen3:32b", json!("low"));
         adapt_request_body(&mut b, &cfg);
-        assert_eq!(b["think"], json!("low"));
+        assert_eq!(b["reasoning_effort"], json!("low"));
+        assert!(
+            b.get("think").is_none(),
+            "the Ollama-bound `think` knob is gone — the whole \
+             OpenAI-compatible family speaks `reasoning_effort`"
+        );
         assert!(
             b.get("reasoning").is_none(),
             "the client-facing field must never reach the upstream"
@@ -712,28 +757,62 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_off_maps_to_think_false_for_deepseek_r1() {
+    fn reasoning_off_maps_to_none_for_ollama() {
         let cfg = cfg(LlmProvider::Ollama);
         let mut b = body_with_reasoning("deepseek-r1:70b", json!("off"));
         adapt_request_body(&mut b, &cfg);
-        assert_eq!(b["think"], json!(false));
+        assert_eq!(b["reasoning_effort"], json!("none"));
     }
 
     #[test]
-    fn reasoning_levels_collapse_to_true_for_binary_deepseek_r1() {
+    fn reasoning_high_maps_to_effort_high_for_deepseek_r1_ollama() {
         let cfg = cfg(LlmProvider::Ollama);
         let mut b = body_with_reasoning("deepseek-r1:70b", json!("high"));
         adapt_request_body(&mut b, &cfg);
-        assert_eq!(b["think"], json!(true));
+        assert_eq!(b["reasoning_effort"], json!("high"));
     }
 
     #[test]
-    fn reasoning_dropped_for_model_outside_ollama_thinking_families() {
+    fn reasoning_dropped_outside_capability_map() {
         let cfg = cfg(LlmProvider::Ollama);
         let mut b = body_with_reasoning("llama3.1", json!("high"));
         adapt_request_body(&mut b, &cfg);
-        assert!(b.get("think").is_none(), "fail open on unknown models");
+        assert!(
+            b.get("reasoning_effort").is_none(),
+            "fail open on models outside the capability map"
+        );
         assert!(b.get("reasoning").is_none());
+    }
+
+    #[test]
+    fn reasoning_config_map_enables_custom_family_and_filters_levels() {
+        let mut cfg = cfg(LlmProvider::OpenAiCompatible);
+        cfg.reasoning_models = vec![ReasoningModelCapability {
+            patterns: vec!["local-thinker*".into()],
+            levels: vec!["low".into()],
+        }];
+        let mut b = body_with_reasoning("local-thinker:7b", json!("low"));
+        adapt_request_body(&mut b, &cfg);
+        assert_eq!(b["reasoning_effort"], json!("low"));
+
+        let mut b = body_with_reasoning("local-thinker:7b", json!("high"));
+        adapt_request_body(&mut b, &cfg);
+        assert!(
+            b.get("reasoning_effort").is_none(),
+            "levels outside the configured set are dropped"
+        );
+
+        let mut b = body_with_reasoning("other-model:7b", json!("low"));
+        adapt_request_body(&mut b, &cfg);
+        assert!(b.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn reasoning_qwen4_works_out_of_the_box() {
+        let cfg = cfg(LlmProvider::Ollama);
+        let mut b = body_with_reasoning("qwen4-35b-a3b-gsq-ico-q3_xxs", json!("high"));
+        adapt_request_body(&mut b, &cfg);
+        assert_eq!(b["reasoning_effort"], json!("high"));
     }
 
     #[test]
@@ -777,12 +856,12 @@ mod tests {
         let cfg = cfg(LlmProvider::Ollama);
         let mut b = body_with_reasoning("qwen3:32b", json!("auto"));
         adapt_request_body(&mut b, &cfg);
-        assert!(b.get("think").is_none());
+        assert!(b.get("reasoning_effort").is_none());
         assert!(b.get("reasoning").is_none());
 
         let mut b = body_with_reasoning("qwen3:32b", json!("banana"));
         adapt_request_body(&mut b, &cfg);
-        assert!(b.get("think").is_none());
+        assert!(b.get("reasoning_effort").is_none());
         assert!(b.get("reasoning").is_none());
     }
 

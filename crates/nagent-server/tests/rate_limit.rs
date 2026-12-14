@@ -74,6 +74,8 @@ async fn start_test_server_with(
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     };
     builder = builder.with_llm_rate_per_min(rate_limit.llm_per_min);
     if llm_enabled {

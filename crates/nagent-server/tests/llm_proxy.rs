@@ -133,6 +133,8 @@ async fn start_test_server_with_llm_and_system_prompt(
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -622,6 +624,8 @@ async fn start_test_server_with_llm_ollama_predict(
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -690,6 +694,8 @@ async fn start_test_server_with_llm_ollama_ctx(
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -892,6 +898,8 @@ async fn start_test_server_with_llm_auth(
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1322,6 +1330,8 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1504,6 +1514,8 @@ async fn start_test_server_with_llm_and_agents(upstream_url: String) -> String {
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     };
     let llm_client = LlmClient::new(Arc::new(llm_cfg.clone()))
         .expect("LlmClient::new should succeed for test config");
@@ -1683,6 +1695,8 @@ fn provider_test_cfg(upstream_url: String, provider: LlmProvider) -> LlmConfig {
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     }
 }
 
@@ -2194,10 +2208,11 @@ async fn proxy_summarizes_oversized_client_tool_history_before_forwarding() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reasoning_level_maps_to_ollama_think_and_is_stripped() {
+async fn reasoning_level_maps_to_openai_compatible_effort_and_is_stripped() {
     // Plan 1797985400000 R2: the chat client sends
-    // `reasoning: {"level": …}`; the proxy maps it onto the
-    // provider's own knob and never forwards the client-facing field.
+    // `reasoning: {"level": …}`; the proxy maps it onto the generic
+    // OpenAI-compatible `reasoning_effort` knob (Ollama included) and
+    // never forwards the client-facing field.
     let (upstream, on_request, on_body) = spawn_capturing_upstream(sse_body(&["ok"])).await;
     let cfg = provider_test_cfg(upstream.clone(), LlmProvider::Ollama);
     let chat_url = start_test_server_with_llm_cfg(cfg).await;
@@ -2220,7 +2235,11 @@ async fn reasoning_level_maps_to_ollama_think_and_is_stripped() {
         .take()
         .expect("upstream must have received a request");
     let body = on_body.lock().await.take().expect("captured body");
-    assert_eq!(body["think"], Value::from("low"));
+    assert_eq!(body["reasoning_effort"], Value::from("low"));
+    assert!(
+        body.get("think").is_none(),
+        "the Ollama-bound `think` knob is gone — the whole OpenAI-compatible family speaks `reasoning_effort`, got: {body}"
+    );
     assert!(
         body.get("reasoning").is_none(),
         "the client-facing field must not reach the upstream, got: {body}"

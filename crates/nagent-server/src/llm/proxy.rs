@@ -712,7 +712,7 @@ pub async fn chat_completions(
     // every round it opens itself (it carries the resolved config).
     let wire_body = match crate::llm::anthropic::wire_format(&cfg) {
         crate::llm::anthropic::WireFormat::Anthropic => {
-            crate::llm::anthropic::to_anthropic_body(&body_for_loop)
+            crate::llm::anthropic::to_anthropic_body(&body_for_loop, &cfg)
         }
         crate::llm::anthropic::WireFormat::OpenAi => body_for_loop.clone(),
     };

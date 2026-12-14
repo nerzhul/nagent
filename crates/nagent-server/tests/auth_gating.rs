@@ -303,5 +303,7 @@ fn _suppress_unused_warnings() {
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
     };
 }

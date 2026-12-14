@@ -87,30 +87,41 @@ fn thinking_budget(level: &ReasoningLevel) -> Option<u32> {
     }
 }
 
+/// Built-in Claude families with known extended-thinking support
+/// (plan `1797985400000` R1). Operator config (`[llm].reasoning_models`)
+/// adds families on top; anything outside both fails open — no
+/// `thinking` block, provider default stands.
+pub(crate) const ANTHROPIC_REASONING_FAMILIES: &[&str] = &[
+    "claude-3-7*",
+    "claude*sonnet-4*",
+    "claude*opus-4*",
+    "claude*haiku-4*",
+    "claude*fable*",
+];
+
 /// Resolve the client's `reasoning.level` (plan `1797985400000` R2)
-/// into an Anthropic `thinking` budget, gated on the model: only the
-/// Claude families with known extended-thinking support accept it
-/// (3.7 Sonnet, the 4.x line, and any future "fable" models). The
-/// check looks for version-shaped substrings rather than a bare
-/// "4", so the dated 3.5/2.x ids cannot match on their date digits.
-/// Everything else fails open — no `thinking` block, provider
-/// default stands.
-fn anthropic_thinking_budget(body: &Value) -> Option<u32> {
+/// into an Anthropic `thinking` budget, gated on the capability map.
+/// Anthropic rejects `thinking` on models that do not support it, so
+/// unlike the OpenAI-compatible family this gate is hard: no match,
+/// no block.
+fn anthropic_thinking_budget(body: &Value, cfg: &LlmConfig) -> Option<u32> {
     let raw = body.pointer("/reasoning/level").and_then(Value::as_str)?;
     let level = ReasoningLevel::parse(raw)?;
     let budget = thinking_budget(&level)?;
     let model = body.get("model").and_then(Value::as_str).unwrap_or("");
-    let m = model.to_ascii_lowercase();
-    let supported = m.contains("claude")
-        && (m.contains("3-7")
-            || m.contains("sonnet-4")
-            || m.contains("opus-4")
-            || m.contains("haiku-4")
-            || m.contains("fable"));
-    if !supported {
+    let Some(levels) =
+        crate::llm::provider::reasoning_levels_for(model, cfg, ANTHROPIC_REASONING_FAMILIES)
+    else {
         tracing::debug!(
             model = %model,
-            "reasoning level requested for a model without known Anthropic extended-thinking support; leaving provider default"
+            "reasoning level requested for a model outside the capability map; leaving provider default"
+        );
+        return None;
+    };
+    if !levels.contains(&level) {
+        tracing::debug!(
+            model = %model,
+            "requested reasoning level is not in the model's supported set; leaving provider default"
         );
         return None;
     }
@@ -125,7 +136,7 @@ fn anthropic_thinking_budget(body: &Value) -> Option<u32> {
 /// without it). A `reasoning.level` field becomes the `thinking`
 /// block (see [`anthropic_thinking_budget`]); the client-facing
 /// field itself is never copied to the wire.
-pub(crate) fn to_anthropic_body(body: &Value) -> Value {
+pub(crate) fn to_anthropic_body(body: &Value, cfg: &LlmConfig) -> Value {
     let obj = body.as_object().cloned().unwrap_or_default();
     let mut out = serde_json::Map::new();
     out.insert(
@@ -137,7 +148,7 @@ pub(crate) fn to_anthropic_body(body: &Value) -> Value {
         obj.get("max_tokens").cloned().unwrap_or(json!(4096)),
     );
     out.insert("stream".into(), json!(true));
-    let thinking = anthropic_thinking_budget(body);
+    let thinking = anthropic_thinking_budget(body, cfg);
     if let Some(budget) = thinking {
         out.insert(
             "thinking".into(),
@@ -549,7 +560,7 @@ mod tests {
             "tools": [{"type": "function", "function": {"name": "get_weather", "description": "weather", "parameters": {"type": "object"}}}],
             "tool_choice": "auto",
         });
-        let out = to_anthropic_body(&body);
+        let out = to_anthropic_body(&body, &cfg());
         assert_eq!(out["system"], "be nice");
         assert_eq!(out["max_tokens"], json!(4096));
         let msgs = out["messages"].as_array().unwrap();
@@ -605,7 +616,7 @@ mod tests {
             "messages": [{"role": "user", "content": "hi"}],
             "reasoning": {"level": "medium"},
         });
-        let out = to_anthropic_body(&body);
+        let out = to_anthropic_body(&body, &cfg());
         assert_eq!(out["thinking"]["type"], json!("enabled"));
         assert_eq!(out["thinking"]["budget_tokens"], json!(8192));
         assert_eq!(
@@ -631,7 +642,7 @@ mod tests {
             "messages": [{"role": "user", "content": "hi"}],
             "reasoning": {"level": "high"},
         });
-        let out = to_anthropic_body(&body);
+        let out = to_anthropic_body(&body, &cfg());
         assert_eq!(out["thinking"]["budget_tokens"], json!(16384));
         assert_eq!(out["max_tokens"], json!(32768));
     }
@@ -645,7 +656,7 @@ mod tests {
                 "temperature": 0.7,
                 "reasoning": {"level": "high"},
             });
-            let out = to_anthropic_body(&body);
+            let out = to_anthropic_body(&body, &cfg());
             assert!(
                 out.get("thinking").is_none(),
                 "{model} must not get a thinking block"
@@ -661,7 +672,34 @@ mod tests {
             "messages": [{"role": "user", "content": "hi"}],
             "reasoning": {"level": "auto"},
         });
-        assert!(to_anthropic_body(&body).get("thinking").is_none());
+        assert!(to_anthropic_body(&body, &cfg()).get("thinking").is_none());
+    }
+
+    #[test]
+    fn thinking_honours_the_configured_capability_map() {
+        use crate::config::ReasoningModelCapability;
+        let mut cfg = cfg();
+        cfg.reasoning_models = vec![ReasoningModelCapability {
+            patterns: vec!["local-thinker*".into()],
+            levels: vec!["medium".into()],
+        }];
+        let body = json!({
+            "model": "local-thinker:8b",
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning": {"level": "medium"},
+        });
+        let out = to_anthropic_body(&body, &cfg);
+        assert_eq!(out["thinking"]["budget_tokens"], json!(8192));
+
+        let body = json!({
+            "model": "local-thinker:8b",
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning": {"level": "high"},
+        });
+        assert!(
+            to_anthropic_body(&body, &cfg).get("thinking").is_none(),
+            "levels outside the configured set get no thinking block"
+        );
     }
 
     #[tokio::test]

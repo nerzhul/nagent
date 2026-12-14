@@ -70,7 +70,7 @@ pub use blueprints::BlueprintsConfig;
 pub use chat::ChatConfig;
 pub use documents::DocumentsConfig;
 pub use limits::LimitsConfig;
-pub use llm::{LlmAuthMode, LlmConfig, LlmProvider};
+pub use llm::{LlmAuthMode, LlmConfig, LlmProvider, ReasoningModelCapability};
 pub use ratelimit::RateLimitConfig;
 pub use sandboxes::SandboxesConfig;
 pub use scheduler::SchedulerConfig;

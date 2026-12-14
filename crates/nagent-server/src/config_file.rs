@@ -106,6 +106,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::config::ReasoningModelCapability;
+
 /// Root of the optional TOML configuration file.
 ///
 /// Server-side knobs live under `[server]` (with sub-tables
@@ -410,6 +412,11 @@ pub struct TomlLlmConfig {
     /// is set; env wins when both are set. Empty by default.
     #[serde(default)]
     pub model_context_lengths: std::collections::BTreeMap<String, u64>,
+    /// Reasoning-capability map; mirrors `LLM_REASONING_MODELS` (a
+    /// JSON array) when that env var is set; env wins when both are
+    /// set. Empty by default.
+    #[serde(default)]
+    pub reasoning_models: Vec<ReasoningModelCapability>,
     /// Number of most-recent conversation units kept verbatim when the
     /// history is shrunk or compacted. Mirrors
     /// `LLM_CONTEXT_KEEP_LAST_MESSAGES`. Defaults to `8`.
@@ -1622,6 +1629,11 @@ fn merge_toml_llm(
                 e.model_context_lengths.clone()
             } else {
                 l.model_context_lengths.clone()
+            },
+            reasoning_models: if l.reasoning_models.is_empty() {
+                e.reasoning_models.clone()
+            } else {
+                l.reasoning_models.clone()
             },
             context_keep_last_messages: l
                 .context_keep_last_messages

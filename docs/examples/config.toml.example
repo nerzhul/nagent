@@ -142,6 +142,9 @@
 # [llm.model_context_lengths]              # per-model window sizes, exact id or prefix match; skips the upstream probe (env LLM_MODEL_CONTEXT_LENGTHS as a JSON object)
 # "qwen3.5:35b" = 32768
 # "mistral-small-latest" = 131072
+# [[llm.reasoning_models]]                 # reasoning-capability map: model-id patterns + honoured levels, additive on the built-in families (env LLM_REASONING_MODELS as a JSON array)
+# patterns = ["local-thinker*"]
+# levels = ["low", "medium"]
 
 # `web_fetch` agent — sandbox + transfer knobs
 # [agents.web_fetch]
