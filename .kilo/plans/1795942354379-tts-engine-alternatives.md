@@ -1,9 +1,15 @@
 # Plan — Local TTS engine alternatives to Piper (more natural, Linux, open source)
 
-Status: proposal, not implemented as of 2026-12-29. Research + integration
-plan for replacing or supplementing the Piper ONNX engine in
-`crates/nagent-tts` (`Synthesizer` trait, `PiperSynthesizer` behind the `tts`
-cargo feature) with a more natural-sounding local engine.
+Status: proposal, not implemented — re-audited 2026-12-14 against HEAD
+`7d9d2eb`: `crates/nagent-tts` still ships Piper only (no `kokoro`
+module, no engine config). Research + integration plan for replacing
+or supplementing the Piper ONNX engine in `crates/nagent-tts`
+(`Synthesizer` trait, `PiperSynthesizer` behind the `tts` cargo
+feature) with a more natural-sounding local engine. Note: the external
+voice-service split this plan leaned on has since **landed**
+(`f94f805`): TTS config/routes/tests now live in
+`crates/nagent-voice-service` — the integration anchors below are
+updated accordingly.
 
 ## Goal
 
@@ -71,10 +77,12 @@ NC / research-only weights).
 3. **GPU path (quality + cloning): Qwen3-TTS 0.6B/1.7B behind a sidecar.**
    Apache-2.0, French included, 3-second voice cloning and text-based voice
    design, streaming. Not a Rust/ONNX fit (official runtime is Python /
-   vLLM-Omni), so expose it through the external voice-service split already
-   planned in `1791998742957-voice-service-split.md`: `[tts] engine =
-   "sidecar"`, `sidecar_url = "http://127.0.0.1:8082"`, and the
-   `nagent-voice-service` proxies to a local Qwen3-TTS HTTP server.
+   vLLM-Omni), so expose it through the external voice-service split —
+   **landed** (`f94f805`): `nagent-voice-service` **is** the sidecar host;
+   `[tts] engine = "sidecar"`, `sidecar_url = "http://127.0.0.1:8082"`,
+   and `nagent-voice-service` proxies to a local Qwen3-TTS HTTP server
+   (or Qwen3 runs as the voice service's TTS backend behind the same
+   `Synthesizer`-shaped seam).
 4. **Keep Piper as the legacy/fallback backend** (`engine = "piper"`) for
    deployments that already have voices on disk; note upstream Piper moved
    to the GPL-3.0 `piper1-gpl` fork (old MIT weights still usable).
@@ -92,20 +100,25 @@ NC / research-only weights).
    under `kokoro` feature; keep `piper-rs` under `tts`. Run `cargo deny
    check` — `ort-sys` is already allowed; confirm `misaki-rs` is
    MIT/Apache-2.0.
-3. `crates/nagent-server/src/config/tts.rs`: add `engine` enum
-   (`piper` | `kokoro` | `sidecar`), `sidecar_url`, keep
+3. `crates/nagent-voice-service/src/config.rs` (`TtsSection`): add
+   `engine` enum (`piper` | `kokoro` | `sidecar`), `sidecar_url`, keep
    `voice_en` / `voice_fr` / `default_lang` (map to Kokoro voice ids, e.g.
-   `voice_fr = "ff_siwis"`). Env vars `TTS_ENGINE`, `TTS_SIDECAR_URL`.
-   Update `docs/examples/*.toml` and README TTS section (AGENTS.md §5).
-4. `crates/nagent-server/src/tts/routes.rs`: dispatch on engine; for
-   `sidecar`, forward `POST /v1/audio/speech` to the sidecar and stream the
-   WAV back (keeps the browser contract identical).
+   `voice_fr = "ff_siwis"`). Env vars `VOICE_TTS_ENGINE`,
+   `VOICE_TTS_SIDECAR_URL` (the voice service's `VOICE_*` prefix).
+   Update `docs/examples/*.toml` (voice.toml) and the README/voice docs
+   TTS section (AGENTS.md §5).
+4. `crates/nagent-voice-service/src/tts_routes.rs`: dispatch on engine;
+   for `sidecar`, forward `POST /v1/audio/speech` to the sidecar and
+   stream the WAV back (keeps the browser contract identical —
+   `nagent-server`'s `[voice.external]` proxy is untouched).
 5. `scripts/download-kokoro-voices.sh` (new, mirrors
    `scripts/download-piper-voices.sh`): pinned HF revision + sha256 check.
-6. Tests: unit tests with `MockSynthesizer` unchanged; integration test in
-   `crates/nagent-server/tests/tts.rs` for the engine dispatch + sidecar
-   mock; a `#[cfg(feature = "kokoro")]` discovery test with a fake voices
-   dir (same pattern as `piper_discover_finds_voice_with_double_extension`).
+6. Tests: unit tests with `MockSynthesizer` unchanged; integration test
+   in `crates/nagent-voice-service/tests/integration.rs` for the engine
+   dispatch + sidecar mock; a `#[cfg(feature = "kokoro")]` discovery test
+   with a fake voices dir (same pattern as the Piper discovery tests in
+   `crates/nagent-tts/src/lib.rs`, e.g.
+   `piper_discover_finds_voice_with_double_extension`).
 7. Benchmark gate before switching the default: fixed EN+FR text set
    (~20 sentences each), side-by-side listening panel, assert Kokoro FR
    MOS ≥ Piper FR + 0.5 and CPU RTF ≥ 5x on the reference machine; record

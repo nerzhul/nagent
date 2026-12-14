@@ -1,6 +1,9 @@
 # Frontend: author the Vue UI in TypeScript (Deno-only toolchain, no node/npm)
 
-Status: written 2026-12-07 against HEAD `0154734`. Companion to
+Status: written 2026-12-07 against HEAD `0154734`; re-audited
+2026-12-14 against HEAD `7d9d2eb` — **phase 0 still not started** (no
+`deno.json`/`deno.lock`, no `ui/src/`, no `vendor/MANIFEST.json`, no
+`make ui-*` targets, no CI Deno job). Companion to
 `architecture-restructure.md` package H (frontend); where the two
 differ, the newer commit history wins — the chat UI has since adopted
 vendored Vue 3 (commits `c6fb7fb`..`ccf121c`), which package H's
@@ -98,9 +101,9 @@ crates/nagent-server/
   untouched), comments stripped (artifact rule above), no sourcemaps
   (budget first; open decision 2).
 - Emitted files keep the **same path/name** as the hand-written JS they
-  replace (`ui/src/chat-model-combo-view.ts` →
-  `src/static/chat-model-combo-view.js`), so `index.html` script tags
-  and `tests/static_assets.rs` need no change.
+  replace (`ui/src/chat-model-combo.ts` →
+  `src/static/chat-model-combo.js`), so `index.html` script tags and
+  `tests/static_assets.rs` need no change.
 - `vendor/vue/vue.d.ts`: the type declarations shipped by
   `vue@3.5.47` (same version as the vendored bundle), recorded in
   `vendor/MANIFEST.json` with upstream URL + sha256 (package H phase 0
@@ -129,9 +132,11 @@ Acceptance: CI green; `git diff` on `src/static/` is empty.
 1. Add the esbuild-via-Deno `ui:build` task (pinned `npm:esbuild`
    version in `deno.json`, locked).
 2. Migrate one small, leaf component to TS — pilot candidate:
-   `chat-model-combo-view.js` or `record-button-view.js`. Source in
-   `ui/src/`, typed `defineComponent` props, emitted JS committed over
-   the old path.
+    `chat-model-combo.js` or `record-button-view.js`
+    (`chat-model-combo-view.js` was split/renamed since this plan was
+    written; the composer shell is `chat-composer-view.js`). Source in
+    `ui/src/`, typed `defineComponent` props, emitted JS committed over
+    the old path.
 3. Extend `scripts/ui-layering.ts` (package H phase 0) to forbid:
    served files importing from `ui/src/`, and `ui/src/` importing
    anything except `vue` and relative modules.

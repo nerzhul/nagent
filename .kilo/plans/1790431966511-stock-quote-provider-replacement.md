@@ -2,7 +2,9 @@
 
 Status: **not implemented as of 2026-11-27** — the agent still uses
 Stooq (`crates/nagent-agents/src/agents/stock_agent.rs` calls
-`https://stooq.com/q/l/?…&e=csv`).
+`https://stooq.com/q/l/?…&e=csv`). Re-audited 2026-12-14 against HEAD
+`7d9d2eb`: unchanged — `fetch_with_fallback` / `parse_stooq_csv` are
+still the only fetch path.
 
 ## Context
 
@@ -102,11 +104,12 @@ indices + datacenter-friendly n'existe à la date d'aujourd'hui.
      `get_stock_quote` n'apparaît pas dans `GET /v1/agents` sans clé.
 
 6. **Documentation** (`README.md`)
-   - Section `get_stock_quote` (lignes 381-416) : réécrire pour
-     Twelve Data, lister `KNOWN_INDICES`, documenter le bloc TOML +
-     env, mentionner le cache 60 s.
-   - Table de config maître (ligne 215) : ajouter l'entrée
-     `[agents.get_stock_quote]`.
+   - Section **`get_stock_quote`** (anchors 2026-12-14 : `### …` heading
+     ~L1129) : réécrire pour Twelve Data, lister `KNOWN_INDICES`,
+     documenter le bloc TOML + env, mentionner le cache 60 s.
+   - Table des features Cargo (`### Cargo features`, ~L86-103) :
+     réécrire l'entrée `stock-agent` (Twelve Data) + ajouter
+     `stock-agent-stooq`.
    - `docs/examples/config.toml.example` : ajouter le bloc d'exemple.
 
 7. **`Makefile`**: aucun changement — `stock-agent` reste activé sur
@@ -142,18 +145,20 @@ provider / agent est pensée pour ça.
    - `tried_symbols_for_index_lists_index_fallbacks`,
    - `rate_limiter_blocks_after_burst`,
    - `cache_returns_cached_payload_within_ttl`.
-4. Smoke manuel avec une vraie clé:
+4. Smoke manuel avec une vraie clé. **Note 2026-12-14 (AGENTS.md §9):**
+   la route `POST /v1/agents/:name/invoke` a été supprimée — les agents
+   ne sont invocables qu'in-process (tool loop, blueprint runtime). Le
+   smoke se fait donc via le flux chat :
    ```sh
    STOCK_API_KEY=… make run-mock
-   curl -s -X POST localhost:8080/v1/agents/get_stock_quote/invoke \
-     -H 'content-type: application/json' \
-     -d '{"arguments":{"ticker":"^FCHI"}}'
-   curl -s -X POST localhost:8080/v1/agents/get_stock_quote/invoke \
-     -H 'content-type: application/json' \
-     -d '{"arguments":{"ticker":"Atos"}}'
+   # puis, dans l'UI Discussion (ou via /v1/chat/completions) :
+   #   « quote for ^FCHI »  →  tool call get_stock_quote(ticker="^FCHI")
+   #   « quote for Atos »   →  tool call get_stock_quote(ticker="Atos")
    ```
-5. `GET /v1/agents` liste `get_stock_quote`; `POST …/invoke` avec
-   `{"ticker":"AA;DROP"}` → 400 (régression, inchangé).
+5. `GET /v1/agents` liste toujours `get_stock_quote` (route conservée) ;
+   la régression d'injection `{"ticker":"AA;DROP"}` est couverte par les
+   tests unitaires de parsing/normalisation (`parse_stooq_csv_*`,
+   `normalise_ticker`) — plus de route HTTP par agent pour la tester.
 
 ## Out of scope
 

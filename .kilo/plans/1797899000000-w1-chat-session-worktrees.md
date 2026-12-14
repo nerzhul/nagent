@@ -1,7 +1,9 @@
 # W1 — chat-session worktrees: let the agent create its own worktree from a chat session
 
-Status: **plan, not started** (written 2026-12-22). Anchors verified
-against HEAD `f99a0f8`. Source: user request after plan
+Status: **plan, not started** — re-audited 2026-12-14 against HEAD
+`7d9d2eb` (written 2026-12-22, original anchors `f99a0f8`;
+`git_write_verbs` verified unchanged, still no `worktree` verb). Source:
+user request after plan
 `1797897660000` (X1+H2) — the agent currently cannot create a
 worktree, because `local_exec` git policy has no `worktree` verb and
 no chat-scoped worktree lifecycle exists.
@@ -30,9 +32,9 @@ of plan `1797854580000` phases 3-4 (`sandboxes/worktree.rs`).
   `git worktree add` is refused today (this exact gap blocked plan
   `1797897660000`). `push` / `remote` stay refused regardless.
 - `local_exec` inside a sandbox is confined to the sandbox root only
-  (`local_exec.rs:632-689`) — a worktree under `<root>/worktrees/…`
-  is inside that root, so fs tools and exec already work there once
-  the directory exists.
+  (`local_exec.rs` sandbox-confinement block, ~`:700-760`) — a worktree
+  under `<root>/worktrees/…` is inside that root, so fs tools and exec
+  already work there once the directory exists.
 - The ephemeral sandbox hint (docs `sandboxes.md`, "Tool surface")
   tells the LLM the sandbox root; nothing tells it about worktrees.
 
@@ -46,9 +48,11 @@ Reuse `worktree.rs` machinery; do not fork `git_wt`.
    `CHAT_WORKTREES_DIR_NAME = "worktrees"`). One worktree per chat
    session, per repo is **not** allowed in v1 — the session picks one
    `dest` when creating and keeps it (re-create after removal).
-2. Persistence: migration `0033_chat_sessions_worktree`
-   (`0032` = X1's `chat_sessions_archived` per plan `1797897660000`
-   §4; renumber if another pair lands first — same convention):
+2. Persistence: migration `0035` or `0036_chat_sessions_worktree`
+   (`0032` = `chat_tool_events`, `0033` = `project_maps`, `0034` =
+   `chat_tool_events_duration` are taken; X1 targets `0035` per plan
+   `1797897660000` §4 — whoever lands second takes the next free
+   number, same convention):
    `ALTER TABLE chat_sessions ADD COLUMN worktree TEXT` — a single
    directory name under `worktrees/` plus the repo `dest`, stored as
    JSON `{"dest": ..., "name": ...}` or two columns; engine-portable
@@ -125,7 +129,7 @@ One new granular tool in `nagent-agents` (registered with
 
 | Phase | Content | Effort | Depends on |
 | --- | --- | --- | --- |
-| 1 | migration `0033` + service fns + 3 routes + unit tests | M | none (`0032` numbering may shift) |
+| 1 | migration `0035`/`0036` + service fns + 3 routes + unit tests | M | none (numbering follows landing order with X1) |
 | 2 | `local_git_worktree` tool + hint sentence | S–M | phase 1 |
 | 3 | Sandboxes tab list/remove + composer badge | S | phase 1 |
 | 4 | docs + e2e | S | phases 1–2 |
@@ -169,5 +173,5 @@ Phases 2 and 3 are independent and can land in either order.
 3. Auto-remove on session delete: yes (phase 1 item 4). Auto-remove
    on sandbox delete falls out of the sandbox hard delete.
 4. Interaction with plan `1797897660000` (X1): none at the interface
-   level; only migration numbering (`0032` vs `0033`) is shared —
+   level; only migration numbering (`0035` vs `0036`) is shared —
    whoever lands second renumbers.

@@ -1,8 +1,11 @@
 # P1-7 — cleaner seams: shared `nagent_support::rest`, `nagent-llm` extract, `ToolLoopCtx`, slim voice image
 
-Status: **plan, not started** (written 2026-12-21). Anchors verified
-against HEAD `8aec18c`. Source: roadmap `1796658886857` §8 item
-**P1-7** (medium refactor backlog of §2.3): "shared
+Status: **workstreams A–C not started**; workstream D1 is **already
+satisfied** — `Dockerfile.voice` has been multi-stage (builder +
+`debian:trixie-slim` runtime, binary-only copy, non-root user) since
+the voice split (`f94f805`), verified at both the `8aec18c` anchor and
+HEAD `7d9d2eb`. Re-audited 2026-12-14. Source: roadmap `1796658886857`
+§8 item **P1-7** (medium refactor backlog of §2.3): "shared
 `nagent_support::rest`, `nagent-llm` extract, `ToolLoopCtx`, slim
 voice image — cleaner seams for everything after", effort M. Four
 independent workstreams, one plan because they share the same
@@ -16,9 +19,11 @@ integration client one shared reqwest builder in `nagent-support`,
 
 ## 0. Measured today (why this plan exists)
 
-- **HTTP clients are built ad hoc**: `reqwest::Client` is constructed
-  in `nagent-github/src/client.rs:194`, `nagent-shortcut/src/client.rs:152`,
-  and every credentials probe/builder (`credentials/github_probe.rs:166`,
+- **HTTP clients are built ad hoc**: `GithubClient::new` /
+  `ShortcutClient::new` (`nagent-github/src/client.rs:194`,
+  `nagent-shortcut/src/client.rs:152`) take an injected
+  `reqwest::Client`, but the construction sites are ad hoc: every
+  credentials probe/builder (`credentials/github_probe.rs:166`,
   `shortcut_probe.rs:204,457,647`, `github_api.rs:1384,1395`,
   `github_accounts.rs:654`, `shortcut_api.rs:763`,
   `github_probe_repo.rs:446`), plus a bare `reqwest::Client::new()` in
@@ -26,35 +31,39 @@ integration client one shared reqwest builder in `nagent-support`,
   (`nagent-agents`, `nagent-github`, `nagent-server`, `nagent-shortcut`,
   `nagent-support`, `nagent-voice-service`). Timeouts/pool/UA defaults
   drift between call sites.
-- `nagent-support` (`src/lib.rs`, 8 modules: `bm25`, `cpu`, `cron`,
-  `egress`, `jwt`, `ratelimit`, `ttl_map`) already owns the **hardened
+- `nagent-support` (`src/lib.rs`; modules `bm25`, `cpu`, `cron`,
+  `diagnostics`, `egress`, `jwt`, `ratelimit`, `ttl_map` —
+  `diagnostics` landed with H1) already owns the **hardened
   egress client** (`egress.rs`: SSRF pre-flight, hostname allow-list,
   redirect re-check, body cap — `MAX_REDIRECTS`, `DEFAULT_MAX_BODY_BYTES`
   at `:63-73`) but has **no general REST builder**.
-- **`llm/` lives inside `nagent-server`**: `llm/mod.rs:32-58` —
+- **`llm/` lives inside `nagent-server`**: `llm/mod.rs:32-62` —
   `anthropic`, `client`, `context_budget`, `context_window`,
   `debug_log`, `discovered_tools`, `permission`, `privacy`, `prompt`,
-  `provider`, `providers`, `proxy` (1422 lines, `chat_completions`
-  at `proxy.rs:86`), `resolve`, `sse`, `tool_loop` (1685 lines,
-  `run_tool_loop` at `tool_loop.rs:259` with ~20 parameters through
-  `:289`; call site `proxy.rs:688`). No layering test exists
+  `provider`, `providers`, `proxy` (1532 lines, `chat_completions`
+  at `proxy.rs:86`), `resolve`, `sse`, `tool_loop` (1877 lines,
+  `run_tool_loop` at `tool_loop.rs:297` with 25 parameters through
+  `:327`; call site `proxy.rs:826`), `tool_output` (P0-1; DB-free but
+  reads `config::llm::LlmConfig`). No layering test exists
   (`tests/layering.rs` does not exist yet).
-- **Voice image builds whisper.cpp from source at image build time**:
-  `Dockerfile.voice` (151 lines) — `libclang-dev` for the
-  `whisper-rs-sys` bindgen step, `cmake`+`make` for whisper.cpp
-  (`:55-62`); `nagent-voice-service` hard-depends on
-  `whisper-rs-backend`. The roadmap also notes the whisper worker pool
-  serializes inference behind one mutex (§2.2).
+- **Voice image**: `Dockerfile.voice` (151 lines) already builds in two
+  stages — a `rust:1.100-trixie` builder (`libclang-dev` for the
+  `whisper-rs-sys` bindgen step, `cmake`+`make` for whisper.cpp) and a
+  `debian:trixie-slim` runtime that copies only the binary; dev headers
+  never reach the final image, and `nagent-voice-service` hard-depends
+  on `whisper-rs-backend`. What remains open is the roadmap's §2.2
+  note: the whisper worker pool serializes inference behind one mutex
+  (`stt-core/src/whisper_backend.rs`).
 
 ## 0.1 Existing seams (verified anchors at `8aec18c`)
 
 | Concern | Anchor |
 | --- | --- |
 | support crate surface | `nagent-support/src/lib.rs` module list; `egress.rs:63-190` caps + `EgressConfig` |
-| reqwest call sites | `nagent-github/src/client.rs:194`, `nagent-shortcut/src/client.rs:152`, `credentials/*.rs` (8 builders), `mcp/routes.rs:202` |
-| llm module | `nagent-server/src/llm/mod.rs:32-58`; `proxy.rs:86` `chat_completions`; `proxy.rs:688` spawn; `tool_loop.rs:259-289` `run_tool_loop` signature |
+| reqwest call sites | injection points `nagent-github/src/client.rs:194`, `nagent-shortcut/src/client.rs:152`; ad-hoc builders in `credentials/*.rs` + `mcp/routes.rs:202` |
+| llm module | `nagent-server/src/llm/mod.rs:32-62`; `proxy.rs:86` `chat_completions`; `proxy.rs:826` spawn; `tool_loop.rs:297-327` `run_tool_loop` signature |
 | workspace | root `Cargo.toml` members = 11 crates under `crates/`; release profile `lto="thin"`, `codegen-units=1`, `strip`; `rust-embed` bakes ~7 MB vendor JS |
-| voice | `Dockerfile.voice:1-151`; `crates/nagent-voice-service`; stateless + JWT-gated + concurrency-capped (roadmap §6) |
+| voice | `Dockerfile.voice:1-151` (multi-stage builder → `debian:trixie-slim` runtime); `crates/nagent-voice-service`; stateless + JWT-gated + concurrency-capped (roadmap §6) |
 | tests | `crates/nagent-server/tests/` e2e suites (`round_halts.rs`, `tool_permissions_e2e.rs`, voice integration) |
 | docs | `docs/architecture.md` (crate table + subsystems), `docs/llm-configuration.md` |
 
@@ -84,13 +93,15 @@ integration client one shared reqwest builder in `nagent-support`,
 ## 2. Workstream B — extract `nagent-llm` crate
 
 1. New crate `crates/nagent-llm` holding the provider-facing,
-   DB-free modules: `provider`, `providers`, `anthropic`, `resolve`,
-   `sse`, `client` (HTTP to the LLM provider), `context_budget`,
-   `context_window`, `prompt`, `privacy`. **Stay in `nagent-server`**:
-   `proxy.rs`, `tool_loop.rs`, `permission*`, `debug_log`,
-   `discovered_tools` (they touch `AppState`, `nagent-db`, agents).
-   `nagent-llm` may depend on `nagent-support` only — never on
-   `nagent-db`, `nagent-agents`, or `nagent-server`.
+    DB-free modules: `provider`, `providers`, `anthropic`, `resolve`,
+    `sse`, `client` (HTTP to the LLM provider), `context_budget`,
+    `context_window`, `prompt`, `privacy`. **Stay in `nagent-server`**:
+    `proxy.rs`, `tool_loop.rs`, `permission*`, `debug_log`,
+    `discovered_tools` (they touch `AppState`, `nagent-db`, agents).
+    **Decide during B1**: `tool_output.rs` (P0-1) is DB-free but reads
+    `config::llm::LlmConfig` — move the config types with it or keep it
+    server-side. `nagent-llm` may depend on `nagent-support` only —
+    never on `nagent-db`, `nagent-agents`, or `nagent-server`.
 2. Add `crates/nagent-server/tests/layering.rs` (workspace-level
    layering test): assert via `cargo metadata`-free static rules —
    parse `crates/*/Cargo.toml` dependency lists and fail if
@@ -108,34 +119,32 @@ integration client one shared reqwest builder in `nagent-support`,
 ## 3. Workstream C — `ToolLoopCtx`
 
 1. Introduce `pub(crate) struct ToolLoopCtx` in `tool_loop.rs`
-   bundling the ~20 parameters of `run_tool_loop`
-   (`tool_loop.rs:259-289`): http/headers/url/body, `llm_cfg`,
-   `agents`, the round limits, `tx` + `first_stream`, session/user
-   ids, the secret/memory/skill sources, `permission_store`,
-   `tool_perms`, `tools_router`, `discovered_tools`, `sandbox`,
-   `tool_debug_log`. Group with doc comments per field cluster.
+    bundling the 25 parameters of `run_tool_loop`
+    (`tool_loop.rs:297-327`): http/headers/url/body, `llm_cfg`,
+    `agents`, the round limits, `tx` + `first_stream`, session/user
+    ids, the secret/memory/skill sources, `permission_store`,
+    `tool_perms`, `tools_router`, `discovered_tools`, `sandbox`,
+    `tool_debug_log`, the `chat_messages`/`chat_tool_events` stores,
+    `compact_requests`. Group with doc comments per field cluster.
 2. `run_tool_loop(ctx: ToolLoopCtx)` — single call site
-   (`proxy.rs:688`) constructs it. Pure mechanical refactor; the
-   e2e suites (`round_halts.rs`, `tool_permissions_e2e.rs`) are the
-   regression net.
+    (`proxy.rs:826`) constructs it. Pure mechanical refactor; the
+    e2e suites (`round_halts.rs`, `tool_permissions_e2e.rs`) are the
+    regression net.
 
-## 4. Workstream D — slim voice image
+## 4. Workstream D — slim voice image (D1 already satisfied; D2 open)
 
-1. Multi-stage `Dockerfile.voice`: builder stage keeps
-   `libclang-dev`/`cmake`/`make` and compiles `whisper-rs-sys` +
-   whisper.cpp; runtime stage copies only the built artifacts
-   (`libwhisper*.so`, the `nagent-voice-service` binary) into a slim
-   base (debian-slim or distroless) — dev headers never land in the
-   final image. Measure `docker history`/image size before and after
-   and record both numbers in the commit body.
-2. Default model: keep the operator-mounted model (`ggml-base.bin`
-   mount per `Dockerfile.voice:32-36`), but document a smaller
-   default (e.g. `tiny`) for smoke runs; no model is baked into the
-   image.
-3. Optional (separate commit if it grows): whisper worker pool —
-   the single-mutex serialization (roadmap §2.2) becomes a small
-   pool of N workers; the service stays stateless + JWT-gated +
-   concurrency-capped.
+1. ~~Multi-stage `Dockerfile.voice` + slim runtime~~ — **already in
+    place**: the image has been two-stage since the voice split
+    (`rust:1.100-trixie` builder with libclang-dev/cmake/make;
+    `debian:trixie-slim` runtime copying only the
+    `nagent-voice-service` binary, non-root user, healthcheck). Dev
+    headers never reach the final image and no model is baked in
+    (`ggml-base.bin` stays an operator mount; the no-model smoke path is
+    `VOICE_STT_BACKEND=mock` per the file header). Nothing to do here.
+2. Optional (separate commit if it grows): whisper worker pool — the
+    single-mutex serialization (`stt-core/src/whisper_backend.rs`,
+    roadmap §2.2) becomes a small pool of N workers; the service stays
+    stateless + JWT-gated + concurrency-capped.
 
 ## 5. Phasing
 
@@ -145,8 +154,8 @@ integration client one shared reqwest builder in `nagent-support`,
 | C | `ToolLoopCtx` mechanical refactor | S | none |
 | B1 | `nagent-llm` crate skeleton + move provider-side modules + re-exports | M | none |
 | B2 | `tests/layering.rs` + move `proxy`/`tool_loop`-adjacent shared bits + decompose `chat_completions` | M | B1, C |
-| D1 | multi-stage `Dockerfile.voice` + size measurement | S–M | none |
-| D2 | whisper worker pool (optional) | M | D1 |
+| ~~D1~~ | ~~multi-stage `Dockerfile.voice`~~ — already in place (see §4) | — | — |
+| D2 | whisper worker pool (optional) | M | none |
 | docs | `docs/architecture.md` crate table + subsystem sections updated in the same commits (AGENTS.md §5); `docs/llm-configuration.md` if module paths are referenced | S | each |
 
 ## 6. Invariants (never regress)
@@ -175,8 +184,10 @@ integration client one shared reqwest builder in `nagent-support`,
    one per client via `rest::client`? (Recommend: per-client built
    from a shared `RestConfig`, so MCP/GitHub can diverge without
    touching the others.)
-3. Voice image base: debian-slim vs distroless? (Recommend: debian-slim
-   for debuggability; distroless only if size is still a problem.)
+3. ~~Voice image base: debian-slim vs distroless?~~ — resolved by the
+    existing image: `debian:trixie-slim` runtime (glibc >= 2.38
+    requirement for the statically linked onnxruntime objects);
+    distroless only revisited if size becomes a problem.
 4. Is the whisper worker pool worth it before the trust-zone split
-   (roadmap §7 item 5)? (Recommend: yes if the mutex is measurable in
-   the voice e2e timings; otherwise defer.)
+    (roadmap §7 item 4)? (Recommend: yes if the mutex is measurable in
+    the voice e2e timings; otherwise defer.)

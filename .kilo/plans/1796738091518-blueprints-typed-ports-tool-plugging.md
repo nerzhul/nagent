@@ -1,7 +1,10 @@
 # Plan — typed, pluggable ports for blueprint `tool.*` nodes ("plug the tools together")
 
-Status: draft for operator review, written 2026-12-09 against HEAD
-`e423fea`. Motivation (operator, 2026-12-09): the blueprint UX should
+Status: draft for operator review — written 2026-12-09 against HEAD
+`e423fea`, re-audited 2026-12-14 against HEAD `7d9d2eb`: **still
+draft/not started** (no `PortType`/`PortSpec`/`output_schema`/`x-extract`
+anywhere in the tree; `PortValue` is still `{ text, trusted }`).
+Motivation (operator, 2026-12-09): the blueprint UX should
 let users plug tools together directly — e.g. a tool that *finds* a
 PR number exposes it as an output port, and the user drags an edge from
 that output onto the `number` input port of `tool.github_get_pr`, in
@@ -14,10 +17,10 @@ Related: plan 1796658886857 §4.2 P1-2 (v2 `tool.*` nodes, landed),
 - Ports are text-only: `PortValue { text: String, trusted: bool }`
   (`crates/nagent-blueprints/src/render.rs:20`). Every node has a
   single output port `out`; descriptors declare `input_ports:
-  Vec<String>` + `has_output` (`model.rs:97-127`).
+  Vec<String>` + `has_output` (`model.rs:78-79`).
 - `tool.*` args are a JSON template where only **string leaves** get
   `{{port}}` substitution (`render_args`, `render.rs:138`;
-  `engine.rs:216-240`). Wiring `"number": "{{finder}}"` produces the
+  `engine.rs:289`). Wiring `"number": "{{finder}}"` produces the
   *string* `"42"`, but `github_get_pr`'s schema declares `number` as an
   integer — the call fails (or silently stringifies) today. This is
   the pain point.

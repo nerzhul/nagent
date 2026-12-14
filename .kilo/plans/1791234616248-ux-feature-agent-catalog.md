@@ -5,11 +5,12 @@ The proposal covers both **frontend features** (UI-only) and **new chat
 agents** that the LLM can call on the user's behalf. Items that landed
 are removed from this document.
 
-Status: re-audited 2026-12-06 against HEAD `deb7ce4`. Landed since the
-last pass and removed here: **A5** light theme (`theme.js`
-light/dark/auto + sidebar theme toggle, `be3f6d8`) and **C1**
-permanent tool permissions (migration `0022_tool_permissions`,
-`1f7a66a`; own plan `1796470390095` dropped). All remaining items were
+Status: re-audited 2026-12-14 against HEAD `7d9d2eb` (previous pass
+2026-12-06 / `deb7ce4`). Landed since the last pass and removed here:
+**A5** light theme, **C1** permanent tool permissions, and — new in
+this pass — **A7** mobile layouts for Tasks/Blueprints/PRs/Stories
+(`d1fbaed`; the remaining chat-surface mobile work is tracked as
+roadmap **N8**, not re-proposed here). All remaining items were
 re-verified against the tree and are still open.
 
 ## 0. Scope and methodology
@@ -35,7 +36,9 @@ Existing reference points:
 - Per-user credentials vault + setup-only HTTP probes
   (`docs/architecture.md` §2.6, §2.7; `docs/integrations/caldav.md`).
 - `UserContext::secret` / `UserContext::update_secret` (read + write).
-- `chat.js` (~2,800 lines), `app.js`, `audio.js`, `tts.js`,
+- `chat.js` (~680 lines, split into the `chat/` module tree —
+  `tools.js`, `stream.js`, `render.js`, `server-sync.js`, …),
+  `app.js`, `audio.js`, `tts.js`,
   `geolocation.js`, `auth.js`, `chat-sessions.js` (in-memory cache;
   chat sessions/messages are server-side since `fa4b687`).
 - Out-of-scope list (`docs/ui_features.md` §9): no system-prompt
@@ -79,16 +82,12 @@ Existing reference points:
 - **UX gap**: 2. **Effort**: S. **Dependencies**: none today;
   later folds into the per-session store.
 
-### A7. Mobile / tablet responsive layout
+### A7. Mobile / tablet responsive layout — **LANDED 2026-12-14 pass**
 
-- **Problem**: the chat sidebar and the header are desktop-first;
-  on a phone the sidebar overlays the conversation when expanded,
-  and `#chat-input` fights the on-screen keyboard.
-- **Proposal**: a hamburger-style header on `< 720 px` width; the
-  sidebar slides in as a drawer. `#chat-input` uses
-  `visualViewport` API to keep the composer above the keyboard on
-  iOS Safari.
-- **UX gap**: 3. **Effort**: M. **Dependencies**: none.
+Mobile layouts for Tasks/Blueprints/PRs/Stories landed in `d1fbaed`.
+The remaining chat-surface mobile work (drawer sidebar, composer above
+keyboard, touch actions) is tracked as roadmap **N8** — not re-proposed
+here.
 
 ### A8. PWA / install-to-home-screen
 

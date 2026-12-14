@@ -1,6 +1,8 @@
 # X1 — chat session search/archive
 
-Status: **plan, not started**. Source: roadmap `1796658886857` §1.3
+Status: **plan, not started** — re-audited 2026-12-14 against HEAD
+`7d9d2eb` (X1 half: no `archived` column, no search params, no archive
+UI). Source: roadmap `1796658886857` §1.3
 **X1** ("In-session + session search/archive", S–M, no deps, ranked
 under **P1-3**). The H2 half of the original plan landed with plan
 `1797854520000` (migration `0033_project_maps`, committed `039da99`) and
@@ -17,15 +19,16 @@ this file is now X1 only.
   `build_chat_session_router` (`documents/routes.rs:68-124`); the
   messages sub-router (`:102-121`) adds
   `GET/POST /v1/chat/session/:sid/messages` etc. — `list_handler`
-  (`chat/messages.rs:271`) returns **all** messages oldest-first, no
+  (`chat/messages.rs:280`) returns **all** messages oldest-first, no
   search.
 - DB layer: `ScopedChatSessions::list(limit)`
   (`nagent-db/src/chat_sessions.rs:248`, Sqlite/Postgres enum dispatch
   at `:131`), `ScopedChatMessages::list(session_id)`
   (`nagent-db/src/chat_messages.rs:354`). Migrations are flat
   `<version>_<name>.{up,down}.sql` pairs in
-  `crates/nagent-db/src/migrations/`, latest at HEAD = `0028`
-  (single engine-portable `ALTER TABLE`, cf. `0028_chat_sessions_title.up.sql`).
+  `crates/nagent-db/src/migrations/`, latest at HEAD = `0034`
+  (`0034_chat_tool_events_duration`; single engine-portable pairs,
+  cf. `0028_chat_sessions_title.up.sql`).
 - Client: `chat-sessions.js` keeps an in-memory cache only
   (`HISTORY_CAP = 200` per session), `chat/sessions.js` renders the
   sidebar list via `window.__nagentSessionList.setSessions(...)`, and
@@ -42,9 +45,9 @@ this file is now X1 only.
 
 ## 1. Phase 1 — server: archive flag + search endpoints
 
-1. Migration `0034_chat_sessions_archived` (`0032` = `chat_tool_events`
-   and `0033` = `project_maps` landed since this plan was written;
-   renumber if another pair lands first): `ALTER TABLE chat_sessions ADD COLUMN
+1. Migration `0035_chat_sessions_archived` (`0032` = `chat_tool_events`,
+   `0033` = `project_maps`, `0034` = `chat_tool_events_duration` are
+   taken; renumber if another pair lands first): `ALTER TABLE chat_sessions ADD COLUMN
    archived <bool> NOT NULL DEFAULT false` — same single-file
    engine-portable pattern as `0028`.
 2. Repo layer (`nagent-db/src/chat_sessions.rs`, both engine arms):
@@ -109,7 +112,7 @@ this file is now X1 only.
 
 | Phase | Content | Effort | Depends on |
 | --- | --- | --- | --- |
-| 1 | migration `0034` (`0032` = `chat_tool_events`, `0033` = `project_maps` are taken) + repo methods + 3 route extensions + unit tests (both engines) | S–M | none |
+| 1 | migration `0035` (`0032`–`0034` are taken: `chat_tool_events`, `project_maps`, `chat_tool_events_duration`) + repo methods + 3 route extensions + unit tests (both engines) | S–M | none |
 | 2 | sidebar search input + archive/unarchive UI | S–M | phase 1 |
 | 3 | in-session filter bar + server full-history search | S | phase 1 (server part), 1791234616248 A4 for the UX pattern |
 | 4 | docs (`docs/ui_features.md` §4.1, `docs/architecture.md` chat routes) + e2e | S | phases 1–3 |

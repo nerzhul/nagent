@@ -1,6 +1,8 @@
 # nagent roadmap — product/UX, architecture, autonomy, dev harness
 
-Status: re-baselined 2026-12-12 against HEAD `ddf4364`. Backlog only:
+Status: re-audited 2026-12-14 against HEAD `7d9d2eb` (re-baselined
+2026-12-12 against `ddf4364`; P0-1 marked done in `1f72721`; tool
+duration + reload restore landed in `7d9d2eb`). Backlog only:
 every landed item is removed rather than kept as a trophy line.
 Originally written 2026-12-07 against `021b606` by four parallel analysis
 agents; this is the consolidated, pruned version.
@@ -8,7 +10,9 @@ agents; this is the consolidated, pruned version.
 Companion plans referenced, not re-proposed: `1796633920624` (frontend
 TS), `1791234616248` (UX catalogue), `1796738091518` (typed blueprint
 ports), `1797897660000` (X1 session search/archive), `1797854640000`
-(P1-7 seams), `1797899000000` (W1 chat-session worktrees).
+(P1-7 seams), `1797899000000` (W1 chat-session worktrees),
+`1797985400000` (reasoning controls, Kilo-Code-inspired harness,
+editable queue).
 
 **Decisions taken during review (2026-12-21):**
 - The UI never executes an agent. Panels are observability only; agent
@@ -103,14 +107,15 @@ ports), `1797897660000` (X1 session search/archive), `1797854640000`
 | L4 | Vision attachments + maps | M–L | documents pipeline |
 | L5 | PWA — needs operator sign-off | M | manifest + SW |
 | L6 | Home Assistant / translate agents | M each | ServiceDef pattern |
-| L7 | Server-side LLM context rebuild: rebuild the loop context from `chat_messages` instead of the client-sent body | M | needs `role: "tool"` rows + assistant `tool_calls` persisted; unblocks `output.chat_session` (§3.3 item 5) |
+| L7 | Server-side LLM context rebuild: rebuild the loop context from the persisted store instead of the client-sent body | M | tool results already persist in `chat_tool_events` (`0032`, duration in `0034`); remaining: assistant `tool_calls` (with args) persistence + the rebuild path; unblocks `output.chat_session` (§3.3 item 5) |
 
 ## 2. Architecture
 
-### 2.1 Measured state (2026-12-12)
+### 2.1 Measured state (2026-12-14)
 
-- 11 crates, ~166k Rust LOC; **33 migration pairs** (latest `0033_project_maps`);
-  ~344 runtime `sqlx::query`, 0 compile-time macros; 241 env-var names in
+- 11 crates, ~167k Rust LOC; **34 migration pairs** (latest
+  `0034_chat_tool_events_duration`);
+  ~352 runtime `sqlx::query`, 0 compile-time macros; 241 env-var names in
   `config*`; **75** `AGENT_DESCRIPTORS` entries; **26** remaining
   `#[allow(dead_code)]`.
 - Release: `lto="thin"`, `codegen-units=1`, `strip`; `rust-embed` bakes
@@ -118,9 +123,9 @@ ports), `1797897660000` (X1 session search/archive), `1797854640000`
   `whisper-rs-backend`.
 - Frontend: 62 eager `<script>` tags; no root `deno.json`, no
   `vendor/MANIFEST.json`, no layering test.
-- God functions: `llm/proxy.rs` 1518 LOC with `chat_completions` at
+- God functions: `llm/proxy.rs` 1532 LOC with `chat_completions` at
   `proxy.rs:86`; `llm/tool_loop.rs` ~1.9k LOC with `run_tool_loop`
-  taking 23 positional parameters.
+  taking 25 positional parameters.
 - `local_fs` since `ddf4364`: one shared DFS walker with `.git` /
   build-dir / `.gitignore` skips (`detect_project_dirs`), grep context
   lines, `local_read_file` line window, `local_exec` head+tail on
@@ -131,7 +136,7 @@ ports), `1797897660000` (X1 session search/archive), `1797854640000`
 
 - Duplication: `egress_config_for` still defined in 5 agent files
   (partly factored into `egress_util`); github/shortcut client
-  skeletons; config mirrors in `config/agents.rs` (1.8k LOC)
+  skeletons; config mirrors in `config/agents.rs` (1.9k LOC)
   duplicating `nagent-agents` structs.
 - Policy implemented in code, not data: 96 `requires_confirmation` + 67
   `untrusted_output` impls vs the descriptor table.
@@ -316,9 +321,8 @@ turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Why now | Effort |
 | --- | --- | --- | --- |
-| ~~P0-1~~ | Context leak quick win — **done**: `summarize_client_tool_history` in `llm/tool_output.rs` rewrites client-sent `role:"tool"` content over the cap in `llm/proxy.rs` before round 0 | Killed the 182k-vs-131k hard 400; reactive `shrink_history` effective again | S |
 | **P0-2** | N5 dropped-sibling warning on the approval card (+ `decision: "dropped"` history rows) | Daily leverage in the chat, the main surface | S |
-| **P1-1** | L7 server-side LLM context rebuild: persist `role:"tool"` rows + assistant `tool_calls`, rebuild the loop context from `chat_messages` instead of the client body | Durable fix for the leak; unblocks `output.chat_session` (§3.3 item 5) | M |
+| **P1-1** | L7 server-side LLM context rebuild: persist assistant `tool_calls` (the tool-result side already lives in `chat_tool_events`, `0032`/`0034`), rebuild the loop context from the store instead of the client body | Durable fix for the leak; unblocks `output.chat_session` (§3.3 item 5) | M |
 | **P1-2** | W1 chat-session worktrees (`1797899000000`) | Isolated per-session work in chat — the base of local agentic dev | M |
 | **P1-3** | X1 (session search/archive), X2 (read-only catalog), X8, X9 | Depth in the main panels; X1 helps navigate long dev sessions | M |
 | **P1-4** | Config unification (drop `config/agents.rs` mirrors, ~2k LOC) | Fewer files to touch per agent/config knob | M |
