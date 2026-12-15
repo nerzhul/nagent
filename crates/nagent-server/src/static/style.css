@@ -1962,6 +1962,18 @@ select, input[type="checkbox"] {
   text-align: center;
 }
 
+.chat-notice {
+  align-self: center;
+  width: fit-content;
+  max-width: min(38rem, 90%);
+  padding: 0.28rem 0.8rem;
+  border: 1px dashed color-mix(in srgb, var(--fg-mute) 40%, transparent);
+  border-radius: 999px;
+  color: var(--fg-mute);
+  font-size: 0.78rem;
+  text-align: center;
+}
+
 .chat-model-not-found {
   display: flex;
   flex-direction: column;

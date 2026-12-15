@@ -688,6 +688,7 @@ pub async fn chat_completions(
                 after,
                 Some(estimated),
                 Some(window),
+                false,
             ))))
             .await;
     }

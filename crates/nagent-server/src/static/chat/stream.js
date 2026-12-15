@@ -26,6 +26,7 @@ import { clearContextUsage, setContextUsage } from "/static/chat/context-pill.js
 
 const appendBubble = (...a) => chatRuntime.deps.appendBubble(...a);
 const appendError = (...a) => chatRuntime.deps.appendError(...a);
+const appendNotice = (...a) => chatRuntime.deps.appendNotice(...a);
 const beginStream = (...a) => chatRuntime.deps.beginStream(...a);
 const streamElFor = (...a) => chatRuntime.deps.streamElFor(...a);
 const scheduleMarkdownRender = (...a) => chatRuntime.deps.scheduleMarkdownRender(...a);
@@ -62,7 +63,10 @@ function markContextCompacted(stats) {
   const before = Number(stats?.before_units);
   const after = Number(stats?.after_units);
   if (!Number.isFinite(before) || !Number.isFinite(after)) return;
-  appendError(`[context] earlier messages compacted into a summary (${before} → ${after} units)`);
+  const summarized = stats?.summarized !== false;
+  appendNotice(summarized
+    ? `⟲ Compacted earlier messages into a summary (${before} → ${after} units)`
+    : `⟲ Dropped ${Math.max(before - after, 0)} earlier messages to fit the context window (${after} units kept)`);
 }
 
 const inputEl = () => $("chat-input");
@@ -233,8 +237,12 @@ export async function streamReply(sessionId, userText, opts = {}) {
             try {
               const evt = JSON.parse(dataPayload.trim());
               appendToolBubble(sessionId, evt, assistantEl);
-              roundContents.push(currentRound);
-              currentRound = "";
+              // NOT a round boundary: the server emits one tool_call
+              // frame per argument-fragment delta, so pushing here
+              // would split a round's narration at arbitrary points
+              // (the head of a sentence lands in the reasoning pill,
+              // its tail in the answer bubble). Rounds end on the
+              // upstream `finish_reason` frame instead.
               setStreamState({ text: `Working…`, cls: "connecting" });
             } catch (e) {
               console.warn("tool_call parse failed:", e, dataPayload);
@@ -318,6 +326,9 @@ export async function streamReply(sessionId, userText, opts = {}) {
           const reasoningDelta = typeof deltaObj.reasoning === "string"
             ? deltaObj.reasoning
             : "";
+          const finishReason = typeof evt?.choices?.[0]?.finish_reason === "string"
+            ? evt.choices[0].finish_reason
+            : "";
           if (reasoningDelta.length > 0) {
             accumulatedReasoning += reasoningDelta;
             if (!reasoningTrace) {
@@ -352,11 +363,29 @@ export async function streamReply(sessionId, userText, opts = {}) {
             scrollMessagesToBottom();
             if (tts) tts.feed(sanitizeForTts(contentDelta));
           }
+          // The round boundary: the upstream's last frame of a round
+          // carries `finish_reason` (`stop` / `tool_calls` /
+          // `length`). Pushing here segments rounds exactly like the
+          // server-side `round_texts` (one entry per upstream
+          // request/response cycle), so the narration fold below
+          // matches what the server persists.
+          if (finishReason.length > 0) {
+            roundContents.push(currentRound);
+            currentRound = "";
+          }
         } catch (_e) {   }
       }
     }
     finalSource = accumulated;
     if (reasoningTrace) reasoningTrace.finish();
+    // Safety net: a stream that ended without its last `finish_reason`
+    // frame (cancelled upstream, truncated connection) would otherwise
+    // leave the final round's text unpushed and the fold would pick an
+    // earlier fragment as the "answer".
+    if (currentRound.length > 0) {
+      roundContents.push(currentRound);
+      currentRound = "";
+    }
     // Narration-in-content models: rounds that ended with tool calls
     // are thinking narration, not the answer. Move them into the
     // reasoning pill and keep only the final round visible, so the

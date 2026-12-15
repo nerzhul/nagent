@@ -272,7 +272,7 @@ const MessagesView = {
           <WeatherCard v-for="(w, i) in weatherWidgets(m)" :key="'w' + i" :data="w.data" :mode="w.mode" />
           <StoryPreviewCard v-for="(s, i) in storyPreviews(m)" :key="'s' + i" :data="s" />
         </template>
-        <MessageActions :role="m.role" :message-id="m.id"
+        <MessageActions v-if="m.role !== 'notice'" :role="m.role" :message-id="m.id"
                         :can-regenerate="m.id === lastAssistantId && !streaming"
                         :replay-visible="store.chat.replayVisible !== false"
                         :replaying="store.chat.replaying === m.id"

@@ -780,6 +780,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                                         after_units,
                                         None,
                                         context_window,
+                                        true,
                                     ))))
                                     .await;
                             }
@@ -988,6 +989,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                         after_units,
                         Some(prompt_tokens),
                         context_window,
+                        true,
                     ))))
                     .await;
             } else {

@@ -489,12 +489,20 @@ pub fn sse_context_compacted_event(
     after_units: usize,
     prompt_tokens: Option<u64>,
     window: Option<u64>,
+    summarized: bool,
 ) -> String {
     let payload = json!({
         "before_units": before_units,
         "after_units": after_units,
         "prompt_tokens": prompt_tokens,
         "window": window,
+        // `false` = the pre-send budget gate dropped the older units
+        // without summarizing them (the model keeps only the newest
+        // units + the todo block); `true` = the compaction funnels
+        // replaced them with a summary. The chat notice words the two
+        // differently so the UI never claims a summary that was not
+        // made.
+        "summarized": summarized,
     });
     format!("event: context_compacted\ndata: {payload}\n\n")
 }

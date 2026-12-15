@@ -453,6 +453,17 @@ export function appendError(text) {
   scrollMessagesToBottom();
 }
 
+export function appendNotice(text) {
+  pushViewMessage({
+    id: mintMessageId(),
+    role: "notice",
+    content: text,
+    sessionId: store.chat.sessionId || null,
+    ephemeral: true,
+  });
+  scrollMessagesToBottom();
+}
+
 export async function renderHistory(sessionId) {
   if (!sessionId) return;
   await loadSessionIntoStore(sessionId);

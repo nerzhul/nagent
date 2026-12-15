@@ -47,6 +47,7 @@ import { isHistoryLoadedFromServer } from "/static/chat/server-sync.js";
 import {
   appendBubble,
   appendError,
+  appendNotice,
   beginStream,
   streamElFor,
   scheduleMarkdownRender,
@@ -125,6 +126,7 @@ Object.assign(chatRuntime.deps, {
   renderHistory,
   appendBubble,
   appendError,
+  appendNotice,
   beginStream,
   streamElFor,
   scheduleMarkdownRender,
