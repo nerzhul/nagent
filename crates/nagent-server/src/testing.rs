@@ -286,6 +286,7 @@ impl AppStateBuilder {
             crate::reminders::build_reminders_state(&self.config.reminders, store)
         });
 
+        let todo_store = self.todo_store.clone();
         let llm = self.llm.map(|client| {
             let reminder_source = reminders
                 .clone()
@@ -307,7 +308,7 @@ impl AppStateBuilder {
                 // [`Self::with_todo_store`] (the `todo_write` agent is
                 // pushed by `agents::build_registry`, which the tests
                 // call directly).
-                todo_store: self.todo_store,
+                todo_store,
                 tools_router: self.tools_router,
                 tool_debug_log: None,
                 compact_requests: Default::default(),
@@ -367,6 +368,7 @@ impl AppStateBuilder {
                     sessions,
                 ),
                 tool_events: store.admin().chat_tool_events,
+                todo_store: self.todo_store.clone(),
             }),
             _ => None,
         };

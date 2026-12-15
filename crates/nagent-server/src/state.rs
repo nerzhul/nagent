@@ -291,6 +291,10 @@ pub struct ChatMessagesState {
     /// payloads streamed to the UI, persisted so a reload can
     /// re-render them. The LLM never receives `content_full`.
     pub tool_events: nagent_db::chat_tool_events::ChatToolEvents,
+    /// In-memory per-session `todo_write` checklist (consolidated
+    /// plan P1-8, phase 4): `GET /v1/chat/session/:sid/todos` reads
+    /// it for the chat todo strip and the inline checklist cards.
+    pub todo_store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
 }
 
 /// Top-level shared application state injected into every axum
@@ -520,6 +524,18 @@ impl FromRef<Arc<AppState>> for ChatMessagesState {
             .chat_messages
             .clone()
             .expect("chat-messages handler reached without a ChatMessagesState on AppState")
+    }
+}
+
+impl ChatMessagesState {
+    /// Convenience for the test builder and `app.rs`: clone with the
+    /// shared todo store attached.
+    pub fn with_todo_store(
+        mut self,
+        store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
+    ) -> Self {
+        self.todo_store = store;
+        self
     }
 }
 

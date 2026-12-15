@@ -396,6 +396,14 @@
           <path fill="currentColor" d="M4 5h7v7H4V5zm9 0h7v7h-7V5zM4 12h7v7H4v-7zm9 0h7v7h-7v-7z" opacity=".9"/>
         </svg>
       </button>
+      <button id="chat-todo-btn" type="button" class="chat-icon-btn"
+              aria-label="Todo" title="Todo — the session's current checklist"
+              aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-todo-pop">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M4 5h2v2H4V5zm4 0h12v2H8V5zM4 11h2v2H4v-2zm4 0h12v2H8v-2zm-4 6h2v2H4v-2zm4 0h8v2H8v-2z"/>
+          <path fill="currentColor" d="M21.8 12.6l-1.4-1.4-2.6 2.6-1-1-1.4 1.4 2.4 2.4 4-4z"/>
+        </svg>
+      </button>
       <button id="chat-activity-btn" type="button" class="chat-icon-btn"
               aria-label="Activity" title="Activity — reminders and timers"
               aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-activity-panel"
@@ -600,6 +608,25 @@
       <button type="button" id="chat-filter-full" class="chat-filter-full" hidden>Search full history</button>
       <button type="button" id="chat-filter-close" class="chat-filter-close"
               aria-label="Close filter" title="Close filter" hidden>×</button>
+    </div>
+
+    <div id="chat-todo-pop" class="chat-todo-pop" hidden>
+      <div class="chat-todo-pop-head">
+        <span class="chat-todo-strip-title" id="chat-todo-pop-title">Todo</span>
+        <span class="chat-todo-strip-progress" id="chat-todo-pop-progress"></span>
+      </div>
+      <ul id="chat-todo-pop-list" class="chat-todo-strip-list"></ul>
+    </div>
+
+    <div id="chat-todo-strip" class="chat-todo-strip" hidden>
+      <button type="button" id="chat-todo-strip-head" class="chat-todo-strip-head"
+              aria-expanded="true" aria-controls="chat-todo-strip-list">
+        <span class="chat-todo-strip-title" id="chat-todo-strip-title">Todo</span>
+        <span class="chat-todo-strip-progress" id="chat-todo-strip-progress"></span>
+        <span class="chat-todo-strip-now" id="chat-todo-strip-now"></span>
+        <span class="chat-todo-strip-caret" aria-hidden="true">&#9662;</span>
+      </button>
+      <ul id="chat-todo-strip-list" class="chat-todo-strip-list"></ul>
     </div>
 
     <div id="chat-messages" class="chat-messages" aria-live="polite">
@@ -2039,6 +2066,7 @@
   <script type="module" src="/static/welcome-view.js"></script>
   <script src="/static/welcome.js" defer></script>
   <script type="module" src="/static/chat-composer-view.js"></script>
+  <script type="module" src="/static/chat/todo-strip.js"></script>
   <script type="module" src="/static/chat-model-combo.js"></script>
   <script type="module" src="/static/settings-mcp.js"></script>
   <script type="module" src="/static/skills.js"></script>

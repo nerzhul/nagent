@@ -7,7 +7,9 @@ per operator instruction. Naming is an operator decision: the tool is
 `todo_write` (Claude's `TodoWrite` spelling), mimicking Kilo Code's
 `task_progress` (visible todo state).
 
-**Phases 1–3 implemented 2026-12-15** (working tree; phase 4 stays
+**Phase 4 surfaces implemented 2026-12-15** (strip + inline cards +
+hydrate endpoint; the Deno verify script `scripts/verify-todo-widget.ts`
+is still outstanding). **Phases 1–3 implemented 2026-12-15** (working tree; phase 4 stays
 gated on the tooling-view rework). Deviations from the plan as
 written, all recorded here:
 

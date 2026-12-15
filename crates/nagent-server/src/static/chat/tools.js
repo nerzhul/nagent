@@ -573,6 +573,20 @@ export function resolveToolBubble(
       }
     }
 
+    if (ok && name === "todo_write") {
+      try {
+        const parsed = JSON.parse(content);
+        const data = parsed && parsed.data;
+        if (data && Array.isArray(data.items)) {
+          document.dispatchEvent(new CustomEvent("nagent:todo-updated", {
+            detail: { items: data.items, progress: data.progress || "" },
+          }));
+        }
+      } catch (e) {
+        console.warn("todo card render failed:", e);
+      }
+    }
+
     if (ok && name === "shortcut_create_story") {
       try {
         const parsed = JSON.parse(content);

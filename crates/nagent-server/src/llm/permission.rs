@@ -1070,8 +1070,8 @@ pub(crate) async fn run_permission_intercept(
             // Drop the pending entry if present so a later
             // re-approval request must come from the LLM again; the
             // entry carries the tool name for the persisted event.
-            let pending = session_id
-                .and_then(|sid| permission_store.take_pending(sid, &tool_call_id));
+            let pending =
+                session_id.and_then(|sid| permission_store.take_pending(sid, &tool_call_id));
             let deny_msg = deny_message(&reason);
             frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_result_event(
                 &tool_call_id,

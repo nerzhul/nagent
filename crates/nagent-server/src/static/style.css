@@ -1625,6 +1625,183 @@ select, input[type="checkbox"] {
   background: var(--bg);
 }
 
+.chat-todo-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  width: 100%;
+  max-width: 60rem;
+  margin: 0.7rem auto 0;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-top: 3px solid var(--accent);
+  border-radius: 14px;
+  background: var(--bg-elev);
+}
+
+.chat-todo-strip-title {
+  color: var(--accent);
+}
+
+#chat-todo-btn.has-items {
+  color: var(--accent);
+}
+
+#chat-todo-strip[hidden] {
+  display: none;
+}
+
+.chat-todo-strip-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.1rem 0.15rem;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.chat-todo-strip-now {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  opacity: 0.75;
+}
+
+.chat-todo-strip-title {
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.chat-todo-strip-progress {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+
+.chat-todo-strip-caret {
+  font-size: 0.8rem;
+  transition: transform 120ms ease;
+}
+
+.chat-todo-strip-head[aria-expanded="false"] .chat-todo-strip-caret {
+  transform: rotate(-90deg);
+}
+
+.chat-todo-strip-list[hidden] {
+  display: none;
+}
+
+.chat-todo-strip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0 0 0 0.2rem;
+  list-style: none;
+}
+
+.chat-todo-strip-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.chat-todo-pop {
+  position: fixed;
+  z-index: 70;
+  width: 24rem;
+  max-width: 92vw;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elev);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.chat-todo-pop-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.chat-todo-strip-item.is-empty {
+  opacity: 0.7;
+  font-style: italic;
+}
+
+.chat-todo-strip-item.is-done {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.chat-todo-strip-item.is-active .chat-todo-strip-glyph {
+  color: var(--accent, #4f8cff);
+}
+
+.chat-todo-strip-glyph {
+  flex: 0 0 auto;
+  width: 0.9rem;
+  text-align: center;
+  opacity: 0.8;
+}
+
+.chat-todo-card {
+  margin: 0.5rem 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev, rgba(127, 127, 127, 0.06));
+  font-size: 0.85rem;
+}
+
+.chat-todo-card-head {
+  font-weight: 600;
+  margin-bottom: 0.3rem;
+}
+
+.chat-todo-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-todo-card-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  line-height: 1.4;
+}
+
+.chat-todo-card-item.is-done {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.chat-todo-card-item.is-active .chat-todo-card-glyph {
+  color: var(--accent, #4f8cff);
+}
+
+.chat-todo-card-glyph {
+  flex: 0 0 auto;
+  width: 0.9rem;
+  text-align: center;
+  opacity: 0.8;
+}
+
 #chat-filter-bar[hidden] {
   display: none;
 }

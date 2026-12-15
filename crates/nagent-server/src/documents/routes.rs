@@ -126,6 +126,10 @@ pub fn build_chat_session_router(
             "/v1/chat/session/:sid/tool-events",
             axum::routing::get(crate::chat::messages::tool_events_handler),
         )
+        .route(
+            "/v1/chat/session/:sid/todos",
+            axum::routing::get(crate::chat::messages::todos_handler),
+        )
         .with_state(chat_messages);
     // One-click compaction flag for the context pill: mounted only
     // when the LLM subsystem is up (the flag lives on `LlmState`).

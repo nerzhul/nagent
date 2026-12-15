@@ -768,6 +768,51 @@ streaming re-render path stays intact). The bar's author `display:
 flex` rule beats the UA `[hidden]` rule, so `#chat-filter-bar[hidden]`
 has its own `style.css` entry (AGENTS.md §8 item 3).
 
+### 4.2e Todo strip and checklist cards (`todo_write`, consolidated plan P1-8 phase 4)
+
+The per-session `todo_write` checklist (the model's working plan) gets
+two read surfaces, both hydrated from the in-memory `TodoStore` the
+agent writes:
+
+- **The strip** (`#chat-todo-strip`, `static/chat/todo-strip.js`): a
+  centered card above the message list — same visual language as the
+  message-queue outbox (60rem column, dashed border, `--bg-elev`) so it
+  reads as attached to the chat rather than a chrome band. **Discreet
+  by default**: collapsed to a single line (`Todo n/m`, the progress
+  line, the current item with its status glyph, a caret), expanded per
+  session on click (`nagent.chat.todoStripOpen.<sid>`, localStorage) to
+  the full list (✓ completed struck through, ▶ the single
+  `in_progress`, · pending). Hidden when the session has no active
+  list. It hydrates on `nagent:session-switch` / shell mount via
+  `GET /v1/chat/session/:sid/todos` (the store snapshot; an empty
+  store — server restart — yields empty items, never an error) and
+  updates live on every `todo_write` tool result through the
+  `nagent:todo-updated` event.
+- **Inline checklist cards** (the `TodoCard` component in
+  `static/chat-messages-view.js`, the weather-card precedent): every
+  `todo_write` tool result renders a compact checklist card inside its
+  assistant bubble, computed declaratively from the record's
+  `tool_results` — so the cards survive a reload like the rest of the
+  trace, and scrolling history shows the phasing evolution.
+- **Restart resilience**: the in-memory store is empty after a server
+  restart; when the endpoint yields nothing, the strip falls back to
+  the last persisted `todo_write` result in the session history
+  (`tool_results`), so the list keeps showing until the model writes a
+  new one.
+- **Header entry point** (`#chat-todo-btn`): a checklist icon button in
+  the chat header opens a popover (`#chat-todo-pop`) with the session's
+  current list from anywhere — the always-available answer to "where is
+  my todo", independent of scroll position and store state. The icon
+  turns accent-colored (`.has-items`) whenever the session carries a
+  list, and the strip itself is prominent while it carries one: solid
+  accent-tinted border with a 3px accent top rule and an accent title,
+  so an active checklist is never mistaken for empty chrome.
+
+The endpoint carries the same `(user, session)` binding check as the
+other session routes (`touch_and_verify`: 403 for a foreign or unknown
+sid) and is covered by `tests/todos_e2e.rs` (round trip, foreign
+session, unauthenticated).
+
 ### 4.3 Chat settings drawer (`#chat-sheet`)
 
 The Discussion view's speech controls live in **one** right-hand

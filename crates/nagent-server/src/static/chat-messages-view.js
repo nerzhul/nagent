@@ -104,6 +104,22 @@ function weatherWidgets(m) {
   return out;
 }
 
+function todoWidgets(m) {
+  const out = [];
+  for (const e of toolEntries(m)) {
+    if (e.name === "todo_write" && e.state === "approved") {
+      try {
+        const parsed = JSON.parse(e.result);
+        const data = parsed && parsed.data;
+        if (data && Array.isArray(data.items) && data.items.length > 0) {
+          out.push({ data });
+        }
+      } catch (_e) {}
+    }
+  }
+  return out;
+}
+
 function storyPreviews(m) {
   const out = [];
   for (const e of toolEntries(m)) {
@@ -116,6 +132,21 @@ function storyPreviews(m) {
   }
   return out;
 }
+
+const TodoCard = {
+  props: { data: { type: Object, required: true } },
+  template: `
+    <div class="chat-todo-card">
+      <div class="chat-todo-card-head">{{ data.progress || "Todo" }}</div>
+      <ul class="chat-todo-card-list">
+        <li v-for="(item, i) in data.items" :key="i" class="chat-todo-card-item"
+            :class="{ 'is-done': item.status === 'completed', 'is-active': item.status === 'in_progress' }">
+          <span class="chat-todo-card-glyph">{{ item.status === "completed" ? "✓" : item.status === "in_progress" ? "▶" : "·" }}</span>
+          <span>{{ item.content }}</span>
+        </li>
+      </ul>
+    </div>`,
+};
 
 const WeatherCard = {
   props: {
@@ -175,6 +206,7 @@ const MessagesView = {
     LinkPreviewCard,
     AttachmentsTray,
     WeatherCard,
+    TodoCard,
     StoryPreviewCard,
   },
   setup() {
@@ -240,6 +272,7 @@ const MessagesView = {
       toolEntries,
       approvalCards,
       weatherWidgets,
+      todoWidgets,
       storyPreviews,
       isLastUser,
       lastAssistantId,
@@ -270,6 +303,7 @@ const MessagesView = {
           <ToolsFooter v-if="toolEntries(m).length > 0" :entries="toolEntries(m)" />
           <ApprovalCard v-for="c in approvalCards(m)" :key="c.toolCallId" v-bind="c" />
           <WeatherCard v-for="(w, i) in weatherWidgets(m)" :key="'w' + i" :data="w.data" :mode="w.mode" />
+          <TodoCard v-for="(w, i) in todoWidgets(m)" :key="'todo' + i" :data="w.data" />
           <StoryPreviewCard v-for="(s, i) in storyPreviews(m)" :key="'s' + i" :data="s" />
         </template>
         <MessageActions v-if="m.role !== 'notice'" :role="m.role" :message-id="m.id"

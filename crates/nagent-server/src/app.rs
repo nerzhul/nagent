@@ -336,6 +336,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
                 sessions.sessions,
             ),
             tool_events: store.admin().chat_tool_events,
+            todo_store: Some(todo_store.clone()),
         }),
         _ => None,
     };

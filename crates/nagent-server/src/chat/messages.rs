@@ -8,6 +8,7 @@
 //! | POST   | `/v1/chat/session/:sid/messages`                    | Append `{role, content, model?}`      |
 //! | PATCH  | `/v1/chat/session/:sid/messages/:mid`               | Edit content, requires `version`      |
 //! | DELETE | `/v1/chat/session/:sid/messages/:mid`               | Delete one message                    |
+//! | GET    | `/v1/chat/session/:sid/todos`                       | Session `todo_write` checklist (P1-8) |
 //! | POST   | `/v1/chat/session/:sid/regenerate`                  | Delete the last assistant message     |
 //! | POST   | `/v1/chat/session/:sid/fork`                        | Fork the session (plan C5) — mint +  |
 //! |        |                                                     | bind a new id, copy the prefix        |
@@ -314,6 +315,40 @@ pub async fn list_handler(
     };
     let out: Vec<MessageResponse> = messages.into_iter().map(MessageResponse::from).collect();
     Ok(Json(serde_json::json!({ "data": out })).into_response())
+}
+
+/// `GET /v1/chat/session/:sid/todos` — the session's current
+/// `todo_write` checklist (consolidated plan P1-8, phase 4, decision
+/// D8): the in-memory store snapshot that hydrates the chat todo
+/// strip and the inline checklist cards. An empty store (server
+/// restart, no list yet) yields empty `items` — never an error.
+/// Same `(user, session)` binding check as `list_handler`.
+pub async fn todos_handler(
+    State(state): State<crate::ChatMessagesState>,
+    axum::Extension(user): axum::Extension<AuthUser>,
+    AxPath(session_id): AxPath<Uuid>,
+) -> Result<Response, RouteError> {
+    state
+        .messages
+        .verify_session(user.id, session_id)
+        .await
+        .map_err(RouteError::from)?;
+    let items = match state.todo_store.as_ref() {
+        Some(store) => store
+            .read(user.id, session_id)
+            .map(|todos| todos.items)
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let completed = items
+        .iter()
+        .filter(|i| i.status == nagent_agents::agents::todo_store::TodoStatus::Completed)
+        .count();
+    let progress = format!("{completed}/{} completed", items.len());
+    Ok(Json(serde_json::json!({
+        "data": { "items": items, "progress": progress }
+    }))
+    .into_response())
 }
 
 /// `GET /v1/chat/session/:sid/tool-events` — the persisted tool-call
