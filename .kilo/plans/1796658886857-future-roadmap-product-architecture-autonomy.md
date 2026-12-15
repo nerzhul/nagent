@@ -30,16 +30,14 @@
 
 ## Product & UX — open pain points
 
-1. **Context leak on every turn (mostly fixed):** the client stores full
-   tool output in history (`chat/tools.js`) and `toWireMessages`
-   (`chat-fork-core.js`) re-sends `role:"tool"` content each turn; the
-   proxy now caps oversized client-sent tool messages server-side
-   (`summarize_client_tool_history`, P0-1 done). Residual: the client
-   still re-sends everything under the cap, and the durable fix is the
-   L7 server-side rebuild.
-2. Sibling tool calls of a gated round are dropped without any UI
-   signal (the tool loop parks on the first gated call and leaves the
-   loop); the transcript does not mark them as dropped.
+1. **Context leak on every turn — fixed:** P0-1 proxy-side cap
+   (`summarize_client_tool_history`, `1f72721`) + the durable L7
+   server-side rebuild landed (`995d1c4`, `958a6ec`): assistant
+   `tool_calls` persisted (`0039`) and the loop context rebuilt from
+   the store.
+2. ~~Sibling tool calls of a gated round dropped without UI signal~~ —
+   **fixed** (`e18b86f`): `decision: "dropped"` history rows +
+   approval-card warning (`0038`).
 3. Mobile patchwork remains outside Tasks/Blueprints: wrapping tab bar,
    no drawer, no `visualViewport`, hover-only actions.
 4. Theme is tracked twice (`store.ui.theme` mirroring

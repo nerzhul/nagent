@@ -5,6 +5,13 @@
 > pool), 2026-12-14. This annex retains the measured state with code
 > anchors, the existing-seams table, the phasing and the still-open
 > questions. The full original is in the git history.
+>
+> **Status 2026-12-15 (pruned):** A1 (`nagent_support::rest` +
+> call-site migration) landed `b3bb486`; C (`ToolLoopCtx`) landed
+> `a674584`; B1 landed incrementally (`nagent-llm` crate with `sse` +
+> `context_budget`, `tests/layering.rs`, `a674584`). Remaining: B2
+> (full module move + `chat_completions` decomposition) and D2 (whisper
+> pool, optional). The phasing table below marks the landed rows.
 
 ## Measured today (why this plan exists)
 
@@ -58,13 +65,13 @@
 
 ## Phasing
 
-| Phase | Content | Effort | Depends on |
-| --- | --- | --- | --- |
-| A1 | `nagent-support::rest` + migrate github/shortcut clients + credentials probes + mcp + tests | M | none |
-| C | `ToolLoopCtx` mechanical refactor | S | none |
-| B1 | `nagent-llm` crate skeleton + move provider-side modules + re-exports | M | none |
-| B2 | `tests/layering.rs` + move `proxy`/`tool_loop`-adjacent shared bits + decompose `chat_completions` | M | B1, C |
-| D2 | whisper worker pool (optional) | M | none |
+| Phase | Content | Effort | Depends on | Status |
+| --- | --- | --- | --- | --- |
+| A1 | `nagent-support::rest` + migrate github/shortcut clients + credentials probes + mcp + tests | M | none | landed `b3bb486` |
+| C | `ToolLoopCtx` mechanical refactor | S | none | landed `a674584` |
+| B1 | `nagent-llm` crate skeleton + move provider-side modules + re-exports | M | none | landed incrementally `a674584` (`sse` + `context_budget` + `tests/layering.rs`) |
+| B2 | move the remaining provider-side modules + decompose `chat_completions` | M | B1, C | **open** |
+| D2 | whisper worker pool (optional) | M | none | open |
 | docs | `docs/architecture.md` crate table + subsystem sections updated in the same commits (AGENTS.md §5); `docs/llm-configuration.md` if module paths are referenced | S | each |
 
 ## Open questions (still open)

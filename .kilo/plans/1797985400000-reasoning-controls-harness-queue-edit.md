@@ -68,10 +68,10 @@ the harness (running inside it) adds:
 | run/checkpoint isolation | run worktrees + `git pull`-back; W1 chat worktrees; **per-turn checkpoints + restore (H3, landed)** | covered |
 | Plan/Act modes | permission ladder + **Plan/Apply per-session mode, read-only toolset (H4, landed)** | covered |
 | diff-based edits | `local_edit_file` (targeted string replacement) | covered |
-| task progress list | tasks tab + run events | mostly covered |
+| task progress list | `todo_write` per-session checklist + chat popover (P1-8, landed `36498c2`/`775f23f`/`00e71d6`) | covered |
 | @-mention context injection | attachments + documents drawer | gap = **@-mentions in the composer** (H2) |
 | codebase semantic index | `local_grep` + project maps + BM25 tool search | optional gap (heavy) — deferred |
 | browser automation | none (`web_fetch` only) | heavy — deferred (flagged, not v1) |
 | subtask isolation (LLM-spawned) | blueprints (static graphs, wave concurrency) | heavy — deferred (flagged, not v1) |
-| self-check loop | manual test runs via `local_exec` | gap = **post-edit verify hook** (H7) |
+| self-check loop | `[sandboxes] verify_command` post-write hook (H7, landed `e18b86f`) | covered |
 | reasoning display + control | Think selector, capability hints, persisted trace (R round) | covered (only Anthropic signature re-send deferred) |
