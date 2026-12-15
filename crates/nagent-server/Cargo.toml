@@ -70,6 +70,12 @@ tool-search-agent = ["nagent-agents/tool-search-agent"]
 # `load_skill` / `save_skill` meta-agents over the per-user skills
 # table (plan 1796053196518 phase 2). Always-ask on `save_skill`.
 skills-agent = ["nagent-agents/skills-agent"]
+# `todo_write` per-session task-progress tool (consolidated plan
+# P1-8, plan 1797333400000). The server builds the in-memory
+# `TodoStore` and pushes the agent via `push_agent_boxed` (the
+# `read-document-agent` precedent — the agent needs the shared store,
+# so it is not in the descriptor table).
+todo-write-agent = ["nagent-agents/todo-write-agent"]
 # Convenience meta-feature: every agent compiled in. Cargo's
 # feature forwarding only enables the agents in the agents crate
 # (`AgentDescriptor` table); the matching server-side gates
@@ -99,6 +105,7 @@ all-agents = [
     "tool-search-agent",
     "mcp-agent",
     "skills-agent",
+    "todo-write-agent",
 ]
 # Integration-test AppState builder (crate::testing).
 test-util = []

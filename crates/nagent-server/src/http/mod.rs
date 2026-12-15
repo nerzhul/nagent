@@ -174,6 +174,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         protected = protected.merge(mount_chat_sessions(state.clone()));
     }
 
+    // Consolidated plan §3.1 L1: reminders + timers + the
+    // `/api/events` push WebSocket. Mounted when the reminders state
+    // exists (`[reminders].enabled = true` + auth DB).
+    if state.reminders.is_some() {
+        protected = protected.merge(crate::reminders::routes::build_reminders_router(
+            state.clone(),
+        ));
+    }
+
     // Two `tower-http` layers wrap the protected subtree:
     //
     // - `DefaultBodyLimit::max(body_limit_bytes)` rejects oversized

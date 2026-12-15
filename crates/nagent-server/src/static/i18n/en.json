@@ -105,6 +105,7 @@
   "settings.section.mcp": "MCP",
   "settings.section.skills": "Skills",
   "settings.section.tools": "Tools",
+  "settings.section.notifications": "Notifications",
   "settings.privacy.title": "Privacy & context",
   "settings.privacy.help": "Controls which contextual information the assistant may include in its replies. Changes are saved on input.",
   "settings.privacy.replyLanguage": "Reply language",

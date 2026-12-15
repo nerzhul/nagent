@@ -3070,3 +3070,193 @@ mod skills {
         );
     }
 }
+
+#[cfg(test)]
+mod reminders {
+    use super::*;
+    use crate::types::NewReminder;
+    use chrono::{Duration, Utc};
+
+    async fn seed_user(db: &crate::Db, email: &str, name: &str) -> Uuid {
+        db.admin()
+            .users
+            .create(email, name, "local", Some(b"h"))
+            .await
+            .expect("user create")
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn create_list_cancel_round_trip() {
+        let db = sqlite_db().await;
+        let alice = seed_user(&db, "alice@example.com", "Alice").await;
+        let scoped = db.for_user(alice).reminders();
+        let fire_at = Utc::now() + Duration::hours(1);
+        let row = scoped
+            .create(NewReminder {
+                message: "call Alice".to_string(),
+                fire_at,
+            })
+            .await
+            .expect("create");
+        assert_eq!(row.status, "pending");
+        assert!(row.fired_at.is_none());
+        assert!(row.delivered_at.is_none());
+
+        let list = scoped.list(false).await.expect("list");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, row.id);
+        assert_eq!(list[0].message, "call Alice");
+
+        assert_eq!(scoped.cancel(row.id).await.expect("cancel"), 1);
+        assert!(
+            scoped
+                .list(false)
+                .await
+                .expect("list after cancel")
+                .is_empty(),
+            "cancelled rows stay hidden from the activity list"
+        );
+        // Second cancel is a no-op (already cancelled).
+        assert_eq!(scoped.cancel(row.id).await.expect("cancel again"), 0);
+        // …but the row is still there for the audit path.
+        assert_eq!(scoped.list(true).await.expect("audit list").len(), 1);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn due_scan_and_atomic_claim() {
+        let db = sqlite_db().await;
+        let alice = seed_user(&db, "alice@example.com", "Alice").await;
+        let scoped = db.for_user(alice).reminders();
+        let past = scoped
+            .create(NewReminder {
+                message: "due now".to_string(),
+                fire_at: Utc::now() - Duration::minutes(1),
+            })
+            .await
+            .expect("create past");
+        let _future = scoped
+            .create(NewReminder {
+                message: "due later".to_string(),
+                fire_at: Utc::now() + Duration::hours(1),
+            })
+            .await
+            .expect("create future");
+
+        let due = db
+            .admin()
+            .reminders
+            .due(Utc::now(), 10)
+            .await
+            .expect("due scan");
+        assert_eq!(due.len(), 1, "only the past row is due");
+        assert_eq!(due[0].id, past.id);
+
+        let now = Utc::now();
+        let claimed = db
+            .admin()
+            .reminders
+            .mark_fired(past.id, now)
+            .await
+            .expect("claim");
+        let claimed = claimed.expect("first claim wins");
+        assert_eq!(claimed.status, "fired");
+        assert!(claimed.fired_at.is_some());
+        // A second claim is a no-op — the pending guard held.
+        assert!(
+            db.admin()
+                .reminders
+                .mark_fired(past.id, now)
+                .await
+                .expect("second claim")
+                .is_none()
+        );
+        // A fired row can no longer be cancelled.
+        assert_eq!(scoped.cancel(past.id).await.expect("cancel fired"), 0);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn undelivered_catchup_and_idempotent_delivery() {
+        let db = sqlite_db().await;
+        let alice = seed_user(&db, "alice@example.com", "Alice").await;
+        let scoped = db.for_user(alice).reminders();
+        let row = scoped
+            .create(NewReminder {
+                message: "catch me up".to_string(),
+                fire_at: Utc::now() - Duration::minutes(1),
+            })
+            .await
+            .expect("create");
+        db.admin()
+            .reminders
+            .mark_fired(row.id, Utc::now())
+            .await
+            .expect("claim")
+            .expect("claim wins");
+
+        let undelivered = scoped.undelivered().await.expect("undelivered");
+        assert_eq!(undelivered.len(), 1);
+        assert_eq!(undelivered[0].id, row.id);
+
+        assert_eq!(
+            scoped
+                .mark_delivered(row.id, Utc::now())
+                .await
+                .expect("deliver"),
+            1
+        );
+        assert!(
+            scoped
+                .undelivered()
+                .await
+                .expect("undelivered after")
+                .is_empty(),
+            "delivered rows leave the catch-up set"
+        );
+        // First delivery wins: a re-delivery stamps nothing.
+        assert_eq!(
+            scoped
+                .mark_delivered(row.id, Utc::now())
+                .await
+                .expect("re-deliver"),
+            0
+        );
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn scoped_views_are_isolated_per_user() {
+        let db = sqlite_db().await;
+        let alice = seed_user(&db, "alice@example.com", "Alice").await;
+        let bob = seed_user(&db, "bob@example.com", "Bob").await;
+        let row = db
+            .for_user(alice)
+            .reminders()
+            .create(NewReminder {
+                message: "alice only".to_string(),
+                fire_at: Utc::now() + Duration::hours(1),
+            })
+            .await
+            .expect("create");
+
+        let bob_scoped = db.for_user(bob).reminders();
+        assert!(
+            bob_scoped.list(false).await.expect("bob list").is_empty(),
+            "bob must not see alice's reminders"
+        );
+        // Cross-user cancel is indistinguishable from "not found".
+        assert_eq!(bob_scoped.cancel(row.id).await.expect("bob cancel"), 0);
+        assert_eq!(
+            db.for_user(alice)
+                .reminders()
+                .list(false)
+                .await
+                .expect("alice list")
+                .len(),
+            1,
+            "alice's row survives bob's probe"
+        );
+    }
+}

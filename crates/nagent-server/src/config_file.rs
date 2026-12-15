@@ -181,6 +181,13 @@ pub struct TomlConfig {
     /// when `skills.enabled = true` (default) AND auth is on.
     #[serde(default)]
     pub skills: Option<TomlSkillsConfig>,
+    /// `[reminders]` — the L1 reminders + timers + activity-center
+    /// subsystem (consolidated plan §3.1, migration 0041). Always
+    /// parsed so a TOML typo surfaces at boot; the subsystem is wired
+    /// when `reminders.enabled = true` (default) AND the auth DB is
+    /// reachable.
+    #[serde(default)]
+    pub reminders: Option<TomlRemindersConfig>,
 }
 
 /// `[voice]` section. Mirrors [`crate::config::VoiceConfig`].
@@ -1368,6 +1375,7 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         voice: merge_toml_voice(earlier.voice.as_ref(), later.voice.as_ref()),
         sandboxes: merge_toml_sandboxes(earlier.sandboxes.as_ref(), later.sandboxes.as_ref()),
         skills: merge_toml_skills(earlier.skills.as_ref(), later.skills.as_ref()),
+        reminders: merge_toml_reminders(earlier.reminders.as_ref(), later.reminders.as_ref()),
     }
 }
 
@@ -1385,6 +1393,36 @@ fn merge_toml_skills(
             max_body_bytes: l.max_body_bytes.or(e.max_body_bytes),
             max_listed: l.max_listed.or(e.max_listed),
             max_block_bytes: l.max_block_bytes.or(e.max_block_bytes),
+        }),
+    }
+}
+
+/// `[reminders]` TOML section (consolidated plan §3.1 L1). See
+/// [`crate::config::RemindersConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlRemindersConfig {
+    pub enabled: Option<bool>,
+    pub tick_secs: Option<u64>,
+    pub max_due_per_tick: Option<i64>,
+    pub max_pending_per_user: Option<i64>,
+    pub max_timers_per_user: Option<i64>,
+}
+
+fn merge_toml_reminders(
+    earlier: Option<&TomlRemindersConfig>,
+    later: Option<&TomlRemindersConfig>,
+) -> Option<TomlRemindersConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlRemindersConfig {
+            enabled: l.enabled.or(e.enabled),
+            tick_secs: l.tick_secs.or(e.tick_secs),
+            max_due_per_tick: l.max_due_per_tick.or(e.max_due_per_tick),
+            max_pending_per_user: l.max_pending_per_user.or(e.max_pending_per_user),
+            max_timers_per_user: l.max_timers_per_user.or(e.max_timers_per_user),
         }),
     }
 }

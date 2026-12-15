@@ -595,3 +595,319 @@ async fn delete_session_is_scoped_and_removes_messages() {
     .await;
     assert_eq!(status, StatusCode::OK);
 }
+
+/// X1 (consolidated plan §3.2, migration 0040): the archive flag is
+/// a sidebar grouping — archiving hides the session from the default
+/// list, keeps messages + binding intact, is scoped per user, and is
+/// reversible.
+#[tokio::test]
+async fn archive_session_is_scoped_keeps_messages_and_reverses() {
+    let h = boot().await;
+    let sid_a = mint_session(&h, &h.bearer_a, &h.csrf_a).await;
+    let (status, body) = call(
+        &h,
+        "PATCH",
+        &format!("/v1/chat/session/{sid_a}/title"),
+        Some(&h.bearer_a),
+        Some(&h.csrf_a),
+        Some(serde_json::json!({ "title": "archive-me" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "rename failed: {body}");
+
+    // Archive: 204, then the session drops out of the default list
+    // and shows `archived: true` with `include_archived=true`.
+    let (status, body) = call(
+        &h,
+        "PATCH",
+        &format!("/v1/chat/session/{sid_a}/archive"),
+        Some(&h.bearer_a),
+        Some(&h.csrf_a),
+        Some(serde_json::json!({ "archived": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "archive failed: {body}");
+
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/v1/chat/sessions",
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !body.contains(&sid_a.to_string()),
+        "archived session still in default list: {body}"
+    );
+
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/v1/chat/sessions?include_archived=true",
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let entry = serde_json::from_str::<serde_json::Value>(&body).unwrap()["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"].as_str() == Some(&sid_a.to_string()))
+        .cloned()
+        .expect("own session listed with include_archived");
+    assert_eq!(entry["archived"].as_bool(), Some(true), "entry: {body}");
+
+    // Archive ≠ delete: messages stay readable and the session
+    // binding survives (append still works on an archived session).
+    let (status, body) = call(
+        &h,
+        "POST",
+        &format!("/v1/chat/session/{sid_a}/messages"),
+        Some(&h.bearer_a),
+        Some(&h.csrf_a),
+        Some(serde_json::json!({ "role": "user", "content": "still here" })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "append to archived session: {body}"
+    );
+    let (status, body) = call(
+        &h,
+        "GET",
+        &format!("/v1/chat/session/{sid_a}/messages"),
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("still here"));
+
+    // Foreign user: indistinguishable 404, A's flag untouched.
+    let (status, _) = call(
+        &h,
+        "PATCH",
+        &format!("/v1/chat/session/{sid_a}/archive"),
+        Some(&h.bearer_b),
+        Some(&h.csrf_b),
+        Some(serde_json::json!({ "archived": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, body) = call(
+        &h,
+        "GET",
+        "/v1/chat/sessions?include_archived=true",
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    let entry = serde_json::from_str::<serde_json::Value>(&body).unwrap()["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"].as_str() == Some(&sid_a.to_string()))
+        .cloned()
+        .expect("own session still listed");
+    assert_eq!(
+        entry["archived"].as_bool(),
+        Some(true),
+        "flag hijacked: {body}"
+    );
+
+    // Unknown session: 404.
+    let (status, _) = call(
+        &h,
+        "PATCH",
+        &format!("/v1/chat/session/{}/archive", Uuid::new_v4()),
+        Some(&h.bearer_a),
+        Some(&h.csrf_a),
+        Some(serde_json::json!({ "archived": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Un-archive: back in the default list.
+    let (status, body) = call(
+        &h,
+        "PATCH",
+        &format!("/v1/chat/session/{sid_a}/archive"),
+        Some(&h.bearer_a),
+        Some(&h.csrf_a),
+        Some(serde_json::json!({ "archived": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "unarchive failed: {body}");
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/v1/chat/sessions",
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(&sid_a.to_string()),
+        "unarchived session missing: {body}"
+    );
+}
+
+/// X1: `GET /v1/chat/sessions?q=` filters by title, case-insensitively,
+/// with LIKE metacharacters escaped (literal match only).
+#[tokio::test]
+async fn session_list_search_is_case_insensitive_and_escapes_like() {
+    let h = boot().await;
+    let sid_alpha = mint_session(&h, &h.bearer_a, &h.csrf_a).await;
+    let sid_wild = mint_session(&h, &h.bearer_a, &h.csrf_a).await;
+    for (sid, title) in [(sid_alpha, "Alpha project"), (sid_wild, "axb literal")] {
+        let (status, body) = call(
+            &h,
+            "PATCH",
+            &format!("/v1/chat/session/{sid}/title"),
+            Some(&h.bearer_a),
+            Some(&h.csrf_a),
+            Some(serde_json::json!({ "title": title })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "rename failed: {body}");
+    }
+
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/v1/chat/sessions?q=ALPHA",
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("Alpha project"),
+        "case-insensitive miss: {body}"
+    );
+    assert!(!body.contains("axb literal"), "wildcard leak: {body}");
+
+    // `_` is escaped: searching "a_b" must not match "axb".
+    let (_, body) = call(
+        &h,
+        "GET",
+        "/v1/chat/sessions?q=a_b",
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    assert!(
+        !body.contains("axb literal"),
+        "underscore not escaped: {body}"
+    );
+
+    // `%` is escaped: searching "100%" matches nothing here.
+    let (_, body) = call(
+        &h,
+        "GET",
+        "/v1/chat/sessions?q=%25",
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    let data = serde_json::from_str::<serde_json::Value>(&body).unwrap()["data"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(data.is_empty(), "percent not escaped: {body}");
+
+    // Empty / whitespace q behaves like no filter.
+    let (_, body) = call(
+        &h,
+        "GET",
+        "/v1/chat/sessions?q=%20%20",
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    assert!(body.contains("Alpha project") && body.contains("axb literal"));
+}
+
+/// X1: `GET /v1/chat/session/:sid/messages?q=` searches message
+/// content, case-insensitively, newest first; foreign sessions get
+/// today's 403 shape.
+#[tokio::test]
+async fn message_search_is_scoped_and_case_insensitive() {
+    let h = boot().await;
+    let sid_a = mint_session(&h, &h.bearer_a, &h.csrf_a).await;
+    for content in ["hello world", "goodbye moon", "HELLO again"] {
+        let (status, body) = call(
+            &h,
+            "POST",
+            &format!("/v1/chat/session/{sid_a}/messages"),
+            Some(&h.bearer_a),
+            Some(&h.csrf_a),
+            Some(serde_json::json!({ "role": "user", "content": content })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "append failed: {body}");
+    }
+
+    let (status, body) = call(
+        &h,
+        "GET",
+        &format!("/v1/chat/session/{sid_a}/messages?q=hello"),
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let data = serde_json::from_str::<serde_json::Value>(&body).unwrap()["data"]
+        .as_array()
+        .cloned()
+        .expect("data array");
+    assert_eq!(data.len(), 2, "expected 2 matches: {body}");
+    // Newest first: "HELLO again" was appended last.
+    assert_eq!(data[0]["content"].as_str(), Some("HELLO again"));
+    assert_eq!(data[1]["content"].as_str(), Some("hello world"));
+
+    // Foreign session: the session-binding gate answers before the
+    // search runs (same 403 shape as every other per-session route).
+    let (status, _) = call(
+        &h,
+        "GET",
+        &format!("/v1/chat/session/{sid_a}/messages?q=hello"),
+        Some(&h.bearer_b),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Empty q falls back to the full list.
+    let (status, body) = call(
+        &h,
+        "GET",
+        &format!("/v1/chat/session/{sid_a}/messages?q="),
+        Some(&h.bearer_a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let data = serde_json::from_str::<serde_json::Value>(&body).unwrap()["data"]
+        .as_array()
+        .cloned()
+        .expect("data array");
+    assert_eq!(data.len(), 3, "empty q must list everything: {body}");
+}

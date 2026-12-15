@@ -149,7 +149,7 @@ async fn boot(tag: &str, allow_user_skills: bool, with_source: bool) -> Harness 
         std::sync::OnceLock::new();
     let registry = REGISTRY
         .get_or_init(|| {
-            nagent_server::agents::build_registry(&cfg.agents.clone(), None, None, None)
+            nagent_server::agents::build_registry(&cfg.agents.clone(), None, None, None, None)
         })
         .clone();
     builder = builder

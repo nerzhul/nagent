@@ -981,11 +981,13 @@ pub async fn list_chat_worktrees_handler(
         Err(e) => return Err(chat_worktree_err(&e)),
     };
     // Session titles for the UI rows (best effort — an empty title
-    // renders as the bare session id).
+    // renders as the bare session id). Archived sessions are included:
+    // a worktree row must keep its title even after the session was
+    // archived.
     let titles: std::collections::HashMap<String, String> = store
         .for_user(user.id)
         .chat_sessions()
-        .list(100)
+        .list_filtered(100, None, true)
         .await
         .unwrap_or_default()
         .into_iter()

@@ -159,15 +159,46 @@ pub struct ChatSessionSummaryResponse {
     /// to show the active worktree branch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree: Option<serde_json::Value>,
+    /// Migration 0040 (X1): archive flag — the sidebar groups
+    /// archived sessions into a collapsible section.
+    pub archived: bool,
+}
+
+/// Query parameters of `GET /v1/chat/sessions` (X1).
+#[derive(Debug, serde::Deserialize)]
+pub struct ListSessionsQuery {
+    /// Case-insensitive title filter (`LIKE %q%`, `%` / `_` escaped
+    /// at the repo layer). Empty / whitespace-only = no filter.
+    #[serde(default)]
+    pub q: Option<String>,
+    /// When true the result includes archived sessions; when false
+    /// (default) they are dropped. The sidebar fetches with `true`
+    /// once and splits client-side.
+    #[serde(default)]
+    pub include_archived: Option<bool>,
 }
 
 /// HTTP handler for `GET /v1/chat/sessions`. Returns the caller's
-/// sessions, most recently active first (capped).
+/// sessions, most recently active first (capped). Optional `q`
+/// filters by title (X1); `include_archived=true` keeps archived
+/// sessions in the result (default: they are dropped).
 pub async fn list_handler(
     axum::extract::State(state): axum::extract::State<crate::ChatSessionsState>,
     axum::Extension(user): axum::Extension<crate::auth::session::AuthUser>,
+    axum::extract::Query(query): axum::extract::Query<ListSessionsQuery>,
 ) -> Result<axum::Json<serde_json::Value>, RouteError> {
-    let rows = state.sessions.for_user(user.id).list(100).await?;
+    let q = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(100).collect::<String>());
+    let include_archived = query.include_archived.unwrap_or(false);
+    let rows = state
+        .sessions
+        .for_user(user.id)
+        .list_filtered(100, q.as_deref(), include_archived)
+        .await?;
     let data: Vec<ChatSessionSummaryResponse> = rows
         .into_iter()
         .map(|r| ChatSessionSummaryResponse {
@@ -181,6 +212,7 @@ pub async fn list_handler(
                 .worktree
                 .as_deref()
                 .and_then(|raw| serde_json::from_str(raw).ok()),
+            archived: r.archived,
         })
         .collect();
     let count = data.len();
@@ -231,6 +263,13 @@ pub struct RenameSessionBody {
     pub title: String,
 }
 
+/// Body of `PATCH /v1/chat/session/:sid/archive` (X1).
+#[derive(Debug, serde::Deserialize)]
+pub struct ArchiveSessionBody {
+    /// `true` archives the session, `false` un-archives it.
+    pub archived: bool,
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub struct SidPath {
     pub sid: String,
@@ -261,6 +300,36 @@ pub async fn rename_handler(
         .sessions
         .for_user(user.id)
         .set_title(&path.sid, title)
+        .await?;
+    if updated == 0 {
+        return Ok((
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({ "error": "chat session not found" })),
+        )
+            .into_response());
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT.into_response())
+}
+
+/// `PATCH /v1/chat/session/:sid/archive {archived}` — archive or
+/// un-archive a session (migration 0040, X1). Archiving is a sidebar
+/// grouping only: messages, worktree binding and the
+/// `(user, session)` binding all stay intact, so an archived session
+/// is still reachable via `touch_and_verify` and restorable with
+/// `archived = false`. CSRF on the mutation; scoped repo makes a
+/// foreign session an indistinguishable 404.
+pub async fn archive_handler(
+    axum::extract::State(state): axum::extract::State<crate::ChatSessionsState>,
+    axum::Extension(user): axum::Extension<crate::auth::session::AuthUser>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(path): axum::extract::Path<SidPath>,
+    axum::Json(body): axum::Json<ArchiveSessionBody>,
+) -> Result<axum::response::Response, RouteError> {
+    crate::auth::middleware::check_csrf(&headers, &user).map_err(|_| RouteError::Forbidden)?;
+    let updated = state
+        .sessions
+        .for_user(user.id)
+        .set_archived(&path.sid, body.archived)
         .await?;
     if updated == 0 {
         return Ok((

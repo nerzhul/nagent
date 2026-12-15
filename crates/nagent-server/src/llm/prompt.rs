@@ -96,6 +96,10 @@ pub const PLAN_MODE_TOOLS: &[&str] = &[
     "memory_recall",
     "memory_list",
     "project_recall",
+    // Consolidated plan P1-8 (plan 1797333400000 decision D5): the
+    // session checklist is a session-state write, not a world
+    // mutation — and phasing a plan is exactly what Plan mode is for.
+    "todo_write",
 ];
 
 /// Marker prefix for the per-user long-term memory system block

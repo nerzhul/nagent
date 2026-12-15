@@ -48,7 +48,8 @@ impl From<DbDocumentError> for DocumentRouteError {
 /// Build a tiny router that mounts only `POST /v1/chat/session`
 /// (the SEV 2 server-bound chat session id mint endpoint) plus
 /// the A3 `/v1/chat/session/:sid/messages*` family (edit,
-/// regenerate, list, append). This is split out from
+/// regenerate, list, append) and the X1 session archive endpoint
+/// (`PATCH /v1/chat/session/:sid/archive`). This is split out from
 /// [`build_documents_router`] so it can be mounted independently
 /// of `[documents].enabled`: the browser mints a session id on
 /// every page load to harden the `X-Chat-Session-Id` header
@@ -84,6 +85,10 @@ pub fn build_chat_session_router(
         .route(
             "/v1/chat/session/:sid/title",
             axum::routing::patch(crate::chat::sessions::rename_handler),
+        )
+        .route(
+            "/v1/chat/session/:sid/archive",
+            axum::routing::patch(crate::chat::sessions::archive_handler),
         )
         .route(
             "/v1/chat/session/:sid",

@@ -53,7 +53,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tracing::warn;
@@ -267,6 +267,26 @@ pub fn evaluate_with(
     Decision::Allow
 }
 
+/// Cross-site WebSocket hijacking guard for upgrade requests.
+///
+/// The browser sends `Origin` on every WS handshake, and WS upgrades
+/// carry the session cookie cross-origin (there is no CORS preflight
+/// for WebSockets), so a malicious page could otherwise open an
+/// authenticated socket to the target. When the `Origin` header is
+/// present it must match the same allow-list the middleware uses (the
+/// posture the external voice service already applies to its `/ws`).
+/// An absent `Origin` means a programmatic client — allowed, because
+/// the Host check in [`evaluate`] already rejects DNS-rebinding
+/// attempts.
+pub fn upgrade_origin_allowed(headers: &HeaderMap, cfg: &Config) -> bool {
+    let Some(raw) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    let (allowed_origins, _) = build_allowed_origins(cfg);
+    let o_norm = normalise_origin(raw);
+    allowed_origins.contains(&o_norm)
+}
+
 /// Middleware fn that applies [`evaluate`] to every request.
 /// Wired to the protected subtree in [`crate::http::build_router`]
 /// via [`axum::middleware::from_fn_with_state`]. The state type
@@ -410,6 +430,7 @@ mod tests {
             shortcut_oauth: crate::config::ShortcutOAuthConfig::default(),
             voice: crate::config::VoiceConfig::default(),
             sandboxes: crate::config::SandboxesConfig::default(),
+            reminders: crate::config::RemindersConfig::default(),
         }
     }
 

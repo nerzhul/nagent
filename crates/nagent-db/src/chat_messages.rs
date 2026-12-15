@@ -157,6 +157,25 @@ impl ScopedChatMessages {
         }
     }
 
+    /// Full-text-ish search over the session's message content
+    /// (X1, consolidated plan §3.2): case-insensitive `LIKE %q%`
+    /// with `%` / `_` escaped, newest matches first, capped at
+    /// `limit` (the route layer clamps it to 50). Returns full
+    /// [`MessageRecord`]s so the UI can render the matches. The
+    /// caller is expected to have verified the session binding first
+    /// (same contract as [`ScopedChatMessages::list`]).
+    pub async fn search(
+        &self,
+        session_id: Uuid,
+        q: &str,
+        limit: i64,
+    ) -> Result<Vec<MessageRecord>, MessageError> {
+        match &self.inner {
+            ChatMessages::Sqlite(s) => s.search(self.user_id, session_id, q, limit).await,
+            ChatMessages::Postgres(s) => s.search(self.user_id, session_id, q, limit).await,
+        }
+    }
+
     /// Fetch a single message by id. Returns `NotFound` if the
     /// row does not exist OR is owned by a different user — the
     /// route layer maps both to 403/404, never 200, so a probing
@@ -376,6 +395,31 @@ pub(crate) mod sqlite {
             )
             .bind(user_id.to_string())
             .bind(session_id.to_string())
+            .fetch_all(&self.pool)
+            .await?;
+            rows.into_iter().map(row_to_record).collect()
+        }
+
+        pub async fn search(
+            &self,
+            user_id: Uuid,
+            session_id: Uuid,
+            q: &str,
+            limit: i64,
+        ) -> Result<Vec<MessageRecord>, MessageError> {
+            let rows = sqlx::query(
+                "SELECT id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version \
+                 FROM chat_messages \
+                 WHERE user_id = ?1 AND session_id = ?2 AND LOWER(content) LIKE ?3 ESCAPE '\\' \
+                 ORDER BY ordinal DESC LIMIT ?4",
+            )
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
+            .bind(format!(
+                "%{}%",
+                crate::chat_sessions::escape_like(q.trim())
+            ))
+            .bind(limit)
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter().map(row_to_record).collect()
@@ -665,6 +709,31 @@ pub(crate) mod postgres {
             )
             .bind(user_id)
             .bind(session_id)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.into_iter().map(row_to_record).collect()
+        }
+
+        pub async fn search(
+            &self,
+            user_id: Uuid,
+            session_id: Uuid,
+            q: &str,
+            limit: i64,
+        ) -> Result<Vec<MessageRecord>, MessageError> {
+            let rows = sqlx::query(
+                "SELECT id::text AS id, session_id::text AS session_id, \
+                        user_id::text AS user_id, role, content, model, reasoning, \
+                        tool_calls, ts, ordinal, version \
+                 FROM chat_messages \
+                 WHERE user_id = $1 AND session_id = $2 \
+                   AND LOWER(content) LIKE $3 ESCAPE '\\' \
+                 ORDER BY ordinal DESC LIMIT $4",
+            )
+            .bind(user_id)
+            .bind(session_id)
+            .bind(format!("%{}%", crate::chat_sessions::escape_like(q.trim())))
+            .bind(limit)
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter().map(row_to_record).collect()
@@ -1346,5 +1415,66 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, MessageError::BadRole(_)));
+    }
+
+    #[tokio::test]
+    async fn search_matches_case_insensitively_newest_first() {
+        let db = fresh().await;
+        let user = Uuid::new_v4();
+        let session = Uuid::new_v4();
+        seed_user(&db, user).await;
+        db.admin().chat_sessions.bind(session, user).await.unwrap();
+        let messages = db.for_user(user).chat_messages();
+        for content in ["hello world", "goodbye moon", "HELLO again"] {
+            messages
+                .append(
+                    session,
+                    NewMessage {
+                        id: Uuid::new_v4(),
+                        role: "user".into(),
+                        content: content.into(),
+                        model: None,
+                        reasoning: None,
+                        tool_calls: None,
+                    },
+                )
+                .await
+                .expect("append");
+        }
+        let hits = messages.search(session, "hello", 50).await.unwrap();
+        assert_eq!(hits.len(), 2, "case-insensitive match count");
+        assert_eq!(hits[0].content, "HELLO again", "newest match first");
+        assert_eq!(hits[1].content, "hello world");
+
+        let scoped = messages.search(session, "%", 50).await.unwrap();
+        assert!(scoped.is_empty(), "LIKE metacharacter must be escaped");
+    }
+
+    #[tokio::test]
+    async fn search_is_scoped_to_the_session() {
+        let db = fresh().await;
+        let user = Uuid::new_v4();
+        let s1 = Uuid::new_v4();
+        let s2 = Uuid::new_v4();
+        seed_user(&db, user).await;
+        db.admin().chat_sessions.bind(s1, user).await.unwrap();
+        db.admin().chat_sessions.bind(s2, user).await.unwrap();
+        let messages = db.for_user(user).chat_messages();
+        messages
+            .append(
+                s1,
+                NewMessage {
+                    id: Uuid::new_v4(),
+                    role: "user".into(),
+                    content: "needle in s1".into(),
+                    model: None,
+                    reasoning: None,
+                    tool_calls: None,
+                },
+            )
+            .await
+            .unwrap();
+        let hits = messages.search(s2, "needle", 50).await.unwrap();
+        assert!(hits.is_empty(), "search must not cross sessions");
     }
 }

@@ -88,13 +88,25 @@
           <span class="chat-new-session-icon" aria-hidden="true">+</span>
           <span data-i18n="chat.new">New chat</span>
         </button>
+        <div class="sidebar-search">
+          <input type="search" id="chat-session-search" class="sidebar-search-input"
+                 v-model="sessionSearch" placeholder="Search chats…"
+                 aria-label="Search chats" autocomplete="off">
+        </div>
         <ul id="chat-sessions" class="chat-sessions" role="list">
-          <li v-for="s in sessions" :key="s.id" class="chat-session-item"
+          <li v-for="s in activeSessions" :key="s.id" class="chat-session-item"
               :class="{ 'chat-session-item--active': s.id === activeSessionId }"
               :data-session-id="s.id"
               :aria-current="s.id === activeSessionId ? 'true' : null">
             <button type="button" class="chat-session-title" :title="s.title || 'New chat'"
                     @click="onSwitch(s)"><span class="chat-session-title-text">{{ s.title || "New chat" }}</span></button>
+            <button type="button" class="chat-session-archive"
+                    :aria-label="'Archive session “' + (s.title || 'New chat') + '”'"
+                    title="Archive session" @click="onArchive(s, true)">
+              <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                <path fill="currentColor" d="M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.15.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z"/>
+              </svg>
+            </button>
             <button type="button" class="chat-session-delete"
                     :aria-label="'Delete session “' + (s.title || 'New chat') + '”'"
                     title="Delete session" @click="onDelete(s)">
@@ -104,6 +116,40 @@
             </button>
           </li>
         </ul>
+        <div class="sidebar-archived" v-if="archivedSessions.length > 0">
+          <button type="button" class="sidebar-archived-toggle" @click="toggleArchived"
+                  :aria-expanded="archivedOpen ? 'true' : 'false'">
+            <svg class="sidebar-archived-caret" :class="{ 'sidebar-archived-caret--open': archivedOpen }"
+                 viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+              <path fill="currentColor" d="M10 6 8.6 7.4l4.6 4.6-4.6 4.6L10 18l6-6z"/>
+            </svg>
+            <span>Archived</span>
+            <span class="sidebar-archived-count">{{ archivedSessions.length }}</span>
+          </button>
+          <ul id="chat-sessions-archived" class="chat-sessions" role="list" v-show="archivedOpen">
+            <li v-for="s in archivedSessions" :key="s.id" class="chat-session-item"
+                :class="{ 'chat-session-item--active': s.id === activeSessionId }"
+                :data-session-id="s.id"
+                :aria-current="s.id === activeSessionId ? 'true' : null">
+              <button type="button" class="chat-session-title" :title="s.title || 'New chat'"
+                      @click="onSwitch(s)"><span class="chat-session-title-text">{{ s.title || "New chat" }}</span></button>
+              <button type="button" class="chat-session-archive"
+                      :aria-label="'Unarchive session “' + (s.title || 'New chat') + '”'"
+                      title="Unarchive session" @click="onArchive(s, false)">
+                <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                  <path fill="currentColor" d="M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.15.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 9.5l5.5 5.5H14v2h-4v-2H6.5L12 9.5zM5.12 5l.81-1h12l.94 1H5.12z"/>
+                </svg>
+              </button>
+              <button type="button" class="chat-session-delete"
+                      :aria-label="'Delete session “' + (s.title || 'New chat') + '”'"
+                      title="Delete session" @click="onDelete(s)">
+                <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                  <path fill="currentColor" d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+                </svg>
+              </button>
+            </li>
+          </ul>
+        </div>
       </div>
 
       <button role="tab" id="mode-stories-btn" aria-selected="false" title="Stories" data-i18n-title="mode.stories"
@@ -350,6 +396,21 @@
           <path fill="currentColor" d="M4 5h7v7H4V5zm9 0h7v7h-7V5zM4 12h7v7H4v-7zm9 0h7v7h-7v-7z" opacity=".9"/>
         </svg>
       </button>
+      <button id="chat-activity-btn" type="button" class="chat-icon-btn"
+              aria-label="Activity" title="Activity — reminders and timers"
+              aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-activity-panel"
+              hidden>
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>
+        </svg>
+      </button>
+      <button id="chat-filter-toggle" type="button" class="chat-icon-btn"
+              aria-label="Filter messages" title="Filter this conversation — /"
+              aria-controls="chat-filter-bar" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
+        </svg>
+      </button>
       <div class="chat-icon-menu-wrap" id="chat-mode-wrap">
         <button id="chat-mode-btn" type="button" class="chat-icon-btn"
                 aria-haspopup="menu" aria-expanded="false"
@@ -524,6 +585,23 @@
       </aside>
     </div>
 
+    <div id="chat-filter-bar" class="chat-filter-bar" role="search" aria-label="Filter messages" hidden>
+      <svg class="chat-filter-icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+        <path fill="currentColor" d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
+      </svg>
+      <input type="search" id="chat-filter-input" class="chat-filter-input"
+             placeholder="Filter this conversation…" aria-label="Filter messages in this conversation"
+             autocomplete="off">
+      <span id="chat-filter-count" class="chat-filter-count" aria-live="polite"></span>
+      <button type="button" id="chat-filter-prev" class="chat-filter-nav"
+              aria-label="Previous match" title="Previous match" disabled>↑</button>
+      <button type="button" id="chat-filter-next" class="chat-filter-nav"
+              aria-label="Next match" title="Next match" disabled>↓</button>
+      <button type="button" id="chat-filter-full" class="chat-filter-full" hidden>Search full history</button>
+      <button type="button" id="chat-filter-close" class="chat-filter-close"
+              aria-label="Close filter" title="Close filter" hidden>×</button>
+    </div>
+
     <div id="chat-messages" class="chat-messages" aria-live="polite">
 
       <section class="voice-graph voice-graph--inline is-hidden"
@@ -592,6 +670,47 @@
               Manage every service from Settings → Integrations.
             </p>
           </section>
+        </div>
+      </aside>
+    </div>
+
+    <div class="drawer" id="chat-activity" hidden data-open="false">
+      <button class="drawer__scrim" id="chat-activity-scrim" type="button"
+              tabindex="-1" aria-label="Close activity"></button>
+      <aside class="drawer__panel drawer__panel--narrow" id="chat-activity-panel"
+             role="dialog" aria-modal="true" aria-labelledby="chat-activity-title">
+        <header class="drawer__head">
+          <div>
+            <h2 class="drawer__title" id="chat-activity-title">Activity</h2>
+            <p class="drawer__subtitle">Reminders and timers you set through the chat.</p>
+          </div>
+          <button class="drawer__close" id="chat-activity-close" type="button"
+                  aria-label="Close activity" title="Close (Esc)">×</button>
+        </header>
+        <div class="drawer__body">
+          <ul id="chat-activity-list" class="activity-list" role="list">
+            <li v-if="loading" class="activity-empty">Loading…</li>
+            <li v-else-if="error" class="activity-empty">{{ error }}</li>
+            <li v-else-if="!rows.length" class="activity-empty">
+              No live reminders or timers. Ask the assistant to "remind me…"
+              or "set a timer…".
+            </li>
+            <li v-for="row in rows" :key="row.kind + '-' + row.id" class="activity-row"
+                :class="'activity-row--' + row.kind" :data-activity-id="row.id">
+              <span class="activity-row-icon" aria-hidden="true">{{ row.kind === "timer" ? "⏱" : "⏰" }}</span>
+              <div class="activity-row-main">
+                <span class="activity-row-message">{{ row.message }}</span>
+                <span class="activity-row-meta">
+                  {{ formatWhen(row.fire_at) }}
+                  <span v-if="row.status" class="activity-row-status"
+                        :data-status="row.status">{{ row.status }}</span>
+                </span>
+              </div>
+              <button v-if="row.kind === 'timer' || row.status === 'pending'" type="button"
+                      class="ghost activity-row-cancel" :disabled="busy === row.id"
+                      @click="cancel(row)">Cancel</button>
+            </li>
+          </ul>
         </div>
       </aside>
     </div>
@@ -752,6 +871,33 @@
           </li>
         </ul>
       </div>
+      <section v-if="remindersEnabled" id="tasks-reminders" class="tasks-runs">
+        <header class="tasks-header">
+          <div class="tasks-header-text">
+            <h3>Reminders &amp; timers</h3>
+            <p class="tasks-sub">One-shot notifications set through the chat — they fire as a chat bubble (plus a browser notification or read-aloud when enabled in Settings).</p>
+          </div>
+          <div class="tasks-header-actions">
+            <button id="tasks-reminders-refresh" type="button" class="ghost" @click="loadReminders">Refresh</button>
+          </div>
+        </header>
+        <ul id="tasks-reminders-list" class="tasks-list">
+          <li v-if="!activityRows.length" class="tasks-empty">
+            <p>No live reminders or timers — ask the assistant to "remind me…" or "set a timer…".</p>
+          </li>
+          <li v-for="row in activityRows" :key="row.kind + '-' + row.id" class="tasks-item">
+            <div class="tasks-item-main">
+              <code class="tasks-item-name">{{ row.kind === "timer" ? "⏱" : "⏰" }} {{ row.message }}</code>
+              <span class="tasks-item-desc">{{ fmtRunDate(row.fire_at) }} — {{ row.status }}</span>
+            </div>
+            <div class="tasks-item-actions">
+              <button v-if="row.kind === 'timer' || row.status === 'pending'" type="button"
+                      class="ghost danger" :disabled="activityBusy === row.id"
+                      @click="cancelActivity(row)">Cancel</button>
+            </div>
+          </li>
+        </ul>
+      </section>
       <section v-if="activeRun" id="tasks-active-run" class="tasks-active-run" :data-state="activeRun.status">
         <header class="tasks-header">
           <div class="tasks-header-text">
@@ -1546,6 +1692,32 @@
         </li>
       </ul>
     </section>
+
+    <section class="settings-section" id="settings-notifications" data-section-page="notifications" hidden
+             role="tabpanel" aria-labelledby="settings-notifications-title">
+      <h3 id="settings-notifications-title" class="settings-section-title">
+        Notifications
+      </h3>
+      <p class="settings-section-help">
+        Browser notifications for the reminders and timers you set in chat.
+        A reminder always appears as a system message in the conversation;
+        notifications additionally reach you when this tab is in the
+        background. Read-aloud (Settings → Chat) speaks reminders when
+        enabled.
+      </p>
+      <label class="chat-timezone-toggle-label settings-row">
+        <input type="checkbox" :checked="enabled" @change="toggle($event)">
+        Enable browser notifications
+      </label>
+      <p class="settings-section-help" v-if="permission === 'denied'">
+        Your browser has blocked notifications for this site — re-enable them
+        in the browser's site settings for this address, then reload.
+      </p>
+      <p class="settings-section-help" v-else-if="permission === 'default'">
+        Your browser will ask for notification permission when you enable
+        this.
+      </p>
+    </section>
       </div>
     </div>
   </main>
@@ -1877,10 +2049,14 @@
   <script type="module" src="/static/sandboxes-view.js"></script>
   <script type="module" src="/static/blueprints-view.js"></script>
   <script type="module" src="/static/settings-privacy.js"></script>
+  <script type="module" src="/static/settings-notifications.js"></script>
+  <script type="module" src="/static/chat/activity.js"></script>
+  <script type="module" src="/static/chat/activity-panel.js"></script>
   <script type="module" src="/static/settings-tools.js"></script>
   <script type="module" src="/static/chat-chrome-view.js"></script>
   <script type="module" src="/static/chat-settings-sheet.js"></script>
   <script type="module" src="/static/chat-messages-view.js"></script>
+  <script type="module" src="/static/chat/filter-bar.js"></script>
   <script type="module" src="/static/chat.js"></script>
   <script type="module" src="/static/app.js"></script>
 

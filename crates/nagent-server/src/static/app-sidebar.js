@@ -69,8 +69,76 @@ const AppSidebar = {
     function setSessions(list, active) {
       sessions.value = Array.isArray(list) ? list : [];
       activeSessionId.value = active || "";
+      refreshServerFilter();
     }
     window.__nagentSessionList = { setSessions };
+
+    const SESSION_LIST_CAP = 100;
+    const sessionSearch = ref("");
+    const serverFiltered = ref(null);
+    let searchDebounce = null;
+
+    const filteredSessions = computed(() => {
+      const q = sessionSearch.value.trim().toLowerCase();
+      const base = serverFiltered.value || sessions.value;
+      if (!q) return base;
+      return base.filter((s) => (s.title || "").toLowerCase().includes(q));
+    });
+    const activeSessions = computed(() => filteredSessions.value.filter((s) => !s.archived));
+    const archivedSessions = computed(() => filteredSessions.value.filter((s) => s.archived));
+
+    const archivedOpenRaw = useLocalStorage("nagent.sidebar.archivedOpen", "0");
+    const archivedOpen = computed({
+      get: () => archivedOpenRaw.value !== "0",
+      set: (v) => {
+        archivedOpenRaw.value = v ? "1" : "0";
+      },
+    });
+
+    function toggleArchived() {
+      archivedOpen.value = !archivedOpen.value;
+    }
+
+    function mapSessionRow(r) {
+      return {
+        id: r.id,
+        title: r.title || "New chat",
+        createdAt: Date.parse(r.created_at) || Date.now(),
+        updatedAt: Date.parse(r.last_seen_at) || Date.now(),
+        archived: r.archived === true,
+      };
+    }
+
+    async function searchSessionsOnServer(q) {
+      try {
+        const resp = await fetch(
+          `/v1/chat/sessions?q=${encodeURIComponent(q)}&include_archived=true`,
+        );
+        if (!resp.ok) return null;
+        const body = await resp.json();
+        const rows = Array.isArray(body?.data) ? body.data : [];
+        return rows
+          .filter((r) => r && typeof r.id === "string")
+          .map(mapSessionRow);
+      } catch (_e) {
+        return null;
+      }
+    }
+
+    function refreshServerFilter() {
+      if (searchDebounce) clearTimeout(searchDebounce);
+      searchDebounce = setTimeout(() => {
+        const q = sessionSearch.value.trim();
+        if (!q || sessions.value.length < SESSION_LIST_CAP) {
+          serverFiltered.value = null;
+          return;
+        }
+        void searchSessionsOnServer(q).then((rows) => {
+          if (sessionSearch.value.trim() === q) serverFiltered.value = rows;
+        });
+      }, 150);
+    }
+    watch(sessionSearch, refreshServerFilter);
 
     const MARQUEE_SPEED_PX_S = 34;
     const MARQUEE_GAP_PX = 40;
@@ -98,7 +166,9 @@ const AppSidebar = {
     }
 
     function syncMarquees() {
-      for (const btn of document.querySelectorAll("#chat-sessions .chat-session-title")) {
+      for (const btn of document.querySelectorAll(
+        "#chat-sessions .chat-session-title, #chat-sessions-archived .chat-session-title",
+      )) {
         applyMarquee(btn);
       }
     }
@@ -106,8 +176,10 @@ const AppSidebar = {
     let marqueeObserver = null;
 
     watch(sessions, () => nextTick(syncMarquees), { deep: false });
+    watch([activeSessions, archivedSessions], () => nextTick(syncMarquees), { deep: false });
     watch(collapsed, () => nextTick(syncMarquees));
     watch(chatsOpen, () => nextTick(syncMarquees));
+    watch(archivedOpen, () => nextTick(syncMarquees));
 
     function onSwitch(s) {
       document.dispatchEvent(new CustomEvent("nagent:session-switch", { detail: { id: s.id } }));
@@ -116,6 +188,14 @@ const AppSidebar = {
     function onDelete(s) {
       document.dispatchEvent(
         new CustomEvent("nagent:session-delete", { detail: { id: s.id, title: s.title || "" } }),
+      );
+    }
+
+    function onArchive(s, archived) {
+      document.dispatchEvent(
+        new CustomEvent("nagent:session-archive", {
+          detail: { id: s.id, title: s.title || "", archived: !!archived },
+        }),
       );
     }
 
@@ -212,9 +292,15 @@ const AppSidebar = {
       chatsOpen,
       toggleChats,
       sessions,
+      sessionSearch,
+      activeSessions,
+      archivedSessions,
+      archivedOpen,
+      toggleArchived,
       activeSessionId,
       onSwitch,
       onDelete,
+      onArchive,
       authVisible,
       authText,
       authTitle,

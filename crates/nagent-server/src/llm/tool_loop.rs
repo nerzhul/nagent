@@ -44,6 +44,7 @@ use crate::llm::sse::{
     sse_round_paused, sse_tool_call_event, sse_tool_result_event, sse_tool_result_needs_approval,
 };
 use crate::llm::tool_output::llm_visible_tool_content;
+use nagent_agents::agents::todo_store::{TodoStatus, TodoStore};
 use nagent_agents::agents::{MemorySource, SandboxQuotaSource};
 use nagent_agents::{SEARCH_TOOLS_NAME, ToolsRouter};
 
@@ -197,6 +198,117 @@ const CONTEXT_EXCEEDED_HINTS: &[&str] = &[
     "Raise the context window: `ollama_num_ctx` / `LLM_OLLAMA_NUM_CTX` / `OLLAMA_CONTEXT_LENGTH`.",
     "Or switch to a model with a larger context window.",
 ];
+
+/// Opening fence of the todo re-injection block (plan 1797333400000
+/// phase 2). Doubles as the "already injected" marker the summary
+/// funnels check before appending a second copy.
+const TODO_BLOCK_MARKER: &str = "<todo_list source=\"todo_write\">";
+
+/// Max todo items the re-injection block carries verbatim; longer
+/// lists are truncated (in_progress first, then pending, then
+/// completed) with a `… N more` count line.
+const TODO_BLOCK_MAX_ITEMS: usize = 10;
+
+/// The fenced block carrying the session's current todo list
+/// (consolidated plan P1-8, plan 1797333400000 phase 2), or `None`
+/// when the store is unwired, no session is bound, or the list is
+/// empty/cleared.
+///
+/// The block is the model's bounded "where was I" signal after a
+/// compaction dropped the region that carried the last `todo_write`
+/// result. Lists longer than [`TODO_BLOCK_MAX_ITEMS`] are truncated
+/// to the most relevant items — `in_progress` first, then `pending`,
+/// then `completed`, original relative order preserved within each
+/// rank (a stable sort) — with a `… N more` count line.
+pub(crate) fn todo_reinjection_block(
+    store: Option<&Arc<TodoStore>>,
+    user_id: uuid::Uuid,
+    chat_session_id: Option<uuid::Uuid>,
+) -> Option<String> {
+    let store = store?;
+    let sid = chat_session_id?;
+    // The store key is the authenticated `(user, session)` pair — the
+    // session id alone comes from the client header, so the user id
+    // is what stops a replayed foreign header from surfacing another
+    // user's list (see the `todo_store` module docs).
+    let todos = store.read(user_id, sid)?;
+    if todos.items.is_empty() {
+        return None;
+    }
+    let total = todos.items.len();
+    let completed = todos
+        .items
+        .iter()
+        .filter(|i| i.status == TodoStatus::Completed)
+        .count();
+    let mut ranked = todos.items;
+    if total > TODO_BLOCK_MAX_ITEMS {
+        // Only the truncated view is rank-ordered (in_progress first,
+        // then pending, then completed); a list under the cap keeps
+        // the model's own writing order — the plan's example block
+        // shows exactly that.
+        ranked.sort_by_key(|i| match i.status {
+            TodoStatus::InProgress => 0u8,
+            TodoStatus::Pending => 1,
+            TodoStatus::Completed => 2,
+        });
+    }
+    let shown = ranked.len().min(TODO_BLOCK_MAX_ITEMS);
+    let mut lines: Vec<String> = Vec::with_capacity(shown + 2);
+    lines.push(TODO_BLOCK_MARKER.to_string());
+    for item in &ranked[..shown] {
+        lines.push(format!("- [{}] {}", item.status.as_str(), item.content));
+    }
+    if total > shown {
+        lines.push(format!("… {} more", total - shown));
+    }
+    lines.push(format!("Progress: {completed}/{total} completed"));
+    lines.push("</todo_list>".to_string());
+    Some(lines.join("\n"))
+}
+
+/// Append the re-injection block to a compaction summary unless the
+/// history already carries one (the pre-send shrink funnel injects a
+/// standalone block at the head of the system region, which survives
+/// the rewrite — appending a second copy would duplicate it).
+fn summary_with_todos(summary: String, messages: &[Value], block: Option<String>) -> String {
+    match block {
+        Some(block) => {
+            let already = messages.iter().any(|m| {
+                m.get("content")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| c.contains(TODO_BLOCK_MARKER))
+            });
+            if already {
+                summary
+            } else {
+                format!("{summary}\n\n{block}")
+            }
+        }
+        None => summary,
+    }
+}
+
+/// Inject the re-injection block as a standalone system message right
+/// after the leading system run (used by [`pre_send_shrink`], which
+/// has no summary message to append to). The block stays inside the
+/// head system region, so `split_units` counts it as a system message
+/// from then on (never dropped by a later shrink) and the L7 store
+/// rebuild preserves it with the other head blocks.
+fn inject_todo_block_after_head(body: &mut Value, block: &str) {
+    let Some(messages) = body.get("messages").and_then(Value::as_array).cloned() else {
+        return;
+    };
+    let sys = messages
+        .iter()
+        .take_while(|m| m.get("role").and_then(Value::as_str) == Some("system"))
+        .count();
+    let mut out: Vec<Value> = Vec::with_capacity(messages.len() + 1);
+    out.extend(messages[..sys].iter().cloned());
+    out.push(json!({ "role": "system", "content": block }));
+    out.extend(messages[sys..].iter().cloned());
+    body["messages"] = Value::Array(out);
+}
 
 /// Ask the upstream to summarize `messages`, non-streaming. Returns
 /// `None` on any failure — the caller then falls back to shrink-drop.
@@ -357,6 +469,19 @@ pub(crate) struct ToolLoopCtx {
     pub project_key: Option<String>,
     /// Per-user skills source (plan 1796053196518 phase 2).
     pub skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
+    /// Persistent reminder store + in-memory timer source (consolidated
+    /// plan §3.1 L1), attached to every per-round `UserContext` so the
+    /// `reminder_*` / `timer_*` agents can run. `None` when
+    /// `[reminders].enabled = false` or no auth DB — the agents then
+    /// fail closed.
+    pub reminder_source: Option<Arc<dyn nagent_agents::agents::ReminderSource>>,
+    pub timer_source: Option<Arc<dyn nagent_agents::agents::TimerSource>>,
+    /// Process-shared in-memory todo store (consolidated plan P1-8,
+    /// plan 1797333400000). Read after every compaction funnel to
+    /// re-inject the session's current checklist (the model's
+    /// bounded "where was I" signal); the `todo_write` agent holds
+    /// the same `Arc`.
+    pub todo_store: Option<Arc<TodoStore>>,
     /// In-memory permission/confirmation store for the approval flow.
     pub permission_store: PermissionStore,
     /// Auth DB for permanent tool grants; `None` on the trust boundary.
@@ -415,6 +540,9 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         project_memory_source,
         project_key,
         skill_source,
+        reminder_source,
+        timer_source,
+        todo_store,
         permission_store,
         tool_perms,
         tools_router,
@@ -619,8 +747,24 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                                     &to_summarize,
                                 )
                                 .await
-                                && let Some(rewritten) =
-                                    compacted_messages(&messages, budget, &summary)
+                                && let Some(rewritten) = compacted_messages(
+                                    &messages,
+                                    budget,
+                                    // Plan 1797333400000 phase 2:
+                                    // re-inject the session's todo
+                                    // list into the summary so the
+                                    // model never loses its working
+                                    // plan across compaction.
+                                    &summary_with_todos(
+                                        summary,
+                                        &messages,
+                                        todo_reinjection_block(
+                                            todo_store.as_ref(),
+                                            user_id,
+                                            chat_session_id,
+                                        ),
+                                    ),
+                                )
                             {
                                 body["messages"] = Value::Array(rewritten);
                                 compactions_this_turn += 1;
@@ -813,7 +957,20 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             if let Some(to_summarize) = messages_to_summarize(&messages, budget)
                 && let Some(summary) =
                     summarize_history(&http, &headers, &url, &body, &llm_cfg, &to_summarize).await
-                && let Some(rewritten) = compacted_messages(&messages, budget, &summary)
+                && let Some(rewritten) = compacted_messages(
+                    &messages,
+                    budget,
+                    // Plan 1797333400000 phase 2: re-inject the
+                    // session's todo list into the summary (this also
+                    // covers the manual `/compact` path — the session
+                    // flag forces the compaction through this same
+                    // funnel).
+                    &summary_with_todos(
+                        summary,
+                        &messages,
+                        todo_reinjection_block(todo_store.as_ref(), user_id, chat_session_id),
+                    ),
+                )
             {
                 body["messages"] = Value::Array(rewritten);
                 compactions_this_turn += 1;
@@ -1405,6 +1562,12 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             // subsystem is killed or no sandbox is attached — the
             // project-memory agents then fail closed.
             ctx.set_project_memories(project_memory_source.clone(), project_key.clone());
+            // Consolidated plan §3.1 L1: attach the reminder / timer
+            // sources (same pattern as `set_skills`). `None` when the
+            // subsystem is off — the `reminder_*` / `timer_*` agents
+            // then fail closed.
+            ctx.set_reminders(reminder_source.clone());
+            ctx.set_timers(timer_source.clone());
             // Plan 1796759253278: attach the active dev sandbox (if
             // any) so the `local_*` tools confine to it and apply
             // the write/exec capability + quota gates.
@@ -2087,6 +2250,9 @@ pub(crate) async fn pre_send_shrink(
     body: &mut Value,
     llm_cfg: &LlmConfig,
     http: &reqwest::Client,
+    todo_store: Option<&Arc<TodoStore>>,
+    user_id: uuid::Uuid,
+    chat_session_id: Option<uuid::Uuid>,
 ) -> Option<(usize, usize, u64, u64)> {
     if !llm_cfg.auto_compact {
         return None;
@@ -2110,6 +2276,16 @@ pub(crate) async fn pre_send_shrink(
     let before = split_units(&body_messages(body)).1.len();
     if !shrink_history(body, budget) {
         return None;
+    }
+    // Plan 1797333400000 phase 2: the shrink may have dropped the
+    // region that carried the last `todo_write` result, and this
+    // funnel has no summary message to append to — inject the
+    // session's current list as a standalone system message in the
+    // head system region instead (it survives later shrinks as a
+    // system message, and the L7 rebuild preserves it with the other
+    // head blocks).
+    if let Some(block) = todo_reinjection_block(todo_store, user_id, chat_session_id) {
+        inject_todo_block_after_head(body, &block);
     }
     let after = split_units(&body_messages(body)).1.len();
     Some((before, after, estimated, window))
@@ -2253,6 +2429,9 @@ mod tests {
                 {"type": "function", "function": {"name": "local_grep", "parameters": {}}},
                 {"type": "function", "function": {"name": "local_write_file", "parameters": {}}},
                 {"type": "function", "function": {"name": "search_tools", "parameters": {}}},
+                // Consolidated plan P1-8 (decision D5): the session
+                // checklist survives the plan-mode filter.
+                {"type": "function", "function": {"name": "todo_write", "parameters": {}}},
                 {"type": "function", "function": {"parameters": {}}},
             ]
         });
@@ -2263,7 +2442,7 @@ mod tests {
             .iter()
             .filter_map(|t| t["function"]["name"].as_str())
             .collect();
-        assert_eq!(names, vec!["local_read_file", "local_grep"]);
+        assert_eq!(names, vec!["local_read_file", "local_grep", "todo_write"]);
     }
 
     #[test]
@@ -2271,6 +2450,136 @@ mod tests {
         let mut body = json!({"messages": []});
         filter_tools_for_plan_mode(&mut body);
         assert_eq!(body, json!({"messages": []}));
+    }
+
+    fn todo(store_items: Vec<(&str, TodoStatus)>) -> Arc<TodoStore> {
+        let store = Arc::new(TodoStore::new());
+        let items: Vec<nagent_agents::agents::todo_store::TodoItem> = store_items
+            .into_iter()
+            .enumerate()
+            .map(
+                |(i, (content, status))| nagent_agents::agents::todo_store::TodoItem {
+                    content: format!("{content} {i}"),
+                    status,
+                    priority: nagent_agents::agents::todo_store::TodoPriority::High,
+                },
+            )
+            .collect();
+        store.write(uuid::Uuid::nil(), uuid::Uuid::nil(), items);
+        store
+    }
+
+    #[test]
+    fn todo_block_shape_and_progress() {
+        use TodoStatus as S;
+        let store = todo(vec![
+            ("clone the repo", S::Completed),
+            ("run the test suite", S::InProgress),
+            ("fix the flaky fixture", S::Pending),
+        ]);
+        let block =
+            todo_reinjection_block(Some(&store), uuid::Uuid::nil(), Some(uuid::Uuid::nil()))
+                .unwrap();
+        assert!(block.starts_with("<todo_list source=\"todo_write\">"));
+        assert!(block.ends_with("</todo_list>"));
+        // Original (model-written) order preserved under the cap.
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(lines[1], "- [completed] clone the repo 0");
+        assert_eq!(lines[2], "- [in_progress] run the test suite 1");
+        assert_eq!(lines[3], "- [pending] fix the flaky fixture 2");
+        assert_eq!(lines[4], "Progress: 1/3 completed");
+    }
+
+    #[test]
+    fn todo_block_truncates_past_ten_by_rank() {
+        use TodoStatus as S;
+        let mut spec = vec![("c", S::Completed); 7];
+        spec.extend(vec![("p", S::Pending); 4]);
+        spec.push(("i", S::InProgress));
+        let store = todo(spec);
+        let block =
+            todo_reinjection_block(Some(&store), uuid::Uuid::nil(), Some(uuid::Uuid::nil()))
+                .unwrap();
+        let lines: Vec<&str> = block.lines().collect();
+        // 1 in_progress + 4 pending + 5 completed shown; 2 completed hidden.
+        assert_eq!(lines[1], "- [in_progress] i 11");
+        assert!(lines[2].starts_with("- [pending] p"));
+        assert!(lines[10].starts_with("- [completed] c"));
+        assert_eq!(lines[11], "… 2 more");
+        assert_eq!(lines[12], "Progress: 7/12 completed");
+    }
+
+    #[test]
+    fn todo_block_absent_without_a_list() {
+        use TodoStatus as S;
+        // No store wired.
+        assert!(todo_reinjection_block(None, uuid::Uuid::nil(), Some(uuid::Uuid::nil())).is_none());
+        // No session bound.
+        let store = todo(vec![("a", S::Pending)]);
+        assert!(todo_reinjection_block(Some(&store), uuid::Uuid::nil(), None).is_none());
+        // Session with no list.
+        assert!(
+            todo_reinjection_block(Some(&store), uuid::Uuid::nil(), Some(uuid::Uuid::new_v4()))
+                .is_none()
+        );
+        // Cleared list (empty write).
+        let cleared = Arc::new(TodoStore::new());
+        cleared.write(uuid::Uuid::nil(), uuid::Uuid::nil(), vec![]);
+        assert!(
+            todo_reinjection_block(Some(&cleared), uuid::Uuid::nil(), Some(uuid::Uuid::nil()))
+                .is_none()
+        );
+        // A different user replaying the same session header sees
+        // nothing (the key carries the authenticated user).
+        let other_user = uuid::Uuid::new_v4();
+        assert!(
+            todo_reinjection_block(Some(&store), other_user, Some(uuid::Uuid::nil())).is_none()
+        );
+    }
+
+    #[test]
+    fn summary_with_todos_appends_unless_already_injected() {
+        let store = todo(vec![("a", TodoStatus::Pending)]);
+        let block =
+            todo_reinjection_block(Some(&store), uuid::Uuid::nil(), Some(uuid::Uuid::nil()))
+                .unwrap();
+
+        let messages = json!([{"role": "user", "content": "hi"}]);
+        let messages: Vec<Value> = messages.as_array().unwrap().clone();
+        let out = summary_with_todos("summary".to_string(), &messages, Some(block.clone()));
+        assert!(out.starts_with("summary\n\n"));
+        assert!(out.contains(&block));
+
+        // The head already carries the block (pre-send shrink path):
+        // no second copy.
+        let with_block = vec![json!({"role": "system", "content": block})];
+        let out = summary_with_todos("summary".to_string(), &with_block, Some(block));
+        assert_eq!(out, "summary");
+
+        // No block at all: the summary passes through.
+        let out = summary_with_todos("summary".to_string(), &messages, None);
+        assert_eq!(out, "summary");
+    }
+
+    #[test]
+    fn inject_todo_block_lands_in_the_head_system_region() {
+        let mut body = json!({
+            "messages": [
+                {"role": "system", "content": "admin"},
+                {"role": "user", "content": "one"},
+                {"role": "assistant", "content": "two"},
+            ]
+        });
+        inject_todo_block_after_head(&mut body, "<todo_list source=\"todo_write\">x</todo_list>");
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 4);
+        assert_eq!(msgs[0]["content"], "admin");
+        assert!(msgs[1]["content"].as_str().unwrap().contains("<todo_list"));
+        assert_eq!(msgs[2]["content"], "one");
+        // The injected message counts as a system message for every
+        // later split_units (never dropped by a subsequent shrink).
+        let (system_count, _) = split_units(&body_messages(&body));
+        assert_eq!(system_count, 2);
     }
 
     #[test]

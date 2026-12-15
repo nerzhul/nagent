@@ -231,6 +231,13 @@ pub struct Features {
     /// Settings → Skills tab when `false`.
     #[serde(rename = "skills")]
     pub skills_enabled: bool,
+    /// Reminders + timers + activity center subsystem is wired
+    /// (consolidated plan §3.1 L1: `AppState.reminders` is `Some`,
+    /// i.e. `[reminders].enabled` + an auth DB). The frontend hides
+    /// the activity drawer, the `/api/events` WebSocket client and the
+    /// Settings → Notifications tab when `false`.
+    #[serde(rename = "reminders")]
+    pub reminders_enabled: bool,
 }
 
 impl Features {
@@ -268,6 +275,8 @@ impl Features {
         let chat_messages_enabled = state.chat_messages.is_some();
         // Plan 1796759253278: sandboxes subsystem mounted?
         let sandboxes_enabled = state.sandboxes.is_some();
+        // Consolidated plan §3.1 L1: reminders subsystem mounted?
+        let reminders_enabled = state.reminders.is_some();
         // Plan 1796053196518 phase 2: skills source wired?
         let skills_enabled = state.llm.as_ref().is_some_and(|l| l.skill_source.is_some());
 
@@ -352,6 +361,7 @@ impl Features {
             voice_embedded,
             sandboxes_enabled,
             skills_enabled,
+            reminders_enabled,
         }
     }
 }

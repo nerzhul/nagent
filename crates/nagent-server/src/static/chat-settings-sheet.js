@@ -1,6 +1,7 @@
 const DRAWERS = [
   { name: "docs", root: "chat-docs", panel: "chat-docs-panel", trigger: "chat-docs-btn", close: "chat-docs-close", scrim: "chat-docs-scrim" },
   { name: "env", root: "chat-env", panel: "chat-env-panel", trigger: "chat-env-btn", close: "chat-env-close", scrim: "chat-env-scrim" },
+  { name: "activity", root: "chat-activity", panel: "chat-activity-panel", trigger: "chat-activity-btn", close: "chat-activity-close", scrim: "chat-activity-scrim" },
   { name: "settings", root: "chat-sheet", panel: "chat-sheet-panel", trigger: "chat-settings-btn", close: "chat-sheet-close", scrim: "chat-sheet-scrim" },
 ];
 

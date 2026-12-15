@@ -656,13 +656,31 @@ pub async fn chat_completions(
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(8);
 
     let http = llm.http.clone();
+    // SEV 2 fix: thread the authenticated user id into the tool
+    // loop. `auth_user` is `None` on the `auth.enabled = false`
+    // path (and the integration tests that don't mount the
+    // RequireAuth middleware); fall back to `Uuid::nil()` so the
+    // per-user agents surface a clear tool error instead of
+    // panicking. Resolved before the pre-send gate below because the
+    // todo re-injection keys its store on the authenticated
+    // `(user, session)` pair (plan 1797333400000).
+    let user_id = auth_user
+        .map(|axum::Extension(u)| u.id)
+        .unwrap_or_else(uuid::Uuid::nil);
     // Pre-send gate (plan 1797985400000 H1): the client-sent history
     // can already sit at or above the proactive share of the window
     // before round 0 — P0-1 caps tool content, not the whole history.
     // Shrink the oldest non-tool units instead of letting the upstream
     // 400 on the first round.
-    if let Some((before, after, estimated, window)) =
-        pre_send_shrink(&mut forward_body, &cfg, &http).await
+    if let Some((before, after, estimated, window)) = pre_send_shrink(
+        &mut forward_body,
+        &cfg,
+        &http,
+        llm_state.todo_store.as_ref(),
+        user_id,
+        chat_session_id,
+    )
+    .await
     {
         let _ = tx
             .send(Ok(Bytes::from(sse_context_compacted_event(
@@ -675,15 +693,6 @@ pub async fn chat_completions(
     }
     let headers_clone = fwd.clone();
     let url_clone = upstream_url.clone();
-    // SEV 2 fix: thread the authenticated user id into the tool
-    // loop. `auth_user` is `None` on the `auth.enabled = false`
-    // path (and the integration tests that don't mount the
-    // RequireAuth middleware); fall back to `Uuid::nil()` so the
-    // per-user agents surface a clear tool error instead of
-    // panicking.
-    let user_id = auth_user
-        .map(|axum::Extension(u)| u.id)
-        .unwrap_or_else(uuid::Uuid::nil);
     // Plan 1796470390095: handle on the per-user permanent tool
     // grants table, gated by the operator kill-switch. `None` on the
     // `auth.enabled = false` trust boundary or when
@@ -1076,6 +1085,14 @@ pub async fn chat_completions(
             project_key,
             // Plan 1796053196518 phase 2: per-user skills source.
             skill_source: llm_state.skill_source.clone(),
+            // Consolidated plan §3.1 L1: reminder / timer agent
+            // sources (`None` when the subsystem is off — the six
+            // agents fail closed).
+            reminder_source: llm_state.reminder_source.clone(),
+            timer_source: llm_state.timer_source.clone(),
+            // Consolidated plan P1-8: the shared todo store for the
+            // post-compaction re-injection.
+            todo_store: llm_state.todo_store.clone(),
             permission_store: permission_store.0,
             // Plan 1796470390095: permanent tool grants (kill-switch
             // gated when `tool_perms` was built above).

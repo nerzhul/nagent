@@ -152,6 +152,7 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
         shortcut_oauth: nagent_server::config::ShortcutOAuthConfig::default(),
         voice: nagent_server::config::VoiceConfig::default(),
         sandboxes: nagent_server::config::SandboxesConfig::default(),
+        reminders: nagent_server::config::RemindersConfig::default(),
     }
 }
 

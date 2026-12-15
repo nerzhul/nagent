@@ -359,6 +359,7 @@ mod tests {
             webhooks: Default::default(),
             voice: Default::default(),
             sandboxes: Default::default(),
+            reminders: Default::default(),
         }
     }
 

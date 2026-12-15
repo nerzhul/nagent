@@ -40,11 +40,17 @@ const SECTIONS = [
     label: "Tools",
     icon: purifySvg('<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a4.2 4.2 0 0 0-5.6 5.6L4 17v3h3l5.1-5.1a4.2 4.2 0 0 0 5.6-5.6l-2.7 2.7-2.2-.6-.6-2.2 2.5-2.7z"/>'),
   },
+  {
+    id: "notifications",
+    label: "Notifications",
+    icon: purifySvg('<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M18 16v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M10 20a2 2 0 0 0 4 0"/>'),
+  },
 ];
 
 const navState = reactive({
   activeSection: window.__nagentMode?.settingsSection?.() ?? "privacy",
   skillsEnabled: true,
+  remindersEnabled: true,
 });
 
 window.__nagentSettingsNav = {
@@ -56,6 +62,7 @@ window.__nagentSettingsNav = {
 const SettingsNav = {
   setup() {
     const skillsEnabled = ref(navState.skillsEnabled);
+    const remindersEnabled = ref(navState.remindersEnabled);
     const langVersion = ref(0);
     onLangChange(() => { langVersion.value += 1; });
     onMounted(async () => {
@@ -69,19 +76,27 @@ const SettingsNav = {
         if (resp.ok) {
           const body = await resp.json();
           skillsEnabled.value = Boolean(body.skills);
+          remindersEnabled.value = Boolean(body.reminders);
           if (!skillsEnabled.value && navState.activeSection === "skills") {
+            window.__nagentMode?.showSettingsSection?.("privacy");
+            navState.activeSection = "privacy";
+          }
+          if (!remindersEnabled.value && navState.activeSection === "notifications") {
             window.__nagentMode?.showSettingsSection?.("privacy");
             navState.activeSection = "privacy";
           }
         }
       } catch (e) {
         skillsEnabled.value = true;
+        remindersEnabled.value = true;
       }
     });
     return {
       sections: computed(() => {
         void langVersion.value;
-        const list = skillsEnabled.value ? SECTIONS : SECTIONS.filter((s) => s.id !== "skills");
+        let list = SECTIONS;
+        if (!skillsEnabled.value) list = list.filter((s) => s.id !== "skills");
+        if (!remindersEnabled.value) list = list.filter((s) => s.id !== "notifications");
         return list.map((s) => ({ ...s, label: t(`settings.section.${s.id}`) }));
       }),
       activeSection: computed(() => navState.activeSection),

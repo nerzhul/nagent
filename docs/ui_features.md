@@ -159,6 +159,17 @@ or `AudioCapture` — only the DOM anchor changes.
   the SSE stream live: per-node steps, a `done/total` node counter and
   the final output, with "Open in blueprint editor" to jump to the
   graph.
+- **Reminders & timers pane** (`#tasks-reminders`, consolidated plan
+  §3.1 L1 / §4.2c): the Tasks-tab view of the activity data — the live
+  reminders (`GET /api/reminders`) and in-memory timers
+  (`GET /api/timers`), fire time + status per row, with **Cancel**
+  (`POST /api/reminders/:id/cancel` / `POST /api/timers/:id/cancel`)
+  and **Refresh**. The section is gated by the `reminders` feature
+  flag (hidden when `[reminders].enabled = false` or no auth DB) and
+  refreshes on tab entry, on the 2-minute auto-refresh, and on every
+  `nagent:activity-changed` event (a reminder/timer firing elsewhere).
+  Cancelling here also refreshes the chat header's activity drawer
+  (`#chat-activity`, §4.2b) — same data, two entry points.
 - **Edit drawer** (`#tasks-sandbox`): creation/edition form — a name
   (the `/name` slug, with a `/` prefix adornment), a blueprint
   picker fed by `GET /api/blueprints`, and one field group per
@@ -661,14 +672,14 @@ width instead of losing a fixed 260px rail on every screen.
   Privacy & context section for location management (see §4.4a).
   Hidden outright when `window.isSecureContext === false`.
 
-### 4.2b Chat drawers (`#chat-docs`, `#chat-env`, `#chat-sheet`)
+### 4.2b Chat drawers (`#chat-docs`, `#chat-env`, `#chat-activity`, `#chat-sheet`)
 
-All three right-hand panels are the same component: a `.chat-sheet` shell
+All four right-hand panels are the same component: a `.chat-sheet` shell
 spanning the view, holding a `.chat-sheet__scrim` and a
 `.chat-sheet__panel` aside. One controller owns them all —
 `static/chat-settings-sheet.js`, exposed as
 `window.__nagentDrawers = { open, close, closeAll, isOpen }` — keyed by a
-small `DRAWERS` descriptor array (`docs`, `env`, `settings`).
+small `DRAWERS` descriptor array (`docs`, `env`, `activity`, `settings`).
 
 - **One at a time**: they slide in from the same edge, so opening one
   closes the others. Esc, the scrim, the `×` close button and a mode
@@ -686,7 +697,76 @@ small `DRAWERS` descriptor array (`docs`, `env`, `settings`).
   with an empty body.
 - **`#chat-env`**: the `#chat-integrations` rows of §4.4 plus the
   server-side tool list.
+- **`#chat-activity`** (`.chat-sheet__panel--narrow`, 320px): the
+  activity center of §4.2c — the user's live reminders and timers with
+  per-row cancel. `chat/activity-panel.js` mounts the list and refreshes
+  it on `draweropen` (`name === "activity"`) and on every
+  `nagent:activity-changed` event; `chat.js` gates `#chat-activity-btn`
+  from the `reminders` feature flag (same pattern as `#chat-docs-btn`).
 - **`#chat-sheet`**: the speech controls of §4.3.
+
+### 4.2c Reminders, timers and the activity center (consolidated plan §3.1 L1)
+
+One-shot notifications the assistant sets through the `reminder_set` /
+`timer_set` chat agents. Reminders are persisted server-side
+(`reminders` table, migration `0041`) and survive restarts and session
+switches; timers are in-memory only in v1 (a server restart drops them —
+the plan's explicit trade-off). A boot supervisor claims due rows every
+`[reminders].tick_secs` seconds (atomic `pending` → `fired`, the
+`schedules` claim contract) and pushes them to the browser over
+`GET /api/events` — the first server→browser WebSocket in the product
+(`reminders/hub.rs::EventHub`, server-push only, `reminder_due` /
+`timer_due` frames, fired-but-undelivered rows replayed on connect so a
+reminder that came due while the tab was closed is never lost).
+
+On a due event `static/chat/activity.js`:
+
+- appends a **system chat bubble** (`⏰ reminder: …` / `⏱ timer: …`,
+  `.chat-system` — a centered muted pill) to the active session and
+  persists it via `POST /v1/chat/session/:sid/messages` so it survives
+  reloads; toasts instead when no session is open;
+- fires a **browser `Notification`** when the Settings → Notifications
+  toggle (`nagent.notifications.enabled`, localStorage) is on and the
+  permission is granted — the toggle requests the permission on enable
+  (`Notification.requestPermission` needs a user gesture, so the
+  settings pane is the only place that asks);
+- **reads the text aloud** when the `tts` feature is on and
+  `nagent.chat.ttsEnabled` is checked, through the shared
+  `window.__nagentChat.speakText` player hook (never force-enables TTS).
+
+The activity center (`#chat-activity`, §4.2b) lists the live items from
+`GET /api/reminders` + `GET /api/timers` with fire time, status badge
+(`pending` / `fired`) and a Cancel button (`POST …/:id/cancel`,
+CSRF-checked; a foreign / already-fired / unknown id is an
+indistinguishable `cancelled: false`). The subsystem is gated by
+`[reminders].enabled` (default on, requires the auth DB): when off,
+`/api/features` reports `reminders: false`, the routes are not mounted,
+no supervisor runs, the six agents fail closed, and the UI surfaces
+(activity button, Notifications settings tab, WebSocket client) stay
+hidden.
+
+### 4.2d In-conversation filter (hidden by default)
+
+The message filter (X1 phase 3, `#chat-filter-bar` +
+`static/chat/filter-bar.js`) is **discreet chrome**: the bar is hidden
+by default and revealed on demand —
+
+- the header loupe button (`#chat-filter-toggle`, `aria-expanded` /
+  `aria-controls="chat-filter-bar"`, highlighted while open) toggles
+  it;
+- the `/` shortcut (when focus is not in a text field and the
+  Discussion view is visible) reveals it and focuses the input.
+
+It hides again — clearing the query so no dimmed bubbles survive a
+hidden bar — via the header button, **Esc** in the input, or a session
+switch. While open: the query input, the live match count, previous /
+next match navigation, the **Search full history** button (server-side
+BM25-style search beyond the client `HISTORY_CAP`, merged into the
+store), and the **×** button (clears the query, keeps the bar open).
+Matching dims non-matching bubbles without destroying the DOM (the
+streaming re-render path stays intact). The bar's author `display:
+flex` rule beats the UA `[hidden]` rule, so `#chat-filter-bar[hidden]`
+has its own `style.css` entry (AGENTS.md §8 item 3).
 
 ### 4.3 Chat settings drawer (`#chat-sheet`)
 
@@ -810,7 +890,7 @@ sibling of `#view-transcript` / `#view-discussion`; the existing
 `modechange` event already supports a third value (`"settings"`),
 so no event-bus change was needed.
 
-Five sections, in vertical rhythm with the rest of the UI
+Each section, in vertical rhythm with the rest of the UI
 (`border-bottom: 1px solid var(--border)` dividers):
 
 - **Privacy & context** (`#settings-privacy`):
@@ -939,6 +1019,16 @@ server advertises tools, naming the agents the model can call.
   mounts nothing when the operator kill-switch
   `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS=false` is set. Logic in
   `static/settings-tools.js`.
+- **Notifications** (`#settings-notifications`, consolidated plan §3.1
+  L1): the browser-notification toggle for the reminders / timers of
+  §4.2c. Enabling it calls `Notification.requestPermission()` (the
+  browser only honours the prompt from a user gesture, which is why the
+  settings pane is the place that asks); the pane shows the current
+  permission state and a denied-state hint. The toggle persists to
+  localStorage (`nagent.notifications.enabled`) — it is a device-level
+  browser permission, not a server preference. The section is hidden
+  when `/api/features` reports `reminders: false` (same filtering as
+  the Skills section). Logic in `static/settings-notifications.js`.
 
 Persistence: every input persists to `user_preferences` via
 `PUT /api/me/preferences` (CSRF-protected, atomic full-row

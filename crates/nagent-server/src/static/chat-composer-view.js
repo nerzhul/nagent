@@ -193,7 +193,7 @@ const ComposerView = {
         <li v-for="item in outbox.items" :key="item.id"
             class="chat-outbox__item" :class="{ 'chat-outbox__item--editing': item.editing }">
           <template v-if="item.editing">
-            <textarea :id="`chat-outbox-edit-${item.id}`" class="chat-outbox__edit-input"
+            <textarea :id="\`chat-outbox-edit-\${item.id}\`" class="chat-outbox__edit-input"
                       v-model="editDraft[item.id]" rows="2"
                       aria-label="Edit queued message"
                       @keydown.enter.exact.prevent="saveEditItem(item.id)"

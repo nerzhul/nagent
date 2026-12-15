@@ -196,7 +196,7 @@ fn shared_registry(cfg: &AgentConfig) -> AgentRegistry {
         .get_or_init(|| {
             let mut cfg = cfg.clone();
             cfg.web_fetch.allowlist = vec!["example.com".into()];
-            nagent_server::agents::build_registry(&cfg, None, None, None)
+            nagent_server::agents::build_registry(&cfg, None, None, None, None)
         })
         .clone()
 }
@@ -276,6 +276,7 @@ fn make_server_cfg(upstream_url: String) -> ServerConfig {
         shortcut_oauth: nagent_server::config::ShortcutOAuthConfig::default(),
         voice: nagent_server::config::VoiceConfig::default(),
         sandboxes: nagent_server::config::SandboxesConfig::default(),
+        reminders: nagent_server::config::RemindersConfig::default(),
     }
 }
 

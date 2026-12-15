@@ -92,6 +92,7 @@ export function createSessionObj(title = DEFAULT_TITLE, id = newId()) {
     title,
     createdAt: now,
     updatedAt: now,
+    archived: false,
   };
 }
 
@@ -110,6 +111,11 @@ export function renameSession(id, title) {
     s.title = title;
     s.updatedAt = Date.now();
   }
+}
+
+export function setSessionArchived(id, archived) {
+  const s = sessionsCache.find((x) => x.id === id);
+  if (s) s.archived = !!archived;
 }
 
 export function deleteSession(id) {

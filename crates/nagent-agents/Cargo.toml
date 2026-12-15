@@ -37,6 +37,18 @@ memory-agent = []
 # per-project store via `ProjectMemorySource` + the resolved
 # `project_key` on the context).
 project-memory-agent = []
+# `reminder_*` / `timer_*` chat tools (consolidated plan §3.1 L1 —
+# reminders + timers + activity center). No extra deps: the persistent
+# store is reached via `ReminderSource` (server-side over the
+# `reminders` table, migration 0041) and the ephemeral timers via
+# `TimerSource` (server-side in-memory store).
+reminders-agent = []
+# `todo_write` chat tool (consolidated plan P1-8, plan
+# 1797333400000 — per-session task-progress checklist). No extra deps:
+# the in-memory `TodoStore` ships with the agent module; the server
+# builds one per process and injects it (the `read_document`
+# precedent).
+todo-write-agent = []
 # `load_skill` / `save_skill` chat tools (plan 1796053196518 phase
 # 2). The agents only need `serde_json`; the per-user store is
 # reached via the `SkillSource` capability on `UserContext`.
@@ -81,6 +93,8 @@ all-agents = [
     "email-agent",
     "memory-agent",
     "project-memory-agent",
+    "reminders-agent",
+    "todo-write-agent",
     "skills-agent",
     "tool-search-agent",
     "github-agent",

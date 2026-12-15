@@ -8,9 +8,11 @@ import {
   loadSessions,
   persistNewSession,
   setActiveId,
+  setSessionArchived,
   sortedSessions,
 } from "/static/chat-sessions.js";
 import {
+  archiveServerSession,
   deleteServerSession,
   mintServerSession,
   refreshSessionsFromServer,
@@ -145,6 +147,14 @@ export function wireSessionListEvents() {
       renderSessionList();
     }
   });
+  document.addEventListener("nagent:session-archive", async (ev) => {
+    const s = ev.detail || {};
+    if (!s.id) return;
+    setSessionArchived(s.id, s.archived);
+    renderSessionList();
+    await archiveServerSession(s.id, s.archived);
+    await refreshSessionsFromServer();
+  });
   document.addEventListener("nagent:chat-sessions-refreshed", () => {
     renderSessionList();
   });
@@ -164,7 +174,7 @@ export function chatSessionsReady() {
 export async function initChatSessions() {
   await refreshSessionsFromServer();
   const sessions = sortedSessions(loadSessions());
-  let active = sessions[0] || null;
+  let active = sessions.find((s) => !s.archived) || sessions[0] || null;
   if (!active) {
     const serverId = await mintServerSession();
     if (serverId) {

@@ -20,7 +20,7 @@ function csrfHeaders() {
 
 export async function refreshSessionsFromServer() {
   try {
-    const resp = await fetch("/v1/chat/sessions");
+    const resp = await fetch("/v1/chat/sessions?include_archived=true");
     if (!resp.ok) return;
     const body = await resp.json();
     const rows = Array.isArray(body?.data) ? body.data : [];
@@ -31,6 +31,7 @@ export async function refreshSessionsFromServer() {
         title: r.title || DEFAULT_TITLE,
         createdAt: Date.parse(r.created_at) || Date.now(),
         updatedAt: Date.parse(r.last_seen_at) || Date.now(),
+        archived: r.archived === true,
       }));
     saveSessions(sessions);
     document.dispatchEvent(new CustomEvent("nagent:chat-sessions-refreshed"));
@@ -78,10 +79,37 @@ export async function deleteServerSession(id) {
   }
 }
 
+export async function archiveServerSession(id, archived) {
+  try {
+    const resp = await fetch(`/v1/chat/session/${encodeURIComponent(id)}/archive`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...csrfHeaders() },
+      body: JSON.stringify({ archived: !!archived }),
+    });
+    return resp.ok || resp.status === 404;
+  } catch (_e) {
+    return false;
+  }
+}
+
 export async function fetchServerMessages(serverSid) {
   if (!chatMessagesEnabled() || !serverSid) return null;
   try {
     const resp = await fetch(`/v1/chat/session/${encodeURIComponent(serverSid)}/messages`);
+    if (!resp.ok) return null;
+    const body = await resp.json();
+    return Array.isArray(body.data) ? body.data : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+export async function searchServerMessages(serverSid, q) {
+  if (!chatMessagesEnabled() || !serverSid || !q) return null;
+  try {
+    const resp = await fetch(
+      `/v1/chat/session/${encodeURIComponent(serverSid)}/messages?q=${encodeURIComponent(q)}`,
+    );
     if (!resp.ok) return null;
     const body = await resp.json();
     return Array.isArray(body.data) ? body.data : null;

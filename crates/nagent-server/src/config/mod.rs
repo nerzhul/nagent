@@ -32,6 +32,7 @@ pub mod documents;
 pub mod limits;
 pub mod llm;
 pub mod ratelimit;
+pub mod reminders;
 pub mod sandboxes;
 pub mod scheduler;
 pub mod server;
@@ -74,6 +75,7 @@ pub use llm::{
     LlmAuthMode, LlmConfig, LlmProvider, ReasoningDefaultLevel, ReasoningModelCapability,
 };
 pub use ratelimit::RateLimitConfig;
+pub use reminders::RemindersConfig;
 pub use sandboxes::SandboxesConfig;
 pub use scheduler::SchedulerConfig;
 pub use shortcut_oauth::ShortcutOAuthConfig;

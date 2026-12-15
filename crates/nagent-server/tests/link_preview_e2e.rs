@@ -54,7 +54,7 @@ fn shared_registry() -> nagent_server::agents::AgentRegistry {
             let mut agent_cfg = nagent_server::config::AgentConfig::default();
             agent_cfg.web_fetch.allow_public = true;
             agent_cfg.web_fetch.allowlist = vec!["*".into()];
-            nagent_server::agents::build_registry(&agent_cfg, None, None, None)
+            nagent_server::agents::build_registry(&agent_cfg, None, None, None, None)
         })
         .clone()
 }

@@ -276,18 +276,42 @@ pub struct EditRequest {
     pub version: i32,
 }
 
-/// List every message in the session, oldest first.
+/// Query parameters of `GET /v1/chat/session/:sid/messages` (X1).
+#[derive(Debug, Deserialize)]
+pub struct ListMessagesQuery {
+    /// Case-insensitive content filter (`LIKE %q%`, `%` / `_` escaped
+    /// at the repo layer). Empty / whitespace-only = full list. When
+    /// present the result is the newest `min(limit, 50)` matches
+    /// instead of the whole session.
+    #[serde(default)]
+    pub q: Option<String>,
+}
+
+/// List every message in the session, oldest first. With `?q=` the
+/// session is searched instead (X1): newest matches first, capped at
+/// 50 full [`MessageRecord`]s.
 pub async fn list_handler(
     State(state): State<crate::ChatMessagesState>,
     axum::Extension(user): axum::Extension<AuthUser>,
     AxPath(session_id): AxPath<Uuid>,
+    axum::extract::Query(query): axum::extract::Query<ListMessagesQuery>,
 ) -> Result<Response, RouteError> {
     state
         .messages
         .verify_session(user.id, session_id)
         .await
         .map_err(RouteError::from)?;
-    let messages = state.messages.for_user(user.id).list(session_id).await?;
+    let scoped = state.messages.for_user(user.id);
+    let q = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(200).collect::<String>());
+    let messages = match q {
+        Some(q) => scoped.search(session_id, &q, 50).await?,
+        None => scoped.list(session_id).await?,
+    };
     let out: Vec<MessageResponse> = messages.into_iter().map(MessageResponse::from).collect();
     Ok(Json(serde_json::json!({ "data": out })).into_response())
 }

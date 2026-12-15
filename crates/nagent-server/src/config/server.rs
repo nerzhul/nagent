@@ -15,6 +15,7 @@ use crate::config::file::{TomlConfig, merge_toml_configs};
 use crate::config::limits::LimitsConfig;
 use crate::config::llm::LlmConfig;
 use crate::config::ratelimit::RateLimitConfig;
+use crate::config::reminders::RemindersConfig;
 use crate::config::sandboxes::SandboxesConfig;
 use crate::config::scheduler::SchedulerConfig;
 use crate::config::shortcut_oauth::ShortcutOAuthConfig;
@@ -117,6 +118,14 @@ pub struct Config {
     /// when `enabled = true` without `base_dir` (fail-closed, enforced
     /// in `SandboxesConfig::from_env_with_toml`).
     pub sandboxes: SandboxesConfig,
+    /// `[reminders]` — the L1 reminders + timers + activity-center
+    /// subsystem (consolidated plan §3.1, migration 0041). Master
+    /// switch + supervisor / cap knobs; controls whether the
+    /// `/api/reminders*`, `/api/timers*` and `/api/events` routes are
+    /// mounted, whether the boot supervisor is spawned, and whether
+    /// the `reminder_*` / `timer_*` agents get their sources wired.
+    /// Requires the auth DB (reminders are per-user rows).
+    pub reminders: RemindersConfig,
 }
 
 impl Config {
@@ -174,6 +183,8 @@ impl Config {
         )?;
         let sandboxes =
             SandboxesConfig::from_env_with_toml(toml.and_then(|t| t.sandboxes.as_ref()))?;
+        let reminders =
+            RemindersConfig::from_env_with_toml(toml.and_then(|t| t.reminders.as_ref()))?;
         agents.sandboxes = nagent_agents::SandboxAgentConfig {
             sandbox_enabled: sandboxes.enabled,
             allowed_commands: sandboxes.allowed_commands.clone(),
@@ -204,6 +215,7 @@ impl Config {
             shortcut_oauth,
             voice,
             sandboxes,
+            reminders,
         })
     }
 

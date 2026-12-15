@@ -396,6 +396,8 @@ function applyFeatureGates() {
 
   const sheetBtn = document.getElementById("chat-settings-btn");
   if (sheetBtn) sheetBtn.toggleAttribute("hidden", sttOff && ttsOff);
+  const activityBtn = document.getElementById("chat-activity-btn");
+  if (activityBtn) activityBtn.toggleAttribute("hidden", !feature("reminders"));
   refreshReplayButtonVisibility();
 
   const exportMenu = document.getElementById("chat-export-menu");
@@ -704,5 +706,17 @@ globalThis.__nagentChat = {
   },
   refreshSettingsUi() {
     refreshAllSettingsUi();
+  },
+  speakText(text) {
+    const clean = sanitizeForTts(String(text || "")).trim();
+    if (!clean) return Promise.resolve();
+    _ttsPlayer?.stopAll();
+    const player = getOrCreateTtsPlayer();
+    return player
+      .speak(clean, {
+        voice: resolveTtsVoice(),
+        speed: getTtsSettings().speed,
+      })
+      .catch(() => {});
   },
 };

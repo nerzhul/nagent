@@ -13,6 +13,7 @@ const DEFAULT_FEATURES = Object.freeze({
   voice_embedded: true,
   sandboxes: false,
   skills: false,
+  reminders: false,
 });
 export let nagentFeatures = { ...DEFAULT_FEATURES };
 window.__voiceConfig = window.__voiceConfig || {};

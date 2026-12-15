@@ -88,6 +88,22 @@ pub struct LlmState {
     /// every chat-session `UserContext` for `load_skill` /
     /// `save_skill`.
     pub skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
+    /// Persistent reminder store (consolidated plan §3.1 L1). `None`
+    /// when `[reminders].enabled = false` or no auth DB. The tool loop
+    /// threads it into every chat-session `UserContext` so the
+    /// `reminder_*` agents can run.
+    pub reminder_source: Option<Arc<dyn nagent_agents::agents::ReminderSource>>,
+    /// In-memory timer store (consolidated plan §3.1 L1). `None` in
+    /// the same cases as `reminder_source` — the `timer_*` agents fail
+    /// closed.
+    pub timer_source: Option<Arc<dyn nagent_agents::agents::TimerSource>>,
+    /// Process-shared in-memory per-session todo store (consolidated
+    /// plan P1-8, plan 1797333400000). The `todo_write` agent holds
+    /// the same `Arc` (constructor-injected by `build_registry`); the
+    /// tool loop reads it for the post-compaction re-injection.
+    /// `Some` in every wired build — the type is ungated so a slim
+    /// build (no `todo-write-agent`) still carries the (empty) store.
+    pub todo_store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
     /// Plan 1791317253718: the in-process BM25 router the proxy
     /// uses to pre-select tools per round. Built once at boot
     /// from the same `AgentRegistry` the rest of the server
@@ -130,6 +146,18 @@ impl std::fmt::Debug for LlmState {
             .field(
                 "skill_source",
                 &self.skill_source.as_ref().map(|_| "<skill source>"),
+            )
+            .field(
+                "reminder_source",
+                &self.reminder_source.as_ref().map(|_| "<reminder source>"),
+            )
+            .field(
+                "timer_source",
+                &self.timer_source.as_ref().map(|_| "<timer source>"),
+            )
+            .field(
+                "todo_store",
+                &self.todo_store.as_ref().map(|_| "<todo store>"),
             )
             .finish()
     }
@@ -310,6 +338,12 @@ pub struct AppState {
     /// `None` when `[sandboxes].enabled = false` or there is no auth
     /// DB — the `/api/sandboxes*` routes stay unmounted.
     pub sandboxes: Option<crate::sandboxes::SandboxesState>,
+    /// Reminders + timers + activity center (consolidated plan §3.1
+    /// L1, migration 0041). `None` when `[reminders].enabled = false`
+    /// or there is no auth DB — the `/api/reminders*`, `/api/timers*`
+    /// and `/api/events` routes stay unmounted, no supervisor runs and
+    /// the `reminder_*` / `timer_*` agents fail closed.
+    pub reminders: Option<crate::reminders::RemindersState>,
     pub config: Arc<Config>,
 }
 
@@ -362,7 +396,11 @@ impl std::fmt::Debug for AppState {
             )
             .field(
                 "sandboxes",
-                &self.sandboxes.as_ref().map(|_| "<SandboxesState>"),
+                &self.sandboxes.as_ref().map(|_| "<sandboxes state>"),
+            )
+            .field(
+                "reminders",
+                &self.reminders.as_ref().map(|_| "<reminders state>"),
             )
             .field("config", &self.config)
             .finish()
@@ -423,6 +461,17 @@ impl FromRef<Arc<AppState>> for crate::scheduler::SchedulerState {
             .scheduler
             .clone()
             .expect("scheduler handler reached without a SchedulerState on AppState")
+    }
+}
+
+impl FromRef<Arc<AppState>> for crate::reminders::RemindersState {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        // Same `Some(_)` precondition as the scheduler — the
+        // reminders subtree is mounted only when `reminders.is_some()`.
+        state
+            .reminders
+            .clone()
+            .expect("reminders handler reached without a RemindersState on AppState")
     }
 }
 

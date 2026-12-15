@@ -680,12 +680,20 @@ fn map_pages_err(
 /// but cannot decrypt the per-page store — the upload route
 /// refuses PDFs to keep the protocol offline; the read path
 /// surfaces a clear "ask the user to re-upload" message.
+///
+/// `todo_store` (consolidated plan P1-8, plan 1797333400000) is the
+/// process-shared in-memory per-session checklist store: when `Some`
+/// AND agents are enabled, the `todo_write` agent is pushed onto the
+/// registry (gated by the `todo-write-agent` cargo feature). The same
+/// `Arc` lands on `LlmState` so the tool loop can re-inject the
+/// session's list after every compaction funnel.
 #[allow(clippy::too_many_arguments)]
 pub fn build_registry(
     cfg: &AgentConfig,
     document_store: Option<DocumentStore>,
     chat_sessions: Option<crate::chat::sessions::ChatSessions>,
     credentials_key: Option<Arc<CredentialsKey>>,
+    todo_store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
 ) -> AgentRegistry {
     // Plan 4.C: the plain per-agent *Config structs moved to
     // `nagent-agents`; the server-side `AgentConfig` owns the
@@ -778,6 +786,22 @@ pub fn build_registry(
         // agent is not compiled in, so the request is a no-op.
         #[cfg(not(feature = "read-document-agent"))]
         let _ = (store, chat_sessions, credentials_key);
+    }
+    // Consolidated plan P1-8 (plan 1797333400000): the `todo_write`
+    // agent is pushed (not descriptor-tabled — it needs the shared
+    // store) when agents are enabled AND the server built a
+    // `TodoStore` at boot. The same `Arc` lands on `LlmState` so the
+    // tool loop re-injects the session's list after every compaction
+    // funnel.
+    if let (true, Some(store)) = (cfg.enabled, todo_store) {
+        #[cfg(feature = "todo-write-agent")]
+        registry.push_agent_boxed(Box::new(
+            nagent_agents::agents::todo_write::TodoWriteAgent::new(store),
+        ));
+        // Without the `todo-write-agent` cargo feature the agent is
+        // not compiled in, so the request is a no-op.
+        #[cfg(not(feature = "todo-write-agent"))]
+        let _ = store;
     }
     // Startup surface tool inventory. Logged once per registry build
     // so the operator can sanity-check what the registry is

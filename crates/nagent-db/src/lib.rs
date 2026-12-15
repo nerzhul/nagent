@@ -68,6 +68,7 @@ pub mod pool;
 pub mod preferences;
 pub mod project_maps;
 pub mod project_memories;
+pub mod reminders;
 pub mod run_events;
 pub mod sandboxes;
 pub mod schedules;
@@ -189,6 +190,7 @@ impl Db {
             sandboxes: sandboxes::Sandboxes::new(&self.pool),
             project_maps: project_maps::ProjectMaps::new(&self.pool),
             project_memories: project_memories::ProjectMemories::new(&self.pool),
+            reminders: reminders::Reminders::new(&self.pool),
             schedules: schedules::Schedules::new(&self.pool),
             pending_approvals: pending_approvals::PendingApprovals::new(&self.pool),
             github_cache: github_cache::GithubCache::new(&self.pool),
@@ -506,6 +508,16 @@ impl UserDb {
         project_memories::ProjectMemories::new(&self.inner.pool).for_user(self.user_id)
     }
 
+    /// Scoped reminders (consolidated plan §3.1 L1, migration 0041):
+    /// `create` / `list` / `cancel` / `undelivered` / `mark_delivered`
+    /// filter by `user_id` automatically, so a route handler or agent
+    /// cannot read or mutate another user's reminders. The unscoped
+    /// `due` / `mark_fired` pair lives on [`AdminDb`] (the boot
+    /// supervisor claims every user's due rows in one pass).
+    pub fn reminders(&self) -> reminders::ScopedReminders {
+        reminders::Reminders::new(&self.inner.pool).for_user(self.user_id)
+    }
+
     /// Scoped schedules (plan 1796658886857 Axis 3, migration 0023):
     /// schedules reference tasks; all per-row methods filter by
     /// `user_id` automatically, so a route handler cannot read or
@@ -589,6 +601,7 @@ pub struct AdminDb {
     pub sandboxes: sandboxes::Sandboxes,
     pub project_maps: project_maps::ProjectMaps,
     pub project_memories: project_memories::ProjectMemories,
+    pub reminders: reminders::Reminders,
     pub schedules: schedules::Schedules,
     pub pending_approvals: pending_approvals::PendingApprovals,
     pub github_cache: github_cache::GithubCache,
@@ -619,6 +632,7 @@ impl AdminDb {
             sandboxes: sandboxes::Sandboxes::new(pool),
             project_maps: project_maps::ProjectMaps::new(pool),
             project_memories: project_memories::ProjectMemories::new(pool),
+            reminders: reminders::Reminders::new(pool),
             schedules: schedules::Schedules::new(pool),
             pending_approvals: pending_approvals::PendingApprovals::new(pool),
             github_cache: github_cache::GithubCache::new(pool),

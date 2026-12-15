@@ -265,6 +265,32 @@ pub struct NewProjectMemory {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
+/// One reminder row (consolidated plan §3.1 L1, migration 0041).
+/// `status` is one of `pending` / `fired` / `cancelled` (validated at
+/// the repository + agent layers, never by a DB CHECK — same posture
+/// as `project_memories.kind`). Every timestamp is stored as an
+/// RFC 3339 UTC string and bound by the Rust code.
+#[derive(Debug, Clone)]
+pub struct ReminderRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub message: String,
+    pub fire_at: DateTime<Utc>,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub fired_at: Option<DateTime<Utc>>,
+    pub delivered_at: Option<DateTime<Utc>>,
+}
+
+/// Parameters for `Reminders::create`. The supervisor owns the
+/// `pending` → `fired` transition; callers only ever insert a fresh
+/// `pending` row.
+#[derive(Debug, Clone)]
+pub struct NewReminder {
+    pub message: String,
+    pub fire_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UserPreferences {
     pub share_location_enabled: bool,

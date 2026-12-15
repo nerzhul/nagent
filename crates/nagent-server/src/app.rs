@@ -198,6 +198,15 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // the instance-wide `internal` provider (resolve_upstream rejects
     // it); per-user providers registered through /api/llm/providers
     // keep working, so the chat stays usable with them.
+    //
+    // Consolidated plan P1-8 (plan 1797333400000): the process-shared
+    // in-memory per-session todo store. Built unconditionally (the
+    // type is ungated so `LlmState` + `build_registry` reference it in
+    // every feature configuration); the `todo-write-agent` feature
+    // gates only the agent registration. The same `Arc` is threaded
+    // into the registry (agent) and `LlmState` (tool-loop compaction
+    // re-injection).
+    let todo_store = Arc::new(nagent_agents::agents::todo_store::TodoStore::new());
     let mut llm = {
         if cfg.llm.enabled {
             info!(
@@ -244,6 +253,15 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             // credentials key + DB with the per-user memory source).
             project_memory_source: None,
             skill_source: None,
+            // Consolidated plan §3.1 L1: reminder / timer agent
+            // sources, filled in by the post-boot patch from
+            // `reminders_state`.
+            reminder_source: None,
+            timer_source: None,
+            // Consolidated plan P1-8: the shared todo store (built
+            // above; the agent registration happens in
+            // `build_registry`).
+            todo_store: Some(todo_store.clone()),
             // Plan 1791317253718: filled in after the agent
             // registry is built (the router needs the registry's
             // agents to index). `None` until that patch runs.
@@ -340,6 +358,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         documents_state.as_ref().map(|d| d.store.clone()),
         chat_sessions_state.as_ref().map(|c| c.sessions.clone()),
         credentials_key.clone(),
+        Some(todo_store.clone()),
     );
     if !agents.is_empty() {
         info!(count = agents.len(), "agent registry built");
@@ -519,6 +538,18 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         }
     });
 
+    // ---- Reminders + timers + activity center (consolidated plan
+    // ---- §3.1 L1) ---------------------------------------------------
+    //
+    // Built before the LLM source patch below so the `reminder_*` /
+    // `timer_*` agent sources can be threaded into `LlmState`. The
+    // state needs the auth DB (reminders are per-user rows, migration
+    // 0041); `[reminders].enabled = false` leaves it `None` — routes
+    // unmounted, no supervisor, agents fail closed.
+    let reminders_state = auth_store
+        .clone()
+        .and_then(|store| crate::reminders::build_reminders_state(&cfg.reminders, store));
+
     // Plan 1791267136806 §7.6: the source is built AFTER
     // `credentials_key` so it can share the encryption key with
     // the per-user vault. The `disable_key` sentinel leaves the
@@ -542,6 +573,18 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         // and it is killed by `LLM_ALLOW_USER_SKILLS=false` OR
         // `[skills].enabled = false`.
         llm_ref.skill_source = build_skill_source(&cfg, auth_store.clone());
+        // Consolidated plan §3.1 L1: the reminder / timer agent
+        // sources. `RemindersState` implements both capability
+        // traits and is cheap to clone (the DB pool, the timer store
+        // and the event hub are shared `Arc`s), so the clone threaded
+        // into `LlmState` observes exactly the same state as the
+        // supervisor + routes. `None` when the subsystem is off or
+        // there is no auth DB — the six agents then fail closed.
+        if let Some(reminders) = reminders_state.clone() {
+            let reminders = Arc::new(reminders);
+            llm_ref.reminder_source = Some(reminders.clone());
+            llm_ref.timer_source = Some(reminders);
+        }
         // Plan 1791317253718: build the BM25 router from the
         // final registry (the agents we just built, including
         // any server-side extras like `read_document`) and
@@ -586,6 +629,16 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::scheduler::start_supervisor(s);
     }
 
+    // ---- Reminders supervisor (consolidated plan §3.1 L1) ------------
+    //
+    // One loop ticking every `[reminders].tick_secs`: claims due
+    // reminders (atomic pending → fired) + sweeps due in-memory
+    // timers, broadcasting both through the `/api/events` hub. Spawned
+    // here, same pattern as the scheduler supervisor.
+    if let Some(rs) = reminders_state.clone() {
+        crate::reminders::start_supervisor(rs);
+    }
+
     // ---- Webhooks receiver (plan 1796658886857 Axis 3 §3.4 item 1) -----
     //
     // Public route (the HMAC signature is the credential), but the
@@ -610,6 +663,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         scheduler: scheduler_state,
         webhooks: webhooks_state,
         sandboxes: sandboxes_state,
+        reminders: reminders_state,
         config: cfg,
     }))
 }

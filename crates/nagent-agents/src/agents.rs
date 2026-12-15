@@ -692,6 +692,96 @@ impl std::fmt::Debug for DecryptedProjectMemory {
     }
 }
 
+/// One reminder row as the agents layer sees it (consolidated plan
+/// §3.1 L1). The server-side [`ReminderSource`] adapter maps the
+/// `nagent_db::reminders` row onto this shape; the agents crate never
+/// touches the DB directly.
+#[derive(Debug, Clone)]
+pub struct ReminderItem {
+    pub id: Uuid,
+    /// The bubble text the user will see when the reminder fires
+    /// ("call Alice").
+    pub message: String,
+    pub fire_at: chrono::DateTime<chrono::Utc>,
+    /// `pending` / `fired` / `cancelled`.
+    pub status: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub fired_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Persistent reminder store capability (consolidated plan §3.1 L1).
+/// Implemented server-side over the `reminders` table (migration
+/// 0041); the agents crate only sees this trait, keeping the crate
+/// boundary clean (same pattern as [`MemorySource`]). Every method is
+/// scoped to `user_id`.
+#[async_trait]
+pub trait ReminderSource: Send + Sync {
+    /// Persist one fresh `pending` reminder for `user_id`. The
+    /// implementation enforces the per-user pending cap and the
+    /// message-length cap (the agent layer validates the arguments
+    /// first; the adapter is the last line of defence). Returns the
+    /// new row.
+    async fn set(
+        &self,
+        user_id: Uuid,
+        message: &str,
+        fire_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<ReminderItem, AgentError>;
+
+    /// The user's reminders for the activity center / the
+    /// `reminder_list` agent. Cancelled rows stay hidden unless
+    /// `include_cancelled`.
+    async fn list(
+        &self,
+        user_id: Uuid,
+        include_cancelled: bool,
+    ) -> Result<Vec<ReminderItem>, AgentError>;
+
+    /// Cancel one `pending` reminder. `Ok(false)` covers "already
+    /// fired", "already cancelled" AND "not your row" — a probing
+    /// caller cannot tell the cases apart (the cross-user pattern
+    /// [`MemorySource::forget`] uses).
+    async fn cancel(&self, user_id: Uuid, id: Uuid) -> Result<bool, AgentError>;
+}
+
+/// One in-memory timer as the agents layer sees it (consolidated plan
+/// §3.1 L1). Timers are deliberately NOT persisted in v1: the plan
+/// keeps them server-side in memory ("the user is on the same
+/// browser"), so a server restart drops them — the same trade-off the
+/// plan accepted for v1.
+#[derive(Debug, Clone)]
+pub struct TimerItem {
+    pub id: Uuid,
+    pub message: String,
+    pub fire_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// In-memory timer capability (consolidated plan §3.1 L1). Implemented
+/// server-side by the `TimerStore` shared by the agents, the boot
+/// supervisor and the activity-center routes; the agents crate only
+/// sees this trait. Every method is scoped to `user_id`.
+#[async_trait]
+pub trait TimerSource: Send + Sync {
+    /// Register one timer for `user_id`. The implementation enforces
+    /// the per-user timer cap and the message-length cap. Returns the
+    /// new entry.
+    async fn set(
+        &self,
+        user_id: Uuid,
+        message: &str,
+        fire_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<TimerItem, AgentError>;
+
+    /// The user's live timers (not yet fired, not cancelled).
+    async fn list(&self, user_id: Uuid) -> Result<Vec<TimerItem>, AgentError>;
+
+    /// Cancel one timer. `Ok(false)` when the id is unknown or owned
+    /// by another user (indistinguishable, same posture as
+    /// [`ReminderSource::cancel`]).
+    async fn cancel(&self, user_id: Uuid, id: Uuid) -> Result<bool, AgentError>;
+}
+
 /// Outcome of [`Agent::requires_confirmation`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -919,6 +1009,15 @@ pub struct UserContext {
     /// auth DB — the `local_git_worktree` tool then fails closed with
     /// a clear error.
     chat_worktrees: Option<Arc<dyn ChatWorktreeSource>>,
+    /// Persistent reminder store (consolidated plan §3.1 L1),
+    /// attached by the tool loop the same way as `memories`. `None`
+    /// when `[reminders].enabled = false` or no auth DB is wired —
+    /// the `reminder_*` agents then fail closed with a clear error.
+    reminders: Option<Arc<dyn ReminderSource>>,
+    /// In-memory timer store (consolidated plan §3.1 L1), attached by
+    /// the tool loop next to `reminders`. `None` in the same cases —
+    /// the `timer_*` agents then fail closed.
+    timers: Option<Arc<dyn TimerSource>>,
 }
 
 /// Per-user disk-quota check for writes inside a dev sandbox (plan
@@ -992,6 +1091,11 @@ impl std::fmt::Debug for UserContext {
                     .as_ref()
                     .map(|_| "<chat worktree source>"),
             )
+            .field(
+                "reminders",
+                &self.reminders.as_ref().map(|_| "<reminder source>"),
+            )
+            .field("timers", &self.timers.as_ref().map(|_| "<timer source>"))
             .field("invoked_this_turn", &self.invoked_this_turn)
             .finish()
     }
@@ -1024,6 +1128,8 @@ impl UserContext {
             sandbox_exec: true,
             sandbox_quota: None,
             chat_worktrees: None,
+            reminders: None,
+            timers: None,
         }
     }
 
@@ -1051,6 +1157,8 @@ impl UserContext {
             sandbox_exec: true,
             sandbox_quota: None,
             chat_worktrees: None,
+            reminders: None,
+            timers: None,
         }
     }
 
@@ -1082,6 +1190,8 @@ impl UserContext {
             sandbox_exec: true,
             sandbox_quota: None,
             chat_worktrees: None,
+            reminders: None,
+            timers: None,
         }
     }
 
@@ -1119,6 +1229,8 @@ impl UserContext {
             sandbox_exec: true,
             sandbox_quota: None,
             chat_worktrees: None,
+            reminders: None,
+            timers: None,
         }
     }
 
@@ -1197,6 +1309,33 @@ impl UserContext {
     /// same pattern as [`UserContext::set_sandbox`]).
     pub fn set_chat_worktrees(&mut self, source: Option<Arc<dyn ChatWorktreeSource>>) {
         self.chat_worktrees = source;
+    }
+
+    /// Borrow the wired persistent-reminder store (consolidated plan
+    /// §3.1 L1). `None` when the subsystem is not wired in this
+    /// context (`[reminders].enabled = false` / no auth DB) — the
+    /// `reminder_*` agents fail closed in that case.
+    pub fn reminders(&self) -> Option<&dyn ReminderSource> {
+        self.reminders.as_deref()
+    }
+
+    /// Attach the persistent-reminder source (server-side call, same
+    /// pattern as [`UserContext::set_skills`]).
+    pub fn set_reminders(&mut self, source: Option<Arc<dyn ReminderSource>>) {
+        self.reminders = source;
+    }
+
+    /// Borrow the wired in-memory timer store (consolidated plan
+    /// §3.1 L1). `None` in the same cases as [`UserContext::reminders`]
+    /// — the `timer_*` agents fail closed.
+    pub fn timers(&self) -> Option<&dyn TimerSource> {
+        self.timers.as_deref()
+    }
+
+    /// Attach the in-memory timer source (server-side call, same
+    /// pattern as [`UserContext::set_skills`]).
+    pub fn set_timers(&mut self, source: Option<Arc<dyn TimerSource>>) {
+        self.timers = source;
     }
 
     /// The calling user's UUID. Agents can use it for audit rows
@@ -1746,6 +1885,25 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     project_memory::ProjectRecallAgent::DESCRIPTOR,
     #[cfg(feature = "project-memory-agent")]
     project_memory::ProjectMemoryForgetAgent::DESCRIPTOR,
+    // Consolidated plan §3.1 L1: the six reminder / timer chat agents
+    // (`reminder_set` / `reminder_list` / `reminder_cancel` /
+    // `timer_set` / `timer_list` / `timer_cancel`). Stateless — every
+    // call round-trips through `UserContext::reminders()` /
+    // `UserContext::timers()`. Gated on `[reminders].enabled`
+    // server-side (the sources are simply not wired when off, and the
+    // agents then fail closed).
+    #[cfg(feature = "reminders-agent")]
+    reminders::ReminderSetAgent::DESCRIPTOR,
+    #[cfg(feature = "reminders-agent")]
+    reminders::ReminderListAgent::DESCRIPTOR,
+    #[cfg(feature = "reminders-agent")]
+    reminders::ReminderCancelAgent::DESCRIPTOR,
+    #[cfg(feature = "reminders-agent")]
+    reminders::TimerSetAgent::DESCRIPTOR,
+    #[cfg(feature = "reminders-agent")]
+    reminders::TimerListAgent::DESCRIPTOR,
+    #[cfg(feature = "reminders-agent")]
+    reminders::TimerCancelAgent::DESCRIPTOR,
     // Plan 1796053196518 phase 2: the two skill meta-agents
     // (`load_skill` read-only / `save_skill` confirm-on-write). Both
     // are stateless — every call round-trips through
@@ -2049,10 +2207,31 @@ pub mod memory;
 pub mod project_memory;
 #[cfg(feature = "read-document-agent")]
 pub mod read_document;
+/// Consolidated plan §3.1 L1: the six `reminder_*` / `timer_*` chat
+/// agents. They reach the persistent store through the
+/// [`crate::agents::ReminderSource`] capability and the in-memory
+/// timers through [`crate::agents::TimerSource`]; both are wired
+/// server-side only when `[reminders].enabled = true` + an auth DB.
+#[cfg(feature = "reminders-agent")]
+pub mod reminders;
 #[cfg(feature = "skills-agent")]
 pub mod skills;
 #[cfg(feature = "stock-agent")]
 pub mod stock_agent;
+/// In-memory per-session todo store (consolidated plan P1-8, plan
+/// 1797333400000). Deliberately NOT feature-gated: the server builds
+/// one store per process unconditionally (the `LlmState` field + the
+/// `build_registry` parameter reference it in every feature
+/// configuration); the `todo-write-agent` feature gates only the
+/// [`todo_write`] agent that consumes it.
+pub mod todo_store;
+/// Consolidated plan P1-8 (plan 1797333400000): the per-session
+/// `todo_write` task-progress tool. The agent is pushed via
+/// `AgentRegistry::push_agent_boxed` in the server's
+/// `agents::build_registry` (it needs the shared [`todo_store::TodoStore`]),
+/// not the descriptor table.
+#[cfg(feature = "todo-write-agent")]
+pub mod todo_write;
 /// Plan 1791317253718: `search_tools` meta-agent. The BM25
 /// router it consults lives in `crate::tools_router`. The
 /// `tool-search-agent` feature follows the one-feature-per-

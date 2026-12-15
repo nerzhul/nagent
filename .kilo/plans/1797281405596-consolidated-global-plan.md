@@ -53,6 +53,9 @@ move down one rank.
 | **H7 / P0-2** self-check verify hook — `[sandboxes] verify_command` runs once per turn through `local_exec` after a write round, fed back as a bounded observation | `nagent-server/src/config/sandboxes.rs`, `nagent-server/src/llm/tool_loop.rs` (`e18b86f`) |
 | **P1-1** Ollama `num_ctx` nudge — a testable predicate + once-per-model warn when a thinking model runs on the 2048 default (Strata live-wire verification stays an operator runbook) | `nagent-server/src/llm/provider.rs` (`80119ff`) |
 | **L7** server-side context rebuild — step 1: `chat_messages.tool_calls` (migration `0039`) persisted per tool-carrying round; step 2: `proxy.rs` rebuilds the tool-loop conversation from the store (gated + client-body fallback, system blocks preserved) | `nagent-db/src/chat_messages.rs`, `nagent-server/src/llm/tool_loop.rs`, `nagent-server/src/llm/proxy.rs` (`995d1c4`, rebuild follow-up) |
+| **L1** reminders + timers + activity center — `reminders` table (migration `0041`), 6 agents (`reminder_set/list/cancel`, `timer_set/list/cancel`, `reminders-agent` feature, all `Allow`), boot supervisor (atomic claim, `[reminders]` config), `EventHub` server→browser WS (`GET /api/events`, connect-time catch-up), activity drawer + Tasks-tab pane + system bubbles + browser notifications (Settings → Notifications tab) + TTS read-aloud; e2e `tests/reminders_e2e.rs` | `nagent-db/src/reminders.rs`, `nagent-agents/src/agents/reminders.rs`, `nagent-server/src/reminders/`, `static/chat/activity.js`, `static/chat/activity-panel.js`, `static/settings-notifications.js`, `static/tasks-view.js` |
+| **X1** session archive + in-conversation filter — `chat_sessions.archived` (migration `0040`) + `set_archived`/`list_filtered`/messages search routes, sidebar archive section, filter bar; the filter is **hidden by default** behind the header loupe (`#chat-filter-toggle`) and the `/` shortcut (2026-12-15 UX pass: Esc/×/session-switch hide + clear); e2e extends `chat_sessions_cross_user_e2e.rs` | `nagent-db/src/chat_sessions.rs`, `nagent-db/src/chat_messages.rs`, `nagent-server/src/chat/sessions.rs`, `nagent-server/src/chat/messages.rs`, `static/chat/filter-bar.js`, `static/app-sidebar.js` |
+| **P1-8** `todo_write` phases 1–3 — per-session task checklist: in-memory `TodoStore` keyed by the authenticated `(user, session)` pair (ungated `todo_store.rs` + gated `todo_write.rs` agent, `todo-write-agent` feature, pushed via `push_agent_boxed`), full-replacement semantics + hard validation, compaction re-injection (`<todo_list>` block appended to every compaction summary + head system message after a pre-send shrink), `PLAN_MODE_TOOLS` entry; e2e `tests/todo_write_e2e.rs` (discovery/dispatch/echo, round-2 schema persistence, compaction re-injection, cross-user replay isolation). **Phase 4 (chat widget) gated** on the operator's tooling-view rework — see the dedicated plan | `nagent-agents/src/agents/todo_store.rs`, `nagent-agents/src/agents/todo_write.rs`, `nagent-server/src/llm/tool_loop.rs`, `crates/nagent-server/tests/todo_write_e2e.rs` |
 
 ### 0.2 Reading guide
 
@@ -180,6 +183,22 @@ feed the result back as a bounded observation (max 1 auto-run per
 write batch) — the "self-checking" loop. Config:
 `[sandboxes] verify_command` (allowlist-gated). Can fold into the
 Plan/Apply approval flow (the plan includes a verify step).
+
+**H8 — `todo_write` task-progress tool (S; dedicated plan
+`.kilo/plans/1797333400000-todo-write-task-progress.md`).**
+A per-chat-session checklist tool (full-replacement, bounded 20 items,
+exactly one `in_progress`, `Allow`, in-memory store) giving the model
+a working list to phase multi-step work — the Kilo Code `task_progress`
+/ Claude `TodoWrite` equivalent that the reasoning-controls comparison
+had mis-mapped as "mostly covered" by the Tasks tab (observability
+only, not model-driven state). Phases 1–3 (agent + store + compaction
+re-injection at every funnel + plan-mode allow-list + e2e) are
+unblocked; the chat-surface phase (the **in-progress todo strip**
+shown in sessions where a list is active, + optional history
+snapshots, + a session-scoped hydrate endpoint) is **gated on the
+operator's rework of the tooling view** (notable inconsistencies to
+verify, operator note 2026-12-15). Prioritized 2026-12-15 as **P1-8**
+(§5/§5.1).
 
 **H6 — flagged, not v1 (L each).** Browser automation (Playwright-style
 verify loop) and subtask isolation (LLM-spawned parallel subtasks with
@@ -377,6 +396,15 @@ existing settings-tab UX). **Timers** (`timer_set` / `timer_list` /
 reminders, timers and run notifications in one panel.
 
 ### 3.2 X1 — chat session search/archive (S–M, plan `1797897660000`)
+
+**Status 2026-12-15: landed** (see the §0.1 anchor row). The archive
+migration ended up at `0040` (not `0037` — the number moved during the
+consolidation); phases 1–3 are in the tree, and the phase-3 filter bar
+was made discreet the same day (hidden by default behind the header
+loupe `#chat-filter-toggle` + the `/` shortcut; Esc / × / session
+switch hide + clear; `#chat-filter-bar[hidden]` entry per §8 item 3).
+The cross-session **message** search (§7-12) and the auto-archive
+policy remain out of v1 as specified below.
 
 - **Phase 1 (server)**: migration `0037_chat_sessions_archived`
   (`ALTER TABLE chat_sessions ADD COLUMN archived <bool> NOT NULL
@@ -633,9 +661,6 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
 | **P1-2** | H2 @-mention context injection | A | User-controlled precise context; the biggest composer UX gap vs Kilo Code | M–L |
-| **P1-4** | L7 server-side context rebuild — **both steps landed** (`995d1c4` persistence + the `proxy.rs` store rebuild, gated + client-body fallback); remaining follow-up: a dedicated session-bound `chat_context_rebuild_e2e.rs` | §1 | Durable leak fix; unblocks `output.chat_session` | done |
-| **P1-6** | X1 session search/archive | B | Navigate long dev sessions + everyday history | S–M |
-| **P1-7** | L1 reminders + timers + activity center | B | Canonical assistant expectation; WebSocket plumbing exists | M |
 | **P2-1** | HL1 + HL2 + dev loop v1 (terminal `github_create_pr` node, `[blueprints]` skill ref, scoped grants, per-task `auto_create_draft_pr`) | A | The full autonomous dev loop behind human checkpoints | L |
 | **P2-2** | HL5 checkpoint UI + HL3 run observability | A | Make runs legible and approvable | M + S–M |
 | **P2-3** | Blueprint typed ports (phases 1–4) | A | Plug tools together with typed values; powers the dev-loop graphs | M |
@@ -657,19 +682,40 @@ The P0 tier cleared — P0-1 (N5 dropped-sibling) and P0-2 (H7 verify
 hook) landed (`e18b86f`), P1-1's `num_ctx` nudge landed (`80119ff`; the
 Strata live-wire verification stays an operator runbook and the
 capability-map entries are per-deployment config), and L7 step 1
-(assistant `tool_calls` persistence) landed (`995d1c4`). Next focus, per
-the standing pillar-first directive:
+(assistant `tool_calls` persistence) landed (`995d1c4`). **L1 (reminders
++ timers + activity center) landed 2026-12-15** — see the §0.1 anchor
+row; the plan's "existing WebSocket" assumption did not hold (the only
+WS was the external voice service's STT pipeline), so L1 shipped the
+generic `EventHub` server→browser channel (§2.6 item 3's first concrete
+piece) as part of the same work. Next focus, per the standing
+pillar-first directive:
 
-1. **P1-2 — H2 @-mention context injection** (pillar A). The biggest
-   composer UX gap vs Kilo Code; user-controlled precise context.
-2. **P1-6 — X1 session search/archive** + **P1-7 — L1 reminders/timers**
-   (pillar B). Both S–M, high everyday leverage; the WebSocket plumbing
-   for L1 already exists.
-3. **P1-4 — L7 rebuild step 2** (§1). Finish the backend-context work
-   the persistence step started; unblocks `output.chat_session` (§2.6).
-   Risky (it changes the context source) — do it gated + client-body
-   fallback + dedicated e2e, as a separate revertable commit.
-4. **P2-1 — HL1 + HL2 + dev loop v1** (pillar A). The full autonomous
+**Addendum (2026-12-15, operator instruction): P1-8 `todo_write` is
+prioritized ahead of the list below.** S effort, no dependencies, no
+migration, and it closes the "the model cannot phase" gap for both
+pillars — the dedicated plan is
+`.kilo/plans/1797333400000-todo-write-task-progress.md`. Its widget
+phase (4) is gated on the operator's tooling-view rework; phases 1–3
+ship without it.
+
+1. **P1-8 — H8 `todo_write` task-progress tool** (A/B). **Phases 1–3
+   landed 2026-12-15** (agent + `(user, session)`-keyed store +
+   compaction re-injection + plan-mode allow + e2e; deviations recorded
+   in the dedicated plan's status block); phase 4 (widget) stays gated
+   on the operator's tooling-view rework.
+2. **P1-2 — H2 @-mention context injection** (pillar A). The biggest
+   composer UX gap vs Kilo Code; user-controlled precise context. **This
+   is the next focus.**
+3. **P1-6 — X1 session search/archive** + **P1-7 — L1 reminders/timers**
+   (pillar B). **Both landed 2026-12-15** — L1 shipped the generic
+   `EventHub` server→browser push channel itself (the "existing
+   WebSocket" turned out to be the external voice service's STT
+   pipeline); X1's filter bar was made discreet the same day (hidden by
+   default, header loupe + `/`). See the §0.1 anchor rows.
+4. **P1-4 — L7 rebuild step 2** (§1). **Landed** (`995d1c4` + the
+   `proxy.rs` store rebuild); the dedicated session-bound
+   `chat_context_rebuild_e2e.rs` follow-up stays open (§1.3).
+5. **P2-1 — HL1 + HL2 + dev loop v1** (pillar A). The full autonomous
    dev loop behind the human checkpoints; the natural next pillar-A push
    once H2 lands.
 
@@ -761,6 +807,12 @@ nextest.
     `memory_enabled` preference + kill-switches (recommended: reuse).
 17. Anthropic `signature_delta` re-send: schedule a round or keep
     deferred (display-only)?
+18. `todo_write` (H8/P1-8): confirm the dedicated plan's default
+    decisions — full-replacement semantics (D1), hard-validated single
+    `in_progress` (D2), in-memory store without DB/migration in v1
+    (D3), no `todo_read` in v1 (D4), allowed in Plan mode (D5), BM25 +
+    `search_tools` discovery without pinning (D6). Plan:
+    `.kilo/plans/1797333400000-todo-write-task-progress.md`.
 
 ## 8. Source plans and crosswalk
 

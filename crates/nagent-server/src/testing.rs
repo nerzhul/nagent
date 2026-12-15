@@ -93,6 +93,17 @@ pub struct AppStateBuilder {
     #[cfg(feature = "mcp-agent")]
     pub mcp: Option<crate::mcp::McpState>,
     pub skill_source: Option<Arc<dyn SkillSource>>,
+    /// BM25 tools router (plan 1791317253718 — round-1 pre-selection).
+    /// `None` by default; tests that exercise the discovery surface
+    /// build one from the registry they pass to
+    /// [`Self::with_agents`] and attach it via
+    /// [`Self::with_tools_router`].
+    pub tools_router: Option<Arc<nagent_agents::ToolsRouter>>,
+    /// Process-shared todo store (consolidated plan P1-8). `None` by
+    /// default; tests that exercise `todo_write` pass the SAME `Arc`
+    /// they handed to `agents::build_registry` (the agent and the
+    /// tool loop's compaction re-injection must share one store).
+    pub todo_store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
 }
 
 impl std::fmt::Debug for AppStateBuilder {
@@ -154,6 +165,8 @@ impl AppStateBuilder {
             #[cfg(feature = "mcp-agent")]
             mcp: None,
             skill_source: None,
+            tools_router: None,
+            todo_store: None,
         }
     }
 
@@ -189,6 +202,27 @@ impl AppStateBuilder {
 
     pub fn with_agents(mut self, registry: AgentRegistry) -> Self {
         self.agents = Some(registry);
+        self
+    }
+
+    /// Wire the BM25 tools router into the LLM state (plan
+    /// 1791317253718 — round-1 pre-selection of tools). Build it from
+    /// the registry passed to [`Self::with_agents`]:
+    /// `Arc::new(ToolsRouter::from_registry(&registry))`.
+    pub fn with_tools_router(mut self, router: Arc<nagent_agents::ToolsRouter>) -> Self {
+        self.tools_router = Some(router);
+        self
+    }
+
+    /// Wire the shared todo store (consolidated plan P1-8) into the
+    /// LLM state. Pass the SAME `Arc` handed to
+    /// `agents::build_registry` — the `todo_write` agent and the tool
+    /// loop's compaction re-injection must observe one store.
+    pub fn with_todo_store(
+        mut self,
+        store: Arc<nagent_agents::agents::todo_store::TodoStore>,
+    ) -> Self {
+        self.todo_store = Some(store);
         self
     }
 
@@ -245,16 +279,39 @@ impl AppStateBuilder {
             .unwrap_or_else(|| self.config.rate_limit.llm_per_min);
         let llm_limiter = RateLimiter::new(RateLimitPolicy::llm(llm_rate));
 
-        let llm = self.llm.map(|client| LlmState {
-            client,
-            rate_limiter: llm_limiter.clone(),
-            cfg: self.config.llm.clone(),
-            memory_source: None,
-            project_memory_source: None,
-            skill_source: self.skill_source,
-            tools_router: None,
-            tool_debug_log: None,
-            compact_requests: Default::default(),
+        // Consolidated plan §3.1 L1: the reminders state is built
+        // before the LLM state so its capability sources can be
+        // threaded into `LlmState` (mirrors `app.rs`).
+        let reminders = self.auth_store.clone().and_then(|store| {
+            crate::reminders::build_reminders_state(&self.config.reminders, store)
+        });
+
+        let llm = self.llm.map(|client| {
+            let reminder_source = reminders
+                .clone()
+                .map(|r| Arc::new(r) as Arc<dyn nagent_agents::agents::ReminderSource>);
+            let timer_source = reminders
+                .clone()
+                .map(|r| Arc::new(r) as Arc<dyn nagent_agents::agents::TimerSource>);
+            LlmState {
+                client,
+                rate_limiter: llm_limiter.clone(),
+                cfg: self.config.llm.clone(),
+                memory_source: None,
+                project_memory_source: None,
+                skill_source: self.skill_source,
+                reminder_source,
+                timer_source,
+                // Consolidated plan P1-8: the shared todo store —
+                // `None` unless the test wired one via
+                // [`Self::with_todo_store`] (the `todo_write` agent is
+                // pushed by `agents::build_registry`, which the tests
+                // call directly).
+                todo_store: self.todo_store,
+                tools_router: self.tools_router,
+                tool_debug_log: None,
+                compact_requests: Default::default(),
+            }
         });
 
         let auth = self.auth_store.clone().map(|store| {
@@ -348,6 +405,7 @@ impl AppStateBuilder {
             }),
             blueprints,
             sandboxes,
+            reminders,
             config: self.config,
             #[cfg(feature = "mcp-agent")]
             mcp: self.mcp,
@@ -460,5 +518,6 @@ fn default_test_config() -> Config {
             }),
         },
         sandboxes: crate::config::SandboxesConfig::default(),
+        reminders: crate::config::RemindersConfig::default(),
     }
 }

@@ -105,6 +105,7 @@
   "settings.section.mcp": "MCP",
   "settings.section.skills": "Skills",
   "settings.section.tools": "Outils",
+  "settings.section.notifications": "Notifications",
   "settings.privacy.title": "Confidentialité & contexte",
   "settings.privacy.help": "Contrôle les informations contextuelles que l'assistant peut inclure dans ses réponses. Les changements sont enregistrés à la saisie.",
   "settings.privacy.replyLanguage": "Langue des réponses",
