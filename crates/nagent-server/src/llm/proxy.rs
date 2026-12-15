@@ -773,6 +773,19 @@ pub async fn chat_completions(
     // re-emit the just-approved tool call (which the loop would then
     // refuse again, since the intercept already consumed the pending
     // entry).
+    // The client's last user message, extracted BEFORE the permission
+    // intercept consumes `forward_body`: the persisted user message
+    // must come from the original body (the intercept can strip the
+    // approval sentinel and append a synthetic servable-tail nudge).
+    let persist_last_user = forward_body
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .and_then(|a| {
+            a.iter()
+                .rev()
+                .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
+                .cloned()
+        });
     let (mut body_for_loop, perm_pre_frames) = match run_permission_intercept(
         &forward_body,
         agents.as_ref(),
@@ -834,20 +847,24 @@ pub async fn chat_completions(
         None
     };
     if let (Some(sid), Some(scoped)) = (chat_session_id, chat_messages.clone())
-        && let Some(last_user) = body_for_loop
-            .get("messages")
-            .and_then(|m| m.as_array())
-            .and_then(|a| {
-                a.iter()
-                    .rev()
-                    .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
-            })
+        && let Some(last_user) = persist_last_user
     {
-        let content = last_user
+        // Source the persisted user message from the ORIGINAL client
+        // body, not `body_for_loop`: the permission intercept strips
+        // the `[APPROVE:…]` / `[DENY:…]` sentinel and may append the
+        // synthetic "Please continue." servable-tail nudge to the
+        // wire body — persisting from the intercepted body would put
+        // that nudge (or the raw sentinel) into the chat history as a
+        // user message the user never typed. A sentinel with a
+        // natural-language carry-over persists the carry-over (the
+        // user's words); a pure sentinel persists nothing — an
+        // approval decision is not a chat utterance, and the resumed
+        // turn persists its own assistant message.
+        let raw = last_user
             .get("content")
             .and_then(|c| c.as_str())
             .unwrap_or("");
-        if !content.is_empty() {
+        if let Some(content) = crate::llm::permission::persistable_user_message(raw) {
             let id = last_user
                 .get("id")
                 .and_then(|i| i.as_str())

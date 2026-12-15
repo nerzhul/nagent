@@ -616,6 +616,35 @@ pub(crate) fn approval_prompt_json(
 /// be an `assistant` (e.g. a forked session whose history ends on the
 /// fork-point assistant, or a curl body with messages after the
 /// sentinel). Append a minimal user nudge so round 0 is servable.
+/// The user-visible content to persist for a request whose last user
+/// message is `raw` (consolidated plan: the chat history must never
+/// carry server-synthesized text). A decision sentinel (`[APPROVE:…]`
+/// / `[DENY:…]`) persists only its natural-language carry-over — the
+/// user's actual words — and `None` when the sentinel is pure: an
+/// approval decision is not a chat utterance, and the resumed turn
+/// persists its own assistant message. Any other text persists
+/// verbatim.
+pub(crate) fn persistable_user_message(raw: &str) -> Option<String> {
+    match parse_decision_prefix(raw) {
+        Some((_decision, remainder)) => {
+            let carry = remainder.trim();
+            if carry.is_empty() {
+                None
+            } else {
+                Some(carry.to_string())
+            }
+        }
+        None => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+    }
+}
+
 fn ensure_servable_tail(new_messages: &mut Vec<serde_json::Value>) {
     let servable = new_messages
         .last()
@@ -1039,10 +1068,10 @@ pub(crate) async fn run_permission_intercept(
             reason,
         } => {
             // Drop the pending entry if present so a later
-            // re-approval request must come from the LLM again.
-            if let Some(sid) = session_id {
-                let _ = permission_store.take_pending(sid, &tool_call_id);
-            }
+            // re-approval request must come from the LLM again; the
+            // entry carries the tool name for the persisted event.
+            let pending = session_id
+                .and_then(|sid| permission_store.take_pending(sid, &tool_call_id));
             let deny_msg = deny_message(&reason);
             frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_result_event(
                 &tool_call_id,
@@ -1053,6 +1082,40 @@ pub(crate) async fn run_permission_intercept(
             )));
             splice_tool_result(new_messages, &tool_call_id, None, json!(deny_msg));
             ensure_servable_tail(new_messages);
+            // Persist the denial as a tool-event row (migration 0032).
+            // The splice above only touches the wire body of the
+            // resumed turn; without a persisted row the L7 store
+            // rebuild leaves the denied `tool_call` dangling — no
+            // result row — in every later turn and on reload, so the
+            // denial (and the user's comment) would vanish from the
+            // model's context and it could retry the call.
+            if let (Some(db), Some(sid)) = (tool_perms.as_ref(), session_id) {
+                let ev = nagent_db::chat_tool_events::NewToolEvent {
+                    id: uuid::Uuid::new_v4(),
+                    tool_call_id: tool_call_id.clone(),
+                    name: pending
+                        .as_ref()
+                        .map(|p| p.tool_name.clone())
+                        .unwrap_or_default(),
+                    ok: false,
+                    content_full: "<denied>".to_string(),
+                    content_llm: deny_msg.clone(),
+                    duration_ms: None,
+                    decision: Some("deny".to_string()),
+                };
+                if let Err(e) = db
+                    .for_user(user_id)
+                    .chat_tool_events()
+                    .append(sid, ev)
+                    .await
+                {
+                    tracing::warn!(
+                        error = %e,
+                        tool_call_id,
+                        "failed to persist deny tool event"
+                    );
+                }
+            }
             Some((new_body, frames))
         }
     }

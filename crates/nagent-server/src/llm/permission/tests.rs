@@ -810,3 +810,101 @@ fn approval_prompt_save_skill_renders_name_description_and_capped_body() {
     assert!(p2.body.contains("créer"));
     assert!(p2.body.contains("short"));
 }
+
+#[test]
+fn persistable_user_message_strips_sentinels() {
+    // The chat history must never carry server-synthesized text: a
+    // pure decision sentinel persists nothing, a sentinel with a
+    // natural-language carry-over persists the carry-over, and any
+    // other text persists verbatim.
+    use super::persistable_user_message;
+    assert_eq!(
+        persistable_user_message("hello there").as_deref(),
+        Some("hello there")
+    );
+    assert_eq!(persistable_user_message("").as_deref(), None);
+    assert_eq!(
+        persistable_user_message("[APPROVE:abc-123]").as_deref(),
+        None
+    );
+    assert_eq!(
+        persistable_user_message("[APPROVE:abc-123] merci").as_deref(),
+        Some("merci")
+    );
+    assert_eq!(
+        persistable_user_message("[APPROVE_ALWAYS:local_exec]").as_deref(),
+        None
+    );
+    assert_eq!(
+        persistable_user_message("[APPROVE_ALWAYS:local_exec] always ok").as_deref(),
+        Some("always ok")
+    );
+    assert_eq!(persistable_user_message("  ").as_deref(), None);
+}
+
+#[tokio::test]
+async fn intercept_deny_persists_tool_event_with_reason() {
+    let db = sqlite_db("deny_evt").await;
+    let user = db
+        .admin()
+        .users
+        .create("tp-deny@example.com", "T", "local", Some(b"h"))
+        .await
+        .unwrap();
+    let store = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    // chat_tool_events.session_id is an FK onto chat_sessions — the
+    // turn must be bound to a stored session for the deny row to
+    // land (same precondition as every other persisted chat row).
+    db.for_user(user).chat_sessions().bind(sid).await.unwrap();
+    store.set_pending(sid, "c1".to_string(), "local_exec".to_string(), json!({}));
+    let body = json!({"messages": [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "local_exec", "arguments": "{}"}}
+        ]},
+        {"role": "user", "content": "[DENY:c1|pas maintenant]"}
+    ]});
+    let (new_body, _frames) = run_permission_intercept(
+        &body,
+        None,
+        Some(sid),
+        user,
+        None,
+        store,
+        Some(db.clone()),
+        false,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("sentinel handled");
+    // The wire body carries the reason in the denied tool row.
+    let msgs = new_body["messages"].as_array().unwrap();
+    let tool_msg = msgs
+        .iter()
+        .find(|m| m["role"] == "tool" && m["tool_call_id"] == "c1")
+        .expect("deny tool row");
+    assert!(
+        tool_msg["content"]
+            .as_str()
+            .unwrap()
+            .contains("pas maintenant")
+    );
+    // And the denial survives into the store so the L7 rebuild keeps
+    // it in every later turn (the dangling-tool_call fix: without a
+    // persisted row the denied call vanishes from the model's
+    // context after a reload and it could retry it).
+    let events = db
+        .for_user(user)
+        .chat_tool_events()
+        .list(sid)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].decision.as_deref(), Some("deny"));
+    assert_eq!(events[0].name, "local_exec");
+    assert!(!events[0].ok);
+    assert!(events[0].content_llm.contains("pas maintenant"));
+}
