@@ -57,8 +57,8 @@ decision 2026-12-21).
 
 ### 2.1 Context features (Kilo-Code-inspired; IDs from plan `1797985400000`)
 
-> **Status 2026-12-15:** H2 is implemented (working tree, pending
-> commit) — detailed plan + implementation record:
+> **Status 2026-12-15:** H2 landed — commit `df392bd` — detailed
+> plan + implementation record:
 > `.kilo/plans/1797361165554-h2-at-mention-context-injection.md`.
 > H6 stays flagged below.
 
