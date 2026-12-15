@@ -50,6 +50,10 @@ move down one rank.
 | **X1** session archive + in-conversation filter — `chat_sessions.archived` (migration `0040`) + `set_archived`/`list_filtered`/messages search routes, sidebar archive section, filter bar; the filter is **hidden by default** behind the header loupe (`#chat-filter-toggle`) and the `/` shortcut (2026-12-15 UX pass: Esc/×/session-switch hide + clear); e2e extends `chat_sessions_cross_user_e2e.rs` | `nagent-db/src/chat_sessions.rs`, `nagent-db/src/chat_messages.rs`, `nagent-server/src/chat/sessions.rs`, `nagent-server/src/chat/messages.rs`, `static/chat/filter-bar.js`, `static/app-sidebar.js` |
 | **P1-8** `todo_write` phases 1–4 — per-session task checklist landed: in-memory `TodoStore` keyed by `(user, session)`, full-replacement semantics + hard validation, compaction re-injection, `PLAN_MODE_TOOLS` entry, e2e (`36498c2`); chat widget landed as inline cards + header popover with progress badge + `GET /v1/chat/session/:sid/todos` (`775f23f`, `00e71d6` — the strip was dropped in favor of the popover). **Sole outstanding item:** the Deno verify script `scripts/verify-todo-widget.ts` | `nagent-agents/src/agents/todo_{store,write}.rs`, `static/chat/todo-strip.js`, `crates/nagent-server/tests/todo_write_e2e.rs` |
 | Chat rendering fixes (2026-12-15) — assistant bubbles no longer start mid-sentence: the client's round segmentation keyed on per-fragment `tool_call` frames (splitting a sentence between the reasoning pill and the answer bubble); it now keys on the upstream `finish_reason` frame, mirroring the server-side `round_texts` split, plus a safety push for streams without a final frame. The context notice is honest per path (`summarized` flag on the `context_compacted` event: "compacted into a summary" vs "dropped N messages to fit the window") | `static/chat/stream.js`, `nagent-llm/src/sse.rs`, `nagent-server/src/llm/{tool_loop,proxy}.rs` |
+| **P0-1 persisted / incremental compaction** — compaction summary + covered-through marker persist per session (`chat_compactions`, migration `0042`); the L7 rebuild starts from the summary; `pre_send_shrink` summarizes through the funnel (drop as fallback); context-window fallback provider-aware (`ollama_num_ctx` Ollama-only) | `nagent-server/src/llm/compaction.rs`, `nagent-db/src/chat_compactions.rs`, `nagent-llm/src/context_window.rs` (`7ee0a9f`) |
+| **Parallel independent sibling tool calls** (consolidated §1.3 P1-1) — a round's non-gated calls dispatch concurrently (`tokio::spawn`); the permission ladder and the result order stay sequential; a panicking agent degrades to a tool error | `nagent-server/src/llm/tool_loop.rs`, `nagent-server/tests/parallel_tools_e2e.rs` (`7ee0a9f`) |
+| **P1-5 `nagent-llm` extract finished** — `config` / `provider` / `anthropic` / `client` / `context_window` / `privacy` / the clean `prompt` half moved out of `nagent-server`; `chat_completions` decomposed into `proxy/` stage modules (`user_blocks`, `sandbox`, `persistence`, `round_zero`, `tools`); `providers` + `resolve` stay server-side (DB/state glue) | `crates/nagent-llm/src/`, `nagent-server/src/llm/proxy/` (`7ee0a9f`) |
+| **P2-3 `get_stock_quote` → Twelve Data** — equities + the 11 major indices, operator API key with a boot guard (no key → not registered), 60 s response cache, 8 req/min token bucket, index aliases + fallback spellings; Stooq preserved behind the non-default `stock-agent-stooq` | `nagent-agents/src/agents/stock_agent.rs`, `stock_agent_stooq.rs` (`f103bfc`) |
 
 ### 0.2 Reading guide
 
@@ -75,36 +79,10 @@ an operator runbook. Deferred (pinned in code, `llm/anthropic.rs`
 `signature_delta` arm): **Anthropic signature re-send** on follow-up
 turns — open decision §7-17.
 
-### 1.2 Provider seams (from plan `1797854640000` P1-7, workstream B)
-
-- **B — finish the `nagent-llm` extract (M):** move the remaining
-  provider-facing, DB-free modules (`provider`, `providers`,
-  `anthropic`, `resolve`, `client`, `context_window`, `prompt`,
-  `privacy`) out of `nagent-server/src/llm` (`proxy`, `tool_loop`,
-  `permission*`, `debug_log`, `discovered_tools` stay server-side —
-  they touch `AppState`/db/agents); then decompose `chat_completions`
-  (`proxy.rs`, ~1.9k LOC) only after the move. `nagent-llm` may depend
-  on `nagent-support` only; `tests/layering.rs` guards the boundary.
-
 ### 1.3 Context engineering follow-ups
 
-- **Persisted / incremental compaction (M):** compaction state is
-  wire-only — every turn the store rebuild restores the full
-  conversation, the pre-send budget gate **drops** older units without
-  summarizing them (silent amnesia for that turn), and the summarize
-  funnels re-summarize the ever-growing older set from raw on every
-  turn (O(n) per turn). Fix: persist the summary + covered-through
-  marker per session (migration; the rebuild starts from the summary,
-  the UI keeps the full history), make `pre_send_shrink` summarize
-  through the funnel (fall back to drop on failure), and make the
-  context-window fallback provider-aware (`ollama_num_ctx` currently
-  backs non-Ollama providers).
 - **`chat_context_rebuild_e2e.rs` (S):** dedicated e2e for the
   session-bound active path (multi-turn store replay).
-- **Parallel sibling tool calls (S–M):** a round's tool calls execute
-  sequentially today (`tool_loop.rs`, `for tc in &outcome.tool_calls`);
-  run the independent (non-gated) ones concurrently, keep gated calls
-  sequential so the permission order is preserved.
 
 ## 2. Pillar A — dev harness
 
@@ -244,6 +222,27 @@ substitution fails or silently stringifies — the pain point).
 4. New input nodes (`input.email_inbox`, `input.caldav_today`, …) as
    `output.chat_session` / `output.email` node types.
 
+### 2.7 Harness autonomy additions (HL6–HL10) — proposed 2026-12 architecture review
+
+- **HL6 — spec-first loop** (M–L). Intake produces a spec document in
+  the attached sandbox (`.nagent/specs/<id>.md`, versioned with the
+  repo), then plan → tasks; each transition is a human gate and the
+  chat auto-switches to Plan mode (H4) at each step. Depends on HL1 +
+  W1 worktrees.
+- **HL7 — self-review before draft PR** (M). An automatic review pass
+  over the run's diff: doc-sync check (AGENTS.md §5), tests + lint via
+  the H7 `verify_command`, findings appended to the PR draft
+  description; the PR stays draft and human-approved (HL1).
+- **HL8 — post-merge watcher** (S–M). Drain the merge webhook (§2.6),
+  watch the head CI (pure pass-through, like the run CI summary); on
+  failure open an issue "revert?" — never an automatic revert.
+- **HL9 — parallel attempts** (M). N worktrees per session
+  (`sandboxes/chat_worktree.rs`), side-by-side diff view against each
+  worktree's base (H3 checkpoints), the human picks the winner.
+- **HL10 — per-ecosystem runbooks** (S). Templates shipped in the
+  binary (cargo / deno / python / node) suggested by the project map
+  (`project_maps`, migration `0033`) on the first run of a sandbox.
+
 ## 3. Pillar B — everyday personal assistant
 
 ### 3.1 Chat UX depth (S each unless noted)
@@ -297,43 +296,6 @@ in-session search merges into X1 phase 3.)
 - **Vision first** (`vision_describe(image_url | upload_id)` forwarding
   to an Ollama vision-capable model); image **generation** stays out of
   scope (much larger lift).
-- **Stock quote provider replacement** (`get_stock_quote`: Stooq →
-  Twelve Data; Stooq is Cloudflare-gated from datacenter IPs and has
-  no index support; EU survey recorded so it is not re-litigated —
-  ECB SDMX is FX-only, Eurostat macro-only, Euronext/DB/LSE paid,
-  Investing scraping unstable, SimFin bulk-only, Finnhub = soft
-  fallback):
-  - `fetch_twelvedata` → `https://api.twelvedata.com/quote?symbol=…&apikey=…`
-    + `parse_twelvedata_quote` mapping onto the existing public JSON
-    contract (`{ok, data:{ticker,exchange,price,open,high,low,close_prev,
-    volume,as_of,as_of_time}, source, tried, fetched_at}`).
-  - `KNOWN_INDICES` (11 symbols: `^FCHI ^GSPC ^GDAXI ^IXIC ^DJI ^FTSE
-    ^N225 ^STOXX50E ^SSMI ^IBEX ^HSI`), `INDEX_FALLBACKS` retried on
-    miss, `normalise_ticker` generalized for `^FCHI` / `cac 40` /
-    `CAC40`.
-  - Cache: 60 s TTL, bounded 256-entry FIFO (`VecDeque<(String,
-    Instant, String)>` behind a `tokio::sync::Mutex`); token-bucket
-    rate limiter 8 req/min → `AgentError::RateLimited` + `Retry-After`
-    hint.
-  - Config `[agents.stock]` (`api_key`, `timeout_ms`, `base_url`,
-    `requests_per_minute`; env `STOCK_*`) following the triple-
-    definition pattern (`config_doc.rs` / `config/agents.rs` /
-    `config_file.rs`); startup guard in `build_app` — feature on but no
-    key → warning + agent not registered.
-  - Cargo features: `stock-agent` (default path, now Twelve Data) +
-    `stock-agent-stooq` (non-default, legacy preserved); `Makefile`
-    unchanged (feature stays on for all 6 `make run*` targets).
-  - Tests: ~10 `parse_twelvedata_quote_*` unit tests (happy equity +
-    index, missing symbol → NoData, auth → Auth, rate limit →
-    RateLimited, ticker normalization, index fallbacks, limiter burst,
-    cache TTL), loopback stub via `base_url` override, and a
-    missing-key startup test. Smoke via the chat flow (the per-agent
-    invoke route is deleted — AGENTS.md §9).
-  - Finnhub soft-fallback stays a localized swap (same shape, `token`
-    param) — trigger point is an open decision (§7-14). Out of scope:
-    time-series, forex/crypto/commodities, scraping fallbacks, CI
-    activation.
-
 ### 3.3 Voice quality — TTS engine upgrade (plan `1795942354379`)
 
 - **Default candidate: Kokoro-82M** (Apache-2.0 code + weights, 82M
@@ -384,6 +346,38 @@ in-session search merges into X1 phase 3.)
   mode hides the browser chrome.
 - **X6 documents first-class tab** (M, with preview) on top of
   `read_with_request`.
+
+### 3.5 Proactive assistant + trust additions — proposed 2026-12 architecture review
+
+- **L2 — daily proactive brief** (M): a shipped, customizable scheduled
+  blueprint aggregating inbox / calendar / GitHub notifications /
+  reminders / weather into one chat message + browser notification.
+  Builds on the scheduler + §2.6 input nodes + L1. Channel: chat bubble
+  (recommended, §7-21).
+- **L3 — mail/calendar triage as drafts only** (M):
+  `email_draft_reply` returns a draft, never sends (`email_send` stays
+  pinned always-ask); `caldav_suggest_slots` proposes, writes only on
+  confirm. Proactive without autonomous side effects.
+- **X10 — scoped delegation `task_delegate`** (M): the chat spawns one
+  subtask with an isolated context, read-only tools, round/time caps,
+  and a fenced (untrusted) report. The safe first step of H6 subtask
+  isolation; §7-19 decides the delegation ceiling.
+- **PM3 — memory consolidation** (M): a scheduled job that
+  semantically dedups memories, adjudicates contradictions with the
+  LLM, and decays confidence; reflects over PM2 session digests.
+- **X11 — user profile** (S–M): an editable persona (language,
+  verbosity, style, working hours) injected into the system prompt and
+  feeding the A3 presets.
+- **X12 — unified audit center** (M): a read-only UI over
+  `auth_events`, `tool_permissions`, runs, approvals and
+  `webhook_events` — "why did the agent do that", per autonomous
+  action. Observability only (AGENTS.md §9).
+- **B6 — privacy tiers + provider routing** (M–L): every agent
+  declares `data_class = public | personal | sensitive`; with
+  `privacy_mode = "strict"`, any round touching a `sensitive` tool is
+  routed to a local-only provider and egress stays allow-listed.
+  Provider cascade with health checks + failover respecting the tiers.
+  The core self-hosted trust differentiator (§7-20 decides the default).
 
 ## 4. Engineering enablement (serves the pillars)
 
@@ -451,21 +445,26 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
-| **P0-1** | Persisted / incremental context compaction (§1.3) | §1 | Dev-session health: observed "compacts more and more each iteration" symptom; per-turn summarize cost grows with session length | M |
 | **P0-2** | Dev loop v1: HL1 + HL2 scoped grants + terminal `github_create_pr` node + `[blueprints]` skill ref + per-task `auto_create_draft_pr` (§2.3–2.4) | A | The harness working end-to-end in dev, behind human checkpoints | L |
 | **P0-3** | H2 @-mention context injection (§2.1) | A | User-controlled precise context; the biggest composer UX gap vs Kilo Code | M–L |
-| **P1-1** | Parallel independent sibling tool calls in a round (§1.3) | §1 | Wall-clock ÷ n on multi-tool rounds; mechanical, e2e net exists | S–M |
 | **P1-2** | Leftover e2e/scripts: `chat_context_rebuild_e2e.rs`, `scripts/verify-todo-widget.ts` | §1/A | Close the open follow-ups | S |
 | **P1-3** | HL5 checkpoint UI + HL3 run observability (§2.3) | A | Make runs legible and approvable in dev | M + S–M |
 | **P1-4** | Blueprint typed ports, phases 1–4 (§2.5) | A | Plug tools together with typed values; powers the dev-loop graphs | M |
-| **P1-5** | Finish the `nagent-llm` extract + decompose `chat_completions` (§1.2) | §4 | Cleaner seams for everything after | M |
 | **P1-6** | Webhook→runs drain + polling monitors + schedules in settings export + new input nodes (§2.6) | A/B | Autonomy beyond the daily loop | M |
+| **P1-7** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
+| **P1-8** | HL6 spec-first loop (§2.7) | A | Structured intake → approved spec → plan → tasks, each gate human | M–L |
+| **P1-9** | Server-side tool-arg validation against `parameters_schema` before dispatch (§1.3) | §1 | Anti-hallucinated args; generalizes the MCP `sanitize_args` pattern to every agent | S–M |
 | **P2-1** | Chat UX depth bundle: X2, X8, X9, A3, A6, C2, C4 (§3.1) | B | Depth in the main panels, S each | S×7 |
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
-| **P2-3** | Stock quote → Twelve Data (§3.2) | B | Removes the Cloudflare-gated Stooq path; adds indices | M |
 | **P2-4** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
 | **P2-5** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
 | **P2-6** | Config unification + maintainability bundle (§4.3) | §4 | Fewer files per knob; reviewable security policy | M |
+| **P2-7** | L2 daily proactive brief (§3.5) on top of P1-6 input nodes + scheduler | B | The assistant acts before being asked, safely | M |
+| **P2-8** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
+| **P2-9** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
+| **P2-10** | X10 scoped delegation `task_delegate` — read-only subtasks, fenced report (§3.5) | A/B | Safe first step of H6 subtask isolation | M |
+| **P2-11** | PM3 memory consolidation + X11 user profile (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
+| **P2-12** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
 | **P3-1** | HL4 eval suite through the product API | A | Measure the harness end-to-end | M–L |
 | **P3-2** | H6 heavy bets: browser automation / subtask isolation / semantic index | A | Flagged — operator picks (§7) | L |
 | **P3-3** | Breadth: HA/translate/maps/vision, X6 documents, N8 mobile, PWA, theme/settings housekeeping (§3.2–3.4) | B | Breadth once the core loops are solid | M each |
@@ -474,14 +473,17 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 ### 5.1 Focus order
 
 P0 first, in table order: the dev loop only works correctly end-to-end
-once P0-1 (long dev sessions stay healthy), P0-2 (intake → draft PR
-behind human checkpoints) and P0-3 (precise context injection) are in.
+once P0-2 (intake → draft PR behind human checkpoints) and P0-3
+(precise context injection) are in.
 
 The frontend TS migration (P2-5 / P3-4, §4.2) stays where it is: its
 reliability payoff is concentrated in **phase 0** (the `ui:check` CI
 gate) + **phase 3** (the wire-contract `types.ts`), *not* in converting
 all 89 legacy JS files, so it is not worth promoting ahead of the
 pillars. See the chiffrage in the operator thread.
+
+P1-7 (privacy tiers) is the trust foundation for the P2 autonomy
+items (L2 / L3 / X10): schedule it inside P1, not after.
 
 Out of scope by operator decision (2026-12-21): repo DX — Makefile
 dev-loop targets, CI gates (beyond the ones above), devcontainer,
@@ -526,6 +528,15 @@ nextest.
   replace; send-race = toast).
 - The LLM may write a skill only when the user explicitly asks, and
   `save_skill` allows no session-wide or permanent "always allow".
+- Autonomy stays inside the HL2 rails: writes never L3, `email_send`
+  always-ask, never an automatic push / merge / revert; every
+  autonomous action (run, schedule, webhook drain) is auditable and
+  revocable by the user.
+- With `privacy_mode = "strict"`, no `data_class = "sensitive"` payload
+  leaves the instance: local-only provider for such rounds, egress
+  allowlist unchanged.
+- Headless-ingested memory / project memory stays fenced and passes the
+  redaction scan (AGENTS.md §6).
 
 ## 7. Open decisions for the operator
 
@@ -572,6 +583,12 @@ nextest.
     narrow allowlisted exec (recommended) vs replace it with structured
     per-ecosystem runner tools (`cargo_test`, …) — safer and auditable
     but rigid per project type.
+19. `task_delegate` ceiling: read-only only (recommended) vs a subset
+    of write tools with per-call confirmation?
+20. `privacy_mode = "strict"` as the deployment default, or opt-in?
+21. Daily brief channel: chat bubble (recommended) vs email?
+22. A "quiet hours" window where only urgent reminders fire (scheduler
+    pause)?
 
 ## 8. Source plans and crosswalk
 
@@ -582,13 +599,13 @@ git history:
 
 | Source plan | Contributed here | Disposition (2026-12-14) |
 | --- | --- | --- |
-| `1790431966511` stock-quote-provider-replacement | pillar B integrations (§3.2, Twelve Data) | annex — keeps the EU candidate survey table |
+| `1790431966511` stock-quote-provider-replacement | pillar B integrations (§3.2, Twelve Data) | annex — keeps the EU candidate survey table; the replacement landed (P2-3, §0.1 anchor) |
 | `1791234616248` ux-feature-agent-catalog | pillar B chat UX depth (§3.1) + integrations + surface breadth | **deleted** — fully absorbed |
 | `1795942354379` tts-engine-alternatives | pillar B voice quality (§3.3) | annex — keeps requirements + full candidate table + risks |
 | `1796633920624` frontend-vue-typescript | §4.2 | annex — keeps target layout + binary prerequisites + code-volume/testing analysis |
 | `1796658886857` future-roadmap-product-architecture-autonomy | backbone: §0.1, §2.3 (HL1–HL5), §2.6, §3.1, §4.3, §4.4, §5, §6 | annex — keeps the measured baseline (surface, state, findings, trust model) |
 | `1796738091518` blueprints-typed-ports-tool-plugging | §2.5 | annex — keeps measured state anchors + test plan + risks |
-| `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §1.2 (B), §4.1 (D2), §3.3 (D2) | annex — keeps code anchors + seams table + phasing + open questions |
+| `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2); §1.2 (B) landed (P1-5, §0.1 anchor) | annex — keeps code anchors + seams table + phasing + open questions |
 | `1797897660000` x1-h2-chat-search-archive-project-map | — | **deleted** — fully absorbed |
 | `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H2/H6) | annex — keeps the context inventory + Kilo Code comparison table |
 | (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
