@@ -19,7 +19,13 @@ import { refreshExportMenuVisibility } from "/static/chat/session-export.js";
 import { chatSessionsReady } from "/static/chat/sessions.js";
 import { toWireMessages } from "/static/chat-fork-core.js";
 import { getTtsSettings, sanitizeForTts } from "/static/chat/tts.js";
-import { createLiveReasoningBlock, mountSettledReasoning } from "/static/chat/reasoning.js";
+import { createLiveReasoningBlock } from "/static/chat/reasoning.js";
+import {
+  appendTurnChild,
+  closeTextBlock,
+  currentTextBlock,
+  ensureTurnBlocks,
+} from "/static/chat/turn-blocks.js";
 import { getPlanMode } from "/static/chat/plan-mode.js";
 import { currentSandboxIdForSend } from "/static/sandboxes-view.js";
 import { clearContextUsage, setContextUsage } from "/static/chat/context-pill.js";
@@ -30,6 +36,7 @@ const appendNotice = (...a) => chatRuntime.deps.appendNotice(...a);
 const beginStream = (...a) => chatRuntime.deps.beginStream(...a);
 const streamElFor = (...a) => chatRuntime.deps.streamElFor(...a);
 const scheduleMarkdownRender = (...a) => chatRuntime.deps.scheduleMarkdownRender(...a);
+const applyMarkdownBlock = (...a) => chatRuntime.deps.applyMarkdownBlock(...a);
 const renderModelNotFoundIfApplicable = (...a) => chatRuntime.deps.renderModelNotFoundIfApplicable(...a);
 const maybeFetchLinkPreview = (...a) => chatRuntime.deps.maybeFetchLinkPreview(...a);
 const appendToolBubble = (...a) => chatRuntime.deps.appendToolBubble(...a);
@@ -123,6 +130,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
   const assistantEl = await streamElFor();
   if (!assistantEl) return;
   assistantEl.classList.add("chat-message--streaming");
+  const blocks = ensureTurnBlocks(assistantEl);
   const loader = document.createElement("span");
   loader.className = "chat-loader";
   loader.setAttribute("role", "status");
@@ -130,7 +138,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
   loader.innerHTML = '<span class="dot"></span>'
     + '<span class="dot"></span>'
     + '<span class="dot"></span>';
-  assistantEl.appendChild(loader);
+  blocks.appendChild(loader);
 
   const controller = new AbortController();
   chatRuntime.inflight = { controller, assistantEl, model, sessionId };
@@ -174,14 +182,8 @@ export async function streamReply(sessionId, userText, opts = {}) {
 
   let accumulated = "";
   let accumulatedReasoning = "";
-  // Per-round visible content: models whose template has no think
-  // channel narrate in the content channel between tool rounds. The
-  // rounds are kept apart so the finish path can move the narration
-  // into the reasoning pill and keep only the final round as the
-  // visible answer (matching the server-side split).
   const roundContents = [];
   let currentRound = "";
-  let reflowNarration = null;
   let savedServerMessageId = null;
 
   let reasoningTrace = null;
@@ -232,10 +234,26 @@ export async function streamReply(sessionId, userText, opts = {}) {
             continue;
           }
         }
+        if (currentEventName === "round") {
+          if (dataPayload) {
+            try {
+              const evt = JSON.parse(dataPayload.trim());
+              if (evt && evt.kind === "text" && typeof evt.text === "string") {
+                const block = currentTextBlock(assistantEl);
+                block._roundText = evt.text;
+                applyMarkdownBlock(block, evt.text);
+              }
+            } catch (e) {
+              console.warn("round frame parse failed:", e, dataPayload);
+            }
+          }
+          continue;
+        }
         if (currentEventName === "tool_call") {
           if (dataPayload) {
             try {
               const evt = JSON.parse(dataPayload.trim());
+              closeTextBlock(assistantEl);
               appendToolBubble(sessionId, evt, assistantEl);
               setStreamState({ text: `Working…`, cls: "connecting" });
             } catch (e) {
@@ -257,6 +275,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
             roundContents.push(currentRound);
             currentRound = "";
           }
+          closeTextBlock(assistantEl);
           continue;
         }
         if (currentEventName === "error") {
@@ -332,7 +351,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
             if (!reasoningTrace) {
               reasoningTrace = createLiveReasoningBlock(streamStartedAt);
               assistantEl._reasoningEl = reasoningTrace.el;
-              assistantEl.insertBefore(reasoningTrace.el, assistantEl.firstChild);
+              blocks.insertBefore(reasoningTrace.el, blocks.firstChild);
             }
             reasoningTrace.append(reasoningDelta);
             if (!streamingStarted) {
@@ -357,7 +376,9 @@ export async function streamReply(sessionId, userText, opts = {}) {
             }
             accumulated += contentDelta;
             currentRound += contentDelta;
-            scheduleMarkdownRender(assistantEl, () => accumulated);
+            const block = currentTextBlock(assistantEl);
+            block._roundText = currentRound;
+            scheduleMarkdownRender(block, () => block._roundText ?? "");
             scrollMessagesToBottom();
             if (tts) tts.feed(sanitizeForTts(contentDelta));
           }
@@ -369,40 +390,18 @@ export async function streamReply(sessionId, userText, opts = {}) {
         } catch (_e) {   }
       }
     }
+    if (currentRound.trim().length > 0) {
+      applyMarkdownBlock(currentTextBlock(assistantEl), currentRound);
+    }
     finalSource = accumulated;
     if (reasoningTrace) reasoningTrace.finish();
     if (currentRound.length > 0) {
       roundContents.push(currentRound);
       currentRound = "";
     }
-    // Narration-in-content models: rounds that ended with tool calls
-    // are thinking narration, not the answer. Move them into the
-    // reasoning pill and keep only the final round visible, so the
-    // live bubble matches what the server persists and what a reload
-    // renders.
-    if (
-      roundContents.length > 1 &&
-      (roundContents[roundContents.length - 1] ?? "").trim().length > 0
-    ) {
-      const narration = roundContents
-        .slice(0, -1)
-        .filter((r) => r.trim().length > 0)
-        .join("\n\n");
-      if (narration.trim().length > 0) {
-        const answer = roundContents[roundContents.length - 1];
-        const pill = mountSettledReasoning(
-          assistantEl,
-          narration,
-          Math.max(0, Date.now() - streamStartedAt),
-        );
-        if (pill) {
-          reflowNarration = narration;
-          finalSource = answer;
-          accumulated = answer;
-          assistantEl._reasoningEl = pill;
-          chatRuntime.deps.applyMarkdown?.(assistantEl, finalSource);
-        }
-      }
+    const lastRound = roundContents[roundContents.length - 1] ?? "";
+    if (roundContents.length > 1 && lastRound.trim().length > 0) {
+      finalSource = lastRound;
     }
     if (finalSource.length === 0 && accumulatedReasoning.length > 0) {
       finalSource = "[reasoning only — no answer received]";
@@ -410,26 +409,21 @@ export async function streamReply(sessionId, userText, opts = {}) {
       note.className = "chat-message__reasoning-only-note";
       note.textContent = finalSource;
       const reasoningEl = assistantEl.querySelector(".chat-message__reasoning");
-      assistantEl.insertBefore(note, reasoningEl);
+      blocks.insertBefore(note, reasoningEl ?? blocks.firstChild);
     }
     if (tts) tts.flush();
   } catch (e) {
     if (e?.name === "AbortError") {
-      // Settle the trace first so a cancelled turn never leaves the
-      // reasoning pill open as a wall of raw text, then keep the
-      // bubble's children (pill + tool trace) and mark the answer
-      // stopped instead of wiping them with textContent.
       if (reasoningTrace) reasoningTrace.settle();
       assistantEl.querySelector(".chat-message__tool-loading")?.remove();
       assistantEl.classList.remove("chat-message--tool-pending");
       if (accumulated) {
-        chatRuntime.deps.applyMarkdown?.(assistantEl, accumulated);
         finalSource = accumulated;
       } else {
         const note = document.createElement("p");
         note.className = "chat-message-stopped-note";
         note.textContent = "(stopped)";
-        assistantEl.appendChild(note);
+        appendTurnChild(assistantEl, note);
         finalSource = "(stopped)";
       }
       if (tts) tts.stopAll();
@@ -475,7 +469,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
       ts: Date.now(),
       model,
       version: 1,
-      reasoning: reflowNarration ?? (accumulatedReasoning ? accumulatedReasoning : undefined),
+      reasoning: accumulatedReasoning ? accumulatedReasoning : undefined,
       reasoningMs,
     });
     saveHistory(targetSessionId, h);

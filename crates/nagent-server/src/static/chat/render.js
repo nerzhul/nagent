@@ -125,12 +125,17 @@ function decorateCodeBlocks(root) {
   }
 }
 
+export function applyMarkdownBlock(blockEl, text) {
+  if (!blockEl) return;
+  blockEl._rawText = text;
+  blockEl.innerHTML = markdownToHtml(text);
+  decorateSafeLinks(blockEl);
+  decorateCodeBlocks(blockEl);
+  renderMathInDom(blockEl);
+}
+
 export function applyMarkdown(bubbleEl, text) {
-  bubbleEl._rawText = text;
-  bubbleEl.innerHTML = markdownToHtml(text);
-  decorateSafeLinks(bubbleEl);
-  decorateCodeBlocks(bubbleEl);
-  renderMathInDom(bubbleEl);
+  applyMarkdownBlock(bubbleEl, text);
   if (bubbleEl._replayBtn || bubbleEl.classList.contains("chat-message--markdown")) {
     ensureReplayButton(bubbleEl);
     refreshReplayButtonVisibility();
@@ -366,12 +371,13 @@ export async function regenerateLastAssistant() {
   }
 }
 
-export function scheduleMarkdownRender(bubbleEl, getText) {
-  if (bubbleEl.dataset.mdPending === "1") return;
-  bubbleEl.dataset.mdPending = "1";
+export function scheduleMarkdownRender(blockEl, getText) {
+  if (!blockEl) return;
+  if (blockEl.dataset.mdPending === "1") return;
+  blockEl.dataset.mdPending = "1";
   requestAnimationFrame(() => {
-    bubbleEl.dataset.mdPending = "0";
-    applyMarkdown(bubbleEl, getText());
+    blockEl.dataset.mdPending = "0";
+    applyMarkdownBlock(blockEl, getText());
   });
 }
 

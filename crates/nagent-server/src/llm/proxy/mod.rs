@@ -496,6 +496,7 @@ pub async fn chat_completions(
         chat_messages,
         chat_tool_events,
         chat_compactions,
+        chat_blocks,
     } = persistence::chat_store_handles(&app, user_id);
     persistence::persist_turn_user_message(
         &app,
@@ -667,6 +668,10 @@ pub async fn chat_completions(
             // P0-1 (consolidated plan §1.3): persist the compaction
             // summaries the funnels produce (migration 0042).
             chat_compactions,
+            // Chat turn timeline UI phase 4: persist the ordered
+            // block timeline of the final assistant turn (migration
+            // 0043).
+            chat_blocks,
             compact_requests: llm_state.compact_requests.clone(),
         })
         .await;

@@ -338,6 +338,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             ),
             tool_events: store.admin().chat_tool_events,
             compactions: store.admin().chat_compactions,
+            blocks: store.admin().chat_message_blocks,
             todo_store: Some(todo_store.clone()),
         }),
         _ => None,

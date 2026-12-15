@@ -297,6 +297,11 @@ pub struct ChatMessagesState {
     /// rebuild starts from the summary when a row exists; the UI keeps
     /// reading the full `chat_messages` history.
     pub compactions: nagent_db::chat_compactions::ChatCompactions,
+    /// Per-turn ordered block timeline (chat turn timeline UI, phase
+    /// 4, migration `0043`): `reasoning` / `text` / `tool` blocks per
+    /// assistant message, so a reload renders the inter-tool narration
+    /// exactly as the live stream showed it.
+    pub blocks: nagent_db::chat_message_blocks::ChatMessageBlocks,
     /// In-memory per-session `todo_write` checklist (consolidated
     /// plan P1-8, phase 4): `GET /v1/chat/session/:sid/todos` reads
     /// it for the chat todo strip and the inline checklist cards.

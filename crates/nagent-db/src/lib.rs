@@ -50,6 +50,7 @@
 
 pub mod blueprints;
 pub mod chat_compactions;
+pub mod chat_message_blocks;
 pub mod chat_messages;
 pub mod chat_sessions;
 pub mod chat_tool_events;
@@ -185,6 +186,7 @@ impl Db {
             chat_sessions: chat_sessions::ChatSessions::new(&self.pool),
             chat_messages: chat_messages::ChatMessages::new(&self.pool),
             chat_compactions: chat_compactions::ChatCompactions::new(&self.pool),
+            chat_message_blocks: chat_message_blocks::ChatMessageBlocks::new(&self.pool),
             chat_tool_events: chat_tool_events::ChatToolEvents::new(&self.pool),
             memories: memories::Memories::new(&self.pool),
             blueprints: blueprints::Blueprints::new(&self.pool),
@@ -436,6 +438,13 @@ impl UserDb {
         chat_compactions::ChatCompactions::new(&self.inner.pool).for_user(self.user_id)
     }
 
+    /// Scoped turn-timeline blocks (chat turn timeline UI, phase 4,
+    /// migration `0043`): `replace_for_message` / `list_for_session`
+    /// filter by `user_id` automatically.
+    pub fn chat_message_blocks(&self) -> chat_message_blocks::ScopedChatMessageBlocks {
+        chat_message_blocks::ChatMessageBlocks::new(&self.inner.pool).for_user(self.user_id)
+    }
+
     /// Scoped chat tool events: every per-row method filters by
     /// `user_id` automatically (migration `0032`).
     pub fn chat_tool_events(&self) -> chat_tool_events::ScopedChatToolEvents {
@@ -605,6 +614,7 @@ pub struct AdminDb {
     pub chat_sessions: chat_sessions::ChatSessions,
     pub chat_messages: chat_messages::ChatMessages,
     pub chat_compactions: chat_compactions::ChatCompactions,
+    pub chat_message_blocks: chat_message_blocks::ChatMessageBlocks,
     pub chat_tool_events: chat_tool_events::ChatToolEvents,
     pub memories: memories::Memories,
     pub blueprints: blueprints::Blueprints,
@@ -637,6 +647,7 @@ impl AdminDb {
             chat_sessions: chat_sessions::ChatSessions::new(pool),
             chat_messages: chat_messages::ChatMessages::new(pool),
             chat_compactions: chat_compactions::ChatCompactions::new(pool),
+            chat_message_blocks: chat_message_blocks::ChatMessageBlocks::new(pool),
             chat_tool_events: chat_tool_events::ChatToolEvents::new(pool),
             memories: memories::Memories::new(pool),
             blueprints: blueprints::Blueprints::new(pool),

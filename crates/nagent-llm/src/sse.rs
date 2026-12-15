@@ -377,21 +377,43 @@ fn parse_sse_frame(raw: &str) -> SseEvent {
     }
 }
 
-pub fn sse_tool_call_event(id: &str, name: &str, arguments: &str, index: u32) -> String {
+pub fn sse_tool_call_event(id: &str, name: &str, arguments: &str, round: u32) -> String {
     // `arguments` may be partial JSON if the model split the call
     // across SSE chunks — we forward what we have at the moment we
     // decide to dispatch. The browser is the only consumer of this
     // event for the live bubble; the LLM gets the full arguments
-    // through the next round's request body.
+    // through the next round's request body. `round` is the 1-based
+    // round number — the same numbering the `round` frames carry
+    // (chat turn timeline UI, phase 5).
     let args_value: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
     let payload = json!({
         "id": id,
         "name": name,
         "args": args_value,
         "arguments_raw": arguments,
-        "index": index,
+        "round": round,
     });
     format!("event: tool_call\ndata: {payload}\n\n")
+}
+
+/// Round boundary frame (chat turn timeline UI, phase 5): the
+/// server's authoritative per-round text, emitted at each round
+/// boundary in addition to the streamed deltas. `kind` is `text` or
+/// `reasoning`; `index` is the 1-based round number — the same
+/// numbering the `tool_call` frames carry in their `round` field.
+///
+/// The live bubble commits its text blocks from these frames, so the
+/// strings it renders and the persisted `chat_message_blocks` rows
+/// carry the same text by construction (the client/server split that
+/// produced `c7717a3` cannot drift again). Old clients ignore unknown
+/// event names.
+pub fn sse_round_event(index: u32, kind: &str, text: &str) -> String {
+    let payload = json!({
+        "index": index,
+        "kind": kind,
+        "text": text,
+    });
+    format!("event: round\ndata: {payload}\n\n")
 }
 
 /// `duration_ms` is the wall-clock time spent inside `Agent::invoke`, or
@@ -746,6 +768,38 @@ data: [DONE]
             payload["duration_ms"].is_null(),
             "a refused call ran nothing and must not claim a duration"
         );
+    }
+
+    #[test]
+    fn round_frame_serializes_index_kind_text() {
+        let frame = sse_round_event(2, "text", "Voici la réponse.");
+        assert!(frame.starts_with("event: round\n"), "{frame}");
+        let data = frame.strip_prefix("event: round\n").unwrap();
+        let data = data.strip_prefix("data: ").unwrap().trim();
+        let v: Value = serde_json::from_str(data).unwrap();
+        assert_eq!(v["index"], 2);
+        assert_eq!(v["kind"], "text");
+        assert_eq!(v["text"], "Voici la réponse.");
+    }
+
+    #[test]
+    fn round_frame_escapes_the_text_payload() {
+        let frame = sse_round_event(1, "reasoning", "ligne\navec saut");
+        let data = frame.split("data: ").nth(1).unwrap().trim();
+        let v: Value = serde_json::from_str(data).unwrap();
+        assert_eq!(v["kind"], "reasoning");
+        assert_eq!(v["text"], "ligne\navec saut");
+    }
+
+    #[test]
+    fn tool_call_frame_carries_the_round_field() {
+        let frame = sse_tool_call_event("call_1", "web_fetch", "{}", 3);
+        assert!(frame.starts_with("event: tool_call\n"), "{frame}");
+        let data = frame.split("data: ").nth(1).unwrap().trim();
+        let v: Value = serde_json::from_str(data).unwrap();
+        assert_eq!(v["id"], "call_1");
+        assert_eq!(v["round"], 3);
+        assert!(v.get("index").is_none(), "the old `index` field is gone");
     }
 
     #[test]

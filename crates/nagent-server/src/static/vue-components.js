@@ -234,6 +234,81 @@ export const ToolsFooter = {
     </details>`,
 };
 
+export const ToolCard = {
+  props: {
+    card: { type: Object, required: true },
+  },
+  data() {
+    return { expanded: false };
+  },
+  methods: {
+    toggleOpen() {
+      const root = this.$el;
+      if (!root) return;
+      root.dataset.open = root.dataset.open === "1" ? "0" : "1";
+    },
+  },
+  computed: {
+    argsJson() {
+      try {
+        return JSON.stringify(this.card.args ?? {}, null, 2);
+      } catch (_e) {
+        return String(this.card.args ?? "");
+      }
+    },
+    resultText() {
+      return String(this.card.result ?? "");
+    },
+    resultClipped() {
+      const t = this.resultText;
+      if (t.length > 2048) return true;
+      return t.split("\n").length > 40;
+    },
+    resultPreview() {
+      const t = this.resultText;
+      if (!this.resultClipped || this.expanded) return t;
+      const lines = t.split("\n");
+      let out = lines.length > 40 ? lines.slice(0, 40).join("\n") : t;
+      if (out.length > 2048) out = out.slice(0, 2048);
+      return out;
+    },
+    stateMark() {
+      const s = this.card.state;
+      if (s === "approved" || s === "approved-always" || s === "approved-permanent") {
+        return "✓";
+      }
+      if (s === "errored") return "✗";
+      if (s === "denied") return "✕";
+      if (s === "dropped" || s === "cancelled") return "⏸";
+      if (s === "needs-approval") return "⚠";
+      return "";
+    },
+  },
+  template: `
+    <div class="chat-tool-card" :data-tool-id="card.id" :data-state="card.state">
+      <div class="chat-tool-card__header" @click="toggleOpen">
+        <span class="chat-tool-card__spinner" v-if="card.state === 'pending'"></span>
+        <span class="chat-tool-card__icon" v-if="card.iconSvg" v-html="card.iconSvg"></span>
+        <span class="chat-tool-card__emoji" v-else>{{ card.icon }}</span>
+        <code class="chat-tool-card__name">{{ card.name }}</code>
+        <span class="chat-tool-card__duration" v-if="card.duration">{{ card.duration }}</span>
+        <span class="chat-tool-card__caption">{{ card.caption }}</span>
+        <span class="chat-tool-card__mark" v-if="stateMark">{{ stateMark }}</span>
+        <span class="chat-tool-card__chev">›</span>
+      </div>
+      <div class="chat-tool-card__body">
+        <details class="chat-tool-card__args">
+          <summary>Arguments</summary>
+          <pre>{{ argsJson }}</pre>
+        </details>
+        <pre class="chat-tool-card__result">{{ resultPreview }}</pre>
+        <button type="button" class="chat-tool-card__more"
+                v-if="resultClipped && !expanded"
+                @click.stop="expanded = true">Show more</button>
+      </div>
+    </div>`,
+};
+
 export const ApprovalCard = {
   props: {
     toolCallId: { type: String, required: true },
@@ -959,6 +1034,24 @@ export function mountToolEntry(el, entry) {
     el,
     update(patch) {
       Object.assign(state.entry, patch);
+    },
+    unmount() {
+      app.unmount();
+    },
+  };
+}
+
+export function mountToolCard(el, card) {
+  if (!el) return null;
+  const state = reactive({ card: { ...card } });
+  const app = createApp({
+    setup: () => () => h(ToolCard, { card: state.card }),
+  });
+  app.mount(el);
+  return {
+    el,
+    update(patch) {
+      Object.assign(state.card, patch);
     },
     unmount() {
       app.unmount();

@@ -15,9 +15,11 @@ import {
   sanitizeDenyReason,
   formatToolDuration,
   toolIcon,
+  toolIconSvg,
 } from "/static/chat/text.js";
 import { renderStoryPreviewCard } from "/static/chat/slash.js";
-import { mountToolEntry } from "/static/vue-components.js";
+import { mountToolCard } from "/static/vue-components.js";
+import { appendTurnChild, ensureTurnBlocks } from "/static/chat/turn-blocks.js";
 
 const setStreamState = (...a) => chatRuntime.deps.setStreamState(...a);
 const enqueueTurn = (...a) => chatRuntime.deps.enqueueTurn(...a);
@@ -243,12 +245,7 @@ export function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, 
   );
   assistantEl._approvalCards.push(card);
 
-  const replayBtn = assistantEl.querySelector(".chat-message-replay");
-  if (replayBtn) {
-    assistantEl.insertBefore(card, replayBtn);
-  } else {
-    assistantEl.appendChild(card);
-  }
+  appendTurnChild(assistantEl, card);
   return card;
 }
 
@@ -339,8 +336,62 @@ export function describeTool(name, args, resultSummary) {
     return word ? `Definition: ${word}` : "Definition";
   }
   if (name === "get_stock_quote") {
-    const sym = args && typeof args === "object" ? args.symbol : null;
+    const sym = args && typeof args === "object"
+      ? (args.ticker ?? args.symbol)
+      : null;
     return sym ? `Quote: ${sym}` : "Stock quote";
+  }
+  if (name === "local_read_file") {
+    const path = args && typeof args === "object" ? args.path : null;
+    if (path) {
+      const offset = args.offset;
+      const limit = args.limit;
+      const window =
+        Number.isInteger(offset) && Number.isInteger(limit)
+          ? `:${offset}-${offset + limit}`
+          : "";
+      return `Read ${path}${window}`;
+    }
+    return "Read a file";
+  }
+  if (name === "local_write_file" || name === "local_edit_file"
+      || name === "local_delete_file") {
+    const path = args && typeof args === "object" ? args.path : null;
+    const verb = name === "local_write_file" ? "Write"
+      : name === "local_edit_file" ? "Edit" : "Delete";
+    return path ? `${verb} ${path}` : "File operation";
+  }
+  if (name === "local_grep") {
+    const pattern = args && typeof args === "object" ? args.pattern : null;
+    const root = args && typeof args === "object" ? args.root : null;
+    if (pattern) {
+      return `Grep "${pattern}"${root ? ` in ${root}` : ""}`;
+    }
+    return "Search file contents";
+  }
+  if (name === "local_find_file") {
+    const pattern = args && typeof args === "object" ? args.pattern : null;
+    return pattern ? `Find "${pattern}"` : "Find files";
+  }
+  if (name === "local_list_files") {
+    const root = args && typeof args === "object" ? args.root : null;
+    return root ? `List ${root}` : "List files";
+  }
+  if (name === "local_exec") {
+    const command = args && typeof args === "object" ? args.command : null;
+    if (Array.isArray(command)) return `Exec: ${command.join(" ")}`;
+    return command ? `Exec: ${command}` : "Run a command";
+  }
+  if (name === "search_tools") {
+    const query = args && typeof args === "object" ? args.query : null;
+    return query ? `Search tools: "${query}"` : "Tool catalog search";
+  }
+  if (name.startsWith("github_")) {
+    const verb = name.slice("github_".length).replace(/_/g, " ");
+    const path = args && typeof args === "object"
+      ? (args.path ?? args.file ?? null)
+      : null;
+    return path ? `GitHub ${verb}: ${path}` : `GitHub ${verb}`;
   }
   if (name === "x_timeline") {
     return "X timeline (following)";
@@ -354,82 +405,67 @@ export function describeTool(name, args, resultSummary) {
   return name || "Tool";
 }
 
-export function ensureToolsFooter(assistantEl) {
+function ensureToolsChip(assistantEl) {
   if (!assistantEl) return null;
-  let footer = assistantEl._toolsFooterEl;
-  if (footer && footer.isConnected) return footer;
-  footer = document.createElement("details");
-  footer.className = "chat-message__tools-summary";
-  footer.open = false;
-  const summary = document.createElement("summary");
-  const icon = document.createElement("span");
-  icon.className = "chat-message__tools-icon";
-  icon.textContent = "\u{1F6E0}";
-  const label = document.createElement("span");
-  label.className = "chat-message__tools-label";
-  label.textContent = "Tools used";
-  const status = document.createElement("span");
-  status.className = "chat-message__tools-status";
-  status.textContent = "…";
-  summary.appendChild(icon);
-  summary.appendChild(label);
-  summary.appendChild(status);
-  footer.appendChild(summary);
-  const list = document.createElement("div");
-  list.className = "chat-message__tools-list";
-  footer.appendChild(list);
-  const replayBtn = assistantEl.querySelector(".chat-message-replay");
-  if (replayBtn) {
-    assistantEl.insertBefore(footer, replayBtn);
-  } else {
-    assistantEl.appendChild(footer);
-  }
-  assistantEl._toolsFooterEl = footer;
-  footer._listEl = list;
-  return footer;
+  let chip = assistantEl._toolsChipEl;
+  if (chip && chip.isConnected) return chip;
+  const blocks = ensureTurnBlocks(assistantEl);
+  chip = document.createElement("div");
+  chip.className = "chat-turn-tools";
+  chip.setAttribute("role", "button");
+  chip.tabIndex = 0;
+  chip.innerHTML = '<span class="chat-turn-tools__icon">\u{1F6E0}</span>'
+    + '<span class="chat-turn-tools__count">0 tools</span>'
+    + '<span class="chat-turn-tools__chev">\u25be</span>';
+  chip.addEventListener("click", () => toggleAllToolCards(assistantEl));
+  blocks.insertBefore(chip, blocks.firstChild);
+  assistantEl._toolsChipEl = chip;
+  return chip;
 }
 
-export function updateToolsSummaryLabel(footer) {
-  if (!footer) return;
-  const list = footer._listEl;
-  const entries = list ? list.querySelectorAll(".chat-message__tool-entry") : [];
-  let pending = 0;
-  entries.forEach((entry) => {
-    if (entry.dataset.state === "needs-approval" || entry.dataset.state === "pending") {
-      pending += 1;
-    }
+function toggleAllToolCards(assistantEl) {
+  if (!assistantEl) return;
+  const cards = assistantEl.querySelectorAll(".chat-tool-card");
+  let anyClosed = false;
+  cards.forEach((c) => {
+    if (c.dataset.open !== "1") anyClosed = true;
   });
-  const label = footer.querySelector(".chat-message__tools-label");
-  const status = footer.querySelector(".chat-message__tools-status");
-  const count = entries.length;
-  if (label) {
-    label.textContent = count <= 1
-      ? "1 tool used"
-      : `${count} tools used`;
+  cards.forEach((c) => {
+    c.dataset.open = anyClosed ? "1" : "0";
+  });
+}
+
+function updateToolsChip(assistantEl) {
+  const chip = assistantEl?._toolsChipEl;
+  if (!chip || !chip.isConnected) return;
+  const hosts = assistantEl.querySelectorAll(".chat-tool-card-host[data-tool-id]");
+  const countEl = chip.querySelector(".chat-turn-tools__count");
+  if (countEl) {
+    countEl.textContent = hosts.length <= 1
+      ? `${hosts.length} tool`
+      : `${hosts.length} tools`;
   }
-  if (status) {
-    status.textContent = pending > 0
-      ? `· ${pending} awaiting approval`
-      : (count > 0 ? "✓" : "…");
-  }
+  const waiting = assistantEl.querySelectorAll(
+    '.chat-tool-card[data-state="needs-approval"]',
+  ).length;
+  chip.classList.toggle("chat-turn-tools--waiting", waiting > 0);
 }
 
 export function appendToolBubble(
   sessionId,
-  { id, name, args, index },
+  { id, name, args, round },
   assistantEl,
 ) {
   if (assistantEl && id) {
     const existing = assistantEl.querySelector(
-      `.chat-tool-entry-host[data-tool-id="${CSS.escape(id)}"]`,
+      `.chat-tool-card-host[data-tool-id="${CSS.escape(id)}"]`,
     );
     if (existing) return existing;
   }
-  const footer = ensureToolsFooter(assistantEl);
-  const list = footer ? footer._listEl : null;
+  ensureToolsChip(assistantEl);
   const host = document.createElement("div");
-  host.className = "chat-tool-entry-host";
-  const view = mountToolEntry(host, {
+  host.className = "chat-tool-card-host";
+  const view = mountToolCard(host, {
     id,
     name,
     args: args ?? {},
@@ -437,6 +473,7 @@ export function appendToolBubble(
     caption: describeTool(name, args),
     result: "…",
     icon: toolIcon(name),
+    iconSvg: toolIconSvg(name),
     duration: null,
   });
   const entry = view ? host : null;
@@ -444,29 +481,16 @@ export function appendToolBubble(
   entry.dataset.toolId = id;
   entry.dataset.toolName = name;
 
-  if (list) {
-    list.appendChild(entry);
-  } else if (assistantEl) {
-    const replayBtn = assistantEl.querySelector(".chat-message-replay");
-    if (replayBtn) {
-      assistantEl.insertBefore(entry, replayBtn);
-    } else {
-      assistantEl.appendChild(entry);
-    }
+  if (assistantEl) {
+    appendTurnChild(assistantEl, entry);
   } else {
     messagesEl().appendChild(entry);
   }
   entry._view = view;
   entry._args = args ?? {};
 
-  if (assistantEl && !assistantEl._toolUsageEls) {
-    assistantEl._toolUsageEls = [];
-  }
-  if (assistantEl) {
-    assistantEl._toolUsageEls.push(entry);
-  }
   scrollMessagesToBottom();
-  updateToolsSummaryLabel(footer);
+  updateToolsChip(assistantEl);
 
   const inf = inflight();
   if (sessionId && assistantEl?.classList?.contains("chat-assistant")
@@ -597,8 +621,7 @@ export function resolveToolBubble(
         console.warn("story preview render failed:", e);
       }
     }
-    const footer = entry?.closest(".chat-message__tools-summary");
-    updateToolsSummaryLabel(footer);
+    updateToolsChip(findAssistantBubble(entry));
   }
   syncToolResultToRecord(id, {
     name: name || "",
@@ -677,15 +700,18 @@ export function sendPermissionDecision(toolCallId, toolName, kind, reason = null
   } else return;
 
   const entry = messagesEl().querySelector(
-    `.chat-tool-entry-host[data-tool-id="${CSS.escape(toolCallId)}"]`,
+    `.chat-tool-card-host[data-tool-id="${CSS.escape(toolCallId)}"]`,
   );
   if (entry) {
+    const decidedState = kind === "deny" ? "denied"
+      : kind === "always" ? "approved-always"
+      : kind === "permanent" ? "approved-permanent" : "approved";
     entry.dataset.decision = kind === "allow" ? "allow"
       : kind === "always" ? "always"
       : kind === "permanent" ? "permanent" : "deny";
-    entry.dataset.state = kind === "deny" ? "denied"
-      : kind === "always" ? "approved-always"
-      : kind === "permanent" ? "approved-permanent" : "approved";
+    entry._view?.update({ state: decidedState });
+    const card = entry.querySelector(".chat-tool-card");
+    if (card) card.dataset.state = decidedState;
   }
 
   setApprovalCardState(toolCallId, kind, toolName, reason);
@@ -719,12 +745,16 @@ export function applyRoundPaused(evt) {
   );
   if (streamingAssistant) {
     streamingAssistant
-      .querySelectorAll('.chat-message__tool-entry[data-state="pending"]')
-      .forEach((entry) => {
-        entry.dataset.state = "cancelled";
-        entry._view?.update({ state: "cancelled", caption: "⏸ interrompu (round en pause)" });
+      .querySelectorAll('.chat-tool-card[data-state="pending"]')
+      .forEach((card) => {
+        card.dataset.state = "cancelled";
+        const host = card.closest(".chat-tool-card-host");
+        host?._view?.update({
+          state: "cancelled",
+          caption: "⏸ interrompu (round en pause)",
+        });
       });
-    updateToolsSummaryLabel(streamingAssistant._toolsFooterEl);
+    updateToolsChip(streamingAssistant);
   }
 
   const assistantEl = messagesEl().querySelector(
@@ -757,8 +787,7 @@ export function clearRoundPaused() {
 export function renderWeatherWidget(parentEl, data, mode) {
   if (!parentEl || !messagesEl().contains(parentEl)) return null;
 
-  const details = parentEl.closest(".chat-tool-entry-host")
-    || parentEl.closest("details.chat-message__tool-entry")
+  const details = parentEl.closest(".chat-tool-card-host")
     || parentEl.closest(".chat-tool-bubble");
   const assistantEl = details?.parentElement?.closest(".chat-assistant");
   if (!assistantEl) {
@@ -770,11 +799,10 @@ export function renderWeatherWidget(parentEl, data, mode) {
   const card = buildWeatherCard(data, mode);
   if (!card) return null;
 
-  const replayBtn = assistantEl.querySelector(".chat-message-replay");
-  if (replayBtn) {
-    assistantEl.insertBefore(card, replayBtn);
+  if (details && details.parentElement?.classList?.contains("turn-blocks")) {
+    details.parentElement.insertBefore(card, details.nextSibling);
   } else {
-    assistantEl.appendChild(card);
+    appendTurnChild(assistantEl, card);
   }
 
   if (!assistantEl._weatherCards) assistantEl._weatherCards = [];
@@ -939,15 +967,15 @@ export function setAssistantToolPending(assistantEl, loading) {
     const reasoning = assistantEl.querySelector(".chat-message__reasoning");
     if (reasoning) reasoning.open = false;
     if (placeholder) return;
-    assistantEl.classList.add("chat-message--tool-pending");
-    const el = document.createElement("div");
-    el.className = "chat-message__tool-loading";
-    el.textContent = "Preparing the response\u2026";
-    assistantEl.appendChild(el);
+  assistantEl.classList.add("chat-message--tool-pending");
+  const el = document.createElement("div");
+  el.className = "chat-message__tool-loading";
+  el.textContent = "Preparing the response…";
+  appendTurnChild(assistantEl, el);
 
-    assistantEl._toolLoadingEl = el;
-    return;
-  }
+  assistantEl._toolLoadingEl = el;
+  return;
+}
   assistantEl.classList.remove("chat-message--tool-pending");
   if (placeholder) placeholder.remove();
   assistantEl._toolLoadingEl = null;
@@ -978,26 +1006,26 @@ export function finalizeAssistantForToolResult(toolBubble, assistantEl) {
 
   assistantEl.classList.add("chat-message--widget-only");
 
+  const blocks = ensureTurnBlocks(assistantEl);
   const keep = new Set();
-  for (const child of Array.from(assistantEl.children)) {
-    if (child.classList?.contains("chat-tool-entry-host")
-        || child.classList?.contains("chat-weather-card")
-        || child.classList?.contains("chat-message-replay")) {
+  for (const child of Array.from(blocks.children)) {
+    if (child.classList?.contains("chat-tool-card-host")
+        || child.classList?.contains("chat-weather-card")) {
       keep.add(child);
     }
   }
-  for (const child of Array.from(assistantEl.children)) {
-    if (!keep.has(child)) assistantEl.removeChild(child);
+  for (const child of Array.from(blocks.children)) {
+    if (!keep.has(child)) child.remove();
   }
   const hint = document.createElement("span");
   hint.className = "chat-message__weather-hint";
   hint.textContent = "\u{1F324} Details below.";
 
   const card = assistantEl.querySelector(".chat-weather-card");
-  if (card) {
-    assistantEl.insertBefore(hint, card);
+  if (card && card.parentElement === blocks) {
+    blocks.insertBefore(hint, card);
   } else {
-    assistantEl.appendChild(hint);
+    blocks.appendChild(hint);
   }
   scrollMessagesToBottom();
 }

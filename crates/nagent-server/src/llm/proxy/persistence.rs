@@ -23,6 +23,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use nagent_db::chat_compactions::ScopedChatCompactions;
+use nagent_db::chat_message_blocks::ScopedChatMessageBlocks;
 use nagent_db::chat_messages::ScopedChatMessages;
 use nagent_db::chat_tool_events::ScopedChatToolEvents;
 
@@ -34,6 +35,7 @@ pub(super) struct ChatStoreHandles {
     pub chat_messages: Option<ScopedChatMessages>,
     pub chat_tool_events: Option<ScopedChatToolEvents>,
     pub chat_compactions: Option<ScopedChatCompactions>,
+    pub chat_blocks: Option<ScopedChatMessageBlocks>,
 }
 
 /// Build the scoped handles for `user_id` (all `None` on the
@@ -74,10 +76,21 @@ pub(super) fn chat_store_handles(app: &AppState, user_id: Uuid) -> ChatStoreHand
     } else {
         None
     };
+    // Chat turn timeline UI phase 4: scoped turn-timeline blocks
+    // (migration 0043). The tool loop writes the ordered block
+    // sequence of every persisted assistant turn here.
+    let chat_blocks = if user_id != uuid::Uuid::nil() {
+        app.chat_messages
+            .as_ref()
+            .map(|cm| cm.blocks.for_user(user_id))
+    } else {
+        None
+    };
     ChatStoreHandles {
         chat_messages,
         chat_tool_events,
         chat_compactions,
+        chat_blocks,
     }
 }
 

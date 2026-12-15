@@ -6,6 +6,7 @@ import {
   Markdown,
   ReasoningDetails,
   ToolsFooter,
+  ToolCard,
   ApprovalCard,
   MessageActions,
   EditMessageForm,
@@ -18,7 +19,7 @@ import {
   buildWeatherCard,
 } from "/static/chat/tools.js";
 import { renderStoryPreviewCard } from "/static/chat/slash.js";
-import { toolIcon, detectWeatherMode, formatToolDuration } from "/static/chat/text.js";
+import { toolIcon, toolIconSvg, detectWeatherMode, formatToolDuration } from "/static/chat/text.js";
 
 let hostEl = null;
 let savedVoiceGraph = null;
@@ -74,6 +75,35 @@ function decisionResult(name, kind) {
   if (kind === "always") return { text: `✓ Always allow \`${name}\` for this session`, cls: "chat-approval-card__result--always" };
   if (kind === "permanent") return { text: `✓ Always allow \`${name}\` — revocable in Settings → Tools`, cls: "chat-approval-card__result--forever" };
   return { text: "✕ Action denied", cls: "chat-approval-card__result--deny" };
+}
+
+function hasBlocks(m) {
+  return Array.isArray(m.blocks) && m.blocks.length > 0;
+}
+
+function blockText(b) {
+  return typeof b?.payload === "string" ? b.payload : "";
+}
+
+function toolCardFor(m, b) {
+  const id = b?.payload && typeof b.payload === "object"
+    ? (b.payload.tool_call_id || "")
+    : "";
+  const entry = id ? toolEntries(m).find((e) => e.id === id) : null;
+  if (entry) {
+    return { ...entry, iconSvg: toolIconSvg(entry.name) };
+  }
+  return {
+    id,
+    name: "tool",
+    args: {},
+    state: "pending",
+    caption: "",
+    result: "",
+    icon: toolIcon(""),
+    iconSvg: null,
+    duration: null,
+  };
 }
 
 function approvalCards(m) {
@@ -200,6 +230,7 @@ const MessagesView = {
     Markdown,
     ReasoningDetails,
     ToolsFooter,
+    ToolCard,
     ApprovalCard,
     MessageActions,
     EditMessageForm,
@@ -270,6 +301,9 @@ const MessagesView = {
       copiedId,
       copiedOk,
       toolEntries,
+      hasBlocks,
+      blockText,
+      toolCardFor,
       approvalCards,
       weatherWidgets,
       todoWidgets,
@@ -288,10 +322,20 @@ const MessagesView = {
          :data-model="m.role === 'assistant' && m.model ? m.model : null">
       <EditMessageForm v-if="m.editing" :message-id="m.id" :initial="m.content || ''" :error="m.editError || ''" />
       <template v-else>
-        <ReasoningDetails v-if="m.role === 'assistant' && m.reasoning"
-                          :text="m.reasoning" :duration-ms="m.reasoningMs ?? null" />
-        <Markdown v-if="m.role === 'assistant'" :source="m.content || ''" />
-        <template v-else>{{ m.content }}</template>
+        <div v-if="m.role === 'assistant' && hasBlocks(m)" class="turn-blocks">
+          <template v-for="(b, bi) in m.blocks" :key="'b' + bi">
+            <ReasoningDetails v-if="b.kind === 'reasoning'"
+                              :text="blockText(b)" :duration-ms="null" />
+            <Markdown v-else-if="b.kind === 'text'" :source="blockText(b)" />
+            <ToolCard v-else-if="b.kind === 'tool'" :card="toolCardFor(m, b)" />
+          </template>
+        </div>
+        <template v-else>
+          <ReasoningDetails v-if="m.role === 'assistant' && m.reasoning"
+                            :text="m.reasoning" :duration-ms="m.reasoningMs ?? null" />
+          <Markdown v-if="m.role === 'assistant'" :source="m.content || ''" />
+          <template v-else>{{ m.content }}</template>
+        </template>
         <AttachmentsTray v-if="m.attachments?.length" :attachments="m.attachments" />
         <span v-if="m.role === 'user' && isLastUser(m) && store.chat.paused"
               class="chat-message-paused-pill"
@@ -300,7 +344,7 @@ const MessagesView = {
                          :preview="m.linkPreview"
                          :url="safeHttpsUrl(m.linkPreview.final_url || m.linkPreview.url) || ''" />
         <template v-if="m.role === 'assistant'">
-          <ToolsFooter v-if="toolEntries(m).length > 0" :entries="toolEntries(m)" />
+          <ToolsFooter v-if="!hasBlocks(m) && toolEntries(m).length > 0" :entries="toolEntries(m)" />
           <ApprovalCard v-for="c in approvalCards(m)" :key="c.toolCallId" v-bind="c" />
           <WeatherCard v-for="(w, i) in weatherWidgets(m)" :key="'w' + i" :data="w.data" :mode="w.mode" />
           <TodoCard v-for="(w, i) in todoWidgets(m)" :key="'todo' + i" :data="w.data" />

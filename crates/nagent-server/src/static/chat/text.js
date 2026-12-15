@@ -221,6 +221,68 @@ export const TOOL_ICON = {
 export function toolIcon(name) {
   return TOOL_ICON[name] || "\u{1F6E0}";
 }
+const ICON_SVG_OPEN =
+  '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" '
+  + 'stroke="currentColor" stroke-width="1.3" stroke-linecap="round" '
+  + 'stroke-linejoin="round" aria-hidden="true">';
+const ICON_SVG_CLOSE = "</svg>";
+export const TOOL_ICON_SVG = {
+  local_read_file:
+    ICON_SVG_OPEN
+    + '<rect x="3.4" y="1.9" width="9.2" height="12.2" rx="1.3"/>'
+    + '<line x1="5.6" y1="5.4" x2="10.4" y2="5.4"/>'
+    + '<line x1="5.6" y1="7.8" x2="10.4" y2="7.8"/>'
+    + '<line x1="5.6" y1="10.2" x2="8.4" y2="10.2"/>'
+    + ICON_SVG_CLOSE,
+  local_write_file:
+    ICON_SVG_OPEN
+    + '<rect x="3.4" y="1.9" width="9.2" height="12.2" rx="1.3"/>'
+    + '<line x1="5.6" y1="6" x2="10.4" y2="6"/>'
+    + '<line x1="5.6" y1="8.6" x2="8.4" y2="8.6"/>'
+    + '<path d="M9.2 12.6l4-4"/>'
+    + ICON_SVG_CLOSE,
+  local_grep:
+    ICON_SVG_OPEN
+    + '<circle cx="7" cy="7" r="4"/>'
+    + '<line x1="10" y1="10" x2="13.5" y2="13.5"/>'
+    + '<line x1="5.2" y1="6" x2="8.8" y2="6"/>'
+    + '<line x1="5.2" y1="8.2" x2="8.8" y2="8.2"/>'
+    + ICON_SVG_CLOSE,
+  local_find_file:
+    ICON_SVG_OPEN
+    + '<circle cx="7" cy="7" r="4"/>'
+    + '<line x1="10" y1="10" x2="13.5" y2="13.5"/>'
+    + ICON_SVG_CLOSE,
+  local_list_files:
+    ICON_SVG_OPEN
+    + '<line x1="6" y1="4" x2="13" y2="4"/>'
+    + '<line x1="6" y1="8" x2="13" y2="8"/>'
+    + '<line x1="6" y1="12" x2="13" y2="12"/>'
+    + '<circle cx="3.2" cy="4" r="0.9" fill="currentColor" stroke="none"/>'
+    + '<circle cx="3.2" cy="8" r="0.9" fill="currentColor" stroke="none"/>'
+    + '<circle cx="3.2" cy="12" r="0.9" fill="currentColor" stroke="none"/>'
+    + ICON_SVG_CLOSE,
+  local_exec:
+    ICON_SVG_OPEN
+    + '<rect x="1.9" y="2.6" width="12.2" height="10.8" rx="1.4"/>'
+    + '<path d="M4.6 6l2.4 2-2.4 2"/>'
+    + '<line x1="8.4" y1="10.2" x2="11.4" y2="10.2"/>'
+    + ICON_SVG_CLOSE,
+  search_tools:
+    ICON_SVG_OPEN
+    + '<circle cx="7" cy="7" r="4"/>'
+    + '<line x1="10" y1="10" x2="13.5" y2="13.5"/>'
+    + ICON_SVG_CLOSE,
+  web_fetch:
+    ICON_SVG_OPEN
+    + '<circle cx="8" cy="8" r="5.6"/>'
+    + '<line x1="2.4" y1="8" x2="13.6" y2="8"/>'
+    + '<path d="M8 2.4c1.8 1.6 2.7 3.5 2.7 5.6S9.8 12 8 13.6C6.2 12 5.3 10.1 5.3 8S6.2 4 8 2.4z"/>'
+    + ICON_SVG_CLOSE,
+};
+export function toolIconSvg(name) {
+  return TOOL_ICON_SVG[name] || null;
+}
 export function extractCountFromSummary(s) {
   if (!s) return null;
   const m = String(s).match(/(\d+)\s*(?:événements?|events?)/);

@@ -832,11 +832,11 @@ async fn chat_js_places_weather_card_outside_the_tool_trace() {
     let body = format!("{tools}\n{render}");
 
     // The renderWeatherWidget function must find the enclosing tool
-    // trace <details> via .closest() and insert the card as a sibling
+    // card host via .closest() and insert the card as a sibling
     // of it — not as a child via `parentEl.insertAdjacentElement`.
     assert!(
-        body.contains("parentEl.closest(\".chat-tool-entry-host\")"),
-        "chat/tools.js `renderWeatherWidget` no longer looks up the enclosing tool entry via .closest(). Per docs/ui_features.md §4.6.3 the weather card must live as a sibling of the tool entry so collapsing it doesn't hide the answer."
+        body.contains("parentEl.closest(\".chat-tool-card-host\")"),
+        "chat/tools.js `renderWeatherWidget` no longer looks up the enclosing tool card host via .closest(). Per docs/ui_features.md §4.6.3 the weather card must live as a sibling of the tool card so collapsing it doesn't hide the answer."
     );
 
     // The card must NOT be inserted via `parentEl.insertAdjacentElement`,

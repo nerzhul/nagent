@@ -1155,63 +1155,114 @@ falling back to defaults.
 
 Every assistant turn in `#chat-messages` follows the same rendering
 contract, regardless of which model, tools, or widgets are involved.
-The assistant bubble is a vertical stack of three optional slots and
-one post-stream affordance:
+Since the chat turn timeline UI (consolidated plan
+`1797354386849`), an assistant turn renders as an **ordered timeline
+of blocks** — the turn's text rounds and tool calls stay interleaved
+in arrival order instead of being folded into a collapsed footer and
+a reasoning pill:
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│ [reasoning]        ← collapsed reasoning <details>        │
-├──────────────────────────────────────────────────────────┤
-│ <widget inset>     ← generic widget card (only if the      │
-│                       tool emitted a renderable one)       │
-├──────────────────────────────────────────────────────────┤
-│ <weather hint>     ← "Détails ci-dessous." when the widget│
-│                       replaced the prose                  │
-├──────────────────────────────────────────────────────────┤
-│ Markdown prose…    ← the LLM reply body                  │
-│                                                          │
-│ [Tools footer ▶]   ← collapsed compact footer (only if    │
-│                       the LLM emitted any tool calls)     │
-│                                       🔊  ← TTS replay   │
-└──────────────────────────────────────────────────────────┘
+┌ assistant turn ─────────────────────────────┐
+│ ▾ Thought for 3s         (collapsible pill, │  ← only delta.reasoning
+│   live last-line label)                     │
+│                                             │
+│ Je relis le plan…                           │  ← text block, markdown,
+│                                             │     always visible
+│ ┌─ tool card ────────────────────────────┐  │
+│ │ 🔍 local_read_file   0.2s   path…   ›  │  │  ← inline card: icon, name,
+│ │   (body collapsed: args + result)      │  │     caption, status, duration
+│ └────────────────────────────────────────┘  │
+│ ┌─ tool card ────────────────────────────┐  │
+│ │ 🛠 local_grep          3.7s   pattern…│  │
+│ └────────────────────────────────────────┘  │
+│ …                                           │
+│ Final answer markdown…                      │
+│                              🔊  ← replay   │
+│ [ 🛠 N tools ▾ ]     ← collapse-all chip    │
+└─────────────────────────────────────────────┘
 ```
 
-The slots above are filled according to the rules below. They are
-mutually independent — a turn with no tools has no tools row, a turn
-with a tool that has no widget renderer has no widget inset, and so on.
+The blocks live in a `.turn-blocks` container (subtle left rail,
+column layout). Text rounds render as `.turn-block--text` markdown
+blocks; every tool call is its own inline `ToolCard` at its arrival
+position; the approval card, weather card, todo card and story
+preview keep their slot rules (§4.6.3, §4.7) inside the same
+container. A slim `🛠 N tools ▾` chip heads the container and
+collapse/expands every tool card body at once (default: headers
+visible, bodies collapsed).
+
+**Persistence & reload parity**: the server persists the turn as an
+ordered `chat_message_blocks` timeline (migration `0043`:
+`reasoning` / `text` / `tool` blocks, `tool` payloads carrying the
+`tool_call_id` that joins the session's `tool_events` rows). The
+messages endpoint returns them per assistant message (`blocks`), and
+the view renders the same block order the live stream showed. Rows
+persisted before migration `0043` carry no `blocks` — the view falls
+back to the legacy render (reasoning pill + prose + collapsed tools
+footer) for them, so old sessions never regress.
+
+**SSE contract**: streamed content/reasoning deltas keep painting
+incrementally, and each round boundary additionally emits an
+`event: round` frame (`{"index": n, "kind": "text"|"reasoning",
+"text": "…"}`, 1-based `index` matching the `round` field the
+`tool_call` frames carry). The live bubble commits each text block
+from its `round` frame, so the strings rendered live and the strings
+persisted are the same by construction. Old clients ignore the
+unknown event name.
 
 #### 4.6.1 Loading state
 
 - While the response is streaming, the assistant bubble shows a
   `chat-loader` (three bouncing dots, `role="status"`,
-  `aria-label="Loading response"`) in place of the prose body.
+  `aria-label="Loading response"`) as the first block of the
+  `.turn-blocks` container, in place of the prose body.
 - The loader is appended via `appendChild` (not `innerHTML =`) so the
   per-bubble replay button that `appendBubble` already attached is
   not destroyed when the loader is later removed.
 - On the first SSE delta the loader is removed and the prose body
-  starts accumulating. If the LLM emits a `tool_call` first, the
-  loader is replaced by the tools row instead.
+  starts accumulating into the first `.turn-block--text`. If the LLM
+  emits a `tool_call` first, the current text block is closed and the
+  tool card takes its place in the timeline.
 
-#### 4.6.2 Tools footer (when tools were used)
+#### 4.6.2 Tool cards (when tools were used)
 
-- **Position**: the tools footer lives *inside* the assistant bubble,
-  *below* the prose body and just above the 🔊 replay button, so
-  the visual flow reads: reasoning → weather card → hint →
-  prose → **tools footer** → 🔊. The previous layout stacked one
-  per-tool trace above the prose; the compact footer (plan
-  1791229183545, "Décision A") keeps the prose as the dominant element and the
-  tools as a small status pill.
-- **Disclosure**: by default the footer is collapsed into a small
-  "N outils utilisés" line. The native `<details>` chevron provides
-  the expand / collapse arrow. Each entry inside is itself a
-  `<details>` so the user can dive into a specific tool without
-  expanding the others.
-- **During a tool run**: the footer is open so progress is visible
-  (running spinner per entry). The footer is collapsed in the stream
-  `finally` block (`chat/stream.js`, which also drops
-  `chat-message--streaming`); on tool error
-  `resolveToolBubble` collapses the entry eagerly so a failed
-  tool trace does not stay expanded in front of the error prose.
+- **Position**: every tool call is its own inline `ToolCard` at its
+  arrival position in the `.turn-blocks` timeline — interleaved with
+  the text blocks of the rounds around it — not one collapsed footer
+  below the prose. A slim `🛠 N tools ▾` chip heads the container
+  with the live count and collapses / expands every card body at
+  once.
+- **Disclosure**: card bodies are collapsed by default (headers
+  always visible: icon, mono name, duration chip, humanized caption,
+  status mark, chevron). Clicking a header expands that card; the
+  chip toggles all of them.
+- **Status visuals**: `pending` = spinner + header shimmer;
+  `approved` / `approved-always` / `approved-permanent` = ✓ green;
+  `errored` = ✗ red border with the error excerpt in the body;
+  `denied` / `dropped` / `cancelled` = dimmed; `needs-approval` =
+  amber border (the approval card mounts inline at the tool's
+  position, §4.6.3).
+- **Per-card layout**: header `<icon> <name> <duration> <caption>` —
+  the caption is the human-readable one-liner produced by
+  `describeTool` (chat/tools.js), which covers the local-fs tools
+  (path + line window for `local_read_file`, grep pattern, joined
+  argv for `local_exec`, glob/pattern for `local_find_file` /
+  `local_list_files`), `github_*`, `web_fetch` (URL), `search_tools`
+  and the rest. The body carries the args JSON behind a nested
+  `<details>` and a capped result preview (~2 KB / 40 lines) with a
+  "Show more" toggle; `content_full` stays server-side
+  (`chat_tool_events`) and is never rendered (AGENTS.md §6).
+- **Implementation**: the live path mounts the Vue `ToolCard`
+  component (vue-components.js) via `mountToolCard` into a
+  `.chat-tool-card-host` div that `appendToolBubble`
+  (chat/tools.js) appends to `.turn-blocks` on each `tool_call`
+  event; `resolveToolBubble` updates it in place through the host's
+  `_view`. The reload path renders the same component from the
+  persisted blocks (`toolCardFor` in chat-messages-view.js joins the
+  block's `tool_call_id` against the message's tool entries), so
+  live and reload cannot drift. Rows persisted before migration
+  `0043` carry no blocks and keep the legacy collapsed
+  `ToolsFooter` + `ToolEntry` render.
 - **Per-entry layout**: `<icon> <name> <duration> <caption>` — the
   caption is a human-readable one-liner produced by
   `describeTool` (chat.js). `get_datetime` shows the local
@@ -1405,7 +1456,14 @@ with a tool that has no widget renderer has no widget inset, and so on.
   it verbatim; `streamReply` accumulates it into
   `accumulatedReasoning` and renders it as a
   `<details class="chat-message__reasoning">` pill at the **top**
-  of the assistant bubble (above the markdown prose).
+  of the assistant bubble (above the markdown prose). The pill is
+  fed **only** by the real `delta.reasoning` channel: since the
+  turn-timeline UI, inter-tool narration stays a first-class visible
+  text block and is never reflowed into the pill (the old
+  narration→reasoning reflow is gone, live and persisted — the
+  `chat_messages.reasoning` column keeps the trace only, and the
+  persisted timeline leads with a `reasoning` block followed by the
+  narration `text` blocks in order).
 - **Dialect normalization** (Strata / vLLM / SGLang / DeepSeek-style
   OpenAI-compatible servers): the thinking trace sometimes arrives
   under a non-standard delta field — `reasoning_content` (vLLM /

@@ -238,6 +238,7 @@ async fn forwards_sse_chunks_verbatim() {
         .filter(|frame| {
             !frame.starts_with("event: context_usage")
                 && !frame.starts_with("event: context_compacted")
+                && !frame.starts_with("event: round")
         })
         .collect::<Vec<_>>()
         .join("\n\n");
@@ -246,7 +247,7 @@ async fn forwards_sse_chunks_verbatim() {
         upstream_frames.trim_end_matches('\n'),
         expected.trim_end_matches('\n'),
         "upstream frames must be forwarded verbatim (server-synthesised \
-         context events are additive and filtered out here)"
+         events are additive and filtered out here)"
     );
 
     let captured_headers = captured.lock().await.take().expect("captured headers");

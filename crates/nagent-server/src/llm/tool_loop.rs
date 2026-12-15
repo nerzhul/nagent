@@ -42,7 +42,8 @@ use crate::llm::proxy::build_tools_for_round_opts;
 use crate::llm::sse::{
     UpstreamByteStream, drain_upstream_round, sse_context_compacted_event,
     sse_context_exceeded_event, sse_context_usage_event, sse_error_event, sse_message_saved_event,
-    sse_round_paused, sse_tool_call_event, sse_tool_result_event, sse_tool_result_needs_approval,
+    sse_round_event, sse_round_paused, sse_tool_call_event, sse_tool_result_event,
+    sse_tool_result_needs_approval,
 };
 use crate::llm::tool_output::llm_visible_tool_content;
 use nagent_agents::agents::todo_store::{TodoStatus, TodoStore};
@@ -591,6 +592,14 @@ pub(crate) struct ToolLoopCtx {
     /// wired — the funnels then stay wire-only (the pre-P0-1
     /// behaviour).
     pub chat_compactions: Option<nagent_db::chat_compactions::ScopedChatCompactions>,
+    /// Scoped turn-timeline blocks (chat turn timeline UI, phase 4,
+    /// migration `0043`). The loop writes the ordered
+    /// `reasoning` / `text` / `tool` sequence of the final assistant
+    /// message after persisting it, so a reload renders the
+    /// inter-tool narration exactly as the live stream showed it.
+    /// `None` when no auth DB is wired — the turn then lives in the
+    /// legacy `content` / `reasoning` columns only.
+    pub chat_blocks: Option<nagent_db::chat_message_blocks::ScopedChatMessageBlocks>,
     /// One-shot history-compaction request set.
     pub compact_requests: crate::state::CompactRequests,
 }
@@ -631,6 +640,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         chat_messages,
         chat_tool_events,
         chat_compactions,
+        chat_blocks,
         compact_requests,
     } = ctx;
     let agents = agents.unwrap_or_else(AgentRegistry::empty);
@@ -699,6 +709,10 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
     // text truncated the beginning of multi-round answers on reload.
     let mut turn_assistant_text = String::new();
     let mut round_texts: Vec<String> = Vec::new();
+    // Tool-call ids dispatched per round — parallel to `round_texts`.
+    // The persisted turn timeline interleaves a `tool` block after
+    // the text block of the round that dispatched the call.
+    let mut round_tool_calls: Vec<Vec<String>> = Vec::new();
     // `delta.reasoning` trace of every round of this turn, in order —
     // persisted with the assistant message so a reload keeps the
     // reasoning pill for reasoning-channel models (plan 1797985400000
@@ -975,7 +989,37 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         };
         turn_assistant_text.push_str(&outcome.assistant_text);
         round_texts.push(outcome.assistant_text.clone());
+        round_tool_calls.push(outcome.tool_calls.iter().map(|tc| tc.id.clone()).collect());
         reasoning_trace.push_str(&outcome.reasoning_text);
+
+        // Chat turn timeline UI phase 5: the round-boundary frames —
+        // the server's authoritative per-round text, emitted in
+        // addition to the streamed deltas. The live bubble commits
+        // its text blocks from these, so what it renders and what
+        // the persisted `chat_message_blocks` rows carry are the same
+        // strings by construction. The `index` is 1-based and matches
+        // the `round` field the `tool_call` frames carry. Empty
+        // rounds emit nothing (the client keeps its block for the
+        // previous round open until a non-empty frame arrives).
+        let round_index = round_texts.len() as u32;
+        if !outcome.reasoning_text.trim().is_empty() {
+            let _ = tx
+                .send(Ok(Bytes::from(sse_round_event(
+                    round_index,
+                    "reasoning",
+                    &outcome.reasoning_text,
+                ))))
+                .await;
+        }
+        if !outcome.assistant_text.trim().is_empty() {
+            let _ = tx
+                .send(Ok(Bytes::from(sse_round_event(
+                    round_index,
+                    "text",
+                    &outcome.assistant_text,
+                ))))
+                .await;
+        }
 
         // Plan 1796156438437: what the upstream produced this round —
         // finish_reason, reasoning size, assistant text and every
@@ -1271,6 +1315,27 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 };
                 match scoped.append_or_get(sid, msg).await {
                     Ok(rec) => {
+                        // Chat turn timeline UI phase 4: persist the
+                        // ordered block timeline of this turn.
+                        // Best effort — a failure leaves the legacy
+                        // `content` / `reasoning` columns as the
+                        // reload source (the client synthesises).
+                        if let Some(blocks_store) = chat_blocks.as_ref() {
+                            let blocks = build_turn_blocks(
+                                &reasoning_trace,
+                                &round_texts,
+                                &round_tool_calls,
+                            );
+                            if !blocks.is_empty()
+                                && let Err(e) =
+                                    blocks_store.replace_for_message(sid, rec.id, &blocks).await
+                            {
+                                warn!(
+                                    error = %e,
+                                    "tool loop: failed to persist turn blocks"
+                                );
+                            }
+                        }
                         let _ = tx
                             .send(Ok(Bytes::from(sse_message_saved_event(
                                 &rec.id.to_string(),
@@ -2587,14 +2652,47 @@ pub(crate) async fn pre_send_shrink(
     })
 }
 
+/// Build the ordered block timeline of a persisted turn (chat turn
+/// timeline UI, phase 4): the optional `reasoning` block (the real
+/// `delta.reasoning` trace) first, then every round's visible text
+/// (narration or the final answer) followed by the `tool` blocks of
+/// the calls that round dispatched. Ordinals are contiguous from 0.
+fn build_turn_blocks(
+    reasoning_trace: &str,
+    round_texts: &[String],
+    round_tool_calls: &[Vec<String>],
+) -> Vec<nagent_db::chat_message_blocks::NewBlock> {
+    use nagent_db::chat_message_blocks::NewBlock;
+    let mut blocks: Vec<NewBlock> = Vec::new();
+    let mut ordinal = 0i64;
+    if !reasoning_trace.trim().is_empty() {
+        blocks.push(NewBlock::reasoning(ordinal, reasoning_trace));
+        ordinal += 1;
+    }
+    for (i, text) in round_texts.iter().enumerate() {
+        if !text.trim().is_empty() {
+            blocks.push(NewBlock::text(ordinal, text));
+            ordinal += 1;
+        }
+        if let Some(ids) = round_tool_calls.get(i) {
+            for id in ids {
+                blocks.push(NewBlock::tool(ordinal, id));
+                ordinal += 1;
+            }
+        }
+    }
+    blocks
+}
+
 /// Split a finished turn into the persisted visible answer and the
-/// persisted reasoning trace (plan `1797985400000`): rounds that
-/// ended with a tool dispatch are narration — for chat templates
-/// without a think channel the model writes its thinking in the
-/// content channel — while the final round is the answer. Persisting
-/// the concatenation left a wall of narration in the bubble;
-/// persisting only the last round truncated turns whose answer text
-/// started in an earlier round.
+/// persisted reasoning trace. The answer is the last round's text
+/// (the L7 wire rebuild and old clients read `chat_messages.content`
+/// only). The reasoning column carries **only** the real
+/// `delta.reasoning` trace: inter-tool narration used to be lumped
+/// in here and rendered as a collapsed pill, which swallowed the
+/// model's visible working text (chat turn timeline UI, phase 2) —
+/// narration now stays a first-class text block client-side and gets
+/// its own persisted block (phase 4, `chat_message_blocks`).
 fn split_persisted_turn(
     round_texts: &[String],
     turn_text: &str,
@@ -2611,25 +2709,7 @@ fn split_persisted_turn(
     if answer.trim().is_empty() {
         return (turn_text.to_string(), trace);
     }
-    let narration = round_texts[..round_texts.len() - 1]
-        .iter()
-        .filter(|s| !s.trim().is_empty())
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let parts = [narration, trace.unwrap_or_default()]
-        .into_iter()
-        .filter(|s| !s.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    (
-        answer.clone(),
-        if parts.trim().is_empty() {
-            None
-        } else {
-            Some(parts)
-        },
-    )
+    (answer.clone(), trace)
 }
 
 fn history_tool_call_names(messages: Option<&Value>) -> Vec<String> {
@@ -2663,7 +2743,7 @@ mod tests {
     use nagent_agents::agents::{Agent, AgentError};
 
     #[test]
-    fn split_persisted_turn_moves_narration_to_reasoning() {
+    fn split_persisted_turn_keeps_only_the_real_trace_in_reasoning() {
         let rounds = vec![
             "Je lis les fichiers clés.".to_string(),
             "J'ai toute la structure.".to_string(),
@@ -2672,9 +2752,13 @@ mod tests {
         let (content, reasoning) = split_persisted_turn(&rounds, &rounds.concat(), "");
         assert_eq!(content, "Voici une recette de tarte aux poires 🍐");
         assert_eq!(
-            reasoning.as_deref(),
-            Some("Je lis les fichiers clés.\n\nJ'ai toute la structure.")
+            reasoning, None,
+            "narration must not be lumped into the reasoning column any more"
         );
+        let (content, reasoning) =
+            split_persisted_turn(&rounds, &rounds.concat(), "delta.reasoning trace");
+        assert_eq!(content, "Voici une recette de tarte aux poires 🍐");
+        assert_eq!(reasoning.as_deref(), Some("delta.reasoning trace"));
     }
 
     #[test]
@@ -2909,7 +2993,7 @@ mod tests {
     }
 
     #[test]
-    fn split_persisted_turn_concatenates_narration_and_trace() {
+    fn split_persisted_turn_excludes_narration_from_reasoning() {
         let rounds = vec![
             "Je lis les fichiers.".to_string(),
             "Voici la réponse.".to_string(),
@@ -2919,8 +3003,46 @@ mod tests {
         assert_eq!(content, "Voici la réponse.");
         assert_eq!(
             reasoning.as_deref(),
-            Some("Je lis les fichiers.\n\nJe pense d'abord.")
+            Some("Je pense d'abord."),
+            "the real trace persists; the narration round does not"
         );
+    }
+
+    #[test]
+    fn build_turn_blocks_orders_reasoning_text_and_tools() {
+        let rounds = vec![
+            "Je lis les fichiers.".to_string(),
+            "".to_string(),
+            "Voici la réponse.".to_string(),
+        ];
+        let calls = vec![
+            vec!["call_1".to_string(), "call_2".to_string()],
+            vec!["call_3".to_string()],
+            vec![],
+        ];
+        let blocks = build_turn_blocks("trace", &rounds, &calls);
+        let kinds: Vec<&str> = blocks.iter().map(|b| b.kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            ["reasoning", "text", "tool", "tool", "tool", "text"],
+            "the empty narration round contributes no text block"
+        );
+        let ordinals: Vec<i64> = blocks.iter().map(|b| b.ordinal).collect();
+        assert_eq!(ordinals, (0..blocks.len() as i64).collect::<Vec<_>>());
+        assert_eq!(blocks[0].payload, "trace");
+        assert_eq!(blocks[1].payload, "Je lis les fichiers.");
+        assert_eq!(blocks[2].payload, r#"{"tool_call_id":"call_1"}"#);
+        assert_eq!(blocks[5].payload, "Voici la réponse.");
+    }
+
+    #[test]
+    fn build_turn_blocks_skips_empty_reasoning_and_single_round() {
+        let rounds = vec!["Seule réponse.".to_string()];
+        let calls: Vec<Vec<String>> = vec![vec![]];
+        let blocks = build_turn_blocks("   ", &rounds, &calls);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].kind, "text");
+        assert_eq!(blocks[0].payload, "Seule réponse.");
     }
 
     struct StubAgent {

@@ -146,6 +146,7 @@ export async function loadHistoryFromServer(uiSessionId) {
     model: r.model ?? undefined,
     version: r.version ?? 1,
     reasoning: r.reasoning ?? undefined,
+    blocks: Array.isArray(r.blocks) ? r.blocks : undefined,
   }));
   const serverIds = new Set(records.map((r) => r.id));
   const localHistory = loadHistory(uiSessionId);

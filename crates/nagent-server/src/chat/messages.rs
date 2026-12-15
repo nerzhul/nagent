@@ -66,6 +66,8 @@ pub enum RouteError {
     #[error(transparent)]
     ToolEvent(#[from] nagent_db::chat_tool_events::ToolEventError),
     #[error(transparent)]
+    Block(#[from] nagent_db::chat_message_blocks::BlockError),
+    #[error(transparent)]
     Chat(#[from] crate::chat::sessions::ChatSessionError),
     #[error("missing required field: {0}")]
     BadRequest(String),
@@ -118,6 +120,13 @@ impl IntoResponse for RouteError {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "chat_tool_events DB error".to_string(),
+                )
+            }
+            RouteError::Block(_) => {
+                tracing::error!(error = %self, "chat_message_blocks DB error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "chat_message_blocks DB error".to_string(),
                 )
             }
             RouteError::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
@@ -227,6 +236,13 @@ pub struct MessageResponse {
     pub ts: String,
     pub ordinal: i64,
     pub version: i32,
+    /// Ordered block timeline (chat turn timeline UI, phase 4,
+    /// migration `0043`): `reasoning` / `text` / `tool` blocks of an
+    /// assistant turn, in render order. `None` (omitted) for legacy
+    /// rows and non-assistant messages — the client synthesises the
+    /// pre-blocks render for them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<Vec<BlockResponse>>,
 }
 
 impl From<MessageRecord> for MessageResponse {
@@ -242,6 +258,34 @@ impl From<MessageRecord> for MessageResponse {
             ts: r.ts.to_rfc3339(),
             ordinal: r.ordinal,
             version: r.version,
+            blocks: None,
+        }
+    }
+}
+
+/// One block of a persisted assistant turn (phase 4). `payload` is
+/// the block text for `reasoning` / `text`, the parsed
+/// `{"tool_call_id": "…"}` object for `tool` (the join key into the
+/// session's `tool_events` rows).
+#[derive(Debug, Clone, Serialize)]
+pub struct BlockResponse {
+    pub ordinal: i64,
+    pub kind: String,
+    pub payload: serde_json::Value,
+}
+
+impl From<nagent_db::chat_message_blocks::BlockRecord> for BlockResponse {
+    fn from(b: nagent_db::chat_message_blocks::BlockRecord) -> Self {
+        let payload = if b.kind == "tool" {
+            serde_json::from_str(&b.payload)
+                .unwrap_or_else(|_| serde_json::Value::String(b.payload.clone()))
+        } else {
+            serde_json::Value::String(b.payload.clone())
+        };
+        Self {
+            ordinal: b.ordinal,
+            kind: b.kind,
+            payload,
         }
     }
 }
@@ -313,7 +357,27 @@ pub async fn list_handler(
         Some(q) => scoped.search(session_id, &q, 50).await?,
         None => scoped.list(session_id).await?,
     };
-    let out: Vec<MessageResponse> = messages.into_iter().map(MessageResponse::from).collect();
+    let mut out: Vec<MessageResponse> = messages.into_iter().map(MessageResponse::from).collect();
+    // Chat turn timeline UI phase 4: attach the persisted block
+    // timeline to its assistant message. Legacy rows keep `blocks`
+    // `None` — the client renders today's shape for them.
+    let blocks = state
+        .blocks
+        .for_user(user.id)
+        .list_for_session(session_id)
+        .await?;
+    if !blocks.is_empty() {
+        let mut grouped: std::collections::HashMap<Uuid, Vec<BlockResponse>> =
+            std::collections::HashMap::new();
+        for b in blocks {
+            grouped.entry(b.message_id).or_default().push(b.into());
+        }
+        for m in &mut out {
+            if let Some(bs) = grouped.remove(&m.id) {
+                m.blocks = Some(bs);
+            }
+        }
+    }
     Ok(Json(serde_json::json!({ "data": out })).into_response())
 }
 
