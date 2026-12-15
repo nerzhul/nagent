@@ -93,6 +93,7 @@ async fn append(
                 content: content.into(),
                 model: None,
                 reasoning: None,
+                tool_calls: None,
             },
         )
         .await?;
@@ -271,6 +272,7 @@ async fn append_with_reasoning_round_trips_through_list_and_get() {
                 content: "42".into(),
                 model: Some("qwen3.5".into()),
                 reasoning: Some(trace.clone()),
+                tool_calls: None,
             },
         )
         .await

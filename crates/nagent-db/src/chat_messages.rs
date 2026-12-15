@@ -45,6 +45,13 @@ pub struct MessageRecord {
     /// (`delta.reasoning` in the upstream SSE). `None` for user /
     /// system rows and for assistant turns with no reasoning.
     pub reasoning: Option<String>,
+    /// Assistant `tool_calls` of a tool-carrying round (L7, migration
+    /// `0039`), serialized in the OpenAI wire shape
+    /// (`[{"id":…,"type":"function","function":{"name":…,"arguments":…}}]`).
+    /// `None` for user / system rows and for assistant turns that called
+    /// no tool. Persisted next to the `chat_tool_events` results so the
+    /// server can rebuild the loop context losslessly.
+    pub tool_calls: Option<String>,
     pub ts: chrono::DateTime<chrono::Utc>,
     pub ordinal: i64,
     pub version: i32,
@@ -92,6 +99,10 @@ pub struct NewMessage {
     /// Optional reasoning trace (assistant turns from
     /// reasoning-capable models). Ignored for `role = "user"`.
     pub reasoning: Option<String>,
+    /// Optional assistant `tool_calls` (L7, migration `0039`), serialized
+    /// in the OpenAI wire shape. Set by the tool loop on each
+    /// tool-carrying round; `None` for plain user / final-assistant rows.
+    pub tool_calls: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -325,6 +336,7 @@ impl ScopedChatMessages {
                     content: row.content,
                     model: row.model,
                     reasoning: row.reasoning,
+                    tool_calls: row.tool_calls,
                 },
             )
             .await?;
@@ -357,7 +369,7 @@ pub(crate) mod sqlite {
             session_id: Uuid,
         ) -> Result<Vec<MessageRecord>, MessageError> {
             let rows = sqlx::query(
-                "SELECT id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version \
+                "SELECT id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = ?1 AND session_id = ?2 \
                  ORDER BY ordinal ASC",
@@ -376,7 +388,7 @@ pub(crate) mod sqlite {
             message_id: Uuid,
         ) -> Result<MessageRecord, MessageError> {
             let row = sqlx::query(
-                "SELECT id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version \
+                "SELECT id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = ?1 AND session_id = ?2 AND id = ?3",
             )
@@ -423,8 +435,8 @@ pub(crate) mod sqlite {
             let now = Utc::now();
             sqlx::query(
                 "INSERT INTO chat_messages \
-                 (id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
+                 (id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)",
             )
             .bind(msg.id.to_string())
             .bind(session_id.to_string())
@@ -433,6 +445,7 @@ pub(crate) mod sqlite {
             .bind(&msg.content)
             .bind(msg.model.as_deref())
             .bind(msg.reasoning.as_deref())
+            .bind(msg.tool_calls.as_deref())
             .bind(now.to_rfc3339())
             .bind(next_ordinal)
             .execute(&self.pool)
@@ -445,6 +458,7 @@ pub(crate) mod sqlite {
                 content: msg.content,
                 model: msg.model,
                 reasoning: msg.reasoning,
+                tool_calls: msg.tool_calls,
                 ts: now,
                 ordinal: next_ordinal,
                 version: 1,
@@ -468,8 +482,8 @@ pub(crate) mod sqlite {
             let now = Utc::now();
             sqlx::query(
                 "INSERT INTO chat_messages \
-                 (id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1) \
+                 (id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1) \
                  ON CONFLICT(id) DO NOTHING",
             )
             .bind(msg.id.to_string())
@@ -479,6 +493,7 @@ pub(crate) mod sqlite {
             .bind(&msg.content)
             .bind(msg.model.as_deref())
             .bind(msg.reasoning.as_deref())
+            .bind(msg.tool_calls.as_deref())
             .bind(now.to_rfc3339())
             .bind(next_ordinal)
             .execute(&self.pool)
@@ -610,6 +625,7 @@ pub(crate) mod sqlite {
             content: r.try_get("content")?,
             model: r.try_get("model")?,
             reasoning: r.try_get("reasoning")?,
+            tool_calls: r.try_get("tool_calls")?,
             ts,
             ordinal: r.try_get("ordinal")?,
             version: r.try_get("version")?,
@@ -642,7 +658,7 @@ pub(crate) mod postgres {
             let rows = sqlx::query(
                 "SELECT id::text AS id, session_id::text AS session_id, \
                         user_id::text AS user_id, role, content, model, reasoning, \
-                        ts, ordinal, version \
+                        tool_calls, ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 \
                  ORDER BY ordinal ASC",
@@ -663,7 +679,7 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT id::text AS id, session_id::text AS session_id, \
                         user_id::text AS user_id, role, content, model, reasoning, \
-                        ts, ordinal, version \
+                        tool_calls, ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 AND id = $3",
             )
@@ -698,11 +714,11 @@ pub(crate) mod postgres {
                      WHERE user_id = $1 AND session_id = $2 \
                  ) \
                  INSERT INTO chat_messages \
-                 (id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version) \
-                 SELECT $3, $4, $5, $6, $7, $8, $9, NOW(), next.ord, 1 FROM next \
+                 (id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version) \
+                 SELECT $3, $4, $5, $6, $7, $8, $9, $10, NOW(), next.ord, 1 FROM next \
                  RETURNING id::text AS id, session_id::text AS session_id, \
                            user_id::text AS user_id, role, content, model, reasoning, \
-                           ts, ordinal, version",
+                           tool_calls, ts, ordinal, version",
             )
             .bind(user_id)
             .bind(session_id)
@@ -713,6 +729,7 @@ pub(crate) mod postgres {
             .bind(&msg.content)
             .bind(msg.model.as_deref())
             .bind(msg.reasoning.as_deref())
+            .bind(msg.tool_calls.as_deref())
             .fetch_one(&self.pool)
             .await?;
             row_to_record(row)
@@ -734,8 +751,8 @@ pub(crate) mod postgres {
             .await?;
             sqlx::query(
                 "INSERT INTO chat_messages \
-                 (id, session_id, user_id, role, content, model, reasoning, ts, ordinal, version) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), $8, 1) \
+                 (id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, 1) \
                  ON CONFLICT (id) DO NOTHING",
             )
             .bind(msg.id)
@@ -745,6 +762,7 @@ pub(crate) mod postgres {
             .bind(&msg.content)
             .bind(msg.model.as_deref())
             .bind(msg.reasoning.as_deref())
+            .bind(msg.tool_calls.as_deref())
             .bind(next_ordinal)
             .execute(&self.pool)
             .await?;
@@ -866,6 +884,7 @@ pub(crate) mod postgres {
             content: r.try_get("content")?,
             model: r.try_get("model")?,
             reasoning: r.try_get("reasoning")?,
+            tool_calls: r.try_get("tool_calls")?,
             ts,
             ordinal: r.try_get("ordinal")?,
             version: r.try_get("version")?,
@@ -938,6 +957,7 @@ mod tests {
                     content: "hello".into(),
                     model: None,
                     reasoning: None,
+                    tool_calls: None,
                 },
             )
             .await
@@ -951,6 +971,7 @@ mod tests {
                     content: "hi".into(),
                     model: Some("llama3.1".into()),
                     reasoning: None,
+                    tool_calls: None,
                 },
             )
             .await
@@ -982,6 +1003,7 @@ mod tests {
                     content: "42".into(),
                     model: Some("qwen3.5".into()),
                     reasoning: Some(trace.clone()),
+                    tool_calls: None,
                 },
             )
             .await
@@ -1000,11 +1022,59 @@ mod tests {
                     content: "hi".into(),
                     model: None,
                     reasoning: None,
+                    tool_calls: None,
                 },
             )
             .await
             .expect("append user row");
         assert_eq!(u.reasoning, None);
+    }
+
+    #[tokio::test]
+    async fn append_and_list_round_trip_preserves_tool_calls() {
+        let db = fresh().await;
+        let user = Uuid::new_v4();
+        let session = Uuid::new_v4();
+        seed_user(&db, user).await;
+        db.admin().chat_sessions.bind(session, user).await.unwrap();
+        let messages = db.for_user(user).chat_messages();
+        // L7 (migration 0039): the assistant tool_calls round-trip
+        // verbatim so a server-side rebuild can replay them losslessly.
+        let tool_calls = r#"[{"id":"call_1","type":"function","function":{"name":"local_write_file","arguments":"{\"path\":\"a.rs\"}"}}]"#
+            .to_string();
+        let m = messages
+            .append(
+                session,
+                NewMessage {
+                    id: Uuid::new_v4(),
+                    role: "assistant".into(),
+                    content: "writing the file".into(),
+                    model: Some("qwen3.5".into()),
+                    reasoning: None,
+                    tool_calls: Some(tool_calls.clone()),
+                },
+            )
+            .await
+            .expect("append with tool_calls");
+        assert_eq!(m.tool_calls.as_deref(), Some(tool_calls.as_str()));
+        let list = messages.list(session).await.expect("list");
+        assert_eq!(list[0].tool_calls.as_deref(), Some(tool_calls.as_str()));
+        // A plain final assistant row carries no tool_calls (NULL).
+        let plain = messages
+            .append(
+                session,
+                NewMessage {
+                    id: Uuid::new_v4(),
+                    role: "assistant".into(),
+                    content: "done".into(),
+                    model: None,
+                    reasoning: None,
+                    tool_calls: None,
+                },
+            )
+            .await
+            .expect("append plain assistant");
+        assert_eq!(plain.tool_calls, None);
     }
 
     #[tokio::test]
@@ -1024,6 +1094,7 @@ mod tests {
                     content: "first".into(),
                     model: None,
                     reasoning: None,
+                    tool_calls: None,
                 },
             )
             .await
@@ -1063,6 +1134,7 @@ mod tests {
                         content: format!("m{i}"),
                         model: None,
                         reasoning: None,
+                        tool_calls: None,
                     },
                 )
                 .await
@@ -1094,6 +1166,7 @@ mod tests {
                     content: "secret".into(),
                     model: None,
                     reasoning: None,
+                    tool_calls: None,
                 },
             )
             .await
@@ -1131,6 +1204,7 @@ mod tests {
                         content: content.into(),
                         model: None,
                         reasoning: None,
+                        tool_calls: None,
                     },
                 )
                 .await
@@ -1174,6 +1248,7 @@ mod tests {
                         content: format!("m{i}"),
                         model: None,
                         reasoning: None,
+                        tool_calls: None,
                     },
                 )
                 .await
@@ -1203,6 +1278,7 @@ mod tests {
                     content: "hi".into(),
                     model: None,
                     reasoning: None,
+                    tool_calls: None,
                 },
             )
             .await
@@ -1236,6 +1312,7 @@ mod tests {
                     content: "secret".into(),
                     model: None,
                     reasoning: None,
+                    tool_calls: None,
                 },
             )
             .await
@@ -1263,6 +1340,7 @@ mod tests {
                     content: "x".into(),
                     model: None,
                     reasoning: None,
+                    tool_calls: None,
                 },
             )
             .await

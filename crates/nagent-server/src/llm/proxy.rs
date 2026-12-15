@@ -849,6 +849,7 @@ pub async fn chat_completions(
                 content: content.to_string(),
                 model: None,
                 reasoning: None,
+                tool_calls: None,
             };
             if let Err(e) = scoped.append_or_get(sid, msg).await {
                 warn!(error = %e, "chat: failed to persist user message");

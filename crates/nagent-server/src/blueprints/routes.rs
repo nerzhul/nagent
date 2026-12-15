@@ -972,6 +972,7 @@ async fn deliver_chat_report(rep: ChatReport<'_>) {
         ),
         model: Some(format!("blueprint:{task_name}")),
         reasoning: None,
+        tool_calls: None,
     };
     match scoped.chat_messages().append(session_id, msg).await {
         Ok(_) => record_audit(rep.store, rep.user_id, "schedule_report_posted"),

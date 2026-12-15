@@ -1001,6 +1001,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     content,
                     model,
                     reasoning,
+                    tool_calls: None,
                 };
                 match scoped.append_or_get(sid, msg).await {
                     Ok(rec) => {
@@ -1103,7 +1104,38 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 })
             }).collect::<Vec<_>>(),
         });
+        // L7 (consolidated plan §1.3 / P1-4): capture this round's
+        // tool_calls + narration BEFORE `assistant_entry` is moved into
+        // `messages`, so the persistence below writes them next to the
+        // results (`chat_tool_events`). A server-side rebuild can then
+        // replay the exact `assistant{tool_calls} + tool{result}` units
+        // instead of losing the arguments on a reload.
+        let persisted_tool_calls = serde_json::to_string(&assistant_entry["tool_calls"]).ok();
+        let persisted_content = assistant_entry
+            .get("content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         messages.push(assistant_entry);
+
+        // Best effort: a failed write logs and the round proceeds — the
+        // client body still carries this turn's conversation. Only
+        // tool-carrying rounds persist here (this branch runs when
+        // `tool_calls` is non-empty); the final answer is written once
+        // at turn end with `tool_calls` NULL, so there is no duplicate.
+        if let (Some(sid), Some(scoped)) = (chat_session_id, chat_messages.as_ref()) {
+            let row = nagent_db::chat_messages::NewMessage {
+                id: uuid::Uuid::new_v4(),
+                role: "assistant".to_string(),
+                content: persisted_content,
+                model: None,
+                reasoning: None,
+                tool_calls: persisted_tool_calls,
+            };
+            if let Err(e) = scoped.append(sid, row).await {
+                warn!(error = %e, "tool loop: failed to persist assistant tool_calls");
+            }
+        }
 
         // Plan 1797985400000 H3: checkpoint the chat worktree before
         // each round that dispatches a write tool, so the session

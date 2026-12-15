@@ -363,6 +363,7 @@ pub async fn append_handler(
                         content: req.content,
                         model: req.model,
                         reasoning: req.reasoning,
+                        tool_calls: None,
                     },
                 )
                 .await?
@@ -377,6 +378,7 @@ pub async fn append_handler(
                         content: req.content,
                         model: req.model,
                         reasoning: req.reasoning,
+                        tool_calls: None,
                     },
                 )
                 .await?
