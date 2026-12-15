@@ -39,6 +39,11 @@ pub(super) struct SandboxResolution {
     /// Consolidated plan §2.2 PM1: the resolved project key of the
     /// attached sandbox (`None` when no sandbox or memory is off).
     pub project_key: Option<String>,
+    /// Consolidated plan §2.1 H2: the ownership-checked sandbox id of
+    /// the request (`None` when no sandbox is attached). Consumed by
+    /// the `@diff` mention resolver, which passes it to
+    /// `chat_worktree::diff` as the `expected_sandbox` guard.
+    pub sandbox_id: Option<Uuid>,
 }
 
 /// Resolve the request's dev sandbox (if any) and inject its hints.
@@ -74,6 +79,10 @@ pub(super) async fn resolve_sandbox(
     // `<root>/git/`), used to disambiguate the project identity of a
     // multi-repo sandbox. `None` when the session has no worktree.
     let mut worktree_dest: Option<String> = None;
+    // Consolidated plan §2.1 H2: the ownership-checked sandbox id,
+    // consumed by the `@diff` mention resolver (set only when a
+    // sandbox actually resolves).
+    let mut sandbox_id: Option<Uuid> = None;
     // Consolidated plan §2.2 PM1: the resolved `project_key` of the
     // attached sandbox, threaded into the tool loop so the
     // `project_memory_*` / `project_recall` agents file under the right
@@ -237,6 +246,9 @@ pub(super) async fn resolve_sandbox(
                 // H7: capture the verify command only now that a sandbox
                 // is actually attached (the hook runs inside it).
                 verify_command = sb_state.cfg.verify_command.clone();
+                // H2: the `@diff` mention resolver needs the id as the
+                // `expected_sandbox` guard of `chat_worktree::diff`.
+                sandbox_id = Some(sid);
             }
             Ok(None) => {
                 return Err(LlmError::BadRequest(
@@ -256,5 +268,6 @@ pub(super) async fn resolve_sandbox(
         verify_command,
         chat_worktree_root,
         project_key,
+        sandbox_id,
     })
 }

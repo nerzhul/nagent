@@ -278,3 +278,53 @@ CLI parity stays out of scope (single-binary topology).
 
 Commit: **not** part of this plan — per AGENTS.md §7 the work stops
 after validation; the commit is a separate explicit instruction.
+
+## 8. Post-implementation fixes (2026-12-15, operator report)
+
+The operator reported the `@` picker never appearing ("Tab inserts the
+token but zero menu"). Headless-Chromium bisection (playwright-core
+under Deno against the repo's static dir) found **two distinct bugs**:
+
+1. **Fixed-position containing block (new code, fixed).** The menus
+   are Vue children of `#chat-form`, which carries
+   `backdrop-filter: blur(10px)` — per CSS Filter Effects that makes
+   the form the containing block of any `position: fixed` descendant,
+   so the viewport-coordinates `top`/`left` the positioning watch sets
+   resolved relative to the sticky form and landed the menu ~360px
+   below the viewport (measured: style `top: 607.578px`, rendered
+   `y: 1163.578` = form `y: 555` + 607.578). Fix: both `SlashMenu`
+   and `MentionMenu` templates now wrap their `<ul>` in
+   `<Teleport to="body">` and the positioning watches query
+   `document.querySelector(".slash-menu"|".mention-menu")` (the
+   component refs are gone). Verified: menu renders at
+   `y: 607.578` = `inputBottom + 4`, `inViewport: true`.
+2. **Stray `}` in `style.css` (pre-existing since `9108c4f`, fixed).**
+   A doubled closing brace sat between `.tasks-sandbox-actions` and
+   `.slash-menu`; Blink's parser silently **dropped the following
+   rule** — `.slash-menu { position: fixed; … }` was absent from the
+   CSSOM (computed `position: static`), so the slash menu had been
+   rendering as an unpositioned in-flow list since before this plan.
+   The file carried exactly one extra `}` (1606 `{` vs 1607 `}`);
+   removing the stray one re-balanced it (1606/1606) and restored the
+   rule. Verified via CSSOM walk + computed styles.
+4. **Menu opening downward off a bottom-sticky composer (operator
+   report: "le menu s'affiche mais vers le bas", fixed).** With the
+   teleport in place the menu rendered, but always below the input —
+   and the composer is sticky at the viewport bottom, so on shorter
+   viewports the menu extended past the bottom edge. Fix: a shared
+   `positionMenu(menu, input)` helper in the composer view measures
+   the rendered menu and **flips it above the input** when
+   `inputBottom + 4 + menuHeight` would exceed the viewport (with an
+   inside-viewport clamp fallback), and **clamps `left`** so the
+   min-width menu never overflows a narrow screen. Both menus share
+   the helper. Verified at 1280×800 (below), 1280×600 and 1280×450
+   (flipped above, `fullyVisible: true`), 420×800 (horizontally
+   clamped, `fullyVisible: true`).
+
+Regression guard: `scripts/verify-style-css.ts` (4 tests — brace
+balance, no doubled column-0 closing braces, composer selector
+presence, `.mention-menu` fixed + z-index). Full mention flow
+re-verified end-to-end in headless Chromium: `@` opens the 5-kind
+menu, `fi` filters, Enter inserts `@file:`, the chip renders with the
+typed path, the × strips the token; the slash menu (task list primed)
+renders in-viewport under BODY.

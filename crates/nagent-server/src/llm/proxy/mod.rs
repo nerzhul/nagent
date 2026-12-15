@@ -68,6 +68,9 @@ mod user_blocks;
 
 mod sandbox;
 
+/// H2 @-mention context injection (consolidated plan §2.1).
+mod mentions;
+
 mod tools;
 pub(crate) use tools::{build_tools_for_round, build_tools_for_round_opts};
 
@@ -233,11 +236,28 @@ pub async fn chat_completions(
         chat_session_id,
     )
     .await?;
+    // Consolidated plan §2.1 H2: resolve the `@file:` / `@folder:` /
+    // `@url:` / `@diff` / `@doc:` mentions of the last user message
+    // and inject their content as one fenced, untrusted-marked
+    // ephemeral system block. Runs after the sandbox resolution (it
+    // consumes the resolved root + worktree binding) and never fails
+    // the turn — a bad mention becomes an error note in the block.
+    mentions::resolve_and_inject(
+        &mut forward_body,
+        &app,
+        &auth_state,
+        &llm_state,
+        auth_user.as_ref(),
+        &sandbox_resolution,
+        chat_session_id,
+    )
+    .await;
     let sandbox::SandboxResolution {
         attach: sandbox_attach,
         verify_command,
         chat_worktree_root,
         project_key,
+        sandbox_id: _,
     } = sandbox_resolution;
 
     if let Some(obj) = forward_body.as_object_mut() {

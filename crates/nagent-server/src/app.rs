@@ -254,6 +254,10 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             // credentials key + DB with the per-user memory source).
             project_memory_source: None,
             skill_source: None,
+            // Consolidated plan §2.1 H2: the `@doc` mention resolver's
+            // document source, filled in by the post-boot patch below
+            // (same `StoreDocumentSource` wiring as the registry).
+            document_source: None,
             // Consolidated plan §3.1 L1: reminder / timer agent
             // sources, filled in by the post-boot patch from
             // `reminders_state`.
@@ -577,6 +581,21 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         // and it is killed by `LLM_ALLOW_USER_SKILLS=false` OR
         // `[skills].enabled = false`.
         llm_ref.skill_source = build_skill_source(&cfg, auth_store.clone());
+        // Consolidated plan §2.1 H2: the `@doc` mention resolver's
+        // document source. Same wiring as the `read_document` agent's
+        // `StoreDocumentSource` in `build_registry` (document store +
+        // chat-session binding + credentials key); `None` when the
+        // documents subsystem is off, so the resolver surfaces an
+        // error note instead of failing the turn.
+        llm_ref.document_source = documents_state.as_ref().map(|d| {
+            Arc::new(crate::agents::StoreDocumentSource::new(
+                d.store.clone(),
+                chat_sessions_state.as_ref().map(|c| c.sessions.clone()),
+                // The credentials key moved into `AuthState` above;
+                // clone it back out for the document source.
+                auth.as_ref().and_then(|a| a.credentials_key.clone()),
+            )) as Arc<dyn nagent_agents::agents::DocumentSource>
+        });
         // Consolidated plan §3.1 L1: the reminder / timer agent
         // sources. `RemindersState` implements both capability
         // traits and is cheap to clone (the DB pool, the timer store

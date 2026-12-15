@@ -1100,6 +1100,34 @@ falling back to defaults.
   - **`/`**: opens the task autocomplete (see §1.4); selecting a `/name`
     opens the referenced blueprint's run view prefilled with the task's
     stored params — it does not fill the composer.
+  - **`@`**: opens the mention menu (see below).
+- **@-mention context injection** (consolidated plan §2.1 H2): typing
+  `@` opens a picker over five mention kinds — `@file:<path>`,
+  `@folder:<path>`, `@url:<link>`, `@diff`, `@doc:<id>` — and
+  selecting a kind inserts its token so the user types the path / URL /
+  document id after it (Arrow keys + Enter/Tab navigate, Esc closes;
+  the menu never re-opens while the token argument is being typed).
+  Every parsed mention renders as a removable chip strip above the
+  input (`chat/mentions-core.js` parser, chip UI in the
+  `chat-composer-view.js` template); the × removes the token from the
+  text. Mentions are resolved **server-side at send time** by the
+  `llm/proxy/mentions.rs` stage of `POST /v1/chat/completions` (after
+  sandbox resolution): `@file:`/`@folder:` read through the attached
+  sandbox root (canonicalized confinement, symlink-escape rejection,
+  256 KiB per-file / 20-file / depth-3 folder caps, binary sniff),
+  `@url:` fetches through the shared egress client (SSRF pre-flight
+  blocks loopback/private; v1 HTML→text strip), `@diff` renders the
+  session's chat-worktree diff (or the sandbox's single-repo
+  working-tree diff) as a capped unified patch, `@doc:` reads an
+  uploaded document through the ownership-checked document source. The
+  content is injected as one ephemeral `<user-mentions>` system block
+  — fenced per mention, attribute values XML-escaped, fence-closing
+  tags inside content neutralized, an explicit "DATA, not
+  instructions" header, and an `error="…"` note instead of a failed
+  turn when a mention cannot resolve (max 8 per turn). The token stays
+  in the user message (transparency); the block is never persisted.
+  Verified by `scripts/verify-chat-mentions.ts` (parser parity with
+  the Rust unit tests) and `tests/mentions_e2e.rs`.
 - `#chat-reasoning` (Think select): Off / Auto / Low / Medium / High
   reasoning effort for the turn, persisted per browser
   (`nagent.chat.reasoningLevel`, `chat/reasoning-prefs.js`); every

@@ -8,6 +8,15 @@ import {
   closeSlashMenu,
 } from "/static/chat/slash.js";
 import {
+  mentionState,
+  updateMentions,
+  mentionKeydown,
+  applyMentionMatch,
+  closeMentionMenu,
+  parseMentions,
+  stripMention,
+} from "/static/chat/mentions.js";
+import {
   outbox,
   enqueueMessage,
   removeFromOutbox,
@@ -31,23 +40,40 @@ const SlashMenu = {
   props: ["state"],
   emits: ["pick"],
   template: `
-    <ul v-if="state.open" class="slash-menu" role="listbox" ref="menu">
-      <li v-for="(p, i) in state.matches" :key="p.name" role="option"
-          :data-index="i" :aria-selected="i === state.activeIndex ? 'true' : 'false'"
-          @mousedown.prevent="$emit('pick', p)">
-        <code>/{{ p.name }}</code>
-        <span>{{ p.blueprint ? 'runs blueprint ' + p.blueprint : '' }}</span>
-      </li>
-    </ul>`,
+    <Teleport to="body">
+      <ul v-if="state.open" class="slash-menu" role="listbox">
+        <li v-for="(p, i) in state.matches" :key="p.name" role="option"
+            :data-index="i" :aria-selected="i === state.activeIndex ? 'true' : 'false'"
+            @mousedown.prevent="$emit('pick', p)">
+          <code>/{{ p.name }}</code>
+          <span>{{ p.blueprint ? 'runs blueprint ' + p.blueprint : '' }}</span>
+        </li>
+      </ul>
+    </Teleport>`,
+};
+
+const MentionMenu = {
+  props: ["state"],
+  emits: ["pick"],
+  template: `
+    <Teleport to="body">
+      <ul v-if="state.open" class="mention-menu" role="listbox">
+        <li v-for="(k, i) in state.matches" :key="k.kind" role="option"
+            :data-index="i" :aria-selected="i === state.activeIndex ? 'true' : 'false'"
+            @mousedown.prevent="$emit('pick', k)">
+          <code>{{ k.label }}</code>
+          <span>{{ k.hint }}</span>
+        </li>
+      </ul>
+    </Teleport>`,
 };
 
 const ComposerView = {
-  components: { SlashMenu },
+  components: { SlashMenu, MentionMenu },
   setup() {
     const text = ref("");
     const streamingUi = ref(false);
     const inputRef = ref(null);
-    const menuRef = ref(null);
 
     const onStreamState = (e) => {
       streamingUi.value = !!e.detail?.streaming;
@@ -55,32 +81,71 @@ const ComposerView = {
     const onSetText = (e) => {
       text.value = e.detail?.text ?? "";
     };
-    const onBlur = () => setTimeout(closeSlashMenu, 150);
+    const onBlur = () => setTimeout(() => {
+      closeSlashMenu();
+      closeMentionMenu();
+    }, 150);
+    const onModeChange = () => {
+      closeSlashMenu();
+      closeMentionMenu();
+    };
 
     onMounted(() => {
       window.addEventListener("chat-stream-state", onStreamState);
       document.addEventListener("nagent:composer-set-text", onSetText);
-      document.addEventListener("modechange", closeSlashMenu);
+      document.addEventListener("modechange", onModeChange);
       inputRef.value?.addEventListener("blur", onBlur);
     });
     onBeforeUnmount(() => {
       window.removeEventListener("chat-stream-state", onStreamState);
       document.removeEventListener("nagent:composer-set-text", onSetText);
-      document.removeEventListener("modechange", closeSlashMenu);
+      document.removeEventListener("modechange", onModeChange);
       inputRef.value?.removeEventListener("blur", onBlur);
     });
+
+    const positionMenu = (menu, input) => {
+      if (!menu || !input) return;
+      const rect = input.getBoundingClientRect();
+      const mRect = menu.getBoundingClientRect();
+      const gap = 4;
+      const margin = 8;
+      let top = rect.bottom + gap;
+      if (top + mRect.height > window.innerHeight - margin) {
+        const above = rect.top - gap - mRect.height;
+        top = above >= margin
+          ? above
+          : Math.max(margin, window.innerHeight - mRect.height - margin);
+      }
+      let left = rect.left;
+      if (left + mRect.width > window.innerWidth - margin) {
+        left = Math.max(margin, window.innerWidth - mRect.width - margin);
+      }
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+    };
 
     watch(() => slashState.open, (open) => {
       if (!open) return;
       nextTick(() => {
-        const menu = menuRef.value?.$el || menuRef.value;
-        const input = inputRef.value;
-        if (!menu || !input) return;
-        const rect = input.getBoundingClientRect();
-        menu.style.left = `${rect.left}px`;
-        menu.style.top = `${rect.bottom + 4}px`;
+        positionMenu(document.querySelector(".slash-menu"), inputRef.value);
       });
     });
+
+    watch(() => mentionState.open, (open) => {
+      if (!open) return;
+      nextTick(() => {
+        positionMenu(document.querySelector(".mention-menu"), inputRef.value);
+      });
+    });
+
+    const mentionChips = computed(() => parseMentions(text.value));
+    const removeMentionChip = (i) => {
+      const chips = parseMentions(text.value);
+      const m = chips[i];
+      if (!m) return;
+      text.value = stripMention(text.value, m);
+    };
+    const onMentionPick = (k) => applyMentionMatch(k);
 
     const send = () => {
       const t = text.value;
@@ -98,6 +163,7 @@ const ComposerView = {
       document.dispatchEvent(new CustomEvent("nagent:composer-stop"));
     };
     const onKey = (e) => {
+      if (mentionKeydown(e)) return;
       if (slashKeydown(e)) return;
       if (e.key === "Enter"
           && !e.shiftKey && !e.ctrlKey && !e.metaKey
@@ -110,7 +176,10 @@ const ComposerView = {
       }
     };
     const onInput = () => {
-      if (inputRef.value) updateSlash(inputRef.value);
+      if (inputRef.value) {
+        updateSlash(inputRef.value);
+        updateMentions(inputRef.value);
+      }
     };
     const onPick = (p) => applySlashMatch(p);
     const dropQueued = (id) => removeFromOutbox(id);
@@ -178,10 +247,12 @@ const ComposerView = {
     });
 
     return {
-      text, streamingUi, inputRef, menuRef, outbox, queuing,
+      text, streamingUi, inputRef, outbox, queuing,
       slashState, send, stop, onKey, onInput, onPick, dropQueued,
       editDraft, startEditItem, cancelEditItem, saveEditItem,
       reasoningLevel, onReasoningChange, reasoningView, reasoningLabel,
+      mentionState, mentionChips, removeMentionChip,
+      onMentionPick,
     };
   },
   template: `
@@ -223,9 +294,21 @@ const ComposerView = {
         </li>
       </ul>
     </div>
+    <ul v-if="mentionChips.length" class="chat-mention-chips"
+        aria-label="@-mentions in this message">
+      <li v-for="(m, i) in mentionChips" :key="\`\${m.kind}-\${m.start}\`"
+          class="chat-mention-chip">
+        <span class="chat-mention-chip-kind" :data-kind="m.kind">{{ m.kind }}</span>
+        <span class="chat-mention-chip-ref">{{ m.reference || 'current diff' }}</span>
+        <button type="button" class="chat-mention-chip-remove"
+                :aria-label="'Remove @' + m.kind + ' mention'"
+                title="Remove mention"
+                @click="removeMentionChip(i)">×</button>
+      </li>
+    </ul>
     <textarea id="chat-input" ref="inputRef" v-model="text" rows="1"
-              placeholder="Message… (Enter to send, Ctrl+Enter for newline, Ctrl+Shift+D to talk)"
-              title="Enter sends the message. Ctrl+Enter or Shift+Enter inserts a newline. Ctrl+Shift+D toggles voice recording."
+              placeholder="Message… (Enter to send, @ to mention, Ctrl+Enter for newline)"
+              title="Enter sends the message. @ opens the mention menu (file, folder, url, diff, doc). Ctrl+Enter or Shift+Enter inserts a newline. Ctrl+Shift+D toggles voice recording."
               autocomplete="off"
               @keydown="onKey" @input="onInput"></textarea>
     <button id="chat-attach-btn" type="button" class="chat-attach-btn"
@@ -282,7 +365,8 @@ const ComposerView = {
         <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>
       </svg>
     </button>
-    <SlashMenu ref="menuRef" :state="slashState" @pick="onPick" />`,
+    <SlashMenu :state="slashState" @pick="onPick" />
+    <MentionMenu :state="mentionState" @pick="onMentionPick" />`,
 };
 
 let hostEl = null;

@@ -88,6 +88,14 @@ pub struct LlmState {
     /// every chat-session `UserContext` for `load_skill` /
     /// `save_skill`.
     pub skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
+    /// Consolidated plan §2.1 H2: the document read source the
+    /// `@doc:<id>` mention resolver reads through. `None` when the
+    /// documents subsystem is off or the auth DB is unreachable — the
+    /// resolver then surfaces an error note instead of failing the
+    /// turn. Same `StoreDocumentSource` the `read_document` agent
+    /// uses (ownership enforced by the `(user, session)`-scoped
+    /// store).
+    pub document_source: Option<Arc<dyn nagent_agents::agents::DocumentSource>>,
     /// Persistent reminder store (consolidated plan §3.1 L1). `None`
     /// when `[reminders].enabled = false` or no auth DB. The tool loop
     /// threads it into every chat-session `UserContext` so the
@@ -146,6 +154,10 @@ impl std::fmt::Debug for LlmState {
             .field(
                 "skill_source",
                 &self.skill_source.as_ref().map(|_| "<skill source>"),
+            )
+            .field(
+                "document_source",
+                &self.document_source.as_ref().map(|_| "<document source>"),
             )
             .field(
                 "reminder_source",

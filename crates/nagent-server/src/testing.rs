@@ -301,6 +301,10 @@ impl AppStateBuilder {
                 memory_source: None,
                 project_memory_source: None,
                 skill_source: self.skill_source,
+                // Consolidated plan §2.1 H2: the `@doc` mention source
+                // stays `None` in tests unless a document-backed e2e
+                // wires one (the resolver surfaces an error note).
+                document_source: None,
                 reminder_source,
                 timer_source,
                 // Consolidated plan P1-8: the shared todo store —
