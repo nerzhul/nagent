@@ -55,7 +55,7 @@ fn dependency_keys(manifest: &str) -> BTreeSet<String> {
         .get("dependencies")
         .and_then(|d| d.as_table())
         .expect("[dependencies] table present");
-    deps.keys().map(|k| k.clone()).collect()
+    deps.keys().cloned().collect()
 }
 
 #[test]

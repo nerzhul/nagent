@@ -170,6 +170,18 @@ export function appendApprovalCard(assistantEl, { toolCallId, toolName, prompt, 
     card.appendChild(body);
   }
 
+  if (prompt && Array.isArray(prompt.dropped) && prompt.dropped.length > 0) {
+    const dropped = document.createElement("p");
+    dropped.className = "chat-approval-card__dropped";
+    const names = prompt.dropped.map((d) => (d && d.name) || "tool").join(", ");
+    const count = prompt.dropped.length;
+    dropped.textContent =
+      count === 1
+        ? `1 sibling tool call was dropped because this round paused for approval: ${names}.`
+        : `${count} sibling tool calls were dropped because this round paused for approval: ${names}.`;
+    card.appendChild(dropped);
+  }
+
   if (args && Object.keys(args).length > 0) {
     const argsDetails = document.createElement("details");
     argsDetails.className = "chat-approval-card__args";
@@ -496,6 +508,7 @@ function toolEntryState({ ok, needs_approval, prompt, decision }) {
   if (decision === "deny") return "denied";
   if (decision === "always") return "approved-always";
   if (decision === "permanent") return "approved-permanent";
+  if (decision === "dropped") return "dropped";
   return ok ? "approved" : "errored";
 }
 

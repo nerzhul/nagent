@@ -669,6 +669,12 @@ pub struct TomlSandboxesConfig {
     /// Global lock for the exec capability, same semantics. Env
     /// `SANDBOXES_EXEC_ENABLED`.
     pub exec_enabled: Option<bool>,
+    /// H7 (consolidated plan §2.1 / backlog P0-2): optional command the
+    /// tool loop runs after a write round in a sandbox session (project
+    /// test/lint) and feeds back as a bounded observation. Whitespace-
+    /// split into argv (no shell); `argv[0]` must be in the effective
+    /// `allowed_commands`. Env `SANDBOXES_VERIFY_COMMAND`.
+    pub verify_command: Option<String>,
     /// `[sandboxes.git]` — knobs for the Sandboxes-tab GitHub clone
     /// (`POST /api/sandboxes/:id/clone`, plan 1796827409303).
     pub git: Option<TomlSandboxesGitConfig>,
@@ -1405,6 +1411,10 @@ fn merge_toml_sandboxes(
                 .or_else(|| e.git_write_verbs.clone()),
             write_enabled: l.write_enabled.or(e.write_enabled),
             exec_enabled: l.exec_enabled.or(e.exec_enabled),
+            verify_command: l
+                .verify_command
+                .clone()
+                .or_else(|| e.verify_command.clone()),
             git: merge_toml_sandboxes_git(e.git.as_ref(), l.git.as_ref()),
         }),
     }

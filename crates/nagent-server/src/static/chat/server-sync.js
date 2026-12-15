@@ -224,6 +224,7 @@ async function mergeServerToolEvents(uiSessionId, messages) {
       summary: prior.summary || summaryFromPayload(ev.content_full ?? ""),
       content: ev.content_full ?? "",
       duration_ms: typeof ev.duration_ms === "number" ? ev.duration_ms : prior.duration_ms,
+      decision: ev.decision ?? null,
     };
     touched = true;
   }

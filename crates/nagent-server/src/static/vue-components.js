@@ -266,6 +266,14 @@ export const ApprovalCard = {
     permanentAllowed() {
       return !(this.prompt && this.prompt.permanent_allowed === false);
     },
+    droppedText() {
+      const d = this.prompt && this.prompt.dropped;
+      if (!Array.isArray(d) || d.length === 0) return "";
+      const names = d.map((x) => (x && x.name) || "tool").join(", ");
+      return d.length === 1
+        ? `1 sibling tool call was dropped because this round paused for approval: ${names}.`
+        : `${d.length} sibling tool calls were dropped because this round paused for approval: ${names}.`;
+    },
     choices() {
       return ["Sensitive data", "Bad timing", "Ask differently"];
     },
@@ -313,6 +321,7 @@ export const ApprovalCard = {
         <code class="chat-approval-card__tool">{{ toolName }}</code>
       </div>
       <p v-if="prompt && prompt.body" class="chat-approval-card__body">{{ prompt.body }}</p>
+      <p v-if="droppedText" class="chat-approval-card__dropped">{{ droppedText }}</p>
       <details v-if="hasArgs" class="chat-approval-card__args">
         <summary>Arguments</summary>
         <pre class="chat-approval-card__args-pre">{{ argsJson }}</pre>

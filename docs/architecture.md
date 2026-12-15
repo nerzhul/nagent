@@ -1165,7 +1165,12 @@ recorded for that tool).
   emits `tool_result { needs_approval: true }` plus a
   `round_paused` SSE frame, and returns from `run_tool_loop`
   without scheduling another Ollama round. Other tool calls the
-  LLM issued in the same round are dropped silently.
+  LLM issued in the same round are not dispatched; per N5
+  (consolidated plan §3.3 / backlog P0-1) each gets a
+  `chat_tool_events` row with `decision: "dropped"` (migration
+  `0038`) and the approval frame carries them in a `dropped`
+  list, so the chat UI warns on the card and re-renders the
+  entries on reload instead of dropping them silently.
 - **Session-override button** ("✓ Toujours pour cette session")
   is the only click-skip path. The tool loop's `force_allow`
   check honours `Agent::allow_session_override()` (default

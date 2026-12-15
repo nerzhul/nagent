@@ -26,6 +26,15 @@ max_total_bytes_per_user = 53687091200  # 50 GiB default
 # they override the per-user preferences entirely
 # write_enabled = true
 # exec_enabled = true
+# verify_command: H7 self-check hook (consolidated plan §2.1 / P0-2).
+# When set, after a round that actually wrote inside the sandbox the
+# tool loop runs this command — through `local_exec`, so allowlist-
+# gated, sandbox-confined, env-scrubbed and output-capped, never a bare
+# shell — at most once per turn, and feeds the result back as a bounded
+# observation so the model can self-correct. The command is
+# whitespace-split into argv (no shell); `argv[0]` must be in
+# `allowed_commands` or the run is skipped. Off by default.
+# verify_command = "cargo test"
 
 # [sandboxes.git] — GitHub clone from the Sandboxes tab (below):
 # [sandboxes.git]
@@ -38,7 +47,8 @@ Every field also has an env var with the `SANDBOXES_` prefix:
 `SANDBOXES_ENABLED`, `SANDBOXES_BASE_DIR`,
 `SANDBOXES_MAX_TOTAL_BYTES`, `SANDBOXES_ALLOWED_COMMANDS` (comma-
 separated), `SANDBOXES_GIT_WRITE_VERBS` (comma-separated),
-`SANDBOXES_WRITE_ENABLED`, `SANDBOXES_EXEC_ENABLED`, and for
+`SANDBOXES_WRITE_ENABLED`, `SANDBOXES_EXEC_ENABLED`,
+`SANDBOXES_VERIFY_COMMAND`, and for
 `[sandboxes.git]`: `SANDBOXES_GIT_CLONE_HOSTS` (comma-separated),
 `SANDBOXES_GIT_CLONE_TIMEOUT_MS`, `SANDBOXES_GIT_MAX_CLONE_OUTPUT_BYTES`.
 See `examples/sandboxes.toml`.

@@ -6,10 +6,13 @@
 //! 1. **Round halts on first gated call** — the tool loop emits
 //!    `event: tool_result` with `needs_approval: true`, then
 //!    `event: round_paused`, then closes the stream with
-//!    `[DONE]`. Other tool calls the LLM issued in the same
-//!    round are dropped silently — their `tool_call` event is
-//!    never emitted, the agent never runs, and the LLM does
-//!    NOT receive a continuation round.
+//!    `[DONE]`. Other tool calls the LLM issued in the same round
+//!    are NOT dispatched; per N5 (consolidated plan §3.3 / backlog
+//!    P0-1) they are no longer dropped silently — each gets a
+//!    `chat_tool_events` row with `decision: "dropped"` and the
+//!    approval frame carries them in a `dropped` list so the UI can
+//!    warn, while the agent never runs and the LLM does NOT receive
+//!    a continuation round.
 //! 2. **Session-override regression** — clicking
 //!    `[APPROVE_ALWAYS:stub_allow_session]` on a previous card
 //!    lets the next call to the same tool run without a card;
@@ -282,6 +285,21 @@ async fn round_halts_on_first_gated_call() {
     assert!(
         body.contains("\"needs_approval\":true"),
         "missing needs_approval=true on the gated call: {body}"
+    );
+
+    // N5 (P0-1): the gated round must surface its dropped sibling on
+    // the approval card — the needs_approval frame carries a `dropped`
+    // list naming the sibling tool_call that was not dispatched.
+    let needs_approval_frame = body
+        .split("\n\n")
+        .find(|f| f.contains("\"needs_approval\":true"))
+        .expect("needs_approval frame present");
+    assert!(
+        needs_approval_frame.contains("\"dropped\":[")
+            && needs_approval_frame.contains("call_idempotent")
+            && needs_approval_frame.contains("stub_idempotent"),
+        "the approval frame must carry the dropped sibling \
+         (call_idempotent / stub_idempotent): {needs_approval_frame}"
     );
 
     let round_paused_count = body.matches("event: round_paused").count();

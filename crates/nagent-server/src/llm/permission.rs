@@ -592,15 +592,20 @@ fn evict_expired(state: &mut SessionPermissionState, now: Instant) {
 /// tells the card whether the "Toujours autoriser" button should be
 /// shown — pinned always-ask tools (`email_send`, destructive MCP
 /// tools) pass `false` via `Agent::allow_permanent_override`.
+/// `dropped` (N5 / P0-1) is the optional `[{id, name}]` list of sibling
+/// tool_calls the round dropped when it parked on this gated call; the
+/// card renders a warning from it so the user knows they did not run.
 pub(crate) fn approval_prompt_json(
     p: &ApprovalPrompt,
     permanent_allowed: bool,
+    dropped: Option<&serde_json::Value>,
 ) -> serde_json::Value {
     json!({
         "title": p.title,
         "body": p.body,
         "danger": p.danger.as_str(),
         "permanent_allowed": permanent_allowed,
+        "dropped": dropped.cloned().unwrap_or_default(),
     })
 }
 

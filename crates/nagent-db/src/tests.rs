@@ -791,11 +791,13 @@ mod chat_tool_events {
                     content_full: "{}".into(),
                     content_llm: "{}".into(),
                     duration_ms: Some(1234),
+                    decision: None,
                 },
             )
             .await
             .unwrap();
         assert_eq!(ran.duration_ms, Some(1234));
+        assert_eq!(ran.decision, None);
 
         let refused = events
             .append(
@@ -808,16 +810,38 @@ mod chat_tool_events {
                     content_full: "{}".into(),
                     content_llm: "{}".into(),
                     duration_ms: None,
+                    decision: None,
                 },
             )
             .await
             .unwrap();
         assert_eq!(refused.duration_ms, None);
 
+        // N5 (P0-1): a sibling dropped by a gated round is persisted
+        // with `decision: "dropped"` and round-trips through `list`.
+        let dropped = events
+            .append(
+                session,
+                crate::chat_tool_events::NewToolEvent {
+                    id: Uuid::new_v4(),
+                    tool_call_id: "call_3".into(),
+                    name: "local_grep".into(),
+                    ok: false,
+                    content_full: "dropped".into(),
+                    content_llm: "dropped".into(),
+                    duration_ms: None,
+                    decision: Some("dropped".into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(dropped.decision.as_deref(), Some("dropped"));
+
         let listed = events.list(session).await.unwrap();
-        assert_eq!(listed.len(), 2);
+        assert_eq!(listed.len(), 3);
         assert_eq!(listed[0].duration_ms, Some(1234));
         assert_eq!(listed[1].duration_ms, None);
+        assert_eq!(listed[2].decision.as_deref(), Some("dropped"));
     }
 }
 

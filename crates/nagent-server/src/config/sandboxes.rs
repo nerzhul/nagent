@@ -141,6 +141,14 @@ pub struct SandboxesConfig {
     /// Global exec lock: `Some(b)` overrides per-user prefs.
     /// Env `SANDBOXES_EXEC_ENABLED`.
     pub exec_enabled: Option<bool>,
+    /// H7 (consolidated plan §2.1 / backlog P0-2): an optional command
+    /// the tool loop runs after a write round in a sandbox session —
+    /// the project's test/lint — and feeds back as a bounded
+    /// observation (max 1 auto-run per turn). Whitespace-split into
+    /// argv (no shell); `argv[0]` must be in the effective
+    /// `allowed_commands` or the run is skipped. Env
+    /// `SANDBOXES_VERIFY_COMMAND`. Default `None` (hook off).
+    pub verify_command: Option<String>,
     /// `[sandboxes.git]` — GitHub clone from the Sandboxes tab.
     pub git: SandboxesGitConfig,
 }
@@ -161,6 +169,7 @@ impl Default for SandboxesConfig {
                 .collect(),
             write_enabled: None,
             exec_enabled: None,
+            verify_command: None,
             git: SandboxesGitConfig::default(),
         }
     }
@@ -221,6 +230,10 @@ impl SandboxesConfig {
                 toml.exec_enabled,
                 "SANDBOXES_EXEC_ENABLED",
             )?,
+            verify_command: resolve_opt_string(
+                env_opt("SANDBOXES_VERIFY_COMMAND").as_deref(),
+                toml.verify_command.as_deref(),
+            ),
             git: {
                 let git_toml = toml.git.clone().unwrap_or_default();
                 SandboxesGitConfig {
@@ -333,5 +346,20 @@ mod tests {
         assert_eq!(cfg.base_dir, Some(PathBuf::from("/srv/sandboxes")));
         assert_eq!(cfg.write_enabled, Some(false));
         assert_eq!(cfg.exec_enabled, Some(true));
+    }
+
+    #[test]
+    fn verify_command_defaults_off_and_parses_from_toml() {
+        let cfg = SandboxesConfig::from_env_with_toml(None).unwrap();
+        assert!(
+            cfg.verify_command.is_none(),
+            "the H7 post-write verify hook is off by default"
+        );
+        let toml = crate::config::file::TomlSandboxesConfig {
+            verify_command: Some("cargo test".into()),
+            ..Default::default()
+        };
+        let cfg = SandboxesConfig::from_env_with_toml(Some(&toml)).unwrap();
+        assert_eq!(cfg.verify_command.as_deref(), Some("cargo test"));
     }
 }

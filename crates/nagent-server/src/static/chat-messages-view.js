@@ -50,6 +50,7 @@ function toolEntries(m) {
       else if (decision === "deny") state = "denied";
       else if (decision === "always") state = "approved-always";
       else if (decision === "permanent") state = "approved-permanent";
+      else if (decision === "dropped") state = "dropped";
       else state = r.ok ? "approved" : "errored";
     }
     return {

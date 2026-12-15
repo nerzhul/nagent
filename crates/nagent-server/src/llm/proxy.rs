@@ -365,6 +365,11 @@ pub async fn chat_completions(
         .as_object_mut()
         .and_then(|obj| obj.remove("sandbox"));
     let mut sandbox_attach: Option<SandboxAttachment> = None;
+    // H7 (consolidated plan §2.1 / P0-2): the `[sandboxes]` verify
+    // command run after a write round in a sandbox session. Captured
+    // only when a sandbox is actually attached (the hook is meaningless
+    // without one); threaded into the tool loop.
+    let mut verify_command: Option<String> = None;
     // Plan 1797985400000 H3: when the session owns a chat worktree and
     // a sandbox is attached, the tool loop checkpoints that worktree
     // before each write round. `None` otherwise.
@@ -533,6 +538,9 @@ pub async fn chat_completions(
                     exec_,
                     quota,
                 });
+                // H7: capture the verify command only now that a sandbox
+                // is actually attached (the hook runs inside it).
+                verify_command = sb_state.cfg.verify_command.clone();
             }
             Ok(None) => {
                 return Err(LlmError::BadRequest(
@@ -1044,6 +1052,9 @@ pub async fn chat_completions(
             discovered_tools: Some(discovered_tools.0.clone()),
             // Plan 1796759253278: active dev sandbox for this request.
             sandbox: sandbox_attach,
+            // H7 (consolidated plan §2.1 / P0-2): post-write verify
+            // command, set only when a sandbox is attached.
+            verify_command,
             // Plan 1797899000000 W1 phase 2: chat-session worktree
             // lifecycle for the `local_git_worktree` tool.
             chat_worktrees,

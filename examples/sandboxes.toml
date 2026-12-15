@@ -41,6 +41,15 @@ base_dir = "/srv/nagent-sandboxes"
 # write_enabled = true
 # exec_enabled = true
 
+# H7 self-check hook (consolidated plan §2.1 / P0-2): when set, after a
+# round that actually wrote inside the sandbox the tool loop runs this
+# command at most once per turn (through `local_exec` — allowlist-gated,
+# sandbox-confined, env-scrubbed, output-capped) and feeds the result
+# back so the model can self-correct. Whitespace-split into argv (no
+# shell); argv[0] must be in allowed_commands. Env:
+# SANDBOXES_VERIFY_COMMAND. Off by default.
+# verify_command = "cargo test"
+
 # The local_* LLM tools need their cargo features compiled in:
 #   local-fs-agent      -> local_list_files / local_read_file / local_find / local_grep
 #   local-write-agent   -> local_write_file / local_edit_file / local_delete_file (in `all-agents`)

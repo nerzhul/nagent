@@ -113,6 +113,13 @@ fn refusal_message_for_llm(name: &str, reason: &str) -> String {
     )
 }
 
+/// N5 (P0-1): human-visible payload for a sibling tool_call that was
+/// never dispatched because an earlier call in the same round paused
+/// for approval. Persisted with `decision: "dropped"` so the chat UI
+/// re-renders the entry on reload instead of showing a silent gap.
+const DROPPED_SIBLING_MESSAGE: &str = "Not dispatched — this round paused for approval of an \
+     earlier tool call, so this call was dropped.";
+
 /// Run the tool loop until the LLM stops or we hit `max_rounds`.
 ///
 /// All output is pushed into `tx` as either verbatim upstream SSE
@@ -250,7 +257,10 @@ async fn summarize_history(
 }
 
 /// One tool outcome awaiting persistence. `content_full` is what streamed
-/// to the UI, `content_llm` is what entered the prompt.
+/// to the UI, `content_llm` is what entered the prompt. `decision` is
+/// the N5 dropped-sibling marker (migration `0038`): `None` for a call
+/// that ran or was refused normally, `Some("dropped")` for a sibling
+/// never dispatched because an earlier call in the round paused.
 struct ToolEventDraft<'a> {
     tool_call_id: &'a str,
     name: &'a str,
@@ -258,6 +268,7 @@ struct ToolEventDraft<'a> {
     content_full: &'a str,
     content_llm: &'a str,
     duration_ms: Option<u64>,
+    decision: Option<&'a str>,
 }
 
 /// Best-effort persistence of one tool result into `chat_tool_events`
@@ -280,6 +291,7 @@ async fn persist_tool_event(
         content_full: draft.content_full.to_string(),
         content_llm: draft.content_llm.to_string(),
         duration_ms: draft.duration_ms.map(|ms| ms as i64),
+        decision: draft.decision.map(|d| d.to_string()),
     };
     if let Err(e) = store.append(sid, ev).await {
         warn!(error = %e, "tool loop: failed to persist tool event");
@@ -355,6 +367,11 @@ pub(crate) struct ToolLoopCtx {
     pub discovered_tools: Option<DiscoveredTools>,
     /// Active dev sandbox for this request (resolved server-side).
     pub sandbox: Option<SandboxAttachment>,
+    /// H7 (consolidated plan §2.1 / P0-2): the `[sandboxes]` verify
+    /// command run after a write round in a sandbox session, fed back
+    /// as a bounded observation (max 1 auto-run per turn). `None` when
+    /// the hook is off or no sandbox is attached.
+    pub verify_command: Option<String>,
     /// Chat-session worktree lifecycle for the `local_git_worktree`
     /// tool (plan 1797899000000 W1 phase 2). `None` when `[sandboxes]`
     /// is off or no auth DB is wired — the tool then fails closed.
@@ -403,6 +420,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         tools_router,
         discovered_tools,
         sandbox,
+        verify_command,
         chat_worktrees,
         plan_mode,
         checkpoint_root,
@@ -447,6 +465,10 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
     let mut auto_continue_count: u32 = 0;
     let mut search_only_streak: u32 = 0;
     let mut search_blocked = false;
+    // H7 (consolidated plan §2.1 / P0-2): the post-write verify hook
+    // auto-runs at most once per turn (the "write batch" budget) so a
+    // looping write never spawns an endless verify cascade.
+    let mut verify_auto_run = false;
     let mut current_stream: Option<UpstreamByteStream> = Some(first_stream);
     // Context-window management. The window is resolved once per
     // request: it cannot change mid-conversation, and probing costs an
@@ -1118,7 +1140,16 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             }
         }
 
-        for tc in &outcome.tool_calls {
+        // H7 (consolidated plan §2.1 / P0-2): track whether a write
+        // tool actually ran AND succeeded this round, so the
+        // post-dispatch verify hook fires only on a real write — a
+        // gated / refused / errored write does not trigger it.
+        let mut write_ran = false;
+
+        // `tc_idx` lets the approval-park block reach the sibling
+        // tool_calls after the gated one (N5 / P0-1: they are marked
+        // `decision: "dropped"` instead of vanishing silently).
+        for (tc_idx, tc) in outcome.tool_calls.iter().enumerate() {
             // The model is required to set `function.name` before
             // emitting `finish_reason: "tool_calls"`. Defensively
             // fall back to a synthetic error if it didn't so the LLM
@@ -1147,6 +1178,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             content_full: &payload,
                             content_llm: &llm_content,
                             duration_ms: None,
+                            decision: None,
                         },
                     )
                     .await;
@@ -1186,6 +1218,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                         content_full: &payload,
                         content_llm: &llm_content,
                         duration_ms: None,
+                        decision: None,
                     },
                 )
                 .await;
@@ -1278,6 +1311,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                         content_full: &payload,
                         content_llm: &llm_content,
                         duration_ms: None,
+                        decision: None,
                     },
                 )
                 .await;
@@ -1413,15 +1447,33 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             // must be disabled until the user
                             // decides; then leave the tool_call loop
                             // and the outer tool_loop — the LLM does
-                            // NOT get a continuation round. Other
-                            // tool_calls in the same round are
-                            // dropped silently (plan 1791834996882).
+                            // NOT get a continuation round.
+                            //
+                            // N5 (P0-1): the sibling tool_calls after
+                            // this gated one are NOT dispatched. Mark
+                            // each one `decision: "dropped"` in
+                            // `chat_tool_events` so the UI re-renders
+                            // them on reload, and surface the list on
+                            // the approval card so the user knows they
+                            // did not run (no longer dropped silently,
+                            // plan 1791834996882).
                             let prompt = approval_prompt(&name, &args_value);
                             // Plan 1796470390095: tell the approval card
                             // whether the "Toujours autoriser" button is
                             // available for this tool (pinned tools like
                             // `email_send` opt out via the trait flag).
                             let permanent_allowed = agent.allow_permanent_override();
+                            let siblings = &outcome.tool_calls[tc_idx + 1..];
+                            let dropped: Vec<Value> = siblings
+                                .iter()
+                                .map(|s| {
+                                    json!({
+                                        "id": s.id,
+                                        "name": s.name.clone().unwrap_or_else(|| "<unknown>".to_string()),
+                                    })
+                                })
+                                .collect();
+                            let dropped_json = (!dropped.is_empty()).then(|| json!(dropped));
                             if let Some(sid) = chat_session_id {
                                 permission_store.set_pending(
                                     sid,
@@ -1456,7 +1508,11 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                                     &tc.id,
                                     &name,
                                     &wait_message,
-                                    approval_prompt_json(&prompt, permanent_allowed),
+                                    approval_prompt_json(
+                                        &prompt,
+                                        permanent_allowed,
+                                        dropped_json.as_ref(),
+                                    ),
                                 ))))
                                 .await;
                             let _ = tx
@@ -1474,9 +1530,29 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                                     content_full: &wait_message,
                                     content_llm: &llm_content,
                                     duration_ms: None,
+                                    decision: None,
                                 },
                             )
                             .await;
+                            // N5 (P0-1): one `decision: "dropped"` row per
+                            // sibling, ordered after the gated row.
+                            for sibling in siblings {
+                                let sib_name = sibling.name.as_deref().unwrap_or("<unknown>");
+                                persist_tool_event(
+                                    &chat_tool_events,
+                                    chat_session_id,
+                                    ToolEventDraft {
+                                        tool_call_id: &sibling.id,
+                                        name: sib_name,
+                                        ok: false,
+                                        content_full: DROPPED_SIBLING_MESSAGE,
+                                        content_llm: DROPPED_SIBLING_MESSAGE,
+                                        duration_ms: None,
+                                        decision: Some("dropped"),
+                                    },
+                                )
+                                .await;
+                            }
                             messages.push(json!({
                                 "role": "tool",
                                 "tool_call_id": tc.id,
@@ -1575,6 +1651,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             content_full: &payload,
                             content_llm: &llm_content,
                             duration_ms: Some(dispatch_ms),
+                            decision: None,
                         },
                     )
                     .await;
@@ -1583,6 +1660,12 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                         "tool_call_id": tc.id,
                         "content": llm_content,
                     }));
+                    // H7 (P0-2): a write tool that actually ran +
+                    // succeeded marks the round as a write batch, which
+                    // arms the post-dispatch verify hook below.
+                    if ok && crate::sandboxes::checkpoints::WRITE_TOOLS.contains(&name.as_str()) {
+                        write_ran = true;
+                    }
                     // Plan 1791317253718: record every successfully
                     // dispatched agent into the per-session discovered
                     // store so the next round's `tools=[]` keeps the
@@ -1670,6 +1753,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             content_full: &payload,
                             content_llm: &llm_content,
                             duration_ms: None,
+                            decision: None,
                         },
                     )
                     .await;
@@ -1678,6 +1762,48 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                         "tool_call_id": tc.id,
                         "content": llm_content,
                     }));
+                }
+            }
+        }
+
+        // H7 (consolidated plan §2.1 / P0-2): after a round that
+        // actually wrote, run the configured `[sandboxes]` verify
+        // command at most once per turn and feed the result back as a
+        // bounded observation so the model can self-correct. The run
+        // goes through `local_exec` — allowlist-gated, sandbox-
+        // confined, env-scrubbed, output-capped — never a bare shell.
+        // A refused argv (argv[0] not allowlisted) or a locked exec
+        // capability makes `invoke` Err: log and skip, never fail the
+        // turn.
+        if write_ran
+            && !verify_auto_run
+            && let Some(vc) = verify_command.as_deref()
+            && let Some(sb) = sandbox.as_ref()
+            && let Some(exec) = agents.get("local_exec")
+        {
+            let argv: Vec<String> = vc.split_whitespace().map(str::to_string).collect();
+            if !argv.is_empty() {
+                // Budget spent on the attempt, not the outcome — a
+                // refused / failed verify still counts as the one
+                // auto-run for this turn (no retry cascade).
+                verify_auto_run = true;
+                let services = nagent_agents::ServiceRegistry::empty().into_arc();
+                let mut vctx = UserContext::for_tests(user_id, services);
+                vctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
+                match exec.invoke(&vctx, json!({ "argv": argv })).await {
+                    Ok(payload) => {
+                        let observation = format_verify_observation(&payload, vc, &llm_cfg);
+                        messages.push(json!({
+                            "role": "user",
+                            "content": observation,
+                        }));
+                    }
+                    Err(e) => {
+                        warn!(
+                            error = %e,
+                            "tool loop: post-write verify hook skipped (command refused or failed)"
+                        );
+                    }
                 }
             }
         }
@@ -1735,6 +1861,40 @@ pub(crate) fn filter_tools_for_plan_mode(body: &mut Value) {
                 .unwrap_or(false)
         });
     }
+}
+
+/// H7 (P0-2): format the `local_exec` verify envelope into a bounded,
+/// LLM-facing observation. Pulls the exit code + stdout/stderr out of
+/// the structured envelope; falls back to the raw (already capped)
+/// payload when it cannot be parsed. The result runs through
+/// `llm_visible_tool_content` so an oversized verify log is summarized
+/// exactly like any other tool output.
+fn format_verify_observation(payload: &str, command: &str, cfg: &LlmConfig) -> String {
+    let Ok(v) = serde_json::from_str::<Value>(payload) else {
+        return llm_visible_tool_content("local_exec", payload, cfg);
+    };
+    let exit = v.get("exit_code").and_then(Value::as_i64).unwrap_or(-1);
+    let timed_out = v.get("timed_out").and_then(Value::as_bool).unwrap_or(false);
+    let mut out = format!(
+        "Automated project check after your write — `{command}` exited with code {exit}{}.",
+        if timed_out { " (timed out)" } else { "" }
+    );
+    let stderr = v.get("stderr").and_then(Value::as_str).unwrap_or("");
+    let stdout = v.get("stdout").and_then(Value::as_str).unwrap_or("");
+    if !stderr.trim().is_empty() {
+        out.push_str("\n--- stderr ---\n");
+        out.push_str(stderr.trim_end());
+    }
+    if !stdout.trim().is_empty() {
+        out.push_str("\n--- stdout ---\n");
+        out.push_str(stdout.trim_end());
+    }
+    out.push_str(if exit == 0 {
+        "\nThe check passed; continue with the task."
+    } else {
+        "\nThe check failed; fix the issue, then continue."
+    });
+    llm_visible_tool_content("local_exec", &out, cfg)
 }
 
 fn rebuild_tools_for_next_round(
@@ -2011,6 +2171,46 @@ mod tests {
             reasoning.as_deref(),
             Some("Je lis les fichiers clés.\n\nJ'ai toute la structure.")
         );
+    }
+
+    #[test]
+    fn format_verify_observation_extracts_exit_and_output() {
+        let cfg = LlmConfig::default();
+        let payload = json!({
+            "exit_code": 0,
+            "timed_out": false,
+            "stdout": "test result: ok. 42 passed",
+            "stderr": "",
+        })
+        .to_string();
+        let out = format_verify_observation(&payload, "cargo test", &cfg);
+        assert!(out.contains("cargo test"));
+        assert!(out.contains("exited with code 0"));
+        assert!(out.contains("42 passed"));
+        assert!(out.contains("check passed"));
+    }
+
+    #[test]
+    fn format_verify_observation_flags_failure_with_stderr() {
+        let cfg = LlmConfig::default();
+        let payload = json!({
+            "exit_code": 101,
+            "timed_out": false,
+            "stdout": "",
+            "stderr": "assertion failed: left != right",
+        })
+        .to_string();
+        let out = format_verify_observation(&payload, "cargo test", &cfg);
+        assert!(out.contains("exited with code 101"));
+        assert!(out.contains("assertion failed"));
+        assert!(out.contains("check failed"));
+    }
+
+    #[test]
+    fn format_verify_observation_falls_back_on_unparseable_payload() {
+        let cfg = LlmConfig::default();
+        let out = format_verify_observation("raw not-json output", "make test", &cfg);
+        assert!(out.contains("raw not-json output"));
     }
 
     #[test]

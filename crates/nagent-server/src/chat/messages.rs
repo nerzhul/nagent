@@ -320,6 +320,7 @@ pub async fn tool_events_handler(
                 "content_full": e.content_full,
                 "content_llm": e.content_llm,
                 "duration_ms": e.duration_ms,
+                "decision": e.decision,
                 "ts": e.ts.to_rfc3339(),
             })
         })

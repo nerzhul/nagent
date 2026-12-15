@@ -1125,8 +1125,16 @@ with a tool that has no widget renderer has no widget inset, and so on.
   on the next round (`"Utilisateur a refusé l'opération. Raison :
   …"`), so the model can adapt its follow-up. With no reason
   selected the plain `[DENY:<id>]` sentinel and the historical
-  one-line denial are emitted unchanged. The decided card shows
-  `✕ Action refusée — <reason truncated to ~80 chars>`.
+   one-line denial are emitted unchanged. The decided card shows
+   `✕ Action refusée — <reason truncated to ~80 chars>`.
+- **Dropped-sibling warning (N5 / P0-1)**: when a round parks on its
+  first gated call, the sibling tool calls it never dispatched are
+  surfaced rather than dropped silently. The approval card carries a
+  `chat-approval-card__dropped` line — "N sibling tool calls were
+  dropped because this round paused for approval: …" — built from the
+  `needs_approval` frame's `prompt.dropped` list, and on reload each
+  sibling re-renders as a tool entry in the `dropped` state from the
+  persisted `chat_tool_events.decision` row (migration `0038`).
 
 #### 4.6.3 Widget inset
 
