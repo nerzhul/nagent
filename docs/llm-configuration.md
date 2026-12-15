@@ -324,6 +324,19 @@ opts in.
 Recommended values mirror §5: `32768` for 9B–14B reasoners,
 `65536` for 32B+ reasoners.
 
+#### The one-time nudge when a thinking model runs on the default
+
+When `ollama_num_ctx` is left unset **and** the selected model is a
+known reasoning family (a built-in family or an entry of
+`[llm].reasoning_models`), the proxy logs a one-time `warn` per model
+naming the three ways to raise the window (P1-1, consolidated plan
+§1.1). Ollama's 2048-token default truncates reasoning mid-thought, so
+this is the signal to set the knob. The warning fires once per model per
+process (the request path runs every tool-loop round); it never changes
+the request — an unset knob still leaves the upstream `num_ctx`
+untouched, so deployments that pin it via the Modelfile or
+`OLLAMA_CONTEXT_LENGTH` are unaffected.
+
 ### llama-server (`llama.cpp`)
 
 `llama-server` accepts the `-c` / `--ctx-size` flag at startup:
@@ -603,6 +616,47 @@ The env var carries the same array as JSON
 wholesale when set. Models outside both the built-ins and the map
 fail open: the requested level is dropped and the provider default
 stands.
+
+### Strata (OpenAI-compatible gateway)
+
+Strata has no dedicated provider variant — wire it as
+`provider = "openai-compatible"` (P1-1, consolidated plan §1.1):
+
+- **Capability map.** List the model ids your Strata deployment serves
+  under `[llm].reasoning_models` so the Think selector filters levels
+  per model and the `num_ctx` nudge (§ *Upstream-side knob:
+  `ollama_num_ctx`*) recognises them as thinking models:
+
+  ```toml
+  [[llm.reasoning_models]]
+  patterns = ["<strata-model-id>*"]
+  levels = ["low", "medium", "high"]
+  ```
+
+- **No-code Anthropic alternative.** Strata also exposes an
+  Anthropic-compatible endpoint. Point `[llm].base_url` at its
+  `/anthropic` path and set `provider = "anthropic"`; the existing
+  Anthropic translation (`reasoning.level` → `thinking` block, SSE
+  rewritten back to OpenAI chunks) then applies with no code change.
+
+#### Live-wire verification (operator runbook)
+
+Response-side dialect normalisation (`reasoning_content` / `thinking`
+deltas rewritten onto `reasoning`) is unit- and e2e-tested, but two
+facts can only be confirmed against a real Strata deployment and are
+therefore **not** in the automated suite:
+
+1. **Which delta field Strata streams** the trace on. Both candidates
+   are already normalised, so either works; note which one your
+   deployment emits.
+2. **Whether `reasoning_effort` is honoured.** The proxy sends it
+   top-level for mapped models and fails open otherwise (dropped,
+   logged at `debug`, never a 400). Verify Strata applies it; if it
+   ignores the field, the provider default stands.
+
+To verify: send a chat request with `reasoning: {"level": "high"}` for a
+mapped Strata model, then inspect the streamed deltas and the upstream
+request log.
 
 `[llm].reasoning_default` (plan `1797985400000` R1-b) is the
 server-side default for chat requests that carry no `reasoning`

@@ -178,6 +178,43 @@ pub(crate) fn reasoning_levels_for(
     None
 }
 
+/// P1-1 (consolidated plan §1.1 item 3): Ollama's default 2048-token
+/// context window truncates thinking models mid-thought. True when the
+/// selected model is a known reasoning family (built-in or operator
+/// capability map) AND `ollama_num_ctx` is left unset, so the request
+/// path can nudge the operator to raise it. Pure predicate — the
+/// testable half of the nudge.
+fn ollama_num_ctx_nudge_needed(model: &str, cfg: &LlmConfig) -> bool {
+    cfg.ollama_num_ctx.is_none()
+        && !model.is_empty()
+        && reasoning_levels_for(model, cfg, OPENAI_REASONING_FAMILIES).is_some()
+}
+
+/// Emit the `num_ctx` nudge at most once per model per process.
+/// [`adapt_request_body`] runs on every tool-loop round, so an unguarded
+/// `warn!` would spam the log; the decision lives in
+/// [`ollama_num_ctx_nudge_needed`], this only handles fire-once logging.
+fn warn_ollama_num_ctx_once(model: &str) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static WARNED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let warned = WARNED.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = match warned.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if !guard.insert(model.to_string()) {
+        return;
+    }
+    drop(guard);
+    tracing::warn!(
+        model = %model,
+        "Ollama thinking model selected without `ollama_num_ctx` — the default 2048-token \
+         context window truncates reasoning mid-thought. Raise it via `[llm].ollama_num_ctx` \
+         / `LLM_OLLAMA_NUM_CTX` / `OLLAMA_CONTEXT_LENGTH`."
+    );
+}
+
 /// Map a requested reasoning level onto the generic OpenAI-compatible
 /// `reasoning_effort` knob — the field Ollama documents for its
 /// `/v1/chat/completions` endpoint as well as OpenAI's own, so the
@@ -270,6 +307,11 @@ pub(crate) fn adapt_request_body(body: &mut Value, cfg: &LlmConfig) {
         LlmProvider::Ollama => {
             inject_ollama_num_predict(body, cfg.ollama_num_predict);
             inject_ollama_num_ctx(body, cfg.ollama_num_ctx);
+            // P1-1 (§1.1 item 3): nudge the operator when a thinking
+            // model runs on the 2048-token default context window.
+            if ollama_num_ctx_nudge_needed(&model, cfg) {
+                warn_ollama_num_ctx_once(&model);
+            }
             let level = take_reasoning_level(body);
             inject_openai_reasoning(body, &model, level, cfg);
         }
@@ -537,6 +579,45 @@ mod tests {
             b.get("stream_options").is_none(),
             "ollama reports usage natively; no stream_options"
         );
+    }
+
+    #[test]
+    fn num_ctx_nudge_fires_for_reasoning_model_without_ollama_num_ctx() {
+        let cfg = cfg(LlmProvider::Ollama);
+        assert!(cfg.ollama_num_ctx.is_none());
+        assert!(
+            ollama_num_ctx_nudge_needed("qwen4-35b-a3b", &cfg),
+            "a built-in reasoning family on the default window needs the nudge"
+        );
+        assert!(
+            !ollama_num_ctx_nudge_needed("llama3.1", &cfg),
+            "a non-reasoning model does not need the nudge"
+        );
+        assert!(!ollama_num_ctx_nudge_needed("", &cfg), "no model, no nudge");
+    }
+
+    #[test]
+    fn num_ctx_nudge_silent_when_ollama_num_ctx_set() {
+        let mut cfg = cfg(LlmProvider::Ollama);
+        cfg.ollama_num_ctx = Some(8192);
+        assert!(
+            !ollama_num_ctx_nudge_needed("qwen4-35b-a3b", &cfg),
+            "an explicitly raised window needs no nudge"
+        );
+    }
+
+    #[test]
+    fn num_ctx_nudge_uses_the_operator_capability_map() {
+        let mut cfg = cfg(LlmProvider::Ollama);
+        cfg.reasoning_models = vec![ReasoningModelCapability {
+            patterns: vec!["strata-thinker*".into()],
+            levels: vec!["medium".into()],
+        }];
+        assert!(
+            ollama_num_ctx_nudge_needed("strata-thinker:7b", &cfg),
+            "an operator-mapped reasoning model needs the nudge"
+        );
+        assert!(!ollama_num_ctx_nudge_needed("llama3.1", &cfg));
     }
 
     #[test]

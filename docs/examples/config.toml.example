@@ -128,7 +128,7 @@
 # tool_debug_log_path = "/var/log/nagent/tool-calls.jsonl"   # when set, appends a JSONL trace of every tool-loop event (rounds, tools=[], search_tools hits, dispatches, guard trips); sensitive, mode 0600 — see docs/architecture/tool-loading.md §10 (env LLM_TOOL_DEBUG_LOG_PATH)
 # tool_debug_max_field_bytes = 4096        # per-string truncation cap for that trace, clamped 256..=1048576 (env LLM_TOOL_DEBUG_MAX_FIELD_BYTES)
 # ollama_num_predict = 2048                # Ollama-specific per-response generation cap (in tokens) forwarded as options.num_predict; 2048 for 9B reasoners, 4096 for 32B+ (see docs/llm-configuration.md). On non-Ollama providers this knob is forwarded as top-level max_tokens when max_tokens is unset
-# ollama_num_ctx = 32768                   # Ollama-specific context-window size forwarded as options.num_ctx; 32768 for 9B-14B reasoners, 65536 for 32B+ (see docs/llm-configuration.md); the whole `options` object is stripped on non-Ollama providers
+# ollama_num_ctx = 32768                   # Ollama-specific context-window size forwarded as options.num_ctx; 32768 for 9B-14B reasoners, 65536 for 32B+ (see docs/llm-configuration.md); the whole `options` object is stripped on non-Ollama providers. Leave it unset and the server logs a one-time warning when a thinking model runs on the 2048-token default (it truncates reasoning mid-thought)
 # context_usage_in_ui = true               # show the "ctx 12.4k / 32k · 38%" pill in the chat header (env LLM_CONTEXT_USAGE_IN_UI)
 # auto_compact = true                      # summarize older history once a round reaches auto_compact_threshold_pct of the window (env LLM_AUTO_COMPACT)
 # auto_compact_threshold_pct = 70          # fill ratio that triggers a proactive compaction, 1..=100 (env LLM_AUTO_COMPACT_THRESHOLD_PCT)
@@ -145,6 +145,9 @@
 # [[llm.reasoning_models]]                 # reasoning-capability map: model-id patterns + honoured levels, additive on the built-in families (env LLM_REASONING_MODELS as a JSON array)
 # patterns = ["local-thinker*"]
 # levels = ["low", "medium"]
+# [[llm.reasoning_models]]                 # Strata-served reasoning models: list the model ids Strata exposes so the Think selector filters levels per model (P1-1). Replace with the ids your Strata deployment serves.
+# patterns = ["strata-reasoner*", "qwen3*"]
+# levels = ["low", "medium", "high"]
 # reasoning_default = "auto"               # server-side default reasoning level for requests without a reasoning field (env LLM_REASONING_DEFAULT)
 
 # `web_fetch` agent — sandbox + transfer knobs
