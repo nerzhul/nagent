@@ -595,6 +595,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn drain_keeps_the_head_when_frames_arrive_one_chunk_each() {
+        // Regression net for the truncated-bubble reports: every
+        // frame must survive even when the transport hands the stream
+        // over one SSE frame per chunk (the first chunk ends exactly
+        // on a frame boundary), and the very first content token must
+        // never be dropped.
+        let chunks = vec![
+            Ok(bytes::Bytes::from(
+                "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+            )),
+            Ok(bytes::Bytes::from(
+                "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"J'ai\"},\"finish_reason\":null}]}\n\n",
+            )),
+            Ok(bytes::Bytes::from(
+                "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" utilisé l'outil\"},\"finish_reason\":null}]}\n\n",
+            )),
+            Ok(bytes::Bytes::from(
+                "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            )),
+            Ok(bytes::Bytes::from("data: [DONE]\n\n")),
+        ];
+        let stream = futures_util::stream::iter(chunks.into_iter());
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let outcome = drain_upstream_round(stream, std::time::Duration::from_secs(5), &tx)
+            .await
+            .unwrap();
+        assert_eq!(outcome.assistant_text, "J'ai utilisé l'outil");
+        assert_eq!(outcome.finish_reason.as_deref(), Some("stop"));
+    }
+
+    #[tokio::test]
+    async fn drain_keeps_the_head_when_the_first_chunk_ends_mid_frame() {
+        // The first TCP chunk can end anywhere (mid-JSON): the
+        // accumulator must buffer across the boundary without
+        // dropping the partial first frame.
+        let chunks = vec![
+            Ok(bytes::Bytes::from(
+                "data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{\"conten",
+            )),
+            Ok(bytes::Bytes::from(
+                "t\":\"J'ai\"},\"finish_reason\":null}]}
+
+data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" used\"},\"finish_reason\":\"stop\"}]}
+
+data: [DONE]
+
+",
+            )),
+        ];
+        let stream = futures_util::stream::iter(chunks.into_iter());
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let outcome = drain_upstream_round(stream, std::time::Duration::from_secs(5), &tx)
+            .await
+            .unwrap();
+        assert_eq!(outcome.assistant_text, "J'ai used");
+    }
+
+    #[tokio::test]
     async fn drain_upstream_round_normalizes_dialect_reasoning_aliases() {
         // Strata / vLLM-style `reasoning_content` and Ollama-style
         // `thinking` must reach the client and the accumulation as the

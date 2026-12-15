@@ -237,12 +237,6 @@ export async function streamReply(sessionId, userText, opts = {}) {
             try {
               const evt = JSON.parse(dataPayload.trim());
               appendToolBubble(sessionId, evt, assistantEl);
-              // NOT a round boundary: the server emits one tool_call
-              // frame per argument-fragment delta, so pushing here
-              // would split a round's narration at arbitrary points
-              // (the head of a sentence lands in the reasoning pill,
-              // its tail in the answer bubble). Rounds end on the
-              // upstream `finish_reason` frame instead.
               setStreamState({ text: `Working…`, cls: "connecting" });
             } catch (e) {
               console.warn("tool_call parse failed:", e, dataPayload);
@@ -258,6 +252,10 @@ export async function streamReply(sessionId, userText, opts = {}) {
             } catch (e) {
               console.warn("tool_result parse failed:", e, dataPayload);
             }
+          }
+          if (currentRound.length > 0) {
+            roundContents.push(currentRound);
+            currentRound = "";
           }
           continue;
         }
@@ -363,13 +361,8 @@ export async function streamReply(sessionId, userText, opts = {}) {
             scrollMessagesToBottom();
             if (tts) tts.feed(sanitizeForTts(contentDelta));
           }
-          // The round boundary: the upstream's last frame of a round
-          // carries `finish_reason` (`stop` / `tool_calls` /
-          // `length`). Pushing here segments rounds exactly like the
-          // server-side `round_texts` (one entry per upstream
-          // request/response cycle), so the narration fold below
-          // matches what the server persists.
-          if (finishReason.length > 0) {
+          if (finishReason.length > 0 && contentDelta.length === 0
+            && reasoningDelta.length === 0 && currentRound.length > 0) {
             roundContents.push(currentRound);
             currentRound = "";
           }
@@ -378,10 +371,6 @@ export async function streamReply(sessionId, userText, opts = {}) {
     }
     finalSource = accumulated;
     if (reasoningTrace) reasoningTrace.finish();
-    // Safety net: a stream that ended without its last `finish_reason`
-    // frame (cancelled upstream, truncated connection) would otherwise
-    // leave the final round's text unpushed and the fold would pick an
-    // earlier fragment as the "answer".
     if (currentRound.length > 0) {
       roundContents.push(currentRound);
       currentRound = "";

@@ -1663,6 +1663,18 @@ need to change.
   `TextDecoder`. SSE events are routed by `event:` name: `tool_call`
   and `tool_result` go to the tool-bubble layer; default `data:`
   events are appended to the assistant bubble.
+- **Round segmentation** (`static/chat/stream.js`): content deltas
+  accumulate per upstream round; a round ends on the frame carrying
+  a non-empty `finish_reason` **without** delta content (a finish
+  frame that still carries content belongs to the current round), and
+  a safety push at stream end covers rounds whose finish frame
+  carried content. This mirrors the server-side `round_texts` split
+  (`split_persisted_turn`): the narration fold moves all but the last
+  round into the reasoning pill, so the live bubble, the persisted
+  message and the reloaded view always agree. Pushing on `tool_call`
+  frames instead (the old behaviour) split sentences at argument-
+  fragment boundaries — the head of a sentence landed in the pill and
+  its tail in the answer bubble.
 - `temperature` and `model` are added to the body when finite / set.
 - The status pill transitions from "Loading model…" (during the
   Ollama cold start) to "Streaming…" / "Working…" on first delta
