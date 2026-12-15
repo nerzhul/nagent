@@ -890,6 +890,38 @@ pub async fn chat_completions(
         }
     }
 
+    // L7 step 2 (consolidated plan §1.3 / P1-4): rebuild the tool-loop
+    // conversation from the server-side store instead of trusting the
+    // client-sent history. Gated on a bound session + a non-empty,
+    // self-consistent store; on any gap (no session, empty store, a
+    // dangling `tool_call`, an unknown role) the client body is kept
+    // verbatim — the fallback IS today's behaviour, so this is strictly
+    // additive and never regresses a turn. The injected system blocks
+    // (admin prompt, sandbox hint, rules, project memory, …) live at the
+    // head of the array and are preserved; only the conversation tail is
+    // replaced by the lossless store replay.
+    if let (Some(sid), Some(msgs), Some(events)) = (
+        chat_session_id,
+        chat_messages.as_ref(),
+        chat_tool_events.as_ref(),
+    ) {
+        let stored = msgs.list(sid).await.unwrap_or_default();
+        let stored_events = events.list(sid).await.unwrap_or_default();
+        if let Some(conversation) = rebuild_conversation_from_store(&stored, &stored_events)
+            && let Some(arr) = body_for_loop
+                .get_mut("messages")
+                .and_then(|m| m.as_array_mut())
+        {
+            let sys = arr
+                .iter()
+                .take_while(|m| m.get("role").and_then(|r| r.as_str()) == Some("system"))
+                .count();
+            let mut rebuilt: Vec<Value> = arr.drain(..sys).collect();
+            rebuilt.extend(conversation);
+            *arr = rebuilt;
+        }
+    }
+
     let (tx_perm, rx_perm) =
         tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(perm_pre_frames.len().max(1));
     for frame in perm_pre_frames {
@@ -1475,6 +1507,152 @@ pub async fn agents_list(State(agents): State<AgentRegistryNewtype>) -> Result<R
 
 #[allow(dead_code)]
 fn _phantom(_: &LlmConfig, _: &AgentRegistry) {}
+
+/// L7 step 2 (consolidated plan §1.3 / P1-4): rebuild the tool-loop
+/// conversation from the persisted store. Returns `None` — the caller
+/// then keeps the client-sent body verbatim — when the store is empty or
+/// not self-consistent: an assistant `tool_call` with no matching
+/// `chat_tool_events` row, or a message with an unrecognised role. Each
+/// persisted assistant row carries its `tool_calls` (migration `0039`),
+/// so the `assistant{tool_calls} + tool{result}` units replay losslessly
+/// and the call arguments survive a reload (the client used to
+/// synthesize `arguments:"{}"`).
+fn rebuild_conversation_from_store(
+    messages: &[nagent_db::chat_messages::MessageRecord],
+    tool_events: &[nagent_db::chat_tool_events::ToolEventRecord],
+) -> Option<Vec<Value>> {
+    if messages.is_empty() {
+        return None;
+    }
+    let mut events_by_id: std::collections::HashMap<
+        &str,
+        &nagent_db::chat_tool_events::ToolEventRecord,
+    > = std::collections::HashMap::new();
+    for ev in tool_events {
+        events_by_id.insert(ev.tool_call_id.as_str(), ev);
+    }
+    let mut out = Vec::with_capacity(messages.len());
+    for m in messages {
+        match m.role.as_str() {
+            "user" => out.push(json!({ "role": "user", "content": m.content })),
+            "assistant" => match m.tool_calls.as_deref() {
+                Some(tc_json) => {
+                    let tool_calls: Vec<Value> = serde_json::from_str(tc_json).ok()?;
+                    out.push(json!({
+                        "role": "assistant",
+                        "content": m.content,
+                        "tool_calls": tool_calls,
+                    }));
+                    for tc in &tool_calls {
+                        let id = tc.get("id").and_then(|v| v.as_str())?;
+                        let ev = *events_by_id.get(id)?;
+                        out.push(json!({
+                            "role": "tool",
+                            "tool_call_id": id,
+                            "content": ev.content_llm,
+                        }));
+                    }
+                }
+                None => out.push(json!({ "role": "assistant", "content": m.content })),
+            },
+            "system" => out.push(json!({ "role": "system", "content": m.content })),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod rebuild_conversation_tests {
+    use super::*;
+    use chrono::Utc;
+    use nagent_db::chat_messages::MessageRecord;
+    use nagent_db::chat_tool_events::ToolEventRecord;
+
+    fn msg(role: &str, content: &str, ordinal: i64, tool_calls: Option<&str>) -> MessageRecord {
+        MessageRecord {
+            id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            user_id: uuid::Uuid::new_v4(),
+            role: role.into(),
+            content: content.into(),
+            model: None,
+            reasoning: None,
+            tool_calls: tool_calls.map(Into::into),
+            ts: Utc::now(),
+            ordinal,
+            version: 1,
+        }
+    }
+
+    fn tool_event(tool_call_id: &str, content_llm: &str, ordinal: i64) -> ToolEventRecord {
+        ToolEventRecord {
+            id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            user_id: uuid::Uuid::new_v4(),
+            ordinal,
+            tool_call_id: tool_call_id.into(),
+            name: "local_write_file".into(),
+            ok: true,
+            content_full: "{}".into(),
+            content_llm: content_llm.into(),
+            duration_ms: None,
+            decision: None,
+            ts: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn empty_store_falls_back() {
+        assert!(rebuild_conversation_from_store(&[], &[]).is_none());
+    }
+
+    #[test]
+    fn rebuilds_user_and_plain_assistant() {
+        let msgs = vec![
+            msg("user", "hi", 1, None),
+            msg("assistant", "hello", 2, None),
+        ];
+        let out = rebuild_conversation_from_store(&msgs, &[]).expect("rebuild");
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0], json!({ "role": "user", "content": "hi" }));
+        assert_eq!(out[1], json!({ "role": "assistant", "content": "hello" }));
+    }
+
+    #[test]
+    fn replays_tool_calls_with_matching_results() {
+        let tc = json!([{"id": "call_1", "type": "function",
+                       "function": {"name": "local_write_file", "arguments": "{}"}}])
+        .to_string();
+        let msgs = vec![msg("assistant", "writing", 1, Some(&tc))];
+        let events = vec![tool_event("call_1", "file written", 2)];
+        let out = rebuild_conversation_from_store(&msgs, &events).expect("rebuild");
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0]["role"], "assistant");
+        assert_eq!(out[0]["tool_calls"][0]["id"], "call_1");
+        assert_eq!(
+            out[1],
+            json!({ "role": "tool", "tool_call_id": "call_1", "content": "file written" })
+        );
+    }
+
+    #[test]
+    fn dangling_tool_call_falls_back() {
+        let tc = json!([{"id": "call_x", "type": "function",
+                         "function": {"name": "x", "arguments": "{}"}}])
+        .to_string();
+        let msgs = vec![msg("assistant", "writing", 1, Some(&tc))];
+        // No matching event → an incomplete store → fall back to the
+        // client body rather than send a dangling tool_call upstream.
+        assert!(rebuild_conversation_from_store(&msgs, &[]).is_none());
+    }
+
+    #[test]
+    fn unknown_role_falls_back() {
+        let msgs = vec![msg("tool", "orphan", 1, None)];
+        assert!(rebuild_conversation_from_store(&msgs, &[]).is_none());
+    }
+}
 
 #[cfg(test)]
 mod build_tools_for_round_tests {
