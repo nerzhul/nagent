@@ -1,13 +1,12 @@
 # Consolidated global plan — nagent: LLM backend (Strata-capable), dev harness, everyday assistant
 
 Status: written 2026-12-14 against HEAD `09b4832`. This file is the
-**single consolidated plan** superseding the nine source plans listed
-in §8. Deduplication ran on 2026-12-14 per operator instruction: the
-two fully absorbed plans were deleted, and the other seven were reduced
-to annexes keeping only the research/measurement detail not carried
-into this plan (dispositions in §8); originals remain recoverable from
-the git history. Backlog-only convention applies — landed items are
-never re-proposed, they appear only in the orientation anchors of §0.1.
+**single consolidated plan** superseding the source plans listed
+in §8. Deduplication ran on 2026-12-14 per operator instruction:
+fully absorbed plans were deleted, the others reduced to annexes
+(dispositions in §8); originals remain recoverable from the git
+history. Backlog-only convention applies — landed items are deleted
+from the plans entirely.
 
 **Prioritization directive (operator, 2026-12-14):** the plan is
 ordered around the two product pillars — **(A) the AI dev harness** on
@@ -21,41 +20,7 @@ move down one rank.
 
 ## 0. Orientation
 
-### 0.1 Landed anchors (compact — no re-proposal)
-
-| Surface | Where |
-| --- | --- |
-| Reasoning controls R1–R5 (per-turn `reasoning.level`, Think selector, capability map, persisted trace, pill) | `docs/ui_features.md` §4.6.6, `docs/llm-configuration.md` |
-| H1 proactive condensing + pre-send budget gate; `context_compacted` SSE | `llm/context_budget.rs`, `tool_loop.rs` |
-| H3 per-turn checkpoints + restore (`nagent-checkpoint:` commits) | `sandboxes/checkpoints.rs` |
-| H4 Plan/Apply per-session mode, `PLAN_MODE_TOOLS` read-only set | `llm/tool_loop.rs` |
-| H5 AGENTS.md rules auto-injection per attached sandbox (opt-out `0036`) | `sandboxes/rules.rs` |
-| W1 chat-session worktrees (`local_git_worktree`, `0035`) | `sandboxes/chat_worktree.rs` |
-| Q1 editable queued messages | `chat/outbox-core.js`, `chat/queue.js` |
-| Strata/vLLM dialect normalization | `llm/sse.rs` (`rewrite_reasoning_aliases`) |
-| P0-1 client tool-history cap + `llm_visible_tool_content` summarization | `llm/tool_output.rs` |
-| Tool duration + reload restore; narration persisted separately | `7d9d2eb`, `b175124` |
-| Voice-service split (external service, JWT, `/v1/audio/speech`) | `crates/nagent-voice-service` (`f94f805`) |
-| Scheduler + headless runs (`0023`), webhook receiver, permission ladder L0–L3 + `tool_permissions` + `pending_approvals` | `scheduler/`, `webhooks/`, `llm/permission.rs` |
-| GitHub 22 read + 4 write tools (draft-only PR, never push), Shortcut, CalDAV, email, X, MCP, memory (4 agents), local_fs/local_exec (allowlist + `git_write_verbs`), skills | `agents/`, `credentials/`, `mcp/` |
-| `project_maps` detection cache (`0033`), diagnostics (H1), BM25 `search_tools` | `sandboxes/project_map.rs`, `nagent-support/src/bm25.rs` |
-| Chat sessions server-side + worktrees + fork/export | `chat/sessions.rs`, `chat/` module tree |
-| **PM1** per-project learned memory — encrypted `project_memories` (migration `0037`), 3 agents (`project_memory_store`/`project_recall`/`project_memory_forget`), `<project_memory>` auto-inject, redaction scan | `nagent-db/src/project_memories.rs`, `nagent-agents/src/agents/project_memory.rs`, `nagent-server/src/project_memories/` (`a674584`, `5f2ec4a`) |
-| **P1-7 seams** — shared `nagent_support::rest` client, `ToolLoopCtx`, `nagent-llm` crate (incremental: `sse` + `context_budget` + layering test) | `nagent-support/src/rest.rs`, `nagent-server/src/llm/tool_loop.rs`, `crates/nagent-llm/`, `nagent-server/tests/layering.rs` (`b3bb486`, `a674584`) |
-| **N5 / P0-1** dropped-sibling warning — a gated round's sibling tool_calls get a `chat_tool_events` row with `decision:"dropped"` (migration `0038`) + the approval card lists them | `nagent-server/src/llm/tool_loop.rs`, `static/chat/tools.js`, `static/vue-components.js`, `nagent-db/src/chat_tool_events.rs` (`e18b86f`) |
-| **H7 / P0-2** self-check verify hook — `[sandboxes] verify_command` runs once per turn through `local_exec` after a write round, fed back as a bounded observation | `nagent-server/src/config/sandboxes.rs`, `nagent-server/src/llm/tool_loop.rs` (`e18b86f`) |
-| **P1-1** Ollama `num_ctx` nudge — a testable predicate + once-per-model warn when a thinking model runs on the 2048 default (Strata live-wire verification stays an operator runbook) | `nagent-server/src/llm/provider.rs` (`80119ff`) |
-| **L7** server-side context rebuild — step 1: `chat_messages.tool_calls` (migration `0039`) persisted per tool-carrying round; step 2: `proxy.rs` rebuilds the tool-loop conversation from the store (gated + client-body fallback, system blocks preserved) | `nagent-db/src/chat_messages.rs`, `nagent-server/src/llm/tool_loop.rs`, `nagent-server/src/llm/proxy.rs` (`995d1c4`, rebuild follow-up) |
-| **L1** reminders + timers + activity center — `reminders` table (migration `0041`), 6 agents (`reminder_set/list/cancel`, `timer_set/list/cancel`, `reminders-agent` feature, all `Allow`), boot supervisor (atomic claim, `[reminders]` config), `EventHub` server→browser WS (`GET /api/events`, connect-time catch-up), activity drawer + Tasks-tab pane + system bubbles + browser notifications (Settings → Notifications tab) + TTS read-aloud; e2e `tests/reminders_e2e.rs` | `nagent-db/src/reminders.rs`, `nagent-agents/src/agents/reminders.rs`, `nagent-server/src/reminders/`, `static/chat/activity.js`, `static/chat/activity-panel.js`, `static/settings-notifications.js`, `static/tasks-view.js` |
-| **X1** session archive + in-conversation filter — `chat_sessions.archived` (migration `0040`) + `set_archived`/`list_filtered`/messages search routes, sidebar archive section, filter bar; the filter is **hidden by default** behind the header loupe (`#chat-filter-toggle`) and the `/` shortcut (2026-12-15 UX pass: Esc/×/session-switch hide + clear); e2e extends `chat_sessions_cross_user_e2e.rs` | `nagent-db/src/chat_sessions.rs`, `nagent-db/src/chat_messages.rs`, `nagent-server/src/chat/sessions.rs`, `nagent-server/src/chat/messages.rs`, `static/chat/filter-bar.js`, `static/app-sidebar.js` |
-| **P1-8** `todo_write` phases 1–4 — per-session task checklist landed: in-memory `TodoStore` keyed by `(user, session)`, full-replacement semantics + hard validation, compaction re-injection, `PLAN_MODE_TOOLS` entry, e2e (`36498c2`); chat widget landed as inline cards + header popover with progress badge + `GET /v1/chat/session/:sid/todos` (`775f23f`, `00e71d6` — the strip was dropped in favor of the popover). **Sole outstanding item:** the Deno verify script `scripts/verify-todo-widget.ts` | `nagent-agents/src/agents/todo_{store,write}.rs`, `static/chat/todo-strip.js`, `crates/nagent-server/tests/todo_write_e2e.rs` |
-| Chat rendering fixes (2026-12-15) — assistant bubbles no longer start mid-sentence: the client's round segmentation keyed on per-fragment `tool_call` frames (splitting a sentence between the reasoning pill and the answer bubble); it now keys on the upstream `finish_reason` frame, mirroring the server-side `round_texts` split, plus a safety push for streams without a final frame. The context notice is honest per path (`summarized` flag on the `context_compacted` event: "compacted into a summary" vs "dropped N messages to fit the window") | `static/chat/stream.js`, `nagent-llm/src/sse.rs`, `nagent-server/src/llm/{tool_loop,proxy}.rs` |
-| **P0-1 persisted / incremental compaction** — compaction summary + covered-through marker persist per session (`chat_compactions`, migration `0042`); the L7 rebuild starts from the summary; `pre_send_shrink` summarizes through the funnel (drop as fallback); context-window fallback provider-aware (`ollama_num_ctx` Ollama-only) | `nagent-server/src/llm/compaction.rs`, `nagent-db/src/chat_compactions.rs`, `nagent-llm/src/context_window.rs` (`7ee0a9f`) |
-| **Parallel independent sibling tool calls** (consolidated §1.3 P1-1) — a round's non-gated calls dispatch concurrently (`tokio::spawn`); the permission ladder and the result order stay sequential; a panicking agent degrades to a tool error | `nagent-server/src/llm/tool_loop.rs`, `nagent-server/tests/parallel_tools_e2e.rs` (`7ee0a9f`) |
-| **P1-5 `nagent-llm` extract finished** — `config` / `provider` / `anthropic` / `client` / `context_window` / `privacy` / the clean `prompt` half moved out of `nagent-server`; `chat_completions` decomposed into `proxy/` stage modules (`user_blocks`, `sandbox`, `persistence`, `round_zero`, `tools`); `providers` + `resolve` stay server-side (DB/state glue) | `crates/nagent-llm/src/`, `nagent-server/src/llm/proxy/` (`7ee0a9f`) |
-| **P2-3 `get_stock_quote` → Twelve Data** — equities + the 11 major indices, operator API key with a boot guard (no key → not registered), 60 s response cache, 8 req/min token bucket, index aliases + fallback spellings; Stooq preserved behind the non-default `stock-agent-stooq` | `nagent-agents/src/agents/stock_agent.rs`, `stock_agent_stooq.rs` (`f103bfc`) |
-
-### 0.2 Reading guide
+### 0.1 Reading guide
 
 - **§1** backend layer (any LLM, Strata first-class) — the foundation
   both pillars stand on.
@@ -72,12 +37,10 @@ move down one rank.
 
 ### 1.1 Strata / OpenAI-compatible gateway support
 
-No open code work — the dialect normalization and the `num_ctx` nudge
-are in; model ids and the `/anthropic` alternative are per-deployment
-config in `docs/llm-configuration.md`; live-wire Strata verification is
-an operator runbook. Deferred (pinned in code, `llm/anthropic.rs`
-`signature_delta` arm): **Anthropic signature re-send** on follow-up
-turns — open decision §7-17.
+Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
+**Anthropic signature re-send** on follow-up turns — open decision
+§7-17. Live-wire Strata verification is an operator runbook
+(`docs/llm-configuration.md`).
 
 ### 1.3 Context engineering follow-ups
 
@@ -93,6 +56,11 @@ human review → merge. Repo-internal DX stays out of scope (operator
 decision 2026-12-21).
 
 ### 2.1 Context features (Kilo-Code-inspired; IDs from plan `1797985400000`)
+
+> **Status 2026-12-15:** H2 is implemented (working tree, pending
+> commit) — detailed plan + implementation record:
+> `.kilo/plans/1797361165554-h2-at-mention-context-injection.md`.
+> H6 stays flagged below.
 
 **H2 — @-mention context injection in the composer (M–L).**
 `@file:<path>`, `@folder:<path>`, `@url:<link>`, `@diff` (sandbox git
@@ -592,21 +560,17 @@ nextest.
 
 ## 8. Source plans and crosswalk
 
-This file consolidates (and supersedes) the nine plans below. The
+This file consolidates (and supersedes) the plans below. The
 deduplication ran 2026-12-14 per operator instruction — all actionable
 content now lives here only; the deleted plans are recoverable from the
 git history:
 
 | Source plan | Contributed here | Disposition (2026-12-14) |
 | --- | --- | --- |
-| `1790431966511` stock-quote-provider-replacement | pillar B integrations (§3.2, Twelve Data) | annex — keeps the EU candidate survey table; the replacement landed (P2-3, §0.1 anchor) |
-| `1791234616248` ux-feature-agent-catalog | pillar B chat UX depth (§3.1) + integrations + surface breadth | **deleted** — fully absorbed |
 | `1795942354379` tts-engine-alternatives | pillar B voice quality (§3.3) | annex — keeps requirements + full candidate table + risks |
 | `1796633920624` frontend-vue-typescript | §4.2 | annex — keeps target layout + binary prerequisites + code-volume/testing analysis |
-| `1796658886857` future-roadmap-product-architecture-autonomy | backbone: §0.1, §2.3 (HL1–HL5), §2.6, §3.1, §4.3, §4.4, §5, §6 | annex — keeps the measured baseline (surface, state, findings, trust model) |
 | `1796738091518` blueprints-typed-ports-tool-plugging | §2.5 | annex — keeps measured state anchors + test plan + risks |
-| `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2); §1.2 (B) landed (P1-5, §0.1 anchor) | annex — keeps code anchors + seams table + phasing + open questions |
-| `1797897660000` x1-h2-chat-search-archive-project-map | — | **deleted** — fully absorbed |
+| `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2) | annex — keeps the still-open D2 detail |
 | `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H2/H6) | annex — keeps the context inventory + Kilo Code comparison table |
 | (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
 
