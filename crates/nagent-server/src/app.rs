@@ -637,6 +637,11 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         &cfg,
         auth.as_ref().and_then(|a| a.credentials_key.clone()),
         agents.clone(),
+        // L2 daily brief (plan `1797365547598`): share the reminders
+        // push hub so scheduled reports broadcast `schedule_report`
+        // through the same `/api/events` WebSocket. `None` when
+        // reminders are off (the WS transport lives in that router).
+        reminders_state.as_ref().map(|r| r.hub.clone()),
     );
 
     // ---- Scheduler (plan 1796658886857 Axis 3) ------------------------

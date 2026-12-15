@@ -675,6 +675,10 @@ pub(crate) async fn execute_run(
     let engine = bp.engine.clone();
     let cfg = bp.cfg.clone();
     let sandboxes_state = bp.sandboxes.clone();
+    // L2 daily brief (plan `1797365547598`): clone the push hub before
+    // the spawn so the `async move` block does not capture the borrowed
+    // `bp` reference (which would escape the function).
+    let hub = bp.hub.clone();
     let blueprint_id = row.id;
     let source_owned = source.to_string();
 
@@ -848,6 +852,7 @@ pub(crate) async fn execute_run(
                 status,
                 result_json: result_json.as_deref(),
                 error: error.as_deref(),
+                hub,
             })
             .await;
         }
@@ -928,6 +933,9 @@ struct ChatReport<'a> {
     status: &'a str,
     result_json: Option<&'a str>,
     error: Option<&'a str>,
+    /// L2 daily brief (plan `1797365547598`): the shared server→browser
+    /// push hub, broadcast to after the report is posted.
+    hub: Option<Arc<crate::reminders::hub::EventHub>>,
 }
 
 /// `report = "chat_session"` delivery (plan 1796658886857 §3.4 item
@@ -959,23 +967,42 @@ async fn deliver_chat_report(rep: ChatReport<'_>) {
         );
         return;
     };
+    let body = report_body(
+        rep.graph,
+        rep.status,
+        rep.result_json,
+        rep.error,
+        &task_name,
+        rep.run_id,
+    );
     let msg = nagent_db::chat_messages::NewMessage {
         id: uuid::Uuid::new_v4(),
         role: "assistant".to_string(),
-        content: report_body(
-            rep.graph,
-            rep.status,
-            rep.result_json,
-            rep.error,
-            &task_name,
-            rep.run_id,
-        ),
+        content: body.clone(),
         model: Some(format!("blueprint:{task_name}")),
         reasoning: None,
         tool_calls: None,
     };
     match scoped.chat_messages().append(session_id, msg).await {
-        Ok(_) => record_audit(rep.store, rep.user_id, "schedule_report_posted"),
+        Ok(_) => {
+            record_audit(rep.store, rep.user_id, "schedule_report_posted");
+            // L2 daily brief (plan `1797365547598`, consolidated §3.5):
+            // push the report to connected browsers. The chat message
+            // appended above is the durable copy (visible on the next
+            // history fetch even if no tab is open); this broadcast is
+            // the ephemeral browser notification + view-only bubble.
+            if let Some(hub) = &rep.hub {
+                hub.broadcast(
+                    rep.user_id,
+                    &crate::reminders::hub::ServerEvent::ScheduleReport {
+                        run_id: rep.run_id,
+                        task: task_name.clone(),
+                        session_id,
+                        body,
+                    },
+                );
+            }
+        }
         Err(e) => {
             tracing::warn!(run_id = %rep.run_id, error = %e, "schedule report: chat append failed")
         }
@@ -2291,12 +2318,133 @@ pub async fn global_decide_approval_handler(
     Ok(Json(approval_to_json(&decided)).into_response())
 }
 
+/// `GET /api/blueprints/templates` — the blueprints shipped with the
+/// binary (L2 daily brief, plan `1797365547598`). The digest node's
+/// model placeholder is resolved to the instance's `[llm].default_model`
+/// for display (an empty default leaves the placeholder visible).
+pub async fn list_templates_handler(
+    State(state): State<Arc<AppState>>,
+) -> Result<Response, AuthError> {
+    let bp = blueprints_state(&state)?;
+    let data: Vec<Value> = super::templates::shipped_templates()
+        .iter()
+        .map(|t| {
+            json!({
+                "name": t.name,
+                "description": t.description,
+                "graph": super::templates::resolve_model_placeholders(&t.graph, &bp.default_model),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "data": data, "count": data.len() })).into_response())
+}
+
+/// `POST /api/blueprints/templates/:name/install` — materialize a
+/// shipped template as the caller's own blueprint + task rows. The
+/// digest model is resolved to `[llm].default_model` (install refuses
+/// with a clear message when it is unset, since an `llm.prompt` node
+/// cannot run without one). The installed row holds a concrete model
+/// like any user blueprint — selectable/editable in the blueprint
+/// editor (instance models + the caller's per-user provider models),
+/// honoured as-is at run time. Refuses with 409 when either the
+/// blueprint or the task name is already taken — install is not an
+/// upsert.
+pub async fn install_template_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<NamePath>,
+) -> Result<Response, AuthError> {
+    check_csrf(&headers, &user)?;
+    let bp = blueprints_state(&state)?;
+    let store = auth_store(&state)?;
+    let name = path.name.trim();
+    let template = super::templates::shipped_templates()
+        .into_iter()
+        .find(|t| t.name == name)
+        .ok_or(AuthError::NotFound)?;
+
+    if store
+        .for_user(user.id)
+        .blueprints()
+        .get(name)
+        .await
+        .map_err(AuthError::from)?
+        .is_some()
+        || store
+            .for_user(user.id)
+            .tasks()
+            .get(name)
+            .await
+            .map_err(AuthError::from)?
+            .is_some()
+    {
+        return Err(AuthError::Conflict(format!(
+            "`{name}` is already installed — edit or duplicate it instead"
+        )));
+    }
+
+    let default_model = bp.default_model.clone();
+    if default_model.is_empty() {
+        return Err(AuthError::BadRequest(
+            "cannot install: `[llm].default_model` is not set — configure a default model first, \
+             or set the digest node's model in the blueprint editor after installing"
+                .into(),
+        ));
+    }
+    let graph = super::templates::resolve_model_placeholders(&template.graph, &default_model);
+
+    let body = BlueprintBody {
+        name: name.to_string(),
+        description: template.description.to_string(),
+        graph: graph.clone(),
+    };
+    let req = validate_blueprint_body(bp, &body)?;
+    let created_bp = store
+        .for_user(user.id)
+        .blueprints()
+        .create(req)
+        .await
+        .map_err(AuthError::from)?;
+
+    // The task starts with empty params — the user sets the weather
+    // location (and any other `input.*` field) via PUT /api/tasks/:name.
+    let created_task = store
+        .for_user(user.id)
+        .tasks()
+        .create(NewTask {
+            name: name.to_string(),
+            blueprint_id: created_bp.id,
+            params: "{}".to_string(),
+            sandbox_id: None,
+            require_green_ci: false,
+        })
+        .await
+        .map_err(AuthError::from)?;
+
+    record_audit(&store, user.id, "blueprint_template_install");
+    let input_ids = raw_graph_input_node_ids(&graph.to_string());
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "blueprint": blueprint_to_json(&created_bp),
+            "task": task_to_json(&created_task, Some(name), Some(&input_ids)),
+        })),
+    )
+        .into_response())
+}
+
 pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let _ = state;
     Router::new()
         .route(
             "/api/blueprints",
             get(list_blueprints_handler).post(create_blueprint_handler),
+        )
+        .route("/api/blueprints/templates", get(list_templates_handler))
+        .route(
+            "/api/blueprints/templates/:name/install",
+            post(install_template_handler),
         )
         .route("/api/blueprints/meta/node-types", get(node_types_handler))
         .route(

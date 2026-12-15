@@ -386,6 +386,9 @@ impl AppStateBuilder {
             &self.config,
             self.credentials_key.clone(),
             self.agents.clone(),
+            // L2 daily brief (plan `1797365547598`): share the
+            // reminders push hub so scheduled reports broadcast.
+            reminders.as_ref().map(|r| r.hub.clone()),
         );
 
         Arc::new(AppState {

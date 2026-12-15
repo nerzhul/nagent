@@ -7,8 +7,10 @@
 //! The engine itself lives in the pure `nagent-blueprints` crate.
 
 pub mod approvals;
+pub mod inputs;
 pub mod routes;
 pub mod runtime;
+pub mod templates;
 
 use std::sync::Arc;
 
@@ -36,6 +38,23 @@ pub struct BlueprintsState {
     /// Dev-sandbox subsystem state (plan 1796759253278) — needed by
     /// `resolve_task_run` to resolve `tasks.sandbox_id` at run time.
     pub sandboxes: Option<crate::sandboxes::SandboxesState>,
+    /// L2 daily brief (plan `1797365547598`): the shared server→browser
+    /// push hub, so `deliver_chat_report` can broadcast a
+    /// `schedule_report` event after posting a scheduled run's report
+    /// into the chat session. `None` when `[reminders].enabled = false`
+    /// (the WS transport lives in the reminders router) — the report is
+    /// still persisted in the session history, the push is simply absent.
+    pub hub: Option<Arc<crate::reminders::hub::EventHub>>,
+    /// L2 daily brief (plan `1797365547598`): the instance's
+    /// `[llm].default_model`, captured at build time. The shipped
+    /// `daily-brief` template's digest node carries a model placeholder
+    /// that install/list resolve to this — sourced from the config (not
+    /// the runtime `LlmState`, which is `None` when `[llm].enabled =
+    /// false`) so template materialization does not depend on the proxy
+    /// being live. The installed row then holds a concrete model, the
+    /// node's own LLM — editable/selectable in the blueprint editor and
+    /// honoured as-is (full `provider/model` ids included) at run time.
+    pub default_model: String,
 }
 
 impl std::fmt::Debug for BlueprintsState {
@@ -56,6 +75,7 @@ pub fn build_blueprints_state(
     config: &crate::config::Config,
     credential_key: Option<Arc<crate::credentials::CredentialsKey>>,
     agents: Option<crate::agents::AgentRegistry>,
+    hub: Option<Arc<crate::reminders::hub::EventHub>>,
 ) -> Option<BlueprintsState> {
     if !cfg.enabled {
         return None;
@@ -118,5 +138,7 @@ pub fn build_blueprints_state(
         engine,
         approvals,
         sandboxes,
+        hub,
+        default_model: config.llm.default_model.clone(),
     })
 }

@@ -346,7 +346,7 @@ async fn blueprints_crud_conflict_and_validation() {
 }
 
 #[tokio::test]
-async fn node_types_meta_lists_five_v1_types() {
+async fn node_types_meta_lists_v1_plus_l2_types() {
     let (h, _store, _user) = boot("bp_meta").await;
     let (status, body) = call(
         &h,
@@ -363,16 +363,195 @@ async fn node_types_meta_lists_five_v1_types() {
         .iter()
         .map(|d| d["type"].as_str().unwrap())
         .collect();
+    // The five v1 descriptor types plus the five L2 daily-brief
+    // `input.*` providers (plan `1797365547598`, consolidated §2.6
+    // item 4). Sorted by type_id (the handler iterates a BTreeMap).
     assert_eq!(
         types,
         vec![
+            "input.caldav_today",
+            "input.email_inbox",
+            "input.github_notifications",
             "input.github_pr",
+            "input.reminders",
             "input.shortcut_story",
             "input.text",
+            "input.weather",
             "llm.prompt",
             "output.text"
         ]
     );
+}
+
+#[tokio::test]
+async fn shipped_templates_list_and_install_daily_brief() {
+    let (h, _store, _user) = boot("bp_templates").await;
+
+    // List: the shipped daily-brief is present and its digest model
+    // placeholder is resolved to the instance default (`llama3.1` in
+    // the test config).
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/blueprints/templates",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let data = body["data"].as_array().expect("data array");
+    assert_eq!(data.len(), 1);
+    assert_eq!(data[0]["name"], "daily-brief");
+    let nodes = data[0]["graph"]["nodes"].as_array().expect("nodes");
+    let digest = nodes
+        .iter()
+        .find(|n| n["id"] == "digest")
+        .expect("digest node");
+    assert_eq!(digest["config"]["model"], "llama3.1");
+    // The five L2 input providers are all present in the graph.
+    let types: Vec<&str> = nodes.iter().map(|n| n["type"].as_str().unwrap()).collect();
+    for t in [
+        "input.email_inbox",
+        "input.caldav_today",
+        "input.github_notifications",
+        "input.reminders",
+        "input.weather",
+    ] {
+        assert!(types.contains(&t), "graph must contain {t}");
+    }
+
+    // Install materializes the blueprint + task.
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints/templates/daily-brief/install",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["blueprint"]["name"], "daily-brief");
+    assert_eq!(body["task"]["name"], "daily-brief");
+
+    // Both rows are now readable through the normal endpoints.
+    let (status, _) = call(
+        &h,
+        "GET",
+        "/api/blueprints/daily-brief",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &h,
+        "GET",
+        "/api/tasks/daily-brief/blueprint",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Re-install is refused (not an upsert).
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints/templates/daily-brief/install",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // An unknown template is a 404.
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints/templates/nope/install",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// L2 daily brief (plan `1797365547598`): the `input.reminders`
+/// provider reads the reminders store directly and emits the upcoming
+/// pending reminders as markdown. A graph of just
+/// `input.reminders -> output.text` runs headless (no LLM, no tool →
+/// no approval), so this exercises the `run_input` dispatch end to end.
+#[tokio::test]
+async fn reminders_input_provider_emits_upcoming_reminders() {
+    let (h, store, user) = boot("bp_reminders_src").await;
+
+    store
+        .for_user(user)
+        .reminders()
+        .create(nagent_db::types::NewReminder {
+            message: "Buy milk".to_string(),
+            fire_at: chrono::Utc::now() + chrono::Duration::hours(2),
+        })
+        .await
+        .expect("seed reminder");
+
+    let graph = serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "rem", "type": "input.reminders", "name": "reminders",
+              "position": { "x": 0, "y": 0 }, "config": { "within_hours": 48 } },
+            { "id": "o1", "type": "output.text", "name": "out",
+              "position": { "x": 300, "y": 0 }, "config": {} }
+        ],
+        "edges": [
+            { "id": "e1", "from": "rem", "from_port": "out", "to": "o1", "to_port": "in" }
+        ]
+    });
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("briefsrc", graph)),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let (status, raw) = call_raw(
+        &h,
+        "POST",
+        "/api/blueprints/briefsrc/run",
+        Some(serde_json::json!({})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/blueprints/briefsrc/runs",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let run_id = body["data"][0]["id"].as_str().unwrap().to_string();
+    let (status, body) = call(
+        &h,
+        "GET",
+        &format!("/api/blueprints/briefsrc/runs/{run_id}"),
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let text = body["result"]["outputs"]["o1"]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("Buy milk"), "reminder must appear: {text}");
+    assert!(text.contains("Upcoming reminders"), "{text}");
 }
 
 #[tokio::test]

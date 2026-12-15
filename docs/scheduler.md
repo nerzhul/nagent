@@ -160,11 +160,14 @@ No catch-up of missed runs; one schedule per task; no cross-user
 sharing; a parked approval must be decided within the run's wall clock
 (`[blueprints].max_run_seconds`) or the run fails closed; the
 `report = "chat_session"` channel posts into the user's most recently
-active chat session (a per-schedule dedicated session with a deep
-link is future work); `autonomy` is stored + validated but consent
-still goes through parked approvals / permanent grants (per-`(user,
-task, tool, arg-pattern)` L3 scopes are future work); no server→browser
-push (the server has no WebSocket — the Tasks/Runs UI polls). Webhook
+active chat session **and** broadcasts a `schedule_report` event
+through the shared `/api/events` push hub (the reminders hub — an open
+tab shows a browser notification plus a view-only bubble; the persisted
+chat message is the durable copy, so a missed push is never lost, only
+deferred to the next history fetch); a per-schedule dedicated session
+with a deep link is future work; `autonomy` is stored + validated but
+consent still goes through parked approvals / permanent grants (per-
+`(user, task, tool, arg-pattern)` L3 scopes are future work). Webhook
 deliveries are already accepted by `POST /api/webhooks/github` (see
 [`docs/webhooks.md`](webhooks.md)) and parked as `pending`
 `webhook_events` rows; draining them into `source = "webhook"` runs is

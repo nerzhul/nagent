@@ -478,6 +478,21 @@ impl Runtime for ServerRuntime {
                 schema: None,
             },
         ];
+        // L2 daily-brief data sources (plan `1797365547598`,
+        // consolidated §2.6 item 4): dedicated `input.*` providers so
+        // a scheduled brief is customizable (task params) and runs
+        // unattended (no confirmation ladder), without touching the
+        // `tool_agents` allowlist.
+        for spec in super::inputs::specs() {
+            descs.push(NodeDescriptor {
+                type_id: format!("input.{}", spec.provider),
+                category: NodeCategory::Input,
+                input_ports: vec![],
+                has_output: true,
+                hint: spec.hint.into(),
+                schema: Some(spec.schema),
+            });
+        }
         // v2: one `tool.<agent>` descriptor per allowlisted agent that
         // is actually registered (feature-gated agents simply do not
         // appear when their cargo feature is off).
@@ -517,6 +532,14 @@ impl Runtime for ServerRuntime {
         match provider {
             "github_pr" => fetch_github_pr(self, ctx, &node.config).await,
             "shortcut_story" => fetch_shortcut_story(self, ctx, &node.config).await,
+            // L2 daily-brief data sources (plan `1797365547598`).
+            "email_inbox" => super::inputs::email_inbox(self, ctx, &node.config).await,
+            "caldav_today" => super::inputs::caldav_today(self, ctx, &node.config).await,
+            "github_notifications" => {
+                super::inputs::github_notifications(self, ctx, &node.config).await
+            }
+            "reminders" => super::inputs::reminders(self, ctx, &node.config).await,
+            "weather" => super::inputs::weather(self, ctx, &node.config).await,
             other => Err(RuntimeError::Failed(format!(
                 "unknown input provider `input.{other}`"
             ))),
@@ -527,16 +550,57 @@ impl Runtime for ServerRuntime {
         let Some(llm) = self.llm.as_ref() else {
             return Err(RuntimeError::Failed("the LLM proxy is disabled".into()));
         };
+        // L2 principle (plan `1797365547598`, operator feedback):
+        // blueprints run on the caller's own configured providers —
+        // the instance provider is not a dependency. A full
+        // `provider/model` id resolves as-is (per-user providers
+        // included); a bare id resolves against the caller's enabled
+        // per-user providers when the internal provider is off.
+        let internal_off = self.internal_provider_disabled(ctx.user_id).await;
+        let model = if req.model.contains('/') || !internal_off {
+            req.model.clone()
+        } else {
+            match provider_full_id_for_bare_model(
+                &self.store,
+                &self.http,
+                &self.key,
+                Some(&llm.cfg),
+                ctx.user_id,
+                &req.model,
+            )
+            .await?
+            {
+                Some(full) => full,
+                None => req.model.clone(),
+            }
+        };
         let headers = axum::http::HeaderMap::new();
         let resolved = crate::llm::resolve::resolve_upstream(
             Some(llm),
             self.auth.as_ref(),
             Some(ctx.user_id),
             &headers,
-            Some(req.model.clone()),
+            Some(model.clone()),
         )
         .await
-        .map_err(|e| RuntimeError::Failed(format!("provider resolution: {e}")))?;
+        .map_err(|e| {
+            let mut msg = format!("provider resolution: {e}");
+            if !model.contains('/') {
+                if internal_off {
+                    msg.push_str(
+                        " — none of your enabled per-user providers offers this bare model \
+                         id: pick a `provider/model` id from the Model combobox (your \
+                         providers' models are listed there), or add a provider that serves it",
+                    );
+                } else {
+                    msg.push_str(
+                        " — the bare model id was not resolved on the `internal` provider: \
+                         check the model name, or set a full `provider/model` id on the node",
+                    );
+                }
+            }
+            RuntimeError::Failed(msg)
+        })?;
         let cfg = resolved.cfg.clone();
         let model = resolved.model.clone();
 
@@ -776,7 +840,11 @@ impl ServerRuntime {
     /// the run has an attached dev sandbox (plan 1796759253278), the
     /// context gets the sandbox root + effective capabilities + quota
     /// source so the `local_*` tools confine to it.
-    fn user_ctx(&self, ctx: &RunCtx) -> nagent_agents::UserContext {
+    ///
+    /// `pub(super)` so the `input.*` providers in [`super::inputs`]
+    /// (L2 daily brief, plan `1797365547598`) can build the same
+    /// context when they delegate to an agent directly.
+    pub(super) fn user_ctx(&self, ctx: &RunCtx) -> nagent_agents::UserContext {
         let user_id = ctx.user_id;
         let mut uctx = match &self.resolver {
             Some(r) => nagent_agents::UserContext::new(
@@ -794,6 +862,34 @@ impl ServerRuntime {
             uctx.set_sandbox(root.clone(), ctx.sandbox_write, ctx.sandbox_exec, quota);
         }
         uctx
+    }
+
+    /// Whether the `internal` (instance) provider is off for this
+    /// user — boot config (`[llm].enabled`) or the per-user runtime
+    /// override. Mirrors `resolve_upstream`'s internal branch so the
+    /// bare-id provider scan runs exactly when the instance path
+    /// cannot serve.
+    async fn internal_provider_disabled(&self, user_id: Uuid) -> bool {
+        let cfg_off = match self.llm.as_ref() {
+            Some(s) => !s.cfg.enabled,
+            None => true,
+        };
+        if cfg_off {
+            return true;
+        }
+        let Some(auth) = self.auth.as_ref() else {
+            return false;
+        };
+        match auth
+            .store
+            .for_user(user_id)
+            .llm_internal_override()
+            .get()
+            .await
+        {
+            Ok(Some(ov)) => !ov.enabled,
+            _ => false,
+        }
     }
 
     async fn has_permanent_grant(&self, user_id: Uuid, tool: &str) -> Result<bool, RuntimeError> {
@@ -839,5 +935,209 @@ fn truncate_str(s: &str, cap: usize) -> String {
         s.to_string()
     } else {
         format!("{}…", &s[..cap])
+    }
+}
+
+/// Resolve a bare model id against the caller's enabled per-user LLM
+/// providers (L2 principle, plan `1797365547598`: blueprints use the
+/// user's own configured providers; the instance provider is not a
+/// dependency). Each enabled provider's model list is fetched
+/// best-effort — degrading to its `default_model` on failure, the same
+/// contract the `/api/features` model groups use — then filtered by
+/// the provider's `visible_models`. Exactly one provider offering the
+/// model yields its full `provider/model` id; several yield an
+/// ambiguity error; none yields `Ok(None)` so the caller falls through
+/// to the usual resolution (which surfaces the raw resolve error).
+pub(super) async fn provider_full_id_for_bare_model(
+    store: &nagent_db::Db,
+    http: &reqwest::Client,
+    key: &CredentialsKey,
+    instance_cfg: Option<&crate::config::LlmConfig>,
+    user_id: Uuid,
+    bare: &str,
+) -> Result<Option<String>, RuntimeError> {
+    let rows = store
+        .for_user(user_id)
+        .llm_providers()
+        .list()
+        .await
+        .map_err(|e| RuntimeError::Failed(format!("llm providers read: {e}")))?;
+    let mut hits: Vec<String> = Vec::new();
+    for row in rows.into_iter().filter(|r| r.enabled) {
+        let api_key = store
+            .for_user(user_id)
+            .credentials()
+            .fetch(&crate::llm::providers::vault_service(&row.name), "api_key")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|cred| decrypt_row(key, &cred).ok())
+            .map(|s| s.expose_secret().to_string());
+        let auth_headers: Vec<(axum::http::HeaderName, axum::http::HeaderValue)> =
+            if row.kind == "anthropic" {
+                let mut tmp = instance_cfg.cloned().unwrap_or_default();
+                tmp.api_key = api_key.clone();
+                crate::llm::anthropic::auth_headers(&tmp)
+            } else {
+                crate::llm::client::bearer_header(api_key.as_deref())
+                    .into_iter()
+                    .collect()
+            };
+        let models = crate::llm::proxy::fetch_models_for(
+            http,
+            &row.base_url,
+            &auth_headers,
+            &row.default_model,
+        )
+        .await;
+        let models = crate::llm::resolve::filter_visible(models, &row.visible_models);
+        if models.iter().any(|m| m == bare) {
+            hits.push(row.name);
+        }
+    }
+    match hits.len() {
+        0 => Ok(None),
+        1 => Ok(Some(format!("{}/{}", hits[0], bare))),
+        _ => Err(RuntimeError::Failed(format!(
+            "the model `{bare}` is offered by several of your enabled providers ({}); \
+             set the full `provider/model` id on the node",
+            hits.join(", ")
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod provider_scan_tests {
+    use super::*;
+
+    /// A base_url nothing listens on: `fetch_models_for` degrades to
+    /// the provider's `default_model` (connection refused is fast).
+    const DEAD_URL: &str = "http://127.0.0.1:1";
+
+    async fn setup(tag: &str) -> (nagent_db::Db, Uuid) {
+        let cfg = nagent_server::config::AuthConfig {
+            enabled: true,
+            backends: vec![nagent_server::config::AuthBackendKind::Local],
+            public_url: "https://example.com".into(),
+            session_ttl_days: 7,
+            csrf_header: "x-csrf-token".into(),
+            db: nagent_server::config::AuthDbConfig {
+                backend: "sqlite".into(),
+                url: format!(
+                    "sqlite://file:{tag}_{}?mode=memory&cache=shared",
+                    Uuid::new_v4()
+                ),
+                max_connections: 1,
+                auto_migrate: true,
+            },
+            ..Default::default()
+        };
+        let opts: nagent_db::DbOptions = (&cfg).into();
+        let store = nagent_db::Db::connect(&opts).await.expect("store");
+        store.migrate().await.expect("migrate");
+        let user = store
+            .admin()
+            .users
+            .create(&format!("{tag}@example.com"), "Scan", "local", Some(b"h"))
+            .await
+            .expect("user");
+        (store, user)
+    }
+
+    async fn add_provider(
+        store: &nagent_db::Db,
+        user: Uuid,
+        name: &str,
+        default_model: &str,
+        enabled: bool,
+    ) {
+        store
+            .for_user(user)
+            .llm_providers()
+            .create(nagent_db::NewLlmProvider {
+                name: name.into(),
+                kind: "openai".into(),
+                base_url: DEAD_URL.into(),
+                default_model: default_model.into(),
+                visible_models: "\"all\"".into(),
+                enabled,
+            })
+            .await
+            .expect("provider");
+    }
+
+    fn key() -> CredentialsKey {
+        CredentialsKey::from_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+            .expect("key")
+    }
+
+    #[tokio::test]
+    async fn single_provider_offering_the_model_yields_its_full_id() {
+        let (store, user) = setup("scan_one").await;
+        add_provider(&store, user, "p1", "m-1", true).await;
+        let got = provider_full_id_for_bare_model(
+            &store,
+            &reqwest::Client::new(),
+            &key(),
+            None,
+            user,
+            "m-1",
+        )
+        .await
+        .expect("ok");
+        assert_eq!(got.as_deref(), Some("p1/m-1"));
+    }
+
+    #[tokio::test]
+    async fn no_provider_offering_the_model_yields_none() {
+        let (store, user) = setup("scan_none").await;
+        add_provider(&store, user, "p1", "m-9", true).await;
+        let got = provider_full_id_for_bare_model(
+            &store,
+            &reqwest::Client::new(),
+            &key(),
+            None,
+            user,
+            "m-1",
+        )
+        .await
+        .expect("ok");
+        assert_eq!(got, None);
+    }
+
+    #[tokio::test]
+    async fn several_providers_offering_the_model_is_an_ambiguity_error() {
+        let (store, user) = setup("scan_two").await;
+        add_provider(&store, user, "p1", "m-2", true).await;
+        add_provider(&store, user, "p2", "m-2", true).await;
+        let err = provider_full_id_for_bare_model(
+            &store,
+            &reqwest::Client::new(),
+            &key(),
+            None,
+            user,
+            "m-2",
+        )
+        .await
+        .expect_err("ambiguous");
+        let msg = format!("{err:?}");
+        assert!(msg.contains("p1") && msg.contains("p2"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn disabled_providers_are_ignored() {
+        let (store, user) = setup("scan_disabled").await;
+        add_provider(&store, user, "p1", "m-1", false).await;
+        let got = provider_full_id_for_bare_model(
+            &store,
+            &reqwest::Client::new(),
+            &key(),
+            None,
+            user,
+            "m-1",
+        )
+        .await
+        .expect("ok");
+        assert_eq!(got, None);
     }
 }

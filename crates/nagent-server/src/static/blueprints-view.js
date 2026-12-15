@@ -13,12 +13,44 @@ const BlueprintsView = {
   setup() {
     let tabVisible = window.__nagentMode?.current?.() === "blueprints";
     const blueprints = ref([]);
+    const templates = ref([]);
     const statusText = ref("");
     const statusState = ref("");
     const newDialogOpen = ref(false);
     const newError = ref("");
     const newForm = reactive({ name: "", description: "" });
     let currentName = null;
+    let templatesLoaded = false;
+
+    const TEMPLATES_PATH = "/api/blueprints/templates";
+
+    async function loadTemplates() {
+      if (templatesLoaded) return;
+      templatesLoaded = true;
+      try {
+        const body = await api.get(TEMPLATES_PATH);
+        templates.value = (body && body.data) || [];
+      } catch (err) {
+        templatesLoaded = false;
+        templates.value = [];
+      }
+    }
+
+    async function installTemplate(t) {
+      try {
+        await api.post(`${TEMPLATES_PATH}/${encodeURIComponent(t.name)}/install`);
+        await loadList(true);
+        document.dispatchEvent(new CustomEvent("blueprints-changed"));
+        setStatus(`Installed ${t.name} — open the Tasks tab to schedule it.`, "ok");
+      } catch (err) {
+        setStatus(
+          err.status === 409
+            ? `${t.name} is already installed — edit or duplicate it instead.`
+            : `Could not install ${t.name}: ${err.message}`,
+          err.status === 409 ? "ok" : "error",
+        );
+      }
+    }
 
     function setStatus(message, state) {
       statusText.value = message || "";
@@ -152,10 +184,16 @@ const BlueprintsView = {
 
     document.addEventListener("modechange", (e) => {
       tabVisible = !!(e.detail && e.detail.mode === "blueprints");
-      if (tabVisible && !currentName) loadList(true);
+      if (tabVisible) {
+        loadTemplates();
+        if (!currentName) loadList(true);
+      }
     });
 
-    if (tabVisible && !currentName) loadList(true);
+    if (tabVisible) {
+      loadTemplates();
+      if (!currentName) loadList(true);
+    }
 
     globalThis.__nagentBlueprints = {
       list: () => api.get(LIST_PATH).then((body) => (body && body.data) || []),
@@ -167,9 +205,9 @@ const BlueprintsView = {
     };
 
     return {
-      blueprints, statusText, statusState, newDialogOpen, newError, newForm,
+      blueprints, templates, statusText, statusState, newDialogOpen, newError, newForm,
       nodeCount, loadList, openNewDialog, closeNewDialog, createBlueprint,
-      deleteBlueprint, openEditor, openRun,
+      deleteBlueprint, openEditor, openRun, installTemplate,
     };
   },
 };

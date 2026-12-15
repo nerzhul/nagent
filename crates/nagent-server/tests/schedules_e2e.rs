@@ -864,3 +864,62 @@ async fn report_none_skips_chat_delivery() {
         .expect("list messages");
     assert!(msgs.is_empty(), "report=none must not post: {msgs:?}");
 }
+
+/// L2 daily brief (plan `1797365547598`, consolidated §3.5): a
+/// scheduled run with `report = "chat_session"` broadcasts a
+/// `schedule_report` event through the shared push hub (so an open tab
+/// gets the browser notification + view-only bubble) in addition to
+/// persisting the report as a chat message.
+#[tokio::test]
+async fn scheduled_report_broadcasts_schedule_report_event() {
+    let h = boot("sched_push").await;
+    make_task(&h, "briefbp", "brief").await;
+    let (status, body) = put_schedule(&h, "brief", "0 8 * * *").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["schedule"]["report"], "chat_session");
+
+    let session_id = Uuid::new_v4();
+    h.store
+        .for_user(h.user_id)
+        .chat_sessions()
+        .bind(session_id)
+        .await
+        .expect("bind chat session");
+
+    // Subscribe to the shared hub before triggering the run.
+    let reminders = h.state.reminders.as_ref().expect("reminders wired");
+    let mut rx = reminders.hub.subscribe(h.user_id);
+
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/tasks/brief/schedule/run-now",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    let evt = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .expect("timed out waiting for the schedule_report broadcast")
+        .expect("hub channel closed unexpectedly");
+    match evt {
+        nagent_server::reminders::hub::ServerEvent::ScheduleReport {
+            task,
+            session_id: sid,
+            body,
+            ..
+        } => {
+            assert_eq!(task, "brief");
+            assert_eq!(sid, session_id);
+            assert!(body.contains("Scheduled run `brief`"), "{body}");
+        }
+        other => panic!("expected schedule_report, got {other:?}"),
+    }
+
+    // The durable copy is the persisted chat message.
+    let msg = wait_chat_report(&h, session_id).await;
+    assert_eq!(msg.model.as_deref(), Some("blueprint:brief"));
+    assert!(msg.content.contains("Scheduled run `brief`"));
+}

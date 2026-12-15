@@ -45,11 +45,11 @@ function speakIfEnabled(text) {
   window.__nagentChat?.speakText?.(text);
 }
 
-function notifyUser(text) {
+function notifyUser(text, title = "nagent") {
   if (!notificationsEnabled()) return;
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   try {
-    new Notification("nagent", { body: text });
+    new Notification(title, { body: text });
   } catch (e) {
     console.warn("notification failed", e);
   }
@@ -83,8 +83,33 @@ async function deliverBubble(id, text) {
   }
 }
 
+function handleScheduleReport(evt) {
+  const body = evt.body || "";
+  const preview = body.length > 140 ? `${body.slice(0, 137)}…` : body;
+  notifyUser(preview, "nagent — daily brief");
+  const sid = evt.session_id;
+  const active = window.__nagentChat?.currentSessionId?.() || activeSessionId();
+  if (sid && sid === active) {
+    pushViewMessage({
+      id: `brief-${evt.run_id}`,
+      role: "assistant",
+      content: body,
+      ts: new Date().toISOString(),
+      model: `blueprint:${evt.task || "brief"}`,
+      version: 1,
+      sessionId: sid,
+    });
+  }
+  document.dispatchEvent(new CustomEvent("nagent:activity-changed"));
+}
+
 function handleEvent(evt) {
-  if (!evt || (evt.type !== "reminder_due" && evt.type !== "timer_due")) return;
+  if (!evt) return;
+  if (evt.type === "schedule_report") {
+    handleScheduleReport(evt);
+    return;
+  }
+  if (evt.type !== "reminder_due" && evt.type !== "timer_due") return;
   const isReminder = evt.type === "reminder_due";
   const text = `${isReminder ? "⏰" : "⏱"} ${isReminder ? "reminder" : "timer"}: ${evt.message || ""}`;
   void deliverBubble(evt.id, text);

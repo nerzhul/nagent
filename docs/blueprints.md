@@ -24,19 +24,43 @@ Blueprints are per-user, so the whole subsystem is mounted only when
 (`BLUEPRINTS_ENABLED=false`) the `/api/blueprints*` and `/api/tasks*`
 routes are not registered at all.
 
-## Node types (v1)
+## Node types
 
-v1 ships exactly five node types. `GET /api/blueprints/meta/node-types`
-returns the descriptors (the editor palette is built from it).
+v1 shipped five node types; the L2 daily brief (plan `1797365547598`,
+consolidated §2.6 item 4) added five `input.*` data providers, for ten
+total (plus the v2 `tool.<agent>` kind below).
+`GET /api/blueprints/meta/node-types` returns the descriptors (the
+editor palette is built from it).
 
 | Type | Category | Input ports | Output `out` | Config |
 | --- | --- | --- | --- | --- |
 | `input.text` | input | none | yes | `text` — constant text; overridable per run via `inputs[node_id]`, capped by `max_text_bytes`. These nodes are the blueprint's input parameters, i.e. what a task fills in |
 | `input.github_pr` | input | none | yes | `repo` (`owner/repo`), `number` (positive int or `"latest"`), `account?` (named GitHub account, default `default`), `mode`: `detail` \| `diff` \| `files` \| `commits` \| `comments` \| `reviews` \| `ci` |
 | `input.shortcut_story` | input | none | yes | `mode`: `detail` \| `comments` \| `search`; `id?` (detail/comments), `query?` + `limit?` (search, clamped 1–100, default 10) |
+| `input.email_inbox` | input | none | yes | `folder?` (default `INBOX`), `limit?` (1–100, default 20), `since_hours?` (default 24; `<= 0` disables the lower bound) — recent IMAP messages (vault `email_imap`) |
+| `input.caldav_today` | input | none | yes | `max_events?` (1–1000, default 30) — today's events (vault `caldav`); the UTC day window is resolved server-side |
+| `input.github_notifications` | input | none | yes | `unread_only?` (default true), `limit?` (1–100, default 20), `account?` — the user's GitHub notification feed (review requests, mentions, CI) |
+| `input.reminders` | input | none | yes | `within_hours?` (default 48) — upcoming + overdue pending reminders from the reminders store |
+| `input.weather` | input | none | yes | `location` (required — city, `lat,lon`, postal code or IATA), `days?` (1–14, default 1) — needs `WEATHER_API_KEY` |
 | `llm.prompt` | llm | `input` (primary; any named port works) | yes | `model` — a `provider/model` full id (bare id = `internal`), resolved like the chat proxy; `system?`, `template` with `{{port}}` placeholders, `temperature?`, `max_tokens?`, `on_error`: `stop` (default) \| `skip` |
 | `tool.<agent>` | tool | `input` (primary; any named port works) | yes | v2: one allowlisted chat agent per node — see below |
 | `output.text` | output | `in` | no | `format`: `text` (default) \| `markdown` |
+
+The five L2 `input.*` providers are the daily-brief data sources. They
+are **ungated**: unlike a `tool.<agent>` node they never park on the
+confirmation ladder (the explicit node type in the user-authored graph
+is the gate, and a schedule is the user's consent), they are **not**
+subject to the `[blueprints].tool_agents` allowlist, and their config
+fields **are** customizable per task — `resolve_task_run` merges task
+`params` into `input.*` node configs only (e.g. set the weather
+`location` via `PUT /api/tasks/:name`). Each delegates to the matching
+chat agent (vault credentials, host allowlists and error redaction come
+for free) except `input.reminders`, which reads the reminders store
+directly. A provider whose agent is not registered (feature off) or
+whose credentials are missing fails the node; the shipped `daily-brief`
+template sets `on_error: "skip"` on every source so a missing
+integration degrades to a missing section, never a dead run. Outputs
+are untrusted-fenced downstream like every `input.*` fetch.
 
 ## v2: `tool.<agent>` nodes
 
@@ -263,6 +287,62 @@ The chat composer's slash menu is fed by `GET /api/tasks`; typing
 `/name` opens the referenced blueprint's run view. There is no
 server-side task execution path — a task is only a named pointer.
 
+## Shipped templates (daily brief)
+
+Blueprints are per-user rows, so a template the binary "ships" is a
+reference graph embedded with `include_str!` plus an install route. The
+L2 daily proactive brief (plan `1797365547598`, consolidated §3.5) is
+the first shipped template, `daily-brief`:
+
+- **Graph** — five `input.*` sources (`input.email_inbox`,
+  `input.caldav_today`, `input.github_notifications`,
+  `input.reminders`, `input.weather`, every one `on_error: "skip"`) →
+  one `llm.prompt` digest node (untrusted-fence system prompt, five
+  ports) → `output.text`.
+- **Model** — the digest node's `model` field **is** the brief's LLM,
+  and blueprints never depend on the instance provider: a full
+  `provider/model` id resolves as-is (the caller's per-user providers
+  included), and a bare id is resolved **against the caller's enabled
+  per-user providers** whenever the internal provider is off
+  (`[llm].enabled = false` or a per-user override) — exactly one
+  provider offering the model yields its full id, several yield an
+  ambiguity error listing them, none falls through to the usual
+  resolution error (which names your providers as the fix). The model
+  lists are fetched best-effort (degrading to each provider's
+  `default_model`, same contract as the `/api/features` groups). The
+  shipped graph carries a `__instance_default__` placeholder that
+  `GET /api/blueprints/templates` and the install route resolve to the
+  instance's `[llm].default_model` (sourced from the config, not the
+  runtime proxy); install refuses with 400 when no default model is
+  set. The installed row therefore holds a concrete model like any
+  user blueprint — **change it in the blueprint editor**: the
+  `llm.prompt` node's model combobox is fed by `/api/features`'
+  `llm_model_groups`, which lists the internal models (when
+  `[llm].enabled`) **and** the caller's enabled per-user providers
+  with their `provider/model` full ids. The inspector warns under the
+  field only when a bare id is offered by none of the listed providers
+  and no internal group exists.
+- **Install** — `POST /api/blueprints/templates/daily-brief/install`
+  materializes the blueprint **and** a `daily-brief` task for the
+  caller (201); 409 when either name exists (edit/duplicate instead);
+  404 for an unknown template. The Blueprints tab lists shipped
+  templates with an Install button.
+- **Scheduling** — install does **not** create a schedule. Open the
+  **Tasks** tab, schedule `daily-brief` (cron is evaluated in **UTC**),
+  and each fired run posts its digest into the most recent chat session
+  (`report = "chat_session"`) and broadcasts a `schedule_report` push
+  (see [`docs/scheduler.md`](scheduler.md)).
+- **Customize** — set the weather `location` (and any `input.*` field)
+  via `PUT /api/tasks/daily-brief` `params`
+  (`{"weather": {"location": "Paris"}}`); duplicate + edit the graph for
+  deeper changes. Sources need their vault credentials configured
+  (`email_imap`, `caldav`, `github`); a source whose integration is
+  missing is skipped, not fatal.
+
+The email channel stays out of v1 — consolidated §7-21 (chat bubble vs
+email) is an open operator decision; the recommended chat-bubble channel
+ships.
+
 ## HTTP API
 
 All routes sit on the auth-protected subtree (session auth + CSRF;
@@ -277,6 +357,8 @@ PUT    /api/blueprints/:name                    → replace (re-validates the gr
 DELETE /api/blueprints/:name                    → 204
 POST   /api/blueprints/:name/duplicate          → {name} → 201
 GET    /api/blueprints/meta/node-types          → palette descriptors
+GET    /api/blueprints/templates                → {data: [{name, description, graph}], count} — shipped templates
+POST   /api/blueprints/templates/:name/install  → materialize a template as the caller's blueprint + task → 201 (409 if either name exists, 400 if `[llm].default_model` is unset)
 POST   /api/blueprints/:name/run                → SSE run stream, body {"inputs": {node_id: text}} ("async_mode": true → 202 JSON)
 GET    /api/blueprints/:name/runs               → run history
 GET    /api/blueprints/:name/runs/:run_id       → one run
@@ -318,11 +400,11 @@ A blueprint `name` (and a task `name`) is a slug:
 `[a-z0-9][a-z0-9-_]{0,40}`.
 
 Audit rows (`blueprint_create_ok` / `_update_ok` / `_delete_ok` /
-`_duplicate_ok`, `blueprint_run_ok` / `blueprint_run_failed`,
-`task_*_ok`) record names and statuses only — never graph bodies, run
-outputs or credentials (AGENTS.md §6). Run outputs can contain PR or
-story content, so they live only in the capped `result` column, never
-in logs or error bodies.
+`_duplicate_ok`, `blueprint_template_install`, `blueprint_run_ok` /
+`blueprint_run_failed`, `task_*_ok`) record names and statuses only —
+never graph bodies, run outputs or credentials (AGENTS.md §6). Run
+outputs can contain PR or story content, so they live only in the capped
+`result` column, never in logs or error bodies.
 
 ## Configuration
 

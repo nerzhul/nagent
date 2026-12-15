@@ -315,10 +315,23 @@ or `AudioCapture` — only the DOM anchor changes.
   `docs/blueprints.md`).
 - **List view**: the caller's blueprints with "+ New blueprint"
   (name + description) and per-card Edit / Run / Duplicate / Delete.
+- **Shipped templates panel** (`#bp-templates`, L2 daily brief plan
+  `1797365547598`): when `GET /api/blueprints/templates` returns any,
+  the list view shows a "Shipped templates" section above the blueprint
+  list — one row per template (name + description) with an **Install**
+  button. Install materializes the template as the caller's own
+  blueprint **and** task (`POST /api/blueprints/templates/:name/install`,
+  201); a 409 (name already taken) toasts "already installed — edit or
+  duplicate it instead". The shipped `daily-brief` template is then
+  scheduled from the **Tasks** tab (cron is UTC); see
+  `docs/blueprints.md` §Shipped templates.
 - **Editor view**: three panes — palette (node types from
-  `GET /api/blueprints/meta/node-types`: `input.text`,
+  `GET /api/blueprints/meta/node-types`: the v1 `input.text`,
   `input.github_pr`, `input.shortcut_story`, `llm.prompt`,
-  `output.text`), an SVG canvas (`#bp-canvas`) with pan/zoom where nodes
+  `output.text` plus the five L2 `input.*` data providers
+  `input.email_inbox`, `input.caldav_today`, `input.github_notifications`,
+  `input.reminders`, `input.weather`, and any allowlisted `tool.<agent>`),
+  an SVG canvas (`#bp-canvas`) with pan/zoom where nodes
   are cards wired by dragging output pin → input pin (bezier edges; one
   edge per input port; click an edge + Del to remove; drag a card to
   move it), and an inspector with the selected node's config form. New
@@ -716,8 +729,9 @@ the plan's explicit trade-off). A boot supervisor claims due rows every
 `schedules` claim contract) and pushes them to the browser over
 `GET /api/events` — the first server→browser WebSocket in the product
 (`reminders/hub.rs::EventHub`, server-push only, `reminder_due` /
-`timer_due` frames, fired-but-undelivered rows replayed on connect so a
-reminder that came due while the tab was closed is never lost).
+`timer_due` / `schedule_report` frames, fired-but-undelivered reminder
+rows replayed on connect so a reminder that came due while the tab was
+closed is never lost).
 
 On a due event `static/chat/activity.js`:
 
@@ -733,6 +747,18 @@ On a due event `static/chat/activity.js`:
 - **reads the text aloud** when the `tts` feature is on and
   `nagent.chat.ttsEnabled` is checked, through the shared
   `window.__nagentChat.speakText` player hook (never force-enables TTS).
+
+**Scheduled report push** (`schedule_report` frame, L2 daily brief plan
+`1797365547598`): the blueprints scheduler broadcasts it after a
+scheduled run with `report = "chat_session"` posts its digest into the
+most recent chat session. `activity.js` fires a browser `Notification`
+with a ~140-char preview (title "nagent — daily brief") and, when the
+run's target session is the open one, appends a **view-only assistant
+bubble** — no re-POST, because the server already persisted the message
+(a reload fetches the durable copy); it is never read aloud (digests are
+long). The hub is the same `/api/events` socket reminders use, so the
+push rides the `reminders` feature gate; a brief that fires while the tab
+is closed is simply not pushed — its digest stays in the session history.
 
 The activity center (`#chat-activity`, §4.2b) lists the live items from
 `GET /api/reminders` + `GET /api/timers` with fire time, status badge

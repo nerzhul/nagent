@@ -8152,6 +8152,13 @@ dialog.confirm-dialog[open]::backdrop {
   margin-bottom: 0.6rem;
 }
 
+.bp-model-warning {
+  margin: 0.3rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--warn);
+}
+
 .bp-inspector-field .chat-model-btn {
   width: 100%;
   max-width: none;

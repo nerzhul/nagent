@@ -56,6 +56,19 @@ pub enum ServerEvent {
         message: String,
         fire_at: String,
     },
+    /// L2 daily brief (plan `1797365547598`, consolidated §3.5): a
+    /// scheduled blueprint run with `report = "chat_session"` just
+    /// posted its report into the user's latest chat session. `body`
+    /// is the posted report (already capped); the client fires a
+    /// browser notification and shows a view-only bubble when
+    /// `session_id` is the open session. The durable copy is the chat
+    /// message — this push is ephemeral (no notification inbox in v1).
+    ScheduleReport {
+        run_id: Uuid,
+        task: String,
+        session_id: Uuid,
+        body: String,
+    },
 }
 
 /// Per-user fan-out hub. Clone the `Arc` freely — every subsystem

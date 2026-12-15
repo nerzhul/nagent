@@ -54,7 +54,15 @@ const BpInspector = {
       inspectorState.model?.onField?.(f.key, v);
     }
     const hasModelCombo = computed(() => !!window.__nagentModelComboComponent);
-    return { inspectorState, onInput, onChange, onModelPick, hasModelCombo };
+    const modelWarning = (f) => {
+      const v = String(f.value || "");
+      if (!v || v.includes("/")) return "";
+      const groups = f.groups || [];
+      if (groups.some((g) => g.scope === "internal")) return "";
+      if (groups.some((g) => (g.models || []).some((m) => m.id === v))) return "";
+      return "None of your providers listed here offers `" + v + "` — a bare model id is resolved against your enabled per-user providers; pick `provider/model` from the list, or add a provider that serves it.";
+    };
+    return { inspectorState, onInput, onChange, onModelPick, hasModelCombo, modelWarning };
   },
   template: `
     <div class="bp-inspector-inner">
@@ -69,6 +77,7 @@ const BpInspector = {
             <select v-else data-combo-skip :value="f.value" @change="onChange(f, $event)">
               <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
             </select>
+            <p v-if="modelWarning(f)" class="bp-model-warning" role="status">{{ modelWarning(f) }}</p>
           </template>
           <select v-else-if="f.type === 'select'" data-combo-skip :value="f.value" @change="onChange(f, $event)">
             <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>

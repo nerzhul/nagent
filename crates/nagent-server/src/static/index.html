@@ -1071,6 +1071,22 @@
       </page-header>
       <p id="bp-status" class="tasks-status" role="status" aria-live="polite"
          :data-state="statusState">{{ statusText }}</p>
+      <section id="bp-templates" class="tasks-sandbox" v-if="templates.length">
+        <header class="tasks-sandbox-header">
+          <h3>Shipped templates</h3>
+        </header>
+        <ul class="tasks-list">
+          <li v-for="t in templates" :key="t.name" class="tasks-item">
+            <div class="tasks-item-main">
+              <code class="tasks-item-name">{{ t.name }}</code>
+              <span class="tasks-item-desc">{{ t.description }}</span>
+            </div>
+            <div class="tasks-item-actions">
+              <button type="button" class="primary" @click="installTemplate(t)">Install</button>
+            </div>
+          </li>
+        </ul>
+      </section>
       <ul id="bp-list" class="tasks-list">
         <li v-if="!blueprints.length" class="tasks-empty">
           <p data-i18n="bp.empty">No blueprint yet.</p>
