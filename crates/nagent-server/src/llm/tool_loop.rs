@@ -23,10 +23,11 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use bytes::Bytes;
 use serde_json::{Value, json};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::agents::{AgentRegistry, SecretSource, UserContext};
 use crate::config::LlmConfig;
+use crate::llm::compaction::persist_compaction;
 use crate::llm::context_budget::{
     Budget, compacted_messages, estimate_prompt_tokens, messages_to_summarize, shrink_history,
     split_units,
@@ -417,6 +418,72 @@ fn body_messages(body: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// P1-1 (consolidated plan §1.3): the result of one concurrent
+/// dispatch task. The `payload` is the full tool output (`[error] …`
+/// on failure) — the same string the sequential loop streamed and
+/// persisted.
+struct DispatchOutcome {
+    ok: bool,
+    payload: String,
+    duration_ms: u64,
+}
+
+/// P1-1: one classified call of a round. Phase A (sequential, in the
+/// model's call order) decides the kind and spawns the dispatches;
+/// phase B/C consume the entries in that same order so the upstream
+/// sees the identical `assistant{tool_calls} + tool{results}`
+/// sequence and the reload replay stays deterministic.
+struct RoundCall {
+    /// The `tool_call` id every result frame / persisted row keys on.
+    id: String,
+    kind: RoundCallKind,
+    /// The spawn handle for a `Dispatch` kind (`None` otherwise).
+    handle: Option<tokio::task::JoinHandle<DispatchOutcome>>,
+}
+
+enum RoundCallKind {
+    /// A synthetic error answered without dispatching an agent. The
+    /// `tool_call` frame was already emitted during classification
+    /// for the kinds that get one (search-loop block, unknown agent);
+    /// the name-less and plan-mode refusals answer with the result
+    /// frame alone, mirroring the pre-P1-1 wire shape.
+    Immediate {
+        name: String,
+        payload: String,
+        /// Debug-log extras emitted with the result frame.
+        debug: Option<ImmediateDebug>,
+    },
+    /// Dispatchable: the agent ran concurrently with the round's
+    /// other independent calls.
+    Dispatch {
+        name: String,
+        /// `search_tools` arguments captured before the task moved
+        /// them, for the result debug event.
+        search_query: Option<Value>,
+        search_top_k: Option<Value>,
+    },
+    /// The first call that needs confirmation: the round parks here
+    /// and the calls after it are dropped (N5), never dispatched.
+    Gate {
+        name: String,
+        args: Value,
+        reason: String,
+        /// `agent.allow_permanent_override()` — whether the approval
+        /// card offers the "Toujours autoriser" button.
+        permanent_allowed: bool,
+    },
+}
+
+/// Debug-log extras for an [`RoundCallKind::Immediate`] call.
+enum ImmediateDebug {
+    /// The search-loop hard block (`search_tools` dispatched past
+    /// `MAX_CONSECUTIVE_SEARCH_ROUNDS`).
+    SearchBlocked { query: Value, top_k: Value },
+    /// A stale / unknown tool name — the suggestions sent back to the
+    /// model so it can self-correct.
+    UnknownAgent { suggestions: Vec<String> },
+}
+
 /// Bundled inputs for [`run_tool_loop`] (consolidated plan §1.2
 /// workstream C — P1-7 seams). The tool loop used to take ~29
 /// positional parameters, which made the single call site
@@ -516,6 +583,14 @@ pub(crate) struct ToolLoopCtx {
     pub chat_messages: Option<nagent_db::chat_messages::ScopedChatMessages>,
     /// Scoped chat-tool-events writer for the persisted tool trace.
     pub chat_tool_events: Option<nagent_db::chat_tool_events::ScopedChatToolEvents>,
+    /// Scoped compaction-summary store (consolidated plan §1.3 P0-1,
+    /// migration `0042`). Every compaction funnel persists its raw
+    /// summary + covered-through marker here so the next turn's
+    /// rebuild starts from the summary instead of re-summarizing the
+    /// ever-growing older set from raw. `None` when no auth DB is
+    /// wired — the funnels then stay wire-only (the pre-P0-1
+    /// behaviour).
+    pub chat_compactions: Option<nagent_db::chat_compactions::ScopedChatCompactions>,
     /// One-shot history-compaction request set.
     pub compact_requests: crate::state::CompactRequests,
 }
@@ -555,6 +630,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         tool_debug_log,
         chat_messages,
         chat_tool_events,
+        chat_compactions,
         compact_requests,
     } = ctx;
     let agents = agents.unwrap_or_else(AgentRegistry::empty);
@@ -756,7 +832,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                                     // model never loses its working
                                     // plan across compaction.
                                     &summary_with_todos(
-                                        summary,
+                                        summary.clone(),
                                         &messages,
                                         todo_reinjection_block(
                                             todo_store.as_ref(),
@@ -768,6 +844,23 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             {
                                 body["messages"] = Value::Array(rewritten);
                                 compactions_this_turn += 1;
+                                // P0-1 (consolidated plan §1.3): persist
+                                // the raw summary + covered-through marker
+                                // so the next turn's rebuild starts from
+                                // the summary. Best effort — a failure
+                                // leaves the wire-only compaction of this
+                                // turn intact.
+                                if let (Some(sid), Some(msgs), Some(events), Some(comps)) = (
+                                    chat_session_id,
+                                    chat_messages.as_ref(),
+                                    chat_tool_events.as_ref(),
+                                    chat_compactions.as_ref(),
+                                ) {
+                                    persist_compaction(
+                                        msgs, events, comps, sid, &messages, budget, &summary,
+                                    )
+                                    .await;
+                                }
                                 recovered = true;
                                 let after_units = split_units(&body_messages(&body)).1.len();
                                 info!(
@@ -967,7 +1060,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     // flag forces the compaction through this same
                     // funnel).
                     &summary_with_todos(
-                        summary,
+                        summary.clone(),
                         &messages,
                         todo_reinjection_block(todo_store.as_ref(), user_id, chat_session_id),
                     ),
@@ -975,6 +1068,20 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             {
                 body["messages"] = Value::Array(rewritten);
                 compactions_this_turn += 1;
+                // P0-1 (consolidated plan §1.3): persist the raw
+                // summary + covered-through marker (migration 0042) so
+                // the next turn's rebuild starts from the summary —
+                // the per-turn summarize cost stops growing with the
+                // session length. Best effort: a failure leaves the
+                // wire-only compaction of this turn intact.
+                if let (Some(sid), Some(msgs), Some(events), Some(comps)) = (
+                    chat_session_id,
+                    chat_messages.as_ref(),
+                    chat_tool_events.as_ref(),
+                    chat_compactions.as_ref(),
+                ) {
+                    persist_compaction(msgs, events, comps, sid, &messages, budget, &summary).await;
+                }
                 let after_units = split_units(&body_messages(&body)).1.len();
                 info!(
                     before_units,
@@ -1337,10 +1444,94 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         // gated / refused / errored write does not trigger it.
         let mut write_ran = false;
 
-        // `tc_idx` lets the approval-park block reach the sibling
-        // tool_calls after the gated one (N5 / P0-1: they are marked
+        // P1-1 (consolidated plan §1.3): a round's independent tool
+        // calls run CONCURRENTLY. Classification stays sequential and
+        // in the model's call order — it preserves the permission
+        // ladder (the first gated call parks the round; N5: every call
+        // after it is dropped) and keeps the `tool_call` frame
+        // emission + the cheap synthetic-error paths exactly where the
+        // pre-P1-1 sequential loop put them. The dispatches move behind
+        // `tokio::spawn`: an N-tool round costs max(t_i) instead of
+        // sum(t_i) of wall-clock, and a panicking agent degrades to a
+        // tool error instead of aborting the stream.
+        //
+        // Per-tool-round `UserContext` factory. Carries the
+        // authenticated `user_id` (SEV 2 fix) AND the per-user
+        // credential `resolver` so agents like
+        // `caldav_list_events` / `x_timeline` that read
+        // `ctx.secret(...)` actually hit the vault. Without
+        // the resolver, every per-user secret lookup would
+        // short-circuit to `CredentialsMissing` regardless of
+        // whether the user has configured the integration.
+        // `resolver` is `None` on the `auth.enabled = false`
+        // trust boundary; in that mode per-user agents surface
+        // a clear tool error instead of panicking.
+        //
+        // When `chat_session_id` is set (browser sent
+        // `X-Chat-Session-Id`), use `for_chat_session` so
+        // agents like `read_document` can scope their queries
+        // to the right session. Otherwise fall back to
+        // `for_tests` and let the session-scoped agents
+        // surface a clear tool error.
+        //
+        // The `memory_source` (plan 1791267136806, §7.6) is
+        // attached via `for_chat_session_with_memories` whenever
+        // the operator compiled the `memory-agent` feature AND
+        // `LLM_ALLOW_USER_MEMORY=true`. When the source is
+        // absent, the four `memory_*` agents fail closed with
+        // `AgentError::AgentFailed("memory: source not wired
+        // in this context")` — the chat UI shows a clear
+        // "memory subsystem disabled" error rather than a
+        // confusing 500.
+        let build_round_ctx = || {
+            let services = nagent_agents::ServiceRegistry::empty().into_arc();
+            let resolver = resolver.clone();
+            let memory_source = memory_source.clone();
+            let skill_source = skill_source.clone();
+            let mut ctx = match (chat_session_id, memory_source.clone()) {
+                (Some(sid), Some(mem)) => UserContext::for_chat_session_with_memories(
+                    user_id, services, resolver, None, mem, sid,
+                ),
+                (Some(sid), None) => {
+                    UserContext::for_chat_session(user_id, services, resolver, None, sid)
+                }
+                (None, _) => UserContext::for_tests(user_id, services),
+            };
+            // Plan 1796053196518 phase 2: attach the per-user skills
+            // source (same pattern as `set_sandbox` below).
+            ctx.set_skills(skill_source.clone());
+            // Consolidated plan §2.2 PM1: attach the per-project
+            // learned-memory source + the resolved `project_key` (same
+            // pattern as `set_skills`). `None` / `None` when the
+            // subsystem is killed or no sandbox is attached — the
+            // project-memory agents then fail closed.
+            ctx.set_project_memories(project_memory_source.clone(), project_key.clone());
+            // Consolidated plan §3.1 L1: attach the reminder / timer
+            // sources (same pattern as `set_skills`). `None` when the
+            // subsystem is off — the `reminder_*` / `timer_*` agents
+            // then fail closed.
+            ctx.set_reminders(reminder_source.clone());
+            ctx.set_timers(timer_source.clone());
+            // Plan 1796759253278: attach the active dev sandbox (if
+            // any) so the `local_*` tools confine to it and apply
+            // the write/exec capability + quota gates.
+            if let Some(sb) = &sandbox {
+                ctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
+            }
+            // Plan 1797899000000 W1 phase 2: attach the chat-session
+            // worktree lifecycle (if wired) so `local_git_worktree`
+            // can create / list / remove the session's worktree
+            // through the server-side service.
+            ctx.set_chat_worktrees(chat_worktrees.clone());
+            ctx
+        };
+        // Phase A output: one classified entry per call up to (and
+        // including) the round's first gate. The calls after a gate
+        // are never classified — the gate flow drops them from
+        // `outcome.tool_calls` directly (N5 / P0-1: they are marked
         // `decision: "dropped"` instead of vanishing silently).
-        for (tc_idx, tc) in outcome.tool_calls.iter().enumerate() {
+        let mut calls: Vec<RoundCall> = Vec::with_capacity(outcome.tool_calls.len());
+        for tc in outcome.tool_calls.iter() {
             // The model is required to set `function.name` before
             // emitting `finish_reason: "tool_calls"`. Defensively
             // fall back to a synthetic error if it didn't so the LLM
@@ -1348,36 +1539,16 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             let name = match &tc.name {
                 Some(n) => n.clone(),
                 None => {
-                    let payload = "[error] tool call arrived without a function name".to_string();
-                    let _ = tx
-                        .send(Ok(Bytes::from(sse_tool_result_event(
-                            &tc.id,
-                            "<unknown>",
-                            false,
-                            &payload,
-                            None,
-                        ))))
-                        .await;
-                    let llm_content = llm_visible_tool_content("<unknown>", &payload, &llm_cfg);
-                    persist_tool_event(
-                        &chat_tool_events,
-                        chat_session_id,
-                        ToolEventDraft {
-                            tool_call_id: &tc.id,
-                            name: "<unknown>",
-                            ok: false,
-                            content_full: &payload,
-                            content_llm: &llm_content,
-                            duration_ms: None,
-                            decision: None,
+                    calls.push(RoundCall {
+                        id: tc.id.clone(),
+                        kind: RoundCallKind::Immediate {
+                            name: "<unknown>".to_string(),
+                            payload: "[error] tool call arrived without a function name"
+                                .to_string(),
+                            debug: None,
                         },
-                    )
-                    .await;
-                    messages.push(json!({
-                        "role": "tool",
-                        "tool_call_id": tc.id,
-                        "content": llm_content,
-                    }));
+                        handle: None,
+                    });
                     continue;
                 }
             };
@@ -1388,36 +1559,19 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             // dispatching a mutation. The `tools` filter already keeps
             // these off the wire; this gate catches hallucinated calls.
             if plan_mode && !crate::llm::prompt::PLAN_MODE_TOOLS.contains(&name.as_str()) {
-                let payload = format!(
-                    "[error] Plan mode is active: /{name} is disabled — this session is \
-                     read-only. Use the read-only tools, or ask the user to switch the \
-                     session to Act mode."
-                );
-                let _ = tx
-                    .send(Ok(Bytes::from(sse_tool_result_event(
-                        &tc.id, &name, false, &payload, None,
-                    ))))
-                    .await;
-                let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
-                persist_tool_event(
-                    &chat_tool_events,
-                    chat_session_id,
-                    ToolEventDraft {
-                        tool_call_id: &tc.id,
-                        name: &name,
-                        ok: false,
-                        content_full: &payload,
-                        content_llm: &llm_content,
-                        duration_ms: None,
-                        decision: None,
+                calls.push(RoundCall {
+                    id: tc.id.clone(),
+                    kind: RoundCallKind::Immediate {
+                        name: name.clone(),
+                        payload: format!(
+                            "[error] Plan mode is active: /{name} is disabled — this session is \
+                             read-only. Use the read-only tools, or ask the user to switch the \
+                             session to Act mode."
+                        ),
+                        debug: None,
                     },
-                )
-                .await;
-                messages.push(json!({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": llm_content,
-                }));
+                    handle: None,
+                });
                 continue;
             }
             let _ = tx
@@ -1459,135 +1613,36 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
 
             if name == SEARCH_TOOLS_NAME && search_only_streak >= MAX_CONSECUTIVE_SEARCH_ROUNDS {
                 let payload = search_loop_stop_message(search_only_streak);
-                if let Some(dbg) = &tool_debug_log {
-                    dbg.event(
-                        chat_session_id,
-                        user_id,
-                        Some(tool_round),
-                        "search_tools",
-                        dbg_obj(vec![
-                            ("id", json!(&tc.id)),
-                            ("blocked", json!(true)),
-                            ("search_only_streak", json!(search_only_streak)),
-                            (
-                                "query",
-                                args_value.get("query").cloned().unwrap_or(Value::Null),
-                            ),
-                            (
-                                "top_k",
-                                args_value.get("top_k").cloned().unwrap_or(Value::Null),
-                            ),
-                            ("result", json!(&payload)),
-                        ]),
-                    );
-                }
                 warn!(
                     streak = search_only_streak,
                     id = %tc.id,
                     "tool loop: blocking repeated search_tools dispatch"
                 );
-                let _ = tx
-                    .send(Ok(Bytes::from(sse_tool_result_event(
-                        &tc.id, &name, false, &payload, None,
-                    ))))
-                    .await;
-                let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
-                persist_tool_event(
-                    &chat_tool_events,
-                    chat_session_id,
-                    ToolEventDraft {
-                        tool_call_id: &tc.id,
-                        name: &name,
-                        ok: false,
-                        content_full: &payload,
-                        content_llm: &llm_content,
-                        duration_ms: None,
-                        decision: None,
+                calls.push(RoundCall {
+                    id: tc.id.clone(),
+                    kind: RoundCallKind::Immediate {
+                        name: name.clone(),
+                        payload,
+                        debug: Some(ImmediateDebug::SearchBlocked {
+                            query: args_value.get("query").cloned().unwrap_or(Value::Null),
+                            top_k: args_value.get("top_k").cloned().unwrap_or(Value::Null),
+                        }),
                     },
-                )
-                .await;
-                messages.push(json!({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": llm_content,
-                }));
+                    handle: None,
+                });
                 continue;
             }
 
-            // Per-tool-round `UserContext`. Carries the
-            // authenticated `user_id` (SEV 2 fix) AND the per-user
-            // credential `resolver` so agents like
-            // `caldav_list_events` / `x_timeline` that read
-            // `ctx.secret(...)` actually hit the vault. Without
-            // the resolver, every per-user secret lookup would
-            // short-circuit to `CredentialsMissing` regardless of
-            // whether the user has configured the integration.
-            // `resolver` is `None` on the `auth.enabled = false`
-            // trust boundary; in that mode per-user agents surface
-            // a clear tool error instead of panicking.
-            //
-            // When `chat_session_id` is set (browser sent
-            // `X-Chat-Session-Id`), use `for_chat_session` so
-            // agents like `read_document` can scope their queries
-            // to the right session. Otherwise fall back to
-            // `for_tests` and let the session-scoped agents
-            // surface a clear tool error.
-            //
-            // The `memory_source` (plan 1791267136806, §7.6) is
-            // attached via `for_chat_session_with_memories` whenever
-            // the operator compiled the `memory-agent` feature AND
-            // `LLM_ALLOW_USER_MEMORY=true`. When the source is
-            // absent, the four `memory_*` agents fail closed with
-            // `AgentError::AgentFailed("memory: source not wired
-            // in this context")` — the chat UI shows a clear
-            // "memory subsystem disabled" error rather than a
-            // confusing 500.
-            let services = nagent_agents::ServiceRegistry::empty().into_arc();
-            let resolver = resolver.clone();
-            let memory_source = memory_source.clone();
-            let skill_source = skill_source.clone();
-            let mut ctx = match (chat_session_id, memory_source.clone()) {
-                (Some(sid), Some(mem)) => UserContext::for_chat_session_with_memories(
-                    user_id, services, resolver, None, mem, sid,
-                ),
-                (Some(sid), None) => {
-                    UserContext::for_chat_session(user_id, services, resolver, None, sid)
-                }
-                (None, _) => UserContext::for_tests(user_id, services),
-            };
-            // Plan 1796053196518 phase 2: attach the per-user skills
-            // source (same pattern as `set_sandbox` below).
-            ctx.set_skills(skill_source.clone());
-            // Consolidated plan §2.2 PM1: attach the per-project
-            // learned-memory source + the resolved `project_key` (same
-            // pattern as `set_skills`). `None` / `None` when the
-            // subsystem is killed or no sandbox is attached — the
-            // project-memory agents then fail closed.
-            ctx.set_project_memories(project_memory_source.clone(), project_key.clone());
-            // Consolidated plan §3.1 L1: attach the reminder / timer
-            // sources (same pattern as `set_skills`). `None` when the
-            // subsystem is off — the `reminder_*` / `timer_*` agents
-            // then fail closed.
-            ctx.set_reminders(reminder_source.clone());
-            ctx.set_timers(timer_source.clone());
-            // Plan 1796759253278: attach the active dev sandbox (if
-            // any) so the `local_*` tools confine to it and apply
-            // the write/exec capability + quota gates.
-            if let Some(sb) = &sandbox {
-                ctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
-            }
-            // Plan 1797899000000 W1 phase 2: attach the chat-session
-            // worktree lifecycle (if wired) so `local_git_worktree`
-            // can create / list / remove the session's worktree
-            // through the server-side service.
-            ctx.set_chat_worktrees(chat_worktrees.clone());
-            // `record_invocation` is moved to the Allow path
-            // below — it must only fire when the tool is actually
-            // dispatched, so cross-tool gates (`web_fetch` after
-            // `read_document`) see the right history and refused
-            // calls don't pollute it. The previous same-tool
-            // `was_invoked(self.name())` shortcut used by the
+            // Per-tool-round `UserContext` (factory above): built here
+            // for the confirmation check, then moved into the dispatch
+            // task when the call is dispatchable. `record_invocation`
+            // fires inside that task — it must only fire when the tool
+            // is actually dispatched, so cross-tool gates
+            // (`web_fetch` after `read_document`) see the right
+            // history and refused calls don't pollute it. The previous
+            // same-tool `was_invoked(self.name())` shortcut used by the
             // two-step pattern is gone (plan 1791834996882).
+            let ctx = build_round_ctx();
 
             // Session-wide override short-circuit: if the user
             // clicked "Toujours pour cette session" earlier in the
@@ -1614,173 +1669,255 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 .map(|sid| permission_store.has_override(sid, &name))
                 .unwrap_or(false);
             let permanent_override = permanent_grants.contains(&name);
-            let (allows_session, allows_permanent) = match agents.get(&name) {
+            let agent = agents.get(&name);
+            let (allows_session, allows_permanent) = match &agent {
                 Some(a) => (a.allow_session_override(), a.allow_permanent_override()),
                 None => (true, true),
             };
             let force_allow =
                 (session_override && allows_session) || (permanent_override && allows_permanent);
 
-            match agents.get(&name) {
+            match agent {
                 Some(agent) => {
                     if !force_allow {
                         let decision = agent.requires_confirmation(&ctx, &args_value);
                         if let nagent_agents::ConfirmationDecision::NeedsConfirmation { reason } =
                             decision
                         {
-                            warn!(
-                                agent = %name,
-                                id = %tc.id,
-                                "tool loop: refusing {} without confirmation",
-                                name
-                            );
-                            // Record the pending entry so the
-                            // [APPROVE:…] / [DENY:…] sentinel on the
-                            // next user turn can resolve it; emit the
-                            // enriched SSE frame so the chat UI
-                            // renders the inline approval card; emit
-                            // the `round_paused` marker so the UI
-                            // knows the round is over and the input
-                            // must be disabled until the user
-                            // decides; then leave the tool_call loop
-                            // and the outer tool_loop — the LLM does
-                            // NOT get a continuation round.
-                            //
-                            // N5 (P0-1): the sibling tool_calls after
-                            // this gated one are NOT dispatched. Mark
-                            // each one `decision: "dropped"` in
-                            // `chat_tool_events` so the UI re-renders
-                            // them on reload, and surface the list on
-                            // the approval card so the user knows they
-                            // did not run (no longer dropped silently,
-                            // plan 1791834996882).
-                            let prompt = approval_prompt(&name, &args_value);
-                            // Plan 1796470390095: tell the approval card
-                            // whether the "Toujours autoriser" button is
-                            // available for this tool (pinned tools like
-                            // `email_send` opt out via the trait flag).
-                            let permanent_allowed = agent.allow_permanent_override();
-                            let siblings = &outcome.tool_calls[tc_idx + 1..];
-                            let dropped: Vec<Value> = siblings
-                                .iter()
-                                .map(|s| {
-                                    json!({
-                                        "id": s.id,
-                                        "name": s.name.clone().unwrap_or_else(|| "<unknown>".to_string()),
-                                    })
-                                })
-                                .collect();
-                            let dropped_json = (!dropped.is_empty()).then(|| json!(dropped));
-                            if let Some(sid) = chat_session_id {
-                                permission_store.set_pending(
-                                    sid,
-                                    tc.id.clone(),
-                                    name.clone(),
-                                    args_value.clone(),
+                            // P1-1: the round parks on this call — the
+                            // calls before it already ran concurrently
+                            // (their results are emitted, in order, by
+                            // phase B/C before the approval card) and
+                            // every call after it is dropped (N5 /
+                            // P0-1: `decision: "dropped"` rows + the
+                            // dropped list on the card, plan
+                            // 1791834996882). The park itself — pending
+                            // entry, approval card, `round_paused`,
+                            // `[DONE]` — runs in phase B/C so the wire
+                            // order matches the pre-P1-1 sequential
+                            // loop.
+                            calls.push(RoundCall {
+                                id: tc.id.clone(),
+                                kind: RoundCallKind::Gate {
+                                    name: name.clone(),
+                                    args: args_value,
+                                    reason,
+                                    // Plan 1796470390095: whether the
+                                    // "Toujours autoriser" button is
+                                    // available for this tool (pinned
+                                    // tools like `email_send` opt out
+                                    // via the trait flag).
+                                    permanent_allowed: agent.allow_permanent_override(),
+                                },
+                                handle: None,
+                            });
+                            break;
+                        }
+                    }
+                    // P1-1: the dispatch runs concurrently with the
+                    // round's other independent calls. The task owns
+                    // the context + the args; the result is collected
+                    // in call order by phase B/C. A panicking agent
+                    // degrades to a tool error through the JoinError
+                    // path instead of taking the whole stream down.
+                    let task_name = name.clone();
+                    let handle = tokio::spawn(async move {
+                        // `record_invocation` takes `&mut self`; the
+                        // context was captured by value, so shadow it
+                        // with a mutable binding for the task.
+                        let mut ctx = ctx;
+                        let dispatch_started = std::time::Instant::now();
+                        let result = agent.invoke(&ctx, args_value).await;
+                        let dispatch_ms = dispatch_started.elapsed().as_millis() as u64;
+                        // Plan 4.C: record the invocation only when we
+                        // actually dispatch — the per-task context
+                        // carries the audit trail (cross-tool gates
+                        // inspect `ctx.was_invoked(...)`). Refused
+                        // calls do not pollute the history (plan
+                        // 1791834996882).
+                        ctx.record_invocation(&task_name);
+                        match result {
+                            Ok(payload) => DispatchOutcome {
+                                ok: true,
+                                payload,
+                                duration_ms: dispatch_ms,
+                            },
+                            Err(e) => {
+                                warn!(
+                                    agent = %task_name,
+                                    error = %e,
+                                    "tool loop: agent invocation failed"
                                 );
+                                DispatchOutcome {
+                                    ok: false,
+                                    payload: format!("[error] {e}"),
+                                    duration_ms: dispatch_ms,
+                                }
                             }
-                            let wait_message = refusal_message_for_llm(&name, &reason);
+                        }
+                    });
+                    calls.push(RoundCall {
+                        id: tc.id.clone(),
+                        kind: RoundCallKind::Dispatch {
+                            name: name.clone(),
+                            search_query,
+                            search_top_k,
+                        },
+                        handle: Some(handle),
+                    });
+                }
+                _ => {
+                    // The LLM sometimes calls a stale name (e.g. an old
+                    // `shortcut_list_stories` from a pre-MCP session when
+                    // only `mcp_shortcut_list_stories` is registered).
+                    // Suggest the closest registered names so the model
+                    // can self-correct on the next round instead of
+                    // dead-ending on "unknown agent".
+                    let suggestions = suggest_similar_tool_names(&agents, &name);
+                    let payload = if suggestions.is_empty() {
+                        format!(
+                            "unknown agent: `{name}` — no tool is registered under that name and \
+                             no registered tool is similar. This usually means the tool belongs to \
+                             an MCP server that is not currently registered (disabled or \
+                             unreachable), or a stale name from an old conversation. Do NOT retry \
+                             `{name}` and do NOT search for it again: call one of your available \
+                             tools or answer the user directly."
+                        )
+                    } else {
+                        format!(
+                            "unknown agent: `{name}` — no tool registered under that name. \
+                         Similar registered tools: {}. Call one of those exact names.",
+                            suggestions.join(", ")
+                        )
+                    };
+                    calls.push(RoundCall {
+                        id: tc.id.clone(),
+                        kind: RoundCallKind::Immediate {
+                            name: name.clone(),
+                            payload,
+                            debug: Some(ImmediateDebug::UnknownAgent { suggestions }),
+                        },
+                        handle: None,
+                    });
+                }
+            }
+        }
+
+        // P1-1 phase B/C: collect the concurrent dispatches, then emit
+        // every wire frame, persisted row and conversation message in
+        // the model's ORIGINAL call order — the upstream sees the same
+        // `assistant{tool_calls} + tool{results}` sequence as the
+        // pre-P1-1 sequential loop, and the reload replay stays
+        // deterministic (the UI resolves tool bubbles by
+        // `tool_call_id` regardless of frame order).
+        for (call_idx, mut call) in calls.into_iter().enumerate() {
+            match &call.kind {
+                RoundCallKind::Immediate {
+                    name,
+                    payload,
+                    debug,
+                } => {
+                    // Plan 1796156438437: the debug events of the two
+                    // immediate-error paths (search-loop block, stale
+                    // name), emitted alongside the result frame.
+                    match debug {
+                        Some(ImmediateDebug::SearchBlocked { query, top_k }) => {
                             if let Some(dbg) = &tool_debug_log {
                                 dbg.event(
                                     chat_session_id,
                                     user_id,
                                     Some(tool_round),
-                                    "approval_pause",
+                                    "search_tools",
                                     dbg_obj(vec![
-                                        ("id", json!(&tc.id)),
-                                        ("name", json!(&name)),
-                                        ("reason", json!(&reason)),
+                                        ("id", json!(&call.id)),
+                                        ("blocked", json!(true)),
+                                        ("search_only_streak", json!(search_only_streak)),
+                                        ("query", query.clone()),
+                                        ("top_k", top_k.clone()),
+                                        ("result", json!(payload)),
                                     ]),
                                 );
+                            }
+                        }
+                        Some(ImmediateDebug::UnknownAgent { suggestions }) => {
+                            // Plan 1796156438437: the stale-name case is
+                            // one of the key routing symptoms — log the
+                            // called name and the suggestions sent back.
+                            if let Some(dbg) = &tool_debug_log {
                                 dbg.event(
                                     chat_session_id,
                                     user_id,
                                     Some(tool_round),
-                                    "request_end",
-                                    dbg_obj(vec![("outcome", json!("paused_for_approval"))]),
+                                    "unknown_agent",
+                                    dbg_obj(vec![
+                                        ("id", json!(&call.id)),
+                                        ("name", json!(name)),
+                                        ("suggestions", json!(suggestions)),
+                                        ("result", json!(payload)),
+                                    ]),
                                 );
                             }
-                            let _ = tx
-                                .send(Ok(Bytes::from(sse_tool_result_needs_approval(
-                                    &tc.id,
-                                    &name,
-                                    &wait_message,
-                                    approval_prompt_json(
-                                        &prompt,
-                                        permanent_allowed,
-                                        dropped_json.as_ref(),
-                                    ),
-                                ))))
-                                .await;
-                            let _ = tx
-                                .send(Ok(Bytes::from(sse_round_paused(&tc.id, &name, &reason))))
-                                .await;
-                            let llm_content =
-                                llm_visible_tool_content(&name, &wait_message, &llm_cfg);
-                            persist_tool_event(
-                                &chat_tool_events,
-                                chat_session_id,
-                                ToolEventDraft {
-                                    tool_call_id: &tc.id,
-                                    name: &name,
-                                    ok: false,
-                                    content_full: &wait_message,
-                                    content_llm: &llm_content,
-                                    duration_ms: None,
-                                    decision: None,
-                                },
-                            )
-                            .await;
-                            // N5 (P0-1): one `decision: "dropped"` row per
-                            // sibling, ordered after the gated row.
-                            for sibling in siblings {
-                                let sib_name = sibling.name.as_deref().unwrap_or("<unknown>");
-                                persist_tool_event(
-                                    &chat_tool_events,
-                                    chat_session_id,
-                                    ToolEventDraft {
-                                        tool_call_id: &sibling.id,
-                                        name: sib_name,
-                                        ok: false,
-                                        content_full: DROPPED_SIBLING_MESSAGE,
-                                        content_llm: DROPPED_SIBLING_MESSAGE,
-                                        duration_ms: None,
-                                        decision: Some("dropped"),
-                                    },
-                                )
-                                .await;
-                            }
-                            messages.push(json!({
-                                "role": "tool",
-                                "tool_call_id": tc.id,
-                                "content": llm_content,
-                            }));
-                            // Break the tool_call loop AND the
-                            // outer tool_loop — no Ollama re-call,
-                            // no further tool_calls dispatched. The
-                            // SSE sink closes when this function
-                            // returns.
-                            let _ = tx.send(Ok(Bytes::from_static(b"data: [DONE]\n\n"))).await;
-                            return;
                         }
+                        None => {}
                     }
-                    let dispatch_started = std::time::Instant::now();
-                    let result = match agent.invoke(&ctx, args_value).await {
-                        Ok(s) => Ok(s),
-                        Err(e) => Err(e.to_string()),
-                    };
-                    let dispatch_ms = dispatch_started.elapsed().as_millis() as u64;
-                    // Plan 4.C: record the invocation only when we
-                    // actually dispatch — cross-tool gates (e.g.
-                    // `web_fetch` after `read_document`) inspect
-                    // `ctx.was_invoked(...)`. Refused calls do not
-                    // pollute the history (plan 1791834996882).
-                    ctx.record_invocation(&name);
-                    let (ok, payload) = match &result {
-                        Ok(s) => (true, s.clone()),
+                    let _ = tx
+                        .send(Ok(Bytes::from(sse_tool_result_event(
+                            &call.id, name, false, payload, None,
+                        ))))
+                        .await;
+                    let llm_content = llm_visible_tool_content(name, payload, &llm_cfg);
+                    persist_tool_event(
+                        &chat_tool_events,
+                        chat_session_id,
+                        ToolEventDraft {
+                            tool_call_id: &call.id,
+                            name,
+                            ok: false,
+                            content_full: payload,
+                            content_llm: &llm_content,
+                            duration_ms: None,
+                            decision: None,
+                        },
+                    )
+                    .await;
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": llm_content,
+                    }));
+                }
+                RoundCallKind::Dispatch {
+                    name,
+                    search_query,
+                    search_top_k,
+                } => {
+                    // P1-1: a panicking dispatch task degrades to a
+                    // tool error — the round continues with the other
+                    // results instead of aborting the stream (the task
+                    // boundary is the isolation point).
+                    let DispatchOutcome {
+                        ok,
+                        payload,
+                        duration_ms,
+                    } = match call
+                        .handle
+                        .as_mut()
+                        .expect("a Dispatch call always carries its handle")
+                        .await
+                    {
+                        Ok(o) => o,
                         Err(e) => {
-                            warn!(agent = %name, id = %tc.id, error = %e, "tool loop: agent invocation failed");
-                            (false, format!("[error] {e}"))
+                            error!(
+                                agent = %name,
+                                error = %e,
+                                "tool loop: dispatch task failed; surfacing a tool error"
+                            );
+                            DispatchOutcome {
+                                ok: false,
+                                payload: "[error] the tool crashed before producing a result"
+                                    .to_string(),
+                                duration_ms: 0,
+                            }
                         }
                     };
                     // Plan 1796156438437: `tool_result` (ok, duration,
@@ -1793,10 +1930,10 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             Some(tool_round),
                             "tool_result",
                             dbg_obj(vec![
-                                ("id", json!(&tc.id)),
-                                ("name", json!(&name)),
+                                ("id", json!(&call.id)),
+                                ("name", json!(name)),
                                 ("ok", json!(ok)),
-                                ("duration_ms", json!(dispatch_ms)),
+                                ("duration_ms", json!(duration_ms)),
                                 ("result", json!(&payload)),
                             ]),
                         );
@@ -1819,7 +1956,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                                 Some(tool_round),
                                 "search_tools",
                                 dbg_obj(vec![
-                                    ("id", json!(&tc.id)),
+                                    ("id", json!(&call.id)),
                                     ("blocked", json!(false)),
                                     ("query", search_query.clone().unwrap_or(Value::Null)),
                                     ("top_k", search_top_k.clone().unwrap_or(Value::Null)),
@@ -1830,31 +1967,31 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     }
                     let _ = tx
                         .send(Ok(Bytes::from(sse_tool_result_event(
-                            &tc.id,
-                            &name,
+                            &call.id,
+                            name,
                             ok,
                             &payload,
-                            Some(dispatch_ms),
+                            Some(duration_ms),
                         ))))
                         .await;
-                    let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
+                    let llm_content = llm_visible_tool_content(name, &payload, &llm_cfg);
                     persist_tool_event(
                         &chat_tool_events,
                         chat_session_id,
                         ToolEventDraft {
-                            tool_call_id: &tc.id,
-                            name: &name,
+                            tool_call_id: &call.id,
+                            name,
                             ok,
                             content_full: &payload,
                             content_llm: &llm_content,
-                            duration_ms: Some(dispatch_ms),
+                            duration_ms: Some(duration_ms),
                             decision: None,
                         },
                     )
                     .await;
                     messages.push(json!({
                         "role": "tool",
-                        "tool_call_id": tc.id,
+                        "tool_call_id": call.id,
                         "content": llm_content,
                     }));
                     // H7 (P0-2): a write tool that actually ran +
@@ -1871,7 +2008,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     // has touched stays at the same wire slot on the
                     // following rounds.
                     if let (Some(sid), Some(store)) = (chat_session_id, discovered_tools.as_ref()) {
-                        store.add(sid, &name);
+                        store.add(sid, name);
                         // A successful `search_tools` also records every
                         // tool it RETURNED: those names are now known to
                         // the model and must be present in the next
@@ -1893,72 +2030,139 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                         }
                     }
                 }
-                _ => {
-                    // The LLM sometimes calls a stale name (e.g. an old
-                    // `shortcut_list_stories` from a pre-MCP session when
-                    // only `mcp_shortcut_list_stories` is registered).
-                    // Suggest the closest registered names so the model
-                    // can self-correct on the next round instead of
-                    // dead-ending on "unknown agent".
-                    let suggestions = suggest_similar_tool_names(&agents, &name);
-                    let payload = if suggestions.is_empty() {
-                        format!(
-                            "unknown agent: `{name}` — no tool is registered under that name and \
-                         no registered tool is similar. This usually means the tool belongs to \
-                         an MCP server that is not currently registered (disabled or \
-                         unreachable), or a stale name from an old conversation. Do NOT retry \
-                         `{name}` and do NOT search for it again: call one of your available \
-                         tools or answer the user directly."
-                        )
-                    } else {
-                        format!(
-                            "unknown agent: `{name}` — no tool registered under that name. \
-                         Similar registered tools: {}. Call one of those exact names.",
-                            suggestions.join(", ")
-                        )
-                    };
-                    // Plan 1796156438437: the stale-name case is one of
-                    // the key routing symptoms — log the called name and
-                    // the suggestions sent back.
+                RoundCallKind::Gate {
+                    name,
+                    args,
+                    reason,
+                    permanent_allowed,
+                } => {
+                    // The round parks on this call. Record the pending
+                    // entry so the [APPROVE:…] / [DENY:…] sentinel on
+                    // the next user turn can resolve it; emit the
+                    // enriched SSE frame so the chat UI renders the
+                    // inline approval card; emit the `round_paused`
+                    // marker so the UI knows the round is over and the
+                    // input must be disabled until the user decides;
+                    // then leave the tool_call loop and the outer
+                    // tool_loop — the LLM does NOT get a continuation
+                    // round.
+                    //
+                    // N5 (P0-1): the sibling tool_calls after this
+                    // gated one are NOT dispatched (P1-1 never spawns
+                    // them — phase A stopped the classification here).
+                    // Mark each one `decision: "dropped"` in
+                    // `chat_tool_events` so the UI re-renders them on
+                    // reload, and surface the list on the approval card
+                    // so the user knows they did not run (no longer
+                    // dropped silently, plan 1791834996882).
+                    warn!(
+                        agent = %name,
+                        id = %call.id,
+                        "tool loop: refusing {} without confirmation",
+                        name
+                    );
+                    let prompt = approval_prompt(name, args);
+                    let siblings = &outcome.tool_calls[call_idx + 1..];
+                    let dropped: Vec<Value> = siblings
+                        .iter()
+                        .map(|s| {
+                            json!({
+                                "id": s.id,
+                                "name": s.name.clone().unwrap_or_else(|| "<unknown>".to_string()),
+                            })
+                        })
+                        .collect();
+                    let dropped_json = (!dropped.is_empty()).then(|| json!(dropped));
+                    if let Some(sid) = chat_session_id {
+                        permission_store.set_pending(
+                            sid,
+                            call.id.clone(),
+                            name.clone(),
+                            args.clone(),
+                        );
+                    }
+                    let wait_message = refusal_message_for_llm(name, reason);
                     if let Some(dbg) = &tool_debug_log {
                         dbg.event(
                             chat_session_id,
                             user_id,
                             Some(tool_round),
-                            "unknown_agent",
+                            "approval_pause",
                             dbg_obj(vec![
-                                ("id", json!(&tc.id)),
-                                ("name", json!(&name)),
-                                ("suggestions", json!(&suggestions)),
-                                ("result", json!(&payload)),
+                                ("id", json!(&call.id)),
+                                ("name", json!(name)),
+                                ("reason", json!(reason)),
                             ]),
+                        );
+                        dbg.event(
+                            chat_session_id,
+                            user_id,
+                            Some(tool_round),
+                            "request_end",
+                            dbg_obj(vec![("outcome", json!("paused_for_approval"))]),
                         );
                     }
                     let _ = tx
-                        .send(Ok(Bytes::from(sse_tool_result_event(
-                            &tc.id, &name, false, &payload, None,
+                        .send(Ok(Bytes::from(sse_tool_result_needs_approval(
+                            &call.id,
+                            name,
+                            &wait_message,
+                            approval_prompt_json(
+                                &prompt,
+                                *permanent_allowed,
+                                dropped_json.as_ref(),
+                            ),
                         ))))
                         .await;
-                    let llm_content = llm_visible_tool_content(&name, &payload, &llm_cfg);
+                    let _ = tx
+                        .send(Ok(Bytes::from(sse_round_paused(&call.id, name, reason))))
+                        .await;
+                    let llm_content = llm_visible_tool_content(name, &wait_message, &llm_cfg);
                     persist_tool_event(
                         &chat_tool_events,
                         chat_session_id,
                         ToolEventDraft {
-                            tool_call_id: &tc.id,
-                            name: &name,
+                            tool_call_id: &call.id,
+                            name,
                             ok: false,
-                            content_full: &payload,
+                            content_full: &wait_message,
                             content_llm: &llm_content,
                             duration_ms: None,
                             decision: None,
                         },
                     )
                     .await;
+                    // N5 (P0-1): one `decision: "dropped"` row per
+                    // sibling, ordered after the gated row.
+                    for sibling in siblings {
+                        let sib_name = sibling.name.as_deref().unwrap_or("<unknown>");
+                        persist_tool_event(
+                            &chat_tool_events,
+                            chat_session_id,
+                            ToolEventDraft {
+                                tool_call_id: &sibling.id,
+                                name: sib_name,
+                                ok: false,
+                                content_full: DROPPED_SIBLING_MESSAGE,
+                                content_llm: DROPPED_SIBLING_MESSAGE,
+                                duration_ms: None,
+                                decision: Some("dropped"),
+                            },
+                        )
+                        .await;
+                    }
                     messages.push(json!({
                         "role": "tool",
-                        "tool_call_id": tc.id,
+                        "tool_call_id": call.id,
                         "content": llm_content,
                     }));
+                    // Break the tool_call loop AND the
+                    // outer tool_loop — no Ollama re-call,
+                    // no further tool_calls dispatched. The
+                    // SSE sink closes when this function
+                    // returns.
+                    let _ = tx.send(Ok(Bytes::from_static(b"data: [DONE]\n\n"))).await;
+                    return;
                 }
             }
         }
@@ -2110,7 +2314,7 @@ fn rebuild_tools_for_next_round(
         return;
     };
     // Preserve client-supplied tools verbatim — same shape as
-    // the round-0 merge in `proxy.rs::chat_completions`. When the
+    // the round-0 merge in `proxy/mod.rs::chat_completions`. When the
     // anti search-loop guard is active, `search_tools` is filtered
     // out of the carried-over array too: the previous rounds' server
     // tools ride along in `body["tools"]`, so without this the hard
@@ -2241,56 +2445,146 @@ fn suggest_similar_tool_names(agents: &AgentRegistry, name: &str) -> Vec<String>
 /// accumulated. Persisting only the last round truncated the beginning
 /// of answers that had tool rounds with visible text, so a page reload
 /// showed a message starting mid-sentence.
+/// Bundled inputs for [`pre_send_shrink`] (the pre-send context
+/// gate). Grouped into one struct because the gate needs the
+/// summarizer plumbing (http / headers / url) plus the persistence
+/// handles (P0-1) on top of the original config + todo-store args —
+/// a positional list of twelve parameters would be mis-orderable.
+pub(crate) struct PreSendGateCtx<'a> {
+    /// Resolved `[llm]` config (thresholds, keep-last, summary cap).
+    pub cfg: &'a LlmConfig,
+    /// Shared upstream HTTP client (the summarizer is a non-streaming
+    /// chat completion on the same upstream).
+    pub http: &'a reqwest::Client,
+    /// Upstream auth headers forwarded on the summarize call.
+    pub headers: &'a reqwest::header::HeaderMap,
+    /// Upstream `/v1/chat/completions` URL.
+    pub url: &'a str,
+    /// Process-shared todo store for the re-injection block.
+    pub todo_store: Option<&'a Arc<TodoStore>>,
+    /// Calling user.
+    pub user_id: uuid::Uuid,
+    /// Chat-session id when the request is session-bound.
+    pub chat_session_id: Option<uuid::Uuid>,
+    /// Scoped message store — the compaction marker aligns the kept
+    /// tail against the persisted replay.
+    pub chat_messages: Option<&'a nagent_db::chat_messages::ScopedChatMessages>,
+    /// Scoped tool-event store (the replay pairs rows with results).
+    pub chat_tool_events: Option<&'a nagent_db::chat_tool_events::ScopedChatToolEvents>,
+    /// Scoped compaction-summary store (P0-1 persistence target).
+    pub chat_compactions: Option<&'a nagent_db::chat_compactions::ScopedChatCompactions>,
+}
+
+/// Outcome of the pre-send context gate. The before/after unit counts
+/// plus the estimate and window feed the `context_compacted` SSE
+/// event; `summarized` words it honestly — `true` when the older
+/// units became a summary, `false` when the gate fell back to the
+/// shrink-drop.
+pub(crate) struct PreSendCompaction {
+    pub before_units: usize,
+    pub after_units: usize,
+    pub estimated: u64,
+    pub window: u64,
+    pub summarized: bool,
+}
+
 /// Pre-send gate (plan `1797985400000` H1): the client-sent history
 /// can already sit at or above the proactive share of the window
 /// before round 0 — P0-1 caps tool content, not the whole history.
-/// Shrink the oldest non-tool units instead of letting the upstream
-/// 400 on the first round. Returns the before/after unit counts plus
-/// the estimate and window so the caller can emit the compaction
-/// event.
+/// Consolidated plan §1.3 (P0-1): the gate now summarizes through the
+/// same funnel as the in-loop compactions and persists the summary +
+/// covered-through marker; the shrink-drop (which silently amnesias
+/// the dropped units for the turn) stays the fallback when the
+/// summarizer fails or produces nothing usable. Returns the unit
+/// counts so the caller can emit the compaction event.
 pub(crate) async fn pre_send_shrink(
     body: &mut Value,
-    llm_cfg: &LlmConfig,
-    http: &reqwest::Client,
-    todo_store: Option<&Arc<TodoStore>>,
-    user_id: uuid::Uuid,
-    chat_session_id: Option<uuid::Uuid>,
-) -> Option<(usize, usize, u64, u64)> {
-    if !llm_cfg.auto_compact {
+    gate: PreSendGateCtx<'_>,
+) -> Option<PreSendCompaction> {
+    if !gate.cfg.auto_compact {
         return None;
     }
     let window = resolve_context_window(
         body.get("model").and_then(Value::as_str).unwrap_or(""),
-        llm_cfg,
-        http,
+        gate.cfg,
+        gate.http,
     )
     .await?;
     if window == 0 {
         return None;
     }
     let estimated = estimate_prompt_tokens(body);
-    if estimated * 100 < (llm_cfg.auto_compact_threshold_pct as u64) * window {
+    if estimated * 100 < (gate.cfg.auto_compact_threshold_pct as u64) * window {
         return None;
     }
     let budget = Budget {
-        keep_last: llm_cfg.context_keep_last_messages as usize,
+        keep_last: gate.cfg.context_keep_last_messages as usize,
     };
-    let before = split_units(&body_messages(body)).1.len();
+    let messages = body_messages(body);
+    let before = split_units(&messages).1.len();
+    // Summarize funnel first (P0-1): the older units become a summary
+    // instead of vanishing, and the summary persists so the next
+    // turn's rebuild starts from it.
+    if let Some(to_summarize) = messages_to_summarize(&messages, budget)
+        && let Some(summary) = summarize_history(
+            gate.http,
+            gate.headers,
+            gate.url,
+            body,
+            gate.cfg,
+            &to_summarize,
+        )
+        .await
+        && let Some(rewritten) = compacted_messages(
+            &messages,
+            budget,
+            &summary_with_todos(
+                summary.clone(),
+                &messages,
+                todo_reinjection_block(gate.todo_store, gate.user_id, gate.chat_session_id),
+            ),
+        )
+    {
+        body["messages"] = Value::Array(rewritten);
+        if let (Some(sid), Some(msgs), Some(events), Some(comps)) = (
+            gate.chat_session_id,
+            gate.chat_messages,
+            gate.chat_tool_events,
+            gate.chat_compactions,
+        ) {
+            persist_compaction(msgs, events, comps, sid, &messages, budget, &summary).await;
+        }
+        let after = split_units(&body_messages(body)).1.len();
+        return Some(PreSendCompaction {
+            before_units: before,
+            after_units: after,
+            estimated,
+            window,
+            summarized: true,
+        });
+    }
+    // Fallback: the pre-P0-1 shrink-drop. Plan 1797333400000 phase 2:
+    // the drop may have removed the region that carried the last
+    // `todo_write` result, and this path has no summary message to
+    // append to — inject the session's current list as a standalone
+    // system message in the head system region instead (it survives
+    // later shrinks as a system message, and the L7 rebuild preserves
+    // it with the other head blocks).
     if !shrink_history(body, budget) {
         return None;
     }
-    // Plan 1797333400000 phase 2: the shrink may have dropped the
-    // region that carried the last `todo_write` result, and this
-    // funnel has no summary message to append to — inject the
-    // session's current list as a standalone system message in the
-    // head system region instead (it survives later shrinks as a
-    // system message, and the L7 rebuild preserves it with the other
-    // head blocks).
-    if let Some(block) = todo_reinjection_block(todo_store, user_id, chat_session_id) {
+    if let Some(block) = todo_reinjection_block(gate.todo_store, gate.user_id, gate.chat_session_id)
+    {
         inject_todo_block_after_head(body, &block);
     }
     let after = split_units(&body_messages(body)).1.len();
-    Some((before, after, estimated, window))
+    Some(PreSendCompaction {
+        before_units: before,
+        after_units: after,
+        estimated,
+        window,
+        summarized: false,
+    })
 }
 
 /// Split a finished turn into the persisted visible answer and the

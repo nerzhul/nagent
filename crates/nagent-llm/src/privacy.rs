@@ -28,7 +28,7 @@
 
 use serde_json::Value;
 
-use crate::llm::prompt::{
+use crate::prompt::{
     PROJECT_MEMORY_MARKER, USER_LOCATION_MARKER, USER_MEMORIES_MARKER, USER_REPLY_LANGUAGE_MARKER,
     USER_SHORTCUT_LANGUAGE_MARKER, USER_SKILLS_MARKER, USER_TIMEZONE_MARKER,
 };
@@ -41,7 +41,7 @@ use crate::llm::prompt::{
 /// from ever seeing it (compliance, sensitive deployment, …). The flag
 /// defaults to `true` so the UI is the primary gate; this helper is a
 /// defence-in-depth filter that runs after
-/// [`crate::llm::prompt::inject_default_system_prompt`] so the admin's
+/// [`crate::prompt::inject_default_system_prompt`] so the admin's
 /// prompt block always survives.
 ///
 /// Matching is strict on the marker prefix to avoid clobbering an

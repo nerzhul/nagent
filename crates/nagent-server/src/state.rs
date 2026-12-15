@@ -291,6 +291,12 @@ pub struct ChatMessagesState {
     /// payloads streamed to the UI, persisted so a reload can
     /// re-render them. The LLM never receives `content_full`.
     pub tool_events: nagent_db::chat_tool_events::ChatToolEvents,
+    /// Persisted compaction summaries (consolidated plan §1.3 P0-1,
+    /// migration `0042`): one active row per session — the latest
+    /// summary + the `chat_messages.ordinal` it covers. The LLM-proxy
+    /// rebuild starts from the summary when a row exists; the UI keeps
+    /// reading the full `chat_messages` history.
+    pub compactions: nagent_db::chat_compactions::ChatCompactions,
     /// In-memory per-session `todo_write` checklist (consolidated
     /// plan P1-8, phase 4): `GET /v1/chat/session/:sid/todos` reads
     /// it for the chat todo strip and the inline checklist cards.

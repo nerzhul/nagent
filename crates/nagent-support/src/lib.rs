@@ -26,6 +26,10 @@
 //!   (voice-token minting) and `nagent-voice-service` (verification).
 //! - [`cron`] — 5-field cron parser used by the scheduler subsystem to
 //!   derive a schedule's next run time.
+//! - [`options`] — shared dropdown vocabulary (`SelectOption` +
+//!   `LANGUAGE_OPTIONS` + `language_label`), moved here in the P1-5
+//!   `nagent-llm` extraction so the prompt layer can name languages
+//!   without depending on `nagent-agents`.
 
 pub mod bm25;
 pub mod cpu;
@@ -33,6 +37,9 @@ pub mod cron;
 pub mod diagnostics;
 pub mod egress;
 pub mod jwt;
+pub mod options;
 pub mod ratelimit;
 pub mod rest;
 pub mod ttl_map;
+
+pub use options::{LANGUAGE_OPTIONS, SelectOption, language_label};

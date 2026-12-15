@@ -13,7 +13,7 @@ use crate::config::documents::DocumentsConfig;
 use crate::config::env_opt;
 use crate::config::file::{TomlConfig, merge_toml_configs};
 use crate::config::limits::LimitsConfig;
-use crate::config::llm::LlmConfig;
+use crate::config::llm::{LlmConfig, llm_config_from_env_with_toml};
 use crate::config::ratelimit::RateLimitConfig;
 use crate::config::reminders::RemindersConfig;
 use crate::config::sandboxes::SandboxesConfig;
@@ -155,7 +155,7 @@ impl Config {
         )?;
 
         let limits = LimitsConfig::from_env_with_toml(server.and_then(|s| s.limits.as_ref()))?;
-        let llm = LlmConfig::from_env_with_toml(toml.and_then(|t| t.llm.as_ref()))?;
+        let llm = llm_config_from_env_with_toml(toml.and_then(|t| t.llm.as_ref()))?;
         let mut agents = AgentConfig::from_env_with_toml(toml.and_then(|t| t.agents.as_ref()))?;
         let chat = ChatConfig::from_env_with_toml(toml.and_then(|t| t.chat.as_ref()))?;
         let rate_limit =

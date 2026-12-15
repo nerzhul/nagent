@@ -139,7 +139,7 @@ Steps in code:
    never (the "router isn't surfacing the Shortcut tools" loop).
 2. **Round 0** — `build_tools_for_round` ships `search_tools` +
    `router.pre_select(latest_user_msg, 5)` + client tools into the outgoing
-   body (`proxy.rs`).
+   body (`proxy/mod.rs`).
 3. **Tool loop** (`tool_loop.rs::run_tool_loop`) — drains the upstream SSE,
    buffers `tool_calls`, dispatches each against the registry, appends
    `role: "tool"` results, and loops. Before each round 1+,
@@ -158,7 +158,7 @@ tools(round n) = [ search_tools ]            (unless hard-blocked, §5)
 
 Order matters: `search_tools` first (some upstreams cache the schema by
 position). `build_tools_for_round_opts(..., include_search_tools)` in
-`proxy.rs` is the single builder used by both the round-0 injection and the
+`proxy/tools.rs` is the single builder used by both the round-0 injection and the
 per-round rebuild.
 
 Why the discovered set exists: most upstreams forget tools that disappear
@@ -217,7 +217,7 @@ normalised tool name — naming a tool beats description coincidences (the
 | Knob | Default | Where |
 | --- | --- | --- |
 | `[llm].llm_max_tool_rounds` | 64 | `config/llm.rs`; last-resort loop cap |
-| Router pre-selection `top_k` per round | 5 (hardcoded) | `proxy.rs::build_tools_for_round` |
+| Router pre-selection `top_k` per round | 5 (hardcoded) | `proxy/tools.rs::build_tools_for_round` |
 | `search_tools` `top_k` | arg 1..=20, default 5; `query` ≤ 256 chars | `tool_search.rs` (`DEFAULT_TOP_K`, `MAX_TOP_K`) |
 | `MAX_CONSECUTIVE_SEARCH_ROUNDS` | 3 (hardcoded) | `tool_loop.rs` |
 | `LAZY_RETRY_COOLDOWN` | 60 s | `mcp/mod.rs` |
@@ -250,7 +250,7 @@ Full LLM-side knobs: [`../llm-configuration.md`](../llm-configuration.md).
 | `search_tools` meta-agent | `crates/nagent-agents/src/agents/tool_search.rs` |
 | Registry factory (server side) | `crates/nagent-server/src/agents/mod.rs` |
 | MCP registration (boot / CRUD / lazy) | `crates/nagent-server/src/mcp/mod.rs`, `mcp/routes.rs` |
-| Round-0 + per-round `tools=[]` builder | `crates/nagent-server/src/llm/proxy.rs` (`build_tools_for_round_opts`) |
+| Round-0 + per-round `tools=[]` builder | `crates/nagent-server/src/llm/proxy/tools.rs` (`build_tools_for_round_opts`) |
 | Tool loop + guards | `crates/nagent-server/src/llm/tool_loop.rs` |
 | Per-session discovered store | `crates/nagent-server/src/llm/discovered_tools.rs` |
 | Permission store + approval flow | `crates/nagent-server/src/llm/permission.rs` |
@@ -280,7 +280,7 @@ only, `null` for request scope), plus event-specific fields.
 
 | Event | Emitted from | Key fields |
 | --- | --- | --- |
-| `request_start` | `proxy.rs::chat_completions` | `model`, `upstream_url`, `tools` (names), `tools_full` (schemas), `messages` |
+| `request_start` | `proxy/mod.rs::chat_completions` | `model`, `upstream_url`, `tools` (names), `tools_full` (schemas), `messages` |
 | `round_begin` | `tool_loop.rs`, top of each round | `tools` (names sent this round), `preselect` (BM25 name+score), `search_only_streak`, `search_blocked` |
 | `upstream_round_end` | `tool_loop.rs`, after each drain | `finish_reason`, `reasoning_chars`, `assistant_text`, `tool_calls[]` (`id`/`name`/redacted `arguments`) |
 | `tool_dispatch` | `tool_loop.rs`, per emitted call | `id`, `name`, redacted `arguments` |

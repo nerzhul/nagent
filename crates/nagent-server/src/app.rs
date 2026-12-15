@@ -21,6 +21,7 @@ use tracing::{info, warn};
 
 use crate::agents;
 use crate::auth::login_rate_limit::LoginRateLimiter;
+use crate::config::llm::validate_llm_config;
 use crate::config::{AuthBackendKind, Config};
 use crate::credentials::{CredentialResolver, CredentialsKey};
 use crate::http::build_llm_rate_limiter;
@@ -45,7 +46,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // API key (or `openai-compatible` without `base_url` /
     // `default_model`) must refuse to boot rather than 401 on every
     // chat round. Skipped when `llm.enabled = false`.
-    cfg.llm.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
+    validate_llm_config(&cfg.llm).map_err(|e| anyhow::anyhow!("{e}"))?;
 
     // `auto_bootstrap` runs the migrations and (when the auth
     // backend is sqlite) creates the first admin. Errors here are
@@ -336,6 +337,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
                 sessions.sessions,
             ),
             tool_events: store.admin().chat_tool_events,
+            compactions: store.admin().chat_compactions,
             todo_store: Some(todo_store.clone()),
         }),
         _ => None,

@@ -9,11 +9,13 @@
 //! that boundary is ever violated, so a future module move cannot
 //! silently re-couple the crate to the server / DB / agents surface.
 //!
-//! The current increment extracts only the two fully self-contained
-//! modules (`sse`, `context_budget`); the config-coupled and
-//! server-coupled modules stay in `nagent-server` until a re-planned
-//! follow-up untangles them. The boundary is enforced now so the
-//! follow-up cannot drift.
+//! The P1-5 increment finished the extraction: `config`, `provider`,
+//! `anthropic`, `client`, `context_window`, `privacy` and the clean
+//! half of `prompt` moved into `nagent-llm`. What stays server-side
+//! touches `AppState` / the DB / the agent registry (`proxy`,
+//! `tool_loop`, `permission`, `debug_log`, `discovered_tools`,
+//! `compaction`, `tool_output`, `providers`, `resolve`). The boundary
+//! is enforced now so future moves cannot drift.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

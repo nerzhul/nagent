@@ -13,7 +13,10 @@
 //! 3. llama.cpp / llama-server → `GET {base}/slots`, taking the largest
 //!    `n_ctx` across slots (non-llama servers answer 404 or a different
 //!    shape → treated as "unknown");
-//! 4. `[llm].ollama_num_ctx`, when the operator pinned it.
+//! 4. `[llm].ollama_num_ctx`, when the operator pinned it — **Ollama
+//!    providers only** (P0-1, consolidated plan §1.3): the knob is only
+//!    forwarded on the Ollama dialect, so it must not back the window
+//!    of any other provider.
 //!
 //! Every probe failure degrades to `None` — the indicator then shows
 //! tokens only and auto-compaction stays off, which is the same
@@ -69,9 +72,24 @@ pub async fn resolve_context_window(
         return cached;
     }
     let probed = probe_upstream(model, cfg, http).await;
-    let window = probed.or(cfg.ollama_num_ctx.map(u64::from));
+    // P0-1 (consolidated plan §1.3): the configured fallback is
+    // provider-aware — see [`configured_window_fallback`].
+    let window = probed.or_else(|| configured_window_fallback(cfg));
     write_cache(model, window);
     window
+}
+
+/// The configured-window fallback for a provider (P0-1, consolidated
+/// plan §1.3): `[llm].ollama_num_ctx` only backs the Ollama dialect —
+/// `adapt_request_body` forwards `options.num_ctx` there and nowhere
+/// else — so non-Ollama providers must not compact against a window the
+/// upstream never sees. They fall through to `None` (the compaction gate
+/// stays silent) unless a probe or the config map resolved.
+fn configured_window_fallback(cfg: &LlmConfig) -> Option<u64> {
+    match cfg.provider {
+        LlmProvider::Ollama => cfg.ollama_num_ctx.map(u64::from),
+        _ => None,
+    }
 }
 
 /// Exact match first, then prefix: a request for
@@ -261,5 +279,34 @@ mod tests {
         write_cache(model, None);
         assert_eq!(read_cache(model), Some(None));
         assert_eq!(read_cache("never-written-model"), None);
+    }
+
+    /// P0-1 (consolidated plan §1.3): `ollama_num_ctx` only backs the
+    /// Ollama dialect — a non-Ollama provider with the knob pinned must
+    /// NOT resolve a window from it (the knob is never forwarded on the
+    /// wire for those providers, so compacting against it would shrink
+    /// history for a limit the upstream does not have).
+    #[test]
+    fn num_ctx_fallback_is_ollama_only() {
+        let cfg_for = |provider| LlmConfig {
+            provider,
+            ollama_num_ctx: Some(2048),
+            ..Default::default()
+        };
+        assert_eq!(
+            configured_window_fallback(&cfg_for(LlmProvider::Ollama)),
+            Some(2048)
+        );
+        for provider in [
+            LlmProvider::OpenAiCompatible,
+            LlmProvider::Mistral,
+            LlmProvider::Anthropic,
+        ] {
+            assert_eq!(
+                configured_window_fallback(&cfg_for(provider)),
+                None,
+                "{provider:?} must not fall back to ollama_num_ctx"
+            );
+        }
     }
 }

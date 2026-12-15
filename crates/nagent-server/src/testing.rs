@@ -368,6 +368,7 @@ impl AppStateBuilder {
                     sessions,
                 ),
                 tool_events: store.admin().chat_tool_events,
+                compactions: store.admin().chat_compactions,
                 todo_store: self.todo_store.clone(),
             }),
             _ => None,

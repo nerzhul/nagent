@@ -2601,11 +2601,17 @@ dependencies = [
 name = "nagent-llm"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "bytes",
  "futures-util",
+ "nagent-support",
  "reqwest",
+ "serde",
  "serde_json",
+ "thiserror 1.0.69",
  "tokio",
+ "tracing",
+ "uuid 1.29.3",
 ]
 
 [[package]]

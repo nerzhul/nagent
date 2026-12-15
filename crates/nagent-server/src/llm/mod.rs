@@ -28,13 +28,24 @@
 //! - [`proxy`] — the top-level HTTP handlers (`chat_completions`,
 //!   `models_list`, `agents_list`). No direct-invoke handler exists
 //!   in any build (AGENTS.md §9).
+//!
+//! Consolidated plan §1.2 B (P1-5) finished the `nagent-llm`
+//! extraction: `anthropic`, `client`, `config`, `context_window`,
+//! `privacy`, `provider` and `prompt`'s clean half now live in the
+//! `nagent-llm` crate (provider-facing, DB-free; it may depend on
+//! `nagent-support` only — `tests/layering.rs` enforces it). They are
+//! re-exported below so every `crate::llm::*` path keeps resolving.
+//! What stays server-side is what touches `AppState` / the DB / the
+//! agent registry: `proxy`, `tool_loop`, `permission`, `debug_log`,
+//! `discovered_tools`, `compaction`, `tool_output`, `providers` (the
+//! DB-backed provider catalog routes) and `resolve` (the vault/state
+//! resolution glue), plus `prompt`'s five coupled builders.
 
-pub mod anthropic;
-pub mod client;
-/// Context-window resolution (config map → Ollama `/api/show` →
-/// llama.cpp `/slots` → `ollama_num_ctx`) backing the context-usage
-/// indicator and the auto-compaction threshold.
-pub mod context_window;
+pub use nagent_llm::{anthropic, client, context_window, privacy, provider};
+/// Persisted compaction summaries (consolidated plan §1.3 P0-1,
+/// migration `0042`) + the L7 server-side conversation rebuild the
+/// summaries feed.
+pub mod compaction;
 /// Plan 1796156438437: optional JSONL tool-call debug log
 /// (`[llm].tool_debug_log_path`), written by the tool loop.
 pub mod debug_log;
@@ -45,11 +56,20 @@ pub mod debug_log;
 /// `tools=[]`.
 pub mod discovered_tools;
 pub mod permission;
-pub mod privacy;
+/// Server-default system prompt + user-integration blocks. The clean
+/// half lives in `nagent-llm::prompt` (re-exported); this module adds
+/// the five builders that name server / agent types (integrations
+/// registry, project maps, memories, project memories, skills).
 pub mod prompt;
-pub mod provider;
+/// DB-backed per-user provider catalog (`/v1/providers` routes) — the
+/// provider *selection* glue, server-side by design (P1-5 note: the
+/// plan listed it for the extraction, but it owns `nagent_db` rows +
+/// `AppState` + auth, so the DB-free boundary keeps it here).
 pub mod providers;
 pub mod proxy;
+/// Resolves the active provider for a request (vault row → static
+/// config fallback). Server-side by design for the same reason as
+/// [`providers`].
 pub mod resolve;
 pub mod tool_loop;
 /// Tool-result summarization for the model side of the prompt: the full
@@ -63,8 +83,8 @@ pub mod tool_output;
 pub use client::{CHAT_SESSION_HEADER, LlmClient, LlmError, parse_chat_session_header};
 pub use privacy::{strip_user_location_if_disabled, strip_user_timezone_if_disabled};
 pub use proxy::{agents_list, chat_completions, models_list};
-// Consolidated plan §1.2 B (P1-5): `sse` + `context_budget` moved to
-// the `nagent-llm` crate (the first increment of the extraction — the
-// two fully self-contained modules). Re-exported here so the existing
-// `crate::llm::{sse, context_budget}::*` call sites keep working.
+// Consolidated plan §1.2 B (P1-5): `sse` + `context_budget` + the
+// config types moved to the `nagent-llm` crate. Re-exported here so
+// the existing `crate::llm::{sse, context_budget}::*` call sites keep
+// working.
 pub use nagent_llm::{context_budget, sse};

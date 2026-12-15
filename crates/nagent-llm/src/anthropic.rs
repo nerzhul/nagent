@@ -20,27 +20,27 @@ use futures_util::Stream;
 use serde_json::{Value, json};
 
 use crate::config::{LlmConfig, LlmProvider};
-use crate::llm::provider::ReasoningLevel;
-use crate::llm::sse::UpstreamByteStream;
+use crate::provider::ReasoningLevel;
+use crate::sse::UpstreamByteStream;
 
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WireFormat {
+pub enum WireFormat {
     OpenAi,
     Anthropic,
 }
 
-pub(crate) fn wire_format(cfg: &LlmConfig) -> WireFormat {
+pub fn wire_format(cfg: &LlmConfig) -> WireFormat {
     match cfg.provider {
         LlmProvider::Anthropic => WireFormat::Anthropic,
         _ => WireFormat::OpenAi,
     }
 }
 
-pub(crate) fn request_url(cfg: &LlmConfig) -> String {
+pub fn request_url(cfg: &LlmConfig) -> String {
     match wire_format(cfg) {
-        WireFormat::OpenAi => crate::llm::provider::upstream_url(&cfg.base_url, "chat/completions"),
+        WireFormat::OpenAi => crate::provider::upstream_url(&cfg.base_url, "chat/completions"),
         // The Anthropic base default (`https://api.anthropic.com`) has
         // no `/v1` segment, so append it explicitly.
         WireFormat::Anthropic => {
@@ -53,7 +53,7 @@ pub(crate) fn request_url(cfg: &LlmConfig) -> String {
 /// (not `Authorization: Bearer`); every other provider uses the
 /// bearer header. The key never enters a log or error string
 /// (AGENTS.md §6).
-pub(crate) fn auth_headers(cfg: &LlmConfig) -> Vec<(HeaderName, HeaderValue)> {
+pub fn auth_headers(cfg: &LlmConfig) -> Vec<(HeaderName, HeaderValue)> {
     match wire_format(cfg) {
         WireFormat::Anthropic => {
             let mut out = Vec::new();
@@ -68,7 +68,7 @@ pub(crate) fn auth_headers(cfg: &LlmConfig) -> Vec<(HeaderName, HeaderValue)> {
             ));
             out
         }
-        WireFormat::OpenAi => crate::llm::client::bearer_header(cfg.api_key.as_deref())
+        WireFormat::OpenAi => crate::client::bearer_header(cfg.api_key.as_deref())
             .into_iter()
             .collect(),
     }
@@ -110,7 +110,7 @@ fn anthropic_thinking_budget(body: &Value, cfg: &LlmConfig) -> Option<u32> {
     let budget = thinking_budget(&level)?;
     let model = body.get("model").and_then(Value::as_str).unwrap_or("");
     let Some(levels) =
-        crate::llm::provider::reasoning_levels_for(model, cfg, ANTHROPIC_REASONING_FAMILIES)
+        crate::provider::reasoning_levels_for(model, cfg, ANTHROPIC_REASONING_FAMILIES)
     else {
         tracing::debug!(
             model = %model,
@@ -136,7 +136,7 @@ fn anthropic_thinking_budget(body: &Value, cfg: &LlmConfig) -> Option<u32> {
 /// without it). A `reasoning.level` field becomes the `thinking`
 /// block (see [`anthropic_thinking_budget`]); the client-facing
 /// field itself is never copied to the wire.
-pub(crate) fn to_anthropic_body(body: &Value, cfg: &LlmConfig) -> Value {
+pub fn to_anthropic_body(body: &Value, cfg: &LlmConfig) -> Value {
     let obj = body.as_object().cloned().unwrap_or_default();
     let mut out = serde_json::Map::new();
     out.insert(
@@ -313,11 +313,7 @@ fn content_to_string(v: &Value) -> String {
 }
 
 /// Identity for every non-Anthropic provider.
-pub(crate) fn wrap_stream(
-    stream: UpstreamByteStream,
-    cfg: &LlmConfig,
-    model: &str,
-) -> UpstreamByteStream {
+pub fn wrap_stream(stream: UpstreamByteStream, cfg: &LlmConfig, model: &str) -> UpstreamByteStream {
     if wire_format(cfg) != WireFormat::Anthropic {
         return stream;
     }

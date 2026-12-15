@@ -23,8 +23,8 @@ pub const CHAT_SESSION_HEADER: &str = "x-chat-session-id";
 
 #[derive(Clone, Debug)]
 pub struct LlmClient {
-    pub(crate) http: reqwest::Client,
-    pub(crate) cfg: Arc<LlmConfig>,
+    pub http: reqwest::Client,
+    pub cfg: Arc<LlmConfig>,
 }
 
 impl LlmClient {
@@ -56,7 +56,7 @@ impl LlmClient {
         &self.cfg
     }
 
-    pub(crate) fn auth_header(&self) -> Option<(HeaderName, HeaderValue)> {
+    pub fn auth_header(&self) -> Option<(HeaderName, HeaderValue)> {
         bearer_header(self.cfg.api_key.as_deref())
     }
 }
@@ -66,7 +66,7 @@ impl LlmClient {
 /// uses the *resolved* provider's key, plan 1796220971384) and the
 /// `/v1/models` fetch. The key never enters a log or error string
 /// (AGENTS.md §6).
-pub(crate) fn bearer_header(api_key: Option<&str>) -> Option<(HeaderName, HeaderValue)> {
+pub fn bearer_header(api_key: Option<&str>) -> Option<(HeaderName, HeaderValue)> {
     let key = api_key?;
     let value = format!("Bearer {key}");
     // `Bearer ` is ASCII so this never fails in practice.
@@ -230,10 +230,7 @@ impl IntoResponse for LlmError {
 ///
 /// The function is pure (no I/O) so it can be unit-tested against
 /// canned bodies.
-pub(crate) fn detect_model_not_found(
-    status: StatusCode,
-    body: &str,
-) -> Option<(String, Option<String>)> {
+pub fn detect_model_not_found(status: StatusCode, body: &str) -> Option<(String, Option<String>)> {
     if status != StatusCode::NOT_FOUND && status != StatusCode::BAD_REQUEST {
         return None;
     }
@@ -310,7 +307,7 @@ pub(crate) fn detect_model_not_found(
 /// 4. Fallback: any 400 whose lowercased message contains one of
 ///    [`CONTEXT_HINTS`] — the wording drifts between releases, so the
 ///    keyword list is the durable part.
-pub(crate) fn detect_context_exceeded(status: StatusCode, body: &str) -> Option<String> {
+pub fn detect_context_exceeded(status: StatusCode, body: &str) -> Option<String> {
     if status != StatusCode::BAD_REQUEST {
         return None;
     }

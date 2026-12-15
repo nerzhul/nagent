@@ -476,7 +476,13 @@ be determined.
    `*.context_length` entry of `model_info`.
 3. llama.cpp / llama-server → `GET {base_url}/slots`, taking the
    largest `n_ctx` (non-llama servers answer 404 → unknown).
-4. `[llm].ollama_num_ctx`, when the operator pinned it.
+4. `[llm].ollama_num_ctx`, when the operator pinned it — **Ollama
+   providers only** (consolidated plan §1.3 P0-1): the knob is only
+   forwarded as `options.num_ctx` on the Ollama dialect, so it never
+   backs the window of another provider. On a non-Ollama provider the
+   window stays "unknown" unless the config map or a probe resolved
+   it, and the compaction gate stays silent rather than compacting
+   against a limit the upstream does not have.
 
 Mistral and Anthropic have no probe: set the map explicitly if you want
 the indicator and compaction there.
@@ -533,7 +539,7 @@ tail of the output — while the raw payload stays available to the human
 
 The same cap is applied **server-side to the client-sent history**:
 the browser re-sends the full `messages` array on every turn, so
-`llm/proxy.rs` rewrites any incoming `role: "tool"` string `content`
+`llm/proxy/mod.rs` rewrites any incoming `role: "tool"` string `content`
 over `tool_prompt_max_chars` through the same summarizer before
 forwarding (`summarize_client_tool_history` in `llm/tool_output.rs`).
 Without this, a dev session with a few large `local_exec` outputs

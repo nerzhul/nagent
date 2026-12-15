@@ -125,13 +125,13 @@ fn model_matches_pattern(model: &str, pattern: &str) -> bool {
 /// Claude family set; every other provider family uses the generic
 /// OpenAI-compatible set. The operator's `[llm].reasoning_models` map
 /// is additive on both.
-pub(crate) fn reasoning_capability_hint(
+pub fn reasoning_capability_hint(
     model: &str,
     cfg: &LlmConfig,
     anthropic: bool,
 ) -> Option<Vec<String>> {
     let builtins: &[&str] = if anthropic {
-        crate::llm::anthropic::ANTHROPIC_REASONING_FAMILIES
+        crate::anthropic::ANTHROPIC_REASONING_FAMILIES
     } else {
         OPENAI_REASONING_FAMILIES
     };
@@ -293,10 +293,10 @@ fn inject_openai_reasoning(
 ///   provider except Anthropic, and mapped onto the provider's own
 ///   knob (`think` for Ollama's thinking families, `reasoning_effort`
 ///   for the OpenAI reasoning families). Anthropic keeps the field —
-///   [`crate::llm::anthropic::to_anthropic_body`] turns it into the
+///   [`crate::anthropic::to_anthropic_body`] turns it into the
 ///   `thinking` block on every send. Unknown models fail open: the
 ///   knob is dropped and the provider default stands.
-pub(crate) fn adapt_request_body(body: &mut Value, cfg: &LlmConfig) {
+pub fn adapt_request_body(body: &mut Value, cfg: &LlmConfig) {
     sanitize_messages(body);
     let model = body
         .get("model")
@@ -357,7 +357,7 @@ pub(crate) fn adapt_request_body(body: &mut Value, cfg: &LlmConfig) {
 /// "no Route matched with those values". Any other base (Ollama's
 /// `http://localhost:11434`, test fixtures) gets the `/v1` segment
 /// added as before.
-pub(crate) fn upstream_url(base_url: &str, path: &str) -> String {
+pub fn upstream_url(base_url: &str, path: &str) -> String {
     let base = base_url.trim_end_matches('/');
     let path = path.trim_start_matches('/');
     if base.ends_with("/v1") {

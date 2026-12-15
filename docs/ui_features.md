@@ -647,7 +647,7 @@ width instead of losing a fixed 260px rail on every screen.
 - `#chat-model` populated from `feature("llm_models")`, which is
   populated server-side from the upstream `/v1/models` query inside
   the `GET /api/features` response (see `crates/nagent-server/src/http/features.rs`
-  and `crates/nagent-server/src/llm/proxy.rs::fetch_upstream_model_list`).
+  and `crates/nagent-server/src/llm/proxy/mod.rs::fetch_upstream_model_list`).
   The frontend never calls `/v1/models` directly — that route is
   kept for direct callers (`curl`, SDKs) but the chat UI uses the
   feature-flag payload exclusively. The server bounds the upstream

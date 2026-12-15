@@ -49,95 +49,13 @@ pub enum FieldKind {
     Checkbox,
 }
 
-/// One option for a [`FieldKind::Select`] field. The `value` is
-/// what the server stores and round-trips; the `label` is what
-/// the user sees in the dropdown. The two are separated so a
-/// stable, machine-friendly token (`"starttls"`) can ship with a
-/// human-friendly description (`"STARTTLS (mandatory upgrade
-/// before AUTH)"`).
-#[derive(Debug, Clone, Serialize)]
-pub struct SelectOption {
-    /// Stable token written to the per-user vault and read by
-    /// the server. Use a kebab-case / lowercase canonical form
-    /// (the `tls_mode` parser in `agents::email` lowercases
-    /// anyway, so `"STARTTLS"` and `"starttls"` would both
-    /// match, but storing the canonical form keeps the audit
-    /// log grep-friendly).
-    pub value: &'static str,
-    /// Human-readable label rendered in the dropdown.
-    pub label: &'static str,
-}
-
-/// Shared dropdown options for a "writing language" field, reusable
-/// by any integration that writes user-visible content (stories,
-/// comments, emails, …). The `value` is a BCP-47 primary subtag
-/// (`"fr"`, `"en"`, …) except the first entry `"auto"`, which means
-/// "no explicit language — match the user's chat language" and is
-/// treated as absent by the readers. Keep the list short and
-/// ordered by likely usage; adding a language is a one-line change
-/// here and every `FieldKind::Select` field referencing this slice
-/// picks it up automatically.
-pub const LANGUAGE_OPTIONS: &[SelectOption] = &[
-    SelectOption {
-        value: "auto",
-        label: "Auto — match the language of the conversation",
-    },
-    SelectOption {
-        value: "en",
-        label: "English",
-    },
-    SelectOption {
-        value: "fr",
-        label: "French",
-    },
-    SelectOption {
-        value: "es",
-        label: "Spanish",
-    },
-    SelectOption {
-        value: "de",
-        label: "German",
-    },
-    SelectOption {
-        value: "it",
-        label: "Italian",
-    },
-    SelectOption {
-        value: "pt",
-        label: "Portuguese",
-    },
-    SelectOption {
-        value: "nl",
-        label: "Dutch",
-    },
-    SelectOption {
-        value: "ru",
-        label: "Russian",
-    },
-    SelectOption {
-        value: "ja",
-        label: "Japanese",
-    },
-    SelectOption {
-        value: "zh",
-        label: "Chinese",
-    },
-    SelectOption {
-        value: "ko",
-        label: "Korean",
-    },
-];
-
-/// Look up the human-readable label of a [`LANGUAGE_OPTIONS`] value
-/// (case-insensitive). Returns `None` for unknown values — callers
-/// decide whether to reject or fall back to `"auto"`.
-pub fn language_label(value: &str) -> Option<&'static str> {
-    let v = value.trim().to_lowercase();
-    LANGUAGE_OPTIONS
-        .iter()
-        .find(|o| o.value == v)
-        .map(|o| o.label)
-}
+// `SelectOption` + `LANGUAGE_OPTIONS` + `language_label` moved to
+// `nagent-support` (consolidated plan §1.2 B, P1-5): the chat prompt
+// layer (`nagent-llm::prompt`) renders the same language list and may
+// never depend on `nagent-agents`. Re-exported here so every existing
+// `nagent_agents::LANGUAGE_OPTIONS` / `FieldKind::Select` path stays
+// stable.
+pub use nagent_support::{LANGUAGE_OPTIONS, SelectOption, language_label};
 
 /// Static description of a single configurable field.
 #[derive(Debug, Clone)]
