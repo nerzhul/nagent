@@ -1,66 +1,17 @@
 import { watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { store } from "/static/store.js";
 
-const stripEl = () => document.getElementById("chat-todo-strip");
-const headEl = () => document.getElementById("chat-todo-strip-head");
-const titleEl = () => document.getElementById("chat-todo-strip-title");
-const progressEl = () => document.getElementById("chat-todo-strip-progress");
-const listEl = () => document.getElementById("chat-todo-strip-list");
-
 let items = [];
 let progress = "";
 let sid = null;
 
-function openKey(sessionId) {
-  return `nagent.chat.todoStripOpen.${sessionId}`;
-}
-
-function isOpen() {
-  if (!sid) return false;
-  try {
-    return localStorage.getItem(openKey(sid)) === "1";
-  } catch (_e) {
-    return false;
-  }
-}
-
-function currentItem() {
-  return (
-    items.find((i) => i.status === "in_progress") ||
-    items.find((i) => i.status === "pending") ||
-    items[items.length - 1] ||
-    null
-  );
-}
-
 function render() {
-  const strip = stripEl();
-  if (!strip) return;
   todoBtn()?.classList.toggle("has-items", Boolean(sid) && items.length > 0);
-  if (!sid || !items.length) {
-    strip.hidden = true;
-    return;
-  }
-  strip.hidden = false;
-  const done = items.filter((i) => i.status === "completed").length;
-  const title = titleEl();
-  if (title) title.textContent = `Todo ${done}/${items.length}`;
-  const progressNode = progressEl();
-  if (progressNode) progressNode.textContent = progress || "";
-  const open = isOpen();
-  const head = headEl();
-  if (head) head.setAttribute("aria-expanded", open ? "true" : "false");
-  const nowEl = document.getElementById("chat-todo-strip-now");
-  if (nowEl) {
-    const current = currentItem();
-    nowEl.textContent = current
-      ? `${current.status === "completed" ? "✓" : current.status === "in_progress" ? "▶" : "·"} ${current.content || ""}`
-      : "";
-  }
-  const list = listEl();
-  if (list) {
-    list.hidden = !open;
-    buildRows(list);
+  const badge = document.getElementById("chat-todo-btn-badge");
+  if (badge) {
+    const done = items.filter((i) => i.status === "completed").length;
+    badge.textContent = `${done}/${items.length}`;
+    badge.hidden = !(sid && items.length > 0);
   }
   renderPop();
 }
@@ -117,9 +68,6 @@ function openPop() {
   const btn = todoBtn();
   const pop = popEl();
   if (!btn || !pop) return;
-  const rect = btn.getBoundingClientRect();
-  pop.style.top = `${rect.bottom + 6}px`;
-  pop.style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
   pop.hidden = false;
   btn.setAttribute("aria-expanded", "true");
   renderPop();
@@ -208,16 +156,6 @@ document.addEventListener("click", (ev) => {
 
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") closePop();
-});
-
-headEl()?.addEventListener("click", () => {
-  if (!sid) return;
-  const next = !isOpen();
-  try {
-    if (next) localStorage.setItem(openKey(sid), "1");
-    else localStorage.removeItem(openKey(sid));
-  } catch (_e) {}
-  render();
 });
 
 document.addEventListener("nagent:session-switch", (ev) => {

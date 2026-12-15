@@ -396,6 +396,7 @@
           <path fill="currentColor" d="M4 5h7v7H4V5zm9 0h7v7h-7V5zM4 12h7v7H4v-7zm9 0h7v7h-7v-7z" opacity=".9"/>
         </svg>
       </button>
+      <span class="chat-todo-anchor">
       <button id="chat-todo-btn" type="button" class="chat-icon-btn"
               aria-label="Todo" title="Todo — the session's current checklist"
               aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-todo-pop">
@@ -403,7 +404,17 @@
           <path fill="currentColor" d="M4 5h2v2H4V5zm4 0h12v2H8V5zM4 11h2v2H4v-2zm4 0h12v2H8v-2zm-4 6h2v2H4v-2zm4 0h8v2H8v-2z"/>
           <path fill="currentColor" d="M21.8 12.6l-1.4-1.4-2.6 2.6-1-1-1.4 1.4 2.4 2.4 4-4z"/>
         </svg>
+        <span id="chat-todo-btn-badge" class="chat-todo-btn-badge" hidden></span>
       </button>
+    <div id="chat-todo-pop" class="chat-todo-pop" hidden>
+      <div class="chat-todo-pop-head">
+        <span class="chat-todo-strip-title" id="chat-todo-pop-title">Todo</span>
+        <span class="chat-todo-strip-progress" id="chat-todo-pop-progress"></span>
+      </div>
+      <ul id="chat-todo-pop-list" class="chat-todo-strip-list"></ul>
+    </div>
+      </span>
+
       <button id="chat-activity-btn" type="button" class="chat-icon-btn"
               aria-label="Activity" title="Activity — reminders and timers"
               aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-activity-panel"
@@ -610,25 +621,6 @@
               aria-label="Close filter" title="Close filter" hidden>×</button>
     </div>
 
-    <div id="chat-todo-pop" class="chat-todo-pop" hidden>
-      <div class="chat-todo-pop-head">
-        <span class="chat-todo-strip-title" id="chat-todo-pop-title">Todo</span>
-        <span class="chat-todo-strip-progress" id="chat-todo-pop-progress"></span>
-      </div>
-      <ul id="chat-todo-pop-list" class="chat-todo-strip-list"></ul>
-    </div>
-
-    <div id="chat-todo-strip" class="chat-todo-strip" hidden>
-      <button type="button" id="chat-todo-strip-head" class="chat-todo-strip-head"
-              aria-expanded="true" aria-controls="chat-todo-strip-list">
-        <span class="chat-todo-strip-title" id="chat-todo-strip-title">Todo</span>
-        <span class="chat-todo-strip-progress" id="chat-todo-strip-progress"></span>
-        <span class="chat-todo-strip-now" id="chat-todo-strip-now"></span>
-        <span class="chat-todo-strip-caret" aria-hidden="true">&#9662;</span>
-      </button>
-      <ul id="chat-todo-strip-list" class="chat-todo-strip-list"></ul>
-    </div>
-
     <div id="chat-messages" class="chat-messages" aria-live="polite">
 
       <section class="voice-graph voice-graph--inline is-hidden"
@@ -824,6 +816,7 @@
         </svg>
       </button>
     </form>
+
     <p id="chat-disabled-notice" class="chat-disabled-notice" hidden>
       Chat disabled on this server.
     </p>
