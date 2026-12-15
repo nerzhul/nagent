@@ -49,6 +49,10 @@ move down one rank.
 | Chat sessions server-side + worktrees + fork/export | `chat/sessions.rs`, `chat/` module tree |
 | **PM1** per-project learned memory — encrypted `project_memories` (migration `0037`), 3 agents (`project_memory_store`/`project_recall`/`project_memory_forget`), `<project_memory>` auto-inject, redaction scan | `nagent-db/src/project_memories.rs`, `nagent-agents/src/agents/project_memory.rs`, `nagent-server/src/project_memories/` (`a674584`, `5f2ec4a`) |
 | **P1-7 seams** — shared `nagent_support::rest` client, `ToolLoopCtx`, `nagent-llm` crate (incremental: `sse` + `context_budget` + layering test) | `nagent-support/src/rest.rs`, `nagent-server/src/llm/tool_loop.rs`, `crates/nagent-llm/`, `nagent-server/tests/layering.rs` (`b3bb486`, `a674584`) |
+| **N5 / P0-1** dropped-sibling warning — a gated round's sibling tool_calls get a `chat_tool_events` row with `decision:"dropped"` (migration `0038`) + the approval card lists them | `nagent-server/src/llm/tool_loop.rs`, `static/chat/tools.js`, `static/vue-components.js`, `nagent-db/src/chat_tool_events.rs` (`e18b86f`) |
+| **H7 / P0-2** self-check verify hook — `[sandboxes] verify_command` runs once per turn through `local_exec` after a write round, fed back as a bounded observation | `nagent-server/src/config/sandboxes.rs`, `nagent-server/src/llm/tool_loop.rs` (`e18b86f`) |
+| **P1-1** Ollama `num_ctx` nudge — a testable predicate + once-per-model warn when a thinking model runs on the 2048 default (Strata live-wire verification stays an operator runbook) | `nagent-server/src/llm/provider.rs` (`80119ff`) |
+| **L7** server-side context rebuild — step 1: `chat_messages.tool_calls` (migration `0039`) persisted per tool-carrying round; step 2: `proxy.rs` rebuilds the tool-loop conversation from the store (gated + client-body fallback, system blocks preserved) | `nagent-db/src/chat_messages.rs`, `nagent-server/src/llm/tool_loop.rs`, `nagent-server/src/llm/proxy.rs` (`995d1c4`, rebuild follow-up) |
 
 ### 0.2 Reading guide
 
@@ -73,7 +77,13 @@ and `thinking` (Ollama-native style) are rewritten onto the OpenAI
 `reasoning` field before forwarding; standard field wins when both are
 present; frames without an alias pass byte-for-byte.
 
-Remaining (small, S):
+Remaining (small, S) — **status 2026-12-15**: item 3 (`num_ctx` nudge)
+**landed `80119ff`**; item 2 (capability map) + item 4 (`/anthropic`
+alternative) are documented (the Strata section of
+`docs/llm-configuration.md` + the `config.toml.example` Strata entry) —
+the actual model ids stay per-deployment config; item 1 (live-wire
+verification) remains an operator runbook, also documented there. No
+code work is left in this section.
 
 1. **Live-wire verification against real Strata** (operator task):
    confirm which delta field Strata actually streams and whether
@@ -128,6 +138,18 @@ Durable fix for the context leak (the client currently re-sends
 everything under the cap) and the unblock for `output.chat_session`
 node types (§2.8 item 4).
 
+**Status 2026-12-15 — step 1 landed `995d1c4`, step 2 landed too:**
+migration `0039` adds `chat_messages.tool_calls`; the tool loop persists
+each tool-carrying round's assistant message with its `tool_calls` next
+to the results (the arguments are no longer lost on a reload). Step 2:
+`proxy.rs` now rebuilds the tool-loop conversation from the store
+(`rebuild_conversation_from_store`) after the user-message upsert — gated
+on a bound session + a non-empty self-consistent store, preserving the
+injected system blocks at the head and falling back to the client body
+verbatim on any gap, so it is strictly additive. Helper unit-tested; the
+session-bound *active* path (multi-turn store replay) still wants a
+dedicated `chat_context_rebuild_e2e.rs` as a follow-up.
+
 ## 2. Pillar A — dev harness
 
 Goal (unchanged): an AI (nagent's own agents or any external agent via
@@ -151,7 +173,7 @@ item 2). v1 scope: files / folders / url / diff (open decision
 §7-8). Suggested order: **H7 first, then H2** (H7 is S and closes the
 self-check loop immediately).
 
-**H7 — self-check verify hook (S).**
+**H7 — self-check verify hook (S).** **Landed `e18b86f`.**
 After a write round in a sandbox session, optionally run a configured
 verify command (project test/lint via the `local_exec` allowlist) and
 feed the result back as a bounded observation (max 1 auto-run per
@@ -389,10 +411,11 @@ reminders, timers and run notifications in one panel.
 
 ### 3.3 Chat UX depth (S each unless noted)
 
-- **N5 (P0-2)** — dropped-sibling warning on the approval card +
+- **N5 (P0-1)** — dropped-sibling warning on the approval card +
   `decision: "dropped"` history rows: a gated round parks on the first
   gated call and silently drops its siblings; mark them in the UI and
-  in history (`chat/tools.js`, `llm/tool_loop.rs`).
+  in history (`chat/tools.js`, `llm/tool_loop.rs`). **Landed `e18b86f`**
+  (migration `0038`).
 - **X2** — agent catalog, **read-only** (names, descriptions, flags,
   schema from `/v1/agents*`; no invoke — AGENTS.md §9 is absolute).
 - **X8** — per-tool-entry Retry button posting a `[RETRY:tool_call_id]`
@@ -609,11 +632,8 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
-| **P0-1** | N5 dropped-sibling warning + `decision: "dropped"` rows | B | Daily leverage in the chat, the main surface; silent drops confuse approvals | S |
-| **P0-2** | H7 self-check verify hook | A | Closes the self-check loop immediately; folds into Plan/Apply | S |
-| **P1-1** | Strata live-wire verification + capability-map entries + `num_ctx` nudge | §1 | Completes the backend pillar; the response side is already normalized | S |
 | **P1-2** | H2 @-mention context injection | A | User-controlled precise context; the biggest composer UX gap vs Kilo Code | M–L |
-| **P1-4** | L7 server-side context rebuild | §1 | Durable leak fix; unblocks `output.chat_session` | M |
+| **P1-4** | L7 server-side context rebuild — **both steps landed** (`995d1c4` persistence + the `proxy.rs` store rebuild, gated + client-body fallback); remaining follow-up: a dedicated session-bound `chat_context_rebuild_e2e.rs` | §1 | Durable leak fix; unblocks `output.chat_session` | done |
 | **P1-6** | X1 session search/archive | B | Navigate long dev sessions + everyday history | S–M |
 | **P1-7** | L1 reminders + timers + activity center | B | Canonical assistant expectation; WebSocket plumbing exists | M |
 | **P2-1** | HL1 + HL2 + dev loop v1 (terminal `github_create_pr` node, `[blueprints]` skill ref, scoped grants, per-task `auto_create_draft_pr`) | A | The full autonomous dev loop behind human checkpoints | L |
@@ -630,6 +650,34 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | **P3-3** | PM2 digests + X5 memory browser (projects tab) | A/B | Memory browsing + cross-session handoff | S–M |
 | **P3-4** | Breadth: L3 gallery, L4 vision/maps, L5 PWA, L6 HA/translate, X6 documents, N8 mobile, theme/settings housekeeping | B | Breadth once the core loops are solid | M each |
 | **P3-5** | TS phases 2–3; trust-zone split; binary-size program; sqlx macros | §4 | Quarter-scale maintainability/security | L |
+
+### 5.1 Reprioritization (2026-12-15)
+
+The P0 tier cleared — P0-1 (N5 dropped-sibling) and P0-2 (H7 verify
+hook) landed (`e18b86f`), P1-1's `num_ctx` nudge landed (`80119ff`; the
+Strata live-wire verification stays an operator runbook and the
+capability-map entries are per-deployment config), and L7 step 1
+(assistant `tool_calls` persistence) landed (`995d1c4`). Next focus, per
+the standing pillar-first directive:
+
+1. **P1-2 — H2 @-mention context injection** (pillar A). The biggest
+   composer UX gap vs Kilo Code; user-controlled precise context.
+2. **P1-6 — X1 session search/archive** + **P1-7 — L1 reminders/timers**
+   (pillar B). Both S–M, high everyday leverage; the WebSocket plumbing
+   for L1 already exists.
+3. **P1-4 — L7 rebuild step 2** (§1). Finish the backend-context work
+   the persistence step started; unblocks `output.chat_session` (§2.6).
+   Risky (it changes the context source) — do it gated + client-body
+   fallback + dedicated e2e, as a separate revertable commit.
+4. **P2-1 — HL1 + HL2 + dev loop v1** (pillar A). The full autonomous
+   dev loop behind the human checkpoints; the natural next pillar-A push
+   once H2 lands.
+
+The frontend TS migration (P2-7 / P3-5, §4.2) stays where it is: its
+reliability payoff is concentrated in **phase 0** (the `ui:check` CI
+gate) + **phase 3** (the wire-contract `types.ts`), *not* in converting
+all 89 legacy JS files, so it is not worth promoting ahead of the
+pillars. See the chiffrage in the operator thread.
 
 Out of scope by operator decision (2026-12-21): repo DX — Makefile
 dev-loop targets, CI gates (beyond the ones above), devcontainer,
