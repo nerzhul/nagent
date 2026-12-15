@@ -890,6 +890,9 @@ impl From<crate::config::StockConfig> for nagent_agents::StockAgentConfig {
     fn from(c: crate::config::StockConfig) -> Self {
         Self {
             timeout_ms: c.timeout_ms,
+            api_key: c.api_key,
+            base_url: c.base_url,
+            requests_per_minute: c.requests_per_minute,
         }
     }
 }

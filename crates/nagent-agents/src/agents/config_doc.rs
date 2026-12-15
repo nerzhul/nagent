@@ -127,17 +127,38 @@ impl Default for DictionaryAgentConfig {
     }
 }
 
-/// Knobs for the `get_stock` agent. No external API key — anonymous
-/// Yahoo Finance fallback.
+/// Knobs for the `get_stock_quote` agent (Twelve Data `/quote`,
+/// consolidated plan §3.2 P2-3).
+///
+/// The API key is an operator-level secret (env `STOCK_API_KEY` or
+/// TOML `[agents.stock].api_key`) — never a per-user vault credential.
+/// Without a key the descriptor's build closure returns `Err` and
+/// `AgentRegistry::from_config` logs the skip, so `get_stock_quote`
+/// stays unregistered instead of failing every invoke.
 #[derive(Debug, Clone)]
 pub struct StockAgentConfig {
     /// Per-request timeout in milliseconds.
     pub timeout_ms: u64,
+    /// Twelve Data API key. Empty = the agent refuses to register.
+    pub api_key: String,
+    /// API base URL — overridable for tests (loopback stub) and
+    /// self-hosted proxies. Trailing slashes are tolerated.
+    pub base_url: String,
+    /// Client-side token-bucket budget: requests per minute. The
+    /// free Twelve Data tier is 8 req/min (800/day); exceeding the
+    /// local budget surfaces `AgentError::RateLimited` with a
+    /// Retry-After hint instead of burning upstream quota.
+    pub requests_per_minute: u32,
 }
 
 impl Default for StockAgentConfig {
     fn default() -> Self {
-        Self { timeout_ms: 8_000 }
+        Self {
+            timeout_ms: 8_000,
+            api_key: String::new(),
+            base_url: "https://api.twelvedata.com".to_string(),
+            requests_per_minute: 8,
+        }
     }
 }
 

@@ -265,7 +265,15 @@ fn make_server_cfg(upstream_url: String) -> ServerConfig {
             reasoning_models: Vec::new(),
             reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
         },
-        agents: AgentConfig::default(),
+        agents: {
+            let mut agents = AgentConfig::default();
+            // The Twelve Data stock agent refuses to register without
+            // an operator API key (startup guard, consolidated plan
+            // §3.2 P2-3); these tests pin the feature-on →
+            // registered behaviour, so hand it a placeholder key.
+            agents.stock.api_key = "test-key".into();
+            agents
+        },
         auth: nagent_server::config::AuthConfig::default(),
         documents: nagent_server::config::DocumentsConfig::default(),
         blueprints: nagent_server::config::BlueprintsConfig::default(),
@@ -870,13 +878,13 @@ async fn weather_agent_missing_api_key_is_a_clear_error() {
 
 #[cfg(feature = "stock-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stock_agent_parses_csv_with_loopback_fixture() {
-    // The Stooq upstream is hardcoded, so we can't redirect it to
-    // our loopback fixture from the public surface. The end-to-end
-    // CSV path is covered exhaustively by the inline
-    // `stock_agent::tests` module. This integration test pins the
-    // public schema + name on the wired-up registry, so a
-    // regression that renamed the tool surfaces here.
+async fn stock_agent_registers_with_key_and_pins_schema() {
+    // The Twelve Data upstream is only reachable with a real API
+    // key, so the end-to-end fetch path is covered by the inline
+    // `stock_agent::tests` module (loopback stubs via the `base_url`
+    // knob). This integration test pins the registration guard's
+    // happy path + the public schema/name on the wired-up registry,
+    // so a regression that renamed the tool surfaces here.
     let cfg = Arc::new(make_server_cfg("http://127.0.0.1:1".into()));
     let agents = shared_registry(&cfg.agents);
     assert!(

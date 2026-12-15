@@ -1566,9 +1566,11 @@ impl AgentRegistry {
     ///
     /// A descriptor that returns `Err` from its `build` closure
     /// is logged at `warn` and skipped — the rest of the registry
-    /// still loads. Today every descriptor is infallible; the
-    /// branch exists so a future agent can validate its config
-    /// without breaking the others.
+    /// still loads. Several descriptors validate their config this
+    /// way (local-fs / local-exec refuse an empty `allowed_roots`,
+    /// skills refuse when `[skills].enabled = false`, and the
+    /// Twelve Data stock agent refuses an empty `api_key` —
+    /// consolidated plan §3.2 P2-3).
     pub fn from_config(
         cfgs: &crate::config::AgentConfigs,
         enabled: bool,
@@ -1797,12 +1799,14 @@ pub struct AgentDescriptor {
     /// at runtime because the table itself is `cfg`-gated.
     pub feature: &'static str,
     /// Build a boxed instance from the global agent configs and
-    /// the shared [`EgressPool`]. Returning `Err` is reserved
-    /// for agents whose config is invalid (a missing API key,
-    /// an unparseable base URL); the registry will skip the
-    /// agent and log a warning. Today every entry is infallible;
-    /// the `Result` exists so a future agent can fail gracefully
-    /// without breaking the other descriptors.
+    /// the shared [`EgressPool`]. Returning `Err` is for agents
+    /// whose config is invalid (a missing API key, an unparseable
+    /// base URL, an empty allow-list); the registry skips the agent
+    /// and logs a warning instead of exposing a tool that would
+    /// fail every invoke. Descriptors that validate their config:
+    /// local-fs / local-exec (empty `allowed_roots`), skills
+    /// (`[skills].enabled = false`), and the Twelve Data stock agent
+    /// (empty `api_key`, consolidated plan §3.2 P2-3).
     pub build: AgentBuildFn,
 }
 
@@ -1825,6 +1829,8 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     weather_agent::WeatherAgent::DESCRIPTOR,
     #[cfg(feature = "stock-agent")]
     stock_agent::StockAgent::DESCRIPTOR,
+    #[cfg(all(feature = "stock-agent-stooq", not(feature = "stock-agent")))]
+    stock_agent_stooq::StockAgent::DESCRIPTOR,
     #[cfg(feature = "calculate-agent")]
     calculate_agent::CalculateAgent::DESCRIPTOR,
     #[cfg(feature = "unit-convert-agent")]
@@ -2137,6 +2143,7 @@ pub mod credential_cache;
 #[cfg(any(
     feature = "dictionary-agent",
     feature = "stock-agent",
+    feature = "stock-agent-stooq",
     feature = "weather-agent",
     feature = "wikipedia-agent"
 ))]
@@ -2218,6 +2225,12 @@ pub mod reminders;
 pub mod skills;
 #[cfg(feature = "stock-agent")]
 pub mod stock_agent;
+/// Legacy Stooq backend for `get_stock_quote` (consolidated plan
+/// §3.2 P2-3): preserved verbatim, non-default. Registration prefers
+/// the Twelve Data backend when both features are on — the two never
+/// share the agent id at the same time.
+#[cfg(feature = "stock-agent-stooq")]
+pub mod stock_agent_stooq;
 /// In-memory per-session todo store (consolidated plan P1-8, plan
 /// 1797333400000). Deliberately NOT feature-gated: the server builds
 /// one store per process unconditionally (the `LlmState` field + the

@@ -165,6 +165,16 @@
 # timeout_ms = 8_000
 # base_url = "https://api.weatherapi.com"
 
+# `get_stock_quote` agent — Twelve Data credentials (consolidated plan
+# §3.2 P2-3). Register for a free key at https://twelvedata.com
+# (800 req/day, 8 req/min on the free tier). Without `api_key` the
+# agent refuses to register at boot (a warning is logged).
+# [agents.stock]
+# api_key = "your-twelvedata-key"           # or env STOCK_API_KEY
+# timeout_ms = 8_000
+# base_url = "https://api.twelvedata.com"   # or env STOCK_BASE_URL
+# requests_per_minute = 8                   # local token bucket; or env STOCK_REQUESTS_PER_MINUTE
+
 # `unit_convert` agent — pure-local unit conversions (length, mass,
 # volume, time, data, speed, area, temperature). No API key.
 # [agents.unit_convert]

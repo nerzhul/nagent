@@ -58,6 +58,16 @@ fn every_descriptor_builds_an_agent_with_matching_id() {
     {
         cfgs.local_fs.allowed_roots = vec![std::env::temp_dir()];
     }
+    // The Twelve Data stock descriptor refuses to build without an
+    // operator API key (startup guard, consolidated plan §3.2 P2-3 —
+    // the registry skips it with a warning) — give it a placeholder
+    // key so the id-match check below runs. The refuse-on-empty
+    // posture itself is covered by the stock agent's own
+    // `missing_key_refuses_registration` test.
+    #[cfg(feature = "stock-agent")]
+    {
+        cfgs.stock.api_key = "descriptor-table-test-key".to_string();
+    }
     let pool = EgressPool::new();
     for d in AGENT_DESCRIPTORS {
         let agent = (d.build)(&cfgs, &pool)

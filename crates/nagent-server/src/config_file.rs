@@ -815,6 +815,13 @@ pub struct TomlDictionaryConfig {
 #[serde(deny_unknown_fields)]
 pub struct TomlStockConfig {
     pub timeout_ms: Option<u64>,
+    /// Twelve Data API key (operator-level). Env: `STOCK_API_KEY`.
+    pub api_key: Option<String>,
+    /// API base URL override (tests / proxies). Env: `STOCK_BASE_URL`.
+    pub base_url: Option<String>,
+    /// Client-side token-bucket budget (requests/minute).
+    /// Env: `STOCK_REQUESTS_PER_MINUTE`.
+    pub requests_per_minute: Option<u32>,
 }
 
 /// Knobs for the `read_document` tool. Mirrors
@@ -1993,6 +2000,9 @@ fn merge_toml_stock(
         (None, Some(l)) => Some(l.clone()),
         (Some(e), Some(l)) => Some(TomlStockConfig {
             timeout_ms: l.timeout_ms.or(e.timeout_ms),
+            api_key: l.api_key.clone().or_else(|| e.api_key.clone()),
+            base_url: l.base_url.clone().or_else(|| e.base_url.clone()),
+            requests_per_minute: l.requests_per_minute.or(e.requests_per_minute),
         }),
     }
 }

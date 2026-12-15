@@ -312,7 +312,7 @@ File: `crates/nagent-agents/src/agents/*.rs`.
 | `get_weather` | `weather-agent` | WeatherAPI.com (free API key required). Danger: Low. |
 | `wikipedia` | `wikipedia-agent` | `wikipedia.org` REST, no API key, `User-Agent` set. Danger: Low. |
 | `dictionary` | `dictionary-agent` | Free Dictionary REST API, no API key. Danger: Low. |
-| `get_stock_quote` | `stock-agent` | Stooq CSV, no API key. Danger: Low. |
+| `get_stock_quote` | `stock-agent` | Twelve Data `/quote` — equities + the 11 major indices (CAC 40 → `^FCHI`, …), free API key required (operator-level: `STOCK_API_KEY` / `[agents.stock].api_key`; without a key the agent refuses to register at boot). 60 s response cache + 8 req/min local token bucket (`RateLimited` + Retry-After hint on burst). Legacy Stooq backend preserved behind the non-default `stock-agent-stooq`. Danger: Low. |
 | `caldav_list_events` | `caldav-agent` | Per-user CalDAV calendar: list `VEVENT`s in a time range. Confirm-on-read — calendar contents are sensitive. |
 | `caldav_get_event` | `caldav-agent` | Per-user CalDAV calendar: fetch a single `VEVENT` by `UID`. Confirm-on-read. |
 | `caldav_create_event` | `caldav-agent` | Per-user CalDAV calendar: append a new `VEVENT` (confirm-on-write). |

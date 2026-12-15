@@ -569,17 +569,32 @@ impl DictionaryConfig {
     }
 }
 
-/// Knobs for the `get_stock` agent. No external API key — anonymous
-/// Yahoo Finance fallback.
+/// Knobs for the `get_stock_quote` agent (Twelve Data, consolidated
+/// plan §3.2 P2-3). Mirrors [`nagent_agents::StockAgentConfig`]; the
+/// API key is operator-level (env `STOCK_API_KEY` / TOML
+/// `[agents.stock].api_key`), never a per-user vault credential.
 #[derive(Debug, Clone)]
 pub struct StockConfig {
     /// Per-request timeout in milliseconds.
     pub timeout_ms: u64,
+    /// Twelve Data API key. Empty = the agent refuses to register at
+    /// boot (warning logged, `get_stock_quote` absent from the
+    /// registry).
+    pub api_key: String,
+    /// API base URL override (tests / self-hosted proxies).
+    pub base_url: String,
+    /// Client-side token-bucket budget (requests per minute).
+    pub requests_per_minute: u32,
 }
 
 impl Default for StockConfig {
     fn default() -> Self {
-        Self { timeout_ms: 8_000 }
+        Self {
+            timeout_ms: 8_000,
+            api_key: String::new(),
+            base_url: "https://api.twelvedata.com".to_string(),
+            requests_per_minute: 8,
+        }
     }
 }
 
@@ -590,11 +605,27 @@ impl StockConfig {
         let defaults = Self::default();
         let toml = toml.cloned().unwrap_or_default();
         Ok(Self {
+            api_key: resolve_opt_string(
+                env_opt("STOCK_API_KEY").as_deref(),
+                toml.api_key.as_deref(),
+            )
+            .unwrap_or_default(),
             timeout_ms: resolve_primitive(
                 env_opt("STOCK_TIMEOUT_MS").as_deref(),
                 toml.timeout_ms,
                 defaults.timeout_ms,
                 "STOCK_TIMEOUT_MS",
+            )?,
+            base_url: resolve_opt_string(
+                env_opt("STOCK_BASE_URL").as_deref(),
+                toml.base_url.as_deref(),
+            )
+            .unwrap_or_else(|| defaults.base_url.clone()),
+            requests_per_minute: resolve_primitive(
+                env_opt("STOCK_REQUESTS_PER_MINUTE").as_deref(),
+                toml.requests_per_minute,
+                defaults.requests_per_minute,
+                "STOCK_REQUESTS_PER_MINUTE",
             )?,
         })
     }

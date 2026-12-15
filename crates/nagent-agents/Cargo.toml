@@ -14,6 +14,11 @@ default = []
 datetime-agent = ["dep:chrono-tz"]
 weather-agent = []
 stock-agent = []
+# Legacy Stooq backend for `get_stock_quote` (consolidated plan §3.2
+# P2-3): non-default, preserved verbatim for operators who did not
+# migrate to Twelve Data. Mutually exclusive with `stock-agent` at
+# registration time (Twelve Data wins when both are on).
+stock-agent-stooq = []
 calculate-agent = ["dep:meval"]
 unit-convert-agent = []
 wikipedia-agent = []
@@ -173,7 +178,10 @@ rmcp = { version = "=0.15.0", features = ["client", "transport-streamable-http-c
 # is the default Shortcut surface), but its unit tests must still run
 # in test builds — self dev-dependency re-enables the feature for the
 # crate's own test targets only.
-nagent-agents = { path = ".", features = ["shortcut-agent"] }
+nagent-agents = { path = ".", features = ["shortcut-agent", "stock-agent", "stock-agent-stooq"] }
+# `test-util` powers the paused-clock cache-TTL test in the stock
+# agent (test targets only; the library build is unaffected).
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints.cargo]
 # `icalendar`, `quick-xml` and `mailparse` are only referenced from the

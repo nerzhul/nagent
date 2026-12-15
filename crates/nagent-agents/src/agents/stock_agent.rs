@@ -1,93 +1,150 @@
-//! `get_stock_quote` agent: latest quote for a stock ticker via Stooq.
+//! `get_stock_quote` agent: latest quote for a stock ticker or a
+//! major index via Twelve Data.
 //!
-//! Stooq's CSV endpoint is free, no-key, and tolerant of small
-//! per-minute request bursts from a single IP. The format the agent
-//! requests (`f=sd2t2ohlcv&h&e=csv`) is the legacy two-row CSV with
-//! headers and one data row, e.g.:
+//! Consolidated plan §3.2 P2-3 replaces the Stooq backend: Stooq is
+//! Cloudflare-gated from datacenter IPs and has no index support.
+//! Twelve Data's `/quote` endpoint (free tier: 800 req/day,
+//! 8 req/min) covers equities **and** the 11 major indices, and works
+//! from datacenter IPs with an operator API key
+//! (`STOCK_API_KEY` / `[agents.stock].api_key`). Without a key the
+//! agent refuses to register at boot (the descriptor's build closure
+//! returns `Err`; `AgentRegistry::from_config` logs the skip).
+//!
+//! ## Public JSON contract (unchanged from the Stooq backend)
 //!
 //! ```text
-//! Symbol,Date,Time,Open,High,Low,Close,Volume
-//! AAPL.US,2026-09-25,21:00:00,243.10,246.50,242.80,245.32,12345678
+//! {ok, data:{ticker,exchange,price,open,high,low,close_prev,volume,
+//!           as_of,as_of_time}, source, tried, fetched_at}
 //! ```
 //!
 //! ## Ticker resolution pipeline
 //!
-//! Three layers, tried in order:
+//! 1. **Company-name shortcut** — a static table maps common company
+//!    names to their tickers. Twelve Data's convention differs from
+//!    Stooq's for US listings (bare `AAPL`, no auto-appended `.US`);
+//!    the table is shared shape-wise and the `.US` suffix is stripped
+//!    on lookup.
+//! 2. **Index alias normalisation** — "CAC 40" / "cac40" → `^FCHI`,
+//!    "S&P 500" → `^GSPC`, … (11 indices, [`KNOWN_INDICES`]).
+//! 3. **Pass-through** — bare tickers (`AAPL`) and exchange-suffixed
+//!    international tickers (`ATO.PA`) go through unchanged; Twelve
+//!    Data resolves a bare ticker to its primary listing.
 //!
-//! 1. **Company-name shortcut** — a small static table maps common
-//!    European company names to their Stooq tickers. When the user
-//!    types "Atos" we translate to `ATO.PA` directly and skip every
-//!    other round-trip. Covers the "human types the company name, not
-//!    the ticker" case for the few dozen French/European issuers a
-//!    casual chat user is most likely to ask about.
-//! 2. **Ticker normalisation** — uppercase the input and ensure it
-//!    has an exchange suffix. `AAPL` → `AAPL.US`, `ATO.PA` passes
-//!    through. The auto-`.US` reflects Stooq's behaviour of
-//!    returning empty bodies for bare tickers.
-//! 3. **Multi-exchange fallback** — when the user did not pin an
-//!    explicit `.XX` suffix and the primary lookup returns no data,
-//!    try the same root ticker on common European exchanges
-//!    (`.PA`, `.L`, `.DE`, `.MI`) in turn. The first success wins.
-//!    Explicit suffixes are respected (no second-guessing) so a
-//!    user-supplied `XYZ.PA` is never retried on another exchange.
+//! ## Index fallbacks
 //!
-//! ## "No data" handling
+//! When the canonical index symbol returns no data,
+//! [`INDEX_FALLBACKS`] alternate spellings are retried in order
+//! (`^FCHI` → `CAC 40` → `CAC40`).
 //!
-//! Stooq signals a missing symbol with either an empty body or a
-//! single-line `N/D` body. The agent surfaces both as `AgentFailed`
-//! with a message listing every symbol it tried (so the LLM can tell
-//! the user what to look up next).
+//! ## Caching + rate limiting
 //!
-//! ## Latency note
+//! Responses cache for 60 s keyed on the normalised symbol (bounded
+//! 256-entry FIFO); a client-side token bucket
+//! (`requests_per_minute`, default 8 — the free tier's budget) turns
+//! bursts into `AgentError::RateLimited` with a Retry-After hint
+//! *before* they burn upstream quota. Upstream 429s map to the same
+//! variant, echoing the server's `Retry-After` when present.
 //!
-//! Worst case the agent makes 5 sequential round-trips (the primary
-//! `.US` plus four European fallbacks). Each Stooq response is
-//! sub-second; total wall time stays under ~2 s in practice. We
-//! accept the extra round-trips so a stock quote for "Atos" Just
-//! Works without making the user memorise the ticker convention.
+//! ## Error mapping
+//!
+//! - Symbol not found (HTTP 400 with a symbol-shaped message, or a
+//!   `status: "error"` body) → no-data; the fallback chain advances.
+//!   When every symbol misses → `AgentFailed` listing what was tried.
+//! - 401/403 → `Upstream` (bad operator key).
+//! - 429 → `RateLimited` (+ upstream `Retry-After` when present).
+//! - Other non-2xx / transport / non-JSON body → `Upstream` /
+//!   `AgentFailed`.
+//!
+//! ## Legacy Stooq backend
+//!
+//! Preserved verbatim behind `stock-agent-stooq`
+//! (`stock_agent_stooq.rs`); registration prefers Twelve Data when
+//! both features are on (the two never share the agent id).
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 
 use crate::agents::{Agent, AgentError, UserContext};
 use crate::config::StockAgentConfig;
 use crate::egress::{EgressClient, EgressConfig};
 
-/// Hard cap on the response body. The Stooq CSV is at most a few
-/// hundred bytes; 16 KiB leaves room for occasional bloat (an
-/// "invalid" response, or the `N/D` sentinel in some quirky cases)
-/// while still bounding memory.
+/// Hard cap on the response body. A `/quote` JSON is at most a few
+/// KiB; 16 KiB leaves room for the `fifty_two_week` object and an
+/// error payload while still bounding memory.
 const MAX_UPSTREAM_BYTES: usize = 16 * 1024;
 
-/// HTTP per-request timeout. Stooq is sub-second normally; 8 s is
-/// the same bound the weather agent uses so we keep one knob.
+/// Floor for the per-request timeout clamp (same knob the weather
+/// agent uses).
 const HTTP_TIMEOUT_MS: u64 = 8_000;
 
-/// Common European exchanges to try when the user did not pin an
-/// explicit suffix and the primary lookup returns no data. Listed
-/// in priority order — the first to return real data wins. The list
-/// reflects "where do European retail-investor queries land" — Paris
-/// first because the agent's primary user base speaks French, then
-/// London / Frankfurt / Milan as the next-largest European retail
-/// markets.
-const FALLBACK_EXCHANGES: &[&str] = &["PA", "L", "DE", "MI"];
+/// Cache TTL: a quote is "live" data, but a chat conversation rarely
+/// re-asks the same ticker within a minute — 60 s collapses the
+/// duplicate asks without going stale for the user.
+const CACHE_TTL: Duration = Duration::from_secs(60);
 
-/// Default exchange auto-appended when the user supplies a bare
-/// ticker. Matches the plan and Stooq's convention that bare
-/// tickers without a `.XX` suffix return an empty body.
-const DEFAULT_EXCHANGE: &str = "US";
+/// Bounded FIFO cache size. 256 distinct tickers is far beyond a
+/// chat session's working set; the bound keeps memory flat.
+const CACHE_MAX_ENTRIES: usize = 256;
 
-/// Static company-name → ticker shortcut.
-///
-/// Maps user-friendly company names (and their common misspellings)
-/// to the Stooq ticker that actually carries the data. The table is
-/// deliberately small: it covers the issuers a casual chat user is
-/// most likely to query by *name* rather than by ticker. The
-/// multi-exchange fallback below handles everything else.
-///
-/// Matching is case-insensitive and insensitive to surrounding
-/// whitespace; multi-word entries accept either a single normalised
-/// space or multiple internal spaces.
+/// The 11 major indices the agent covers (consolidated plan §3.2):
+/// user-facing alias (lowercase, whitespace-collapsed) → canonical
+/// Twelve Data symbol. Kept as a flat table so adding an index is a
+/// one-line change.
+const KNOWN_INDICES: &[(&str, &str)] = &[
+    ("cac 40", "^FCHI"),
+    ("cac40", "^FCHI"),
+    ("cac", "^FCHI"),
+    ("sp 500", "^GSPC"),
+    ("sp500", "^GSPC"),
+    ("s&p 500", "^GSPC"),
+    ("spx", "^GSPC"),
+    ("dax", "^GDAXI"),
+    ("nasdaq", "^IXIC"),
+    ("dow jones", "^DJI"),
+    ("dji", "^DJI"),
+    ("ftse 100", "^FTSE"),
+    ("ftse", "^FTSE"),
+    ("uk 100", "^FTSE"),
+    ("nikkei 225", "^N225"),
+    ("nikkei", "^N225"),
+    ("stoxx 50", "^STOXX50E"),
+    ("euro stoxx 50", "^STOXX50E"),
+    ("sx5e", "^STOXX50E"),
+    ("swiss market index", "^SSMI"),
+    ("swiss market", "^SSMI"),
+    ("smi", "^SSMI"),
+    ("ibex 35", "^IBEX"),
+    ("ibex", "^IBEX"),
+    ("hang seng", "^HSI"),
+];
+
+/// Alternate spellings retried when the canonical index symbol
+/// returns no data — some Twelve Data catalogue entries answer on the
+/// plain name where the caret symbol misses (and vice versa). Data
+/// layer: adjust without touching the fetch logic.
+const INDEX_FALLBACKS: &[(&str, &[&str])] = &[
+    ("^FCHI", &["CAC 40", "CAC40"]),
+    ("^GSPC", &["SP 500", "SPX"]),
+    ("^GDAXI", &["DAX"]),
+    ("^IXIC", &["NASDAQ"]),
+    ("^DJI", &["DOW JONES"]),
+    ("^FTSE", &["FTSE 100", "UK100"]),
+    ("^N225", &["NIKKEI 225"]),
+    ("^STOXX50E", &["STOXX 50", "SX5E"]),
+    ("^SSMI", &["SWISS MARKET"]),
+    ("^IBEX", &["IBEX 35"]),
+    ("^HSI", &["HANG SENG"]),
+];
+
+/// Static company-name → ticker shortcut (mirrors the legacy Stooq
+/// table; `.US`-suffixed entries are stripped on lookup because
+/// Twelve Data resolves US listings on the bare ticker). Matching is
+/// case-insensitive and whitespace-insensitive.
 const KNOWN_COMPANIES: &[(&str, &str)] = &[
     ("atos", "ATO.PA"),
     ("atos origin", "ATO.PA"),
@@ -132,10 +189,10 @@ const KNOWN_COMPANIES: &[(&str, &str)] = &[
     ("hermès", "RMS.PA"),
     ("dassault systemes", "DSY.PA"),
     ("dassault systémes", "DSY.PA"),
-    ("dassault", "AM.PA"), // Dassault Aviation; Aviation (AM) is the listed company
+    ("dassault", "AM.PA"),
     ("saint gobain", "SGO.PA"),
     ("saint-gobain", "SGO.PA"),
-    ("veolia", "VIE.PA"), // VIE = Veolia Environnement on Paris; ambiguous with Vivendi which is also VIE on some sources. Use Vivendi's full name.
+    ("veolia", "VIE.PA"),
     ("alstom", "ALO.PA"),
     ("edenred", "EDEN.PA"),
     ("siemens", "SIE.DE"),
@@ -166,16 +223,107 @@ const KNOWN_COMPANIES: &[(&str, &str)] = &[
     ("ibm", "IBM.US"),
 ];
 
+/// Per-agent runtime state: the 60 s response cache + the local
+/// token bucket. Both live behind one `tokio::sync::Mutex` — the
+/// critical sections are a few hundred nanoseconds and never await
+/// across the lock.
+#[derive(Debug)]
+struct AgentState {
+    /// FIFO of `(symbol, fetched_at, full payload JSON)`.
+    cache: VecDeque<(String, tokio::time::Instant, String)>,
+    /// Tokens currently in the bucket (fractional — refill is
+    /// continuous, not per-tick).
+    tokens: f64,
+    /// Last refill moment.
+    last_refill: tokio::time::Instant,
+    /// Budget: tokens per minute (also the bucket capacity).
+    rpm: u32,
+}
+
+impl AgentState {
+    fn new(rpm: u32) -> Self {
+        let rpm = rpm.max(1);
+        Self {
+            cache: VecDeque::new(),
+            tokens: rpm as f64,
+            last_refill: tokio::time::Instant::now(),
+            rpm,
+        }
+    }
+
+    /// Continuous top-up: `rpm / 60` tokens per second, capped at the
+    /// bucket capacity.
+    fn refill(&mut self) {
+        let now = tokio::time::Instant::now();
+        let elapsed = now.saturating_duration_since(self.last_refill);
+        let per_sec = self.rpm as f64 / 60.0;
+        self.tokens = (self.tokens + elapsed.as_secs_f64() * per_sec).min(self.rpm as f64);
+        self.last_refill = now;
+    }
+
+    /// Take one token, or fail with the Retry-After hint. The local
+    /// budget is checked BEFORE the request so a burst never burns
+    /// upstream quota.
+    fn try_acquire(&mut self) -> Result<(), AgentError> {
+        self.refill();
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            Ok(())
+        } else {
+            let per_sec = self.rpm as f64 / 60.0;
+            let wait = ((1.0 - self.tokens) / per_sec).ceil().max(1.0) as u64;
+            Err(AgentError::RateLimited {
+                hint: format!(
+                    "local budget of {} req/min exhausted; retry after {wait}s",
+                    self.rpm
+                ),
+            })
+        }
+    }
+
+    /// Cache hit within the TTL, or `None` (an expired entry is
+    /// evicted on sight).
+    fn cache_get(&mut self, key: &str) -> Option<String> {
+        let pos = self.cache.iter().position(|(k, _, _)| k == key)?;
+        let (_, at, value) = &self.cache[pos];
+        if at.elapsed() > CACHE_TTL {
+            self.cache.remove(pos);
+            None
+        } else {
+            Some(value.clone())
+        }
+    }
+
+    /// Insert (replacing any prior entry for the key) and evict the
+    /// oldest entries beyond the bound.
+    fn cache_put(&mut self, key: String, value: String) {
+        if let Some(pos) = self.cache.iter().position(|(k, _, _)| *k == key) {
+            self.cache.remove(pos);
+        }
+        self.cache
+            .push_back((key, tokio::time::Instant::now(), value));
+        while self.cache.len() > CACHE_MAX_ENTRIES {
+            self.cache.pop_front();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct StockAgent {
     /// Plan R5: shared hardened HTTP client.
     egress: EgressClient,
+    /// Resolved `[agents.stock]` knobs (key, base URL, timeout, budget).
+    cfg: StockAgentConfig,
+    /// Cache + rate-limit state, shared across clones (the registry
+    /// holds one agent per process).
+    state: Arc<Mutex<AgentState>>,
 }
 
 impl std::fmt::Debug for StockAgent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StockAgent")
             .field("egress", &"<EgressClient>")
+            .field("base_url", &self.cfg.base_url)
             .finish()
     }
 }
@@ -188,34 +336,40 @@ impl Default for StockAgent {
 
 impl StockAgent {
     /// Build the agent with its own connection pool. The default
-    /// `StockAgentConfig` carries no overrides; the agent pulls from
-    /// Stooq anonymously.
+    /// config carries an empty API key — fine for construction, the
+    /// registration guard is what refuses a keyless boot.
     pub fn new() -> Self {
         Self::from_config(StockAgentConfig::default())
     }
 
     pub fn from_config(cfg: StockAgentConfig) -> Self {
         let egress = EgressClient::new(egress_config_for(&cfg));
-        Self { egress }
+        Self::assemble(egress, cfg)
     }
 
     /// Build the agent on top of a shared `reqwest::Client` so
-    /// multiple agents of the same policy class drain the same
-    /// pool.
+    /// multiple agents of the same policy class drain the same pool.
     pub fn with_shared_pool(http: reqwest::Client, cfg: StockAgentConfig) -> Self {
         let egress = EgressClient::from_shared_client(http, egress_config_for(&cfg));
-        Self { egress }
+        Self::assemble(egress, cfg)
+    }
+
+    fn assemble(egress: EgressClient, cfg: StockAgentConfig) -> Self {
+        let state = Arc::new(Mutex::new(AgentState::new(cfg.requests_per_minute)));
+        Self { egress, cfg, state }
     }
 }
 
 fn egress_config_for(cfg: &StockAgentConfig) -> EgressConfig {
-    // Pin to Stooq's host; the agent has no base-url knob today,
-    // so the value is hard-coded here.
+    // Pin to the configured host — the `base_url` knob (loopback stub
+    // tests, self-hosted proxies) moves the pin with it; the
+    // allow-list keeps the SSRF pre-flight active while restricting
+    // traffic to that host.
     super::egress_util::pinned_egress_config(
-        "stooq.com",
+        &crate::egress::host_of_url(&cfg.base_url),
         cfg.timeout_ms,
         HTTP_TIMEOUT_MS,
-        16 * 1024,
+        MAX_UPSTREAM_BYTES,
         format!(
             "nagent-stock-agent/{} (+https://github.com/nagent/nagent)",
             env!("CARGO_PKG_VERSION")
@@ -228,6 +382,19 @@ crate::agents::agent_descriptor!(
     "get_stock_quote",
     "stock-agent",
     |cfgs, pool| {
+        // Startup guard (consolidated plan §3.2 P2-3): the feature is
+        // compiled in but no operator key is configured → refuse to
+        // register. `AgentRegistry::from_config` logs the skip, so
+        // `get_stock_quote` is absent from the registry instead of
+        // failing every invoke with an auth error.
+        if cfgs.stock.api_key.trim().is_empty() {
+            return Err(
+                "[agents.stock] is compiled in (stock-agent) but no api_key is \
+                     configured — set STOCK_API_KEY or [agents.stock].api_key; \
+                     get_stock_quote stays unregistered"
+                    .into(),
+            );
+        }
         Ok(Box::new(StockAgent::with_shared_pool(
             pool.public(),
             cfgs.stock.clone(),
@@ -242,12 +409,14 @@ impl Agent for StockAgent {
     }
 
     fn description(&self) -> &str {
-        "Cours actuel d'un ticker boursier via Stooq. \
-         Accepte un ticker (AAPL, NVDA, ATO.PA, MC.PA) ou un nom de société \
-         courant (Atos, LVMH, Sanofi, Airbus, Apple, Microsoft, …). \
-         Aucune clé d'API. La résolution multi-bourse essaie `.US`, `.PA`, `.L`, \
-         `.DE`, `.MI` quand l'utilisateur ne précise pas l'échange. \
-         Use for 'cours de Atos', 'LVMH cours', 'AAPL stock price', 'prix action BNP'. \
+        "Cours actuel d'un ticker boursier ou d'un indice majeur via Twelve Data. \
+         Accepte un ticker (AAPL, NVDA, ATO.PA, MC.PA), un nom de société courant \
+         (Atos, LVMH, Sanofi, Airbus, Apple, Microsoft, …) ou un indice \
+         (CAC 40, S&P 500, DAX, NASDAQ, DOW JONES, FTSE 100, NIKKEI 225, \
+         STOXX 50, IBEX 35, HANG SENG, Swiss Market). \
+         Réponses mises en cache 60 s ; quota local 8 req/min. \
+         Use for 'cours de Atos', 'LVMH cours', 'AAPL stock price', 'CAC 40', \
+         'prix action BNP', 'cours du S&P 500'. \
          Pass `ticker` (required)."
     }
 
@@ -257,8 +426,8 @@ impl Agent for StockAgent {
             "properties": {
                 "ticker": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9 .'\\-]{1,40}$",
-                    "description": "Ticker symbol (e.g. 'AAPL', 'ATO.PA', 'MC.PA') or a common company name (e.g. 'Atos', 'LVMH', 'Apple'). When a name resolves via the built-in shortcut table, the agent uses the correct exchange on the first try."
+                    "pattern": "^[A-Za-z0-9 .'\\-^&]{1,40}$",
+                    "description": "Ticker symbol (e.g. 'AAPL', 'ATO.PA', 'MC.PA'), a common company name (e.g. 'Atos', 'LVMH', 'Apple'), or a major index (e.g. 'CAC 40', 'S&P 500', '^FCHI', '^GSPC'). When a name resolves via the built-in tables, the agent uses the correct symbol on the first try."
                 }
             },
             "required": ["ticker"],
@@ -269,34 +438,42 @@ impl Agent for StockAgent {
     async fn invoke(&self, _ctx: &UserContext, args: Value) -> Result<String, AgentError> {
         let req = parse_args(&args)?;
 
-        let resolved_input = if let Some(known) = resolve_known_company(&req.ticker) {
+        let resolved = if let Some(known) = resolve_known_company(&req.ticker) {
             known.to_string()
         } else {
             normalise_ticker(&req.ticker)
         };
 
-        let tried_ref = tried_symbols(&resolved_input);
-        let (body, resolved_ticker) = fetch_with_fallback(&self.egress, &resolved_input).await?;
-        let payload = parse_stooq_csv(&body, &resolved_ticker)?;
+        // 60 s response cache keyed on the normalised symbol — the
+        // duplicate asks of a busy chat conversation never leave the
+        // process.
+        if let Some(hit) = self.state.lock().await.cache_get(&resolved) {
+            return Ok(hit);
+        }
+        // Local token bucket first: a burst fails here instead of
+        // burning upstream quota.
+        self.state.lock().await.try_acquire()?;
 
-        Ok(serde_json::to_string(&json!({
+        let tried = tried_symbols(&resolved);
+        let payload = fetch_with_fallback(&self.egress, &self.cfg, &tried).await?;
+
+        let out = serde_json::to_string(&json!({
             "ok": true,
             "data": payload,
-            "source": "stooq",
-            "tried": tried_ref,
+            "source": "twelvedata",
+            "tried": tried,
             "fetched_at": chrono::Utc::now().to_rfc3339(),
         }))
-        .expect("json encode"))
+        .expect("json encode");
+        self.state.lock().await.cache_put(resolved, out.clone());
+        Ok(out)
     }
 }
 
 /// Look the user input up in the static [`KNOWN_COMPANIES`] table.
-/// Returns the canonical Stooq ticker when a match is found (with
-/// the right exchange already attached), `None` otherwise.
-///
-/// Matching is case-insensitive, ignores leading/trailing whitespace,
-/// and collapses multiple internal whitespace runs into a single
-/// space so "BNP  Paribas" and "BNP Paribas" both resolve.
+/// Returns the canonical ticker when a match is found, `None`
+/// otherwise. US listings lose their legacy `.US` suffix — Twelve
+/// Data resolves them on the bare ticker.
 fn resolve_known_company(input: &str) -> Option<&'static str> {
     let normalised = collapse_whitespace(input.trim());
     if normalised.is_empty() {
@@ -304,7 +481,7 @@ fn resolve_known_company(input: &str) -> Option<&'static str> {
     }
     for (name, ticker) in KNOWN_COMPANIES {
         if name.eq_ignore_ascii_case(&normalised) {
-            return Some(ticker);
+            return Some(ticker.strip_suffix(".US").unwrap_or(ticker));
         }
     }
     None
@@ -327,16 +504,56 @@ fn collapse_whitespace(s: &str) -> String {
     out.trim_end().to_string()
 }
 
-/// Uppercase + ensure an exchange suffix. Bare `AAPL` becomes
-/// `AAPL.US`. Tickers that already carry a suffix (`AIR.PA`,
-/// `MC.PA`, `SAP.DE`, …) pass through untouched.
+/// Index alias lookup ("cac 40" → `^FCHI`). Case-insensitive against
+/// the lowercase alias table.
+fn resolve_index_alias(upper: &str) -> Option<&'static str> {
+    KNOWN_INDICES
+        .iter()
+        .find(|(alias, _)| (*alias).eq_ignore_ascii_case(upper))
+        .map(|(_, sym)| *sym)
+}
+
+/// Uppercase + normalise: caret-prefixed index symbols pass through;
+/// index aliases resolve to their canonical symbol; bare US tickers
+/// and exchange-suffixed international tickers pass through unchanged
+/// (Twelve Data resolves a bare ticker to its primary listing — no
+/// `.US` is appended, unlike the legacy Stooq backend).
 fn normalise_ticker(raw: &str) -> String {
-    let upper = raw.trim().to_ascii_uppercase();
-    if upper.contains('.') {
-        upper
-    } else {
-        format!("{upper}.{DEFAULT_EXCHANGE}")
+    let collapsed = collapse_whitespace(raw.trim());
+    let upper = collapsed.to_ascii_uppercase();
+    if upper.starts_with('^') {
+        return upper;
     }
+    if let Some(sym) = resolve_index_alias(&upper) {
+        return (*sym).to_string();
+    }
+    upper
+}
+
+/// Alternate spellings retried when the canonical symbol misses.
+fn index_fallbacks(symbol: &str) -> Option<&'static [&'static str]> {
+    INDEX_FALLBACKS
+        .iter()
+        .find(|(s, _)| *s == symbol)
+        .map(|(_, f)| *f)
+}
+
+/// The symbols the agent will (or did) try, in order: the resolved
+/// symbol first, then the index fallbacks when it is a known index.
+/// Equities are a single attempt — Twelve Data resolves bare tickers
+/// to their primary listing and suffixes pin the exchange, so the
+/// legacy multi-exchange chain does not apply.
+fn tried_symbols(resolved: &str) -> Vec<String> {
+    let mut tried = vec![resolved.to_string()];
+    if let Some(fallbacks) = index_fallbacks(resolved) {
+        for fb in fallbacks {
+            let fb = (*fb).to_string();
+            if !tried.contains(&fb) {
+                tried.push(fb);
+            }
+        }
+    }
+    tried
 }
 
 fn url_encode(s: &str) -> String {
@@ -352,90 +569,58 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-/// Return the list of Stooq tickers the agent will (or did) try, in
-/// order. The first entry is the implied/explicit exchange
-/// (`.US` for bare tickers, `.XX` for already-suffixed ones). The
-/// remaining entries are the common European exchanges in
-/// priority order, followed by `.US` if it wasn't the implied
-/// primary. Surfaced back to the caller so the LLM sees what we
-/// searched for on `AgentFailed`.
-fn tried_symbols(resolved: &str) -> Vec<String> {
-    let root = resolved.split('.').next().unwrap_or(resolved);
-    let implied = resolved
-        .rsplit_once('.')
-        .map(|(_, s)| s.to_ascii_uppercase())
-        .unwrap_or_else(|| DEFAULT_EXCHANGE.to_string());
-
-    let mut order: Vec<String> = Vec::with_capacity(1 + FALLBACK_EXCHANGES.len() + 1);
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-    let push =
-        |order: &mut Vec<String>, seen: &mut std::collections::HashSet<String>, ex: String| {
-            if seen.insert(ex.clone()) {
-                order.push(ex);
-            }
-        };
-
-    push(&mut order, &mut seen, implied);
-    for ex in FALLBACK_EXCHANGES {
-        push(&mut order, &mut seen, (*ex).to_string());
-    }
-    // Always include `.US` last so an explicit-suffix request
-    // (`ATO.PA`) also tries the US OTC listing if the primary
-    // exchange has no data. Bare-ticker requests already had
-    // `.US` as the implicit primary; the dedup gate skips the
-    // duplicate here.
-    push(&mut order, &mut seen, DEFAULT_EXCHANGE.to_string());
-
-    order
-        .iter()
-        .map(|suffix| format!("{root}.{suffix}"))
-        .collect()
-}
-
-/// HTTP the resolved ticker, falling back to other exchanges if the
-/// primary returns no data. Returns the body **and** the ticker that
-/// actually produced it (so the CSV parser's exchange field reflects
-/// what matched).
+/// Fetch every symbol in order, advancing on no-data. Returns the
+/// structured payload of the first hit; a hard failure (auth, rate
+/// limit, transport) surfaces immediately — retrying other symbols
+/// would only burn quota.
 async fn fetch_with_fallback(
     egress: &EgressClient,
-    resolved: &str,
-) -> Result<(String, String), AgentError> {
+    cfg: &StockAgentConfig,
+    tried: &[String],
+) -> Result<Value, AgentError> {
     let mut last_err: Option<AgentError> = None;
-    for ticker in tried_symbols(resolved) {
-        let url = format!(
-            "https://stooq.com/q/l/?s={}&f=sd2t2ohlcv&h&e=csv",
-            url_encode(&ticker)
-        );
-        match fetch_csv(egress, &url).await {
-            Ok(body) if !is_no_data(&body) => return Ok((body, ticker)),
-            Ok(_) => {
-                // `N/D`, empty, or HTML error page — the symbol
-                // doesn't have data on this exchange; try the next
-                // one.
-                continue;
-            }
-            Err(e) => last_err = Some(e),
+    for symbol in tried {
+        match fetch_twelvedata(egress, cfg, symbol).await {
+            Ok(Some(body)) => match parse_twelvedata_quote(&body, symbol) {
+                Ok(payload) => return Ok(payload),
+                Err(e) => last_err = Some(e),
+            },
+            // Upstream signalled "no data for this symbol" — advance.
+            Ok(None) => {}
+            Err(e) => return Err(e),
         }
     }
-    // Every attempt either returned no data or failed. Surface the
-    // upstream error when we have one, otherwise the "no data"
-    // shape with the full tried-symbol list so the LLM can suggest
-    // an explicit ticker.
     if let Some(e) = last_err {
         return Err(e);
     }
-    let tried = tried_symbols(resolved).join(", ");
     Err(AgentError::AgentFailed(format!(
-        "no data for ticker (Stooq returned no data for any of: {tried}. \
-         Try an explicit ticker like `ATO.PA` for Euronext Paris, `MC.PA` for LVMH, etc.)"
+        "no data for ticker (Twelve Data returned no data for any of: {}. \
+         Try an explicit ticker like `AAPL` or `ATO.PA`, or an index name \
+         like `CAC 40`, `S&P 500`.)",
+        tried.join(", ")
     )))
 }
 
-async fn fetch_csv(egress: &EgressClient, url: &str) -> Result<String, AgentError> {
+/// Fetch one symbol. `Ok(Some(body))` = HTTP 2xx with a JSON body
+/// (the caller's parser decides quote vs malformed); `Ok(None)` =
+/// upstream signalled "no data for this symbol" (HTTP 400 with a
+/// symbol-shaped message, or a `status: "error"` body); `Err` = hard
+/// failure (transport, 401/403 auth, 429 rate limit, unexpected
+/// status).
+async fn fetch_twelvedata(
+    egress: &EgressClient,
+    cfg: &StockAgentConfig,
+    symbol: &str,
+) -> Result<Option<Value>, AgentError> {
+    let base = cfg.base_url.trim_end_matches('/');
+    let url = format!(
+        "{base}/quote?symbol={}&apikey={}",
+        url_encode(symbol),
+        url_encode(cfg.api_key.trim()),
+    );
     let resp = egress
         .inner()
-        .get(url)
+        .get(&url)
         .header(
             reqwest::header::USER_AGENT,
             egress.config().user_agent.clone(),
@@ -444,8 +629,28 @@ async fn fetch_csv(egress: &EgressClient, url: &str) -> Result<String, AgentErro
         .await
         .map_err(|e| AgentError::AgentFailed(format!("upstream connect/read failed: {e}")))?;
     let status = resp.status();
+    let retry_after = resp
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(AgentError::RateLimited {
+            hint: match retry_after {
+                Some(secs) => format!("upstream 429; Retry-After: {secs}s"),
+                None => "upstream 429 (Twelve Data quota); retry later".to_string(),
+            },
+        });
+    }
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
+        // Twelve Data signals an unknown symbol with HTTP 400 and a
+        // symbol-shaped message — that is a recoverable no-data, not
+        // a hard failure: the fallback chain advances. Auth failures
+        // (401/403) and everything else surface with the status.
+        if status.as_u16() == 400 && body.to_ascii_lowercase().contains("symbol") {
+            return Ok(None);
+        }
         return Err(AgentError::Upstream {
             status: status.as_u16(),
             body: truncate(&body, 2048),
@@ -461,136 +666,118 @@ async fn fetch_csv(egress: &EgressClient, url: &str) -> Result<String, AgentErro
             bytes.len()
         )));
     }
-    String::from_utf8(bytes.to_vec())
-        .map_err(|e| AgentError::AgentFailed(format!("upstream returned non-UTF-8 body: {e}")))
+    let body: Value = serde_json::from_slice(&bytes)
+        .map_err(|e| AgentError::AgentFailed(format!("upstream returned non-JSON body: {e}")))?;
+    // A 2xx body can still carry `status: "error"` — treat it as
+    // no-data so the fallback chain advances.
+    if body.get("status").and_then(Value::as_str) == Some("error") {
+        return Ok(None);
+    }
+    Ok(Some(body))
 }
 
-/// True when the body is *not* a Stooq CSV quote: empty, the `N/D`
-/// sentinel, or any non-CSV payload (HTML error page, Cloudflare
-/// bot challenge, …). The HTML case is the one the original
-/// implementation missed — Cloudflare's challenge page is a valid
-/// 200 response with `<html>…</html>` content that the old
-/// `is_no_data` would have happily handed to the CSV parser, where
-/// it would then fail with a misleading "row width mismatch"
-/// message instead of letting the fallback move on.
-fn is_no_data(body: &str) -> bool {
-    let body = body.trim();
-    if body.is_empty() {
-        return true;
-    }
-    let first_line = body.lines().next().unwrap_or("");
-    // Single-line `N/D` — Stooq's documented "no data" sentinel.
-    if body.lines().count() == 1 && first_line.starts_with("N/D") {
-        return true;
-    }
-    // Real Stooq CSV data starts with the `Symbol,Date,Time,…`
-    // header. Anything else is treated as no data so the
-    // multi-exchange fallback can keep going.
-    if !first_line.starts_with("Symbol,") {
-        return true;
-    }
-    false
-}
-
-/// Parse the two-row Stooq CSV. Returns the structured payload or a
-/// clear error for the "no data" cases.
-fn parse_stooq_csv(body: &str, requested: &str) -> Result<Value, AgentError> {
-    let body = body.trim();
-    if body.is_empty() {
+/// Map a Twelve Data `/quote` success body onto the agent's public
+/// JSON contract (unchanged from the Stooq backend):
+/// `{ticker,exchange,price,open,high,low,close_prev,volume,as_of,as_of_time}`.
+///
+/// Twelve Data returns prices as strings; `price` is present on live
+/// quotes while `close` is the documented field — either satisfies
+/// the contract. A body without a price is a no-data signal (the
+/// endpoint answered, but there is no quote to show).
+fn parse_twelvedata_quote(body: &Value, requested: &str) -> Result<Value, AgentError> {
+    let price_raw = body
+        .get("price")
+        .or_else(|| body.get("close"))
+        .and_then(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            other => other.as_f64().map(|n| n.to_string()),
+        });
+    let Some(price_str) = price_raw else {
         return Err(AgentError::AgentFailed(format!(
-            "no data for ticker `{requested}` (empty response — check the symbol or add an \
-             exchange suffix like `.US` or `.PA`)"
+            "no data for ticker `{requested}` (Twelve Data answered without a price)"
         )));
-    }
-    if body.lines().count() == 1 && body.starts_with("N/D") {
+    };
+    let price = parse_f64(&price_str);
+    if price.is_none() {
         return Err(AgentError::AgentFailed(format!(
-            "no data for ticker `{requested}` (Stooq returned `N/D`)"
+            "no data for ticker `{requested}` (unparseable price `{price_str}`)"
         )));
     }
 
-    let mut lines = body.lines();
-    let header = lines
-        .next()
-        .ok_or_else(|| AgentError::AgentFailed("empty CSV body".into()))?;
-    let data = lines
-        .next()
-        .ok_or_else(|| AgentError::AgentFailed("CSV missing data row".into()))?;
-    if lines.next().is_some() {
-        return Err(AgentError::AgentFailed(
-            "CSV has more than 2 rows; refusing to parse".into(),
-        ));
-    }
-
-    let headers: Vec<&str> = header.split(',').map(|s| s.trim()).collect();
-    let values: Vec<&str> = data.split(',').map(|s| s.trim()).collect();
-    if headers.len() != values.len() {
-        return Err(AgentError::AgentFailed(format!(
-            "CSV row width mismatch: header has {} columns, data has {}",
-            headers.len(),
-            values.len()
-        )));
-    }
-
-    let mut by_name: std::collections::HashMap<&str, &str> =
-        std::collections::HashMap::with_capacity(headers.len());
-    for (h, v) in headers.iter().zip(values.iter()) {
-        by_name.insert(h, v);
-    }
-
-    let symbol = by_name
-        .get("Symbol")
-        .copied()
-        .unwrap_or(requested)
-        .to_string();
-    let date = by_name.get("Date").copied().unwrap_or("").to_string();
-    let time = by_name.get("Time").copied().unwrap_or("").to_string();
-
-    let exchange = symbol
-        .rsplit_once('.')
-        .map(|(_, suffix)| suffix.to_string())
-        .unwrap_or_default();
-
-    let open = parse_price(by_name.get("Open").copied());
-    let high = parse_price(by_name.get("High").copied());
-    let low = parse_price(by_name.get("Low").copied());
-    let close = parse_price(by_name.get("Close").copied());
-    let volume = parse_int(by_name.get("Volume").copied());
+    // `datetime` carries "YYYY-MM-DD" or "YYYY-MM-DD HH:MM:SS"; when
+    // absent the unix `timestamp` (bar open, UTC) is the fallback.
+    let datetime = body.get("datetime").and_then(Value::as_str).unwrap_or("");
+    let (as_of, as_of_time) = split_datetime(datetime).unwrap_or_else(|| {
+        body.get("timestamp")
+            .and_then(Value::as_i64)
+            .and_then(|ts| {
+                chrono::DateTime::from_timestamp(ts, 0).map(|dt| {
+                    (
+                        dt.format("%Y-%m-%d").to_string(),
+                        dt.format("%H:%M:%S").to_string(),
+                    )
+                })
+            })
+            .unwrap_or_default()
+    });
 
     Ok(json!({
-        "ticker": symbol,
-        "exchange": exchange,
-        "price": close,
-        "open": open,
-        "high": high,
-        "low": low,
-        "close_prev": close,
-        "volume": volume,
-        "as_of": date,
-        "as_of_time": time,
+        "ticker": body.get("symbol").and_then(Value::as_str).unwrap_or(requested),
+        "exchange": body.get("exchange").and_then(Value::as_str).unwrap_or(""),
+        "price": price,
+        "open": body.get("open").and_then(Value::as_str).and_then(parse_f64_str),
+        "high": body.get("high").and_then(Value::as_str).and_then(parse_f64_str),
+        "low": body.get("low").and_then(Value::as_str).and_then(parse_f64_str),
+        "close_prev": body.get("previous_close").and_then(Value::as_str).and_then(parse_f64_str),
+        "volume": body.get("volume").and_then(|v| match v {
+            Value::String(s) => s.parse::<i64>().ok(),
+            other => other.as_i64(),
+        }),
+        "as_of": as_of,
+        "as_of_time": as_of_time,
     }))
 }
 
-fn parse_price(s: Option<&str>) -> Value {
-    match s {
-        Some(v) if v == "-" || v.is_empty() => Value::Null,
-        Some(v) => v
-            .parse::<f64>()
-            .map(|n| json!(round4(n)))
-            .unwrap_or(Value::Null),
-        None => Value::Null,
+/// Split a Twelve Data `datetime` ("YYYY-MM-DD" or
+/// "YYYY-MM-DD HH:MM:SS", space or `T` separated) into the contract's
+/// `as_of` / `as_of_time` pair.
+fn split_datetime(s: &str) -> Option<(String, String)> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
     }
+    let (date, time) = match s.split_once([' ', 'T']) {
+        Some((d, t)) => (d, Some(t)),
+        None => (s, None),
+    };
+    Some((date.to_string(), time.unwrap_or("").to_string()))
 }
 
-fn parse_int(s: Option<&str>) -> Value {
-    match s {
-        Some(v) if v == "-" || v.is_empty() => Value::Null,
-        Some(v) => v.parse::<i64>().map(|n| json!(n)).unwrap_or(Value::Null),
-        None => Value::Null,
+fn parse_f64(s: &str) -> Option<Value> {
+    parse_f64_str(s).map(|v| json!(v))
+}
+
+fn parse_f64_str(s: &str) -> Option<f64> {
+    let s = s.trim();
+    if s.is_empty() || s == "-" {
+        return None;
     }
+    s.parse::<f64>().ok().map(round4)
 }
 
 fn round4(v: f64) -> f64 {
     (v * 10_000.0).round() / 10_000.0
+}
+
+fn truncate(s: &str, max_chars: usize) -> String {
+    if s.len() <= max_chars {
+        return s.to_string();
+    }
+    let mut end = max_chars;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
 }
 
 #[derive(Debug)]
@@ -615,7 +802,8 @@ fn parse_args(args: &Value) -> Result<ParsedArgs, AgentError> {
     }
     // The schema pattern is wider than the runtime check so the
     // table-driven company-name lookup can fire on inputs like
-    // "BNP Paribas". The runtime gate is the actual contract.
+    // "BNP Paribas". The runtime gate is the actual contract. `^`
+    // covers canonical index symbols, `&` the "S&P 500" spelling.
     if ticker.len() > 40 {
         return Err(AgentError::InvalidArguments(format!(
             "`ticker` must be at most 40 characters (got {})",
@@ -623,26 +811,16 @@ fn parse_args(args: &Value) -> Result<ParsedArgs, AgentError> {
         )));
     }
     for ch in ticker.chars() {
-        let ok = ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '.' | '-' | '\'' | '/');
+        let ok =
+            ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '.' | '-' | '\'' | '/' | '^' | '&');
         if !ok {
             return Err(AgentError::InvalidArguments(format!(
                 "`ticker` contains an unsupported character `{ch}`; allowed: \
-                 letters, digits, space, `.`, `-`, `'`, `/`"
+                 letters, digits, space, `.`, `-`, `'`, `/`, `^`, `&`"
             )));
         }
     }
     Ok(ParsedArgs { ticker })
-}
-
-fn truncate(s: &str, max_chars: usize) -> String {
-    if s.len() <= max_chars {
-        return s.to_string();
-    }
-    let mut end = max_chars;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    s[..end].to_string()
 }
 
 #[cfg(test)]
@@ -650,16 +828,108 @@ mod tests {
     use super::*;
     use crate::agents::UserContext;
     use serde_json::json;
+    use std::io::{Read, Write};
 
-    /// Build a fresh `UserContext` for tests that ignore
-    /// credentials. Mirrors `UserContext::for_tests` without
-    /// bringing the helper into the agent's public API.
+    /// Build a fresh `UserContext` for tests that ignore credentials.
     fn test_ctx() -> UserContext {
         UserContext::for_tests(
             uuid::Uuid::new_v4(),
             std::sync::Arc::new(crate::ServiceRegistry::empty()),
         )
     }
+
+    /// Minimal loopback HTTP stub: serves canned responses keyed by
+    /// the percent-decoded `symbol=` query parameter. The handler
+    /// returns `(status, extra headers, body)`. Runs on a plain
+    /// thread — the egress client speaks real HTTP to it.
+    fn spawn_stub(
+        handler: impl Fn(&str) -> (u16, Vec<(String, String)>, String) + Send + 'static,
+    ) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let raw_symbol = req
+                    .split("symbol=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .unwrap_or("");
+                let symbol = percent_decode(raw_symbol);
+                let (status, headers, body) = handler(&symbol);
+                let reason = if status == 200 { "OK" } else { "Error" };
+                let mut resp = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                for (k, v) in &headers {
+                    resp.push_str(&format!("{k}: {v}\r\n"));
+                }
+                resp.push_str("\r\n");
+                resp.push_str(&body);
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    fn percent_decode(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                if let Ok(b) = u8::from_str_radix(hex, 16) {
+                    out.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).to_string()
+    }
+
+    /// A `/quote` success body shaped exactly like the documented
+    /// Twelve Data response (prices as strings, unix timestamp).
+    fn quote_body(symbol: &str) -> Value {
+        json!({
+            "symbol": symbol,
+            "name": "Test Corp",
+            "exchange": "NASDAQ",
+            "mic_code": "XNAS",
+            "currency": "USD",
+            "datetime": "2021-09-16 15:59:00",
+            "timestamp": 1631772000i64,
+            "open": "148.44000",
+            "high": "148.96840",
+            "low": "147.22099",
+            "close": "148.85001",
+            "price": "148.85001",
+            "volume": "67903927",
+            "previous_close": "149.09000",
+            "change": "-0.23999",
+            "percent_change": "-0.16097",
+            "is_market_open": false
+        })
+    }
+
+    fn agent_on(port: u16, rpm: u32) -> StockAgent {
+        StockAgent::from_config(StockAgentConfig {
+            timeout_ms: 2_000,
+            api_key: "test-key".to_string(),
+            base_url: format!("http://127.0.0.1:{port}"),
+            requests_per_minute: rpm,
+        })
+    }
+
+    // -- schema / identity ------------------------------------------------
 
     #[test]
     fn name_and_schema_are_stable() {
@@ -673,226 +943,452 @@ mod tests {
                 .unwrap()
                 .contains(&json!("ticker"))
         );
+        // The pattern's character class must cover the caret of
+        // canonical index symbols and the `&` of "S&P 500" (the
+        // functional gate is `parse_args`, tested below).
+        let pattern = schema["properties"]["ticker"]["pattern"].as_str().unwrap();
+        assert!(pattern.contains('^'), "pattern must allow `^`: {pattern}");
+        assert!(pattern.contains('&'), "pattern must allow `&`: {pattern}");
+    }
+
+    // -- parse_twelvedata_quote -------------------------------------------
+
+    #[test]
+    fn parse_twelvedata_quote_happy_equity() {
+        let parsed = parse_twelvedata_quote(&quote_body("AAPL"), "AAPL").expect("parse");
+        assert_eq!(parsed["ticker"], "AAPL");
+        assert_eq!(parsed["exchange"], "NASDAQ");
+        assert_eq!(parsed["price"], 148.85);
+        assert_eq!(parsed["open"], 148.44);
+        assert_eq!(parsed["high"], 148.9684);
+        assert_eq!(parsed["low"], 147.221);
+        assert_eq!(parsed["close_prev"], 149.09);
+        assert_eq!(parsed["volume"], 67_903_927);
+        assert_eq!(parsed["as_of"], "2021-09-16");
+        assert_eq!(parsed["as_of_time"], "15:59:00");
     }
 
     #[test]
-    fn normalise_appends_us_when_no_suffix() {
-        assert_eq!(normalise_ticker("AAPL"), "AAPL.US");
-        assert_eq!(normalise_ticker("nvda"), "NVDA.US");
-        assert_eq!(normalise_ticker("  msft  "), "MSFT.US");
+    fn parse_twelvedata_quote_happy_index_without_volume() {
+        // Indices often answer without a volume field — the contract
+        // keeps it null instead of failing.
+        let mut body = quote_body("^FCHI");
+        body["exchange"] = json!("Euronext Paris");
+        body.as_object_mut().unwrap().remove("volume");
+        let parsed = parse_twelvedata_quote(&body, "^FCHI").expect("parse");
+        assert_eq!(parsed["ticker"], "^FCHI");
+        assert_eq!(parsed["exchange"], "Euronext Paris");
+        assert!(parsed["volume"].is_null());
+        assert_eq!(parsed["price"], 148.85);
     }
 
     #[test]
-    fn normalise_preserves_existing_suffix() {
-        assert_eq!(normalise_ticker("AIR.PA"), "AIR.PA");
+    fn parse_twelvedata_quote_missing_price_is_no_data() {
+        let mut body = quote_body("ZZZZ");
+        body.as_object_mut().unwrap().remove("price");
+        body.as_object_mut().unwrap().remove("close");
+        let err = parse_twelvedata_quote(&body, "ZZZZ").unwrap_err();
+        match err {
+            AgentError::AgentFailed(msg) => {
+                assert!(msg.contains("no data for ticker"), "{msg}");
+                assert!(msg.contains("ZZZZ"), "{msg}");
+            }
+            other => panic!("expected AgentFailed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_twelvedata_quote_date_only_datetime() {
+        // Daily bars answer with a date-only `datetime` — `as_of_time`
+        // stays empty rather than inventing one.
+        let mut body = quote_body("AAPL");
+        body["datetime"] = json!("2021-09-16");
+        let parsed = parse_twelvedata_quote(&body, "AAPL").expect("parse");
+        assert_eq!(parsed["as_of"], "2021-09-16");
+        assert_eq!(parsed["as_of_time"], "");
+    }
+
+    #[test]
+    fn parse_twelvedata_quote_falls_back_to_timestamp() {
+        let mut body = quote_body("AAPL");
+        body.as_object_mut().unwrap().remove("datetime");
+        let parsed = parse_twelvedata_quote(&body, "AAPL").expect("parse");
+        // 1631772000 = 2021-09-16T06:00:00Z.
+        assert_eq!(parsed["as_of"], "2021-09-16");
+        assert_eq!(parsed["as_of_time"], "06:00:00");
+    }
+
+    #[test]
+    fn split_datetime_handles_space_and_t_separators() {
+        assert_eq!(
+            split_datetime("2021-09-16 15:59:00"),
+            Some(("2021-09-16".into(), "15:59:00".into()))
+        );
+        assert_eq!(
+            split_datetime("2021-09-16T15:59:00"),
+            Some(("2021-09-16".into(), "15:59:00".into()))
+        );
+        assert_eq!(
+            split_datetime("2021-09-16"),
+            Some(("2021-09-16".into(), "".into()))
+        );
+        assert_eq!(split_datetime(""), None);
+    }
+
+    // -- ticker normalisation ---------------------------------------------
+
+    #[test]
+    fn normalise_ticker_generalized_for_indices() {
+        // Canonical caret symbols pass through (uppercased).
+        assert_eq!(normalise_ticker("^FCHI"), "^FCHI");
+        assert_eq!(normalise_ticker("  ^gspc "), "^GSPC");
+        // Aliases in either spelling.
+        assert_eq!(normalise_ticker("cac 40"), "^FCHI");
+        assert_eq!(normalise_ticker("CAC40"), "^FCHI");
+        assert_eq!(normalise_ticker("S&P 500"), "^GSPC");
+        assert_eq!(normalise_ticker("DAX"), "^GDAXI");
+        assert_eq!(normalise_ticker("hang seng"), "^HSI");
+        // Equities: bare US tickers stay bare (Twelve Data resolves
+        // the primary listing — no `.US` is appended any more).
+        assert_eq!(normalise_ticker("AAPL"), "AAPL");
+        assert_eq!(normalise_ticker("nvda"), "NVDA");
+        // Exchange-suffixed international tickers pass through.
+        assert_eq!(normalise_ticker("ATO.PA"), "ATO.PA");
         assert_eq!(normalise_ticker("mc.pa"), "MC.PA");
-        assert_eq!(normalise_ticker("SAP.DE"), "SAP.DE");
     }
 
     #[test]
-    fn resolve_known_company_handles_french_issuers() {
-        // The whole point of this fix. The user complaint was that
-        // "Atos" (a French company, Euronext Paris ticker `ATO`)
-        // failed because we appended `.US`. The shortcut resolves
-        // the name straight to `ATO.PA`.
+    fn resolve_known_company_strips_us_suffix() {
+        assert_eq!(resolve_known_company("Apple"), Some("AAPL"));
+        assert_eq!(resolve_known_company("Microsoft"), Some("MSFT"));
+        assert_eq!(resolve_known_company("NVIDIA"), Some("NVDA"));
+        // European listings keep their suffix.
         assert_eq!(resolve_known_company("Atos"), Some("ATO.PA"));
-        assert_eq!(resolve_known_company("atos"), Some("ATO.PA"));
-        assert_eq!(resolve_known_company("ATOS"), Some("ATO.PA"));
-        assert_eq!(resolve_known_company(" Atos "), Some("ATO.PA"));
-        // LVMH's Stooq ticker is `MC.PA` (Moët-Chandon alias).
         assert_eq!(resolve_known_company("LVMH"), Some("MC.PA"));
-        assert_eq!(resolve_known_company("lvmh"), Some("MC.PA"));
         assert_eq!(resolve_known_company("L'Oréal"), Some("OR.PA"));
-        assert_eq!(resolve_known_company("loreal"), Some("OR.PA"));
-        assert_eq!(resolve_known_company("L'Oreal"), Some("OR.PA"));
-    }
-
-    #[test]
-    fn resolve_known_company_handles_us_big_tech() {
-        assert_eq!(resolve_known_company("Apple"), Some("AAPL.US"));
-        assert_eq!(resolve_known_company("Apple"), Some("AAPL.US"));
-        assert_eq!(resolve_known_company("microsoft"), Some("MSFT.US"));
-        assert_eq!(resolve_known_company("NVIDIA"), Some("NVDA.US"));
-        assert_eq!(resolve_known_company("Alphabet"), Some("GOOGL.US"));
-    }
-
-    #[test]
-    fn resolve_known_company_returns_none_for_unknown_names() {
-        // The shortcut is a hint, not a gate — unknowns fall
-        // through to the normal ticker codepath and the
-        // multi-exchange fallback.
         assert_eq!(resolve_known_company("NonsenseCorp"), None);
         assert_eq!(resolve_known_company(""), None);
-        assert_eq!(resolve_known_company("   "), None);
     }
 
     #[test]
-    fn collapse_whitespace_handles_multiple_internal_spaces() {
-        assert_eq!(collapse_whitespace("BNP Paribas"), "BNP Paribas");
-        assert_eq!(collapse_whitespace("BNP  Paribas"), "BNP Paribas");
-        assert_eq!(collapse_whitespace("  BNP   Paribas  "), "BNP Paribas");
-        assert_eq!(collapse_whitespace("LVMH"), "LVMH");
-        assert_eq!(collapse_whitespace(" L'Oreal "), "L'Oreal");
+    fn tried_symbols_appends_index_fallbacks_only() {
+        let tried = tried_symbols("^FCHI");
+        assert_eq!(tried, vec!["^FCHI", "CAC 40", "CAC40"]);
+        // Equities are a single attempt.
+        assert_eq!(tried_symbols("AAPL"), vec!["AAPL"]);
+        assert_eq!(tried_symbols("ATO.PA"), vec!["ATO.PA"]);
+        // A non-canonical symbol with no fallback entry: single.
+        assert_eq!(tried_symbols("^ZZZZ"), vec!["^ZZZZ"]);
+    }
+
+    // -- HTTP classification (loopback stub) --------------------------------
+
+    #[test]
+    fn fetch_classifies_unknown_symbol_as_no_data() {
+        let port = spawn_stub(|_sym| {
+            (
+                400,
+                vec![],
+                r#"{"status":"error","code":400,"message":"Symbol not found: ZZZZ"}"#.to_string(),
+            )
+        });
+        let cfg = StockAgentConfig {
+            api_key: "k".into(),
+            base_url: format!("http://127.0.0.1:{port}"),
+            ..Default::default()
+        };
+        let egress = EgressClient::new(egress_config_for(&cfg));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let out = rt.block_on(fetch_twelvedata(&egress, &cfg, "ZZZZ"));
+        assert!(matches!(out, Ok(None)), "expected Ok(None), got {out:?}");
     }
 
     #[test]
-    fn tried_symbols_explicit_pa_lists_pa_first_then_rest() {
-        let tried = tried_symbols("ATO.PA");
-        assert_eq!(tried[0], "ATO.PA");
-        assert!(tried.contains(&"ATO.L".to_string()));
-        assert!(tried.contains(&"ATO.DE".to_string()));
-        assert!(tried.contains(&"ATO.MI".to_string()));
+    fn fetch_classifies_error_status_body_as_no_data() {
+        let port =
+            spawn_stub(|_sym| (200, vec![], r#"{"status":"error","message":"nope"}"#.into()));
+        let cfg = StockAgentConfig {
+            api_key: "k".into(),
+            base_url: format!("http://127.0.0.1:{port}"),
+            ..Default::default()
+        };
+        let egress = EgressClient::new(egress_config_for(&cfg));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let out = rt.block_on(fetch_twelvedata(&egress, &cfg, "ZZZZ"));
+        assert!(matches!(out, Ok(None)), "expected Ok(None), got {out:?}");
+    }
+
+    #[test]
+    fn fetch_maps_auth_and_server_errors_to_upstream() {
+        for status in [401u16, 403, 500] {
+            let port = spawn_stub(move |_sym| {
+                (
+                    status,
+                    vec![],
+                    r#"{"status":"error","message":"boom"}"#.to_string(),
+                )
+            });
+            let cfg = StockAgentConfig {
+                api_key: "k".into(),
+                base_url: format!("http://127.0.0.1:{port}"),
+                ..Default::default()
+            };
+            let egress = EgressClient::new(egress_config_for(&cfg));
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let out = rt.block_on(fetch_twelvedata(&egress, &cfg, "AAPL"));
+            match out {
+                Err(AgentError::Upstream { status: s, .. }) => assert_eq!(s, status),
+                other => panic!("status {status}: expected Upstream, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn fetch_maps_429_with_retry_after_to_rate_limited() {
+        let port = spawn_stub(|_sym| {
+            (
+                429,
+                vec![("Retry-After".to_string(), "30".to_string())],
+                r#"{"status":"error","message":"Too many requests"}"#.to_string(),
+            )
+        });
+        let cfg = StockAgentConfig {
+            api_key: "k".into(),
+            base_url: format!("http://127.0.0.1:{port}"),
+            ..Default::default()
+        };
+        let egress = EgressClient::new(egress_config_for(&cfg));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let out = rt.block_on(fetch_twelvedata(&egress, &cfg, "AAPL"));
+        match out {
+            Err(AgentError::RateLimited { hint }) => {
+                assert!(hint.contains("30"), "hint must echo Retry-After: {hint}");
+            }
+            other => panic!("expected RateLimited, got {other:?}"),
+        }
+    }
+
+    // -- end-to-end invoke over the stub -----------------------------------
+
+    #[test]
+    fn loopback_stub_happy_path() {
+        let port = spawn_stub(|sym| {
+            assert_eq!(sym, "AAPL");
+            (200, vec![], quote_body("AAPL").to_string())
+        });
+        let agent = agent_on(port, 8);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let out = rt
+            .block_on(agent.invoke(&test_ctx(), json!({"ticker": "AAPL"})))
+            .expect("invoke");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["source"], "twelvedata");
+        assert_eq!(v["data"]["ticker"], "AAPL");
+        assert_eq!(v["data"]["price"], 148.85);
+        assert_eq!(v["tried"], json!(["AAPL"]));
+        assert!(v["fetched_at"].as_str().is_some());
+    }
+
+    #[test]
+    fn index_fallback_chain_advances_on_miss() {
+        // `^FCHI` answers 400-symbol-not-found; the alias spelling
+        // answers a real quote — the chain must advance and the
+        // payload must carry the hit.
+        let port = spawn_stub(|sym| match sym {
+            "^FCHI" => (
+                400,
+                vec![],
+                r#"{"status":"error","code":400,"message":"Symbol not found: ^FCHI"}"#.to_string(),
+            ),
+            "CAC 40" => (200, vec![], quote_body("CAC 40").to_string()),
+            _ => (
+                400,
+                vec![],
+                r#"{"status":"error","message":"Symbol not found"}"#.to_string(),
+            ),
+        });
+        let agent = agent_on(port, 8);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let out = rt
+            .block_on(agent.invoke(&test_ctx(), json!({"ticker": "CAC 40"})))
+            .expect("invoke");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["tried"], json!(["^FCHI", "CAC 40", "CAC40"]));
+        assert_eq!(v["data"]["ticker"], "CAC 40");
+    }
+
+    #[test]
+    fn all_symbols_missing_reports_the_tried_list() {
+        let port = spawn_stub(|_sym| {
+            (
+                400,
+                vec![],
+                r#"{"status":"error","message":"Symbol not found"}"#.to_string(),
+            )
+        });
+        let agent = agent_on(port, 8);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let err = rt
+            .block_on(agent.invoke(&test_ctx(), json!({"ticker": "ZZZZ"})))
+            .unwrap_err();
+        match err {
+            AgentError::AgentFailed(msg) => {
+                assert!(msg.contains("ZZZZ"), "{msg}");
+                assert!(msg.contains("no data for ticker"), "{msg}");
+            }
+            other => panic!("expected AgentFailed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn auth_failure_surfaces_immediately() {
+        let port = spawn_stub(|_sym| {
+            (
+                401,
+                vec![],
+                r#"{"status":"error","message":"Invalid API key"}"#.to_string(),
+            )
+        });
+        let agent = agent_on(port, 8);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let err = rt
+            .block_on(agent.invoke(&test_ctx(), json!({"ticker": "AAPL"})))
+            .unwrap_err();
         assert!(
-            tried.last().unwrap() == "ATO.US",
-            "US fallback should be last: {tried:?}"
+            matches!(err, AgentError::Upstream { status: 401, .. }),
+            "expected Upstream 401, got {err:?}"
         );
-        let mut seen = std::collections::HashSet::new();
-        for t in &tried {
-            assert!(seen.insert(t.clone()), "duplicate ticker {t} in {tried:?}");
-        }
     }
 
-    #[test]
-    fn tried_symbols_bare_lists_us_first_then_fallbacks() {
-        let tried = tried_symbols("ATOS");
-        assert_eq!(tried[0], "ATOS.US");
-        assert!(tried.contains(&"ATOS.PA".to_string()));
-        assert!(tried.contains(&"ATOS.L".to_string()));
-        assert!(tried.contains(&"ATOS.DE".to_string()));
-        assert!(tried.contains(&"ATOS.MI".to_string()));
-        assert_eq!(tried.len(), 1 + FALLBACK_EXCHANGES.len());
-    }
+    // -- local token bucket -------------------------------------------------
 
     #[test]
-    fn tried_symbols_for_us_already_suffixed_does_not_duplicate_us() {
-        let tried = tried_symbols("AAPL.US");
-        let count_us = tried.iter().filter(|t| t.ends_with(".US")).count();
-        assert_eq!(count_us, 1, "duplicate .US entry: {tried:?}");
-    }
-
-    #[test]
-    fn parse_stooq_csv_happy_path() {
-        let csv = "Symbol,Date,Time,Open,High,Low,Close,Volume\n\
-                   AAPL.US,2026-09-25,21:00:00,243.10,246.50,242.80,245.32,12345678\n";
-        let parsed = parse_stooq_csv(csv, "AAPL.US").expect("parse");
-        assert_eq!(parsed["ticker"], "AAPL.US");
-        assert_eq!(parsed["exchange"], "US");
-        assert_eq!(parsed["price"], 245.32);
-        assert_eq!(parsed["open"], 243.10);
-        assert_eq!(parsed["high"], 246.50);
-        assert_eq!(parsed["low"], 242.80);
-        assert_eq!(parsed["close_prev"], 245.32);
-        assert_eq!(parsed["volume"], 12_345_678);
-        assert_eq!(parsed["as_of"], "2026-09-25");
-        assert_eq!(parsed["as_of_time"], "21:00:00");
-    }
-
-    #[test]
-    fn parse_stooq_csv_european_ticker() {
-        // Atos on Euronext Paris — the row the user complaint was
-        // about. Confirms the CSV parser produces the right
-        // structured shape with `exchange` set to "PA".
-        let csv = "Symbol,Date,Time,Open,High,Low,Close,Volume\n\
-                   ATO.PA,2026-09-25,17:35:00,1.23,1.28,1.20,1.25,5000000\n";
-        let parsed = parse_stooq_csv(csv, "ATO.PA").expect("parse");
-        assert_eq!(parsed["ticker"], "ATO.PA");
-        assert_eq!(parsed["exchange"], "PA");
-        assert_eq!(parsed["price"], 1.25);
-    }
-
-    #[test]
-    fn parse_stooq_csv_handles_missing_fields() {
-        let csv = "Symbol,Date,Time,Open,High,Low,Close,Volume\n\
-                   XYZ.US,2026-09-25,-,-,-,-,-,-\n";
-        let parsed = parse_stooq_csv(csv, "XYZ.US").expect("parse");
-        assert!(parsed["price"].is_null());
-        assert!(parsed["open"].is_null());
-        assert!(parsed["high"].is_null());
-        assert!(parsed["volume"].is_null());
-    }
-
-    #[test]
-    fn parse_stooq_csv_empty_body_errors() {
-        let err = parse_stooq_csv("", "AAPL.US").unwrap_err();
+    fn limiter_burst_fails_before_touching_upstream() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits2 = Arc::clone(&hits);
+        let port = spawn_stub(move |_sym| {
+            hits2.fetch_add(1, Ordering::SeqCst);
+            (200, vec![], quote_body("AAPL").to_string())
+        });
+        // Budget of 1 req/min: the first (uncached) symbol burns the
+        // only token; the second distinct symbol fails locally.
+        let agent = agent_on(port, 1);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(agent.invoke(&test_ctx(), json!({"ticker": "AAPL"})))
+            .expect("first invoke");
+        let err = rt
+            .block_on(agent.invoke(&test_ctx(), json!({"ticker": "MSFT"})))
+            .unwrap_err();
         match err {
-            AgentError::AgentFailed(msg) => {
-                assert!(msg.contains("no data for ticker"));
-                assert!(msg.contains("AAPL.US"));
+            AgentError::RateLimited { hint } => {
+                assert!(hint.contains("1 req/min"), "{hint}");
             }
-            other => panic!("expected AgentFailed, got {other:?}"),
+            other => panic!("expected RateLimited, got {other:?}"),
         }
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "the rate-limited call must not reach upstream"
+        );
     }
 
+    // -- cache TTL (paused clock) -------------------------------------------
+
     #[test]
-    fn parse_stooq_csv_nd_sentinel_errors() {
-        let err = parse_stooq_csv("N/D", "ZZZZ.US").unwrap_err();
-        match err {
-            AgentError::AgentFailed(msg) => {
-                assert!(msg.contains("N/D"));
-                assert!(msg.contains("ZZZZ.US"));
-            }
-            other => panic!("expected AgentFailed, got {other:?}"),
+    fn cache_serves_the_second_call_without_touching_upstream() {
+        // Real-time e2e: two invokes of the same symbol within the
+        // 60 s TTL — the second must be served from the cache. (The
+        // TTL *expiry* path is covered by the pure-state test below;
+        // `tokio::time::pause()` cannot drive reqwest — hyper's
+        // deadline bookkeeping mixes clock epochs and every request
+        // times out instantly under a paused clock.)
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits2 = Arc::clone(&hits);
+        let port = spawn_stub(move |sym| {
+            hits2.fetch_add(1, Ordering::SeqCst);
+            (200, vec![], quote_body(sym).to_string())
+        });
+        let agent = agent_on(port, 8);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for _ in 0..2 {
+            rt.block_on(agent.invoke(&test_ctx(), json!({"ticker": "AAPL"})))
+                .expect("invoke");
         }
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "second call must be cached");
     }
 
     #[test]
-    fn is_no_data_recognises_sentinel_shapes() {
-        assert!(is_no_data(""));
-        assert!(is_no_data("   "));
-        assert!(is_no_data("N/D"));
-        assert!(is_no_data("N/D\n"));
-        // Real CSV starts with `Symbol,` — must NOT be flagged.
-        assert!(!is_no_data(
-            "Symbol,Date,Time,Open,High,Low,Close,Volume\nAAPL.US,..."
-        ));
-        // HTML error page (e.g. Cloudflare bot challenge) must
-        // also be treated as no data so the fallback can move on
-        // instead of crashing the CSV parser.
-        assert!(is_no_data(
-            "<!DOCTYPE html><html><head></head><body>403</body></html>"
-        ));
-        assert!(is_no_data("<html>error</html>"));
+    fn cache_entry_expires_after_the_ttl() {
+        // Pure state manipulation — no IO, so the paused clock is
+        // safe here (and deterministic).
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            tokio::time::pause();
+            let mut state = AgentState::new(8);
+            state.cache_put("AAPL".to_string(), "payload".to_string());
+            assert_eq!(state.cache_get("AAPL").as_deref(), Some("payload"));
+            tokio::time::advance(CACHE_TTL + Duration::from_secs(1)).await;
+            assert!(
+                state.cache_get("AAPL").is_none(),
+                "the entry must be evicted past the TTL"
+            );
+        });
     }
 
     #[test]
-    fn parse_stooq_csv_rejects_extra_rows() {
-        let csv = "Symbol,Date,Time,Open,High,Low,Close,Volume\n\
-                   AAPL.US,2026-09-25,21:00:00,243.10,246.50,242.80,245.32,12345678\n\
-                   extra,row,here,0,0,0,0,0\n";
-        let err = parse_stooq_csv(csv, "AAPL.US").unwrap_err();
-        assert!(matches!(err, AgentError::AgentFailed(_)));
-    }
-
-    #[test]
-    fn parse_stooq_csv_rejects_row_width_mismatch() {
-        let csv = "Symbol,Date,Time,Open,High,Low,Close,Volume\n\
-                   AAPL.US,2026-09-25,21:00:00,243.10\n";
-        let err = parse_stooq_csv(csv, "AAPL.US").unwrap_err();
-        match err {
-            AgentError::AgentFailed(msg) => {
-                assert!(msg.contains("row width mismatch"));
-            }
-            other => panic!("expected AgentFailed, got {other:?}"),
+    fn cache_evicts_beyond_the_bound() {
+        let mut state = AgentState::new(8);
+        for i in 0..(CACHE_MAX_ENTRIES + 10) {
+            state.cache_put(format!("T{i}"), format!("payload-{i}"));
         }
+        assert_eq!(state.cache.len(), CACHE_MAX_ENTRIES);
+        // The oldest entries were evicted; the newest survive.
+        assert!(state.cache_get("T0").is_none());
+        assert!(
+            state
+                .cache_get(&format!("T{}", CACHE_MAX_ENTRIES + 9))
+                .is_some()
+        );
     }
+
+    // -- startup guard -------------------------------------------------------
+
+    #[test]
+    fn missing_key_refuses_registration() {
+        let pool = crate::egress::EgressPool::new();
+        let mut cfgs = crate::config::AgentConfigs::default();
+        cfgs.stock.api_key = String::new();
+        let reg = crate::agents::AgentRegistry::from_config(&cfgs, true, &pool);
+        assert!(
+            reg.get("get_stock_quote").is_none(),
+            "a keyless boot must not register get_stock_quote"
+        );
+        cfgs.stock.api_key = "test-key".to_string();
+        let reg = crate::agents::AgentRegistry::from_config(&cfgs, true, &pool);
+        assert!(
+            reg.get("get_stock_quote").is_some(),
+            "with a key the agent must register"
+        );
+    }
+
+    // -- argument validation --------------------------------------------------
 
     #[test]
     fn rejects_missing_ticker() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let agent = StockAgent::new();
-        let err = rt
-            .block_on(agent.invoke(&test_ctx(), json!({})))
-            .unwrap_err();
+        let err = parse_args(&json!({})).unwrap_err();
         assert!(matches!(err, AgentError::InvalidArguments(_)));
     }
 
     #[test]
     fn rejects_too_long_ticker() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let agent = StockAgent::new();
-        let err = rt
-            .block_on(agent.invoke(&test_ctx(), json!({"ticker": "x".repeat(41)})))
-            .unwrap_err();
+        let err = parse_args(&json!({"ticker": "x".repeat(41)})).unwrap_err();
         match err {
             AgentError::InvalidArguments(msg) => {
                 assert!(msg.contains("at most 40 characters"));
@@ -903,11 +1399,7 @@ mod tests {
 
     #[test]
     fn rejects_ticker_with_illegal_chars() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let agent = StockAgent::new();
-        let err = rt
-            .block_on(agent.invoke(&test_ctx(), json!({"ticker": "AA; DROP TABLE"})))
-            .unwrap_err();
+        let err = parse_args(&json!({"ticker": "AA; DROP TABLE"})).unwrap_err();
         match err {
             AgentError::InvalidArguments(msg) => {
                 assert!(msg.contains("unsupported character"));
@@ -917,45 +1409,11 @@ mod tests {
     }
 
     #[test]
-    fn accepts_atos_company_name_input() {
-        // The user complaint, exercised end-to-end against the
-        // public surface. We can't reach Stooq from the sandbox
-        // reliably, so we only assert the schema + invocation
-        // does not reject the input — the network path is
-        // covered by the unit-testable helpers above.
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let agent = StockAgent::new();
-        let result = rt.block_on(agent.invoke(&test_ctx(), json!({"ticker": "Atos"})));
-        match result {
-            Ok(_) => { /* network ok, lucky */ }
-            Err(AgentError::AgentFailed(msg)) => {
-                // Acceptable: any of the fallback symbols resolved
-                // and we parsed, or none did and we reported an
-                // error. The key is that input validation did
-                // not reject "Atos".
-                assert!(!msg.contains("`ticker`"));
-            }
-            Err(AgentError::Upstream { .. }) => {
-                // Acceptable: Stooq itself rate-limited.
-            }
-            Err(AgentError::InvalidArguments(msg)) => {
-                panic!("Atos should be a valid input, got InvalidArguments: {msg}");
-            }
-            Err(other) => {
-                panic!("unexpected error variant: {other:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn accepts_known_company_names_that_require_apostrophe() {
-        // The pattern in the schema permits `'`; L'Oréal is the
-        // motivating example.
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let agent = StockAgent::new();
-        let result = rt.block_on(agent.invoke(&test_ctx(), json!({"ticker": "L'Oreal"})));
-        if let Err(AgentError::InvalidArguments(msg)) = result {
-            panic!("L'Oreal should be a valid input, got InvalidArguments: {msg}");
-        }
+    fn accepts_index_and_alias_shapes() {
+        // `^` and `&` must pass the runtime gate.
+        assert!(parse_args(&json!({"ticker": "^FCHI"})).is_ok());
+        assert!(parse_args(&json!({"ticker": "S&P 500"})).is_ok());
+        assert!(parse_args(&json!({"ticker": "CAC 40"})).is_ok());
+        assert!(parse_args(&json!({"ticker": "Atos"})).is_ok());
     }
 }
