@@ -1,14 +1,34 @@
 import { reactive, ref, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
+// Per-host probe result sinks, registered by the ProbeResults component and
+// pushed to by integrations.js. A module-level WeakMap keeps the registry
+// alive across shell re-clones without a window bridge.
+const probeResults = new WeakMap();
+
+export function pushProbeResults(hostEl, data) {
+  probeResults.get(hostEl)?.set(data);
+}
+
+// Stable export integrations.js drives the editor drawer through; the
+// implementation is recreated by setup() on every mount.
+let impl = null;
+
+export const integrationEditor = {
+  open: (opts) => impl?.open(opts),
+  prefill: (svc) => impl?.prefill(svc),
+  setLoading: (v) => impl?.setLoading(v),
+  getForm: () => impl?.getForm(),
+  afterRender: (cb) => impl?.afterRender(cb),
+};
+
 const ProbeResults = {
   props: ["hostEl"],
   setup(props) {
     const items = ref([]);
     const emptyText = ref("");
     const pickHandler = ref(null);
-    if (!window.__nagentProbeResults) window.__nagentProbeResults = new WeakMap();
-    window.__nagentProbeResults.set(props.hostEl, {
+    probeResults.set(props.hostEl, {
       set(data) {
         items.value = Array.isArray(data && data.items) ? data.items : [];
         emptyText.value = (data && data.emptyText) || "";
@@ -76,7 +96,7 @@ const IntegrationEditor = {
       }));
     }
 
-    window.__nagentIntegrationEditor = {
+    impl = {
       open(opts) {
         title.value = opts.title || "";
         subtitle.value = opts.subtitle || "";

@@ -1,5 +1,5 @@
 import { store, chatRuntime } from "/static/store.js";
-import { featuresReady } from "/static/chat/features.js";
+import { featuresReady, nagentFeatures } from "/static/chat/features.js";
 import { reloadActiveSessionIntoStore } from "/static/chat/messages.js";
 import { chatSessionsReady } from "/static/chat/sessions.js";
 import {
@@ -11,7 +11,7 @@ import {
 } from "/static/chat-sessions.js";
 
 export function chatMessagesEnabled() {
-  return Boolean(window.__nagentFeatures && window.__nagentFeatures.chat_messages);
+  return Boolean(nagentFeatures && nagentFeatures.chat_messages);
 }
 
 function csrfHeaders() {

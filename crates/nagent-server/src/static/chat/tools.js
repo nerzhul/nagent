@@ -28,13 +28,12 @@ const activeSessionId = () => chatRuntime.deps.activeSessionId();
 const ensureReplayButton = (...a) => chatRuntime.deps.ensureReplayButton(...a);
 function inflight() { return chatRuntime.inflight; }
 
-if (!document.__nagentToolDecisionWired) {
-  document.__nagentToolDecisionWired = true;
-  document.addEventListener("nagent:tool-decision", (e) => {
-    const { toolCallId, toolName, kind, reason } = e.detail || {};
-    if (toolCallId && kind) sendPermissionDecision(toolCallId, toolName || "", kind, reason || null);
-  });
-}
+// As a module this script evaluates once per page load, so the document
+// listener below no longer needs a re-execution guard.
+document.addEventListener("nagent:tool-decision", (e) => {
+  const { toolCallId, toolName, kind, reason } = e.detail || {};
+  if (toolCallId && kind) sendPermissionDecision(toolCallId, toolName || "", kind, reason || null);
+});
 
 function syncToolResultToRecord(toolCallId, patch) {
   const rec = findViewMessageByToolCall(toolCallId);

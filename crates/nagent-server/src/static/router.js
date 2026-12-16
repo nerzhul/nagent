@@ -1,63 +1,70 @@
-(function () {
-  "use strict";
+// Hash router: owns URL parsing/writing and hashchange dispatch. View state
+// lives in mode.js, which subscribes through onRoute(); the router never
+// imports the mode module, keeping the import graph acyclic.
+const routeCallbacks = [];
 
-  function parseHash() {
-    const parts = (location.hash || "")
-      .replace(/^#\/?/, "")
-      .split("/")
-      .filter(Boolean);
-    return { mode: parts[0] || "", section: parts[1] || "" };
+function parseHash() {
+  const parts = (location.hash || "")
+    .replace(/^#\/?/, "")
+    .split("/")
+    .filter(Boolean);
+  return { mode: parts[0] || "", section: parts[1] || "" };
+}
+
+function routeFor(mode, section) {
+  if (!section) return "#/" + mode;
+  if (mode === "settings" || mode === "discussion") return "#/" + mode + "/" + section;
+  return "#/" + mode;
+}
+
+function replaceHash(url) {
+  try {
+    history.replaceState(null, "", location.pathname + location.search + url);
+  } catch (_e) {
   }
+}
 
-  function routeFor(mode, section) {
-    if (!section) return "#/" + mode;
-    if (mode === "settings" || mode === "discussion") return "#/" + mode + "/" + section;
-    return "#/" + mode;
-  }
+// Unconsumed deep-link route. mode.js reads it during boot to avoid
+// mirroring the stored mode into the hash before the deep link is applied.
+let pending = parseHash();
 
-  function replaceHash(url) {
-    try {
-      history.replaceState(null, "", location.pathname + location.search + url);
-    } catch (_e) {
-    }
-  }
+export function onRoute(cb) {
+  routeCallbacks.push(cb);
+}
 
-  function applyFromHash(dispatch) {
-    const api = globalThis.__nagentMode;
-    if (!api || typeof api.show !== "function") return;
-    const p = parseHash();
-    api.show(p.mode, p.section, { dispatch });
-  }
+export function getPendingRoute() {
+  return pending;
+}
 
-  globalThis.__nagentRouter = {
-    pending: parseHash(),
-    routeFor,
-    replace: replaceHash,
-    go(mode, section) {
-      const url = routeFor(mode, section);
-      if (location.hash === url) applyFromHash(true);
-      else location.hash = url;
-    },
-    applyFromHash,
-    consumePending() {
-      const p = this.pending;
-      this.pending = { mode: "", section: "" };
-      return p;
-    },
-  };
+function dispatchRoute(p, dispatch) {
+  for (const cb of routeCallbacks) cb(p, dispatch);
+}
 
-  if (!globalThis.__nagentRouterWired) {
-    globalThis.__nagentRouterWired = true;
-    globalThis.addEventListener("hashchange", () => {
-      globalThis.__nagentRouter?.applyFromHash?.(true);
-    });
-    globalThis.addEventListener("app-shell-mounted", () => {
-      const router = globalThis.__nagentRouter;
-      const modeApi = globalThis.__nagentMode;
-      if (!router || !modeApi) return;
-      const p = router.consumePending();
-      if (p && p.mode) modeApi.show(p.mode, p.section, { dispatch: false });
-      else modeApi.resyncHash?.();
-    });
-  }
-})();
+function applyFromHash(dispatch) {
+  const p = parseHash();
+  pending = p;
+  dispatchRoute(p, dispatch);
+}
+
+export const router = {
+  routeFor,
+  replace: replaceHash,
+  go(mode, section) {
+    const url = routeFor(mode, section);
+    if (location.hash === url) applyFromHash(true);
+    else location.hash = url;
+  },
+  applyFromHash,
+};
+
+window.addEventListener("hashchange", () => applyFromHash(true));
+
+window.addEventListener("app-shell-mounted", () => {
+  // The original classic script re-ran (and re-parsed the hash) on every
+  // shell clone; as a module this listener is the explicit equivalent, so
+  // a re-login restores the mode that was in the hash at logout time.
+  pending = parseHash();
+  const p = pending;
+  pending = { mode: "", section: "" };
+  dispatchRoute(p, false);
+});

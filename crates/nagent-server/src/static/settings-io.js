@@ -5,15 +5,18 @@ import {
 } from "/static/settings-io-core.js";
 import { currentFlags, saveToServer } from "/static/preferences.js";
 import { downloadBlob } from "/static/chat-export.js";
-
-let _wired = false;
+import { wireOnce } from "/static/wired.js";
+import { settingsIoView } from "/static/settings-io-view.js";
+import { exportDialog } from "/static/settings-export-view.js";
+import { llmDefaultsApi } from "/static/settings-llm.js";
+import { chat } from "/static/chat.js";
 
 function csrf() {
   return window.nagentAuth?.csrfHeaders?.() || {};
 }
 
 function setStatus(_el, text) {
-  window.__nagentSettingsIo?.setStatus(text);
+  settingsIoView.setStatus(text);
 }
 
 async function collectServerList(path) {
@@ -108,90 +111,15 @@ function handleExport(statusEl) {
   if (!window.nagentAuth) {
     return handleExportLocalOnly(statusEl);
   }
-  if (window.__nagentExportDialog) {
-    window.__nagentExportDialog.open();
-    return;
-  }
-  const dialog = document.getElementById("settings-export-dialog");
-  const form = document.getElementById("settings-export-form");
-  const passwordInput = document.getElementById("settings-export-password");
-  const errorEl = document.getElementById("settings-export-error");
-  if (!dialog || !form || !passwordInput) {
-    return handleExportLocalOnly(statusEl);
-  }
-  if (errorEl) {
-    errorEl.hidden = true;
-    errorEl.textContent = "";
-  }
-  passwordInput.value = "";
-  dialog.showModal();
-  passwordInput.focus();
-
-  const onSubmit = async (e) => {
-    e.preventDefault();
-    const password = passwordInput.value;
-    if (!password) return;
-    setStatus(statusEl, "Exporting…");
-    try {
-      const server = await fetchServerExport(password);
-      if (server === null) {
-        dialog.close();
-        await handleExportLocalOnly(statusEl);
-        return;
-      }
-      const payload = buildExportPayload({
-        preferences: server.preferences,
-        integrations: server.integrations,
-        localStorage: globalThis.localStorage,
-        blueprints: server.blueprints,
-        tasks: server.tasks,
-      });
-      dialog.close();
-      downloadPayload(payload, statusEl);
-    } catch (err) {
-      if (err && err.code === "bad_password") {
-        if (errorEl) {
-          errorEl.textContent = "Incorrect password — export not created.";
-          errorEl.hidden = false;
-        }
-        passwordInput.value = "";
-        passwordInput.focus();
-        setStatus(statusEl, "Export cancelled: wrong password.");
-      } else if (err && err.code === "rate_limited") {
-        if (errorEl) {
-          errorEl.textContent = "Too many attempts — wait a moment and retry.";
-          errorEl.hidden = false;
-        }
-      } else {
-        dialog.close();
-        console.warn("settings export failed", err);
-        setStatus(statusEl, "Export failed.");
-      }
-    }
-  };
-  form.addEventListener("submit", onSubmit, { once: true });
-  const onCancel = () => {
-    form.removeEventListener("submit", onSubmit);
-    setStatus(statusEl, "Export cancelled.");
-  };
-  dialog.addEventListener("cancel", onCancel, { once: true });
-  dialog.addEventListener("close", () => {
-    form.removeEventListener("submit", onSubmit);
-    dialog.removeEventListener("cancel", onCancel);
-  }, { once: true });
+  // The Vue export dialog is a static import and always available; the
+  // legacy manual-dialog fallback that used to live here is gone.
+  exportDialog.open();
 }
 
 function applyPreferencesToDom(p) {
   const sysValue = p.additional_instructions || "";
   const tempValue = p.temperature != null ? String(p.temperature) : "0.8";
-  if (window.__nagentLlmDefaults) {
-    window.__nagentLlmDefaults.set(sysValue, tempValue);
-  } else {
-    const sys = document.getElementById("chat-system");
-    if (sys) sys.value = sysValue;
-    const temp = document.getElementById("chat-temperature");
-    if (temp) temp.value = tempValue;
-  }
+  llmDefaultsApi.set(sysValue, tempValue);
   const lang = document.getElementById("chat-reply-language");
   if (lang) {
     const v = p.reply_language || "";
@@ -323,7 +251,7 @@ async function handleImportFile(fileInput, statusEl) {
     }
   }
   applyPreferencesToDom(p);
-  window.__nagentChat?.refreshSettingsUi?.();
+  chat.refreshSettingsUi();
   const failNote = [
     integrationFail ? `${integrationFail} integration(s) refused` : "",
     blueprintFail ? `${blueprintFail} blueprint(s) refused` : "",
@@ -335,23 +263,25 @@ async function handleImportFile(fileInput, statusEl) {
   );
 }
 
-function wireSettingsIoOnce() {
-  if (_wired) return;
-  const exportBtn = document.getElementById("settings-export-btn");
-  if (!exportBtn) return;
-  _wired = true;
+// Per-element guard (wired.js): the settings IO elements live in the shell
+// template and are re-created on every shell clone, so a module-level
+// once-flag would leave the fresh elements unwired after a re-login.
+function wireSettingsIo() {
   const fileInput = document.getElementById("settings-import-file");
-  const statusEl = document.getElementById("settings-io-status");
-  fileInput?.addEventListener("change", () => {
-    handleImportFile(fileInput, statusEl).catch((e) => {
-      console.warn("settings import failed", e);
-      setStatus(statusEl, "Import failed.");
+  if (!fileInput) return;
+  wireOnce(fileInput, () => {
+    fileInput.addEventListener("change", () => {
+      handleImportFile(fileInput, document.getElementById("settings-io-status")).catch((e) => {
+        console.warn("settings import failed", e);
+        setStatus(document.getElementById("settings-io-status"), "Import failed.");
+      });
     });
   });
 }
 
-if (!window.__nagentSettingsIoEventsWired) {
-  window.__nagentSettingsIoEventsWired = true;
+// As a module this script evaluates once per page load, so the document-level
+// event registrations below no longer need a re-execution guard.
+{
   const statusEl = () => document.getElementById("settings-io-status");
   document.addEventListener("nagent:settings-io-export", () => {
     Promise.resolve(handleExport(statusEl())).catch((e) => {
@@ -365,7 +295,7 @@ if (!window.__nagentSettingsIoEventsWired) {
   document.addEventListener("nagent:settings-export-submit", async (e) => {
     const password = e.detail?.password ?? "";
     if (!password) return;
-    const dlg = window.__nagentExportDialog;
+    const dlg = exportDialog;
     setStatus(statusEl(), "Exporting…");
     try {
       const server = await fetchServerExport(password);
@@ -401,5 +331,5 @@ if (!window.__nagentSettingsIoEventsWired) {
   });
 }
 
-window.addEventListener("app-shell-mounted", wireSettingsIoOnce);
-wireSettingsIoOnce();
+window.addEventListener("app-shell-mounted", wireSettingsIo);
+wireSettingsIo();

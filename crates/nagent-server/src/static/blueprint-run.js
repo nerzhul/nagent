@@ -1,24 +1,46 @@
-(function () {
+import { runForm, runView } from "/static/blueprint-run-view.js";
+// Benign import cycle: blueprint-editor.js imports `blueprintRun` from this
+// module while this module imports `blueprintEditor` from it. Every
+// cross-module call happens after evaluation (event handlers, async run
+// flows), never at module load time.
+import { blueprintEditor } from "/static/blueprint-editor.js";
+import { feature } from "/static/chat/features.js";
+import { router } from "/static/router.js";
+import { chat } from "/static/chat.js";
+
+const runModule = (function () {
   "use strict";
 
   const BASE_PATH = "/api/blueprints";
 
-  const els = {
-    drawer: document.getElementById("bp-run-drawer"),
-    title: document.getElementById("bp-run-title"),
-    close: document.getElementById("bp-run-close"),
-    form: document.getElementById("bp-run-form"),
-    steps: document.getElementById("bp-run-steps"),
-    output: document.getElementById("bp-run-output"),
-    actions: document.getElementById("bp-run-actions"),
-    copyBtn: document.getElementById("bp-run-copy"),
-    sendBtn: document.getElementById("bp-run-send"),
-    diffDownload: document.getElementById("bp-run-diff-download"),
-  };
+  // The run drawer lives in the app-shell template. As a module this script
+  // evaluates once (on the first shell clone), so collectEls()/wireRunDrawer()
+  // re-run on every app-shell-mounted to cover shell re-clones (re-login).
+  // The imperative steps/output fallbacks that used els.steps/output/actions
+  // are gone: the Vue run drawer (runView) is a static import and always
+  // present, so those branches were unreachable.
+  const els = {};
+
+  function collectEls() {
+    els.drawer = document.getElementById("bp-run-drawer");
+    els.title = document.getElementById("bp-run-title");
+    els.close = document.getElementById("bp-run-close");
+    els.form = document.getElementById("bp-run-form");
+    els.copyBtn = document.getElementById("bp-run-copy");
+    els.sendBtn = document.getElementById("bp-run-send");
+    els.diffDownload = document.getElementById("bp-run-diff-download");
+  }
+
+  function wireRunDrawer() {
+    if (els.close) els.close.addEventListener("click", closeDrawer);
+    if (els.form) els.form.addEventListener("submit", submitRun);
+    if (els.copyBtn) els.copyBtn.addEventListener("click", copyOutput);
+    if (els.sendBtn) els.sendBtn.addEventListener("click", sendOutput);
+    if (els.diffDownload) els.diffDownload.addEventListener("click", downloadRunDiff);
+  }
 
   let currentName = null;
   let currentRunId = null;
-  let stepEls = new Map();
   let lastOutputText = "";
   let running = false;
   let mirrorTasks = null;
@@ -50,7 +72,7 @@
   }
 
   function graphOf(name) {
-    const editor = window.__nagentBlueprintEditor;
+    const editor = blueprintEditor;
     if (editor && editor.currentName && editor.currentName() === name) return editor.current();
     return null;
   }
@@ -94,9 +116,8 @@
   }
 
   async function loadSandboxChoices() {
-    const form = window.__nagentBlueprintRunForm;
-    if (!form) return;
-    const enabled = !!window.__nagentFeature?.("sandboxes");
+    const form = runForm;
+    const enabled = feature("sandboxes");
     if (!enabled) {
       form.setSandboxes([], false);
       return;
@@ -113,52 +134,20 @@
     running = false;
     if (els.drawer) els.drawer.hidden = true;
     resetSteps();
-    window.__nagentBlueprintRunForm?.setFields([]);
+    runForm.setFields([]);
     lastOutputText = "";
   }
 
   function resetSteps() {
     currentRunId = null;
-    window.__nagentBlueprintRunView?.clearDiff?.();
-    if (window.__nagentBlueprintRunView) {
-      window.__nagentBlueprintRunView.resetSteps();
-    } else {
-      if (els.steps) els.steps.textContent = "";
-      if (els.output) els.output.textContent = "";
-      if (els.actions) els.actions.hidden = true;
-    }
-    stepEls = new Map();
-    if (window.__nagentBlueprintEditor?.resetNodeStates) window.__nagentBlueprintEditor.resetNodeStates();
-  }
-
-  function stepFor(nodeId, label) {
-    let li = stepEls.get(nodeId);
-    if (!li) {
-      li = document.createElement("li");
-      li.className = "bp-run-step pending";
-      const head = document.createElement("span");
-      head.className = "bp-run-step-head";
-      head.textContent = label;
-      const detail = document.createElement("span");
-      detail.className = "bp-run-step-detail";
-      li.appendChild(head);
-      li.appendChild(detail);
-      if (els.steps) els.steps.appendChild(li);
-      stepEls.set(nodeId, li);
-    }
-    return li;
+    runView.clearDiff();
+    runView.resetSteps();
+    if (blueprintEditor?.resetNodeStates) blueprintEditor.resetNodeStates();
   }
 
   function setStep(nodeId, label, state, detail) {
     mirrorTaskRun("step", { nodeId, label, state, detail });
-    if (window.__nagentBlueprintRunView) {
-      window.__nagentBlueprintRunView.setStep(nodeId, label, state, detail);
-      return;
-    }
-    const li = stepFor(nodeId, label);
-    li.className = `bp-run-step ${state}`;
-    const d = li.querySelector(".bp-run-step-detail");
-    if (d) d.textContent = detail || "";
+    runView.setStep(nodeId, label, state, detail);
   }
 
   let approvalBp = null;
@@ -170,27 +159,7 @@
       ? `needs approval — ${approval.agent}${approval.reason ? `: ${approval.reason}` : ""}`
       : "needs approval";
     mirrorTaskRun("step", { nodeId, label, state: "awaiting", detail });
-    if (window.__nagentBlueprintRunView) {
-      window.__nagentBlueprintRunView.setStep(nodeId, label, "awaiting", detail, approval);
-      return;
-    }
-    const li = stepFor(nodeId, label);
-    li.className = "bp-run-step awaiting";
-    const d = li.querySelector(".bp-run-step-detail");
-    if (d) d.textContent = detail;
-    if (approval) {
-      const actions = document.createElement("span");
-      actions.className = "bp-run-approval-actions";
-      for (const decision of ["approved", "denied"]) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = decision === "approved" ? "primary" : "ghost";
-        btn.textContent = decision === "approved" ? "Approve" : "Deny";
-        btn.addEventListener("click", () => decideApproval(nodeId, approval.id, decision));
-        actions.appendChild(btn);
-      }
-      li.appendChild(actions);
-    }
+    runView.setStep(nodeId, label, "awaiting", detail, approval);
   }
 
   async function decideApproval(nodeId, approvalId, decision) {
@@ -223,7 +192,7 @@
         placeholder: "Value for this run…",
       };
     });
-    window.__nagentBlueprintRunForm?.setFields(fields);
+    runForm.setFields(fields);
   }
 
   function collectInputs() {
@@ -246,7 +215,7 @@
     if (data === "[DONE]") return false;
     let payload = null;
     try { payload = JSON.parse(data); } catch (_e) { payload = null; }
-    const editor = window.__nagentBlueprintEditor;
+    const editor = blueprintEditor;
     if (eventName === "run_started" && payload) {
       currentRunId = payload.run_id || null;
     } else if (eventName === "node_awaiting_approval" && payload) {
@@ -300,37 +269,16 @@
       }
     }
     lastOutputText = parts.map((p) => p.text).join("\n\n---\n\n");
-    if (window.__nagentBlueprintRunView) {
-      const viewParts = parts.map((p) => ({
-        label: nodeLabel(bp, p.node.id),
-        format: p.format,
-        text: p.text,
-        html: p.format === "markdown" ? renderMarkdown(p.text) : null,
-      }));
-      window.__nagentBlueprintRunView.showResult(
-        viewParts,
-        result.warnings && result.warnings.length ? result.warnings.join("; ") : "",
-      );
-    } else if (els.output) {
-      els.output.textContent = "";
-      for (const p of parts) {
-        const h = document.createElement("h4");
-        h.textContent = nodeLabel(bp, p.node.id);
-        const div = document.createElement("div");
-        div.className = "bp-run-output-body markdown-body";
-        if (p.format === "markdown") div.innerHTML = renderMarkdown(p.text);
-        else div.textContent = p.text;
-        els.output.appendChild(h);
-        els.output.appendChild(div);
-      }
-      if (result.warnings && result.warnings.length) {
-        const w = document.createElement("p");
-        w.className = "bp-run-warnings";
-        w.textContent = `Warnings: ${result.warnings.join("; ")}`;
-        els.output.appendChild(w);
-      }
-      if (els.actions) els.actions.hidden = parts.length === 0;
-    }
+    const viewParts = parts.map((p) => ({
+      label: nodeLabel(bp, p.node.id),
+      format: p.format,
+      text: p.text,
+      html: p.format === "markdown" ? renderMarkdown(p.text) : null,
+    }));
+    runView.showResult(
+      viewParts,
+      result.warnings && result.warnings.length ? result.warnings.join("; ") : "",
+    );
     setStep("__run__", "run", "done", "finished");
     mirrorTaskRun("result", {
       text: lastOutputText,
@@ -394,9 +342,9 @@
   async function submitRun(ev) {
     ev.preventDefault();
     if (running || !currentName) return;
-    const form = window.__nagentBlueprintRunForm;
+    const form = runForm;
     const body = { inputs: collectInputs() };
-    if (form && window.__nagentFeature?.("sandboxes")) {
+    if (form && feature("sandboxes")) {
       const sid = form.sandboxId?.() || "";
       if (!sid) {
         form.setSandboxError("Pick a sandbox — every run executes inside it.");
@@ -450,7 +398,7 @@
     if (stay) {
       mirrorTasks = { task: taskName, blueprint: task.blueprint };
     } else {
-      window.__nagentRouter?.go?.("blueprints");
+      router.go("blueprints", "");
       openDrawer(task.blueprint, `Run /${taskName}`);
     }
     mirrorTaskRun("start", {});
@@ -476,10 +424,10 @@
       const bp = await fetchBlueprint(name);
       openDrawer(name);
       resetSteps();
-      window.__nagentBlueprintRunForm?.setFields([]);
+      runForm.setFields([]);
       const result = run.result;
       const outputs = (result && result.outputs) || {};
-      const editor = window.__nagentBlueprintEditor;
+      const editor = blueprintEditor;
       for (const [nodeId, o] of Object.entries(outputs)) {
         if (o && typeof o.text === "string") {
           let detail = fmtBytes(o.text.length);
@@ -508,14 +456,12 @@
   }
 
   async function loadRunDiff(name, runId) {
-    const view = window.__nagentBlueprintRunView;
-    if (!view) return;
     try {
       const d = await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs/${encodeURIComponent(runId)}/diff`);
-      view.setDiff(d);
-    } catch (err) {
-      if (err.status === 400 || err.status === 404) view.clearDiff();
-      else view.setDiffError(`Could not load diff: ${err.message}`);
+      runView.setDiff(d);
+    } catch (e) {
+      if (e.status === 400 || e.status === 404) runView.clearDiff();
+      else runView.setDiffError(`Could not load diff: ${e.message}`);
     }
   }
 
@@ -546,25 +492,28 @@
 
   function sendOutput() {
     if (!lastOutputText) return;
-    const chat = window.__nagentChat;
-    if (chat && typeof chat.sendNew === "function") {
-      chat.sendNew(lastOutputText);
-      const btn = document.getElementById("mode-discussion-btn");
-      if (btn) btn.click();
-    }
+    chat.sendNew(lastOutputText);
+    const btn = document.getElementById("mode-discussion-btn");
+    if (btn) btn.click();
   }
 
-  if (els.close) els.close.addEventListener("click", closeDrawer);
-  if (els.form) els.form.addEventListener("submit", submitRun);
-  if (els.copyBtn) els.copyBtn.addEventListener("click", copyOutput);
-  if (els.sendBtn) els.sendBtn.addEventListener("click", sendOutput);
-  if (els.diffDownload) els.diffDownload.addEventListener("click", downloadRunDiff);
+  collectEls();
+  wireRunDrawer();
+  window.addEventListener("app-shell-mounted", () => {
+    collectEls();
+    wireRunDrawer();
+  });
 
-  globalThis.__nagentBlueprintRun = {
-    start,
-    close: closeDrawer,
-    viewRun,
-    runTask,
+  return {
+    blueprintRun: {
+      start,
+      close: closeDrawer,
+      viewRun,
+      runTask,
+    },
+    decideApproval,
   };
-  globalThis.__nagentBlueprintRunDecide = decideApproval;
 })();
+
+export const blueprintRun = runModule.blueprintRun;
+export const decideApproval = runModule.decideApproval;

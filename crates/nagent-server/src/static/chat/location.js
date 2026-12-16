@@ -1,5 +1,8 @@
 import { $ } from "/static/chat/dom.js";
 import { lsGet, lsSet } from "/static/chat/prefs.js";
+import { llmDefaultsApi } from "/static/settings-llm.js";
+import { isWired, markWired } from "/static/wired.js";
+import { mode } from "/static/mode.js";
 import {
   clearCachedLocation,
   formatLocationMessage,
@@ -330,12 +333,7 @@ export async function handleLocationPillClick() {
 export function openAdvancedForLocation() {
   const settingsBtn = document.getElementById("mode-settings-btn");
   if (settingsBtn) settingsBtn.click();
-  if (window.__nagentMode?.showSettingsSection) {
-    window.__nagentMode.showSettingsSection("privacy");
-    return;
-  }
-  const privacy = document.getElementById("settings-privacy");
-  if (privacy) privacy.scrollIntoView({ block: "start", behavior: "smooth" });
+  mode.showSettingsSection("privacy");
 }
 
 export function handleReplyLanguageChange() {
@@ -406,22 +404,13 @@ export function renderReplyLanguageUi() {
 export function renderLlmSettingsUi() {
   const sys = acquireSystemPreference();
   const temp = acquireTemperaturePreference();
-  if (window.__nagentLlmDefaults) {
-    window.__nagentLlmDefaults.hydrate(sys || "", temp);
-    return;
-  }
-  if (systemEl()) {
-    if (sys && !systemEl().value) systemEl().value = sys;
-  }
-  if (tempEl()) {
-    if (temp !== null && !tempEl().value) tempEl().value = String(temp);
-  }
+  llmDefaultsApi.hydrate(sys || "", temp);
 }
 
 export function wireLocationControlsOnce() {
   const pill = document.getElementById("chat-location-pill");
-  if (!pill || pill.__nagentWired) return;
-  pill.__nagentWired = true;
+  if (!pill || isWired(pill)) return;
+  markWired(pill);
   pill.addEventListener("click", handleLocationPillClick);
   document.getElementById("chat-location-toggle")
     ?.addEventListener("change", handleLocationToggleChange);
@@ -434,14 +423,6 @@ export function wireLocationControlsOnce() {
   document.getElementById("chat-reply-language")
     ?.addEventListener("change", handleReplyLanguageChange);
 
-  if (!window.__nagentLlmDefaults) {
-    document.getElementById("chat-system")
-      ?.addEventListener("input", handleSystemInput);
-    document.getElementById("chat-temperature")
-      ?.addEventListener("input", handleTemperatureInput);
-    document.getElementById("settings-llm-reset")
-      ?.addEventListener("click", handleLlmResetClick);
-  }
   document.getElementById("chat-memory-toggle")
     ?.addEventListener("change", handleMemoryToggleChange);
   loadPreferencesFromServer().then(() => {

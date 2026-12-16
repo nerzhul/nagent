@@ -1,5 +1,6 @@
 import { watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { store } from "/static/store.js";
+import { isWired, markWired } from "/static/wired.js";
 import { HISTORY_CAP, loadHistory } from "/static/chat-sessions.js";
 import { searchServerMessages } from "/static/chat/server-sync.js";
 
@@ -195,8 +196,8 @@ async function searchFullHistory() {
 
 function wireOnce() {
   barEl = document.getElementById("chat-filter-bar");
-  if (!barEl || barEl.__nagentWired) return;
-  barEl.__nagentWired = true;
+  if (!barEl || isWired(barEl)) return;
+  markWired(barEl);
   inputEl = document.getElementById("chat-filter-input");
   countEl = document.getElementById("chat-filter-count");
   prevBtn = document.getElementById("chat-filter-prev");

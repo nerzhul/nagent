@@ -1,26 +1,41 @@
-(function () {
+import { storiesView } from "/static/stories-view.js";
+// Benign import cycle: stories-detail-view.js imports `storiesNav` from
+// this module while this module imports `storyDetail` from it. This module
+// always finishes evaluating before stories-detail-view.js's body runs
+// (dependency order), and every cross-module call happens after evaluation
+// anyway (event handlers, computed getters).
+import { storyDetail } from "/static/stories-detail-view.js";
+import { mode } from "/static/mode.js";
+import { chat } from "/static/chat.js";
+
+export const storiesNav = (function () {
   "use strict";
 
   const LIST_PATH = "/api/integrations/shortcut/stories";
   const INTEGRATION_PATH = "/api/integrations/shortcut";
   const FILTERS_LS_KEY = "nagent.stories.filters";
 
-  const els = {
-    list: document.getElementById("stories-list"),
-    overlay: document.getElementById("stories-overlay"),
-    search: document.getElementById("stories-search"),
-    type: document.getElementById("stories-type"),
-    label: document.getElementById("stories-label"),
-    sort: document.getElementById("stories-sort"),
-    group: document.getElementById("stories-group"),
-    includeDone: document.getElementById("stories-include-done"),
-    refresh: document.getElementById("stories-refresh"),
-    reset: document.getElementById("stories-reset-filters"),
-    bulkChat: document.getElementById("stories-bulk-chat"),
-    bulkCopy: document.getElementById("stories-bulk-copy"),
-    selectionBar: document.getElementById("stories-selection-bar"),
-    selectionCount: document.getElementById("stories-selection-count"),
-  };
+  // The stories UI lives in the app-shell template until auth.js probes
+  // /api/me and clones it, so these elements do not exist at module
+  // evaluation time; collectEls() re-resolves them on every init pass.
+  const els = {};
+
+  function collectEls() {
+    els.list = document.getElementById("stories-list");
+    els.overlay = document.getElementById("stories-overlay");
+    els.search = document.getElementById("stories-search");
+    els.type = document.getElementById("stories-type");
+    els.label = document.getElementById("stories-label");
+    els.sort = document.getElementById("stories-sort");
+    els.group = document.getElementById("stories-group");
+    els.includeDone = document.getElementById("stories-include-done");
+    els.refresh = document.getElementById("stories-refresh");
+    els.reset = document.getElementById("stories-reset-filters");
+    els.bulkChat = document.getElementById("stories-bulk-chat");
+    els.bulkCopy = document.getElementById("stories-bulk-copy");
+    els.selectionBar = document.getElementById("stories-selection-bar");
+    els.selectionCount = document.getElementById("stories-selection-count");
+  }
 
   let tabVisible = false;
 
@@ -90,7 +105,7 @@
   }
 
   function applyViewOptions() {
-    if (window.__nagentStories) window.__nagentStories.setView({ sort: sortMode, group: groupMode });
+    storiesView.setView({ sort: sortMode, group: groupMode });
   }
 
   function composeQuery() {
@@ -133,14 +148,12 @@
   async function refreshTabVisibility() {
     const on = await dashboardEnabled();
     tabVisible = on;
-    if (window.__nagentMode?.setStoriesEnabled) {
-      window.__nagentMode.setStoriesEnabled(on);
-    }
+    mode.setStoriesEnabled(on);
   }
 
   function renderList(data) {
     const stories = (data && data.stories) || [];
-    if (window.__nagentStories) window.__nagentStories.setStories(stories);
+    storiesView.setStories(stories);
   }
 
   function renderLabelFilter(stories) {
@@ -241,10 +254,7 @@
   function openInChat(prompt) {
     const btn = document.getElementById("mode-discussion-btn");
     if (btn) btn.click();
-    const chat = window.__nagentChat;
-    if (chat && typeof chat.sendNew === "function") chat.sendNew(prompt);
-    else if (chat && typeof chat.send === "function") chat.send(prompt);
-    else setStatus("Chat is not available in this view.", "error");
+    chat.sendNew(prompt);
   }
 
   function copyStoryLinks(items) {
@@ -280,8 +290,8 @@
     currentQuery = query || "";
     const hadList = !!lastData;
     setStatus(hadList ? "Refreshing…" : "Loading…", "pending");
-    if (!hadList && window.__nagentStories) {
-      window.__nagentStories.setListState("loading");
+    if (!hadList) {
+      storiesView.setListState("loading");
     }
     const promise = (async () => {
       try {
@@ -333,7 +343,7 @@
   }
 
   function renderDetail(data) {
-    if (window.__nagentStoryDetail) window.__nagentStoryDetail.setDetail(data);
+    storyDetail.setDetail(data);
   }
 
   async function openStory(id) {
@@ -362,28 +372,39 @@
     return next == null ? null : next;
   }
 
-  window.__nagentStoriesNav = {
+  const api = {
     peek(delta) {
       return neighbour(delta);
     },
   };
 
+  let domWired = false;
   function init() {
+    collectEls();
     if (!els.list) return;
 
     loadSavedFilters();
     applyViewOptions();
 
-    document.addEventListener("modechange", (e) => {
-      if (e.detail && e.detail.mode === "stories" && tabVisible) {
-        closeOverlay();
-        loadList(currentQuery);
-      }
-    });
+    if (!domWired) {
+      domWired = true;
+      document.addEventListener("modechange", (e) => {
+        if (e.detail && e.detail.mode === "stories" && tabVisible) {
+          closeOverlay();
+          loadList(currentQuery);
+        }
+      });
 
-    document.addEventListener("integrationsupdated", () => {
-      refreshTabVisibility();
-    });
+      document.addEventListener("integrationsupdated", () => {
+        refreshTabVisibility();
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && els.overlay && !els.overlay.hidden) {
+          closeOverlay();
+        }
+      });
+    }
 
     if (els.refresh) {
       els.refresh.addEventListener("click", () => loadList(currentQuery));
@@ -432,11 +453,6 @@
         if (e.target === els.overlay) closeOverlay();
       });
     }
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && els.overlay && !els.overlay.hidden) {
-        closeOverlay();
-      }
-    });
     if (els.includeDone) {
       els.includeDone.addEventListener("change", () => {
         saveFilters();
@@ -466,30 +482,33 @@
     refreshTabVisibility();
   }
 
-  if (!window.__nagentStoriesOpenWired) {
-    window.__nagentStoriesOpenWired = true;
-    document.addEventListener("nagent:stories-open", (e) => {
-      const id = e.detail?.id;
-      if (id != null) openStory(id);
-    });
+  document.addEventListener("nagent:stories-open", (e) => {
+    const id = e.detail?.id;
+    if (id != null) openStory(id);
+  });
 
-    document.addEventListener("nagent:stories-close", () => closeOverlay());
+  document.addEventListener("nagent:stories-close", () => closeOverlay());
 
-    document.addEventListener("nagent:stories-nav", (e) => {
-      const delta = e.detail?.delta || 0;
-      const next = neighbour(delta);
-      if (next != null) openStory(next);
-    });
+  document.addEventListener("nagent:stories-nav", (e) => {
+    const delta = e.detail?.delta || 0;
+    const next = neighbour(delta);
+    if (next != null) openStory(next);
+  });
 
-    document.addEventListener("nagent:stories-chat", (e) => {
-      const story = e.detail?.story;
-      void storyChatPrompt(story).then((p) => { if (p) openInChat(p); });
-    });
-  }
+  document.addEventListener("nagent:stories-chat", (e) => {
+    const story = e.detail?.story;
+    void storyChatPrompt(story).then((p) => { if (p) openInChat(p); });
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
   } else {
     init();
   }
+  // As a module this script evaluates once, on the first shell clone; the
+  // app-shell-mounted listener re-collects and re-wires after a shell
+  // re-clone (logout -> login).
+  window.addEventListener("app-shell-mounted", init);
+
+  return api;
 })();

@@ -96,10 +96,3 @@ export async function refreshFeatures() {
 export function readNagentConfig() {
   return { documentsEnabled: feature("documents") };
 }
-
-Object.defineProperty(window, "__nagentFeatures", {
-  get: () => nagentFeatures,
-  configurable: true,
-});
-window.__nagentFeature = feature;
-window.__nagentSubscribeFeatures = subscribeFeatures;

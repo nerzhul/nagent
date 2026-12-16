@@ -1,5 +1,6 @@
 import { computed, watch, nextTick, ref, onMounted, onBeforeUnmount } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, safeHttpsUrl } from "/static/vue-support.js";
+import { isWired, markWired } from "/static/wired.js";
 import { store } from "/static/store.js";
 import { scrollMessagesToBottom } from "/static/chat/messages.js";
 import {
@@ -11,8 +12,8 @@ import {
   MessageActions,
   EditMessageForm,
   LinkPreviewCard,
-  AttachmentsTray,
 } from "/static/vue-components.js";
+import { AttachmentsTray } from "/static/composer-attachments-view.js";
 import {
   describeTool,
   parseWeatherPayload,
@@ -364,7 +365,7 @@ const MessagesView = {
          :data-model="streaming.model || null"></div>`,
 };
 
-window.__nagentChatMessages = {
+export const chatMessagesView = {
   streamEl: () => streamEl.value,
   host: () => hostEl,
 };
@@ -374,8 +375,8 @@ function mountMessagesView() {
   if (!el || el.__vue_app__) return;
   savedVoiceGraph = el.querySelector(".voice-graph--inline");
   hostEl = el;
-  if (!hostEl.__nagentClickWired) {
-    hostEl.__nagentClickWired = true;
+  if (!isWired(hostEl)) {
+    markWired(hostEl);
     hostEl.addEventListener("click", onHostClick);
   }
   mountApp(el, MessagesView);

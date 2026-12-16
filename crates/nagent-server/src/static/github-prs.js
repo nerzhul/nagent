@@ -1,3 +1,9 @@
+import { prsView } from "/static/github-prs-view.js";
+import { t } from "/static/i18n.js";
+import { githubRepoPicker } from "/static/gh-repo-picker.js";
+import { mode } from "/static/mode.js";
+import { chat } from "/static/chat.js";
+
 (function () {
   "use strict";
 
@@ -6,19 +12,24 @@
 
   const ACCOUNTS_PATH = "/api/integrations/github/accounts";
 
-  const els = {
-    tbody: document.getElementById("prs-list"),
-    status: document.getElementById("prs-status"),
-    account: document.getElementById("prs-account-filter"),
-    filter: document.getElementById("prs-repo-filter"),
-    state: document.getElementById("prs-state"),
-    enrich: document.getElementById("prs-enrich"),
-    enrichStories: document.getElementById("prs-enrich-stories"),
-    drafts: document.getElementById("prs-include-drafts"),
-    refresh: document.getElementById("prs-refresh"),
-    manageRepos: document.getElementById("prs-manage-repos"),
-    table: document.getElementById("prs-table"),
-  };
+  // The app shell lives in a <template> until auth.js probes /api/me and
+  // clones it into #app-root, so these elements do not exist at module
+  // evaluation time; collectEls() re-resolves them on every init pass.
+  const els = {};
+
+  function collectEls() {
+    els.tbody = document.getElementById("prs-list");
+    els.status = document.getElementById("prs-status");
+    els.account = document.getElementById("prs-account-filter");
+    els.filter = document.getElementById("prs-repo-filter");
+    els.state = document.getElementById("prs-state");
+    els.enrich = document.getElementById("prs-enrich");
+    els.enrichStories = document.getElementById("prs-enrich-stories");
+    els.drafts = document.getElementById("prs-include-drafts");
+    els.refresh = document.getElementById("prs-refresh");
+    els.manageRepos = document.getElementById("prs-manage-repos");
+    els.table = document.getElementById("prs-table");
+  }
 
   let tabVisible = false;
 
@@ -97,7 +108,7 @@
     if (els.enrichStories) els.enrichStories.checked = false;
     cancelEnrichments();
     applyCiColumnVisibility();
-    if (window.__nagentPrs) window.__nagentPrs.setSortUi(null);
+    prsView.setSortUi(null);
     renderTable();
     loadList();
   }
@@ -105,7 +116,7 @@
   let selectedKeys = new Set();
 
   function syncSelectionToView() {
-    if (window.__nagentPrs) window.__nagentPrs.setSelected(selectedKeys);
+    prsView.setSelected(selectedKeys);
     renderSelectionBar();
   }
 
@@ -162,10 +173,10 @@
         try {
           const data = await fetchPrEnrich(pr, "ci", false);
           if (gen !== enrichGen) return;
-          if (window.__nagentPrs) window.__nagentPrs.updateRow(rowKey(pr), { ci: data });
+          prsView.updateRow(rowKey(pr), { ci: data });
         } catch (e) {
           if (gen !== enrichGen) return;
-          if (window.__nagentPrs) window.__nagentPrs.updateRow(rowKey(pr), { ci: { state: "unknown", detail: e.message } });
+          prsView.updateRow(rowKey(pr), { ci: { state: "unknown", detail: e.message } });
         }
         done += 1;
         progressNotes.ci = `CI ${done}/${total}`;
@@ -232,9 +243,7 @@
   async function refreshTabVisibility() {
     const on = await dashboardEnabled();
     tabVisible = on;
-    if (window.__nagentMode?.setPrsEnabled) {
-      window.__nagentMode.setPrsEnabled(on);
-    }
+    mode.setPrsEnabled(on);
     if (on) prefetchStoriesPromptInputs();
   }
 
@@ -250,14 +259,7 @@
   }
 
   function sendPromptToChat(prompt) {
-    const chat = window.__nagentChat;
-    if (chat && typeof chat.sendNew === "function") {
-      chat.sendNew(prompt);
-    } else if (chat && typeof chat.send === "function") {
-      chat.send(prompt);
-    } else {
-      setStatus("Chat is not available in this view.", "error");
-    }
+    chat.sendNew(prompt);
   }
 
   function openInChat(prompt) {
@@ -573,7 +575,7 @@
   }
 
   function syncEnrichToView() {
-    window.__nagentPrs?.setEnrich({ ci: enrichCi, stories: enrichStories });
+    prsView.setEnrich({ ci: enrichCi, stories: enrichStories });
   }
 
   function applyCiColumnVisibility() {
@@ -582,11 +584,11 @@
   }
 
   function showTableLoader(label) {
-    window.__nagentPrs?.setTableState("loader", label);
+    prsView.setTableState("loader", label);
   }
 
   function showTableError(message) {
-    window.__nagentPrs?.setTableState("error", message);
+    prsView.setTableState("error", message);
   }
 
   function renderTable() {
@@ -596,7 +598,7 @@
       if (!live.has(key)) selectedKeys.delete(key);
     }
     syncSelectionToView();
-    window.__nagentPrs?.setRows(rows);
+    prsView.setRows(rows);
     document.dispatchEvent(new CustomEvent("nagent:badges-refresh"));
   }
 
@@ -640,18 +642,14 @@
         try {
           const data = await fetchPrEnrich(pr, kind, forceRefresh);
           if (gen !== enrichGen) return;
-          if (window.__nagentPrs) {
-            if (kind === "ci") window.__nagentPrs.updateRow(rowKey(pr), { ci: data });
-            else window.__nagentPrs.updateRow(rowKey(pr), { shortcut: data });
-          }
+          if (kind === "ci") prsView.updateRow(rowKey(pr), { ci: data });
+          else prsView.updateRow(rowKey(pr), { shortcut: data });
         } catch (e) {
           if (gen !== enrichGen) return;
-          if (window.__nagentPrs) {
-            if (kind === "ci") {
-              window.__nagentPrs.updateRow(rowKey(pr), { ci: { state: "unknown", detail: e.message } });
-            } else {
-              window.__nagentPrs.updateRow(rowKey(pr), { shortcutError: e.message });
-            }
+          if (kind === "ci") {
+            prsView.updateRow(rowKey(pr), { ci: { state: "unknown", detail: e.message } });
+          } else {
+            prsView.updateRow(rowKey(pr), { shortcutError: e.message });
           }
         }
         done += 1;
@@ -674,7 +672,7 @@
     els.filter.replaceChildren();
     const all = document.createElement("option");
     all.value = "";
-    all.textContent = window.__nagentI18n?.t("prs.repoAll") || "All repositories";
+    all.textContent = t("prs.repoAll") || "All repositories";
     els.filter.appendChild(all);
     for (const repo of repos || []) {
       const opt = document.createElement("option");
@@ -696,7 +694,7 @@
       els.account.replaceChildren();
       const all = document.createElement("option");
       all.value = "all";
-      all.textContent = window.__nagentI18n?.t("prs.accountAll") || "All accounts";
+        all.textContent = t("prs.accountAll") || "All accounts";
       els.account.appendChild(all);
       for (const acc of accounts) {
         const opt = document.createElement("option");
@@ -713,7 +711,7 @@
       if (!els.account.options.length) {
         const all = document.createElement("option");
         all.value = "all";
-        all.textContent = window.__nagentI18n?.t("prs.accountAll") || "All accounts";
+      all.textContent = t("prs.accountAll") || "All accounts";
         els.account.appendChild(all);
       }
       els.account.value = "all";
@@ -805,35 +803,30 @@
       sortSpec = { key, dir: "asc" };
     }
     saveFilters();
-    if (window.__nagentPrs) {
-      window.__nagentPrs.setSortUi(sortSpec);
-    } else {
-      for (const other of els.table.querySelectorAll("th[data-sort]")) {
-        other.removeAttribute("aria-sort");
-      }
-      th.setAttribute(
-        "aria-sort",
-        sortSpec.dir === "asc" ? "ascending" : "descending",
-      );
-    }
+    prsView.setSortUi(sortSpec);
     renderTable();
   }
 
+  let domWired = false;
   function init() {
-    if (!els.tbody) return; 
+    collectEls();
+    if (!els.tbody) return;
 
-    document.addEventListener("modechange", (e) => {
-      if (e.detail && e.detail.mode === "prs" && tabVisible) {
-        loadList();
-      }
-    });
+    if (!domWired) {
+      domWired = true;
+      document.addEventListener("modechange", (e) => {
+        if (e.detail && e.detail.mode === "prs" && tabVisible) {
+          loadList();
+        }
+      });
 
-    document.addEventListener("integrationsupdated", (e) => {
-      refreshTabVisibility();
-      if (tabVisible && (!e.detail || !e.detail.service || e.detail.service === "github")) {
-        renderAccountFilter().then(() => loadList());
-      }
-    });
+      document.addEventListener("integrationsupdated", (e) => {
+        refreshTabVisibility();
+        if (tabVisible && (!e.detail || !e.detail.service || e.detail.service === "github")) {
+          renderAccountFilter().then(() => loadList());
+        }
+      });
+    }
 
     if (els.refresh) {
       els.refresh.addEventListener("click", () => loadList(true));
@@ -859,7 +852,7 @@
     }
     if (els.manageRepos) {
       els.manageRepos.addEventListener("click", () => {
-        window.__nagentGithubRepoPicker?.open();
+        githubRepoPicker.open();
       });
     }
     if (els.filter) {
@@ -922,43 +915,45 @@
 
     applySavedFilters();
     applyCiColumnVisibility();
-    if (window.__nagentPrs && sortSpec) window.__nagentPrs.setSortUi(sortSpec);
+    if (sortSpec) prsView.setSortUi(sortSpec);
     refreshTabVisibility();
     renderAccountFilter();
     renderSelectionBar();
   }
 
-  if (!window.__nagentPrsActionWired) {
-    window.__nagentPrsActionWired = true;
-    document.addEventListener("nagent:prs-action", (e) => {
-      const { action, pr, button } = e.detail || {};
-      if (!pr) return;
-      if (action === "analyze") openInChat(analyzePromptFor(pr));
-      else if (action === "stories") openStoriesPrompt(pr, button || null);
-      else if (action === "detail") {
-        document.dispatchEvent(new CustomEvent("nagent:prs-open-detail", {
-          detail: { pr, flags: { ci: enrichCi, stories: enrichStories } },
-        }));
-      }
-    });
-    document.addEventListener("nagent:prs-select", (e) => {
-      const { key, checked } = e.detail || {};
-      if (!key) return;
-      if (checked) selectedKeys.add(key);
-      else selectedKeys.delete(key);
-      syncSelectionToView();
-    });
-    document.addEventListener("nagent:prs-select-all", (e) => {
-      const { checked, keys } = e.detail || {};
-      if (checked) for (const k of keys || []) selectedKeys.add(k);
-      else selectedKeys.clear();
-      syncSelectionToView();
-    });
-  }
+  document.addEventListener("nagent:prs-action", (e) => {
+    const { action, pr, button } = e.detail || {};
+    if (!pr) return;
+    if (action === "analyze") openInChat(analyzePromptFor(pr));
+    else if (action === "stories") openStoriesPrompt(pr, button || null);
+    else if (action === "detail") {
+      document.dispatchEvent(new CustomEvent("nagent:prs-open-detail", {
+        detail: { pr, flags: { ci: enrichCi, stories: enrichStories } },
+      }));
+    }
+  });
+  document.addEventListener("nagent:prs-select", (e) => {
+    const { key, checked } = e.detail || {};
+    if (!key) return;
+    if (checked) selectedKeys.add(key);
+    else selectedKeys.delete(key);
+    syncSelectionToView();
+  });
+  document.addEventListener("nagent:prs-select-all", (e) => {
+    const { checked, keys } = e.detail || {};
+    if (checked) for (const k of keys || []) selectedKeys.add(k);
+    else selectedKeys.clear();
+    syncSelectionToView();
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
   } else {
     init();
   }
+  // As a module this script evaluates once, on the first shell clone (the
+  // DOM already exists at that point, so the immediate init() wires the
+  // initial elements); the app-shell-mounted listener re-collects and
+  // re-wires after a shell re-clone (logout -> login).
+  window.addEventListener("app-shell-mounted", init);
 })();

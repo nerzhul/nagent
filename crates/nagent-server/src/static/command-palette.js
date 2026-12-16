@@ -1,4 +1,8 @@
 import { loadSessions, sortedSessions, DEFAULT_TITLE } from "/static/chat-sessions.js";
+import { blueprintsView } from "/static/blueprints-view.js";
+import { tasksView } from "/static/tasks-view.js";
+import { mode as modeApi } from "/static/mode.js";
+import { router } from "/static/router.js";
 
 const MODES = [
   ["welcome", "Welcome"],
@@ -42,16 +46,15 @@ async function apiGet(path) {
 
 function baseCommands() {
   const cmds = [];
-  const modeApi = globalThis.__nagentMode;
   const modes = MODES.slice();
-  if (modeApi?.storiesEnabled?.()) modes.push(["stories", "Stories"]);
-  if (modeApi?.prsEnabled?.()) modes.push(["prs", "PRs"]);
+  if (modeApi.storiesEnabled()) modes.push(["stories", "Stories"]);
+  if (modeApi.prsEnabled()) modes.push(["prs", "PRs"]);
   for (const [mode, label] of modes) {
     cmds.push({
       group: "Go to",
       title: label,
       keywords: `mode view tab navigate ${mode}`,
-      run: () => globalThis.__nagentRouter?.go(mode, ""),
+      run: () => router.go(mode, ""),
     });
   }
   for (const [section, label] of SETTINGS_SECTIONS) {
@@ -59,7 +62,7 @@ function baseCommands() {
       group: "Settings",
       title: label,
       keywords: `settings section ${section}`,
-      run: () => globalThis.__nagentRouter?.go("settings", section),
+      run: () => router.go("settings", section),
     });
   }
   cmds.push({
@@ -84,9 +87,7 @@ function baseCommands() {
 async function remoteCommands() {
   const cmds = [];
   let tasks = null;
-  if (globalThis.__nagentTasks?.list) {
-    try { tasks = await globalThis.__nagentTasks.list(); } catch (_e) { tasks = null; }
-  }
+  try { tasks = await tasksView.list(); } catch (_e) { tasks = null; }
   if (!tasks) {
     try { tasks = (await apiGet("/api/tasks")).data || []; } catch (_e) { tasks = []; }
   }
@@ -96,13 +97,11 @@ async function remoteCommands() {
       group: "Tasks",
       title: `/${t.name}`,
       keywords: `task run ${t.blueprint || ""} ${t.name}`,
-      run: () => globalThis.__nagentBlueprints?.openRun(t.blueprint, { params: t.params }),
+      run: () => blueprintsView.openRun(t.blueprint, { params: t.params }),
     });
   }
   let blueprints = null;
-  if (globalThis.__nagentBlueprints?.list) {
-    try { blueprints = await globalThis.__nagentBlueprints.list(); } catch (_e) { blueprints = null; }
-  }
+  try { blueprints = await blueprintsView.list(); } catch (_e) { blueprints = null; }
   if (!blueprints) {
     try { blueprints = (await apiGet("/api/blueprints")).data || []; } catch (_e) { blueprints = []; }
   }
@@ -112,7 +111,7 @@ async function remoteCommands() {
       group: "Blueprints",
       title: bp.name,
       keywords: `blueprint editor graph ${bp.description || ""}`,
-      run: () => globalThis.__nagentBlueprints?.openEditor(bp.name),
+      run: () => blueprintsView.openEditor(bp.name),
     });
   }
   return cmds;
@@ -245,20 +244,19 @@ function wire() {
   }
 }
 
-if (!globalThis.__nagentCommandPaletteKeydownWired) {
-  globalThis.__nagentCommandPaletteKeydownWired = true;
-  document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
-      e.preventDefault();
-      if (isOpen()) close();
-      else open();
-      return;
-    }
-    if (e.key === "Escape" && isOpen()) close();
-  });
-}
+// As a module this script evaluates once per page load, so the document
+// listener below no longer needs a re-execution guard.
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
+    e.preventDefault();
+    if (isOpen()) close();
+    else open();
+    return;
+  }
+  if (e.key === "Escape" && isOpen()) close();
+});
 
 globalThis.addEventListener("app-shell-mounted", wire);
 wire();
 
-globalThis.__nagentCommandPalette = { open, close, isOpen };
+export const commandPalette = { open, close, isOpen };

@@ -28,6 +28,7 @@ import {
 } from "/static/chat/turn-blocks.js";
 import { getPlanMode } from "/static/chat/plan-mode.js";
 import { currentSandboxIdForSend } from "/static/sandboxes-view.js";
+import { consumeOnSend } from "/static/composer-attachments.js";
 import { clearContextUsage, setContextUsage } from "/static/chat/context-pill.js";
 
 const appendBubble = (...a) => chatRuntime.deps.appendBubble(...a);
@@ -497,8 +498,7 @@ export async function submitUserTurn(sessionId, text) {
   const trimmed = (text || "").trim();
   if (!trimmed) return;
   clearRoundPaused();
-  const { hint, summaries } = window.__nagentAttachments?.consumeOnSend()
-    ?? { hint: "", summaries: [] };
+  const { hint, summaries } = consumeOnSend() ?? { hint: "", summaries: [] };
   const userRecord = appendBubble("user", trimmed, { sessionId, attachments: summaries });
   if (userRecord) {
     maybeFetchLinkPreview(sessionId, userRecord.id, trimmed);

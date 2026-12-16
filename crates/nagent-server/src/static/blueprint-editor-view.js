@@ -1,5 +1,6 @@
 import { reactive, computed } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useStatus } from "/static/vue-support.js";
+import { ModelCombo } from "/static/chat-model-combo.js";
 
 const editorState = reactive({
   paletteGroups: [],
@@ -53,7 +54,7 @@ const BpInspector = {
       f.value = v;
       inspectorState.model?.onField?.(f.key, v);
     }
-    const hasModelCombo = computed(() => !!window.__nagentModelComboComponent);
+    const hasModelCombo = computed(() => !!ModelCombo);
     const modelWarning = (f) => {
       const v = String(f.value || "");
       if (!v || v.includes("/")) return "";
@@ -95,14 +96,14 @@ const BpInspector = {
     </div>`,
 };
 
-window.__nagentBpInspector = {
+export const bpInspector = {
   setModel(m) {
     inspectorState.model = m || null;
     inspectorState.empty = (m && m.empty) || "";
   },
 };
 
-window.__nagentBpEditorView = {
+export const bpEditorView = {
   setPalette(groups) {
     editorState.paletteGroups = groups;
   },
@@ -119,7 +120,7 @@ function mountBpEditorView() {
   mountApp("#bp-editor-status", BpStatus);
   mountApp("#bp-editor-title", BpTitle);
 
-  BpInspector.components = { ModelCombo: window.__nagentModelComboComponent || null };
+  BpInspector.components = { ModelCombo };
   mountApp("#bp-inspector", BpInspector);
 }
 

@@ -124,7 +124,9 @@ export const ModelCombo = {
   },
 };
 
-window.__nagentModelComboComponent = ModelCombo;
+// Module-level handle on the mounted combo's API; chat.js drives the
+// composer combo through getModelCombo() instead of a window bridge.
+let comboApi = null;
 
 const ChatModelCombo = {
   components: { ModelCombo },
@@ -135,10 +137,14 @@ const ChatModelCombo = {
     function setGroups(raw) { combo.value?.setGroups(raw); }
     function sync() { combo.value?.sync(); }
     function close() { combo.value?.close(); }
-    window.__nagentModelCombo = { setGroups, sync, close };
+    comboApi = { setGroups, sync, close };
     return { combo };
   },
 };
+
+export function getModelCombo() {
+  return comboApi;
+}
 
 function mountModelCombo() {
   const select = document.getElementById("chat-model");
@@ -150,7 +156,7 @@ function mountModelCombo() {
 }
 
 export function syncModelButton() {
-  window.__nagentModelCombo?.sync();
+  comboApi?.sync();
 }
 
 window.addEventListener("app-shell-mounted", mountModelCombo);

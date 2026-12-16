@@ -1,5 +1,8 @@
 import { getServerSessionId, refreshServerSessionId } from "/static/chat.js";
 import { useApi, showToast } from "/static/vue-support.js";
+import { feature, subscribeFeatures } from "/static/chat/features.js";
+import { drawers } from "/static/chat-settings-sheet.js";
+import { documentsView } from "/static/documents-view.js";
 
 const api = useApi();
 
@@ -8,27 +11,6 @@ const CHAT_SESSION_HEADER = "x-chat-session-id";
 
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const ACCEPTED_EXTENSIONS = ["txt", "pdf", "md", "log"];
-
-function readNagentConfig() {
-  if (typeof window !== "undefined") {
-    const live = window.__nagentFeatures;
-    if (live && typeof live === "object") {
-      return { documentsEnabled: Boolean(live.documents) };
-    }
-  }
-
-  if (typeof document !== "undefined") {
-    const el = document.getElementById("nagent-config");
-    if (el) {
-      try {
-        const parsed = JSON.parse(el.textContent || "{}");
-        if (parsed && typeof parsed === "object") return parsed;
-      } catch (e) {
-      }
-    }
-  }
-  return { documentsEnabled: false };
-}
 
 export function initDocumentsPanel() {
   const panel = document.getElementById("documents-panel");
@@ -39,7 +21,7 @@ export function initDocumentsPanel() {
   const trigger = document.getElementById("chat-docs-btn");
   if (!isDocumentsEnabled()) {
     trigger?.setAttribute("hidden", "");
-    window.__nagentDrawers?.close("docs", { restoreFocus: false });
+    drawers.close("docs", { restoreFocus: false });
     return;
   }
   trigger?.removeAttribute("hidden");
@@ -87,38 +69,23 @@ function wireDocumentsPanelEvents() {
 }
 
 function isDocumentsEnabled() {
-  if (typeof window === "undefined") return false;
-
-  if (typeof window.__nagentFeature === "function") {
-    return Boolean(window.__nagentFeature("documents"));
-  }
-  const live = window.__nagentFeatures;
-  if (live && typeof live === "object") {
-    return Boolean(live.documents);
-  }
-
-  const cfg = readNagentConfig();
-  return cfg ? cfg.documentsEnabled !== false : false;
+  return feature("documents");
 }
 
 window.addEventListener("app-shell-mounted", () => {
   initDocumentsPanel();
 });
 
-if (!window.__nagentDocumentsDeleteWired) {
-  window.__nagentDocumentsDeleteWired = true;
-  document.addEventListener("nagent:documents-delete", async (e) => {
-    const { id, name } = e.detail || {};
-    if (!id) return;
-    if (!(await window.nagentConfirm(`Delete “${name || "document"}”?`))) return;
-    deleteDoc(id);
-  });
-}
-if (typeof window !== "undefined" && window.__nagentSubscribeFeatures) {
-  window.__nagentSubscribeFeatures((features) => {
-    initDocumentsPanel();
-  });
-}
+document.addEventListener("nagent:documents-delete", async (e) => {
+  const { id, name } = e.detail || {};
+  if (!id) return;
+  if (!(await window.nagentConfirm(`Delete “${name || "document"}”?`))) return;
+  deleteDoc(id);
+});
+
+subscribeFeatures(() => {
+  initDocumentsPanel();
+});
 
 export function setSessionId(_id) {
   refresh();
@@ -224,15 +191,15 @@ async function deleteDoc(id) {
     showToast(`Delete failed: ${e.status}`, "error");
     return;
   }
-  window.__nagentDocuments?.removeAnimated(id);
+  documentsView.removeAnimated(id);
 }
 
 function renderList(docs) {
-  window.__nagentDocuments?.setDocs(docs);
+  documentsView.setDocs(docs);
 }
 
 function prependRow(doc) {
-  window.__nagentDocuments?.prepend(doc);
+  documentsView.prepend(doc);
 }
 
 export function truncateNameIfOverflowing(nameEl) {
@@ -255,7 +222,7 @@ export function truncateNameIfOverflowing(nameEl) {
 }
 
 function renderEmpty(message) {
-  window.__nagentDocuments?.setDocs([], message || "Drag a PDF or text file here, or paste one.");
+  documentsView.setDocs([], message || "Drag a PDF or text file here, or paste one.");
 }
 
 export function badgeFromMime(mime) {

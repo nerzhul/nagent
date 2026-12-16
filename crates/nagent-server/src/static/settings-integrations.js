@@ -1,5 +1,6 @@
 import { ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, isAuthenticated } from "/static/vue-support.js";
+import { integrations } from "/static/integrations.js";
 
 const SettingsIntegrationsList = {
   setup() {
@@ -31,7 +32,7 @@ const SettingsIntegrationsList = {
     }
 
     function openEditor(svc) {
-      window.__nagentIntegrations?.openEditor(svc);
+      integrations.openEditor(svc);
     }
 
     function pollAuth() {

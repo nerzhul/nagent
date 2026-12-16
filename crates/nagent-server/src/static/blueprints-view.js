@@ -1,6 +1,13 @@
 import { reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi } from "/static/vue-support.js";
 import { PageHeader } from "/static/vue-components.js";
+// Benign import cycles: blueprint-editor.js and blueprint-run.js form lazy
+// cycles with this module (each imports one of the others' APIs). Every
+// cross-module call happens after evaluation (event handlers, async flows),
+// never at module load time.
+import { blueprintRun } from "/static/blueprint-run.js";
+import { blueprintEditor } from "/static/blueprint-editor.js";
+import { mode } from "/static/mode.js";
 
 const LIST_PATH = "/api/blueprints";
 
@@ -8,10 +15,24 @@ const api = useApi();
 
 const apiFetch = (path, options) => api.request(path, options);
 
+// Stable export the other modules import; the implementation object is
+// recreated by setup() on every mount so a shell re-clone (re-login) never
+// shows the previous user's blueprint list.
+let impl = null;
+
+export const blueprintsView = {
+  list: () => impl?.list(),
+  refresh: () => impl?.refresh(),
+  openEditor: (name) => impl?.openEditor(name),
+  openRun: (name, opts) => impl?.openRun(name, opts),
+  showList: () => impl?.showList(),
+  apiFetch: (path, options) => impl?.apiFetch(path, options),
+};
+
 const BlueprintsView = {
   components: { PageHeader },
   setup() {
-    let tabVisible = window.__nagentMode?.current?.() === "blueprints";
+    let tabVisible = mode.current() === "blueprints";
     const blueprints = ref([]);
     const templates = ref([]);
     const statusText = ref("");
@@ -139,7 +160,7 @@ const BlueprintsView = {
 
     function switchToBlueprintsTab() {
       const btn = document.getElementById("mode-blueprints-btn");
-      if (btn && window.__nagentMode?.current?.() !== "blueprints") btn.click();
+      if (btn && mode.current() !== "blueprints") btn.click();
     }
 
     function showList() {
@@ -148,8 +169,8 @@ const BlueprintsView = {
       const listView = document.getElementById("bp-list-view");
       if (editorView) editorView.hidden = true;
       if (listView) listView.hidden = false;
-      if (window.__nagentBlueprintRun?.close) window.__nagentBlueprintRun.close();
-      if (window.__nagentBlueprintEditor?.unload) window.__nagentBlueprintEditor.unload();
+      blueprintRun.close();
+      blueprintEditor.unload();
       loadList(true);
     }
 
@@ -170,16 +191,12 @@ const BlueprintsView = {
       if (listView) listView.hidden = true;
       if (editorView) editorView.hidden = false;
       renderSelect();
-      if (window.__nagentBlueprintEditor?.load) {
-        window.__nagentBlueprintEditor.load(bp);
-      }
+      blueprintEditor.load(bp);
     }
 
     async function openRun(name, opts) {
       await openEditor(name);
-      if (window.__nagentBlueprintRun?.start) {
-        window.__nagentBlueprintRun.start(name, opts);
-      }
+      blueprintRun.start(name, opts);
     }
 
     document.addEventListener("modechange", (e) => {
@@ -195,7 +212,7 @@ const BlueprintsView = {
       if (!currentName) loadList(true);
     }
 
-    globalThis.__nagentBlueprints = {
+    impl = {
       list: () => api.get(LIST_PATH).then((body) => (body && body.data) || []),
       refresh: loadList,
       openEditor,
@@ -218,12 +235,12 @@ function mountBlueprintsView() {
   const select = document.getElementById("bp-select");
   if (back && !back.__bpWired) {
     back.__bpWired = true;
-    back.addEventListener("click", () => globalThis.__nagentBlueprints?.showList?.());
+    back.addEventListener("click", () => blueprintsView.showList());
   }
   if (select && !select.__bpWired) {
     select.__bpWired = true;
     select.addEventListener("change", () => {
-      if (select.value) globalThis.__nagentBlueprints?.openEditor?.(select.value);
+      if (select.value) blueprintsView.openEditor(select.value);
     });
   }
 }

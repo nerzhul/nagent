@@ -29,14 +29,14 @@ visitors never see the chat/voice controls at all — see §8.
 - A `modechange` `CustomEvent` is dispatched on `document` whenever the
   mode flips; `chat.js` listens for it to lazily hydrate the model list
   and history on first entry to Discussion.
-- A read-only handle `globalThis.__nagentMode.current()` is exported for
-  tests and debugging.
+- A read-only handle `mode.current()` (the `mode` export of
+  `static/mode.js`) is available for tests and debugging.
 - A fourth mode, **Stories** (`#mode-stories-btn` / `#view-stories`), is
   conditional: it only exists when the Shortcut integration's "Show my
   stories dashboard" checkbox is ticked
   (`crates/nagent-server/src/static/shortcut-stories.js` reads
   `GET /api/integrations/shortcut` and calls
-  `__nagentMode.setStoriesEnabled`). A persisted `stories` mode with
+  `mode.setStoriesEnabled`). A persisted `stories` mode with
   the tab hidden falls back to the default mode (Welcome) instead of
   showing an empty view. The tab's content comes from the pure-API endpoints
   `/api/integrations/shortcut/stories…` — never through the LLM.
@@ -184,8 +184,8 @@ or `AudioCapture` — only the DOM anchor changes.
   show up as `missing_inputs` (red) until the task is re-saved.
 - **Slash commands**: typing `/` at the **start of the message or
   after a space** in `#chat-input` opens an autocomplete dropdown of
-  the caller's tasks (fed by `GET /api/tasks` via
-  `window.__nagentTasks`); a `/` inside a word or path (e.g. `api/v1`)
+  the caller's tasks (fed by `GET /api/tasks` via the `tasksView`
+  export of `static/tasks-view.js`); a `/` inside a word or path (e.g. `api/v1`)
   never opens it. ArrowUp/Down + Enter/Tab select, Esc closes, clicking
   an item selects. Selecting a `/name` opens the referenced blueprint's
   run view prefilled with the task's stored params — it does not send
@@ -211,7 +211,7 @@ or `AudioCapture` — only the DOM anchor changes.
 - A mode, **Sandboxes** (`#mode-sandboxes-btn` / `#view-sandboxes`),
   hidden by default; `static/sandboxes-view.js` unhides it when
   `/api/features` reports `sandboxes: true` (server
-  `[sandboxes].enabled`), via `__nagentMode.setSandboxesEnabled` —
+  `[sandboxes].enabled`), via `mode.setSandboxesEnabled` —
   same pattern as the Stories / PRs tabs, including the
   persisted-mode fallback when the flag turns off.
 - Backed by `GET/POST /api/sandboxes`, `GET/PATCH/DELETE
@@ -388,10 +388,11 @@ or `AudioCapture` — only the DOM anchor changes.
   session id selects it at boot (`initChatSessions`), so a refresh lands
   on the same conversation.
 - `static/router.js` (included **before** `mode.js`) owns the hash side:
-  `hashchange` → `__nagentMode.show(mode, section)`. A deep link present
-  at load is held as `__nagentRouter.pending` and applied on
-  `app-shell-mounted` with `dispatch: false`, so no spurious initial
-  `modechange` fires. Unknown hashes fall back to the default mode and
+  `hashchange` → route callbacks registered through the router's
+  `onRoute()` — `mode.js` subscribes and calls `show(mode, section)`.
+  A deep link present at load is held as the router's pending route
+  (`getPendingRoute()`) and applied on `app-shell-mounted` with
+  `dispatch: false`, so no spurious initial `modechange` fires. Unknown hashes fall back to the default mode and
   the hash is rewritten to match. Hash routing (not the History API) is
   deliberate: the server serves the shell only at `/` and `/index.html`
   (`crates/nagent-server/src/http/mod.rs`), so path-based routes would
@@ -426,7 +427,7 @@ or `AudioCapture` — only the DOM anchor changes.
      feature is off the card shows "Server feature off". Links to
      `#/sandboxes`.
   - Both cards are gated on the same `show_dashboard` flags as their
-    tabs (`__nagentMode.prsEnabled()` / `storiesEnabled()`); when the tab
+    tabs (`mode.prsEnabled()` / `mode.storiesEnabled()`); when the tab
     is disabled the card shows a "Connect in Settings" state linking to
     `#/settings/integrations`. States: loading / ok / zero / error /
     disabled. Counts reload on entering the view, on
@@ -443,11 +444,11 @@ or `AudioCapture` — only the DOM anchor changes.
   - **Recent runs** — `GET /api/tasks/runs?limit=5` as rows
     (`/task` or blueprint name, status pill, start time); click routes
     to `#/blueprints` and opens the run drawer via
-    `__nagentBlueprintRun.viewRun(blueprint, runId)`.
+    `blueprintRun.viewRun(blueprint, runId)`.
   - **Try an agent** — `GET /v1/agents` (read-only agent surface,
     AGENTS.md §9), first 6 by name with a description; click routes to
     Discussion and prefills the composer with `/<agent> ` via
-    `__nagentChat.prefill`.
+    `chat.prefill`.
 
 ## 2. Audio capture pipeline (shared)
 
@@ -690,8 +691,8 @@ width instead of losing a fixed 260px rail on every screen.
 All four right-hand panels are the same component: a `.chat-sheet` shell
 spanning the view, holding a `.chat-sheet__scrim` and a
 `.chat-sheet__panel` aside. One controller owns them all —
-`static/chat-settings-sheet.js`, exposed as
-`window.__nagentDrawers = { open, close, closeAll, isOpen }` — keyed by a
+`static/chat-settings-sheet.js`, exposed as the `drawers` module
+export (`{ open, close, closeAll, isOpen }`) — keyed by a
 small `DRAWERS` descriptor array (`docs`, `env`, `activity`, `settings`).
 
 - **One at a time**: they slide in from the same edge, so opening one
@@ -746,7 +747,7 @@ On a due event `static/chat/activity.js`:
   settings pane is the only place that asks);
 - **reads the text aloud** when the `tts` feature is on and
   `nagent.chat.ttsEnabled` is checked, through the shared
-  `window.__nagentChat.speakText` player hook (never force-enables TTS).
+  `chat.speakText` player hook (never force-enables TTS).
 
 **Scheduled report push** (`schedule_report` frame, L2 daily brief plan
 `1797365547598`): the blueprints scheduler broadcasts it after a
@@ -851,7 +852,7 @@ and the conversation lost the vertical space.
 
 - **Lifecycle**: the controller is
   `crates/nagent-server/src/static/chat-settings-sheet.js`
-  (`window.__nagentDrawers`, the controller shared with the documents and
+  (the `drawers` export, the controller shared with the documents and
   environment drawers — §4.2b). The shell and
   the panel stay mounted; `data-open="true"` on `#chat-sheet` drives
   both the slide-in (`transform` on `.chat-sheet__panel`) and the scrim
@@ -1753,7 +1754,7 @@ need to change.
     re-issues the preview. Loop until Publish.
 - The PRs dashboard rows each carry **Analyze** and **Create Stories**
   buttons (`github-prs.js`); both switch to Discussion and send a
-  prepared prompt through `__nagentChat.sendNew()` (fresh session) —
+  prepared prompt through `chat.sendNew()` (fresh session) —
   Create Stories drafts follow-up stories with `preview: true` only.
   The view switches to chat immediately and the prompt follows once
   its inputs resolve: the registered tool names (`/v1/agents`), the
@@ -1784,10 +1785,10 @@ need to change.
   inside the story via `branches[].pull_requests[]`, amber when only
   detected from the title/branch/app comment) links to the story's
   `app_url`.
-- `__nagentChat` exposes `prefill(text)`, `send(text)` (current
-  session) and `sendNew(text)` (creates a fresh session via
-  `newSession()` then sends — used by every "launch from outside the
-  chat" flow: Tasks Run / Try, PR Analyze / Stories).
+- `chat` (the export of `static/chat.js`) exposes `prefill(text)`,
+  `send(text)` (current session) and `sendNew(text)` (creates a fresh
+  session via `newSession()` then sends — used by every "launch from
+  outside the chat" flow: Tasks Run / Try, PR Analyze / Stories).
 
 #### 4.7.1 Weather
 
@@ -1919,7 +1920,8 @@ Implementation: `crates/nagent-server/src/static/composer-attachments.js`
   `uploading → error` (red border, server message in the meta
   span, `×` to remove).
 - **Send flow**:
-  1. `submitUserTurn` calls `__nagentAttachments.consumeOnSend()`,
+  1. `submitUserTurn` calls `consumeOnSend()` (the `chat.js`-side
+     export of `static/composer-attachments.js`),
      which returns `(hint, summaries)`. Only `done` slots ride
      along; in-flight and errored slots stay in the tray for the
      user to retry or remove.
@@ -1935,9 +1937,9 @@ Implementation: `crates/nagent-server/src/static/composer-attachments.js`
      what survives a reload.
 - **Feature gate**: `applyFeatureGates()` in `chat.js`
   toggles `#chat-attach-btn` and `#chat-attach-chips` on every
-  `__nagentSubscribeFeatures` emit. The composer module also
-  re-applies the gate (the `documents` feature flag is read from
-  `window.__nagentFeatures`); handlers bail at
+  `subscribeFeatures` emit (from `static/chat/features.js`). The
+  composer module also re-applies the gate (it imports `feature`
+  directly); handlers bail at
   `if (!isEnabled()) return;` when the feature is off. Default-
   deny on `/api/features` failure.
 - **Streaming guard**: `setStreamingUi(true|false)` dispatches a

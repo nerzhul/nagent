@@ -1,5 +1,6 @@
 import { ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, isAuthenticated } from "/static/vue-support.js";
+import { integrations } from "/static/integrations.js";
 
 const ChatIntegrationsDrawer = {
   setup() {
@@ -53,12 +54,12 @@ const ChatIntegrationsDrawer = {
     }
 
     function openEditor(svc) {
-      window.__nagentIntegrations?.openEditor(svc);
+      integrations.openEditor(svc);
     }
 
     document.addEventListener("integrations-refresh", (e) => load(e.detail || {}));
     document.addEventListener("integrationsupdated", () => {
-      window.__nagentIntegrations?.renderList?.();
+      integrations.renderList();
     });
 
     load({});

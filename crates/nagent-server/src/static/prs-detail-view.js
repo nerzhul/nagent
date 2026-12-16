@@ -73,7 +73,7 @@ const PrDetail = {
   },
 };
 
-window.__nagentPrDetail = {
+export const prDetail = {
   setDetail(data) {
     detail.value = data || { state: "idle", pr: {}, ci: null, shortcut: null, error: "" };
   },

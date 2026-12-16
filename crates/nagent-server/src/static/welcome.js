@@ -1,3 +1,9 @@
+import { blueprintRun } from "/static/blueprint-run.js";
+import { welcomeView } from "/static/welcome-view.js";
+import { mode } from "/static/mode.js";
+import { router } from "/static/router.js";
+import { chat } from "/static/chat.js";
+
 (function () {
   "use strict";
 
@@ -28,30 +34,27 @@
   let loadCtrl = null;
 
   function widgetDefs() {
-    const mode = globalThis.__nagentMode;
     return [
-      { id: "prs", enabled: () => !!mode?.prsEnabled?.() },
-      { id: "stories", enabled: () => !!mode?.storiesEnabled?.() },
+      { id: "prs", enabled: () => mode.prsEnabled() },
+      { id: "stories", enabled: () => mode.storiesEnabled() },
       {
         id: "worktrees",
-        enabled: () => !!mode?.sandboxesEnabled?.(),
+        enabled: () => mode.sandboxesEnabled(),
         disabledHint: "Server feature off",
       },
     ];
   }
 
   async function loadWidget(w) {
-    const hook = globalThis.__nagentWelcome;
-    if (!hook) return;
     if (!w.enabled()) {
-      hook.setWidget(w.id, {
+      welcomeView.setWidget(w.id, {
         state: "disabled",
         countText: "—",
         hint: w.disabledHint || "Connect in Settings",
       });
       return;
     }
-    hook.setWidget(w.id, { state: "loading", countText: "…", hint: "" });
+    welcomeView.setWidget(w.id, { state: "loading", countText: "…", hint: "" });
     try {
       let count;
       if (w.id === "prs") {
@@ -72,7 +75,7 @@
           runs += Number(r.run_worktrees) || 0;
         }
         count = chat + runs;
-        hook.setWidget(w.id, {
+        welcomeView.setWidget(w.id, {
           state: count > 0 ? "ok" : "zero",
           count,
           countText: String(count),
@@ -80,7 +83,7 @@
         });
         return;
       }
-      hook.setWidget(w.id, {
+      welcomeView.setWidget(w.id, {
         state: count > 0 ? "ok" : "zero",
         count,
         countText: String(count),
@@ -88,7 +91,7 @@
       });
     } catch (e) {
       if (e?.name === "AbortError") return;
-      hook.setWidget(w.id, {
+      welcomeView.setWidget(w.id, {
         state: "error",
         countText: "!",
         hint: e?.status === 401 || e?.status === 403 ? "Sign in" : "Unavailable",
@@ -134,11 +137,11 @@
       document.getElementById("chat-new-session")?.click();
     }));
     row.appendChild(mk("New task", () => {
-      globalThis.__nagentRouter?.go?.("tasks", "");
+      router.go("tasks", "");
       requestAnimationFrame(() => document.getElementById("tasks-new")?.click());
     }));
     row.appendChild(mk("Open sandboxes", () => {
-      globalThis.__nagentRouter?.go?.("sandboxes", "");
+      router.go("sandboxes", "");
     }));
     sec.appendChild(row);
     container.appendChild(sec);
@@ -172,8 +175,8 @@
       btn.appendChild(pill);
       btn.appendChild(el("span", "welcome-item-meta", fmtTime(r.started_at)));
       btn.addEventListener("click", () => {
-        globalThis.__nagentRouter?.go?.("blueprints", "");
-        window.__nagentBlueprintRun?.viewRun?.(r.blueprint, r.id);
+        router.go("blueprints", "");
+        blueprintRun.viewRun(r.blueprint, r.id);
       });
       li.appendChild(btn);
       list.appendChild(li);
@@ -208,8 +211,8 @@
       b.appendChild(el("code", "welcome-suggestion-name", `/${a.name}`));
       b.appendChild(el("span", "welcome-suggestion-desc", a.description));
       b.addEventListener("click", () => {
-        globalThis.__nagentRouter?.go?.("discussion", "");
-        window.__nagentChat?.prefill?.(`/${a.name} `);
+        router.go("discussion", "");
+        chat.prefill(`/${a.name} `);
       });
       row.appendChild(b);
     }
@@ -225,7 +228,7 @@
   }
 
   function activeIsWelcome() {
-    return globalThis.__nagentMode?.current?.() === "welcome";
+    return mode.current() === "welcome";
   }
 
   function init() {
@@ -233,22 +236,21 @@
     if (activeIsWelcome()) loadAll();
   }
 
-  if (!globalThis.__nagentWelcomeWired) {
-    globalThis.__nagentWelcomeWired = true;
-    document.addEventListener("modechange", (e) => {
-      if (e?.detail?.mode === "welcome") loadAll();
-    });
-    document.addEventListener("integrationsupdated", () => {
-      if (activeIsWelcome()) loadAll();
-    });
-    document.addEventListener("dashboardflags", () => {
-      if (activeIsWelcome()) loadAll();
-    });
-    document.addEventListener("nagent:welcome-view-ready", () => {
-      if (activeIsWelcome()) loadAll();
-    });
-    globalThis.addEventListener("app-shell-mounted", init);
-  }
+  // As a module this script evaluates once per page load, so the listener
+  // registrations below no longer need a re-execution guard.
+  document.addEventListener("modechange", (e) => {
+    if (e?.detail?.mode === "welcome") loadAll();
+  });
+  document.addEventListener("integrationsupdated", () => {
+    if (activeIsWelcome()) loadAll();
+  });
+  document.addEventListener("dashboardflags", () => {
+    if (activeIsWelcome()) loadAll();
+  });
+  document.addEventListener("nagent:welcome-view-ready", () => {
+    if (activeIsWelcome()) loadAll();
+  });
+  globalThis.addEventListener("app-shell-mounted", init);
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

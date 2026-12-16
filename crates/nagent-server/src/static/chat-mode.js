@@ -8,6 +8,7 @@
 // idempotent and re-runs on `app-shell-mounted`.
 
 import { getPlanMode, setPlanMode } from "/static/chat/plan-mode.js";
+import { isWired, markWired } from "/static/wired.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -42,8 +43,8 @@ function renderMode() {
 
 function wireMode() {
   const btn = $("chat-mode-btn");
-  if (!btn || btn.__nagentWired) return;
-  btn.__nagentWired = true;
+  if (!btn || isWired(btn)) return;
+  markWired(btn);
   btn.addEventListener("click", (ev) => {
     ev.stopPropagation();
     const menu = $("chat-mode-menu");

@@ -1,5 +1,6 @@
 import { reactive, watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { useLocalStorage } from "/static/vue-support.js";
+import { getThemeMode } from "/static/theme.js";
 
 export const store = reactive({
   auth: { user: null, probed: false },
@@ -33,7 +34,7 @@ export const chatRuntime = {
 const collapsedRaw = useLocalStorage("nagent.sidebar.collapsed", "0");
 store.sidebar.collapsed = collapsedRaw.value === "1";
 
-if (window.__nagentTheme?.mode) store.ui.theme = window.__nagentTheme.mode();
+store.ui.theme = getThemeMode();
 
 watch(
   () => store.sidebar.collapsed,

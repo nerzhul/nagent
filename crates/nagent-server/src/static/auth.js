@@ -1,3 +1,5 @@
+import { getLoginApi, setLoginSubmitHandler } from "/static/login-view.js";
+
 const state = {
   user: null,
 
@@ -61,7 +63,7 @@ function unmountShell() {
 function showLoginModal(force) {
   if (!loginModal) return;
 
-  const hook = window.__nagentLogin;
+  const hook = getLoginApi();
   if (hook) {
     hook.setEmail(state.user?.email ?? "");
     hook.open(force);
@@ -85,7 +87,7 @@ function showLoginModal(force) {
 
 function hideLoginModal() {
   if (!loginModal) return;
-  const hook = window.__nagentLogin;
+  const hook = getLoginApi();
   if (hook) {
     hook.close();
     return;
@@ -95,7 +97,7 @@ function hideLoginModal() {
   loginModal.close();
 }
 
-if (loginCancel && !window.__nagentLogin) {
+if (loginCancel && !getLoginApi()) {
   loginCancel.addEventListener("click", hideLoginModal);
 }
 
@@ -109,7 +111,7 @@ if (loginModal) {
   });
 }
 
-window.__nagentLoginSubmit = async (email, password) => {
+async function submitLogin(email, password) {
   try {
     const r = await fetch("/api/auth/login/password", {
       method: "POST",
@@ -123,7 +125,8 @@ window.__nagentLoginSubmit = async (email, password) => {
         const body = await r.json();
         if (body && body.error) msg = body.error;
       } catch (_) {}
-      if (window.__nagentLogin) window.__nagentLogin.showError(msg);
+      const hook = getLoginApi();
+      if (hook) hook.showError(msg);
       else {
         loginError.textContent = msg;
         loginError.removeAttribute("hidden");
@@ -137,21 +140,23 @@ window.__nagentLoginSubmit = async (email, password) => {
     hideLoginModal();
     mountShell();
   } catch (err) {
-    if (window.__nagentLogin) window.__nagentLogin.showError(`network error: ${err}`);
+    const hook = getLoginApi();
+    if (hook) hook.showError(`network error: ${err}`);
     else {
       loginError.textContent = `network error: ${err}`;
       loginError.removeAttribute("hidden");
     }
   }
-};
+}
+setLoginSubmitHandler(submitLogin);
 
-if (loginForm && !window.__nagentLogin) {
+if (loginForm && !getLoginApi()) {
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     loginSubmit.disabled = true;
     loginError.setAttribute("hidden", "");
     loginError.textContent = "";
-    await window.__nagentLoginSubmit(loginEmailInput.value, loginPasswordInput.value);
+    await submitLogin(loginEmailInput.value, loginPasswordInput.value);
     loginSubmit.disabled = false;
   });
 }

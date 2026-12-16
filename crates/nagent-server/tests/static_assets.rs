@@ -1375,8 +1375,8 @@ async fn chat_messages_view_mounts_keyed_list_with_streaming_island() {
     // `store.chat.messages` (source of truth in store.js), bubble
     // content goes through the DOMPurify-backed `Markdown` component,
     // and the streaming assistant reply is an imperative island
-    // (`store.chat.streaming` + `ref="streamEl"`) exposed via
-    // `window.__nagentChatMessages` so per-token writes never re-patch
+    // (`store.chat.streaming` + `ref="streamEl"`) exposed via the
+    // `chatMessagesView` module export so per-token writes never re-patch
     // the list. The view's script tag must precede chat.js so the mount
     // runs before chat.js's `app-shell-mounted` listeners (the audio
     // capture then grabs the Vue-rendered voice-graph element).
@@ -1394,8 +1394,8 @@ async fn chat_messages_view_mounts_keyed_list_with_streaming_island() {
     assert!(
         view.contains("store.chat.streaming")
             && view.contains("ref=\"streamEl\"")
-            && view.contains("window.__nagentChatMessages"),
-        "chat-messages-view.js lost the streaming island (`store.chat.streaming` + `ref=\"streamEl\"`) or the `__nagentChatMessages` hook."
+            && view.contains("export const chatMessagesView"),
+        "chat-messages-view.js lost the streaming island (`store.chat.streaming` + `ref=\"streamEl\"`) or the `chatMessagesView` export."
     );
     assert!(
         view.contains("<Markdown"),
@@ -1885,7 +1885,7 @@ async fn shortcuts_js_loads_and_lists_every_binding() {
         "e.key === \"Escape\"",
         "(e.key === \"s\" || e.key === \"S\")",
         "(e.key === \"R\" || e.key === \"r\")",
-        "__nagentExportTranscript",
+        "exportCurrentTranscript",
         "isTypingTarget(e.target)",
     ] {
         assert!(
@@ -2304,7 +2304,8 @@ async fn chat_js_wire_once_guards_survive_shell_reclones() {
     // after a shell re-clone (logout/login) the flags stayed true and
     // the fresh elements were never re-wired — New chat went dead while
     // document-level listeners (guarded on window) kept working. The
-    // guard must be an expando on the element itself.
+    // guard must key on the element itself — now via the wired.js
+    // WeakSet helper (isWired/markWired) instead of `__nagent*` expandos.
     let base = serve_once().await;
     // 6c-2 split: the form guard stays in chat.js, the sidebar guard
     // moved to chat/sessions.js, the location guard to chat/location.js.
@@ -2332,17 +2333,13 @@ async fn chat_js_wire_once_guards_survive_shell_reclones() {
     ] {
         assert!(
             !js.contains(flag),
-            "chat modules still declare the module-level guard `{flag}` — module scripts run once per page load, so the flag blocks re-wiring after a shell re-clone. Guard on the element expando instead."
+            "chat modules still declare the module-level guard `{flag}` — module scripts run once per page load, so the flag blocks re-wiring after a shell re-clone. Guard per-element via wired.js instead."
         );
     }
-    for expando in [
-        "form.__nagentWired",
-        "btn.__nagentWired",
-        "pill.__nagentWired",
-    ] {
+    for guard in ["isWired(form)", "isWired(btn)", "isWired(pill)"] {
         assert!(
-            js.contains(expando),
-            "chat modules are missing the element-expando guard `{expando}` — without it the wire-once functions cannot tell a fresh (re-cloned) element from an already-wired one."
+            js.contains(guard),
+            "chat modules are missing the per-element wire-once guard `{guard}` (wired.js) — without it the wire-once functions cannot tell a fresh (re-cloned) element from an already-wired one."
         );
     }
 }
@@ -2368,8 +2365,8 @@ async fn router_js_served_and_wires_hashchange() {
         "router.js no longer listens for `hashchange` — pasting `#/prs` in a new tab would not switch the view."
     );
     assert!(
-        body.contains("applyFromHash") && body.contains("consumePending"),
-        "router.js lost the deep-link apply path (applyFromHash/consumePending). A hard load on `#/prs` would land on the stored mode instead."
+        body.contains("applyFromHash") && body.contains("dispatchRoute"),
+        "router.js lost the deep-link apply path (applyFromHash/dispatchRoute). A hard load on `#/prs` would land on the stored mode instead."
     );
     assert!(
         body.contains("mode === \"settings\""),
@@ -2380,8 +2377,8 @@ async fn router_js_served_and_wires_hashchange() {
         "router.js no longer maps `#/discussion/<session-id>` — refreshing a chat would lose the session deep link."
     );
     assert!(
-        body.contains("__nagentRouter"),
-        "router.js no longer exports `__nagentRouter` — mode.js falls back to hash-less navigation and links stop being shareable."
+        body.contains("export const router") && body.contains("export function onRoute"),
+        "router.js no longer exports the router API (router/onRoute) — mode.js could not subscribe to route changes and links would stop being shareable."
     );
 }
 
@@ -2451,7 +2448,7 @@ async fn mode_js_defaults_to_welcome_and_mirrors_hash() {
     );
     assert!(
         body.contains("resyncHash") && body.contains("function show("),
-        "mode.js no longer exports show/resyncHash on __nagentMode — router.js could not apply deep links."
+        "mode.js no longer exports show/resyncHash — the router could not apply deep links."
     );
     assert!(
         body.contains("nagent:session-switch"),
@@ -2469,7 +2466,7 @@ async fn welcome_js_fetches_pr_and_story_counts_with_limit_1() {
     // list endpoints with `limit=1`: the server computes `total`
     // before truncating (nagent-github client.rs) / passes through the
     // Shortcut search `total`, so one cheap cached call yields the real
-    // count. Guards pin both endpoints and the `__nagentWelcome` hook.
+    // count. Guards pin both endpoints and the `welcomeView` export.
     let base = serve_once().await;
     let body = reqwest::get(format!("{base}/static/welcome.js"))
         .await
@@ -2490,17 +2487,17 @@ async fn welcome_js_fetches_pr_and_story_counts_with_limit_1() {
         "welcome.js no longer fetches the story count via `/api/integrations/shortcut/stories?limit=1` — the stories widget would have no data source."
     );
     assert!(
-        body.contains("__nagentWelcome")
+        body.contains("welcomeView")
             && body.contains("prsEnabled")
             && body.contains("storiesEnabled"),
-        "welcome.js lost the Vue hook or the show_dashboard gating — widgets would render even when the PRs/Stories tabs are disabled."
+        "welcome.js lost the Vue view import or the show_dashboard gating — widgets would render even when the PRs/Stories tabs are disabled."
     );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn welcome_view_and_css_carry_widget_contract() {
-    // welcome-view.js mounts the widget grid and pushes state through
-    // `__nagentWelcome`; style.css must carry the card BEM classes plus
+    // welcome-view.js mounts the widget grid and pushes state through the
+    // `welcomeView` export; style.css must carry the card BEM classes plus
     // the mobile single-column collapse inside the 720px media query.
     let base = serve_once().await;
     let js = reqwest::get(format!("{base}/static/welcome-view.js"))
@@ -2510,10 +2507,10 @@ async fn welcome_view_and_css_carry_widget_contract() {
         .await
         .unwrap();
     assert!(
-        js.contains("__nagentWelcome")
+        js.contains("export const welcomeView")
             && js.contains("#welcome-widgets")
             && js.contains("nagent:welcome-view-ready"),
-        "welcome-view.js lost the hook, the mount point or the ready event — welcome.js could not push widget state into the grid."
+        "welcome-view.js lost the view export, the mount point or the ready event — welcome.js could not push widget state into the grid."
     );
     let css = reqwest::get(format!("{base}/static/style.css"))
         .await

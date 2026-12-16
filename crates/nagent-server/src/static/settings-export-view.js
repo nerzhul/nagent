@@ -1,6 +1,17 @@
 import { ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
+// Stable export settings-io.js drives the dialog through; the implementation
+// is recreated by setup() on every mount.
+let impl = null;
+
+export const exportDialog = {
+  open: () => impl?.open(),
+  close: () => impl?.close(),
+  showError: (msg) => impl?.showError(msg),
+  done: () => impl?.done(),
+};
+
 const SettingsExportDialog = {
   setup() {
     const password = ref("");
@@ -41,7 +52,7 @@ const SettingsExportDialog = {
       document.dispatchEvent(new CustomEvent("nagent:settings-export-cancelled"));
     }
 
-    window.__nagentExportDialog = {
+    impl = {
       open,
       close,
       showError(msg) {

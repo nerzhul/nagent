@@ -1,3 +1,5 @@
+import { isWired, markWired } from "/static/wired.js";
+
 const DRAWERS = [
   { name: "docs", root: "chat-docs", panel: "chat-docs-panel", trigger: "chat-docs-btn", close: "chat-docs-close", scrim: "chat-docs-scrim" },
   { name: "env", root: "chat-env", panel: "chat-env-panel", trigger: "chat-env-btn", close: "chat-env-close", scrim: "chat-env-scrim" },
@@ -111,8 +113,8 @@ function bind() {
     if (!root || !trigger) continue;
     bound += 1;
     state.set(spec.name, { name: spec.name, root, panel, trigger, close, scrim, lastFocused: null });
-    if (root.__nagentDrawerWired) continue;
-    root.__nagentDrawerWired = true;
+    if (isWired(root)) continue;
+    markWired(root);
     trigger.addEventListener("click", () => {
       if (isDrawerOpen(spec.name)) closeDrawer(spec.name);
       else openDrawer(spec.name);
@@ -132,7 +134,7 @@ function bind() {
 window.addEventListener("app-shell-mounted", bind);
 bind();
 
-window.__nagentDrawers = {
+export const drawers = {
   open: openDrawer,
   close: closeDrawer,
   closeAll: closeAllDrawers,

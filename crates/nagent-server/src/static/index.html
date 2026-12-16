@@ -4,7 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>nagent</title>
-  <script src="/static/theme.js"></script>
+  <script>
+    // FOUC shim: applies the stored theme before the first paint, the way
+    // the classic script this replaced did. Mirrors stored() + resolve()
+    // from theme.js (the module owner of the theme API) — keep in sync.
+    (function () {
+      var mode = "auto";
+      try {
+        var v = localStorage.getItem("nagent.theme");
+        if (v === "light" || v === "dark" || v === "auto") mode = v;
+      } catch (e) {}
+      var theme = mode;
+      if (theme !== "light" && theme !== "dark") {
+        theme = (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
+      }
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
+  <script type="module" src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/style.css">
 
   <script src="/static/vendor/marked/marked.min.js"></script>
@@ -2051,26 +2068,26 @@
   </div>
   </div>
 
-  <script src="/static/router.js" defer></script>
-  <script src="/static/mode.js" defer></script>
+  <script type="module" src="/static/router.js"></script>
+  <script type="module" src="/static/mode.js"></script>
   <script type="module" src="/static/i18n.js"></script>
   <script type="module" src="/static/app-sidebar.js"></script>
   <script type="module" src="/static/transcript-view.js"></script>
   <script type="module" src="/static/record-button-view.js"></script>
   <script type="module" src="/static/settings-nav-view.js"></script>
-  <script src="/static/blueprint-editor.js" defer></script>
+  <script type="module" src="/static/blueprint-editor.js"></script>
   <script type="module" src="/static/blueprint-editor-view.js"></script>
   <script type="module" src="/static/blueprint-run-view.js"></script>
-  <script src="/static/blueprint-run.js" defer></script>
+  <script type="module" src="/static/blueprint-run.js"></script>
   <script type="module" src="/static/stories-view.js"></script>
   <script type="module" src="/static/stories-detail-view.js"></script>
-  <script src="/static/shortcut-stories.js" defer></script>
+  <script type="module" src="/static/shortcut-stories.js"></script>
   <script type="module" src="/static/github-prs-view.js"></script>
   <script type="module" src="/static/prs-detail-view.js"></script>
-  <script src="/static/github-prs.js" defer></script>
-  <script src="/static/prs-detail.js" defer></script>
+  <script type="module" src="/static/github-prs.js"></script>
+  <script type="module" src="/static/prs-detail.js"></script>
   <script type="module" src="/static/welcome-view.js"></script>
-  <script src="/static/welcome.js" defer></script>
+  <script type="module" src="/static/welcome.js"></script>
   <script type="module" src="/static/chat-composer-view.js"></script>
   <script type="module" src="/static/chat/todo-strip.js"></script>
   <script type="module" src="/static/chat-model-combo.js"></script>

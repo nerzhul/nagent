@@ -1,4 +1,14 @@
-(function () {
+import { bpEditorView, bpInspector } from "/static/blueprint-editor-view.js";
+import { nagentFeatures } from "/static/chat/features.js";
+// Benign import cycles: blueprints-view.js imports `blueprintEditor` from
+// this module (and this module imports `blueprintsView` back), and
+// blueprint-run.js forms the same pair with `blueprintRun`. Every
+// cross-module call happens after evaluation (event handlers, async flows),
+// never at module load time.
+import { blueprintsView } from "/static/blueprints-view.js";
+import { blueprintRun } from "/static/blueprint-run.js";
+
+export const blueprintEditor = (function () {
   "use strict";
 
   const NODE_W = 190;
@@ -41,11 +51,11 @@
   }
 
   function setStatus(message, state) {
-    window.__nagentBpEditorView?.setStatus(message || "", state || "");
+    bpEditorView.setStatus(message || "", state || "");
   }
 
   function setTitle(t) {
-    window.__nagentBpEditorView?.setTitle(t);
+    bpEditorView.setTitle(t);
   }
 
   function svgEl(tag, attrs, parent) {
@@ -510,7 +520,7 @@
   }
 
   function modelGroups() {
-    const feats = window.__nagentFeatures || {};
+    const feats = nagentFeatures || {};
     if (Array.isArray(feats.llm_model_groups) && feats.llm_model_groups.length > 0) {
       return feats.llm_model_groups.map((g) => ({
         provider: g.provider,
@@ -649,8 +659,7 @@
   let inspectorModel = null;
 
   function renderInspector() {
-    const hook = window.__nagentBpInspector;
-    if (!hook || !els.inspector) return;
+    if (!els.inspector) return;
     const node = selectedNodeId ? nodeById(selectedNodeId) : null;
     if (!node || !bp) {
       inspectorModel = {
@@ -662,7 +671,7 @@
         onField() {},
         onDelete() {},
       };
-      hook.setModel(inspectorModel);
+      bpInspector.setModel(inspectorModel);
       return;
     }
     const cfg = ensureConfig(node);
@@ -725,7 +734,7 @@
         removeNode(node.id);
       },
     };
-    hook.setModel(inspectorModel);
+    bpInspector.setModel(inspectorModel);
     if (node.type === "input.github_pr") {
       apiFetch("/api/integrations/github/accounts")
         .then((body) => {
@@ -806,45 +815,15 @@
       (groups[d.category] || groups.llm).push(d);
     }
     const labels = { input: "Inputs", tool: "Tools", llm: "Process", output: "Outputs" };
-    const hook = window.__nagentBpEditorView;
-    if (hook) {
-      hook.setPalette(
-        ["input", "tool", "llm", "output"]
-          .filter((cat) => groups[cat].length)
-          .map((cat) => ({
-            cat,
-            label: labels[cat],
-            items: groups[cat].map((d) => ({ type: d.type, hint: d.hint || "" })),
-          })),
-      );
-      return;
-    }
-    els.palette.textContent = "";
-    for (const cat of ["input", "tool", "llm", "output"]) {
-      const list = groups[cat];
-      if (!list.length) continue;
-      const h = document.createElement("h4");
-      h.textContent = labels[cat];
-      els.palette.appendChild(h);
-      for (const d of list) {
-        const item = document.createElement("button");
-        item.type = "button";
-        item.className = "bp-palette-item";
-        item.title = d.hint || d.type;
-        const name = document.createElement("span");
-        name.className = "bp-palette-name";
-        name.textContent = d.type;
-        const hint = document.createElement("span");
-        hint.className = "bp-palette-hint";
-        hint.textContent = d.hint || "";
-        item.appendChild(name);
-        item.appendChild(hint);
-        item.addEventListener("click", () => {
-          addNode(d.type, smartPosition(d.type));
-        });
-        els.palette.appendChild(item);
-      }
-    }
+    bpEditorView.setPalette(
+      ["input", "tool", "llm", "output"]
+        .filter((cat) => groups[cat].length)
+        .map((cat) => ({
+          cat,
+          label: labels[cat],
+          items: groups[cat].map((d) => ({ type: d.type, hint: d.hint || "" })),
+        })),
+    );
   }
 
   function serializeGraph() {
@@ -906,7 +885,7 @@
       });
       document.dispatchEvent(new CustomEvent("blueprints-changed"));
       setStatus(`Duplicated to ${created.name}.`, "ok");
-      if (window.__nagentBlueprints?.openEditor) window.__nagentBlueprints.openEditor(created.name);
+      blueprintsView.openEditor(created.name);
     } catch (err) {
       setStatus(`Could not duplicate: ${err.message}`, "error");
     }
@@ -919,7 +898,7 @@
     try {
       await apiFetch(`${BASE_PATH}/${encodeURIComponent(bp.name)}`, { method: "DELETE" });
       document.dispatchEvent(new CustomEvent("blueprints-changed"));
-      if (window.__nagentBlueprints?.showList) window.__nagentBlueprints.showList();
+      blueprintsView.showList();
     } catch (err) {
       setStatus(`Could not delete: ${err.message}`, "error");
     }
@@ -1029,25 +1008,34 @@
       els.canvas.addEventListener("wheel", onWheel, { passive: false });
     }
     watchCanvasSize();
-    document.addEventListener("keydown", onKeyDown);
+    if (!docWired) {
+      docWired = true;
+      document.addEventListener("keydown", onKeyDown);
+    }
     if (els.saveBtn) els.saveBtn.addEventListener("click", save);
-    if (els.runBtn) els.runBtn.addEventListener("click", () => { if (bp && window.__nagentBlueprintRun?.start) window.__nagentBlueprintRun.start(bp.name); });
+    if (els.runBtn) els.runBtn.addEventListener("click", () => { if (bp) blueprintRun.start(bp.name); });
     if (els.dupBtn) els.dupBtn.addEventListener("click", duplicate);
     if (els.delBtn) els.delBtn.addEventListener("click", deleteCurrent);
   }
 
+  let docWired = false;
   wire();
   loadDescriptors();
 
-  if (!window.__nagentBpAddNodeWired) {
-    window.__nagentBpAddNodeWired = true;
-    document.addEventListener("nagent:bp-add-node", (e) => {
-      const type = e.detail?.type;
-      if (type) addNode(type, smartPosition(type));
-    });
-  }
+  document.addEventListener("nagent:bp-add-node", (e) => {
+    const type = e.detail?.type;
+    if (type) addNode(type, smartPosition(type));
+  });
 
-  globalThis.__nagentBlueprintEditor = {
+  // The editor elements live in the app-shell template. As a module this
+  // script evaluates once (on the first shell clone); re-wire on every
+  // app-shell-mounted so a shell re-clone (re-login) gets fresh elements.
+  window.addEventListener("app-shell-mounted", () => {
+    wire();
+    void loadDescriptors();
+  });
+
+  return {
     load,
     unload,
     current: () => bp,

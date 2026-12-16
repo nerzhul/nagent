@@ -1,6 +1,14 @@
 import { ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
+// Stable export settings-io.js pushes status through; the implementation is
+// recreated by setup() on every mount (status is transient per mount).
+let impl = null;
+
+export const settingsIoView = {
+  setStatus: (text) => impl?.setStatus(text),
+};
+
 const SettingsIo = {
   setup() {
     const status = ref("");
@@ -13,7 +21,7 @@ const SettingsIo = {
       document.dispatchEvent(new CustomEvent("nagent:settings-io-import"));
     }
 
-    window.__nagentSettingsIo = {
+    impl = {
       setStatus(text) {
         status.value = text || "";
       },

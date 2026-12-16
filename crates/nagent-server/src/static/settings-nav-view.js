@@ -47,13 +47,29 @@ const SECTIONS = [
   },
 ];
 
+// Mirrors SECTION_STORAGE_KEY from mode.js: the nav initialises from the
+// stored section and then follows mode via the settingssectionchange event,
+// so no direct import of the mode module is needed (that would be a cycle).
+function readStoredSection() {
+  try {
+    return localStorage.getItem("nagent.settings.section") || "privacy";
+  } catch (_e) {
+    return "privacy";
+  }
+}
+
 const navState = reactive({
-  activeSection: window.__nagentMode?.settingsSection?.() ?? "privacy",
+  activeSection: readStoredSection(),
   skillsEnabled: true,
   remindersEnabled: true,
 });
 
-window.__nagentSettingsNav = {
+document.addEventListener("settingssectionchange", (e) => {
+  const section = e.detail && e.detail.section;
+  if (section) navState.activeSection = section;
+});
+
+export const settingsNav = {
   setActive(section) {
     navState.activeSection = section;
   },
@@ -66,7 +82,9 @@ const SettingsNav = {
     const langVersion = ref(0);
     onLangChange(() => { langVersion.value += 1; });
     onMounted(async () => {
-      window.__nagentMode?.rebind?.();
+      // mode.js re-wires the nav buttons (Vue re-rendered them) when it
+      // hears this event; it used to be a direct mode.rebind() call.
+      document.dispatchEvent(new CustomEvent("nagent:settings-nav-mounted"));
       try {
         const resp = await fetch("/api/features", {
           credentials: "same-origin",
@@ -78,11 +96,15 @@ const SettingsNav = {
           skillsEnabled.value = Boolean(body.skills);
           remindersEnabled.value = Boolean(body.reminders);
           if (!skillsEnabled.value && navState.activeSection === "skills") {
-            window.__nagentMode?.showSettingsSection?.("privacy");
+            document.dispatchEvent(new CustomEvent("nagent:settings-section-request", {
+              detail: { section: "privacy" },
+            }));
             navState.activeSection = "privacy";
           }
           if (!remindersEnabled.value && navState.activeSection === "notifications") {
-            window.__nagentMode?.showSettingsSection?.("privacy");
+            document.dispatchEvent(new CustomEvent("nagent:settings-section-request", {
+              detail: { section: "privacy" },
+            }));
             navState.activeSection = "privacy";
           }
         }

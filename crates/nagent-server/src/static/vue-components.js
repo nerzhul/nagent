@@ -582,16 +582,6 @@ export const LinkPreviewCard = {
     </a>`,
 };
 
-export const AttachmentsTray = {
-  props: {
-    attachments: { type: Array, default: () => [] },
-  },
-  mounted() {
-    window.__nagentAttachments?.renderChips(this.$el, this.attachments);
-  },
-  template: `<ul class="chat-message-attachments"></ul>`,
-};
-
 export const DropdownMenu = {
   props: {
     menuId: { type: String, default: "" },

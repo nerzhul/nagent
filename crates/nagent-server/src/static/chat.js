@@ -34,7 +34,10 @@ import {
 import { registerReasoningCaps } from "/static/chat/reasoning-caps.js";
 import {
   syncModelButton,
+  getModelCombo,
 } from "/static/chat-model-combo.js";
+import { mode } from "/static/mode.js";
+import { isWired, markWired } from "/static/wired.js";
 import {
   nagentFeatures,
   feature,
@@ -161,8 +164,8 @@ Object.assign(chatRuntime.deps, {
 });
 
 function wireMessageActionsOnce() {
-  if (document.__nagentMessageActionsWired) return;
-  document.__nagentMessageActionsWired = true;
+  // As a module this script evaluates once per page load, so the document
+  // listener below no longer needs a re-execution guard.
   document.addEventListener("nagent:message-action", async (e) => {
     const { action, messageId } = e.detail || {};
     if (!messageId) return;
@@ -268,7 +271,7 @@ function loadModels() {
     opt.value = "";
     opt.textContent = "(no models)";
     modelEl().appendChild(opt);
-    window.__nagentModelCombo?.setGroups([]);
+    getModelCombo()?.setGroups([]);
     modelsLoaded = true;
     syncModelButton();
     return;
@@ -287,8 +290,8 @@ function loadModels() {
   if (saved && flat.includes(saved)) {
     modelEl().value = saved;
   }
-  window.__nagentModelCombo?.setGroups(groups);
-  window.__nagentModelCombo?.sync();
+  getModelCombo()?.setGroups(groups);
+  getModelCombo()?.sync();
   syncModelButton();
   if (!_modelChangeWired && modelEl().addEventListener) {
     _modelChangeWired = true;
@@ -310,8 +313,8 @@ function loadModels() {
 
 function wireFormOnce() {
   const form = document.getElementById("chat-form");
-  if (!form || form.__nagentWired) return;
-  form.__nagentWired = true;
+  if (!form || isWired(form)) return;
+  markWired(form);
 
   document.addEventListener("nagent:composer-send", (e) => {
     sendTyped(String(e.detail?.text ?? ""));
@@ -419,7 +422,7 @@ window.addEventListener("app-shell-mounted", rehydrateAfterMount);
 rehydrateAfterMount();
 
 document.addEventListener("keydown", (e) => {
-  if (globalThis.__nagentMode?.current() !== "discussion") return;
+  if (mode.current() !== "discussion") return;
   if (!feature("stt")) return;
   if (e.key !== "D" && e.key !== "d") return;
   if (!e.shiftKey) return;
@@ -690,7 +693,7 @@ document.addEventListener("modechange", (e) => {
   resetTurnQueue();
 });
 
-globalThis.__nagentChat = {
+export const chat = {
   currentSessionId() {
     return activeSessionId();
   },

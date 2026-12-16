@@ -1,6 +1,9 @@
 import { chatRuntime } from "/static/store.js";
 import { $ } from "/static/chat/dom.js";
 import * as Documents from "/static/documents.js";
+import { isWired, markWired } from "/static/wired.js";
+import { mode } from "/static/mode.js";
+import { router } from "/static/router.js";
 import {
   DEFAULT_TITLE,
   createSessionObj,
@@ -10,6 +13,8 @@ import {
   setActiveId,
   setSessionArchived,
   sortedSessions,
+  setSessionListSnapshot,
+  sessionListSink,
 } from "/static/chat-sessions.js";
 import {
   archiveServerSession,
@@ -50,17 +55,12 @@ export async function deleteSession(id) {
 }
 
 function ensureDiscussionMode() {
-  if (globalThis.__nagentMode?.current?.() === "discussion") return;
-  const router = globalThis.__nagentRouter;
-  if (router && router.go) router.go("discussion", "");
-  else globalThis.__nagentMode?.show?.("discussion");
+  if (mode.current() === "discussion") return;
+  router.go("discussion", "");
 }
 
 function syncHashToSession(id) {
-  const router = globalThis.__nagentRouter;
-  if (router && router.routeFor && router.replace) {
-    router.replace(router.routeFor("discussion", id));
-  }
+  router.replace(router.routeFor("discussion", id));
 }
 
 export function switchToSession(id) {
@@ -103,17 +103,17 @@ export async function newSession() {
 
 export function renderSessionList() {
   const sessions = sortedSessions(loadSessions());
-  window.__nagentSessionListSnapshot = {
+  setSessionListSnapshot({
     sessions,
     active: chatRuntime.currentSessionId,
-  };
-  window.__nagentSessionList?.setSessions(sessions, chatRuntime.currentSessionId);
+  });
+  sessionListSink.current?.setSessions(sessions, chatRuntime.currentSessionId);
 }
 
 export function wireChatSidebarOnce() {
   const btn = document.getElementById("chat-new-session");
-  if (!btn || btn.__nagentWired) return;
-  btn.__nagentWired = true;
+  if (!btn || isWired(btn)) return;
+  markWired(btn);
   btn.addEventListener("click", () => { void newSession(); });
 }
 window.addEventListener("app-shell-mounted", wireChatSidebarOnce);
@@ -121,9 +121,14 @@ window.addEventListener("app-shell-mounted", wireChatSidebarOnce);
 document.addEventListener("nagent:sidebar-vue-mounted", wireChatSidebarOnce);
 wireChatSidebarOnce();
 
+// Document-level listeners are registered once per page load; chat.js also
+// calls this after its own init, so the module-level guard (not a window
+// flag) keeps the registrations from duplicating.
+let sessionListEventsWired = false;
+
 export function wireSessionListEvents() {
-  if (window.__nagentSessionListEventsWired) return;
-  window.__nagentSessionListEventsWired = true;
+  if (sessionListEventsWired) return;
+  sessionListEventsWired = true;
   document.addEventListener("nagent:session-switch", (ev) => {
     const id = ev.detail && ev.detail.id;
     if (!id) return;

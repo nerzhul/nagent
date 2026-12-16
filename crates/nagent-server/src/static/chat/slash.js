@@ -1,6 +1,8 @@
 import { reactive } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { currentSlashToken } from "/static/chat/text.js";
 import { markdownToHtml } from "/static/vue-components.js";
+import { blueprintsView } from "/static/blueprints-view.js";
+import { tasksView } from "/static/tasks-view.js";
 
 let sendTypedFn = () => {};
 export function initSlashCommands(deps) {
@@ -11,12 +13,8 @@ let tasksCache = null;
 
 export async function fetchTasks(force) {
   if (tasksCache && !force) return tasksCache;
-  if (!window.__nagentTasks || typeof window.__nagentTasks.list !== "function") {
-    tasksCache = [];
-    return tasksCache;
-  }
   try {
-    tasksCache = await window.__nagentTasks.list();
+    tasksCache = (await tasksView.list()) || [];
   } catch (_e) {
     tasksCache = [];
   }
@@ -58,8 +56,8 @@ export function applySlashMatch(p) {
   }));
   closeSlashMenu();
   input.focus();
-  if (p.blueprint && window.__nagentBlueprints?.openRun) {
-    window.__nagentBlueprints.openRun(p.blueprint, { params: p.params });
+  if (p.blueprint) {
+    blueprintsView.openRun(p.blueprint, { params: p.params });
   }
 }
 

@@ -1,6 +1,8 @@
 import { AudioCapture } from "/static/audio.js";
 import { preselectFromBrowser } from "/static/lang-preselect.js";
 import { lsRef } from "/static/vue-support.js";
+import { transcriptView } from "/static/transcript-view.js";
+import { setVersions, refreshAuthFromGlobal } from "/static/store.js";
 
 const __nagentSelfFrontendVersion = "8b3d002b5213ed13";
 
@@ -16,8 +18,6 @@ const statusEl    = $("status");
 const backendEl   = $("backend-info");
 const scopeCanvas = $("voice-graph-transcript-canvas");
 const scopeLevel  = $("voice-graph-transcript-level");
-const backendVersionEl    = $("backend-version");
-const frontendVersionSelf = $("frontend-version-self");
 const updateBanner        = $("update-banner");
 const updateBannerReload  = $("update-banner-reload");
 const updateBannerDismiss = $("update-banner-dismiss");
@@ -33,7 +33,7 @@ function appendLine(text, lang, latencyMs, segments) {
       ? formatLatency(latencyMs)
       : null;
 
-  window.__nagentTranscript?.push({ text, lang, ts, latencyLabel });
+  transcriptView.push({ text, lang, ts, latencyLabel });
   downloadBtn.disabled = false;
   downloadBtn.hidden = false;
   if (downloadMenu) downloadMenu.removeAttribute("disabled");
@@ -68,7 +68,7 @@ async function clearTranscript() {
   if (!(await window.nagentConfirm("Clear the transcript?"))) return;
   transcript.length = 0;
   cumulativeOffsetMs = 0;
-  window.__nagentTranscript?.clear();
+  transcriptView.clear();
   downloadBtn.disabled = true;
   downloadBtn.hidden = true;
   if (downloadMenu) downloadMenu.setAttribute("disabled", "");
@@ -106,10 +106,10 @@ new AudioCapture({
     if (text) appendLine(text, lang, latencyMs, segments);
   },
   onPartialTranscript: (text) => {
-    if (text && text.trim()) window.__nagentTranscript?.pushPartial(text);
+    if (text && text.trim()) transcriptView.pushPartial(text);
   },
   onStatusChange: (_text, cls) => {
-    if (cls !== "recording") window.__nagentTranscript?.clearPartial();
+    if (cls !== "recording") transcriptView.clearPartial();
   },
   onError: (code, message) => {
     appendLine(`[error ${code}] ${message}`, "err");
@@ -125,8 +125,7 @@ async function fetchSelfVersion() {
     if (!r.ok) throw new Error(`status ${r.status}`);
     const text = (await r.text()).trim();
     if (text) {
-      if (window.__nagentSidebar) window.__nagentSidebar.setVersions({ frontend: text });
-      else if (frontendVersionSelf) frontendVersionSelf.textContent = text;
+      setVersions({ frontend: text });
     }
   } catch (e) {
     console.warn("could not read self frontend version:", e);
@@ -139,8 +138,7 @@ async function fetchServerVersion() {
     if (!r.ok) throw new Error(`status ${r.status}`);
     const info = await r.json();
     if (typeof info.backend === "string") {
-      if (window.__nagentSidebar) window.__nagentSidebar.setVersions({ backend: info.backend });
-      else if (backendVersionEl) backendVersionEl.textContent = info.backend;
+      setVersions({ backend: info.backend });
     }
     if (typeof info.frontend === "string") {
       maybeShowUpdateBanner(info.frontend);
@@ -153,7 +151,7 @@ async function fetchServerVersion() {
 function maybeShowUpdateBanner(serverFrontend) {
   if (typeof serverFrontend !== "string" || !serverFrontend) return;
   const show = __nagentSelfFrontendVersion !== serverFrontend;
-  window.__nagentTranscript?.setBanner(show);
+  transcriptView.setBanner(show);
 }
 
 if (updateBannerReload) {
@@ -172,7 +170,7 @@ if (updateBannerDismiss) {
     versionPollId = setInterval(fetchServerVersion, VERSION_POLL_MS);
   }
 
-  window.__nagentSidebar?.refreshAuth?.();
+  refreshAuthFromGlobal();
 })();
 
 function pad2(n) {
@@ -290,9 +288,7 @@ if (downloadMenu) {
 
 downloadBtn.addEventListener("click", () => exportAs("txt"));
 
-function exportCurrentTranscript() {
+export function exportCurrentTranscript() {
   if (transcript.length === 0) return;
   exportAs("txt");
 }
-
-globalThis.__nagentExportTranscript = exportCurrentTranscript;

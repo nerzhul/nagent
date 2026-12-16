@@ -1,6 +1,21 @@
 import { ref, watch, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
+// The modal API is created when Vue mounts the component; auth.js reads it
+// through getLoginApi() and injects its submit handler through
+// setLoginSubmitHandler() (auth.js evaluates after this module, so the
+// injection direction keeps the import graph acyclic).
+let loginApi = null;
+let submitHandler = null;
+
+export function getLoginApi() {
+  return loginApi;
+}
+
+export function setLoginSubmitHandler(fn) {
+  submitHandler = fn;
+}
+
 const LoginModal = {
   setup() {
     const email = ref("");
@@ -39,7 +54,7 @@ const LoginModal = {
       submitting.value = true;
       error.value = "";
       Promise.resolve(
-        window.__nagentLoginSubmit?.(email.value, password.value),
+        submitHandler?.(email.value, password.value),
       ).catch((err) => {
         error.value = `network error: ${err}`;
       }).finally(() => {
@@ -51,7 +66,7 @@ const LoginModal = {
       close();
     }
 
-    window.__nagentLogin = {
+    loginApi = {
       open,
       close,
       setEmail(v) {

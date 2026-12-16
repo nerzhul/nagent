@@ -236,4 +236,4 @@ function mountPickerHost() {
 mountPickerHost();
 window.addEventListener("app-shell-mounted", mountPickerHost);
 
-window.__nagentGithubRepoPicker = { open: () => pickerApi?.open() };
+export const githubRepoPicker = { open: () => pickerApi?.open() };

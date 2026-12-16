@@ -1,3 +1,5 @@
+import { isWired, markWired } from "/static/wired.js";
+
 const pill = () => document.getElementById("chat-context-pill");
 const pillText = () => document.getElementById("chat-context-pill-text");
 const pillFill = () => document.getElementById("chat-context-pill-fill");
@@ -33,8 +35,8 @@ async function requestCompact(el) {
 }
 
 function wireCompactClick(el) {
-  if (el.__nagentCompactWired) return;
-  el.__nagentCompactWired = true;
+  if (isWired(el)) return;
+  markWired(el);
   el.addEventListener("click", () => requestCompact(el));
 }
 

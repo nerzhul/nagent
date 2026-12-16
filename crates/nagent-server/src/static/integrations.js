@@ -2,8 +2,10 @@ const SECTION_ID = "chat-integrations";
 const LIST_ID = "chat-integrations-list";
 
 import { useApi } from "/static/vue-support.js";
-import { mountProbeResults } from "/static/integrations-editor-view.js";
+import { mountProbeResults, pushProbeResults, integrationEditor } from "/static/integrations-editor-view.js";
+import { githubRepoPicker } from "/static/gh-repo-picker.js";
 import { openDrawerRoot, closeDrawerRoot } from "/static/drawer.js";
+import { drawers } from "/static/chat-settings-sheet.js";
 
 const SETTINGS_LIST_ID = "settings-integrations-list";
 const SETTINGS_SECTION_ID = "settings-integrations";
@@ -23,7 +25,7 @@ function setSectionVisible(visible) {
     trigger.removeAttribute("hidden");
   } else {
     trigger.setAttribute("hidden", "");
-    window.__nagentDrawers?.close("env", { restoreFocus: false });
+    drawers.close("env", { restoreFocus: false });
   }
 }
 
@@ -657,7 +659,7 @@ function renderProbeResults(container, calendars, urlField) {
     container.__probeMounted = true;
     mountProbeResults(container);
   }
-  window.__nagentProbeResults?.get(container)?.set({
+  pushProbeResults(container, {
     emptyText: "No calendars found at this URL. Double-check the principal URL and credentials, then try again.",
     items: calendars.map((cal) => ({
       name: cal.display_name || cal.href,
@@ -872,7 +874,7 @@ function renderProbeMailboxList(container, mailboxes) {
     mountProbeResults(container);
   }
   const list = Array.isArray(mailboxes) ? mailboxes : [];
-  window.__nagentProbeResults?.get(container)?.set({
+  pushProbeResults(container, {
     emptyText: "The server returned no mailboxes.",
     items: list.map((mb) => ({
       name: mb.name || "(unnamed)",
@@ -898,7 +900,7 @@ function attachGithubReposPickerButton(form) {
   btn.className = "ghost";
   btn.textContent = "Choose repositories…";
   btn.addEventListener("click", () => {
-    window.__nagentGithubRepoPicker?.open();
+    githubRepoPicker.open();
   });
   row.appendChild(btn);
   markInjected(row);
@@ -1546,7 +1548,7 @@ async function openEditor(svc, opts = {}) {
   drawer.setAttribute("aria-label", `Configure ${svc.display_name}`);
 
   const host = document.getElementById("integration-editor-host");
-  const hook = window.__nagentIntegrationEditor;
+  const hook = integrationEditor;
   if (!host || !hook) return null;
 
   let closed = false;
@@ -1645,8 +1647,9 @@ async function openEditor(svc, opts = {}) {
   };
 }
 
-if (!window.__nagentIntegrationEditorEventsWired) {
-  window.__nagentIntegrationEditorEventsWired = true;
+// As a module this script evaluates once per page load, so the document
+// listeners below no longer need a re-execution guard.
+{
   document.addEventListener("nagent:integration-submit", async (e) => {
     const form = e.detail?.form;
     if (!form || !currentSvcId) return;
@@ -1725,7 +1728,7 @@ bindOpenRefresh();
 refreshOnAuthChange();
 showShortcutOauthResultBanner();
 
-window.__nagentIntegrations = {
+export const integrations = {
   openEditor: openIntegrationEditor,
   renderList,
 };

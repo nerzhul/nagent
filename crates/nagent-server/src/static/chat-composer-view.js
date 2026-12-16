@@ -1,5 +1,6 @@
 import { ref, computed, reactive, watch, nextTick, onMounted, onBeforeUnmount } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
+import { isWired, markWired } from "/static/wired.js";
 import {
   slashState,
   updateSlash,
@@ -386,8 +387,8 @@ function mountComposerView() {
   const el = document.getElementById("chat-form");
   if (!el || el.__vue_app__) return;
   hostEl = el;
-  if (!hostEl.__nagentSubmitWired) {
-    hostEl.__nagentSubmitWired = true;
+  if (!isWired(hostEl)) {
+    markWired(hostEl);
     hostEl.addEventListener("submit", onSubmit);
   }
   mountApp(el, ComposerView);

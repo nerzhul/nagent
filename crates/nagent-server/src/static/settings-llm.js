@@ -18,7 +18,7 @@ const llmDefaults = reactive({
     getTemperature() != null ? String(getTemperature()) : String(preferenceDefaults().temperature),
 });
 
-window.__nagentLlmDefaults = {
+export const llmDefaultsApi = {
   set(system, temperature) {
     if (typeof system === "string") llmDefaults.system = system;
     if (typeof temperature === "string" || typeof temperature === "number") {
@@ -51,7 +51,7 @@ const LlmDefaultsForm = {
   components: { Field },
   setup() {
     loadFromServer().then((p) => {
-      if (p) window.__nagentLlmDefaults.hydrate(p.additional_instructions, p.temperature);
+      if (p) llmDefaultsApi.hydrate(p.additional_instructions, p.temperature);
     });
     function onInput() {
       persistLlmDefaults();

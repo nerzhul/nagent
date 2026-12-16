@@ -49,7 +49,7 @@ const UpdateBanner = {
   },
 };
 
-window.__nagentTranscript = {
+export const transcriptView = {
   push(line) {
     state.partial = "";
     state.lines.push({ id: ++seq, ...line });

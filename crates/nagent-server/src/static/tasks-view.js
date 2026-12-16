@@ -2,16 +2,29 @@ import { computed, reactive, ref, onMounted, onBeforeUnmount } from "/static/ven
 import { mountApp, useApi, formatDateTime } from "/static/vue-support.js";
 import { Markdown, PageHeader, StatusPill } from "/static/vue-components.js";
 import { feature, subscribeFeatures } from "/static/chat/features.js";
+import { blueprintRun } from "/static/blueprint-run.js";
+import { blueprintsView } from "/static/blueprints-view.js";
+import { mode } from "/static/mode.js";
+import { router } from "/static/router.js";
 
 const LIST_PATH = "/api/tasks";
 const BLUEPRINTS_PATH = "/api/blueprints";
 const RECENT_RUNS_PATH = "/api/tasks/runs?limit=25";
 
+// Stable export the command palette and slash menu import; the
+// implementation object is recreated by setup() on every mount so a shell
+// re-clone (re-login) never shows the previous user's tasks.
+let impl = null;
+
+export const tasksView = {
+  list: () => impl?.list(),
+};
+
 const TasksView = {
   components: { Markdown, PageHeader, StatusPill },
   setup() {
     const api = useApi();
-    const tabVisible = ref(window.__nagentMode?.current?.() === "tasks");
+    const tabVisible = ref(mode.current() === "tasks");
     const tasks = ref([]);
     const blueprints = ref([]);
     const statusText = ref("");
@@ -292,8 +305,9 @@ const TasksView = {
     }
 
     function runTask(t) {
-      if (window.__nagentBlueprintRun?.runTask) window.__nagentBlueprintRun.runTask(t.name, { stay: true });
-      else if (t.blueprint && window.__nagentBlueprints?.openRun) window.__nagentBlueprints.openRun(t.blueprint, { params: t.params });
+      // The openRun fallback below was only reachable when the run API was
+      // missing; with the static import it always exists.
+      blueprintRun.runTask(t.name, { stay: true });
     }
 
     async function toggleRun(r) {
@@ -318,9 +332,9 @@ const TasksView = {
 
     function openActiveInEditor() {
       if (!activeRun.value) return;
-      window.__nagentRouter?.go?.("blueprints");
-      if (activeRun.value.blueprint && window.__nagentBlueprints?.openRun) {
-        window.__nagentBlueprints.openRun(activeRun.value.blueprint, { title: `Run /${activeRun.value.task}` });
+      router.go("blueprints", "");
+      if (activeRun.value.blueprint) {
+        blueprintsView.openRun(activeRun.value.blueprint, { title: `Run /${activeRun.value.task}` });
       }
     }
 
@@ -363,7 +377,7 @@ const TasksView = {
     });
 
     function editBlueprint(t) {
-      if (t.blueprint && window.__nagentBlueprints?.openEditor) window.__nagentBlueprints.openEditor(t.blueprint);
+      if (t.blueprint) blueprintsView.openEditor(t.blueprint);
     }
 
     function paramField(labelText, input) {
@@ -670,7 +684,7 @@ const TasksView = {
 
     if (tabVisible.value) loadAll(true);
 
-    globalThis.__nagentTasks = {
+    impl = {
       async list() {
         const body = await api.get(LIST_PATH);
         return (body && body.data) || [];

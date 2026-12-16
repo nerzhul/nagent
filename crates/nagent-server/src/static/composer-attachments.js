@@ -6,13 +6,9 @@ import {
 import * as Documents from "/static/documents.js";
 import { getServerSessionId } from "/static/chat.js";
 import { showToast } from "/static/vue-support.js";
-
-const feature = () => {
-  if (typeof window.__nagentFeature === "function") {
-    return Boolean(window.__nagentFeature("documents"));
-  }
-  return Boolean(window.__nagentFeatures?.documents);
-};
+import { feature, subscribeFeatures } from "/static/chat/features.js";
+import { humanSize, mimeBadgeClass, mimeLabel } from "/static/attachment-format.js";
+import { isAttachViewReady, setAttachSlots } from "/static/composer-attachments-view.js";
 
 const pending = [];
 let uidCounter = 0;
@@ -20,14 +16,7 @@ let mounted = false;
 let trayEl = null;
 let streaming = false;
 
-const isEnabled = () => feature() && mounted;
-
-export function humanSize(bytes) {
-  if (!Number.isFinite(bytes)) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+const isEnabled = () => feature("documents") && mounted;
 
 function guessMime(name) {
   const ext = (name.split(".").pop() || "").toLowerCase();
@@ -47,12 +36,12 @@ function notify() {
   trayEl = tray;
   renderTray();
 
-  tray.toggleAttribute("hidden", !feature() || pending.length === 0);
+  tray.toggleAttribute("hidden", !feature("documents") || pending.length === 0);
 }
 
 function renderTray() {
-  if (window.__nagentAttachmentsView) {
-    window.__nagentAttachmentsView.setSlots(pending);
+  if (isAttachViewReady()) {
+    setAttachSlots(pending);
     return;
   }
   if (!trayEl) return;
@@ -96,22 +85,6 @@ function buildTrayChip(slot) {
 
   li.append(badge, label, meta, remove);
   return li;
-}
-
-export function mimeBadgeClass(mime) {
-  const m = (mime || "").toLowerCase();
-  if (m.includes("pdf")) return "chat-attach-chip-mime chat-attach-chip-mime--pdf";
-  if (m.includes("markdown")) return "chat-attach-chip-mime chat-attach-chip-mime--md";
-  if (m.includes("log")) return "chat-attach-chip-mime chat-attach-chip-mime--log";
-  return "chat-attach-chip-mime chat-attach-chip-mime--txt";
-}
-
-export function mimeLabel(mime) {
-  const cls = mimeBadgeClass(mime);
-  if (cls.endsWith("--pdf")) return "PDF";
-  if (cls.endsWith("--md")) return "MD";
-  if (cls.endsWith("--log")) return "LOG";
-  return "TXT";
 }
 
 function removePending(slot) {
@@ -190,31 +163,6 @@ function consumeOnSend() {
   return { hint, summaries };
 }
 
-function renderChips(containerEl, summaries) {
-  if (!containerEl) return;
-  containerEl.innerHTML = "";
-  if (!Array.isArray(summaries) || !summaries.length) return;
-  const frag = document.createDocumentFragment();
-  for (const s of summaries) {
-    const li = document.createElement("li");
-    li.className = "chat-attach-chip";
-    if (s.id) li.dataset.docId = s.id;
-    const badge = document.createElement("span");
-    badge.className = mimeBadgeClass(s.mime);
-    badge.textContent = mimeLabel(s.mime);
-    const label = document.createElement("span");
-    label.className = "chat-attach-chip-name";
-    label.textContent = s.name;
-    const meta = document.createElement("span");
-    meta.className = "chat-attach-chip-meta";
-    meta.textContent = humanSize(s.size_bytes);
-
-    li.append(badge, label, meta);
-    frag.append(li);
-  }
-  containerEl.append(frag);
-}
-
 function reset() {
   pending.length = 0;
   notify();
@@ -224,7 +172,7 @@ function applyGate() {
   const btn = document.getElementById("chat-attach-btn");
   const tray = resolveTray();
   if (!btn || !tray) return;
-  const on = feature();
+  const on = feature("documents");
   btn.toggleAttribute("hidden", !on);
 
   tray.toggleAttribute("hidden", !on || pending.length === 0);
@@ -295,36 +243,25 @@ window.addEventListener("app-shell-mounted", () => {
   applyGate();
 });
 
-if (!window.__nagentAttachRemoveWired) {
-  window.__nagentAttachRemoveWired = true;
-  document.addEventListener("nagent:attach-remove", (e) => {
-    const uid = e.detail?.uid;
-    const idx = pending.findIndex((p) => p.uid === uid);
-    if (idx < 0) return;
-    pending.splice(idx, 1);
-    notify();
-  });
-}
-if (window.__nagentSubscribeFeatures) {
-  window.__nagentSubscribeFeatures(applyGate);
-}
+document.addEventListener("nagent:attach-remove", (e) => {
+  const uid = e.detail?.uid;
+  const idx = pending.findIndex((p) => p.uid === uid);
+  if (idx < 0) return;
+  pending.splice(idx, 1);
+  notify();
+});
+
+subscribeFeatures(applyGate);
 
 applyGate();
 
-window.__nagentAttachments = {
-  isEnabled,
-  stage: (files) => {
-    const list = Array.isArray(files) ? files : Array.from(files || []);
-    return Promise.all(list.map((f) => stageFile(f))).then(() => {});
-  },
-  consumeOnSend,
-  renderChips,
-  reset,
-};
+export function stage(files) {
+  const list = Array.isArray(files) ? files : Array.from(files || []);
+  return Promise.all(list.map((f) => stageFile(f))).then(() => {});
+}
 
 export {
   isEnabled,
   consumeOnSend,
-  renderChips,
   reset,
 };

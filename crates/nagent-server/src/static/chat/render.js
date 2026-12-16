@@ -1,5 +1,6 @@
 import { nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { store, chatRuntime } from "/static/store.js";
+import { chatMessagesView } from "/static/chat-messages-view.js";
 import {
   mintMessageId,
   pushViewMessage,
@@ -389,7 +390,7 @@ export function beginStream(sessionId, model) {
 
 export async function streamElFor() {
   await nextTick();
-  return window.__nagentChatMessages?.streamEl?.() || null;
+  return chatMessagesView.streamEl() || null;
 }
 
 export function appendBubble(role, text, {
@@ -578,7 +579,7 @@ async function pickModelAndRetry(buttonEl, sessionId, requestedModelId) {
   const userText = history[lastUserIdx].content || "";
 
   const bubble = buttonEl.closest(".chat-message");
-  if (bubble && bubble === window.__nagentChatMessages?.streamEl?.()) {
+  if (bubble && bubble === chatMessagesView.streamEl()) {
     setStreaming(null);
   } else if (bubble) {
     const mid = bubble.getAttribute("data-message-id");
@@ -603,7 +604,7 @@ export function ensureInlineVoiceGraphAtEnd() {
 }
 
 export async function maybeFetchLinkPreview(sessionId, messageId, text) {
-  const agentNames = window.__nagentFeatures?.agent_names;
+  const agentNames = nagentFeatures?.agent_names;
   if (!Array.isArray(agentNames) || !agentNames.includes("link_preview")) return;
   const url = detectFirstUrl(text);
   if (!url) return;

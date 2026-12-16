@@ -1,11 +1,18 @@
+import { prDetail } from "/static/prs-detail-view.js";
+
 (function () {
   "use strict";
 
   const LIST_PATH = "/api/integrations/github/prs";
 
-  const els = {
-    overlay: document.getElementById("prs-overlay"),
-  };
+  // The overlay lives in the app-shell template until auth.js mounts it,
+  // so collectEls() re-resolves it on every init pass (including the
+  // app-shell-mounted re-init below).
+  const els = {};
+
+  function collectEls() {
+    els.overlay = document.getElementById("prs-overlay");
+  }
 
   const FETCH_TIMEOUT_MS = 20_000;
 
@@ -35,7 +42,7 @@
   async function openDetail(pr, flags) {
     if (!pr || !pr.repo || pr.number == null) return;
     openOverlay();
-    window.__nagentPrDetail?.setDetail({ state: "loading", pr: { number: pr.number, title: pr.title }, ci: null, shortcut: null, error: "" });
+    prDetail.setDetail({ state: "loading", pr: { number: pr.number, title: pr.title }, ci: null, shortcut: null, error: "" });
     try {
       const body = await apiFetch(prDetailPath(pr));
       const detail = (body && body.data && body.data.pr) || {};
@@ -57,9 +64,9 @@
         );
       }
       await Promise.all(extras);
-      window.__nagentPrDetail?.setDetail({ state: "ready", pr: detail, ci, shortcut, error: "" });
+      prDetail.setDetail({ state: "ready", pr: detail, ci, shortcut, error: "" });
     } catch (e) {
-      window.__nagentPrDetail?.setDetail({
+      prDetail.setDetail({
         state: "error",
         pr: { number: pr.number, title: pr.title },
         ci: null,
@@ -69,26 +76,28 @@
     }
   }
 
-  if (!window.__nagentPrDetailWired) {
-    window.__nagentPrDetailWired = true;
-    document.addEventListener("nagent:prs-open-detail", (e) => {
-      const { pr, flags } = e.detail || {};
-      openDetail(pr, flags);
-    });
-    document.addEventListener("nagent:prs-close-detail", () => closeOverlay());
-    document.addEventListener("modechange", (e) => {
-      if (e.detail && e.detail.mode && e.detail.mode !== "prs") closeOverlay();
-    });
-  }
+  document.addEventListener("nagent:prs-open-detail", (e) => {
+    const { pr, flags } = e.detail || {};
+    openDetail(pr, flags);
+  });
+  document.addEventListener("nagent:prs-close-detail", () => closeOverlay());
+  document.addEventListener("modechange", (e) => {
+    if (e.detail && e.detail.mode && e.detail.mode !== "prs") closeOverlay();
+  });
 
+  let domWired = false;
   function init() {
+    collectEls();
     if (!els.overlay) return;
     els.overlay.addEventListener("click", (e) => {
       if (e.target === els.overlay) closeOverlay();
     });
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && els.overlay && !els.overlay.hidden) closeOverlay();
-    });
+    if (!domWired) {
+      domWired = true;
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && els.overlay && !els.overlay.hidden) closeOverlay();
+      });
+    }
   }
 
   if (document.readyState === "loading") {
@@ -96,4 +105,8 @@
   } else {
     init();
   }
+  // As a module this script evaluates once, on the first shell clone; the
+  // app-shell-mounted listener re-collects and re-wires after a shell
+  // re-clone (logout -> login).
+  window.addEventListener("app-shell-mounted", init);
 })();

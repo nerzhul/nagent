@@ -103,8 +103,6 @@ export function initI18n() {
   return readyPromise;
 }
 
-window.__nagentI18n = { t, setLang, getLang, applyI18n, init: initI18n, onLangChange, availableLangs };
-
 initI18n();
 window.addEventListener("app-shell-mounted", () => {
   initI18n().then(() => applyI18n(document));

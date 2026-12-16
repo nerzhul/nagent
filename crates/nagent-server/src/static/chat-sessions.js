@@ -123,3 +123,21 @@ export function deleteSession(id) {
   const idx = sessionsCache.findIndex((x) => x.id === id);
   if (idx !== -1) sessionsCache.splice(idx, 1);
 }
+
+// Session-list handoff state shared by the sidebar Vue app (app-sidebar.js)
+// and the session store layer (chat/sessions.js). Both modules already
+// import this file, so the handoff needs no window bridge and no new import
+// edge: the sink is assigned by the sidebar setup on every mount, and the
+// snapshot carries the last rendered list so a remount starts from fresh
+// data instead of localStorage alone.
+export const sessionListSink = { current: null };
+
+let sessionListSnapshot = null;
+
+export function setSessionListSnapshot(snapshot) {
+  sessionListSnapshot = snapshot;
+}
+
+export function getSessionListSnapshot() {
+  return sessionListSnapshot;
+}

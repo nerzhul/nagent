@@ -3,6 +3,7 @@ import { pushViewMessage, mintMessageId, activeSessionId } from "/static/chat/me
 import { lsGetBool, lsSet } from "/static/chat/prefs.js";
 import { TTS_LS_ENABLED } from "/static/chat/tts.js";
 import { toast } from "/static/toast.js";
+import { chat } from "/static/chat.js";
 
 export const NOTIFICATIONS_LS_ENABLED = "nagent.notifications.enabled";
 
@@ -42,7 +43,7 @@ export async function requestNotificationPermission() {
 function speakIfEnabled(text) {
   if (!feature("tts")) return;
   if (!lsGetBool(TTS_LS_ENABLED, false)) return;
-  window.__nagentChat?.speakText?.(text);
+  chat.speakText(text);
 }
 
 function notifyUser(text, title = "nagent") {
@@ -56,7 +57,7 @@ function notifyUser(text, title = "nagent") {
 }
 
 async function deliverBubble(id, text) {
-  const sid = window.__nagentChat?.currentSessionId?.() || activeSessionId();
+  const sid = chat.currentSessionId() || activeSessionId();
   if (!sid) {
     toast(text, "info", 10000);
     return;
@@ -88,7 +89,7 @@ function handleScheduleReport(evt) {
   const preview = body.length > 140 ? `${body.slice(0, 137)}…` : body;
   notifyUser(preview, "nagent — daily brief");
   const sid = evt.session_id;
-  const active = window.__nagentChat?.currentSessionId?.() || activeSessionId();
+  const active = chat.currentSessionId() || activeSessionId();
   if (sid && sid === active) {
     pushViewMessage({
       id: `brief-${evt.run_id}`,
@@ -190,7 +191,7 @@ subscribeFeatures(() => {
   if (feature("reminders")) connect();
 });
 
-window.__nagentActivity = {
+export const activity = {
   connect,
   notificationsEnabled,
   setNotificationsEnabled,

@@ -1,7 +1,17 @@
 import { computed, ref, watch, onMounted, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi, useLocalStorage } from "/static/vue-support.js";
-import { store, refreshAuthFromGlobal, setVersions } from "/static/store.js";
-import { getActiveId, loadSessions, sortedSessions } from "/static/chat-sessions.js";
+import { store, refreshAuthFromGlobal } from "/static/store.js";
+import { getActiveId, loadSessions, sortedSessions, getSessionListSnapshot, sessionListSink } from "/static/chat-sessions.js";
+import { setThemeMode } from "/static/theme.js";
+import { mode } from "/static/mode.js";
+
+// Module scope (evaluated once): the badge listeners must survive shell
+// re-clones without keeping a stale per-mount closure, so they dispatch
+// through the current mount's loadBadges handle instead of a window flag.
+let currentLoadBadges = null;
+const refreshBadges = () => currentLoadBadges?.();
+window.addEventListener("hashchange", refreshBadges);
+document.addEventListener("nagent:badges-refresh", refreshBadges);
 
 const AppSidebar = {
   setup() {
@@ -41,7 +51,7 @@ const AppSidebar = {
 
     function cycleTheme() {
       const next = themeMode.value === "auto" ? "light" : themeMode.value === "light" ? "dark" : "auto";
-      window.__nagentTheme?.set?.(next);
+      setThemeMode(next);
       themeMode.value = next;
     }
 
@@ -60,7 +70,7 @@ const AppSidebar = {
       chatsOpen.value = !chatsOpen.value;
     }
 
-    const snap = window.__nagentSessionListSnapshot;
+    const snap = getSessionListSnapshot();
     const sessions = ref(
       snap && Array.isArray(snap.sessions) ? snap.sessions : sortedSessions(loadSessions()),
     );
@@ -71,7 +81,7 @@ const AppSidebar = {
       activeSessionId.value = active || "";
       refreshServerFilter();
     }
-    window.__nagentSessionList = { setSessions };
+    sessionListSink.current = { setSessions };
 
     const SESSION_LIST_CAP = 100;
     const sessionSearch = ref("");
@@ -267,7 +277,7 @@ const AppSidebar = {
     onMounted(() => {
       applyClass(collapsed.value);
       refreshAuthFromGlobal();
-      window.__nagentMode?.rebind?.();
+      mode.rebind();
       document.dispatchEvent(new CustomEvent("nagent:sidebar-vue-mounted"));
       loadBadges();
       syncMarquees();
@@ -278,13 +288,7 @@ const AppSidebar = {
       }
     });
 
-    window.__nagentSidebar = { refreshAuth: refreshAuthFromGlobal, setVersions, loadBadges };
-
-    if (!window.__nagentSidebarBadgesWired) {
-      window.__nagentSidebarBadgesWired = true;
-      window.addEventListener("hashchange", () => window.__nagentSidebar?.loadBadges?.());
-      document.addEventListener("nagent:badges-refresh", () => window.__nagentSidebar?.loadBadges?.());
-    }
+    currentLoadBadges = loadBadges;
 
     return {
       collapsed,

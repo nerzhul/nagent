@@ -1,3 +1,5 @@
+import { recordButtons } from "/static/record-button-view.js";
+
 const INACTIVITY_TIMEOUT_MS = 5_000;
 const INACTIVITY_SPEECH_THRESHOLD = 0.4;
 const INACTIVITY_TICK_MS = 1_000;
@@ -458,16 +460,7 @@ export class AudioCapture {
   }
 
   setButtonLabel(label, dataState) {
-    const hook = globalThis.__nagentRecordButtons;
-    if (hook) {
-      hook.set(this.cfg.buttonEl, label, dataState);
-      return;
-    }
-    this.cfg.buttonEl.dataset.state = dataState;
-
-    if (this.cfg.buttonEl.childElementCount === 0) {
-      this.cfg.buttonEl.textContent = label;
-    }
+    recordButtons.set(this.cfg.buttonEl, label, dataState);
   }
 
   setStatus(text, cls) {

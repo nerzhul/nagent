@@ -28,7 +28,7 @@ const state = reactive({
   ],
 });
 
-globalThis.__nagentWelcome = {
+export const welcomeView = {
   setWidget(id, patch) {
     const w = state.widgets.find((x) => x.id === id);
     if (!w) return;

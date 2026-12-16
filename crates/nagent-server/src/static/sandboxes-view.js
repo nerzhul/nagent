@@ -1,6 +1,9 @@
 import { getServerSessionId, refreshSessionsFromServer } from "/static/chat/server-sync.js";
 import { subscribeFeatures, feature } from "/static/chat/features.js";
 import { openDrawerRoot, closeDrawerRoot } from "/static/drawer.js";
+import { isWired, markWired } from "/static/wired.js";
+import { mode } from "/static/mode.js";
+import { router } from "/static/router.js";
 
 const LIST_PATH = "/api/sandboxes";
 const GH_ACCOUNTS_PATH = "/api/integrations/github/accounts";
@@ -1049,7 +1052,7 @@ async function openChatSession(sessionId) {
   } catch (_e) {
     // The switch still resolves from the cached list when present.
   }
-  window.__nagentMode?.show("discussion", sessionId);
+  mode.show("discussion", sessionId);
 }
 
 // Fetch + rebase a chat worktree onto the fresh upstream. A conflict
@@ -1455,8 +1458,8 @@ export async function currentSandboxIdForSend() {
 
 function wirePill() {
   const btn = $("chat-sandbox-btn");
-  if (!btn || btn.__nagentWired) return;
-  btn.__nagentWired = true;
+  if (!btn || isWired(btn)) return;
+  markWired(btn);
   btn.addEventListener("click", (ev) => {
     ev.stopPropagation();
     const menu = $("chat-sandbox-menu");
@@ -1467,14 +1470,14 @@ function wirePill() {
     btn.setAttribute("aria-expanded", open ? "true" : "false");
   });
   const wtBtn = $("chat-worktree-btn");
-  if (wtBtn && !wtBtn.__nagentWired) {
-    wtBtn.__nagentWired = true;
+  if (wtBtn && !isWired(wtBtn)) {
+    markWired(wtBtn);
     wtBtn.addEventListener("click", async () => {
       // Direct diff access from the chat (plan 1797985400000
       // ergonomics follow-up); fall back to the Sandboxes tab when no
       // worktree could be resolved (fetch error, deleted binding).
       const ok = await openChatWorktreeDiff();
-      if (!ok) globalThis.__nagentRouter?.go?.("sandboxes", "");
+      if (!ok) router.go("sandboxes", "");
     });
   }
   document.addEventListener("click", (ev) => {
@@ -1489,8 +1492,8 @@ function wirePill() {
 
 function wireCreateForm() {
   const form = $("sandbox-create-form");
-  if (!form || form.__nagentWired) return;
-  form.__nagentWired = true;
+  if (!form || isWired(form)) return;
+  markWired(form);
   const nameInput = $("sandbox-create-name");
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -1523,7 +1526,7 @@ function wire() {
 
 function applyFeatures(features) {
   enabled = Boolean(features && features.sandboxes);
-  window.__nagentMode?.setSandboxesEnabled?.(enabled);
+  mode.setSandboxesEnabled(enabled);
   renderPill();
   if (enabled) {
     refreshSandboxes().catch((err) => setStatus(`Could not load sandboxes: ${err.message}`, true));
@@ -1533,7 +1536,7 @@ function applyFeatures(features) {
 
 function init() {
   enabled = feature("sandboxes");
-  window.__nagentMode?.setSandboxesEnabled?.(enabled);
+  mode.setSandboxesEnabled(enabled);
   wire();
   renderPill();
   subscribeFeatures(applyFeatures);

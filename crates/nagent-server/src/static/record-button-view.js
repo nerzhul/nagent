@@ -12,7 +12,7 @@ const RecordButton = {
   },
 };
 
-window.__nagentRecordButtons = {
+export const recordButtons = {
   set(el, label, dataState) {
     if (!el) return;
     el.dataset.state = dataState;

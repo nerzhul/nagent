@@ -8,6 +8,19 @@ import {
 
 const DEFAULT_EMPTY = "Drag a PDF or text file here, or paste one.";
 
+// Stable export documents.js (the data layer) pushes through; the
+// implementation object is recreated by setup() on every mount so a shell
+// re-clone (re-login) never shows the previous user's documents. Benign
+// import cycle: this module imports the formatting helpers from
+// documents.js; every cross-module call happens after evaluation.
+let impl = null;
+
+export const documentsView = {
+  setDocs: (list, message) => impl?.setDocs(list, message),
+  prepend: (doc) => impl?.prepend(doc),
+  removeAnimated: (id) => impl?.removeAnimated(id),
+};
+
 function mimeSuffix(mime) {
   return (mime || "").split("/").pop() || "bin";
 }
@@ -57,7 +70,7 @@ const DocumentsView = {
       }));
     }
 
-    window.__nagentDocuments = {
+    impl = {
       setDocs(list, message) {
         docs.value = Array.isArray(list) ? list.slice() : [];
         if (message) emptyText.value = message;
