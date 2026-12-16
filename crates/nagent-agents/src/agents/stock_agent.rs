@@ -360,7 +360,7 @@ impl StockAgent {
     }
 }
 
-fn egress_config_for(cfg: &StockAgentConfig) -> EgressConfig {
+pub(crate) fn egress_config_for(cfg: &StockAgentConfig) -> EgressConfig {
     // Pin to the configured host — the `base_url` knob (loopback stub
     // tests, self-hosted proxies) moves the pin with it; the
     // allow-list keeps the SSRF pre-flight active while restricting

@@ -1,58 +1,80 @@
-const { MicVAD } = globalThis.vad;
-
 const INACTIVITY_TIMEOUT_MS = 5_000;
 const INACTIVITY_SPEECH_THRESHOLD = 0.4;
 const INACTIVITY_TICK_MS = 1_000;
 
 let sharedVad = null;
 let sharedVadPromise = null;
+let vadBundlePromise = null;
 let activeRecorder = null;
 const allRecorders = new Set();
+
+function loadVendorScript(src) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement("script");
+    el.src = src;
+    el.onload = () => resolve();
+    el.onerror = () => reject(new Error("vendor script load failed: " + src));
+    document.head.appendChild(el);
+  });
+}
+
+function loadVadBundle() {
+  if (!vadBundlePromise) {
+    vadBundlePromise = loadVendorScript("/static/vendor/ort/ort.min.js")
+      .then(() => loadVendorScript("/static/vendor/vad/bundle.min.js"))
+      .then(() => globalThis.vad);
+  }
+  return vadBundlePromise;
+}
 
 function ensureVad() {
   if (sharedVad) return Promise.resolve(sharedVad);
   if (sharedVadPromise) return sharedVadPromise;
   const VAD_DIST = "/static/vendor/vad/";
-  sharedVadPromise = MicVAD.new({
-    model: "v6",
-    baseAssetPath: VAD_DIST,
-    onnxWASMBasePath: VAD_DIST,
-    onFrameProcessed: (probs, frame) => {
-      const rec = activeRecorder;
-      if (!rec) return;
-      const prob =
-        typeof probs === "number"
-          ? probs
-          : (probs && (probs.isSpeech || probs.speechProb || 0)) || 0;
-      rec.scope.setProb(prob);
-      rec.scope.push(frame);
-      rec.scope.scheduleDraw();
-      if (rec.recording && prob >= INACTIVITY_SPEECH_THRESHOLD) {
-        rec.lastSpeechAt = performance.now();
-      }
-    },
-    onSpeechStart: () => { },
-    onSpeechEnd: (audioFloat32) => {
-      const rec = activeRecorder;
-      if (!rec) return;
-      rec.pendingAudioTs.push(performance.now());
-      rec._sendFrame(encodeAudioFrame(audioFloat32));
-    },
-    positiveSpeechThreshold: 0.6,
-    negativeSpeechThreshold: 0.4,
-    minSpeechFrames: 6,
-    preSpeechPadFrames: 1,
-    postSpeechPadFrames: 3,
-    ortConfig: (ort) => {
-      ort.env.logLevel = "error";
-      ort.env.wasm.proxy = false;
-      ort.env.wasm.numThreads = 1;
-    },
-  }).then((v) => {
-    sharedVad = v;
-    sharedVadPromise = null;
-    return v;
-  });
+  sharedVadPromise = loadVadBundle()
+    .then(({ MicVAD }) =>
+      MicVAD.new({
+        model: "v6",
+        baseAssetPath: VAD_DIST,
+        onnxWASMBasePath: VAD_DIST,
+        onFrameProcessed: (probs, frame) => {
+          const rec = activeRecorder;
+          if (!rec) return;
+          const prob =
+            typeof probs === "number"
+              ? probs
+              : (probs && (probs.isSpeech || probs.speechProb || 0)) || 0;
+          rec.scope.setProb(prob);
+          rec.scope.push(frame);
+          rec.scope.scheduleDraw();
+          if (rec.recording && prob >= INACTIVITY_SPEECH_THRESHOLD) {
+            rec.lastSpeechAt = performance.now();
+          }
+        },
+        onSpeechStart: () => { },
+        onSpeechEnd: (audioFloat32) => {
+          const rec = activeRecorder;
+          if (!rec) return;
+          rec.pendingAudioTs.push(performance.now());
+          rec._sendFrame(encodeAudioFrame(audioFloat32));
+        },
+        positiveSpeechThreshold: 0.6,
+        negativeSpeechThreshold: 0.4,
+        minSpeechFrames: 6,
+        preSpeechPadFrames: 1,
+        postSpeechPadFrames: 3,
+        ortConfig: (ort) => {
+          ort.env.logLevel = "error";
+          ort.env.wasm.proxy = false;
+          ort.env.wasm.numThreads = 1;
+        },
+      }),
+    )
+    .then((v) => {
+      sharedVad = v;
+      sharedVadPromise = null;
+      return v;
+    });
   return sharedVadPromise;
 }
 

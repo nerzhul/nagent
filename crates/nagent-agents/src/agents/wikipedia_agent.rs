@@ -104,7 +104,7 @@ impl WikipediaAgent {
     }
 }
 
-fn egress_config_for(cfg: &WikipediaAgentConfig) -> EgressConfig {
+pub(crate) fn egress_config_for(cfg: &WikipediaAgentConfig) -> EgressConfig {
     super::egress_util::pinned_egress_config(
         &crate::egress::host_of_url(&cfg.base_url),
         cfg.timeout_ms,

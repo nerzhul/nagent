@@ -119,7 +119,7 @@ pub(crate) fn web_egress_config(cfg: &WebFetchAgentConfig) -> EgressConfig {
 }
 
 /// Knob projection for `web_fetch` itself — see [`web_egress_config`].
-fn egress_config_for(cfg: &WebFetchAgentConfig) -> EgressConfig {
+pub(crate) fn egress_config_for(cfg: &WebFetchAgentConfig) -> EgressConfig {
     web_egress_config(cfg)
 }
 

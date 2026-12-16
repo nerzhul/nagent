@@ -145,7 +145,7 @@ impl WeatherAgent {
 /// well-known public endpoint; the hostname allow-list keeps
 /// the SSRF pre-flight active so a misconfigured `base_url`
 /// cannot be redirected to a private IP.
-fn egress_config_for(cfg: &WeatherAgentConfig) -> EgressConfig {
+pub(crate) fn egress_config_for(cfg: &WeatherAgentConfig) -> EgressConfig {
     // The hostname allow-list pins the egress layer to the
     // upstream set in `cfg.base_url` so a misconfigured /
     // malicious `base_url` (e.g. https://localhost/) cannot

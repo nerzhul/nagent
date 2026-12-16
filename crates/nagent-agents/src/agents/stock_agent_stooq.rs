@@ -214,7 +214,7 @@ impl StockAgent {
     }
 }
 
-fn egress_config_for(cfg: &StockAgentConfig) -> EgressConfig {
+pub(crate) fn egress_config_for(cfg: &StockAgentConfig) -> EgressConfig {
     // Pin to Stooq's host; the agent has no base-url knob today,
     // so the value is hard-coded here.
     super::egress_util::pinned_egress_config(
