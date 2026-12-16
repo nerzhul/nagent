@@ -44,8 +44,9 @@ Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
 
 ### 1.3 Context engineering follow-ups
 
-- **`chat_context_rebuild_e2e.rs` (S):** dedicated e2e for the
-  session-bound active path (multi-turn store replay).
+(Landed 2026-12-16: `chat_context_rebuild_e2e.rs` — the dedicated
+multi-turn store-replay e2e, `tests/chat_context_rebuild_e2e.rs`;
+`scripts/verify-todo-widget.ts` likewise landed.)
 
 ## 2. Pillar A — dev harness
 
@@ -57,13 +58,15 @@ decision 2026-12-21).
 
 ### 2.1 Context features (Kilo-Code-inspired; IDs from plan `1797985400000`)
 
-**H6 — flagged, not v1 (L each).** Browser automation (Playwright-style
-verify loop) and subtask isolation (LLM-spawned parallel subtasks with
-isolated contexts) stay flagged until the operator picks one up (§7).
-The semantic codebase index (vector search over repos) is a third heavy
-option; `local_grep` + project maps + BM25 cover the cheap 80%.
-Marketplace / JetBrains / CLI parity is out of scope (single-binary
-topology).
+**H6 — subtask isolation picked up 2026-12-16: landed as
+`task_spawn`** (scoped v1 — nested read-only loop, isolated context,
+structural depth cap 1, always per-call approval, fenced report;
+plan `1797361165554` §1.1 is the record). Browser automation
+(Playwright-style verify loop) stays flagged until the operator picks
+it up (§7). The semantic codebase index (vector search over repos) is
+the third heavy option; `local_grep` + project maps + BM25 cover the
+cheap 80%. Marketplace / JetBrains / CLI parity is out of scope
+(single-binary topology).
 
 ### 2.2 Project memory — PM2 digests + browsing (S–M)
 
@@ -302,10 +305,13 @@ in-session search merges into X1 phase 3.)
   `email_draft_reply` returns a draft, never sends (`email_send` stays
   pinned always-ask); `caldav_suggest_slots` proposes, writes only on
   confirm. Proactive without autonomous side effects.
-- **X10 — scoped delegation `task_delegate`** (M): the chat spawns one
-  subtask with an isolated context, read-only tools, round/time caps,
-  and a fenced (untrusted) report. The safe first step of H6 subtask
-  isolation; §7-18 decides the delegation ceiling.
+- **X10 — scoped delegation: landed 2026-12-16 as `task_spawn`** (the
+  `task_delegate` name was not kept — the H6 plan file records the
+  agent as `task_spawn`): the chat spawns one subtask with an isolated
+  context, read-only tools, round/time caps, and a fenced (untrusted)
+  report; always per-call approval (§7-18's recommended read-only
+  ceiling). Record: `crates/nagent-server/src/agents/task_spawn.rs` +
+  `tests/task_spawn_e2e.rs` + plan `1797361165554` §1.1.
 - **PM3 — memory consolidation** (M): a scheduled job that
   semantically dedups memories, adjudicates contradictions with the
   LLM, and decays confidence; reflects over PM2 session digests.
@@ -321,7 +327,11 @@ in-session search merges into X1 phase 3.)
   `privacy_mode = "strict"`, any round touching a `sensitive` tool is
   routed to a local-only provider and egress stays allow-listed.
   Provider cascade with health checks + failover respecting the tiers.
-  The core self-hosted trust differentiator (§7-19 decides the default).
+  The core self-hosted trust differentiator (§7-19 decides the
+  default). Detailed implementation plan written 2026-12-16:
+  `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md`
+  (phases 1–3, fail-closed UX, the three detection points incl. the
+  history-replay scan; §7-19 recommendation: default `Open` in v1).
 
 ## 4. Engineering enablement (serves the pillars)
 
@@ -361,17 +371,35 @@ contract and `tests/static_assets.rs` are untouched.
 - Revisit trigger for Vite + SFC: > 40 components or unreadable `h()`
   template logic (§7-1).
 
-### 4.3 Maintainability bundle (medium)
+### 4.3 Maintainability bundle (medium) — status 2026-12-16
 
-Config unification (drop the `config/agents.rs` mirrors, ~2k LOC;
-AGENTS.md §5 doc sync over 241 env vars); shared `egress_config_for`
-(still defined in 5 agent files); dead-code removal (26 remaining
-`#[allow(dead_code)]`); inline tests out of mega-files (`github/mod.rs`,
-`permission.rs`, `config_file.rs`); finish the `__nagent*` bridge
-removal (51 files); lazy-load heavy vendor; descriptor-driven
-confirmation policy (96 `requires_confirmation` + 67 `untrusted_output`
-impls vs the descriptor table); resolve the `db-sqlite`/`db-postgres`
-markers (§7-3).
+Landed: egress posture locked by per-agent `EgressConfig` tests
+(`nagent-agents/src/agents/egress_lock_tests.rs` — the per-agent
+`egress_config_for` wrappers stay; their differences ARE the SSRF
+posture, and the locks make future dedup passes safe); heavy vendor
+lazy-load — ort/vad (~450 KB) moved off the critical rendering path
+(loaded on first mic use, `static/audio.js` + `index.html`); inline
+tests out of mega-files (done earlier — `permission/tests.rs`
+extracted; mega-files ≤ 1 724 LOC).
+
+Deferred to dedicated plans (operator decision 2026-12-16 — L/H-risk,
+not one-pass safe): config unification → plan `1797412730173`
+(`config/agents.rs` mirrors, ~1 900 LOC, per-integration slices +
+env-parity snapshot guard); `__nagent*` bridge removal → plan
+`1797412900000` (65 files, ~70 globals, sequenced with the TS
+migration).
+
+Remaining quick wins (not yet done): dead-code removal (27
+`#[allow(dead_code)]` sites — per-item verification; some are
+feature-matrix artifacts); katex/highlight lazy-load (needs the
+render-path re-wire — `vue-components.js:108` already degrades
+gracefully without `renderMathInElement`); descriptor-driven
+confirmation policy (split: `untrusted_output` first, then
+`requires_confirmation`; M–L).
+
+Open: `db-sqlite`/`db-postgres` markers (§7-3 — the flags are empty;
+sqlx links both drivers unconditionally; delete vs make-real is the
+operator's call).
 
 ### 4.4 Big bets (quarter-scale, deferred until the run model proves
 itself — §7-4)
@@ -389,26 +417,25 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
-| **P0-1** | Dev loop v1: HL1 + HL2 scoped grants + terminal `github_create_pr` node + `[blueprints]` skill ref + per-task `auto_create_draft_pr` (§2.3–2.4) | A | The harness working end-to-end in dev, behind human checkpoints | L |
-| **P1-1** | Leftover e2e/scripts: `chat_context_rebuild_e2e.rs`, `scripts/verify-todo-widget.ts` | §1/A | Close the open follow-ups | S |
+| **P0-1** | Dev loop v1: HL1 + HL2 scoped grants + terminal `github_create_pr` node (LANDED 2026-12-16 — the agent already existed; the terminal node was added to `docs/examples/blueprints/issue-to-pr.json`) + `[blueprints]` skill ref + per-task `auto_create_draft_pr` (§2.3–2.4) | A | The harness working end-to-end in dev, behind human checkpoints | L (remaining) |
 | **P1-2** | HL5 checkpoint UI + HL3 run observability (§2.3) | A | Make runs legible and approvable in dev | M + S–M |
 | **P1-3** | Blueprint typed ports, phases 1–4 (§2.5) | A | Plug tools together with typed values; powers the dev-loop graphs | M |
 | **P1-4** | Webhook→runs drain + polling monitors + schedules in settings export (§2.6) | A/B | Autonomy beyond the daily loop | M |
-| **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
+| **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
 | **P1-6** | HL6 spec-first loop (§2.7) | A | Structured intake → approved spec → plan → tasks, each gate human | M–L |
 | **P1-7** | Server-side tool-arg validation against `parameters_schema` before dispatch (§1.3) | §1 | Anti-hallucinated args; generalizes the MCP `sanitize_args` pattern to every agent | S–M |
 | **P2-1** | Chat UX depth bundle: X2, X8, X9, A3, A6, C2, C4 (§3.1) | B | Depth in the main panels, S each | S×7 |
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
 | **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
-| **P2-5** | Config unification + maintainability bundle (§4.3) | §4 | Fewer files per knob; reviewable security policy | M |
+| **P2-5** | Maintainability bundle — partial 2026-12-16 (egress locks + vendor lazy-load landed); config unification → plan `1797412730173`, bridge removal → plan `1797412900000`; dead-code / katex-lazy / descriptor-policy / db-markers remain (§4.3) | §4 | Fewer files per knob; reviewable security policy | M (remaining → L) |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
 | **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
-| **P2-8** | X10 scoped delegation `task_delegate` — read-only subtasks, fenced report (§3.5) | A/B | Safe first step of H6 subtask isolation | M |
+| **P2-8** | ~~X10 scoped delegation~~ LANDED 2026-12-16 as `task_spawn` (§3.5, plan `1797361165554` §1.1) | A/B | Safe first step of H6 subtask isolation | — |
 | **P2-9** | PM3 memory consolidation + X11 user profile (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
 | **P2-10** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
 | **P3-1** | HL4 eval suite through the product API | A | Measure the harness end-to-end | M–L |
-| **P3-2** | H6 heavy bets: browser automation / subtask isolation / semantic index | A | Flagged — operator picks (§7) | L |
+| **P3-2** | H6 heavy bets: browser automation / semantic index (subtask isolation landed as `task_spawn`, scoped v1 — §2.1) | A | Flagged — operator picks (§7) | L |
 | **P3-3** | Breadth: HA/translate/maps/vision, X6 documents, N8 mobile, PWA, theme/settings housekeeping (§3.2–3.4) | B | Breadth once the core loops are solid | M each |
 | **P3-4** | TS phases 2–3; trust-zone split; binary-size program; sqlx macros (§4) | §4 | Quarter-scale maintainability/security | L |
 
@@ -523,8 +550,12 @@ nextest.
     per-ecosystem runner tools (`cargo_test`, …) — safer and auditable
     but rigid per project type.
 18. `task_delegate` ceiling: read-only only (recommended) vs a subset
-    of write tools with per-call confirmation?
+    of write tools with per-call confirmation? (RESOLVED 2026-12-16:
+    `task_spawn` ships read-only only — the recommended ceiling.)
 19. `privacy_mode = "strict"` as the deployment default, or opt-in?
+    (P1-5 plan 2026-12-16 recommends `Open` as the v1 default —
+    `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md`
+    §2.4; still the operator's call.)
 20. A "quiet hours" window where only urgent reminders fire (scheduler
     pause)?
 
