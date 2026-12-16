@@ -24,6 +24,22 @@ impl ListIssuesAgent {
     pub fn new(client: GithubClient) -> Self {
         Self { client }
     }
+
+    /// Typed output ports (plan 1797432465368 phase 3): the first
+    /// returned issue's number. The pointer resolves against the
+    /// `{ok, data: {issues: […]}}` envelope `invoke` produces; a
+    /// drift there must update both.
+    fn output_ports_schema() -> Value {
+        json!({
+            "properties": {
+                "number": {
+                    "type": "integer",
+                    "description": "Number of the first issue returned by the list.",
+                }
+            },
+            "x-extract": { "number": "/data/issues/0/number" },
+        })
+    }
 }
 
 /// Project one issue into the LLM-facing row. PRs (entries with
@@ -118,6 +134,10 @@ impl Agent for ListIssuesAgent {
         true
     }
 
+    fn output_schema(&self) -> Option<Value> {
+        Some(Self::output_ports_schema())
+    }
+
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
         let (owner, repo) = parse_repo(&args)?;
         let full = format!("{owner}/{repo}");
@@ -202,5 +222,28 @@ mod tests {
         assert_eq!(p["user"], "octo");
         assert_eq!(p["labels"], json!(["bug", "p0"]));
         assert!(p["body"].as_str().unwrap().ends_with("…[truncated]"));
+    }
+
+    #[test]
+    fn output_schema_pins_the_first_issue_number_extraction() {
+        let schema = ListIssuesAgent::output_ports_schema();
+        assert_eq!(schema["properties"]["number"]["type"], "integer");
+        assert_eq!(
+            schema["x-extract"]["number"],
+            json!("/data/issues/0/number")
+        );
+        // Pin the envelope shape the pointer resolves against — the
+        // exact `{ok, data: {…}}` result `invoke` produces.
+        let cfg = crate::GithubAgentConfig::default();
+        let envelope = json!({
+            "ok": true,
+            "data": {
+                "account": "default",
+                "repo": "owner/repo",
+                "count": 1,
+                "issues": [project_issue(&json!({ "number": 7, "title": "crash" }), &cfg)]
+            }
+        });
+        assert_eq!(envelope.pointer("/data/issues/0/number"), Some(&json!(7)));
     }
 }

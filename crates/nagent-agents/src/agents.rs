@@ -833,6 +833,20 @@ pub trait Agent: Send + Sync {
     /// verbatim.
     fn parameters_schema(&self) -> Value;
 
+    /// v2 typed blueprint ports (plan 1797432465368 phase 2): JSON
+    /// Schema describing the agent's result, used by the blueprint
+    /// runtime to derive the `tool.<agent>` node's typed output
+    /// ports. The shape is `{ "properties": { port: {type, ...} },
+    /// "x-extract": { port: "<json-pointer>" } }` where each pointer
+    /// is resolved (RFC 6901) against the agent's `{ok, data}` result
+    /// envelope after `invoke`; a pointer that misses (schema drift)
+    /// drops that port and falls back to the text output + a recorded
+    /// warning. `None` (the default) = no typed output ports — the
+    /// node keeps its single text `out` channel.
+    fn output_schema(&self) -> Option<Value> {
+        None
+    }
+
     /// Execute the agent with the supplied arguments and return a
     /// JSON-encoded string. The string is fed back to the LLM as
     /// `role: "tool"` `content` — JSON keeps it parseable, lets the

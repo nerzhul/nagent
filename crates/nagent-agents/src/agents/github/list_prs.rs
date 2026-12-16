@@ -20,6 +20,23 @@ impl ListPrsAgent {
     pub fn new(client: GithubClient) -> Self {
         Self { client }
     }
+
+    /// Typed output ports (plan 1797432465368 phase 3): the first
+    /// returned PR's number — the canonical hand-off to the
+    /// `number: integer` args of the PR-detail agents. The pointer
+    /// resolves against the `{ok, data: {pull_requests: […]}}`
+    /// envelope `invoke` produces; a drift there must update both.
+    fn output_ports_schema() -> Value {
+        json!({
+            "properties": {
+                "number": {
+                    "type": "integer",
+                    "description": "Number of the first pull request returned by the list.",
+                }
+            },
+            "x-extract": { "number": "/data/pull_requests/0/number" },
+        })
+    }
 }
 
 fn project_pr(p: &Value) -> Value {
@@ -115,6 +132,10 @@ impl Agent for ListPrsAgent {
         true
     }
 
+    fn output_schema(&self) -> Option<Value> {
+        Some(Self::output_ports_schema())
+    }
+
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
         let (owner, repo) = parse_repo(&args)?;
         let full = format!("{owner}/{repo}");
@@ -180,5 +201,33 @@ mod tests {
         assert_eq!(p["base_ref"], "main");
         assert_eq!(p["draft"], true);
         assert_eq!(p["user"], "octo");
+    }
+
+    #[test]
+    fn output_schema_pins_the_first_pr_number_extraction() {
+        let schema = ListPrsAgent::output_ports_schema();
+        assert_eq!(schema["properties"]["number"]["type"], "integer");
+        assert_eq!(
+            schema["x-extract"]["number"],
+            json!("/data/pull_requests/0/number")
+        );
+        // Pin the envelope shape the pointer resolves against — the
+        // exact `{ok, data: {…}}` result `invoke` produces. If this
+        // projection changes, the pointer and the port must change
+        // with it (the runtime drops the port + warns on a miss, so
+        // drift degrades to the text channel instead of failing).
+        let envelope = json!({
+            "ok": true,
+            "data": {
+                "account": "default",
+                "repo": "owner/repo",
+                "count": 1,
+                "pull_requests": [project_pr(&json!({ "number": 42, "title": "fix" }))]
+            }
+        });
+        assert_eq!(
+            envelope.pointer("/data/pull_requests/0/number"),
+            Some(&json!(42))
+        );
     }
 }

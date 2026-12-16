@@ -83,6 +83,10 @@ const BpInspector = {
           <select v-else-if="f.type === 'select'" data-combo-skip :value="f.value" @change="onChange(f, $event)">
             <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
+          <template v-else-if="f.type === 'locked'">
+            <input type="text" disabled class="bp-locked-input" :value="f.value">
+            <p v-if="f.hint" class="bp-field-hint">{{ f.hint }}</p>
+          </template>
           <input v-else :type="f.type === 'number' ? 'number' : 'text'" :step="f.type === 'number' ? 'any' : null" :placeholder="f.placeholder || null" autocomplete="off" :value="f.value" @input="onInput(f, $event)">
         </label>
         <div v-if="inspectorState.model.ports && inspectorState.model.ports.length" class="tasks-placeholders">

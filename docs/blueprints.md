@@ -140,6 +140,52 @@ exactly like the pure-API dashboard endpoints and call the same
 two-tier cache and per-account rate-limit tracking. Their outputs are
 capped per node.
 
+## Typed ports (plan 1797432465368)
+
+Ports carry a **type** — `text` (the legacy default), `number`, `bool`
+or `json` — so a tool can hand another tool a real JSON value instead
+of the stringified `{{port}}` template result. Every graph keeps
+`version: 1`: graphs saved before typed ports have no declared port
+types, every port stays `text`, and they validate and run unchanged.
+
+**Where the types come from.** For `tool.<agent>` nodes the runtime
+derives them from the agent's schemas: one typed **input** port per
+`parameters_schema` property (`string` → `text`, `integer`/`number` →
+`number`, `boolean` → `bool`, `object`/`array` → `json`, plus the
+legacy untyped `input` template channel) and one typed **output** port
+per `output_schema` property. An agent opts into typed outputs with
+`Agent::output_schema()` — a JSON schema whose `x-extract` map gives,
+per port, a JSON pointer (RFC 6901) resolved against the agent's
+`{ok, data}` result envelope after the call (e.g.
+`github_list_prs` exposes `number` ← `/data/pull_requests/0/number`).
+A pointer that misses — schema drift — drops that port and records a
+warning under the node output's `meta.port_warnings`; the node keeps
+its text output and consumers fall back to it. A run never hard-fails
+on drift.
+
+**What may flow where** (enforced at save, 400, with the offending
+node id): exact match always flows; any source flows into a `text`
+port (the render sink — numbers, booleans and JSON stringify into it,
+exactly like the legacy substitution); any source flows into a `json`
+port. Everything else is rejected — **no silent coercion**:
+`text → number|bool` (the stringified `"42"` the feature exists to
+prevent), `number ↔ bool` and `json → number|bool` never flow. At run
+time the engine overrides the rendered `args` with the edge value for
+every incoming edge into a declared typed port; unwired args and edges
+into the legacy `input` channel keep the template behavior, and
+untrusted text content keeps the `<untrusted_input>` fence a typed
+edge never bypasses. Parked approvals are unchanged — a typed edge
+never bypasses consent.
+
+**Editor.** `GET /api/blueprints/meta/node-types` exposes each
+descriptor's `input_port_types` (name → type map) and `output_ports`
+(`[{name, ty}]`); the canvas renders one pin per declared port with a
+per-type colour and chip, highlights compatible pins while dragging,
+and rejects an incompatible drop with a toast. The inspector locks an
+edge-wired arg (the edge value wins at run time) and shows its source
+node; the run view lists the typed values that flowed on each node's
+output (`meta.ports`).
+
 ## Graph format
 
 The graph is stored as plain JSON in the `blueprints.graph` column

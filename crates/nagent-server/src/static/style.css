@@ -8100,6 +8100,54 @@ dialog.confirm-dialog[open]::backdrop {
   fill: var(--accent);
 }
 
+.bp-pin--number {
+  stroke: var(--ok);
+}
+
+.bp-pin--bool {
+  stroke: var(--warn);
+}
+
+.bp-pin--json {
+  stroke: var(--accent);
+}
+
+.bp-port-type {
+  font-size: 8px;
+  font-family: var(--font-mono);
+}
+
+.bp-port-type--number {
+  fill: var(--ok);
+}
+
+.bp-port-type--bool {
+  fill: var(--warn);
+}
+
+.bp-port-type--json {
+  fill: var(--accent);
+}
+
+.bp-pin-ok {
+  stroke-width: 2.5;
+}
+
+.bp-pin-bad {
+  opacity: 0.3;
+}
+
+.bp-locked-input {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.bp-field-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  color: var(--fg-mute);
+}
+
 .bp-node-status {
   fill: var(--fg-mute);
   font-size: 9px;

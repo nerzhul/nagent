@@ -238,6 +238,22 @@ const runModule = (function () {
           detail = `done (${size}) — ${diags.length} diagnostic(s): ${head}${diags.length > 3 ? "; …" : ""}`;
         }
       }
+      const typedPorts = payload.meta && payload.meta.ports;
+      if (typedPorts && typeof typedPorts === "object") {
+        const keys = Object.keys(typedPorts);
+        if (keys.length) {
+          const shown = keys.slice(0, 4).map((k) => {
+            const v = typedPorts[k];
+            return `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`;
+          });
+          detail += ` — ports: ${shown.join(", ")}${keys.length > 4 ? "; …" : ""}`;
+        }
+      }
+      const portWarnings = payload.meta && payload.meta.port_warnings;
+      if (Array.isArray(portWarnings) && portWarnings.length) {
+        const first = portWarnings[0] && portWarnings[0].error ? portWarnings[0].error : "";
+        detail += ` — ${portWarnings.length} port warning(s)${first ? `: ${first}` : ""}`;
+      }
       editor?.setNodeState(payload.node_id, "done", detail);
       setStep(payload.node_id, nodeLabel(bp, payload.node_id), "done", detail);
     } else if (eventName === "node_skipped" && payload) {

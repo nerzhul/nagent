@@ -26,8 +26,8 @@ The workspace has ten crates, listed under `Cargo.toml`
 | `crates/nagent-shortcut` | Pure Shortcut REST API v3 client (`ShortcutClient`, token as a parameter, response cache, JSON projections). No LLM / agent dependency, so both `nagent-agents` (chat tools) and `nagent-server` (pure-API dashboard endpoints) share it. | domain |
 | `crates/nagent-github` | Pure GitHub REST API client (`GithubClient`, PAT as a parameter, two-tier response cache — in-process L1 + persistent L2 behind the `GithubCacheStore` trait with ETag revalidation and per-account rate-limit tracking — JSON projections + the PR-dashboard aggregation). Same split as `nagent-shortcut`: shared by the `github_*` chat tools and by `nagent-server`'s pure-API PR dashboard endpoints + repo probe. | domain |
 | `crates/nagent-db` | `Db` wrapper around `sqlx::Pool` plus migrations / row types shared by auth, credentials, documents, and the `github_cache` L2 table. | infra |
-| `crates/nagent-blueprints` | Pure blueprint pipeline engine (plan 1796228370881, v2 tool nodes per plan 1796658886857 §4.2 P1-2): graph model, validation (DAG/ports/caps), topological execution, `{{port}}` template rendering with the untrusted-input fence, and v2 `tool.<agent>` nodes (args templating + parked-approval events). Runtime primitives (LLM, external fetchers, agent registry + approval channel) are injected behind its `Runtime` trait; only `nagent-server` depends on it. | domain |
-| `crates/nagent-agents` | Chat-agent subsystem (§2). Pure: no dependency on `nagent-server`, `sqlx`, or `whisper-rs`. Re-exports `nagent_support::egress` as its own `egress` module, `nagent_shortcut::ShortcutConfig` as `ShortcutAgentConfig`, and `nagent_github::GithubConfig` as `GithubAgentConfig`. | domain |
+| `crates/nagent-blueprints` | Pure blueprint pipeline engine (plan 1796228370881, v2 tool nodes per plan 1796658886857 §4.2 P1-2, typed ports per plan 1797432465368): graph model (`PortType` / `PortSpec` declared ports, graph `version` stays 1), validation (DAG/ports/caps + the edge type-compatibility matrix — exact match, scalar→`text`, any→`json`; `text→number|bool` rejected at save, never coerced), topological execution, `{{port}}` template rendering with the untrusted-input fence, and v2 `tool.<agent>` nodes (args templating + parked-approval events; typed edge values override the rendered args after `render_args`, untrusted text keeping its fence). Runtime primitives (LLM, external fetchers, agent registry + approval channel) are injected behind its `Runtime` trait; only `nagent-server` depends on it. | domain |
+| `crates/nagent-agents` | Chat-agent subsystem (§2). Pure: no dependency on `nagent-server`, `sqlx`, or `whisper-rs`. Re-exports `nagent_support::egress` as its own `egress` module, `nagent_shortcut::ShortcutConfig` as `ShortcutAgentConfig`, and `nagent_github::GithubConfig` as `GithubAgentConfig`. The `Agent` trait carries `parameters_schema()` (LLM tool args) and, since the typed-ports plan 1797432465368, `output_schema()` (default `None`): a JSON schema whose `x-extract` JSON pointers name the blueprint node's typed output ports — the pilot agents are `github_list_prs` / `github_list_issues` (`number`) and `shortcut_search_stories` (`id`). | domain |
 | `crates/nagent-tts` | Piper TTS engine behind a plain `TtsSettings` projection (plus the mock synthesizer for tests). | infra |
 | `crates/nagent-server` | The `axum` HTTP server (§1, §3). One of the two binaries in the workspace — voice-less by construction since the voice split (plan 1791998742957). | transport |
 | `crates/nagent-voice-service` | The standalone STT (Whisper WebSocket `/ws`) + TTS (`/v1/audio/*`) binary (§1.4). The other binary in the workspace. Stateless; authenticates browser traffic with the HMAC JWT minted by `nagent-server`. | transport |
@@ -525,7 +525,14 @@ was added in migration `0044`, consolidated plan §2.4 / P0-1):
 `POST …/duplicate`, `GET /api/blueprints/meta/node-types` (each
 `tool.*` descriptor carries the agent's `parameters_schema` as
 `schema` so the editor can render an args form, plus a palette `hint`
-truncated to 80 chars),
+truncated to 80 chars, and since plan 1797432465368 the typed ports —
+`input_port_types` (name → type, derived from `parameters_schema`) and
+`output_ports` (derived from `Agent::output_schema`). At run time the
+runtime resolves each port's `x-extract` JSON pointer against the
+agent's `{ok, data}` result and records the typed values under the
+node output's `meta.ports`; a pointer miss drops the port with a
+`meta.port_warnings` warning and the node falls back to its text
+output),
 `POST /api/blueprints/:name/run` (SSE run stream; v2 frames
 `run_started` / `node_awaiting_approval` for parked `tool.*` nodes; with
 `"async_mode": true` or `?async=1` the same POST returns `202` + a JSON

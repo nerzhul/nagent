@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, HashMap};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 
-use crate::model::{Graph, NodeCategory};
-use crate::render::{PortValue, render_template};
+use crate::model::{Graph, NodeCategory, PortType};
+use crate::render::{PortValue, UNTRUSTED_CLOSE, UNTRUSTED_OPEN, render_template};
 use crate::runtime::{LlmRequest, NodeOutput, RunCtx, RunEvent, RunResult, Runtime, RuntimeError};
 use crate::validate::{ValidationError, ValidationLimits, validate_graph};
 
@@ -286,8 +286,42 @@ impl Engine {
                     .to_string();
                 let ports = collect_ports(graph, node, outputs);
                 let args_tpl = node.config.get("args").cloned().unwrap_or(Value::Null);
-                let args = crate::render::render_args(&args_tpl, &ports)
+                let mut args = crate::render::render_args(&args_tpl, &ports)
                     .map_err(|e| RuntimeError::Failed(e.to_string()))?;
+                // Typed edges (plan 1797432465368 phase 2): an
+                // incoming edge into a declared typed input port
+                // overrides the rendered template with the value the
+                // edge carried — the source's typed output value when
+                // it exposes one, its text otherwise. Ports not
+                // declared in `input_port_types` (the legacy `input`
+                // template channel) keep the template behavior, so
+                // wiring an edge never injects a non-arg key into the
+                // call.
+                if let Some(desc) = descriptors.get(&node.type_) {
+                    let incoming = graph.incoming(&node.id);
+                    let wired: Vec<(&str, PortType, &PortValue)> = incoming
+                        .keys()
+                        .filter_map(|to_port| {
+                            let (_, to_ty) =
+                                desc.input_port_types.iter().find(|(n, _)| n == to_port)?;
+                            let pv = ports.get(to_port.as_str())?;
+                            Some((to_port.as_str(), *to_ty, pv))
+                        })
+                        .collect();
+                    if !wired.is_empty() {
+                        let mut map = match args.as_object_mut() {
+                            Some(m) => std::mem::take(m),
+                            None => serde_json::Map::new(),
+                        };
+                        for (to_port, to_ty, pv) in wired {
+                            map.insert(
+                                to_port.to_string(),
+                                apply_edge_value(&pv.value, to_ty, pv.trusted),
+                            );
+                        }
+                        args = Value::Object(map);
+                    }
+                }
                 let call = crate::runtime::ToolCall {
                     agent: agent.clone(),
                     args,
@@ -372,6 +406,44 @@ struct NodeExec<'a> {
     descriptors: &'a BTreeMap<String, crate::model::NodeDescriptor>,
 }
 
+/// Stringify a non-string edge value for the `Text` widening the
+/// compatibility matrix allows (the same rendering the legacy
+/// `{{port}}` substitution performs).
+fn stringify_value(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// Resolve one incoming edge value into the argument the callee
+/// receives (plan 1797432465368 phase 2). The save-time matrix
+/// guarantees which transitions reach here: exact types flow
+/// unchanged, the `Text` widening stringifies, and the `Json` sink
+/// carries any value. Untrusted text content keeps the fence the
+/// template path applies — a typed edge is never a fence bypass;
+/// numbers and booleans carry no instruction payload and pass
+/// through, and a `Json` target keeps the composite payload the
+/// callee asked for.
+fn apply_edge_value(value: &Value, ty: PortType, trusted: bool) -> Value {
+    let coerced = match ty {
+        PortType::Text if !value.is_string() => Value::String(stringify_value(value)),
+        _ => value.clone(),
+    };
+    if trusted {
+        return coerced;
+    }
+    match &coerced {
+        Value::String(s) => Value::String(format!("{UNTRUSTED_OPEN}{s}{UNTRUSTED_CLOSE}")),
+        Value::Null | Value::Bool(_) | Value::Number(_) => coerced,
+        Value::Object(_) | Value::Array(_) if ty == PortType::Json => coerced,
+        other => Value::String(format!(
+            "{UNTRUSTED_OPEN}{}{UNTRUSTED_CLOSE}",
+            stringify_value(other)
+        )),
+    }
+}
+
 /// Gather the incoming edges of `node` keyed by `to_port`. Outputs of
 /// external fetches (`input.*` beyond `input.text`) and of `tool.*`
 /// nodes are untrusted — agent/tool output can carry prompt-injection
@@ -394,16 +466,23 @@ fn collect_ports(
                             || n.type_.starts_with("tool.")
                     })
                     .unwrap_or(false);
-                // Phase 1 of the typed-ports plan: `value` mirrors the
-                // text until phase 2 lets a source node expose typed
-                // outputs; every edge carries its text as a JSON
-                // string for now.
-                let text = src.text.clone();
+                // Typed ports (plan 1797432465368 phase 2): the source
+                // runtime records its typed output values under
+                // `meta.ports`, keyed by port name; the edge carries
+                // the typed value of its SOURCE port when present and
+                // falls back to the source text as a JSON string
+                // (the legacy behavior for the `out` channel).
+                let value = src
+                    .meta
+                    .get("ports")
+                    .and_then(|p| p.get(&e.from_port))
+                    .cloned()
+                    .unwrap_or_else(|| Value::String(src.text.clone()));
                 ports.insert(
                     port.clone(),
                     PortValue {
-                        value: Value::String(text.clone()),
-                        text,
+                        text: src.text.clone(),
+                        value,
                         trusted,
                     },
                 );
@@ -416,7 +495,7 @@ fn collect_ports(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Edge, Node, NodeDescriptor, Position};
+    use crate::model::{Edge, Node, NodeDescriptor, PortSpec, PortType, Position};
     use crate::runtime::RuntimeError;
     use async_trait::async_trait;
     use std::time::Duration;
@@ -1128,5 +1207,244 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(runtime.peak.load(Ordering::SeqCst), 1);
+    }
+
+    /// Typed-ports fixture (plan 1797432465368 phase 2):
+    /// `tool.typed_src` exposes a `number` output port and its
+    /// runtime records the typed value under `meta.ports` (what the
+    /// server runtime derives from the agent's `x-extract`);
+    /// `tool.typed_dst` declares typed input ports and records the
+    /// args it was called with.
+    struct TypedToolRuntime {
+        calls: std::sync::Mutex<Vec<(String, Value)>>,
+        /// When true the source result carries no `meta.ports` —
+        /// simulating an extraction miss (schema drift): the edge
+        /// must fall back to the source text.
+        src_missing_ports: bool,
+    }
+
+    #[async_trait]
+    impl Runtime for TypedToolRuntime {
+        fn extra_node_descriptors(&self) -> Vec<NodeDescriptor> {
+            vec![
+                NodeDescriptor {
+                    type_id: "tool.typed_src".into(),
+                    category: NodeCategory::Tool,
+                    input_ports: vec!["input".into()],
+                    input_port_types: vec![],
+                    output_ports: vec![
+                        PortSpec {
+                            name: "number".into(),
+                            ty: PortType::Number,
+                        },
+                        PortSpec {
+                            name: "payload".into(),
+                            ty: PortType::Json,
+                        },
+                    ],
+                    has_output: true,
+                    hint: "typed source".into(),
+                    schema: None,
+                },
+                NodeDescriptor {
+                    type_id: "tool.typed_dst".into(),
+                    category: NodeCategory::Tool,
+                    input_ports: vec![
+                        "input".into(),
+                        "number".into(),
+                        "query".into(),
+                        "payload".into(),
+                    ],
+                    input_port_types: vec![
+                        ("number".into(), PortType::Number),
+                        ("query".into(), PortType::Text),
+                        ("payload".into(), PortType::Json),
+                    ],
+                    output_ports: vec![],
+                    has_output: true,
+                    hint: "typed target".into(),
+                    schema: None,
+                },
+            ]
+        }
+
+        async fn run_input(
+            &self,
+            _provider: &str,
+            _node: &Node,
+            _ctx: &RunCtx,
+        ) -> Result<NodeOutput, RuntimeError> {
+            Ok(NodeOutput {
+                text: "INPUT TEXT".into(),
+                meta: json!({}),
+            })
+        }
+
+        async fn run_llm(
+            &self,
+            _req: LlmRequest,
+            _ctx: &RunCtx,
+        ) -> Result<NodeOutput, RuntimeError> {
+            Ok(NodeOutput {
+                text: String::new(),
+                meta: json!({}),
+            })
+        }
+
+        async fn tool_preview(
+            &self,
+            _call: &crate::runtime::ToolCall,
+            _ctx: &RunCtx,
+        ) -> Result<Option<Value>, RuntimeError> {
+            Ok(None)
+        }
+
+        async fn run_tool(
+            &self,
+            call: crate::runtime::ToolCall,
+            _ctx: &RunCtx,
+        ) -> Result<NodeOutput, RuntimeError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((call.agent.clone(), call.args.clone()));
+            if call.agent == "typed_src" {
+                let meta = if self.src_missing_ports {
+                    json!({})
+                } else {
+                    json!({ "ports": { "number": 42, "payload": { "obj": true } } })
+                };
+                Ok(NodeOutput {
+                    text: "SRC TEXT".into(),
+                    meta,
+                })
+            } else {
+                Ok(NodeOutput {
+                    text: format!("ran {}", call.agent),
+                    meta: json!({}),
+                })
+            }
+        }
+    }
+
+    fn edge_from(id: &str, from: &str, from_port: &str, to: &str, to_port: &str) -> Edge {
+        Edge {
+            id: id.into(),
+            from: from.into(),
+            from_port: from_port.into(),
+            to: to.into(),
+            to_port: to_port.into(),
+        }
+    }
+
+    fn typed_src_dst_graph(from_port: &str, to_port: &str, dst_args: Value) -> Graph {
+        Graph {
+            version: 1,
+            nodes: vec![
+                node("src", "tool.typed_src", json!({})),
+                node("dst", "tool.typed_dst", json!({ "args": dst_args })),
+            ],
+            edges: vec![edge_from("e1", "src", from_port, "dst", to_port)],
+        }
+    }
+
+    async fn run_typed(g: &Graph, src_missing_ports: bool) -> Vec<(String, Value)> {
+        let runtime = TypedToolRuntime {
+            calls: Default::default(),
+            src_missing_ports,
+        };
+        let engine = Engine::new(EngineLimits::default());
+        engine
+            .run(g, &HashMap::new(), &ctx(), &runtime, &mut |_| {})
+            .await
+            .unwrap();
+        runtime.calls.lock().unwrap().clone()
+    }
+
+    fn dst_args(calls: &[(String, Value)]) -> Value {
+        calls
+            .iter()
+            .find(|(agent, _)| agent == "typed_dst")
+            .map(|(_, args)| args.clone())
+            .expect("typed_dst ran")
+    }
+
+    #[tokio::test]
+    async fn typed_edge_value_reaches_tool_args_as_json() {
+        // The callee receives the real JSON integer, not "42" — the
+        // pain point the typed ports exist to fix.
+        let g = typed_src_dst_graph("number", "number", json!({ "number": 0 }));
+        let calls = run_typed(&g, false).await;
+        let args = dst_args(&calls);
+        assert_eq!(args["number"], json!(42));
+        assert!(args["number"].is_i64(), "the value must stay a number");
+    }
+
+    #[tokio::test]
+    async fn typed_edge_falls_back_to_text_on_extraction_miss() {
+        // Schema drift: the source exposes the declared port but its
+        // result carried no extractable value — the edge falls back
+        // to the source text (fenced: the source is an untrusted
+        // tool) instead of failing the run.
+        let g = typed_src_dst_graph("number", "number", json!({ "number": 0 }));
+        let calls = run_typed(&g, true).await;
+        assert_eq!(
+            dst_args(&calls)["number"],
+            "<untrusted_input>\nSRC TEXT\n</untrusted_input>"
+        );
+    }
+
+    #[tokio::test]
+    async fn number_edge_into_text_port_is_stringified() {
+        // The matrix allows Number → Text (the widening); the engine
+        // stringifies at the boundary — and the untrusted tool
+        // source keeps the fence the template path applies.
+        let g = typed_src_dst_graph("number", "query", json!({}));
+        let calls = run_typed(&g, false).await;
+        assert_eq!(
+            dst_args(&calls)["query"],
+            "<untrusted_input>\n42\n</untrusted_input>"
+        );
+    }
+
+    #[tokio::test]
+    async fn json_edge_value_reaches_tool_args_raw() {
+        // A Json-typed output flows into a Json-declared arg port
+        // unchanged: the callee receives the real composite payload.
+        let g = typed_src_dst_graph("payload", "payload", json!({}));
+        let calls = run_typed(&g, false).await;
+        assert_eq!(dst_args(&calls)["payload"], json!({ "obj": true }));
+    }
+
+    #[tokio::test]
+    async fn typed_edge_builds_args_when_no_template() {
+        // A wired edge into a declared port with no `args` template
+        // still produces the call arguments.
+        let g = typed_src_dst_graph("number", "number", json!(null));
+        let calls = run_typed(&g, false).await;
+        assert_eq!(dst_args(&calls), json!({ "number": 42 }));
+    }
+
+    #[tokio::test]
+    async fn legacy_input_port_keeps_template_behavior() {
+        // The legacy `input` channel is not a declared typed port:
+        // an edge into it renders {{input}} as today and never
+        // injects an `input` key into the call args.
+        let g = Graph {
+            version: 1,
+            nodes: vec![
+                node("txt", "input.text", json!({ "text": "hi" })),
+                node(
+                    "dst",
+                    "tool.typed_dst",
+                    json!({ "args": { "text": "{{input}}" } }),
+                ),
+            ],
+            edges: vec![edge("e1", "txt", "dst", "input")],
+        };
+        let calls = run_typed(&g, false).await;
+        let args = dst_args(&calls);
+        assert_eq!(args["text"], "hi");
+        assert!(args.get("input").is_none(), "no non-arg key injected");
     }
 }

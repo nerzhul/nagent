@@ -95,17 +95,49 @@ export const blueprintEditor = (function () {
   function inputPortsOf(node) {
     const d = desc(node.type);
     if (!d) return [];
-    if (d.category === "llm" || d.category === "tool") {
+    if (d.category === "llm") {
       const used = incomingEdges(node.id).map((e) => e.to_port);
       if (used.length === 0) return ["input"];
       return used;
     }
+    if (d.category === "tool") {
+      const declared = (d.input_ports || []).slice();
+      const used = incomingEdges(node.id)
+        .map((e) => e.to_port)
+        .filter((p) => !declared.includes(p));
+      return declared.concat(used);
+    }
     return d.input_ports || [];
   }
 
+  function outputPortsOf(node) {
+    const d = desc(node.type);
+    if (!d || !d.has_output) return [];
+    const declared = (d.output_ports || []).map((p) => p.name);
+    return ["out"].concat(declared.filter((n) => n !== "out"));
+  }
+
+  function inputPortType(node, port) {
+    const d = desc(node.type);
+    const ipt = d && d.input_port_types;
+    if (ipt && Object.prototype.hasOwnProperty.call(ipt, port)) return ipt[port];
+    return "text";
+  }
+
+  function outputPortType(node, port) {
+    const d = desc(node.type);
+    if (port === "out") return "text";
+    const spec = d && (d.output_ports || []).find((p) => p.name === port);
+    return (spec && spec.ty) || "text";
+  }
+
+  function edgeTypesCompatible(fromTy, toTy) {
+    return toTy === "json" || toTy === "text" || fromTy === toTy;
+  }
+
   function nodeHeight(node) {
-    const rows = Math.max(inputPortsOf(node).length, desc(node.type)?.has_output ? 1 : 0);
-    return TITLE_H + Math.max(rows, 1) * PORT_H + 6;
+    const rows = Math.max(inputPortsOf(node).length, outputPortsOf(node).length, 1);
+    return TITLE_H + rows * PORT_H + 6;
   }
 
   function uniqueId(prefix) {
@@ -196,16 +228,19 @@ export const blueprintEditor = (function () {
     renderAll();
   }
 
-  function portNameForTarget(targetNode, sourceNode) {
+  function portNameForTarget(targetNode, sourceNode, dropPort) {
     const d = desc(targetNode.type);
-    if (d && (d.category === "llm" || d.category === "tool")) {
+    if (!d) return dropPort || "input";
+    const ipt = d.input_port_types || {};
+    if (dropPort && Object.prototype.hasOwnProperty.call(ipt, dropPort)) return dropPort;
+    if (d.category === "llm" || d.category === "tool") {
       const base = (sourceNode.name || sourceNode.id || "input").trim() || "input";
       return base.replace(/[^a-z0-9-_]/gi, "_").toLowerCase().slice(0, 40) || "input";
     }
     return (d.input_ports || [])[0] || "in";
   }
 
-  function addEdge(fromId, toId, toPort) {
+  function addEdge(fromId, fromPort, toId, toPort) {
     if (!bp || fromId === toId) return;
     const from = nodeById(fromId);
     const to = nodeById(toId);
@@ -213,7 +248,7 @@ export const blueprintEditor = (function () {
     const fd = desc(from.type);
     if (!fd || !fd.has_output) return;
     bp.graph.edges = (bp.graph.edges || []).filter((e) => !(e.to === toId && e.to_port === toPort));
-    bp.graph.edges.push({ id: uniqueId("e"), from: fromId, from_port: "out", to: toId, to_port: toPort });
+    bp.graph.edges.push({ id: uniqueId("e"), from: fromId, from_port: fromPort, to: toId, to_port: toPort });
     markDirty();
     renderAll();
   }
@@ -238,13 +273,23 @@ export const blueprintEditor = (function () {
   }
 
   function pinPos(node, port, isOutput) {
-    const h = nodeHeight(node);
     if (isOutput) {
-      return { x: node.position.x + NODE_W, y: node.position.y + TITLE_H + PORT_H / 2 };
+      const ports = outputPortsOf(node);
+      const idx = Math.max(0, ports.indexOf(port));
+      return { x: node.position.x + NODE_W, y: node.position.y + TITLE_H + idx * PORT_H + PORT_H / 2 };
     }
     const ports = inputPortsOf(node);
     const idx = Math.max(0, ports.indexOf(port));
     return { x: node.position.x, y: node.position.y + TITLE_H + idx * PORT_H + PORT_H / 2 };
+  }
+
+  function addTypeChip(g, lbl, cy, ptype, isOutput) {
+    if (!ptype || ptype === "text") return;
+    const labelW = (lbl.textContent || "").length * 5.6;
+    if (labelW > NODE_W - 60) return;
+    const x = isOutput ? NODE_W - 12 - labelW - 5 : 12 + labelW + 5;
+    const chip = svgEl("text", { x, y: cy + 4, class: `bp-port-type bp-port-type--${ptype}`, "text-anchor": isOutput ? "end" : "start" }, g);
+    chip.textContent = ptype;
   }
 
   function edgePath(e) {
@@ -307,25 +352,28 @@ export const blueprintEditor = (function () {
       const ports = inputPortsOf(node);
       ports.forEach((port, i) => {
         const cy = TITLE_H + i * PORT_H + PORT_H / 2;
-        const pin = svgEl("circle", { cx: 0, cy, r: 6, class: "bp-pin bp-pin-in", "data-node": node.id, "data-port": port }, g);
+        const ptype = inputPortType(node, port);
+        const pin = svgEl("circle", { cx: 0, cy, r: 6, class: `bp-pin bp-pin-in bp-pin--${ptype}`, "data-node": node.id, "data-port": port }, g);
         pin.addEventListener("pointerdown", (ev) => {
           ev.stopPropagation();
-          startEdgeDrag(ev, node.id, port);
+          startEdgeDrag(ev, node.id, port, false);
         });
         const lbl = svgEl("text", { x: 12, y: cy + 4, class: "bp-port-label" }, g);
-        lbl.textContent = port;
+        lbl.textContent = fitText(port, NODE_W - 24, 5.6);
+        addTypeChip(g, lbl, cy, ptype, false);
       });
-      const d = desc(node.type);
-      if (d && d.has_output) {
-        const cy = TITLE_H + PORT_H / 2;
-        const pin = svgEl("circle", { cx: NODE_W, cy, r: 6, class: "bp-pin bp-pin-out", "data-node": node.id, "data-port": "out" }, g);
+      outputPortsOf(node).forEach((port, i) => {
+        const cy = TITLE_H + i * PORT_H + PORT_H / 2;
+        const ptype = outputPortType(node, port);
+        const pin = svgEl("circle", { cx: NODE_W, cy, r: 6, class: `bp-pin bp-pin-out bp-pin--${ptype}`, "data-node": node.id, "data-port": port }, g);
         pin.addEventListener("pointerdown", (ev) => {
           ev.stopPropagation();
-          startEdgeDrag(ev, node.id, null);
+          startEdgeDrag(ev, node.id, port, true);
         });
         const lbl = svgEl("text", { x: NODE_W - 12, y: cy + 4, class: "bp-port-label out", "text-anchor": "end" }, g);
-        lbl.textContent = "out";
-      }
+        lbl.textContent = fitText(port, NODE_W - 24, 5.6);
+        addTypeChip(g, lbl, cy, ptype, true);
+      });
       const status = svgEl("text", { x: 10, y: h - 8, class: "bp-node-status" }, g);
       status.textContent = node.__runStatusText || "";
       g.addEventListener("pointerdown", (ev) => {
@@ -354,20 +402,49 @@ export const blueprintEditor = (function () {
 
   let pendingEdge = null;
 
-  function startEdgeDrag(ev, fromNodeId, toPort) {
+  function startEdgeDrag(ev, fromNodeId, port, isOutput) {
     const from = nodeById(fromNodeId);
     if (!from) return;
     const d = desc(from.type);
-    if (toPort === null && d && d.has_output) {
-      const a = pinPos(from, "out", true);
-      pendingEdge = { fromId: fromNodeId, path: svgEl("path", { class: "bp-edge pending" }, els.canvas.querySelector("#bp-viewport")) };
+    if (isOutput) {
+      if (!d || !d.has_output) return;
+      const a = pinPos(from, port, true);
+      pendingEdge = { fromId: fromNodeId, fromPort: port, path: svgEl("path", { class: "bp-edge pending" }, els.canvas.querySelector("#bp-viewport")) };
       updatePendingEdge(a);
-      drag = { kind: "edge", fromId: fromNodeId };
+      drag = { kind: "edge", fromId: fromNodeId, fromPort: port };
+      markDragCompat(outputPortType(from, port), true);
       els.canvas.setPointerCapture(ev.pointerId);
-    } else if (toPort !== null) {
-      drag = { kind: "edge", fromId: null, toId: fromNodeId, toPort };
+    } else {
+      drag = { kind: "edge", fromId: null, toId: fromNodeId, toPort: port };
+      markDragCompat(inputPortType(from, port), false);
       els.canvas.setPointerCapture(ev.pointerId);
     }
+  }
+
+  function markDragCompat(dragTy, draggingFromOutput) {
+    const cls = draggingFromOutput ? "bp-pin-in" : "bp-pin-out";
+    for (const pin of els.canvas.querySelectorAll("." + cls)) {
+      const node = nodeById(pin.getAttribute("data-node"));
+      if (!node) continue;
+      const port = pin.getAttribute("data-port");
+      const otherTy = draggingFromOutput ? inputPortType(node, port) : outputPortType(node, port);
+      const ok = draggingFromOutput
+        ? edgeTypesCompatible(dragTy, otherTy)
+        : edgeTypesCompatible(otherTy, dragTy);
+      pin.classList.add(ok ? "bp-pin-ok" : "bp-pin-bad");
+    }
+  }
+
+  function clearDragCompat() {
+    for (const pin of els.canvas.querySelectorAll(".bp-pin-ok, .bp-pin-bad")) {
+      pin.classList.remove("bp-pin-ok", "bp-pin-bad");
+    }
+  }
+
+  function rejectEdgeDrag(fromNode, fromPort, toNode, toPort) {
+    const msg = `Incompatible ports: ${(fromNode.name || fromNode.id)}.${fromPort} (${outputPortType(fromNode, fromPort)}) → ${(toNode.name || toNode.id)}.${toPort} (${inputPortType(toNode, toPort)})`;
+    if (window.nagentUi && window.nagentUi.n) window.nagentUi.n(msg, "error");
+    else setStatus(msg, "error");
   }
 
   function updatePendingEdge(fromPos) {
@@ -437,10 +514,10 @@ export const blueprintEditor = (function () {
         const path = els.canvas.querySelector(`path.bp-edge[data-edge="${e.id}"]`);
         if (path) path.setAttribute("d", edgePath(e));
       }
-      if (pendingEdge) updatePendingEdge(pinPos(drag.node, "out", true));
+      if (pendingEdge) updatePendingEdge(pinPos(drag.node, pendingEdge.fromPort || "out", true));
     } else if (drag.kind === "edge" && pendingEdge) {
       const from = nodeById(drag.fromId);
-      if (from) updatePendingEdge(pinPos(from, "out", true));
+      if (from) updatePendingEdge(pinPos(from, drag.fromPort || "out", true));
     }
   }
 
@@ -458,12 +535,35 @@ export const blueprintEditor = (function () {
       if (pendingEdge && pin && pin.classList.contains("bp-pin-in")) {
         const toId = pin.getAttribute("data-node");
         const port = pin.getAttribute("data-port");
-        addEdge(drag.fromId, toId, portNameForTarget(nodeById(toId), nodeById(drag.fromId)) || port);
+        const fromNode = nodeById(drag.fromId);
+        const toNode = nodeById(toId);
+        const toPort = portNameForTarget(toNode, fromNode, port);
+        if (
+          fromNode && toNode &&
+          !edgeTypesCompatible(outputPortType(fromNode, drag.fromPort), inputPortType(toNode, toPort))
+        ) {
+          rejectEdgeDrag(fromNode, drag.fromPort, toNode, toPort);
+        } else {
+          addEdge(drag.fromId, drag.fromPort, toId, toPort);
+        }
       } else if (drag.fromId === null && drag.toId && pin && pin.classList.contains("bp-pin-out")) {
-        addEdge(pin.getAttribute("data-node"), drag.toId, portNameForTarget(nodeById(drag.toId), nodeById(pin.getAttribute("data-node"))) || drag.toPort);
+        const fromId = pin.getAttribute("data-node");
+        const fromPort = pin.getAttribute("data-port");
+        const fromNode = nodeById(fromId);
+        const toNode = nodeById(drag.toId);
+        const toPort = portNameForTarget(toNode, fromNode, drag.toPort);
+        if (
+          fromNode && toNode &&
+          !edgeTypesCompatible(outputPortType(fromNode, fromPort), inputPortType(toNode, toPort))
+        ) {
+          rejectEdgeDrag(fromNode, fromPort, toNode, toPort);
+        } else {
+          addEdge(fromId, fromPort, drag.toId, toPort);
+        }
       }
       if (pendingEdge && pendingEdge.path) pendingEdge.path.remove();
       pendingEdge = null;
+      clearDragCompat();
     } else if (drag.kind === "node") {
       markDirty();
       renderInspector();
@@ -502,6 +602,7 @@ export const blueprintEditor = (function () {
     if (pinch && activePointers.size < 2) pinch = null;
     if (drag) drag = null;
     pendingEdge = null;
+    clearDragCompat();
     try { els.canvas.releasePointerCapture(ev.pointerId); } catch (_e) {   }
   }
 
@@ -587,6 +688,7 @@ export const blueprintEditor = (function () {
       const props = toolSchemaProperties(node);
       const hasForm = Object.keys(props).length > 0;
       const mode = hasForm ? toolArgsMode.get(node.id) || "form" : "raw";
+      const wired = wiredArgs(node);
       if (hasForm) {
         fields.push({ key: "__args_mode", type: "select", label: "Args editor", value: mode, options: [
           { value: "form", label: "Form (from agent schema)" }, { value: "raw", label: "Raw JSON" },
@@ -596,6 +698,16 @@ export const blueprintEditor = (function () {
       if (hasForm && mode === "form") {
         const required = toolSchemaRequired(node);
         for (const [prop, ps] of Object.entries(props)) {
+          if (wired[prop] !== undefined) {
+            fields.push({
+              key: `wired:${prop}`,
+              type: "locked",
+              label: prop + (required.includes(prop) ? " *" : ""),
+              value: wired[prop],
+              hint: "Wired from an incoming edge — the edge value replaces this argument at run time.",
+            });
+            continue;
+          }
           const label = (ps.title || ps.description || prop) + (required.includes(prop) ? " *" : "");
           const cur = argsObj[prop];
           const ptype = ps.type || "string";
@@ -654,6 +766,20 @@ export const blueprintEditor = (function () {
   function toolSchemaRequired(node) {
     const s = toolSchema(node);
     return s && Array.isArray(s.required) ? s.required : [];
+  }
+
+  function wiredArgs(node) {
+    const d = desc(node.type);
+    const ipt = d && d.input_port_types;
+    const out = {};
+    if (!ipt) return out;
+    for (const e of incomingEdges(node.id)) {
+      if (Object.prototype.hasOwnProperty.call(ipt, e.to_port)) {
+        const src = nodeById(e.from);
+        out[e.to_port] = src ? (src.name || src.id) : e.from;
+      }
+    }
+    return out;
   }
 
   let inspectorModel = null;

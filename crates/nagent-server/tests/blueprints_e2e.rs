@@ -1538,6 +1538,205 @@ async fn tool_node_descriptor_listed_and_run_allowed_without_approval() {
     assert!(raw.contains("[DONE]"), "{raw}");
 }
 
+// ---- typed ports (plan 1797432465368 phases 2–3, e2e per the annex) -------
+
+struct StubTypedSrcAgent;
+
+#[async_trait::async_trait]
+impl nagent_server::agents::Agent for StubTypedSrcAgent {
+    fn name(&self) -> &str {
+        "stub_typed_src"
+    }
+    fn description(&self) -> &str {
+        "returns a fixed envelope carrying a number"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({ "type": "object", "properties": {} })
+    }
+    fn output_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "properties": {
+                "number": { "type": "integer", "description": "The fixed number." }
+            },
+            "x-extract": { "number": "/data/number" }
+        }))
+    }
+    async fn invoke(
+        &self,
+        _ctx: &nagent_server::agents::UserContext,
+        _args: serde_json::Value,
+    ) -> Result<String, nagent_server::agents::AgentError> {
+        Ok(serde_json::json!({ "ok": true, "data": { "number": 42 } }).to_string())
+    }
+    fn requires_confirmation(
+        &self,
+        _ctx: &nagent_server::agents::UserContext,
+        _args: &serde_json::Value,
+    ) -> nagent_server::agents::ConfirmationDecision {
+        nagent_server::agents::ConfirmationDecision::Allow
+    }
+}
+
+struct StubTypedDstAgent;
+
+#[async_trait::async_trait]
+impl nagent_server::agents::Agent for StubTypedDstAgent {
+    fn name(&self) -> &str {
+        "stub_typed_dst"
+    }
+    fn description(&self) -> &str {
+        "echoes its args back as JSON"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "number": { "type": "integer", "title": "Number" }
+            },
+            "required": ["number"]
+        })
+    }
+    async fn invoke(
+        &self,
+        _ctx: &nagent_server::agents::UserContext,
+        args: serde_json::Value,
+    ) -> Result<String, nagent_server::agents::AgentError> {
+        Ok(serde_json::json!({ "echo": args }).to_string())
+    }
+    fn requires_confirmation(
+        &self,
+        _ctx: &nagent_server::agents::UserContext,
+        _args: &serde_json::Value,
+    ) -> nagent_server::agents::ConfirmationDecision {
+        nagent_server::agents::ConfirmationDecision::Allow
+    }
+}
+
+fn typed_ports_registry() -> nagent_server::agents::AgentRegistry {
+    let mut registry = nagent_server::agents::AgentRegistry::empty();
+    registry.push_agent(StubTypedSrcAgent);
+    registry.push_agent(StubTypedDstAgent);
+    registry
+}
+
+fn typed_ports_graph() -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "src", "type": "tool.stub_typed_src", "name": "finder", "position": {"x":0,"y":0},
+              "config": {} },
+            { "id": "dst", "type": "tool.stub_typed_dst", "name": "callee", "position": {"x":300,"y":0},
+              "config": { "args": {} } }
+        ],
+        "edges": [
+            { "id": "e1", "from": "src", "from_port": "number", "to": "dst", "to_port": "number" }
+        ]
+    })
+}
+
+#[tokio::test]
+async fn typed_edge_delivers_a_real_integer_to_the_callee() {
+    let (h, _store, _user) = boot_ex(
+        "bp_typed",
+        Some((
+            typed_ports_registry(),
+            vec!["stub_typed_src".to_string(), "stub_typed_dst".to_string()],
+        )),
+    )
+    .await;
+
+    // The descriptor wire contract the editor renders pins from: the
+    // source exposes the typed output port, the target the typed arg
+    // port derived from its parameters schema.
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/blueprints/meta/node-types",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let src_desc = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["type"] == "tool.stub_typed_src")
+        .unwrap();
+    assert_eq!(src_desc["output_ports"][0]["name"], "number");
+    assert_eq!(src_desc["output_ports"][0]["ty"], "number");
+    let dst_desc = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["type"] == "tool.stub_typed_dst")
+        .unwrap();
+    assert_eq!(dst_desc["input_port_types"]["number"], "number");
+
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("typedpipe", typed_ports_graph())),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let (status, raw) = call_raw(
+        &h,
+        "POST",
+        "/api/blueprints/typedpipe/run",
+        Some(serde_json::json!({ "inputs": {} })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // The callee echoed its args: `number` arrived as the JSON integer
+    // 42 — not the stringified "42" the {{port}} template produced
+    // before the typed ports.
+    assert!(raw.contains("\\\"echo\\\":{\\\"number\\\":42}"), "{raw}");
+    assert!(raw.contains("event: run_finished"), "{raw}");
+}
+
+#[tokio::test]
+async fn text_into_typed_port_is_rejected_at_save() {
+    let (h, _store, _user) = boot_ex(
+        "bp_typed_neg",
+        Some((
+            typed_ports_registry(),
+            vec!["stub_typed_src".to_string(), "stub_typed_dst".to_string()],
+        )),
+    )
+    .await;
+    let graph = serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "t1", "type": "input.text", "name": "input", "position": {"x":0,"y":0},
+              "config": { "text": "42" } },
+            { "id": "dst", "type": "tool.stub_typed_dst", "name": "callee", "position": {"x":300,"y":0},
+              "config": { "args": {} } }
+        ],
+        "edges": [
+            { "id": "e1", "from": "t1", "from_port": "out", "to": "dst", "to_port": "number" }
+        ]
+    });
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("typedneg", graph)),
+        Some(&h.bearer),
+    )
+    .await;
+    // The stringified "42" wiring the typed ports exist to prevent:
+    // rejected at save with the offending node id, never coerced.
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let msg = body.to_string();
+    assert!(msg.contains("dst"), "{msg}");
+    assert!(msg.contains("number"), "{msg}");
+}
+
 async fn fire_run(h: &Harness, name: &str) -> String {
     let req = HttpRequest::builder()
         .method("POST")

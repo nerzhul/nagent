@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nagent_blueprints::{
-    LlmRequest, Node, NodeCategory, NodeDescriptor, NodeOutput, RunCtx, Runtime, RuntimeError,
+    LlmRequest, Node, NodeCategory, NodeDescriptor, NodeOutput, PortSpec, PortType, RunCtx,
+    Runtime, RuntimeError,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
@@ -69,6 +70,127 @@ fn tool_agent_allowed(allowlist: &[String], name: &str) -> bool {
             entry == name
         }
     })
+}
+
+/// Map a JSON-Schema type name to a blueprint port type. Absent or
+/// unknown types fall back to `Text` — the legacy default every
+/// undeclared port carries.
+fn schema_type_to_port_type(ty: &str) -> PortType {
+    match ty {
+        "integer" | "number" => PortType::Number,
+        "boolean" => PortType::Bool,
+        "object" | "array" => PortType::Json,
+        _ => PortType::Text,
+    }
+}
+
+/// Derive a `tool.*` descriptor's input ports from the agent's
+/// `parameters_schema` (plan 1797432465368 phase 2): one typed port
+/// per schema property, plus the legacy `input` template channel —
+/// which stays untyped so edges into it keep the `{{input}}`
+/// substitution behavior instead of overriding a same-named arg.
+fn derive_input_ports(schema: &Value) -> (Vec<String>, Vec<(String, PortType)>) {
+    let mut types: Vec<(String, PortType)> = Vec::new();
+    if let Some(props) = schema.get("properties").and_then(Value::as_object) {
+        for (name, prop) in props {
+            let ty = prop.get("type").and_then(Value::as_str).unwrap_or("");
+            types.push((name.clone(), schema_type_to_port_type(ty)));
+        }
+    }
+    let mut ports = vec!["input".to_string()];
+    ports.extend(types.iter().map(|(name, _)| name.clone()));
+    (ports, types)
+}
+
+/// Derive a `tool.*` descriptor's typed output ports from the agent's
+/// `output_schema` (plan 1797432465368 phase 2): one port per
+/// `properties` entry. The implicit `out` text channel is unchanged;
+/// `None` / no `properties` = no typed ports.
+fn derive_output_ports(schema: Option<&Value>) -> Vec<PortSpec> {
+    let Some(props) = schema
+        .and_then(|s| s.get("properties"))
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    props
+        .iter()
+        .map(|(name, prop)| PortSpec {
+            name: name.clone(),
+            ty: schema_type_to_port_type(prop.get("type").and_then(Value::as_str).unwrap_or("")),
+        })
+        .collect()
+}
+
+/// JSON-Schema type conformance of an extracted value. An absent or
+/// unknown declared type accepts anything (the port is untyped on the
+/// wire).
+fn extracted_type_matches(value: &Value, declared: &str) -> bool {
+    match declared {
+        "integer" => value.as_i64().is_some(),
+        "number" => value.is_number(),
+        "boolean" => value.is_boolean(),
+        "string" => value.is_string(),
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        _ => true,
+    }
+}
+
+/// Resolve the `x-extract` JSON pointers of an agent's `output_schema`
+/// against its result envelope (plan 1797432465368 phase 2). Every
+/// pointer that resolves AND matches the declared property type
+/// becomes a typed port value the engine wires into downstream args;
+/// a miss or a type mismatch drops the port and returns a warning
+/// instead — the node's text output stays the fallback, so schema
+/// drift never hard-fails a run.
+fn extract_typed_ports(
+    result: &str,
+    schema: &Value,
+) -> (serde_json::Map<String, Value>, Vec<Value>) {
+    let mut ports = serde_json::Map::new();
+    let mut warnings = Vec::new();
+    let Some(extracts) = schema.get("x-extract").and_then(Value::as_object) else {
+        return (ports, warnings);
+    };
+    let parsed: Value = match serde_json::from_str(result) {
+        Ok(v) => v,
+        Err(e) => {
+            warnings.push(json!({ "error": format!("result is not JSON: {e}") }));
+            return (ports, warnings);
+        }
+    };
+    let props = schema.get("properties").and_then(Value::as_object);
+    for (port, pointer) in extracts {
+        let Some(pointer) = pointer.as_str() else {
+            warnings.push(json!({
+                "port": port,
+                "error": "x-extract entry is not a string pointer",
+            }));
+            continue;
+        };
+        let declared = props
+            .and_then(|p| p.get(port))
+            .and_then(|p| p.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        match parsed.pointer(pointer) {
+            None => warnings.push(json!({
+                "port": port,
+                "pointer": pointer,
+                "error": "pointer did not resolve in the result envelope",
+            })),
+            Some(value) if !extracted_type_matches(value, declared) => warnings.push(json!({
+                "port": port,
+                "pointer": pointer,
+                "error": format!("extracted value does not match the declared `{declared}` type"),
+            })),
+            Some(value) => {
+                ports.insert(port.clone(), value.clone());
+            }
+        }
+    }
+    (ports, warnings)
 }
 
 /// Read + decrypt one vault row of `service`.`field`. `Ok(None)` when
@@ -516,15 +638,25 @@ impl Runtime for ServerRuntime {
                     s.push_str("...");
                     s
                 };
+                // Typed ports (plan 1797432465368 phase 2): the
+                // node's input ports are derived from the agent's
+                // `parameters_schema` (one typed port per schema
+                // property, plus the legacy `input` template
+                // channel), its typed output ports from
+                // `output_schema` — `None` keeps the single text
+                // `out` channel.
+                let parameters_schema = agent.parameters_schema();
+                let (input_ports, input_port_types) = derive_input_ports(&parameters_schema);
+                let output_ports = derive_output_ports(agent.output_schema().as_ref());
                 descs.push(NodeDescriptor {
                     type_id: format!("tool.{name}"),
                     category: NodeCategory::Tool,
-                    input_ports: vec!["input".into()],
-                    input_port_types: vec![],
-                    output_ports: vec![],
+                    input_ports,
+                    input_port_types,
+                    output_ports,
                     has_output: true,
                     hint: format!("Run `{name}` mid-run — {short}"),
-                    schema: Some(agent.parameters_schema()),
+                    schema: Some(parameters_schema),
                 });
             }
         }
@@ -811,13 +943,26 @@ impl Runtime for ServerRuntime {
             .invoke(&uctx, call.args)
             .await
             .map_err(|e| RuntimeError::Failed(e.to_string()))?;
-        Ok(NodeOutput {
-            text: result,
-            meta: json!({
-                "agent": call.agent,
-                "approval_id": approval_id.map(|u| u.to_string()),
-            }),
-        })
+        let mut meta = json!({
+            "agent": call.agent,
+            "approval_id": approval_id.map(|u| u.to_string()),
+        });
+        // Typed output ports (plan 1797432465368 phase 2): resolve the
+        // agent's `x-extract` JSON pointers against its result
+        // envelope; every hit becomes a typed port value the engine
+        // wires into downstream args. A miss drops the port and
+        // records a warning under `meta.port_warnings` — the node
+        // keeps its text output and consumers fall back to it.
+        if let Some(schema) = agent.output_schema() {
+            let (ports, warnings) = extract_typed_ports(&result, &schema);
+            if !ports.is_empty() {
+                meta["ports"] = Value::Object(ports);
+            }
+            if !warnings.is_empty() {
+                meta["port_warnings"] = Value::Array(warnings);
+            }
+        }
+        Ok(NodeOutput { text: result, meta })
     }
 }
 
@@ -1147,5 +1292,184 @@ mod provider_scan_tests {
         .await
         .expect("ok");
         assert_eq!(got, None);
+    }
+}
+
+#[cfg(test)]
+mod typed_ports_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn extract_typed_ports_resolves_the_pointer_subset() {
+        // The `x-extract` pointers resolve against the envelope with
+        // serde_json's RFC 6901 walker: nested objects, array
+        // indices and `~0`/`~1` escapes; any miss drops the port.
+        let schema = json!({
+            "properties": {
+                "number": { "type": "integer" },
+                "second": { "type": "integer" },
+                "escaped": { "type": "integer" },
+                "missing": { "type": "integer" }
+            },
+            "x-extract": {
+                "number": "/data/pull_requests/0/number",
+                "second": "/data/pull_requests/1/number",
+                "escaped": "/data/a~1b/c~0d",
+                "missing": "/data/nope"
+            }
+        });
+        let result = json!({
+            "ok": true,
+            "data": {
+                "pull_requests": [
+                    { "number": 42 },
+                    { "number": 7 }
+                ],
+                "a/b": { "c~d": 5 }
+            }
+        })
+        .to_string();
+        let (ports, warnings) = extract_typed_ports(&result, &schema);
+        assert_eq!(ports.get("number"), Some(&json!(42)));
+        assert_eq!(ports.get("second"), Some(&json!(7)));
+        assert_eq!(ports.get("escaped"), Some(&json!(5)));
+        assert!(!ports.contains_key("missing"));
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn extract_typed_ports_hits_and_warns_on_drift() {
+        let schema = json!({
+            "properties": {
+                "number": { "type": "integer" },
+                "title": { "type": "string" },
+                "flag": { "type": "boolean" }
+            },
+            "x-extract": {
+                "number": "/data/pull_requests/0/number",
+                "title": "/data/pull_requests/0/gone",
+                "flag": "/data/pull_requests/0/number"
+            }
+        });
+        let result = r#"{"ok":true,"data":{"pull_requests":[{"number":42,"title":"fix"}]}}"#;
+        let (ports, warnings) = extract_typed_ports(result, &schema);
+        // The hit flows with its real JSON type.
+        assert_eq!(ports.get("number"), Some(&json!(42)));
+        // A pointer miss drops the port and warns.
+        assert!(!ports.contains_key("title"));
+        // A declared-type mismatch drops the port and warns (an
+        // integer is not a boolean).
+        assert!(!ports.contains_key("flag"));
+        assert_eq!(warnings.len(), 2);
+        let msgs: Vec<String> = warnings
+            .iter()
+            .map(|w| w["error"].as_str().unwrap().to_string())
+            .collect();
+        assert!(
+            msgs.iter().any(|m| m.contains("did not resolve")),
+            "{msgs:?}"
+        );
+        assert!(
+            msgs.iter().any(|m| m.contains("does not match")),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn extract_typed_ports_without_x_extract_or_with_bad_result() {
+        // No `x-extract` = no ports, no warnings (agents without
+        // typed outputs).
+        let (ports, warnings) = extract_typed_ports(
+            r#"{"ok":true}"#,
+            &json!({ "properties": { "number": { "type": "integer" } } }),
+        );
+        assert!(ports.is_empty());
+        assert!(warnings.is_empty());
+        // A non-JSON result drops every port with one warning — the
+        // node keeps its text output (schema drift never hard-fails).
+        let schema = json!({
+            "properties": { "number": { "type": "integer" } },
+            "x-extract": { "number": "/data/number" }
+        });
+        let (ports, warnings) = extract_typed_ports("not json at all", &schema);
+        assert!(ports.is_empty());
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0]["error"].as_str().unwrap().contains("not JSON"));
+    }
+
+    #[test]
+    fn extract_typed_ports_accepts_unknown_declared_types() {
+        // A property without a declared type accepts any extracted
+        // value (the port is untyped on the wire).
+        let schema = json!({
+            "properties": { "blob": {} },
+            "x-extract": { "blob": "/data/blob" }
+        });
+        let result = r#"{"ok":true,"data":{"blob":{"anything":[1,2]}}}"#;
+        let (ports, warnings) = extract_typed_ports(result, &schema);
+        assert_eq!(ports.get("blob"), Some(&json!({ "anything": [1, 2] })));
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn schema_type_to_port_type_mapping() {
+        assert_eq!(schema_type_to_port_type("string"), PortType::Text);
+        assert_eq!(schema_type_to_port_type("integer"), PortType::Number);
+        assert_eq!(schema_type_to_port_type("number"), PortType::Number);
+        assert_eq!(schema_type_to_port_type("boolean"), PortType::Bool);
+        assert_eq!(schema_type_to_port_type("object"), PortType::Json);
+        assert_eq!(schema_type_to_port_type("array"), PortType::Json);
+        // Absent / unknown types keep the legacy Text default.
+        assert_eq!(schema_type_to_port_type(""), PortType::Text);
+        assert_eq!(schema_type_to_port_type("weird"), PortType::Text);
+    }
+
+    #[test]
+    fn derive_input_ports_lists_legacy_channel_plus_typed_args() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "repo": { "type": "string" },
+                "limit": { "type": "integer" },
+                "dry_run": { "type": "boolean" },
+                "filter": { "type": "object" },
+                "bare": {}
+            }
+        });
+        let (ports, types) = derive_input_ports(&schema);
+        // The legacy `input` template channel stays first and
+        // untyped; every schema property becomes a typed port.
+        assert_eq!(ports[0], "input");
+        assert!(!types.iter().any(|(name, _)| name == "input"));
+        let by_name: BTreeMap<&str, PortType> =
+            types.iter().map(|(n, t)| (n.as_str(), *t)).collect();
+        assert_eq!(by_name["repo"], PortType::Text);
+        assert_eq!(by_name["limit"], PortType::Number);
+        assert_eq!(by_name["dry_run"], PortType::Bool);
+        assert_eq!(by_name["filter"], PortType::Json);
+        assert_eq!(by_name["bare"], PortType::Text);
+        assert_eq!(ports.len(), 6);
+    }
+
+    #[test]
+    fn derive_output_ports_from_output_schema() {
+        // No output_schema = no typed ports (the implicit `out` text
+        // channel is the only output).
+        assert!(derive_output_ports(None).is_empty());
+        assert!(derive_output_ports(Some(&json!({}))).is_empty());
+        let schema = json!({
+            "properties": {
+                "number": { "type": "integer" },
+                "title": { "type": "string" }
+            },
+            "x-extract": { "number": "/data/pull_requests/0/number" }
+        });
+        let ports = derive_output_ports(Some(&schema));
+        let by_name: BTreeMap<&str, PortType> =
+            ports.iter().map(|p| (p.name.as_str(), p.ty)).collect();
+        assert_eq!(by_name["number"], PortType::Number);
+        assert_eq!(by_name["title"], PortType::Text);
+        assert_eq!(ports.len(), 2);
     }
 }

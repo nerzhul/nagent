@@ -21,6 +21,23 @@ impl SearchStoriesAgent {
     pub fn new(client: ShortcutClient) -> Self {
         Self { client }
     }
+
+    /// Typed output ports (plan 1797432465368 phase 3): the first
+    /// returned story's id — the canonical hand-off to the
+    /// `id: integer` args of the story-detail agents. The pointer
+    /// resolves against the `{ok, data: {stories: […]}}` envelope
+    /// `invoke` produces; a drift there must update both.
+    fn output_ports_schema() -> Value {
+        json!({
+            "properties": {
+                "id": {
+                    "type": "integer",
+                    "description": "Id of the first story returned by the search.",
+                }
+            },
+            "x-extract": { "id": "/data/stories/0/id" },
+        })
+    }
 }
 
 crate::agents::agent_descriptor!(
@@ -97,6 +114,10 @@ impl Agent for SearchStoriesAgent {
         true
     }
 
+    fn output_schema(&self) -> Option<Value> {
+        Some(Self::output_ports_schema())
+    }
+
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {
         let query = parse_required_str(&args, "query")?;
         let limit = parse_limit(&args, &self.client.cfg, 30);
@@ -146,5 +167,28 @@ mod tests {
             agent.parameters_schema()["required"],
             serde_json::json!(["query"])
         );
+    }
+
+    #[test]
+    fn output_schema_pins_the_first_story_id_extraction() {
+        let agent = SearchStoriesAgent::new(ShortcutClient::new(
+            crate::ShortcutAgentConfig::default(),
+            reqwest::Client::new(),
+        ));
+        let schema = agent.output_schema().expect("typed output ports");
+        assert_eq!(schema["properties"]["id"]["type"], "integer");
+        assert_eq!(schema["x-extract"]["id"], json!("/data/stories/0/id"));
+        // Pin the envelope shape the pointer resolves against — the
+        // exact `{ok, data: {…}}` result `invoke` produces.
+        let envelope = json!({
+            "ok": true,
+            "data": {
+                "total": 1,
+                "count": 1,
+                "stories": [project_story(&json!({ "id": 123, "name": "story" }))],
+                "next": null
+            }
+        });
+        assert_eq!(envelope.pointer("/data/stories/0/id"), Some(&json!(123)));
     }
 }

@@ -400,10 +400,22 @@ pub async fn node_types_handler(State(state): State<Arc<AppState>>) -> Result<Re
     let data: Vec<Value> = descriptors
         .values()
         .map(|d| {
+            // Typed ports (plan 1797432465368): `input_port_types` is
+            // the name → type map the editor renders one pin per
+            // declared port from; `output_ports` lists the typed
+            // output pins (the implicit `out` text channel is not
+            // repeated here). Empty for pre-typed-ports descriptors.
+            let input_port_types: serde_json::Map<String, Value> = d
+                .input_port_types
+                .iter()
+                .map(|(name, ty)| (name.clone(), Value::String(ty.as_str().to_string())))
+                .collect();
             json!({
                 "type": d.type_id,
                 "category": d.category,
                 "input_ports": d.input_ports,
+                "input_port_types": input_port_types,
+                "output_ports": d.output_ports,
                 "has_output": d.has_output,
                 "hint": d.hint,
                 "schema": d.schema,
