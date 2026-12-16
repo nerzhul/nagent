@@ -6,7 +6,9 @@ in §8. Deduplication ran on 2026-12-14 per operator instruction:
 fully absorbed plans were deleted, the others reduced to annexes
 (dispositions in §8); originals remain recoverable from the git
 history. Backlog-only convention applies — landed items are deleted
-from the plans entirely.
+from the plans entirely (re-pruned 2026-12-16: the landed `task_spawn`
+/ P1-1 / P0-1-graph-node / P2-5-quick-wins records are gone; the two
+implemented annexes were deleted).
 
 **Prioritization directive (operator, 2026-12-14):** the plan is
 ordered around the two product pillars — **(A) the AI dev harness** on
@@ -42,12 +44,6 @@ Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
 §7-16. Live-wire Strata verification is an operator runbook
 (`docs/llm-configuration.md`).
 
-### 1.3 Context engineering follow-ups
-
-(Landed 2026-12-16: `chat_context_rebuild_e2e.rs` — the dedicated
-multi-turn store-replay e2e, `tests/chat_context_rebuild_e2e.rs`;
-`scripts/verify-todo-widget.ts` likewise landed.)
-
 ## 2. Pillar A — dev harness
 
 Goal (unchanged): an AI (nagent's own agents or any external agent via
@@ -58,15 +54,12 @@ decision 2026-12-21).
 
 ### 2.1 Context features (Kilo-Code-inspired; IDs from plan `1797985400000`)
 
-**H6 — subtask isolation picked up 2026-12-16: landed as
-`task_spawn`** (scoped v1 — nested read-only loop, isolated context,
-structural depth cap 1, always per-call approval, fenced report;
-plan `1797361165554` §1.1 is the record). Browser automation
-(Playwright-style verify loop) stays flagged until the operator picks
-it up (§7). The semantic codebase index (vector search over repos) is
-the third heavy option; `local_grep` + project maps + BM25 cover the
-cheap 80%. Marketplace / JetBrains / CLI parity is out of scope
-(single-binary topology).
+**H6 — flagged, not v1 (L each).** Browser automation (Playwright-style
+verify loop) stays flagged until the operator picks it up (§7). The
+semantic codebase index (vector search over repos) is the third heavy
+option; `local_grep` + project maps + BM25 cover the cheap 80%.
+Marketplace / JetBrains / CLI parity is out of scope (single-binary
+topology).
 
 ### 2.2 Project memory — PM2 digests + browsing (S–M)
 
@@ -115,10 +108,9 @@ worktree conflicts).
 
 ### 2.4 Dev loop v1 (roadmap P1-7, L)
 
-Graph-ify `issue-to-pr`: add a terminal `tool.github_create_pr` node
-(it still ends at `output.text` today) and a `[blueprints]`-level
-skill reference so a runbook can be attached to a graph. This is the
-full autonomous dev loop behind the human checkpoints of HL1/HL5.
+Graph-ify `issue-to-pr`: a `[blueprints]`-level skill reference so a
+runbook can be attached to a graph. This is the full autonomous dev
+loop behind the human checkpoints of HL1/HL5.
 
 ### 2.5 Blueprint typed ports (plan `1796738091518`, phases 1–5, M)
 
@@ -305,13 +297,6 @@ in-session search merges into X1 phase 3.)
   `email_draft_reply` returns a draft, never sends (`email_send` stays
   pinned always-ask); `caldav_suggest_slots` proposes, writes only on
   confirm. Proactive without autonomous side effects.
-- **X10 — scoped delegation: landed 2026-12-16 as `task_spawn`** (the
-  `task_delegate` name was not kept — the H6 plan file records the
-  agent as `task_spawn`): the chat spawns one subtask with an isolated
-  context, read-only tools, round/time caps, and a fenced (untrusted)
-  report; always per-call approval (§7-18's recommended read-only
-  ceiling). Record: `crates/nagent-server/src/agents/task_spawn.rs` +
-  `tests/task_spawn_e2e.rs` + plan `1797361165554` §1.1.
 - **PM3 — memory consolidation** (M): a scheduled job that
   semantically dedups memories, adjudicates contradictions with the
   LLM, and decays confidence; reflects over PM2 session digests.
@@ -371,16 +356,7 @@ contract and `tests/static_assets.rs` are untouched.
 - Revisit trigger for Vite + SFC: > 40 components or unreadable `h()`
   template logic (§7-1).
 
-### 4.3 Maintainability bundle (medium) — status 2026-12-16
-
-Landed: egress posture locked by per-agent `EgressConfig` tests
-(`nagent-agents/src/agents/egress_lock_tests.rs` — the per-agent
-`egress_config_for` wrappers stay; their differences ARE the SSRF
-posture, and the locks make future dedup passes safe); heavy vendor
-lazy-load — ort/vad (~450 KB) moved off the critical rendering path
-(loaded on first mic use, `static/audio.js` + `index.html`); inline
-tests out of mega-files (done earlier — `permission/tests.rs`
-extracted; mega-files ≤ 1 724 LOC).
+### 4.3 Maintainability bundle (medium)
 
 Deferred to dedicated plans (operator decision 2026-12-16 — L/H-risk,
 not one-pass safe): config unification → plan `1797412730173`
@@ -417,7 +393,7 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
-| **P0-1** | Dev loop v1: HL1 + HL2 scoped grants + terminal `github_create_pr` node (LANDED 2026-12-16 — the agent already existed; the terminal node was added to `docs/examples/blueprints/issue-to-pr.json`) + `[blueprints]` skill ref + per-task `auto_create_draft_pr` (§2.3–2.4) | A | The harness working end-to-end in dev, behind human checkpoints | L (remaining) |
+| **P0-1** | Dev loop v1: HL1 + HL2 scoped grants + `[blueprints]` skill ref + per-task `auto_create_draft_pr` (§2.3–2.4) | A | The harness working end-to-end in dev, behind human checkpoints | L |
 | **P1-2** | HL5 checkpoint UI + HL3 run observability (§2.3) | A | Make runs legible and approvable in dev | M + S–M |
 | **P1-3** | Blueprint typed ports, phases 1–4 (§2.5) | A | Plug tools together with typed values; powers the dev-loop graphs | M |
 | **P1-4** | Webhook→runs drain + polling monitors + schedules in settings export (§2.6) | A/B | Autonomy beyond the daily loop | M |
@@ -428,14 +404,13 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
 | **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
-| **P2-5** | Maintainability bundle — partial 2026-12-16 (egress locks + vendor lazy-load landed); config unification → plan `1797412730173`, bridge removal → plan `1797412900000`; dead-code / katex-lazy / descriptor-policy / db-markers remain (§4.3) | §4 | Fewer files per knob; reviewable security policy | M (remaining → L) |
+| **P2-5** | Maintainability bundle: config unification → plan `1797412730173`, bridge removal → plan `1797412900000`; dead-code / katex-lazy / descriptor-policy / db-markers remain (§4.3) | §4 | Fewer files per knob; reviewable security policy | M–L |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
 | **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
-| **P2-8** | ~~X10 scoped delegation~~ LANDED 2026-12-16 as `task_spawn` (§3.5, plan `1797361165554` §1.1) | A/B | Safe first step of H6 subtask isolation | — |
 | **P2-9** | PM3 memory consolidation + X11 user profile (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
 | **P2-10** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
 | **P3-1** | HL4 eval suite through the product API | A | Measure the harness end-to-end | M–L |
-| **P3-2** | H6 heavy bets: browser automation / semantic index (subtask isolation landed as `task_spawn`, scoped v1 — §2.1) | A | Flagged — operator picks (§7) | L |
+| **P3-2** | H6 heavy bets: browser automation / semantic index (§2.1) | A | Flagged — operator picks (§7) | L |
 | **P3-3** | Breadth: HA/translate/maps/vision, X6 documents, N8 mobile, PWA, theme/settings housekeeping (§3.2–3.4) | B | Breadth once the core loops are solid | M each |
 | **P3-4** | TS phases 2–3; trust-zone split; binary-size program; sqlx macros (§4) | §4 | Quarter-scale maintainability/security | L |
 
@@ -451,7 +426,7 @@ all 89 legacy JS files, so it is not worth promoting ahead of the
 pillars. See the chiffrage in the operator thread.
 
 P1-5 (privacy tiers) is the trust foundation for the P2 autonomy
-items (L3 / X10): schedule it inside P1, not after.
+items (L3): schedule it inside P1, not after.
 
 Out of scope by operator decision (2026-12-21): repo DX — Makefile
 dev-loop targets, CI gates (beyond the ones above), devcontainer,
@@ -571,9 +546,9 @@ git history:
 | `1795942354379` tts-engine-alternatives | pillar B voice quality (§3.3) | annex — keeps requirements + full candidate table + risks |
 | `1796633920624` frontend-vue-typescript | §4.2 | annex — keeps target layout + binary prerequisites + code-volume/testing analysis |
 | `1796738091518` blueprints-typed-ports-tool-plugging | §2.5 | annex — keeps measured state anchors + test plan + risks |
-| `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2) | annex — keeps the still-open D2 detail |
-| `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H6) | annex — keeps the context inventory + Kilo Code comparison table |
-| `1797361165554` h2-at-mention-context-injection | — | pointer index — landed `df392bd` |
+| `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2) | deleted 2026-12-16 — implemented; the open D2 detail lives in §4.1/§3.3 |
+| `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H6) | deleted 2026-12-16 — implemented; the inventory + comparison table are recoverable from the git history |
+| `1797361165554` h2-at-mention-context-injection | — | pruned 2026-12-16 to the remaining flagged options + deferred decision (H2 `df392bd` + `task_spawn` landed) |
 | (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
 
 **H-numbering crosswalk** (the collision between the two older plans):
