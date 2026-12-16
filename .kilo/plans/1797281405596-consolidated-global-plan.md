@@ -39,7 +39,7 @@ move down one rank.
 
 Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
 **Anthropic signature re-send** on follow-up turns — open decision
-§7-17. Live-wire Strata verification is an operator runbook
+§7-16. Live-wire Strata verification is an operator runbook
 (`docs/llm-configuration.md`).
 
 ### 1.3 Context engineering follow-ups
@@ -56,23 +56,6 @@ human review → merge. Repo-internal DX stays out of scope (operator
 decision 2026-12-21).
 
 ### 2.1 Context features (Kilo-Code-inspired; IDs from plan `1797985400000`)
-
-> **Status 2026-12-15:** H2 landed — commit `df392bd` — detailed
-> plan + implementation record:
-> `.kilo/plans/1797361165554-h2-at-mention-context-injection.md`.
-> H6 stays flagged below.
-
-**H2 — @-mention context injection in the composer (M–L).**
-`@file:<path>`, `@folder:<path>`, `@url:<link>`, `@diff` (sandbox git
-diff via `sandboxes/diff.rs`), `@doc:<id>` resolved **server-side at
-send time**: files/folders read through the attached sandbox (confined
-roots, size caps, untrusted-fenced per AGENTS.md §6), URLs through the
-egress client (SSRF pre-flight). Injected as a fenced context block,
-never raw trust; mention chips render in the composer — `#chat-form`
-is a Vue mount point, so the chip UI lives in the
-`chat-composer-view.js` template, wired after mount (AGENTS.md §8
-item 2). v1 scope: files / folders / url / diff (open decision
-§7-8).
 
 **H6 — flagged, not v1 (L each).** Browser automation (Playwright-style
 verify loop) and subtask isolation (LLM-spawned parallel subtasks with
@@ -175,7 +158,7 @@ substitution fails or silently stringifies — the pain point).
   untrusted fencing unchanged; parked approvals unchanged — a typed
   edge never bypasses consent; approval cards keep capped
   `args_summary`, never credentials (§6).
-- Open decisions §7-11 (templates kept? `x-extract` vs `{ports:{}}`
+- Open decisions §7-10 (templates kept? `x-extract` vs `{ports:{}}`
   envelope? `llm.prompt` typed output later? pilot scope? pins always
   shown vs collapsed?).
 
@@ -187,8 +170,6 @@ substitution fails or silently stringifies — the pain point).
    GitHub L2 ETag cache).
 3. Schedules into the settings export (today only
    preferences/integrations/blueprints/tasks are covered).
-4. New input nodes (`input.email_inbox`, `input.caldav_today`, …) as
-   `output.chat_session` / `output.email` node types.
 
 ### 2.7 Harness autonomy additions (HL6–HL10) — proposed 2026-12 architecture review
 
@@ -317,11 +298,6 @@ in-session search merges into X1 phase 3.)
 
 ### 3.5 Proactive assistant + trust additions — proposed 2026-12 architecture review
 
-- **L2 — daily proactive brief** (M): a shipped, customizable scheduled
-  blueprint aggregating inbox / calendar / GitHub notifications /
-  reminders / weather into one chat message + browser notification.
-  Builds on the scheduler + §2.6 input nodes + L1. Channel: chat bubble
-  (recommended, §7-21).
 - **L3 — mail/calendar triage as drafts only** (M):
   `email_draft_reply` returns a draft, never sends (`email_send` stays
   pinned always-ask); `caldav_suggest_slots` proposes, writes only on
@@ -329,7 +305,7 @@ in-session search merges into X1 phase 3.)
 - **X10 — scoped delegation `task_delegate`** (M): the chat spawns one
   subtask with an isolated context, read-only tools, round/time caps,
   and a fenced (untrusted) report. The safe first step of H6 subtask
-  isolation; §7-19 decides the delegation ceiling.
+  isolation; §7-18 decides the delegation ceiling.
 - **PM3 — memory consolidation** (M): a scheduled job that
   semantically dedups memories, adjudicates contradictions with the
   LLM, and decays confidence; reflects over PM2 session digests.
@@ -345,7 +321,7 @@ in-session search merges into X1 phase 3.)
   `privacy_mode = "strict"`, any round touching a `sensitive` tool is
   routed to a local-only provider and egress stays allow-listed.
   Provider cascade with health checks + failover respecting the tiers.
-  The core self-hosted trust differentiator (§7-20 decides the default).
+  The core self-hosted trust differentiator (§7-19 decides the default).
 
 ## 4. Engineering enablement (serves the pillars)
 
@@ -413,26 +389,24 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
-| **P0-2** | Dev loop v1: HL1 + HL2 scoped grants + terminal `github_create_pr` node + `[blueprints]` skill ref + per-task `auto_create_draft_pr` (§2.3–2.4) | A | The harness working end-to-end in dev, behind human checkpoints | L |
-| **P0-3** | H2 @-mention context injection (§2.1) | A | User-controlled precise context; the biggest composer UX gap vs Kilo Code | M–L |
-| **P1-2** | Leftover e2e/scripts: `chat_context_rebuild_e2e.rs`, `scripts/verify-todo-widget.ts` | §1/A | Close the open follow-ups | S |
-| **P1-3** | HL5 checkpoint UI + HL3 run observability (§2.3) | A | Make runs legible and approvable in dev | M + S–M |
-| **P1-4** | Blueprint typed ports, phases 1–4 (§2.5) | A | Plug tools together with typed values; powers the dev-loop graphs | M |
-| **P1-6** | Webhook→runs drain + polling monitors + schedules in settings export + new input nodes (§2.6) | A/B | Autonomy beyond the daily loop | M |
-| **P1-7** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
-| **P1-8** | HL6 spec-first loop (§2.7) | A | Structured intake → approved spec → plan → tasks, each gate human | M–L |
-| **P1-9** | Server-side tool-arg validation against `parameters_schema` before dispatch (§1.3) | §1 | Anti-hallucinated args; generalizes the MCP `sanitize_args` pattern to every agent | S–M |
+| **P0-1** | Dev loop v1: HL1 + HL2 scoped grants + terminal `github_create_pr` node + `[blueprints]` skill ref + per-task `auto_create_draft_pr` (§2.3–2.4) | A | The harness working end-to-end in dev, behind human checkpoints | L |
+| **P1-1** | Leftover e2e/scripts: `chat_context_rebuild_e2e.rs`, `scripts/verify-todo-widget.ts` | §1/A | Close the open follow-ups | S |
+| **P1-2** | HL5 checkpoint UI + HL3 run observability (§2.3) | A | Make runs legible and approvable in dev | M + S–M |
+| **P1-3** | Blueprint typed ports, phases 1–4 (§2.5) | A | Plug tools together with typed values; powers the dev-loop graphs | M |
+| **P1-4** | Webhook→runs drain + polling monitors + schedules in settings export (§2.6) | A/B | Autonomy beyond the daily loop | M |
+| **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
+| **P1-6** | HL6 spec-first loop (§2.7) | A | Structured intake → approved spec → plan → tasks, each gate human | M–L |
+| **P1-7** | Server-side tool-arg validation against `parameters_schema` before dispatch (§1.3) | §1 | Anti-hallucinated args; generalizes the MCP `sanitize_args` pattern to every agent | S–M |
 | **P2-1** | Chat UX depth bundle: X2, X8, X9, A3, A6, C2, C4 (§3.1) | B | Depth in the main panels, S each | S×7 |
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
-| **P2-4** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
-| **P2-5** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
-| **P2-6** | Config unification + maintainability bundle (§4.3) | §4 | Fewer files per knob; reviewable security policy | M |
-| **P2-7** | L2 daily proactive brief (§3.5) on top of P1-6 input nodes + scheduler | B | The assistant acts before being asked, safely | M |
-| **P2-8** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
-| **P2-9** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
-| **P2-10** | X10 scoped delegation `task_delegate` — read-only subtasks, fenced report (§3.5) | A/B | Safe first step of H6 subtask isolation | M |
-| **P2-11** | PM3 memory consolidation + X11 user profile (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
-| **P2-12** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
+| **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
+| **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
+| **P2-5** | Config unification + maintainability bundle (§4.3) | §4 | Fewer files per knob; reviewable security policy | M |
+| **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
+| **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
+| **P2-8** | X10 scoped delegation `task_delegate` — read-only subtasks, fenced report (§3.5) | A/B | Safe first step of H6 subtask isolation | M |
+| **P2-9** | PM3 memory consolidation + X11 user profile (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
+| **P2-10** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
 | **P3-1** | HL4 eval suite through the product API | A | Measure the harness end-to-end | M–L |
 | **P3-2** | H6 heavy bets: browser automation / subtask isolation / semantic index | A | Flagged — operator picks (§7) | L |
 | **P3-3** | Breadth: HA/translate/maps/vision, X6 documents, N8 mobile, PWA, theme/settings housekeeping (§3.2–3.4) | B | Breadth once the core loops are solid | M each |
@@ -441,17 +415,16 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 ### 5.1 Focus order
 
 P0 first, in table order: the dev loop only works correctly end-to-end
-once P0-2 (intake → draft PR behind human checkpoints) and P0-3
-(precise context injection) are in.
+once P0-1 (intake → draft PR behind human checkpoints) is in.
 
-The frontend TS migration (P2-5 / P3-4, §4.2) stays where it is: its
+The frontend TS migration (P2-4 / P3-4, §4.2) stays where it is: its
 reliability payoff is concentrated in **phase 0** (the `ui:check` CI
 gate) + **phase 3** (the wire-contract `types.ts`), *not* in converting
 all 89 legacy JS files, so it is not worth promoting ahead of the
 pillars. See the chiffrage in the operator thread.
 
-P1-7 (privacy tiers) is the trust foundation for the P2 autonomy
-items (L2 / L3 / X10): schedule it inside P1, not after.
+P1-5 (privacy tiers) is the trust foundation for the P2 autonomy
+items (L3 / X10): schedule it inside P1, not after.
 
 Out of scope by operator decision (2026-12-21): repo DX — Makefile
 dev-loop targets, CI gates (beyond the ones above), devcontainer,
@@ -518,44 +491,41 @@ nextest.
    requires a remote-credential story (askpass guard + scoped token);
    no remote git verb exists today (confirm).
 7. HL4 eval scope: product API only, or also in-repo bench tasks?
-8. H2 @-mention v1 scope: files/folders/url/diff (recommended) vs also
-   `@code` (definition lookup)?
-9. Reasoning levels: keep the Low/Medium/High presets mapped per
+8. Reasoning levels: keep the Low/Medium/High presets mapped per
    provider, or expose raw budget/effort values?
-10. Strata: keep the OpenAI-compatible path as the default, and
-    document the `/anthropic` endpoint mode as the alternative —
-    confirm.
-11. Typed ports: keep `{{port}}` templates in parallel (recommended)?
+9. Strata: keep the OpenAI-compatible path as the default, and
+   document the `/anthropic` endpoint mode as the alternative —
+   confirm.
+10. Typed ports: keep `{{port}}` templates in parallel (recommended)?
     `x-extract` JSON pointer (recommended) vs `{ports: {…}}` envelope?
     `llm.prompt` typed output ports later? Pilot scope GitHub/Shortcut
     only vs also email/caldav? Pins always shown vs collapsed?
-12. X1: cross-session **message** search as follow-up (BM25 over
+11. X1: cross-session **message** search as follow-up (BM25 over
     `chat_messages`, recommended later-not-v1)? Auto-archive policy
     (out of v1)? Exclude archived sessions from `latest_for_user`
     (recommended yes — verify no scheduler test depends on it)?
-13. Kokoro: flip the engine default after the MOS gate passes?
+12. Kokoro: flip the engine default after the MOS gate passes?
     Supertonic 3 / MOSS-TTS-Nano license acceptability for opt-in use?
-14. Stock: Finnhub soft-fallback trigger point (quota, latency, ToS
+13. Stock: Finnhub soft-fallback trigger point (quota, latency, ToS
     change)?
-15. STT/TTS extraction: the `voice-embedded` toggle decision (embedded
+14. STT/TTS extraction: the `voice-embedded` toggle decision (embedded
     mode vs the external authenticated voice service) — schedule the
     toggle or close the question.
-16. PM1: separate project-memory opt-in vs reusing the existing
+15. PM1: separate project-memory opt-in vs reusing the existing
     `memory_enabled` preference + kill-switches (recommended: reuse).
-17. Anthropic `signature_delta` re-send: schedule a round or keep
+16. Anthropic `signature_delta` re-send: schedule a round or keep
     deferred (display-only)?
-18. Shell necessity in the dev harness: file edits are covered by the
+17. Shell necessity in the dev harness: file edits are covered by the
     structured `local_fs` tools and git by dedicated verbs, so the only
     hard need for `local_exec` is the machine-checked step (build/test
     via the `issue-to-pr` node and the `verify_command` hook). Keep the
     narrow allowlisted exec (recommended) vs replace it with structured
     per-ecosystem runner tools (`cargo_test`, …) — safer and auditable
     but rigid per project type.
-19. `task_delegate` ceiling: read-only only (recommended) vs a subset
+18. `task_delegate` ceiling: read-only only (recommended) vs a subset
     of write tools with per-call confirmation?
-20. `privacy_mode = "strict"` as the deployment default, or opt-in?
-21. Daily brief channel: chat bubble (recommended) vs email?
-22. A "quiet hours" window where only urgent reminders fire (scheduler
+19. `privacy_mode = "strict"` as the deployment default, or opt-in?
+20. A "quiet hours" window where only urgent reminders fire (scheduler
     pause)?
 
 ## 8. Source plans and crosswalk
@@ -571,7 +541,8 @@ git history:
 | `1796633920624` frontend-vue-typescript | §4.2 | annex — keeps target layout + binary prerequisites + code-volume/testing analysis |
 | `1796738091518` blueprints-typed-ports-tool-plugging | §2.5 | annex — keeps measured state anchors + test plan + risks |
 | `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2) | annex — keeps the still-open D2 detail |
-| `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H2/H6) | annex — keeps the context inventory + Kilo Code comparison table |
+| `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H6) | annex — keeps the context inventory + Kilo Code comparison table |
+| `1797361165554` h2-at-mention-context-injection | — | pointer index — landed `df392bd` |
 | (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
 
 **H-numbering crosswalk** (the collision between the two older plans):
@@ -583,7 +554,6 @@ git history:
 | H8 run observability | **HL3** | H4 Plan/Apply | H4 |
 | H9 eval suite | **HL4** | H5 rules injection | H5 |
 | H10 checkpoint UI | **HL5** | H6 browser/subtasks | H6 (flagged) |
-| — | — | H2 @-mentions | H2 (open) |
 
 Refer to harness **product-loop** items as HL1–HL5 and context-feature
 items as H1–H7 to keep the two families unambiguous.
