@@ -1200,6 +1200,7 @@ fn example_registry() -> nagent_server::agents::AgentRegistry {
     for name in [
         "github_get_pr_files",
         "github_list_notifications",
+        "github_create_pr",
         "local_list_files",
         "local_read_file",
         "local_write_file",

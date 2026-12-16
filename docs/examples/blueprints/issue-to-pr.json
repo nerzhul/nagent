@@ -1,6 +1,6 @@
 {
   "name": "issue-to-pr",
-  "description": "Dev loop v1: story -> plan -> sandboxed patch -> cargo test -> self-review -> report. Needs the sandbox agents in tool_agents, the local-write-agent + local-exec-agent features, and allowed_roots set. Write/exec nodes park for human approval; nothing is pushed.",
+  "description": "Dev loop v1: story -> plan -> sandboxed patch -> cargo test -> self-review -> report + draft PR. Needs the sandbox agents in tool_agents, the local-write-agent + local-exec-agent + github-agent features, and allowed_roots set. Write/exec/PR nodes park for human approval; the PR is always draft and nothing is pushed — the head branch must be human-pushed before the run.",
   "graph": {
     "version": 1,
     "nodes": [
@@ -75,6 +75,22 @@
         "name": "Report",
         "position": { "x": 900, "y": 0 },
         "config": { "format": "markdown" }
+      },
+      {
+        "id": "create_pr",
+        "type": "tool.github_create_pr",
+        "name": "Open draft PR",
+        "position": { "x": 1200, "y": 0 },
+        "config": {
+          "args": {
+            "repo": "owner/repo",
+            "title": "feat: story 12345 (edit before running)",
+            "head": "your-feature-branch",
+            "base": "main",
+            "body": "{{review}}"
+          },
+          "on_error": "stop"
+        }
       }
     ],
     "edges": [
@@ -86,7 +102,8 @@
       { "id": "e5", "from": "plan", "from_port": "out", "to": "selfreview", "to_port": "plan" },
       { "id": "e6", "from": "story", "from_port": "out", "to": "selfreview", "to_port": "story" },
       { "id": "e7", "from": "test", "from_port": "out", "to": "selfreview", "to_port": "test" },
-      { "id": "e8", "from": "selfreview", "from_port": "out", "to": "out", "to_port": "in" }
+      { "id": "e8", "from": "selfreview", "from_port": "out", "to": "out", "to_port": "in" },
+      { "id": "e9", "from": "selfreview", "from_port": "out", "to": "create_pr", "to_port": "review" }
     ]
   }
 }
