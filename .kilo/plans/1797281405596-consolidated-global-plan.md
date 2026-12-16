@@ -6,9 +6,7 @@ in §8. Deduplication ran on 2026-12-14 per operator instruction:
 fully absorbed plans were deleted, the others reduced to annexes
 (dispositions in §8); originals remain recoverable from the git
 history. Backlog-only convention applies — landed items are deleted
-from the plans entirely (re-pruned 2026-12-16: the landed `task_spawn`
-/ P1-1 / P0-1-graph-node / P2-5-quick-wins records are gone; the two
-implemented annexes were deleted).
+from the plans entirely.
 
 **Prioritization directive (operator, 2026-12-14):** the plan is
 ordered around the two product pillars — **(A) the AI dev harness** on
@@ -312,11 +310,11 @@ in-session search merges into X1 phase 3.)
   `privacy_mode = "strict"`, any round touching a `sensitive` tool is
   routed to a local-only provider and egress stays allow-listed.
   Provider cascade with health checks + failover respecting the tiers.
-  The core self-hosted trust differentiator (§7-19 decides the
+  The core self-hosted trust differentiator (§7-18 decides the
   default). Detailed implementation plan written 2026-12-16:
   `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md`
   (phases 1–3, fail-closed UX, the three detection points incl. the
-  history-replay scan; §7-19 recommendation: default `Open` in v1).
+  history-replay scan; §7-18 recommendation: default `Open` in v1).
 
 ## 4. Engineering enablement (serves the pillars)
 
@@ -358,13 +356,9 @@ contract and `tests/static_assets.rs` are untouched.
 
 ### 4.3 Maintainability bundle (medium)
 
-Deferred to dedicated plans (operator decision 2026-12-16 — L/H-risk,
-not one-pass safe): config unification → **landed 2026-12-16** (plan
-`1797412730173` purged after implementation; `config/agents.rs`
-mirrors dropped, the server parsers fill the agents-crate configs
-directly, `tests/config_parity.rs` is the env-parity guard);
-`__nagent*` bridge removal → plan `1797412900000` (65 files, ~70
-globals, sequenced with the TS migration).
+Deferred to a dedicated plan (operator decision 2026-12-16 — H-risk,
+not one-pass safe): `__nagent*` bridge removal → plan `1797412900000`
+(65 files, ~70 globals, sequenced with the TS migration).
 
 Remaining quick wins (not yet done): dead-code removal (27
 `#[allow(dead_code)]` sites — per-item verification; some are
@@ -405,7 +399,7 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
 | **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
-| **P2-5** | Maintainability bundle: config unification **landed 2026-12-16** (plan purged), bridge removal → plan `1797412900000`; dead-code / katex-lazy / descriptor-policy / db-markers remain (§4.3) | §4 | Fewer files per knob; reviewable security policy | M–L |
+| **P2-5** | Maintainability bundle: bridge removal → plan `1797412900000`; dead-code / katex-lazy / descriptor-policy / db-markers remain (§4.3) | §4 | Fewer files per knob; reviewable security policy | M–L |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
 | **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
 | **P2-9** | PM3 memory consolidation + X11 user profile (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
@@ -525,14 +519,11 @@ nextest.
     narrow allowlisted exec (recommended) vs replace it with structured
     per-ecosystem runner tools (`cargo_test`, …) — safer and auditable
     but rigid per project type.
-18. `task_delegate` ceiling: read-only only (recommended) vs a subset
-    of write tools with per-call confirmation? (RESOLVED 2026-12-16:
-    `task_spawn` ships read-only only — the recommended ceiling.)
-19. `privacy_mode = "strict"` as the deployment default, or opt-in?
-    (P1-5 plan 2026-12-16 recommends `Open` as the v1 default —
+18. `privacy_mode = "strict"` as the deployment default, or opt-in?
+    (P1-5 plan recommends `Open` as the v1 default —
     `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md`
     §2.4; still the operator's call.)
-20. A "quiet hours" window where only urgent reminders fire (scheduler
+19. A "quiet hours" window where only urgent reminders fire (scheduler
     pause)?
 
 ## 8. Source plans and crosswalk
@@ -549,7 +540,9 @@ git history:
 | `1796738091518` blueprints-typed-ports-tool-plugging | §2.5 | annex — keeps measured state anchors + test plan + risks |
 | `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2) | deleted 2026-12-16 — implemented; the open D2 detail lives in §4.1/§3.3 |
 | `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H6) | deleted 2026-12-16 — implemented; the inventory + comparison table are recoverable from the git history |
-| `1797361165554` h2-at-mention-context-injection | — | pruned 2026-12-16 to the remaining flagged options + deferred decision (H2 `df392bd` + `task_spawn` landed) |
+| `1797361165554` h2-at-mention-context-injection | — | pruned to the remaining flagged options + deferred decision |
+| `1797412478194` privacy-tiers-provider-cascade | §3.5 B6 / P1-5 | dedicated plan — open |
+| `1797412900000` nagent-bridge-removal | §4.3 / P2-5 | dedicated plan — open |
 | (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
 
 **H-numbering crosswalk** (the collision between the two older plans):
