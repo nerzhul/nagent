@@ -23,6 +23,7 @@
 
 pub mod github_cache_store;
 pub mod routes;
+pub mod task_spawn;
 
 use std::sync::Arc;
 
@@ -31,7 +32,8 @@ use std::sync::Arc;
 // `crate::agents::UserContext`, etc.
 pub use nagent_agents::{
     Agent, AgentError, AgentRegistry, AgentSummary, ConfirmationDecision, DocumentPayload,
-    DocumentReadRequest, DocumentShape, DocumentSource, PageRange, SecretSource, UserContext,
+    DocumentReadRequest, DocumentShape, DocumentSource, PageRange, SecretSource, SubtaskLlmSource,
+    UserContext,
 };
 
 /// Local newtype around [`AgentRegistry`] so we can implement
@@ -802,6 +804,17 @@ pub fn build_registry(
         // not compiled in, so the request is a no-op.
         #[cfg(not(feature = "todo-write-agent"))]
         let _ = store;
+    }
+    // Consolidated plan §3.5 X10 / §2.1 H6: `task_spawn` — scoped
+    // subtask delegation. Pushed (not descriptor-tabled — it needs a
+    // registry clone to resolve its read-only nested tool surface)
+    // whenever the agent registry is enabled. The nested LLM runner
+    // arrives per-request through the `UserContext` (see
+    // `llm::subtask::UpstreamRunner`); without one the agent fails
+    // closed with a clear error.
+    if cfg.enabled {
+        let task_registry = registry.clone();
+        registry.push_agent_boxed(Box::new(task_spawn::TaskSpawnAgent::new(task_registry)));
     }
     // Startup surface tool inventory. Logged once per registry build
     // so the operator can sanity-check what the registry is

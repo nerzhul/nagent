@@ -1018,6 +1018,12 @@ pub struct UserContext {
     /// the tool loop next to `reminders`. `None` in the same cases —
     /// the `timer_*` agents then fail closed.
     timers: Option<Arc<dyn TimerSource>>,
+    /// Per-request subtask LLM source (consolidated plan §3.5 X10 /
+    /// §2.1 H6), attached by the tool loop and the approval intercept
+    /// over the caller's resolved upstream. `None` outside a chat
+    /// turn — the `task_spawn` agent then fails closed with a clear
+    /// error.
+    subtask_llm: Option<Arc<dyn SubtaskLlmSource>>,
 }
 
 /// Per-user disk-quota check for writes inside a dev sandbox (plan
@@ -1062,6 +1068,26 @@ pub trait ChatWorktreeSource: Send + Sync {
     async fn remove(&self, user_id: Uuid, session_id: Uuid) -> Result<Value, AgentError>;
 }
 
+/// One non-streaming completion round for a nested subtask loop
+/// (consolidated plan §3.5 X10 / §2.1 H6 — the `task_spawn` agent).
+/// Implemented server-side over the CALLER's resolved upstream (same
+/// provider, model and key as the parent turn): the agents crate has
+/// no LLM plumbing, so the `task_spawn` agent reaches it through the
+/// [`UserContext`] the same way it reaches credentials or memories.
+/// The implementation owns the provider shaping (body adaptation and
+/// the Anthropic wire translation); the agent only supplies the
+/// messages + `tools=[]` and consumes the returned assistant message.
+#[async_trait]
+pub trait SubtaskLlmSource: Send + Sync {
+    /// Run one non-streaming completion against the resolved
+    /// upstream. `messages` is the subtask's isolated history (its
+    /// own system prompt + task + tool exchanges — never the parent
+    /// conversation); `tools` is the read-only tool surface. Returns
+    /// the parsed assistant message object (`{role, content,
+    /// tool_calls?}`).
+    async fn complete(&self, messages: &[Value], tools: &[Value]) -> Result<Value, AgentError>;
+}
+
 impl std::fmt::Debug for UserContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("UserContext")
@@ -1096,6 +1122,10 @@ impl std::fmt::Debug for UserContext {
                 &self.reminders.as_ref().map(|_| "<reminder source>"),
             )
             .field("timers", &self.timers.as_ref().map(|_| "<timer source>"))
+            .field(
+                "subtask_llm",
+                &self.subtask_llm.as_ref().map(|_| "<subtask llm source>"),
+            )
             .field("invoked_this_turn", &self.invoked_this_turn)
             .finish()
     }
@@ -1130,6 +1160,7 @@ impl UserContext {
             chat_worktrees: None,
             reminders: None,
             timers: None,
+            subtask_llm: None,
         }
     }
 
@@ -1159,6 +1190,7 @@ impl UserContext {
             chat_worktrees: None,
             reminders: None,
             timers: None,
+            subtask_llm: None,
         }
     }
 
@@ -1192,6 +1224,7 @@ impl UserContext {
             chat_worktrees: None,
             reminders: None,
             timers: None,
+            subtask_llm: None,
         }
     }
 
@@ -1231,6 +1264,7 @@ impl UserContext {
             chat_worktrees: None,
             reminders: None,
             timers: None,
+            subtask_llm: None,
         }
     }
 
@@ -1336,6 +1370,19 @@ impl UserContext {
     /// pattern as [`UserContext::set_skills`]).
     pub fn set_timers(&mut self, source: Option<Arc<dyn TimerSource>>) {
         self.timers = source;
+    }
+
+    /// Borrow the wired [`SubtaskLlmSource`] (consolidated plan §3.5
+    /// X10). `None` outside a chat turn with a resolved upstream —
+    /// the `task_spawn` agent fails closed.
+    pub fn subtask_llm(&self) -> Option<&dyn SubtaskLlmSource> {
+        self.subtask_llm.as_deref()
+    }
+
+    /// Attach the per-request subtask LLM source (server-side call,
+    /// same pattern as [`UserContext::set_skills`]).
+    pub fn set_subtask_llm(&mut self, source: Option<Arc<dyn SubtaskLlmSource>>) {
+        self.subtask_llm = source;
     }
 
     /// The calling user's UUID. Agents can use it for audit rows
@@ -2135,6 +2182,14 @@ mod descriptor_table_tests;
 /// agent added to the registry is forced to think about it.
 #[cfg(test)]
 mod confirmation_invariant_tests;
+
+/// Egress posture lock tests (P2-5 maintainability bundle): the
+/// per-agent SSRF pins (host allow-list, timeout floor, response cap,
+/// User-Agent) are load-bearing security posture — this module locks
+/// each agent's resulting [`EgressConfig`] so a future refactor of
+/// `egress_config_for` cannot silently move a pin.
+#[cfg(test)]
+mod egress_lock_tests;
 
 /// Per-request plaintext credential cache. Lives inside
 /// [`UserContext`]; same shape as the historical server-side cache.

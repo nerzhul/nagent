@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use tracing::{debug, info, warn};
 
-use crate::agents::{AgentRegistry, AgentRegistryNewtype, ResolverSecretSource};
+use crate::agents::{AgentRegistry, AgentRegistryNewtype, ResolverSecretSource, SubtaskLlmSource};
 use crate::config::{LlmConfig, LlmProvider, ReasoningDefaultLevel};
 use crate::llm::client::{LlmError, parse_chat_session_header};
 use crate::llm::debug_log::{ToolDebugLog, obj as dbg_obj, tool_names};
@@ -472,6 +472,25 @@ pub async fn chat_completions(
                 .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
                 .cloned()
         });
+    // The tool loop re-applies the provider adapter on the body before
+    // every round it opens itself, so it needs the *resolved* config
+    // (user providers included), not the internal one.
+    let llm_cfg = std::sync::Arc::new(cfg.clone());
+    // Consolidated plan §3.5 X10 / §2.1 H6: the subtask LLM runner for
+    // the `task_spawn` agent's nested loop, bound to THIS request's
+    // resolved upstream (same provider, model and key). Built once per
+    // request: the in-loop dispatch attaches it to every per-round
+    // `UserContext`, and the approval intercept below needs it too —
+    // a parked `task_spawn` approval runs the same nested loop.
+    let subtask_llm: Option<std::sync::Arc<dyn SubtaskLlmSource>> = Some(std::sync::Arc::new(
+        crate::llm::subtask::UpstreamRunner::new(
+            http.clone(),
+            url_clone.clone(),
+            headers_clone.clone(),
+            model.clone(),
+            llm_cfg.clone(),
+        ),
+    ));
     let (mut body_for_loop, perm_pre_frames) = match run_permission_intercept(
         &forward_body,
         agents.as_ref(),
@@ -488,6 +507,9 @@ pub async fn chat_completions(
         // approval re-invokes with the project-memory wiring.
         project_memory_source.clone(),
         project_key.clone(),
+        // Consolidated plan §3.5 X10: so a parked `task_spawn`
+        // approval can run its nested loop.
+        subtask_llm.clone(),
     )
     .await
     {
@@ -587,10 +609,6 @@ pub async fn chat_completions(
     let first_stream =
         round_zero::open_round_zero(llm, &cfg, &model, &upstream_url, &fwd, &body_for_loop).await?;
 
-    // The tool loop re-applies the provider adapter on the body before
-    // every round it opens itself, so it needs the *resolved* config
-    // (user providers included), not the internal one.
-    let llm_cfg = std::sync::Arc::new(cfg.clone());
     // Plan 1796156438437: `request_start` event for the tool-call
     // debug log — the initial `tools=[]` with full schemas is the
     // discriminating signal when analysing "was `mcp_shortcut_*` even
@@ -656,6 +674,9 @@ pub async fn chat_completions(
             // agents fail closed).
             reminder_source: llm_state.reminder_source.clone(),
             timer_source: llm_state.timer_source.clone(),
+            // Consolidated plan §3.5 X10 / §2.1 H6: the `task_spawn`
+            // nested-loop runner (built above, per request).
+            subtask_llm,
             // Consolidated plan P1-8: the shared todo store for the
             // post-compaction re-injection.
             todo_store: llm_state.todo_store.clone(),

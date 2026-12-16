@@ -71,6 +71,9 @@ pub mod proxy;
 /// config fallback). Server-side by design for the same reason as
 /// [`providers`].
 pub mod resolve;
+/// Per-request subtask LLM runner for the `task_spawn` agent's nested
+/// loop (consolidated plan §3.5 X10 / §2.1 H6).
+pub mod subtask;
 pub mod tool_loop;
 /// Tool-result summarization for the model side of the prompt: the full
 /// payload streams to the UI, only a summary enters the history when

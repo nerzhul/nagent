@@ -52,7 +52,7 @@ pub mod x_account_service;
 pub use agents::{
     Agent, AgentError, AgentRegistry, AgentSummary, ConfirmationDecision, DocumentPayload,
     DocumentReadRequest, DocumentShape, DocumentSource, PageRange, SecretSink, SecretSource,
-    UserContext,
+    SubtaskLlmSource, UserContext,
 };
 pub use config::{
     ALLOWABLE_GIT_WRITE_VERBS, AgentConfigs, CalDavAgentConfig, CalculateAgentConfig,

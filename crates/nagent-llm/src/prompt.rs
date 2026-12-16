@@ -102,6 +102,27 @@ pub const PLAN_MODE_TOOLS: &[&str] = &[
     "todo_write",
 ];
 
+/// Subtask read-only tool set (consolidated plan §3.5 X10 / §2.1 H6:
+/// the `task_spawn` nested loop). A fork of [`PLAN_MODE_TOOLS`] minus
+/// `todo_write`: a subtask runs in an isolated context and must not
+/// mutate the parent's session checklist (the todo store is keyed
+/// `(user, session)` — the subtask inherits the parent's session id).
+/// `task_spawn` is deliberately absent too: the depth cap of 1 is
+/// structural (the nested loop rejects any name outside this set, so
+/// a subtask can never spawn a sub-subtask). Enforced the same two
+/// ways as Plan mode — the round builder only advertises these names,
+/// and dispatch rejects anything else with a tool error.
+pub const SUBTASK_READ_ONLY_TOOLS: &[&str] = &[
+    "local_list_files",
+    "local_read_file",
+    "local_find",
+    "local_grep",
+    "web_fetch",
+    "memory_recall",
+    "memory_list",
+    "project_recall",
+];
+
 /// Marker prefix for the per-user long-term memory system block
 /// (plan 1791267136806, §1.5). When the authenticated user has
 /// opted in (`memory_enabled` on `user_preferences`) AND has at

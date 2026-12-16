@@ -544,6 +544,13 @@ pub(crate) struct ToolLoopCtx {
     /// fail closed.
     pub reminder_source: Option<Arc<dyn nagent_agents::agents::ReminderSource>>,
     pub timer_source: Option<Arc<dyn nagent_agents::agents::TimerSource>>,
+    /// Per-request subtask LLM runner (consolidated plan §3.5 X10 /
+    /// §2.1 H6): the `task_spawn` agent's nested loop completes
+    /// against the caller's resolved upstream. Attached to every
+    /// per-round `UserContext`; `None` would make the agent fail
+    /// closed (never expected on this path — the proxy always builds
+    /// one after provider resolution).
+    pub subtask_llm: Option<Arc<dyn nagent_agents::agents::SubtaskLlmSource>>,
     /// Process-shared in-memory todo store (consolidated plan P1-8,
     /// plan 1797333400000). Read after every compaction funnel to
     /// re-inject the session's current checklist (the model's
@@ -626,6 +633,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         skill_source,
         reminder_source,
         timer_source,
+        subtask_llm,
         todo_store,
         permission_store,
         tool_perms,
@@ -1577,6 +1585,10 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             // then fail closed.
             ctx.set_reminders(reminder_source.clone());
             ctx.set_timers(timer_source.clone());
+            // Consolidated plan §3.5 X10 / §2.1 H6: attach the
+            // subtask LLM runner so a dispatched `task_spawn` can run
+            // its nested loop against the caller's resolved upstream.
+            ctx.set_subtask_llm(subtask_llm.clone());
             // Plan 1796759253278: attach the active dev sandbox (if
             // any) so the `local_*` tools confine to it and apply
             // the write/exec capability + quota gates.

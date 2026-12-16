@@ -852,6 +852,10 @@ pub(crate) async fn run_permission_intercept(
     // "source not wired").
     project_memory_source: Option<std::sync::Arc<dyn nagent_agents::agents::ProjectMemorySource>>,
     project_key: Option<String>,
+    // Consolidated plan §3.5 X10 / §2.1 H6: the subtask LLM runner, so
+    // a parked `task_spawn` approval can run its nested loop against
+    // the same resolved upstream as the in-loop dispatch.
+    subtask_llm: Option<std::sync::Arc<dyn nagent_agents::agents::SubtaskLlmSource>>,
 ) -> Option<(serde_json::Value, Vec<bytes::Bytes>)> {
     let messages = body.get("messages")?.as_array()?;
     let last_user_idx = messages
@@ -956,6 +960,10 @@ pub(crate) async fn run_permission_intercept(
             // learned-memory source + key so a parked
             // `project_memory_forget` approval can actually forget.
             ctx.set_project_memories(project_memory_source.clone(), project_key.clone());
+            // Consolidated plan §3.5 X10: wire the subtask LLM runner
+            // so a parked `task_spawn` approval can run its nested
+            // loop (otherwise the approved spawn fails closed).
+            ctx.set_subtask_llm(subtask_llm.clone());
             ctx.record_invocation(&pending.tool_name);
             let dispatch_started = std::time::Instant::now();
             let (ok, payload) = match agent.invoke(&ctx, pending.args.clone()).await {
