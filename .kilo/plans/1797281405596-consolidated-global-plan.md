@@ -6,7 +6,9 @@ in §8. Deduplication ran on 2026-12-14 per operator instruction:
 fully absorbed plans were deleted, the others reduced to annexes
 (dispositions in §8); originals remain recoverable from the git
 history. Backlog-only convention applies — landed items are deleted
-from the plans entirely.
+from the plans entirely. Landed-item pruning ran again on
+2026-12-16: bridge removal (`1797412900000`) deleted — implemented;
+§4.3 / P2-5 reduced to the remaining quick wins (S–M).
 
 **Prioritization directive (operator, 2026-12-14):** the plan is
 ordered around the two product pillars — **(A) the AI dev harness** on
@@ -211,9 +213,7 @@ substitution fails or silently stringifies — the pain point).
   keyboard shortcuts.
 - **C4** — push-to-talk toggle (Settings → Audio: click vs hold-Space;
   `keydown`/`keyup` + `preventDefault` so focus stays in the input).
-- Housekeeping: theme tracked twice (`store.ui.theme` mirroring
-  `window.__nagentTheme`) — pick one; settings search; CalDAV/email/X
-  dashboards.
+- Housekeeping: settings search; CalDAV/email/X dashboards.
 
 (Old catalogue items folded in: B4 history-search merges into X1
 phase 3 + the PM2 digests; C6 tool-retry merges into X8; A4
@@ -356,11 +356,7 @@ contract and `tests/static_assets.rs` are untouched.
 
 ### 4.3 Maintainability bundle (medium)
 
-Deferred to a dedicated plan (operator decision 2026-12-16 — H-risk,
-not one-pass safe): `__nagent*` bridge removal → plan `1797412900000`
-(65 files, ~70 globals, sequenced with the TS migration).
-
-Remaining quick wins (not yet done): dead-code removal (27
+Quick wins (not yet done): dead-code removal (27
 `#[allow(dead_code)]` sites — per-item verification; some are
 feature-matrix artifacts); katex/highlight lazy-load (needs the
 render-path re-wire — `vue-components.js:108` already degrades
@@ -399,7 +395,7 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
 | **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
-| **P2-5** | Maintainability bundle: bridge removal → plan `1797412900000`; dead-code / katex-lazy / descriptor-policy / db-markers remain (§4.3) | §4 | Fewer files per knob; reviewable security policy | M–L |
+| **P2-5** | Maintainability quick wins: dead-code / katex-lazy / descriptor-policy / db-markers (§4.3) | §4 | Fewer files per knob; reviewable security policy | S–M |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
 | **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
 | **P2-9** | PM3 memory consolidation + X11 user profile (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
@@ -542,7 +538,7 @@ git history:
 | `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H6) | deleted 2026-12-16 — implemented; the inventory + comparison table are recoverable from the git history |
 | `1797361165554` h2-at-mention-context-injection | — | pruned to the remaining flagged options + deferred decision |
 | `1797412478194` privacy-tiers-provider-cascade | §3.5 B6 / P1-5 | dedicated plan — open |
-| `1797412900000` nagent-bridge-removal | §4.3 / P2-5 | dedicated plan — open |
+| `1797412900000` nagent-bridge-removal | §4.3 / P2-5 | deleted 2026-12-16 — implemented; the inventory + cluster sequence are recoverable from the git history |
 | (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
 
 **H-numbering crosswalk** (the collision between the two older plans):
