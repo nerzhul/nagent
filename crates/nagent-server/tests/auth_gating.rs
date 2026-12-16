@@ -99,6 +99,18 @@ async fn public_carve_outs_are_reachable_without_auth() {
         .clone()
         .oneshot(
             HttpRequest::builder()
+                .uri("/metrics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "GET /metrics must be public");
+
+    let resp = app
+        .clone()
+        .oneshot(
+            HttpRequest::builder()
                 .uri("/api/version")
                 .body(Body::empty())
                 .unwrap(),

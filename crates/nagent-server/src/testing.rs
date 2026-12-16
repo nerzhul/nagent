@@ -513,6 +513,7 @@ fn default_test_config() -> Config {
         documents: DocumentsConfig::default(),
         blueprints: crate::config::BlueprintsConfig::default(),
         scheduler: crate::config::SchedulerConfig::default(),
+        consolidation: crate::config::ConsolidationConfig::default(),
         webhooks: crate::config::WebhooksConfig::default(),
         allowed_origins,
         x_oauth: crate::config::XOAuthConfig::default(),

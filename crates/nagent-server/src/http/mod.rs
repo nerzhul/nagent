@@ -117,6 +117,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/", get(misc::index_handler))
         .route("/index.html", get(misc::index_handler))
         .route("/healthz", get(misc::healthz))
+        .route("/metrics", get(misc::metrics_handler))
         .route("/api/version", get(misc::version_handler))
         .route("/static/*path", get(misc::static_path_handler));
 

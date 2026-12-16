@@ -121,6 +121,58 @@ impl Memories {
             Memories::Postgres(s) => s.forget(user_id, id).await,
         }
     }
+
+    /// List up to `limit` FULL rows (ciphertext included) for
+    /// `user_id`, oldest first — the PM3 consolidation scan
+    /// (consolidated plan §2.2). Unlike `recall` / `list_meta` this
+    /// is NOT capped at [`RECALL_HARD_LIMIT`]: it serves a
+    /// maintenance job whose batch size the caller configures
+    /// (`[consolidation].max_memories_per_user`), and the rows carry
+    /// raw ciphertext (decryption is the caller's job, with the
+    /// caller's key).
+    pub async fn list_all(&self, user_id: Uuid, limit: usize) -> Result<Vec<MemoryRow>, Error> {
+        match self {
+            Memories::Sqlite(s) => s.list_all(user_id, limit).await,
+            Memories::Postgres(s) => s.list_all(user_id, limit).await,
+        }
+    }
+
+    /// Decay the confidence of every STALE memory of `user_id`:
+    /// rows whose `last_used_at` is older than `cutoff` (a UTC
+    /// `YYYY-MM-DD HH:MM:SS` string — the same lexicographic-compare
+    /// convention `schedules.next_run_at` uses — or `NULL`, never
+    /// recalled). Each affected row's confidence becomes
+    /// `max(confidence * factor, floor)`, so stale facts sink in the
+    /// recall ranking without ever hitting zero. Returns the number
+    /// of rows decayed. Powers the PM3 consolidation job.
+    pub async fn decay_stale(
+        &self,
+        user_id: Uuid,
+        factor: f64,
+        floor: f64,
+        cutoff: &str,
+    ) -> Result<u64, Error> {
+        match self {
+            Memories::Sqlite(s) => s.decay_stale(user_id, factor, floor, cutoff).await,
+            Memories::Postgres(s) => s.decay_stale(user_id, factor, floor, cutoff).await,
+        }
+    }
+
+    /// Set one memory's confidence explicitly (PM3 demotion of a
+    /// contradiction loser — non-destructive: the row stays, it just
+    /// sinks in the recall ranking). Returns the rows updated (0 =
+    /// absent or foreign-owned).
+    pub async fn set_confidence(
+        &self,
+        user_id: Uuid,
+        id: Uuid,
+        confidence: f64,
+    ) -> Result<u64, Error> {
+        match self {
+            Memories::Sqlite(s) => s.set_confidence(user_id, id, confidence).await,
+            Memories::Postgres(s) => s.set_confidence(user_id, id, confidence).await,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -156,6 +208,22 @@ impl ScopedMemories {
 
     pub async fn forget(&self, id: Uuid) -> Result<u64, Error> {
         self.inner.forget(self.user_id, id).await
+    }
+
+    pub async fn list_all(&self, limit: usize) -> Result<Vec<MemoryRow>, Error> {
+        self.inner.list_all(self.user_id, limit).await
+    }
+
+    pub async fn decay_stale(&self, factor: f64, floor: f64, cutoff: &str) -> Result<u64, Error> {
+        self.inner
+            .decay_stale(self.user_id, factor, floor, cutoff)
+            .await
+    }
+
+    pub async fn set_confidence(&self, id: Uuid, confidence: f64) -> Result<u64, Error> {
+        self.inner
+            .set_confidence(self.user_id, id, confidence)
+            .await
     }
 }
 
@@ -395,6 +463,85 @@ pub(crate) mod sqlite {
                 .await?;
             Ok(res.rows_affected())
         }
+
+        pub async fn list_all(&self, user_id: Uuid, limit: usize) -> Result<Vec<MemoryRow>, Error> {
+            let rows = sqlx::query(
+                "SELECT id, subject, predicate, \
+                        value_nonce, value_ciphertext, \
+                        notes_nonce, notes_ciphertext, \
+                        tags, confidence, \
+                        source_session_id, source_kind, \
+                        created_at, last_used_at, expires_at \
+                 FROM memories \
+                 WHERE user_id = ? \
+                 ORDER BY created_at ASC, id ASC \
+                 LIMIT ?",
+            )
+            .bind(user_id.to_string())
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.into_iter()
+                .map(|r| {
+                    Ok::<MemoryRow, Error>(MemoryRow {
+                        id: Uuid::parse_str(r.try_get::<String, _>("id")?.as_str())?,
+                        subject: r.try_get("subject")?,
+                        predicate: r.try_get("predicate")?,
+                        value_nonce: r.try_get("value_nonce")?,
+                        value_ciphertext: r.try_get("value_ciphertext")?,
+                        notes_nonce: r.try_get("notes_nonce")?,
+                        notes_ciphertext: r.try_get("notes_ciphertext")?,
+                        tags: r.try_get("tags")?,
+                        confidence: r.try_get::<f64, _>("confidence")? as f32,
+                        source_session_id: r.try_get("source_session_id")?,
+                        source_kind: r.try_get("source_kind")?,
+                        created_at: parse_rfc3339(&r.try_get::<String, _>("created_at")?),
+                        last_used_at: r
+                            .try_get::<Option<String>, _>("last_used_at")?
+                            .map(|s| parse_rfc3339(&s)),
+                        expires_at: r
+                            .try_get::<Option<String>, _>("expires_at")?
+                            .map(|s| parse_rfc3339(&s)),
+                    })
+                })
+                .collect()
+        }
+
+        pub async fn decay_stale(
+            &self,
+            user_id: Uuid,
+            factor: f64,
+            floor: f64,
+            cutoff: &str,
+        ) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE memories SET confidence = MAX(confidence * ?, ?) \
+                 WHERE user_id = ? AND (last_used_at IS NULL OR last_used_at < ?)",
+            )
+            .bind(factor)
+            .bind(floor)
+            .bind(user_id.to_string())
+            .bind(cutoff)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn set_confidence(
+            &self,
+            user_id: Uuid,
+            id: Uuid,
+            confidence: f64,
+        ) -> Result<u64, Error> {
+            let res =
+                sqlx::query("UPDATE memories SET confidence = ? WHERE user_id = ? AND id = ?")
+                    .bind(confidence)
+                    .bind(user_id.to_string())
+                    .bind(id.to_string())
+                    .execute(&self.pool)
+                    .await?;
+            Ok(res.rows_affected())
+        }
     }
 
     fn escape_like(s: &str) -> String {
@@ -625,6 +772,85 @@ pub(crate) mod postgres {
                 .bind(id)
                 .execute(&self.pool)
                 .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn list_all(&self, user_id: Uuid, limit: usize) -> Result<Vec<MemoryRow>, Error> {
+            let rows = sqlx::query(
+                "SELECT id, subject, predicate, \
+                        value_nonce, value_ciphertext, \
+                        notes_nonce, notes_ciphertext, \
+                        tags, confidence, \
+                        source_session_id, source_kind, \
+                        created_at, last_used_at, expires_at \
+                 FROM memories \
+                 WHERE user_id = $1 \
+                 ORDER BY created_at ASC, id ASC \
+                 LIMIT $2",
+            )
+            .bind(user_id)
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.into_iter()
+                .map(|r| {
+                    Ok::<MemoryRow, Error>(MemoryRow {
+                        id: Uuid::parse_str(r.try_get::<String, _>("id")?.as_str())?,
+                        subject: r.try_get("subject")?,
+                        predicate: r.try_get("predicate")?,
+                        value_nonce: r.try_get("value_nonce")?,
+                        value_ciphertext: r.try_get("value_ciphertext")?,
+                        notes_nonce: r.try_get("notes_nonce")?,
+                        notes_ciphertext: r.try_get("notes_ciphertext")?,
+                        tags: r.try_get("tags")?,
+                        confidence: r.try_get::<f64, _>("confidence")? as f32,
+                        source_session_id: r.try_get("source_session_id")?,
+                        source_kind: r.try_get("source_kind")?,
+                        created_at: parse_rfc3339(&r.try_get::<String, _>("created_at")?),
+                        last_used_at: r
+                            .try_get::<Option<String>, _>("last_used_at")?
+                            .map(|s| parse_rfc3339(&s)),
+                        expires_at: r
+                            .try_get::<Option<String>, _>("expires_at")?
+                            .map(|s| parse_rfc3339(&s)),
+                    })
+                })
+                .collect()
+        }
+
+        pub async fn decay_stale(
+            &self,
+            user_id: Uuid,
+            factor: f64,
+            floor: f64,
+            cutoff: &str,
+        ) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE memories SET confidence = MAX(confidence * $1, $2) \
+                 WHERE user_id = $3 AND (last_used_at IS NULL OR last_used_at < $4)",
+            )
+            .bind(factor)
+            .bind(floor)
+            .bind(user_id)
+            .bind(cutoff)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn set_confidence(
+            &self,
+            user_id: Uuid,
+            id: Uuid,
+            confidence: f64,
+        ) -> Result<u64, Error> {
+            let res =
+                sqlx::query("UPDATE memories SET confidence = $1 WHERE user_id = $2 AND id = $3")
+                    .bind(confidence)
+                    .bind(user_id)
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await?;
             Ok(res.rows_affected())
         }
     }

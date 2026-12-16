@@ -1188,6 +1188,19 @@
             </span>
           </li>
         </ol>
+        <div id="bp-run-approvals" class="bp-run-approvals" v-if="approvals.length">
+          <h4>Pending approvals</h4>
+          <div v-for="a in approvals" :key="a.id" class="bp-run-approval">
+            <div class="bp-run-approval-head">
+              <code>{{ a.tool_name }}</code>
+              <span class="bp-run-approval-summary">{{ a.args_summary }}</span>
+            </div>
+            <span class="bp-run-approval-actions">
+              <button type="button" class="primary" @click="onRunApprove(a, 'approved')">Approve</button>
+              <button type="button" class="ghost" @click="onRunApprove(a, 'denied')">Deny</button>
+            </span>
+          </div>
+        </div>
         <div id="bp-run-output" class="bp-run-output">
           <template v-for="(p, i) in outputParts" :key="i">
             <h4>{{ p.label }}</h4>
@@ -1195,6 +1208,14 @@
             <div v-else class="bp-run-output-body">{{ p.text }}</div>
           </template>
           <p v-if="warnings" class="bp-run-warnings">Warnings: {{ warnings }}</p>
+        </div>
+        <div id="bp-run-checks" class="bp-run-checks" v-if="checks.length">
+          <h4>Checks</h4>
+          <ul class="bp-run-checks-list">
+            <li v-for="c in checks" :key="c.node" :class="c.ok ? 'bp-check-ok' : 'bp-check-fail'">
+              <code>{{ c.node }}</code> — exit {{ c.exit_code }} ({{ c.ok ? "passed" : "failed" }})
+            </li>
+          </ul>
         </div>
         <section id="bp-run-diff" class="bp-run-diff" :hidden="!diff.visible">
           <header class="bp-run-diff-header">
@@ -1215,6 +1236,23 @@
             <p v-if="diff.truncated" class="bp-run-warnings">Diff truncated at the server cap.</p>
           </template>
         </section>
+        <div id="bp-run-ci" class="bp-run-ci">
+          <button type="button" class="ghost" @click="onCheckCi" :disabled="ci.loading">Check CI</button>
+          <div v-if="ci.visible" class="bp-run-ci-body">
+            <p v-if="ci.loading">Checking CI…</p>
+            <p v-else-if="ci.error" class="bp-run-warnings">{{ ci.error }}</p>
+            <template v-else>
+              <p class="bp-run-ci-conclusion">
+                <strong>{{ ci.conclusion || "unknown" }}</strong>
+                <span v-if="ci.detail"> — {{ ci.detail }}</span>
+              </p>
+              <a v-if="ci.url" :href="ci.url" target="_blank" rel="noopener">Open CI run</a>
+              <ul v-if="ci.jobs.length" class="bp-run-ci-jobs">
+                <li v-for="(j, ji) in ci.jobs" :key="ji"><code>{{ j.name }}</code> — {{ j.conclusion }}</li>
+              </ul>
+            </template>
+          </div>
+        </div>
         <div id="bp-run-actions" class="tasks-sandbox-actions" :hidden="!actionsVisible">
           <button id="bp-run-copy" type="button" class="ghost">Copy</button>
           <button id="bp-run-send" type="button" class="primary">Send as chat message</button>

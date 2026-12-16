@@ -328,6 +328,20 @@ branch is not human-pushed yet at approval time, so CI cannot be
 verified and gated calls fail closed to the human. Informational in
 v1; approvals stay human.
 
+Checkpoint UI (HL5, consolidated plan §2.3): the run drawer surfaces
+the whole checkpoint loop — the live run's **diff preview** now loads
+as soon as the run finishes (not only when a stored run is reopened),
+the run's **`checks`** summary (each `tool.local_exec` node's exit
+code, passed/failed) renders under the output, a **Check CI** button
+fetches the run's CI conclusion + job list on demand, and a stored or
+async run's **parked approvals** are listed with one-click Approve /
+Deny (decided through the per-blueprint approvals endpoint, then the
+list refreshes) — so a headless run that parked on `github_create_pr`
+can be approved from the run view without keeping the SSE stream open.
+Run lifecycle (start, finished ok/failed) is logged with the `run_id`
+and counted on the public `/metrics` endpoint (HL3; see
+`docs/architecture.md`).
+
 ## Tasks and the `/name` command
 
 A **task** is a row in `tasks`: a slug `name` (the `/name` handle)

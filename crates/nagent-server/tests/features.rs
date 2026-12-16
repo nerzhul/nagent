@@ -318,6 +318,43 @@ async fn healthz_returns_200() {
 }
 
 #[tokio::test]
+async fn metrics_returns_prometheus_text() {
+    // HL3: `/metrics` is public (like `/healthz`) and serves the
+    // process-wide counters in Prometheus text exposition format. The
+    // registry is a process-global static shared across the test
+    // process, so assert the shape, never an exact count.
+    let state = app_state().build();
+    let app = build_router(state);
+    let resp = app
+        .oneshot(
+            HttpRequest::builder()
+                .uri("/metrics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let ct = resp
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(ct.starts_with("text/plain"), "content-type was {ct}");
+    let bytes = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("# TYPE nagent_runs_started_total counter"));
+    // The value line starts at the beginning of a line (the `# TYPE`
+    // comment does not), so match the name+space+value shape.
+    assert!(text.contains("\nnagent_runs_started_total "));
+    assert!(text.contains("\nnagent_runs_succeeded_total "));
+    assert!(text.contains("\nnagent_approvals_approved_total "));
+    assert!(text.contains("\nnagent_approvals_denied_total "));
+}
+
+#[tokio::test]
 async fn features_anonymous_returns_401_when_auth_enabled() {
     let (state, _store) = build_state_with_features(false, false).await;
     let app = build_router(state);

@@ -8390,6 +8390,84 @@ dialog.confirm-dialog[open]::backdrop {
   opacity: 0.75;
 }
 
+.bp-run-approvals {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  border-top: 1px solid var(--chat-input-border, var(--border));
+  padding-top: 0.6rem;
+}
+
+.bp-run-approvals h4 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.bp-run-approval {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.bp-run-approval-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.bp-run-approval-summary {
+  font-size: 0.78rem;
+  color: var(--fg-mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bp-run-checks {
+  border-top: 1px solid var(--chat-input-border, var(--border));
+  padding-top: 0.6rem;
+}
+
+.bp-run-checks h4 {
+  margin: 0 0 0.3rem;
+  font-size: 0.9rem;
+}
+
+.bp-run-checks-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.82rem;
+}
+
+.bp-check-ok {
+  color: var(--ok);
+}
+
+.bp-check-fail {
+  color: var(--error);
+}
+
+.bp-run-ci {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  border-top: 1px solid var(--chat-input-border, var(--border));
+  padding-top: 0.6rem;
+}
+
+.bp-run-ci-conclusion {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.bp-run-ci-jobs {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.8rem;
+}
+
 .bp-run-diff {
   display: flex;
   flex-direction: column;

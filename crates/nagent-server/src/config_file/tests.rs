@@ -104,6 +104,39 @@ fn old_root_level_keys_are_rejected() {
 }
 
 #[test]
+fn consolidation_section_parses() {
+    // PM3 memory-consolidation knobs (consolidated plan §2.2).
+    let text = r#"
+            [consolidation]
+            enabled = true
+            interval_hours = 12
+            llm_adjudication = false
+            max_memories_per_user = 50
+        "#;
+    let cfg: TomlConfig = toml::from_str(text).unwrap();
+    let c = cfg.consolidation.expect("consolidation section parsed");
+    assert_eq!(c.enabled, Some(true));
+    assert_eq!(c.interval_hours, Some(12));
+    assert_eq!(c.llm_adjudication, Some(false));
+    assert_eq!(c.max_memories_per_user, Some(50));
+}
+
+#[test]
+fn consolidation_section_rejects_unknown_keys() {
+    // `deny_unknown_fields` on the section: a typo must fail loudly.
+    let text = r#"
+            [consolidation]
+            enabled = true
+            interval_hourz = 12
+        "#;
+    let err = toml::from_str::<TomlConfig>(text).unwrap_err();
+    assert!(
+        err.to_string().contains("interval_hourz"),
+        "unknown-field error must mention the offending key, got: {err}"
+    );
+}
+
+#[test]
 fn unknown_field_is_rejected() {
     let text = r#"
             typo_field = 42

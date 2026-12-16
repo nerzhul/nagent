@@ -28,6 +28,7 @@ pub mod allowed_origins;
 pub mod auth;
 pub mod blueprints;
 pub mod chat;
+pub mod consolidation;
 pub mod documents;
 pub mod limits;
 pub mod llm;
@@ -65,6 +66,7 @@ pub use auth::{
 };
 pub use blueprints::BlueprintsConfig;
 pub use chat::ChatConfig;
+pub use consolidation::ConsolidationConfig;
 pub use documents::DocumentsConfig;
 pub use limits::LimitsConfig;
 pub use llm::{

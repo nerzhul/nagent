@@ -356,6 +356,7 @@ mod tests {
             documents: Default::default(),
             blueprints: Default::default(),
             scheduler: Default::default(),
+            consolidation: Default::default(),
             webhooks: Default::default(),
             voice: Default::default(),
             sandboxes: Default::default(),

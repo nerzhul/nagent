@@ -527,6 +527,10 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // `build_memory_source` consumes its pair.
     let auth_credentials_key_for_project_memory = credentials_key.clone();
     let auth_store_for_project_memory = auth_store.clone();
+    // Consolidated plan §2.2 PM3: the memory consolidation supervisor
+    // decrypts memory values, so it needs the same key — captured
+    // before `AuthState` consumes the original.
+    let auth_credentials_key_for_consolidation = credentials_key.clone();
     let auth = auth_store.clone().map(|store: nagent_db::Db| {
         let hash_concurrency = cfg.auth.password.hash_concurrency.max(1);
         AuthState {
@@ -665,6 +669,28 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // here, same pattern as the scheduler supervisor.
     if let Some(rs) = reminders_state.clone() {
         crate::reminders::start_supervisor(rs);
+    }
+
+    // ---- Memory consolidation supervisor (PM3, consolidated plan §2.2) ----
+    //
+    // One loop ticking every `[consolidation].interval_hours`: per
+    // user, decay stale memory confidence and (opt-in) adjudicate
+    // duplicate / contradictory memories through the instance LLM.
+    // Spawned here, same pattern as the scheduler / reminders
+    // supervisors. Opt-in (`[consolidation].enabled`, default false —
+    // the LLM step sends decrypted memory content to the provider),
+    // and dead when the memory kill switch or the credentials key is
+    // off.
+    if let (Some(store), Some(key)) = (auth_store.as_ref(), auth_credentials_key_for_consolidation)
+        && let Some(cs) = crate::consolidation::build_consolidation_state(
+            &cfg.consolidation,
+            &cfg.llm,
+            store,
+            Some(key),
+            llm.clone(),
+        )
+    {
+        crate::consolidation::start_supervisor(cs);
     }
 
     // ---- Webhooks receiver (plan 1796658886857 Axis 3 §3.4 item 1) -----

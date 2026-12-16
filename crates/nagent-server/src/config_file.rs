@@ -153,6 +153,11 @@ pub struct TomlConfig {
     /// [`TomlSchedulerConfig`] and [`crate::config::SchedulerConfig`].
     #[serde(default)]
     pub scheduler: Option<TomlSchedulerConfig>,
+    /// PM3 memory consolidation knobs (consolidated plan §2.2). See
+    /// [`TomlConsolidationConfig`] and
+    /// [`crate::config::ConsolidationConfig`].
+    #[serde(default)]
+    pub consolidation: Option<TomlConsolidationConfig>,
     /// Inbound webhook receiver knobs (plan 1796658886857 Axis 3 §3.4
     /// item 1). See [`TomlWebhooksConfig`] and
     /// [`crate::config::WebhooksConfig`].
@@ -1282,6 +1287,35 @@ fn merge_toml_scheduler(
     }
 }
 
+/// `[consolidation]` TOML section (PM3 memory consolidation,
+/// consolidated plan §2.2); the runtime counterpart is
+/// [`crate::config::ConsolidationConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlConsolidationConfig {
+    pub enabled: Option<bool>,
+    pub interval_hours: Option<u64>,
+    pub llm_adjudication: Option<bool>,
+    pub max_memories_per_user: Option<usize>,
+}
+
+fn merge_toml_consolidation(
+    earlier: Option<&TomlConsolidationConfig>,
+    later: Option<&TomlConsolidationConfig>,
+) -> Option<TomlConsolidationConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlConsolidationConfig {
+            enabled: l.enabled.or(e.enabled),
+            interval_hours: l.interval_hours.or(e.interval_hours),
+            llm_adjudication: l.llm_adjudication.or(e.llm_adjudication),
+            max_memories_per_user: l.max_memories_per_user.or(e.max_memories_per_user),
+        }),
+    }
+}
+
 /// `[webhooks]` TOML section (plan 1796658886857 Axis 3 §3.4 item 1).
 /// See [`crate::config::WebhooksConfig`]. The `github_secret` is the
 /// HMAC secret configured on the GitHub webhook — it is operator-level,
@@ -1373,6 +1407,10 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         documents: merge_toml_documents(earlier.documents.as_ref(), later.documents.as_ref()),
         blueprints: merge_toml_blueprints(earlier.blueprints.as_ref(), later.blueprints.as_ref()),
         scheduler: merge_toml_scheduler(earlier.scheduler.as_ref(), later.scheduler.as_ref()),
+        consolidation: merge_toml_consolidation(
+            earlier.consolidation.as_ref(),
+            later.consolidation.as_ref(),
+        ),
         webhooks: merge_toml_webhooks(earlier.webhooks.as_ref(), later.webhooks.as_ref()),
         x_oauth: merge_toml_x_oauth(earlier.x_oauth.as_ref(), later.x_oauth.as_ref()),
         shortcut_oauth: merge_toml_shortcut_oauth(

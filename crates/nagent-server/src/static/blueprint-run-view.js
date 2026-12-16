@@ -4,7 +4,7 @@ import { mountApp } from "/static/vue-support.js";
 // this module while this module imports `decideApproval` from it. Every
 // cross-module call happens after evaluation (event handlers), never at
 // module load time.
-import { decideApproval } from "/static/blueprint-run.js";
+import { decideApproval, decideRunApproval, checkRunCi } from "/static/blueprint-run.js";
 
 const runFormState = reactive({ fields: [], sandboxes: [], sandboxesEnabled: false, sandboxId: "", sandboxError: "" });
 
@@ -15,6 +15,22 @@ const outputParts = ref([]);
 const warnings = ref("");
 const actionsVisible = ref(false);
 const diff = reactive({ visible: false, files: [], stats: "", base: "", error: "", truncated: false });
+// HL5 checkpoint UI: the run's local-check summary (exit codes of the
+// `tool.local_exec` nodes), the CI conclusion of the run's head sha, and
+// the parked approvals of a stored run (decide without the live SSE).
+const checks = ref([]);
+const ci = reactive({ visible: false, loading: false, error: "", conclusion: "", detail: "", url: "", jobs: [] });
+const approvals = ref([]);
+
+function resetCi() {
+  ci.visible = false;
+  ci.loading = false;
+  ci.error = "";
+  ci.conclusion = "";
+  ci.detail = "";
+  ci.url = "";
+  ci.jobs = [];
+}
 
 export const runForm = {
   setFields(fields) {
@@ -49,6 +65,9 @@ export const runView = {
     diff.base = "";
     diff.error = "";
     diff.truncated = false;
+    checks.value = [];
+    resetCi();
+    approvals.value = [];
   },
   setDiff(d) {
     diff.files = Array.isArray(d?.files) ? d.files : [];
@@ -73,6 +92,32 @@ export const runView = {
     diff.base = "";
     diff.error = "";
     diff.truncated = false;
+  },
+  setChecks(list) {
+    checks.value = Array.isArray(list) ? list : [];
+  },
+  ciStart() {
+    ci.visible = true;
+    ci.loading = true;
+    ci.error = "";
+    ci.conclusion = "";
+    ci.detail = "";
+    ci.url = "";
+    ci.jobs = [];
+  },
+  ciResult(data) {
+    ci.loading = false;
+    ci.conclusion = (data && data.conclusion) || "";
+    ci.detail = (data && data.detail) || "";
+    ci.url = (data && data.url) || "";
+    ci.jobs = Array.isArray(data && data.jobs) ? data.jobs : [];
+  },
+  ciError(message) {
+    ci.loading = false;
+    ci.error = message || "Could not load CI";
+  },
+  setApprovals(list) {
+    approvals.value = Array.isArray(list) ? list : [];
   },
   setStep(nodeId, label, state, detail, approval) {
     const existing = steps.value.find((s) => s.nodeId === nodeId);
@@ -123,11 +168,22 @@ const RunDrawer = {
       }
     }
 
+    function onRunApprove(a, decision) {
+      decideRunApproval(a.id, decision);
+    }
+
+    function onCheckCi() {
+      checkRunCi();
+    }
+
     function diffLineClass(prefix) {
       return prefix === "+" ? "diff-add" : prefix === "-" ? "diff-del" : "diff-ctx";
     }
 
-    return { steps, outputParts, warnings, actionsVisible, onApprove, diff, diffLineClass };
+    return {
+      steps, outputParts, warnings, actionsVisible, onApprove, onRunApprove,
+      onCheckCi, diff, diffLineClass, checks, ci, approvals,
+    };
   },
 };
 
@@ -144,6 +200,9 @@ function mountBlueprintRunViews() {
   diff.base = "";
   diff.error = "";
   diff.truncated = false;
+  checks.value = [];
+  resetCi();
+  approvals.value = [];
   mountApp("#bp-run-drawer", RunDrawer);
   mountApp("#bp-run-form", RunForm);
 }

@@ -532,6 +532,11 @@
 # max_due_per_tick = 20                  # max reminders claimed per supervisor tick (bounds one tick after a long downtime)
 # max_pending_per_user = 20              # per-user cap on pending reminders (rails against a runaway model)
 # max_timers_per_user = 20               # per-user cap on live in-memory timers (same rails posture)
+# [consolidation]                        # PM3 memory-consolidation job (consolidated plan §2.2); requires [auth] + [auth.credentials].key
+# enabled = false                        # OPT-IN master switch: the LLM step decrypts memory values and sends their content to the provider (the same egress chat recall performs, from a background job)
+# interval_hours = 24                    # hours between passes (decay + adjudication over every user's memories)
+# llm_adjudication = true                # run the LLM dedup/contradiction step; false = decay only (no memory content leaves the process)
+# max_memories_per_user = 200            # cap on memories scanned per user per pass (bounds one pass's decrypt + LLM work)
 # [webhooks]                             # inbound webhook receiver (see docs/webhooks.md); requires [auth]
 # enabled = true                         # runtime gate: route not mounted when false
 # max_body_bytes = 1048576               # raw-body cap (413 above it)

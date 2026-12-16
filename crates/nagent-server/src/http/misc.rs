@@ -38,6 +38,23 @@ pub async fn healthz() -> impl IntoResponse {
     (StatusCode::OK, "ok")
 }
 
+/// `GET /metrics` — process-wide run/approval counters in Prometheus
+/// text exposition format (HL3 run observability). Aggregate counts
+/// only — nothing user-scoped — so it is safe to expose alongside
+/// `/healthz`.
+pub async fn metrics_handler() -> impl IntoResponse {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
+    );
+    headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    (headers, crate::observability::METRICS.render())
+}
+
 /// `GET /api/version` — reports the backend crate version and the
 /// content hash of the embedded frontend assets.
 ///

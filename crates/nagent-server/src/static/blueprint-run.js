@@ -264,6 +264,9 @@ const runModule = (function () {
       setStep(payload.node_id, nodeLabel(bp, payload.node_id), "failed", payload.error || "error");
     } else if (eventName === "run_finished" && payload) {
       showResult(bp, payload);
+      // HL5: the diff preview now appears on live completion too (it
+      // used to load only when re-opening a stored run).
+      if (currentName && currentRunId) void loadRunDiff(currentName, currentRunId);
     } else if (eventName === "run_failed" && payload) {
       setStep("__run__", "run", "failed", payload.error || "run failed");
       editor?.setNodeState("__run__", null, "");
@@ -466,8 +469,50 @@ const runModule = (function () {
       }
       currentRunId = runId;
       void loadRunDiff(name, runId);
+      // HL5 checkpoint UI: the run's local-check summary and any parked
+      // approvals (decide a stored/async run without the live SSE).
+      runView.setChecks(run.checks || []);
+      void loadRunApprovals(name, runId);
     } catch (err) {
       showError(`Could not load run: ${err.message}`);
+    }
+  }
+
+  async function loadRunApprovals(name, runId) {
+    try {
+      const body = await apiFetch(`${BASE_PATH}/${encodeURIComponent(name)}/runs/${encodeURIComponent(runId)}/approvals`);
+      const rows = (body && body.data) || [];
+      runView.setApprovals(rows.filter((a) => a.status === "pending"));
+    } catch (_e) {
+      runView.setApprovals([]);
+    }
+  }
+
+  async function decideRunApproval(approvalId, decision) {
+    if (!currentName || !currentRunId) return;
+    try {
+      await apiFetch(
+        `${BASE_PATH}/${encodeURIComponent(currentName)}/runs/${encodeURIComponent(currentRunId)}/approvals/${encodeURIComponent(approvalId)}`,
+        {
+          method: "POST",
+          headers: { ...csrfHeaders(), "content-type": "application/json" },
+          body: JSON.stringify({ decision }),
+        },
+      );
+      await loadRunApprovals(currentName, currentRunId);
+    } catch (err) {
+      showError(`Approval failed: ${err.message}`);
+    }
+  }
+
+  async function checkRunCi() {
+    if (!currentName || !currentRunId) return;
+    runView.ciStart();
+    try {
+      const data = await apiFetch(`${BASE_PATH}/${encodeURIComponent(currentName)}/runs/${encodeURIComponent(currentRunId)}/ci`);
+      runView.ciResult(data);
+    } catch (err) {
+      runView.ciError(err.message);
     }
   }
 
@@ -528,8 +573,12 @@ const runModule = (function () {
       runTask,
     },
     decideApproval,
+    decideRunApproval,
+    checkRunCi,
   };
 })();
 
 export const blueprintRun = runModule.blueprintRun;
 export const decideApproval = runModule.decideApproval;
+export const decideRunApproval = runModule.decideRunApproval;
+export const checkRunCi = runModule.checkRunCi;

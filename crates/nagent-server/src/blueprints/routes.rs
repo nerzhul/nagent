@@ -696,6 +696,8 @@ pub(crate) async fn execute_run(
         .await
         .map_err(AuthError::from)?;
     let run_id = run.id;
+    tracing::info!(run_id = %run_id, blueprint = %row.name, source = %source, "blueprint run started");
+    crate::observability::METRICS.note_run_started();
 
     // Plan 1797854580000 phase 3 (H3 run isolation): when the run's
     // sandbox holds git clones, execute in a per-run worktree under
@@ -856,6 +858,13 @@ pub(crate) async fn execute_run(
             .blueprints()
             .finish_run(run_id, status, result_json.as_deref(), error.as_deref())
             .await;
+        if status == "ok" {
+            crate::observability::METRICS.note_run_succeeded();
+            tracing::info!(run_id = %run_id, "blueprint run finished ok");
+        } else {
+            crate::observability::METRICS.note_run_failed();
+            tracing::warn!(run_id = %run_id, error = %error.as_deref().unwrap_or("unknown"), "blueprint run failed");
+        }
         // Plan 1797854400000 phase 1: persist the run outcome as
         // artifacts (`result.json` / `error.txt`), capped; a failure
         // here is logged only — the run row already carries it.
@@ -2135,6 +2144,7 @@ pub async fn decide_approval_handler(
         ))?;
     // Wake the parked run, if any is still waiting on it.
     bp.approvals.resolve(approval_id, status == STATUS_APPROVED);
+    crate::observability::METRICS.note_approval(status == STATUS_APPROVED);
     record_audit(&store, user.id, "blueprint_approval_decided");
     Ok(Json(approval_to_json(&decided)).into_response())
 }
@@ -2413,6 +2423,7 @@ pub async fn global_decide_approval_handler(
             "approval is not pending (already decided)".into(),
         ))?;
     bp.approvals.resolve(approval_id, status == STATUS_APPROVED);
+    crate::observability::METRICS.note_approval(status == STATUS_APPROVED);
     record_audit(&store, user.id, "blueprint_approval_decided");
     Ok(Json(approval_to_json(&decided)).into_response())
 }

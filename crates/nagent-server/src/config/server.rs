@@ -9,6 +9,7 @@ use crate::config::allowed_origins::AllowedOriginsConfig;
 use crate::config::auth::AuthConfig;
 use crate::config::blueprints::BlueprintsConfig;
 use crate::config::chat::ChatConfig;
+use crate::config::consolidation::ConsolidationConfig;
 use crate::config::documents::DocumentsConfig;
 use crate::config::env_opt;
 use crate::config::file::{TomlConfig, merge_toml_configs};
@@ -79,6 +80,10 @@ pub struct Config {
     /// are mounted and the boot supervisor is spawned. Requires
     /// `blueprints` to be on (schedules run tasks).
     pub scheduler: SchedulerConfig,
+    /// PM3 memory consolidation job (consolidated plan §2.2). Opt-in
+    /// master switch + interval + the LLM-adjudication privacy switch;
+    /// controls whether the consolidation supervisor is spawned.
+    pub consolidation: ConsolidationConfig,
     /// Inbound webhook receiver `POST /api/webhooks/:source` (plan
     /// 1796658886857 Axis 3 §3.4 item 1, migration 0024). Master switch,
     /// body cap and the per-source HMAC secrets. The route is mounted
@@ -170,6 +175,8 @@ impl Config {
             BlueprintsConfig::from_env_with_toml(toml.and_then(|t| t.blueprints.as_ref()))?;
         let scheduler =
             SchedulerConfig::from_env_with_toml(toml.and_then(|t| t.scheduler.as_ref()))?;
+        let consolidation =
+            ConsolidationConfig::from_env_with_toml(toml.and_then(|t| t.consolidation.as_ref()))?;
         let webhooks = WebhooksConfig::from_env_with_toml(toml.and_then(|t| t.webhooks.as_ref()))?;
         let allowed_origins = AllowedOriginsConfig::from_env_with_toml(
             server.and_then(|s| s.allowed_origins.as_ref()),
@@ -209,6 +216,7 @@ impl Config {
             documents,
             blueprints,
             scheduler,
+            consolidation,
             webhooks,
             allowed_origins,
             x_oauth,

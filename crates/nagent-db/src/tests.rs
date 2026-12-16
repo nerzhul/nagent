@@ -1617,6 +1617,96 @@ mod memories {
         assert_eq!(rows[0].value_ciphertext, payload);
         assert_eq!(rows[0].value_nonce, vec![0xAA; 12]);
     }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn memories_list_all_caps_and_carries_ciphertext() {
+        // PM3 consolidation scan: full rows (ciphertext included),
+        // capped at the caller's limit.
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("listall@example.com", "ListAll", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let mem = db.for_user(user).memories();
+        for i in 0..3 {
+            mem.upsert(sample(
+                "fact",
+                &format!("p{i}"),
+                format!("v{i}").as_bytes(),
+                1.0,
+                "",
+            ))
+            .await
+            .unwrap();
+        }
+        let capped = mem.list_all(2).await.expect("list_all");
+        assert_eq!(capped.len(), 2, "the caller's limit caps the scan");
+        for row in &capped {
+            assert!(!row.value_ciphertext.is_empty(), "ciphertext present");
+        }
+        let all = mem.list_all(10).await.expect("list_all");
+        assert_eq!(all.len(), 3);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn memories_decay_stale_leaves_recently_used_rows_alone() {
+        // PM3 decay: rows never recalled (NULL `last_used_at`) decay
+        // by the factor down to the floor; rows recalled since the
+        // cutoff keep their confidence.
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("decay@example.com", "Decay", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let mem = db.for_user(user).memories();
+        mem.upsert(sample("doctor", "name", b"alice", 1.0, ""))
+            .await
+            .unwrap();
+        mem.upsert(sample("doctor", "nickname", b"ally", 1.0, ""))
+            .await
+            .unwrap();
+        // Recall "name" → bumps its `last_used_at` to now.
+        mem.recall(Some("doctor"), Some("name"), None, 64)
+            .await
+            .unwrap();
+
+        // Cutoff one hour in the past: the recalled row is fresh, the
+        // never-recalled row (NULL) is stale.
+        let cutoff = (chrono::Utc::now() - chrono::Duration::hours(1))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        let decayed = mem.decay_stale(0.9, 0.05, &cutoff).await.expect("decay");
+        assert_eq!(decayed, 1, "only the stale row decays");
+
+        let rows = mem.list_all(10).await.expect("list_all");
+        let fresh = rows.iter().find(|r| r.predicate == "name").unwrap();
+        let stale = rows.iter().find(|r| r.predicate == "nickname").unwrap();
+        assert!(
+            (fresh.confidence - 1.0).abs() < 1e-5,
+            "recently used row keeps its confidence"
+        );
+        assert!(
+            (stale.confidence - 0.9).abs() < 1e-5,
+            "stale row decayed by the factor"
+        );
+
+        // The floor clamps: 0.9 * 0.4 = 0.36 < 0.5, so the second
+        // pass lands exactly on the floor.
+        mem.decay_stale(0.4, 0.5, &cutoff).await.expect("decay 2");
+        let rows = mem.list_all(10).await.expect("list_all");
+        let stale = rows.iter().find(|r| r.predicate == "nickname").unwrap();
+        assert!(
+            (stale.confidence - 0.5).abs() < 1e-5,
+            "decay never goes below the floor, got {}",
+            stale.confidence
+        );
+    }
 }
 
 #[cfg(test)]
