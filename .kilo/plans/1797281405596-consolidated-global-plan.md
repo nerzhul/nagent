@@ -18,6 +18,10 @@ grants + the `[blueprints]` skill ref) landed 2026-12-16 as well: the
 P0-1 row is deleted, §2.3 reduced to HL3–HL5, and the per-task
 `auto_create_draft_pr` toggle is rejected by the operator (PR creation
 stays a human-gated blueprint output node; §7-6 records the decision).
+Still 2026-12-16: P1-2 landed (HL3 run observability + HL5 checkpoint
+UI) — the P1-2 row is deleted and §2.3 reduced to HL4; and PM3 (memory
+consolidation core) landed — §3.5's PM3 is reduced to its remaining
+PM2-digest-reflection fragment and the P2-9 row to X11 + that fragment.
 
 **Prioritization directive (operator, 2026-12-14):** the plan is
 ordered around the two product pillars — **(A) the AI dev harness** on
@@ -88,20 +92,19 @@ HL1 (intake → draft-PR loop: PR creation is the human-gated
 `github_create_pr` output node of the graph, `draft: true` hardcoded —
 the per-task `auto_create_draft_pr` toggle **rejected by the operator
 2026-12-16**, autonomy over the step comes later through the HL2
-scoped-grant machinery, never a task flag) and HL2 (headless safety
-rails + the HL2 scoped-grant machinery — landed, dormant in v1: no
-product surface creates scoped grants yet; the schedule autonomy
-levels (l3) and the factory board HL11 wire into) **landed
-2026-12-16** — the canonical record is `docs/blueprints.md` +
-`docs/architecture.md`. What remains of the loop:
+scoped-grant machinery, never a task flag), HL2 (headless safety
+rails + the HL2 scoped-grant machinery — dormant in v1: no product
+surface creates scoped grants yet; the schedule autonomy levels (l3)
+and the factory board HL11 wire into), HL3 (run observability: run ids
+in the lifecycle logs, `/metrics`, the per-run CI link surfaced in the
+run view) and HL5 (checkpoint UI: run list, test output, one-click
+approve, diff preview in the run view) **all landed 2026-12-16** — the
+canonical record is `docs/blueprints.md` + `docs/architecture.md`.
+What remains of the loop:
 
-- **HL3 — run observability** (S–M): run ids in logs, `/metrics`,
-  debug log, CI link per run.
 - **HL4 — eval suite through the product API** (M–L):
   `harness/bench/*.json` fixtures + metrics; fixtures carry no real
   data. Scope (product API only vs in-repo bench tasks): §7-7.
-- **HL5 — checkpoint UI** (M): run list, test output, one-click
-  approve, diff preview in the run view.
 
 ### 2.6 Autonomy extension (roadmap §3.3)
 
@@ -254,9 +257,12 @@ in-session search merges into X1 phase 3.)
   `email_draft_reply` returns a draft, never sends (`email_send` stays
   pinned always-ask); `caldav_suggest_slots` proposes, writes only on
   confirm. Proactive without autonomous side effects.
-- **PM3 — memory consolidation** (M): a scheduled job that
-  semantically dedups memories, adjudicates contradictions with the
-  LLM, and decays confidence; reflects over PM2 session digests.
+- **PM3 fragment — reflect over PM2 session digests**: the
+  consolidation core (semantic dedup, LLM contradiction adjudication,
+  confidence decay) **landed 2026-12-16** as the opt-in
+  `[consolidation]` job (fail-closed; `docs/architecture.md`); this
+  digest-reflection piece remains, blocked on PM2 (§2.2, not
+  implemented — there are no digests to reflect over yet).
 - **X11 — user profile** (S–M): an editable persona (language,
   verbosity, style, working hours) injected into the system prompt and
   feeding the A3 presets.
@@ -343,7 +349,6 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
-| **P1-2** | HL5 checkpoint UI + HL3 run observability (§2.3) | A | Make runs legible and approvable in dev | M + S–M |
 | **P1-4** | Webhook→runs drain + polling monitors + schedules in settings export (§2.6) | A/B | Autonomy beyond the daily loop | M |
 | **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
 | **P1-6** | HL6 spec-first loop (§2.7) | A | Structured intake → approved spec → plan → tasks, each gate human | M–L |
@@ -356,7 +361,7 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
 | **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
 | **P2-8** | HL11 factory board: graph + kanban over factory tasks — lanes, DAG deps, derived status, gates + autonomy badges (§2.8) | A | Operator console for pillar A; subsumes the HL5 run list | M |
-| **P2-9** | PM3 memory consolidation + X11 user profile (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
+| **P2-9** | X11 user profile + the PM3 digest-reflection fragment (§3.5; the PM3 consolidation core landed 2026-12-16) | B | Long-horizon memory that stays coherent + personalization | S–M |
 | **P2-10** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
 | **P3-1** | HL4 eval suite through the product API | A | Measure the harness end-to-end | M–L |
 | **P3-2** | H6 heavy bets: browser automation / semantic index (§2.1) | A | Flagged — operator picks (§7) | L |
@@ -366,8 +371,8 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 ### 5.1 Focus order
 
 P0-1 (the dev loop: intake → draft PR behind human checkpoints + the
-HL2 scoped-grant machinery) landed 2026-12-16 — the focus order starts
-at P1-2.
+HL2 scoped-grant machinery) and P1-2 (HL3 run observability + HL5
+checkpoint UI) landed 2026-12-16 — the focus order starts at P1-4.
 
 The frontend TS migration (P2-4 / P3-4, §4.2) stays where it is: its
 reliability payoff is concentrated in **phase 0** (the `ui:check` CI
