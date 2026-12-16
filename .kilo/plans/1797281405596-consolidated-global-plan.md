@@ -8,7 +8,16 @@ fully absorbed plans were deleted, the others reduced to annexes
 history. Backlog-only convention applies — landed items are deleted
 from the plans entirely. Landed-item pruning ran again on
 2026-12-16: bridge removal (`1797412900000`) deleted — implemented;
-§4.3 / P2-5 reduced to the remaining quick wins (S–M).
+§4.3 / P2-5 reduced to the remaining quick wins (S–M). Same day,
+typed ports landed (`204eede` + `9ea4349`): the §2.5 plan
+(`1797432465368`) is deleted, §2.5 itself removed (canonical record:
+`docs/blueprints.md` « Typed ports »), and the §2.4 skill-ref landed —
+section numbering below is kept stable for cross-references (§2.4 /
+§2.5 are intentional gaps). The dev loop (P0-1: HL1 + HL2 scoped
+grants + the `[blueprints]` skill ref) landed 2026-12-16 as well: the
+P0-1 row is deleted, §2.3 reduced to HL3–HL5, and the per-task
+`auto_create_draft_pr` toggle is rejected by the operator (PR creation
+stays a human-gated blueprint output node; §7-6 records the decision).
 
 **Prioritization directive (operator, 2026-12-14):** the plan is
 ordered around the two product pillars — **(A) the AI dev harness** on
@@ -75,29 +84,17 @@ worktree conflicts).
 
 ### 2.3 Harness product loop (roadmap §5; IDs renamed HL to avoid the H-collision — see §8 crosswalk)
 
-- **HL1 — intake → draft-PR loop with structured report** (M). PR
-  creation is **human-gated by default**:
-  a dev-loop run parks on `github_create_pr`, the run view shows the
-  diff, the human approves one-click or not. Optional per-task
-  `auto_create_draft_pr` auto-approves that tool for that task's runs
-  only, via the scoped grants of HL2 — audited, revocable, never a
-  session or permanent override. Absolute regardless of the option:
-  PRs are always `draft: true`, the agent never merges, the agent never
-  pushes (no remote git verbs; the `head` branch must be human-pushed
-  before PR creation).
-- **HL2 — headless safety rails** (M): scoped grants as
-  per-`(user, task, tool, arg-pattern)` rows on `tool_permissions`;
-  writes never L3; `email_send` always-ask; `push` never; per-run wall
-  clock, per-user run slots, min schedule interval, egress allowlists,
-  sandbox roots, output caps, secret-free audit rows. First concrete
-  use of a scoped grant: the per-task `auto_create_draft_pr` of HL1.
-  Risks mitigated (unchanged): prompt injection at scale (fence all
-  headless inputs; never let injected text reach an unattended
-  approval), headless approval bypass (scoped grants, honor opt-outs),
-  webhook abuse (HMAC + caps + limiter), resource exhaustion (slots,
-  intervals, caps), L3 egress via `web_fetch` (host allowlist, default
-  deny), secrets in child env (reuse the `local_exec` scrub),
-  cross-user (everything via `for_user`).
+HL1 (intake → draft-PR loop: PR creation is the human-gated
+`github_create_pr` output node of the graph, `draft: true` hardcoded —
+the per-task `auto_create_draft_pr` toggle **rejected by the operator
+2026-12-16**, autonomy over the step comes later through the HL2
+scoped-grant machinery, never a task flag) and HL2 (headless safety
+rails + the HL2 scoped-grant machinery — landed, dormant in v1: no
+product surface creates scoped grants yet; the schedule autonomy
+levels (l3) and the factory board HL11 wire into) **landed
+2026-12-16** — the canonical record is `docs/blueprints.md` +
+`docs/architecture.md`. What remains of the loop:
+
 - **HL3 — run observability** (S–M): run ids in logs, `/metrics`,
   debug log, CI link per run.
 - **HL4 — eval suite through the product API** (M–L):
@@ -105,57 +102,6 @@ worktree conflicts).
   data. Scope (product API only vs in-repo bench tasks): §7-7.
 - **HL5 — checkpoint UI** (M): run list, test output, one-click
   approve, diff preview in the run view.
-
-### 2.4 Dev loop v1 (roadmap P1-7, L)
-
-Graph-ify `issue-to-pr`: a `[blueprints]`-level skill reference so a
-runbook can be attached to a graph. This is the full autonomous dev
-loop behind the human checkpoints of HL1/HL5.
-
-### 2.5 Blueprint typed ports (design annex `1796738091518`; detailed phased work plan `1797432465368`)
-
-Let users plug tools together with **typed** values: a tool that finds
-a PR number exposes it as an output port; drag an edge onto the
-`number` input port of `tool.github_get_pr` and the call receives a
-real JSON integer, not the string `"42"` (today's template
-substitution fails or silently stringifies — the pain point).
-
-- **Model** (`nagent-blueprints`): `PortType = Text | Number | Bool |
-  Json`; `PortSpec { name, ty }`; `NodeDescriptor` gains optional
-  `input_port_types` + `output_ports` (absent = today's single `out:
-  Text`); `PortValue` gains `value: serde_json::Value` next to `text`.
-  Graph `version` stays 1; old graphs validate and run unchanged.
-- **Input ports** of `tool.<agent>` derived from `parameters_schema`
-  in `ServerRuntime::extra_node_descriptors` (legacy `input` port
-  stays for templates).
-- **Output ports** from a new `Agent::output_schema() ->
-  Option<Value>` (default `None` = unchanged); extraction pointer via
-  `x-extract` JSON pointer into the agent's `{ok, data}` envelope
-  (e.g. `github_list_prs`: `number` ← `/data/prs/0/number`); parse
-  failure falls back to `out` text + recorded warning.
-- **Validation**: source/target ports must exist; exact match OK,
-  scalar→Text OK, any→Json OK, Text→Number|Bool **rejected at save
-  (400)**; one edge per input port unchanged. Engine: edges into
-  arg-named ports set `args[port] = value` (typed) after `render_args`;
-  unwired args keep template behavior; `llm.prompt` stays text
-  substitution with untrusted fencing unchanged.
-- **UI**: one pin per declared port (inputs left, outputs right), label
-  + type chip, color per type; drag only to compatible pins (error
-  toast otherwise); inspector hides/locks edge-wired args and shows the
-  source node; run view shows the typed value that flowed on each edge.
-- **Phases**: 1 model + validation + typed application (M) → 2 runtime
-  ports + `output_schema` hook + extraction (S–M) → 3 pilot agents
-  (`github_list_prs` → `number`, `shortcut_search_stories` → `id`,
-  `github_list_issues` → `number`; S) → 4 editor UI (M) → 5 docs
-  (`docs/blueprints.md`, `architecture.md`) + e2e (typed edge →
-  integer received; mismatch → 400; old graph still runs) (S).
-- **Compatibility**: `{{port}}` templates kept alongside (recommended);
-  untrusted fencing unchanged; parked approvals unchanged — a typed
-  edge never bypasses consent; approval cards keep capped
-  `args_summary`, never credentials (§6).
-- Open decisions §7-10 (templates kept? `x-extract` vs `{ports:{}}`
-  envelope? `llm.prompt` typed output later? pilot scope? pins always
-  shown vs collapsed?).
 
 ### 2.6 Autonomy extension (roadmap §3.3)
 
@@ -186,6 +132,19 @@ substitution fails or silently stringifies — the pain point).
 - **HL10 — per-ecosystem runbooks** (S). Templates shipped in the
   binary (cargo / deno / python / node) suggested by the project map
   (`project_maps`, migration `0033`) on the first run of a sandbox.
+
+### 2.8 Factory board — graph + kanban operator console (HL11, proposed 2026-12-16)
+
+Proposed after the operator reviewed a reference agent-orchestration
+board (swimlanes, DAG dependency edges, status badges, agent chips,
+autonomy badge, zoom). One surface reproducing that UI family for the
+factory: cards = work items backed by a real run/worktree/draft PR,
+lanes = work streams, edges = blocked-by dependencies, derived status
+(`todo/doing/blocked/review/done`) from run state + parked approvals +
+CI, Graph/Board toggle, card drill-down into the HL5 run view, autonomy
+badge over HL2 scoped grants. Dedicated plan (phases 0–3, M):
+`.kilo/plans/1797437121000-factory-board-run-graph.md`; proposed slot
+P2-8, operator ranking pending.
 
 ## 3. Pillar B — everyday personal assistant
 
@@ -384,9 +343,7 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
-| **P0-1** | Dev loop v1: HL1 + HL2 scoped grants + `[blueprints]` skill ref + per-task `auto_create_draft_pr` (§2.3–2.4) | A | The harness working end-to-end in dev, behind human checkpoints | L |
 | **P1-2** | HL5 checkpoint UI + HL3 run observability (§2.3) | A | Make runs legible and approvable in dev | M + S–M |
-| **P1-3** | Blueprint typed ports — work plan `.kilo/plans/1797432465368-blueprints-typed-ports-impl.md` (§2.5) | A | Plug tools together with typed values; powers the dev-loop graphs | M |
 | **P1-4** | Webhook→runs drain + polling monitors + schedules in settings export (§2.6) | A/B | Autonomy beyond the daily loop | M |
 | **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
 | **P1-6** | HL6 spec-first loop (§2.7) | A | Structured intake → approved spec → plan → tasks, each gate human | M–L |
@@ -398,6 +355,7 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | **P2-5** | Maintainability quick wins: dead-code / katex-lazy / descriptor-policy / db-markers (§4.3) | §4 | Fewer files per knob; reviewable security policy | S–M |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
 | **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
+| **P2-8** | HL11 factory board: graph + kanban over factory tasks — lanes, DAG deps, derived status, gates + autonomy badges (§2.8) | A | Operator console for pillar A; subsumes the HL5 run list | M |
 | **P2-9** | PM3 memory consolidation + X11 user profile (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
 | **P2-10** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
 | **P3-1** | HL4 eval suite through the product API | A | Measure the harness end-to-end | M–L |
@@ -407,8 +365,9 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 
 ### 5.1 Focus order
 
-P0 first, in table order: the dev loop only works correctly end-to-end
-once P0-1 (intake → draft PR behind human checkpoints) is in.
+P0-1 (the dev loop: intake → draft PR behind human checkpoints + the
+HL2 scoped-grant machinery) landed 2026-12-16 — the focus order starts
+at P1-2.
 
 The frontend TS migration (P2-4 / P3-4, §4.2) stays where it is: its
 reliability payoff is concentrated in **phase 0** (the `ui:check` CI
@@ -478,21 +437,23 @@ nextest.
    revisit trigger (> 40 components / unreadable `h()` templates).
 2. PWA (L5) and vendor-out-of-embed need sign-off.
 3. `db-sqlite`/`db-postgres` markers: real cfg-gated drivers or delete.
-4. Trust-zone split: after the run model proves itself (§2.3/§2.4).
+4. Trust-zone split: after the run model proves itself (§2.3).
 5. Cross-user/shared blueprints and schedules: out of v1 (confirm).
-6. `auto_create_draft_pr` never extends to pushing the branch in v1 —
-   requires a remote-credential story (askpass guard + scoped token);
-   no remote git verb exists today (confirm).
+6. `auto_create_draft_pr` — RESOLVED 2026-12-16: the per-task toggle
+   is rejected (operator: PR creation is a blueprint output node,
+   human-gated; no task flag). The invariant stands: no remote git
+   verb exists, the `head` branch is human-pushed.
 7. HL4 eval scope: product API only, or also in-repo bench tasks?
 8. Reasoning levels: keep the Low/Medium/High presets mapped per
    provider, or expose raw budget/effort values?
 9. Strata: keep the OpenAI-compatible path as the default, and
    document the `/anthropic` endpoint mode as the alternative —
    confirm.
-10. Typed ports: keep `{{port}}` templates in parallel (recommended)?
-    `x-extract` JSON pointer (recommended) vs `{ports: {…}}` envelope?
-    `llm.prompt` typed output ports later? Pilot scope GitHub/Shortcut
-    only vs also email/caldav? Pins always shown vs collapsed?
+10. Typed ports — RESOLVED 2026-12-16 (landed `204eede` + `9ea4349`;
+     canonical record `docs/blueprints.md` « Typed ports »): `{{port}}`
+     templates kept in parallel, `x-extract` JSON pointer chosen, pins
+     always shown. Optional follow-ups (options, not decisions):
+     `llm.prompt` typed output ports; pilots beyond GitHub/Shortcut.
 11. X1: cross-session **message** search as follow-up (BM25 over
     `chat_messages`, recommended later-not-v1)? Auto-archive policy
     (out of v1)? Exclude archived sessions from `latest_for_user`
@@ -533,13 +494,14 @@ git history:
 | --- | --- | --- |
 | `1795942354379` tts-engine-alternatives | pillar B voice quality (§3.3) | annex — keeps requirements + full candidate table + risks |
 | `1796633920624` frontend-vue-typescript | §4.2 | annex — keeps target layout + binary prerequisites + code-volume/testing analysis |
-| `1796738091518` blueprints-typed-ports-tool-plugging | §2.5 | annex — keeps measured state anchors + test plan + risks |
-| `1797432465368` blueprints-typed-ports-impl | §2.5 / P1-3 | dedicated phased work plan — open |
+| `1796738091518` blueprints-typed-ports-tool-plugging | §2.5 (removed — landed) | deleted 2026-12-16 — implemented; the annex (measured anchors + test plan + risks) is recoverable from the git history |
+| `1797432465368` blueprints-typed-ports-impl | §2.5 / P1-3 (removed — landed) | deleted 2026-12-16 — implemented (phases 1–5: `204eede`, `9ea4349`); recoverable from the git history |
 | `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2) | deleted 2026-12-16 — implemented; the open D2 detail lives in §4.1/§3.3 |
 | `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H6) | deleted 2026-12-16 — implemented; the inventory + comparison table are recoverable from the git history |
 | `1797361165554` h2-at-mention-context-injection | — | pruned to the remaining flagged options + deferred decision |
 | `1797412478194` privacy-tiers-provider-cascade | §3.5 B6 / P1-5 | dedicated plan — open |
 | `1797412900000` nagent-bridge-removal | §4.3 / P2-5 | deleted 2026-12-16 — implemented; the inventory + cluster sequence are recoverable from the git history |
+| `1797437121000` factory-board-run-graph | §2.8 (HL11) / P2-8 | dedicated plan — open (proposed 2026-12-16, operator ranking pending) |
 | (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
 
 **H-numbering crosswalk** (the collision between the two older plans):

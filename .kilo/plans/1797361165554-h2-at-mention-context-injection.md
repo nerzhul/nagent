@@ -29,7 +29,8 @@ JetBrains / CLI parity stays out of scope (single-binary topology).
 
 ## 2. Deferred decision
 
-- **`@code` definition lookup** (consolidated plan §7-8) — the LLM
+- **`@code` definition lookup** (deferred — no longer a consolidated
+  §7 slot; this record is the decision of record) — the LLM
   already has `local_grep` + project maps. The picker's path
   completion is deferred with it (it needs a sandbox file-listing
   route); v1 ships the kind picker + free entry only.
