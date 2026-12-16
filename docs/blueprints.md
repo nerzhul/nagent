@@ -351,7 +351,7 @@ duplicate name answers 409.
 
 ```
 GET    /api/blueprints                          → {data: [blueprint…], count}
-POST   /api/blueprints                          → create {name, description, graph} → 201
+POST   /api/blueprints                          → create {name, description, graph, skills?} → 201
 GET    /api/blueprints/:name                    → one blueprint (graph included)
 PUT    /api/blueprints/:name                    → replace (re-validates the graph)
 DELETE /api/blueprints/:name                    → 204
@@ -381,6 +381,22 @@ GET    /api/runs/:run_id/artifacts/:name        → download one artifact (store
 GET    /api/runs/:run_id/approvals              → parked approvals of the run
 POST   /api/runs/:run_id/approvals/:id          → decide one ({decision})
 ```
+
+Runbook attachments (`skills`, consolidated plan §2.4 / P0-1): a
+blueprint can reference several of the caller's skills — the runbooks
+that document how to drive the graph, so they travel with the graph
+they belong to (migration `0044`, `blueprints.skills`, a JSON array of
+slugs). `POST` / `PUT /api/blueprints` accept an optional `skills`
+list; every entry must be a valid skill slug that exists for the
+caller, otherwise `400` (skills are invisible across users, so a
+foreign name is a plain "not found" — the whole save is rejected,
+nothing is attached). Entries are trimmed, duplicates dropped, order
+preserved, and capped at 32. An empty list or an absent field detaches
+all runbooks. The list is returned on the blueprint JSON and copied on
+duplicate. Deleting a referenced skill later leaves the reference
+dangling until the next save of that blueprint, which re-validates it.
+Skills are not part of the settings export, so the attachments are
+instance-local.
 
 Async runs + run log (plan 1797854400000, H6): with `"async_mode": true`
 in the body or `?async=1` on the POST, `POST /api/blueprints/:name/run`

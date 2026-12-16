@@ -19,6 +19,11 @@ pub const UNTRUSTED_CLOSE: &str = "\n</untrusted_input>";
 #[derive(Debug, Clone)]
 pub struct PortValue {
     pub text: String,
+    /// Typed payload carried by the edge (plan 1797432465368 phase
+    /// 1). Phase 2 wires the engine to populate it from the source
+    /// node's typed output; today every source produces its text as a
+    /// JSON string, so `value` mirrors `text`.
+    pub value: serde_json::Value,
     pub trusted: bool,
 }
 
@@ -179,10 +184,12 @@ mod tests {
         entries
             .iter()
             .map(|(k, v, t)| {
+                let text = v.to_string();
                 (
                     k.to_string(),
                     PortValue {
-                        text: v.to_string(),
+                        text: text.clone(),
+                        value: serde_json::Value::String(text),
                         trusted: *t,
                     },
                 )

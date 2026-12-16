@@ -2247,6 +2247,7 @@ mod blueprints {
             name: name.to_string(),
             description: format!("desc of {name}"),
             graph: r#"{"version":1,"nodes":[],"edges":[]}"#.to_string(),
+            skills: None,
         }
     }
 
@@ -2325,6 +2326,72 @@ mod blueprints {
                 .unwrap(),
             0
         );
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn skills_runbook_attachments_round_trip() {
+        // Consolidated plan §2.4 / P0-1: a blueprint can carry runbook
+        // attachments (a JSON array of skill slugs); NULL round-trips
+        // as `None` and an update can attach, replace or detach them.
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+
+        let mut req = bp("issue-to-pr");
+        req.skills = Some(r#"["dev-loop","review-checklist"]"#.to_string());
+        let created = db.for_user(alice).blueprints().create(req).await.unwrap();
+        assert_eq!(
+            created.skills.as_deref(),
+            Some(r#"["dev-loop","review-checklist"]"#)
+        );
+
+        let got = db
+            .for_user(alice)
+            .blueprints()
+            .get_by_id(created.id)
+            .await
+            .unwrap()
+            .expect("present");
+        assert_eq!(
+            got.skills.as_deref(),
+            Some(r#"["dev-loop","review-checklist"]"#)
+        );
+
+        let listed = db.for_user(alice).blueprints().list().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].skills.as_deref(),
+            Some(r#"["dev-loop","review-checklist"]"#)
+        );
+
+        // Replace: an update swaps the whole attachment list.
+        let mut replace = bp("issue-to-pr");
+        replace.skills = Some(r#"["dev-loop"]"#.to_string());
+        let updated = db
+            .for_user(alice)
+            .blueprints()
+            .update("issue-to-pr", replace)
+            .await
+            .unwrap()
+            .expect("updated");
+        assert_eq!(updated.skills.as_deref(), Some(r#"["dev-loop"]"#));
+
+        // Detach: an update without the attachments clears them.
+        let mut detach = bp("issue-to-pr");
+        detach.skills = None;
+        let updated = db
+            .for_user(alice)
+            .blueprints()
+            .update("issue-to-pr", detach)
+            .await
+            .unwrap()
+            .expect("updated");
+        assert_eq!(updated.skills, None);
     }
 
     #[cfg(feature = "db-sqlite")]
@@ -2787,6 +2854,7 @@ mod sandboxes {
                 name: "pipe".to_string(),
                 description: "d".to_string(),
                 graph: r#"{"version":1,"nodes":[],"edges":[]}"#.to_string(),
+                skills: None,
             })
             .await
             .unwrap();

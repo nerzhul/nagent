@@ -346,6 +346,184 @@ async fn blueprints_crud_conflict_and_validation() {
 }
 
 #[tokio::test]
+async fn blueprint_skills_ref_lifecycle() {
+    // Consolidated plan §2.4 / P0-1: a blueprint can attach several
+    // of the caller's skills as runbooks (an ordered list). The list
+    // is validated entry by entry at save time (valid slug + exists
+    // for the caller), deduplicated, capped, surfaced on the blueprint
+    // JSON, and copied on duplicate.
+    let (h, store, user) = boot("bp_skills").await;
+
+    for name in ["dev-loop", "review-checklist"] {
+        store
+            .for_user(user)
+            .skills()
+            .create(nagent_db::NewSkill {
+                name: name.to_string(),
+                description: format!("runbook {name}"),
+                body: "# runbook".to_string(),
+                enabled: true,
+                position: 0,
+            })
+            .await
+            .unwrap();
+    }
+
+    // Attach several runbooks at creation; the order is preserved.
+    let mut body = bp_body("issue-to-pr", text_graph("story"));
+    body["skills"] = serde_json::json!(["dev-loop", "review-checklist"]);
+    let (status, body) = call(&h, "POST", "/api/blueprints", Some(body), Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        body["skills"],
+        serde_json::json!(["dev-loop", "review-checklist"])
+    );
+
+    // The list is visible on GET and copied on duplicate.
+    let (status, body) = call(
+        &h,
+        "GET",
+        "/api/blueprints/issue-to-pr",
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["skills"],
+        serde_json::json!(["dev-loop", "review-checklist"])
+    );
+
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints/issue-to-pr/duplicate",
+        Some(serde_json::json!({ "name": "issue-to-pr-2" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        body["skills"],
+        serde_json::json!(["dev-loop", "review-checklist"])
+    );
+
+    // Duplicates are dropped, attachment order kept.
+    let mut dup_entries = bp_body("deduped", text_graph("x"));
+    dup_entries["skills"] = serde_json::json!(["dev-loop", "review-checklist", "dev-loop"]);
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(dup_entries),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        body["skills"],
+        serde_json::json!(["dev-loop", "review-checklist"])
+    );
+
+    // An unknown entry rejects the whole save (nothing is attached).
+    let mut unknown = bp_body("other", text_graph("x"));
+    unknown["skills"] = serde_json::json!(["dev-loop", "nope"]);
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(unknown),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.to_string().contains("not found"), "{body}");
+
+    // An invalid-slug entry rejects the whole save.
+    let mut bad_slug = bp_body("other", text_graph("x"));
+    bad_slug["skills"] = serde_json::json!(["Bad Name"]);
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bad_slug),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // More than the cap is rejected.
+    let mut over_cap = bp_body("other", text_graph("x"));
+    over_cap["skills"] = serde_json::json!(
+        (0..33)
+            .map(|i| format!("skill-{i}"))
+            .collect::<Vec<String>>()
+    );
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(over_cap),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.to_string().contains("at most 32"), "{body}");
+
+    // Detach via update (empty list clears the attachments).
+    let mut detach = bp_body("issue-to-pr", text_graph("story"));
+    detach["skills"] = serde_json::json!([]);
+    let (status, body) = call(
+        &h,
+        "PUT",
+        "/api/blueprints/issue-to-pr",
+        Some(detach),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["skills"], serde_json::Value::Null);
+
+    // A skill owned by another user stays invisible: the reference
+    // must not resolve across users (the caller has no `foreign-only`
+    // skill of their own).
+    let other = store
+        .admin()
+        .users
+        .create("other-skill@example.com", "Other", "local", Some(b"h"))
+        .await
+        .unwrap();
+    store
+        .for_user(other)
+        .skills()
+        .create(nagent_db::NewSkill {
+            name: "foreign-only".to_string(),
+            description: "foreign runbook".to_string(),
+            body: "# runbook".to_string(),
+            enabled: true,
+            position: 0,
+        })
+        .await
+        .unwrap();
+    let mut foreign = bp_body("theirs", text_graph("x"));
+    foreign["skills"] = serde_json::json!(["foreign-only"]);
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(foreign),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a foreign skill must not be referenceable: {body}"
+    );
+    assert!(body.to_string().contains("not found"), "{body}");
+}
+
+#[tokio::test]
 async fn node_types_meta_lists_v1_plus_l2_types() {
     let (h, _store, _user) = boot("bp_meta").await;
     let (status, body) = call(

@@ -374,6 +374,7 @@ fn row_to_blueprint_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<BlueprintRow
         name: row.try_get("name")?,
         description: row.try_get("description")?,
         graph: row.try_get("graph")?,
+        skills: row.try_get::<Option<String>, _>("skills")?,
         position: row.try_get::<i64, _>("position")?,
         created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
         updated_at: parse_rfc3339(&row.try_get::<String, _>("updated_at")?),
@@ -387,6 +388,7 @@ fn row_to_blueprint_pg(row: &sqlx::postgres::PgRow) -> Result<BlueprintRow, Erro
         name: row.try_get("name")?,
         description: row.try_get("description")?,
         graph: row.try_get("graph")?,
+        skills: row.try_get::<Option<String>, _>("skills")?,
         position: row.try_get::<i64, _>("position")?,
         created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
         updated_at: parse_rfc3339(&row.try_get::<String, _>("updated_at")?),
@@ -521,7 +523,7 @@ pub(crate) mod sqlite {
 
         pub async fn list(&self, user_id: Uuid) -> Result<Vec<BlueprintRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, name, description, graph, position, created_at, updated_at FROM blueprints \
+                "SELECT id, name, description, graph, skills, position, created_at, updated_at FROM blueprints \
                  WHERE user_id = ? ORDER BY position ASC, created_at ASC",
             )
             .bind(user_id.to_string())
@@ -532,7 +534,7 @@ pub(crate) mod sqlite {
 
         pub async fn get(&self, user_id: Uuid, name: &str) -> Result<Option<BlueprintRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, name, description, graph, position, created_at, updated_at FROM blueprints \
+                "SELECT id, name, description, graph, skills, position, created_at, updated_at FROM blueprints \
                  WHERE user_id = ? AND name = ?",
             )
             .bind(user_id.to_string())
@@ -548,7 +550,7 @@ pub(crate) mod sqlite {
             id: Uuid,
         ) -> Result<Option<BlueprintRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, name, description, graph, position, created_at, updated_at FROM blueprints \
+                "SELECT id, name, description, graph, skills, position, created_at, updated_at FROM blueprints \
                  WHERE user_id = ? AND id = ?",
             )
             .bind(user_id.to_string())
@@ -574,14 +576,15 @@ pub(crate) mod sqlite {
         ) -> Result<BlueprintRow, Error> {
             let id = Uuid::new_v4();
             let res = sqlx::query(
-                "INSERT INTO blueprints (id, user_id, name, description, graph, position) \
-                 VALUES (?, ?, ?, ?, ?, COALESCE((SELECT MAX(position) + 1 FROM blueprints WHERE user_id = ?), 0))",
+                "INSERT INTO blueprints (id, user_id, name, description, graph, skills, position) \
+                 VALUES (?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(position) + 1 FROM blueprints WHERE user_id = ?), 0))",
             )
             .bind(id.to_string())
             .bind(user_id.to_string())
             .bind(&req.name)
             .bind(&req.description)
             .bind(&req.graph)
+            .bind(req.skills.as_deref())
             .bind(user_id.to_string())
             .execute(&self.pool)
             .await
@@ -604,12 +607,13 @@ pub(crate) mod sqlite {
             req: NewBlueprint,
         ) -> Result<Option<BlueprintRow>, Error> {
             let res = sqlx::query(
-                "UPDATE blueprints SET name = ?, description = ?, graph = ?, updated_at = CURRENT_TIMESTAMP \
+                "UPDATE blueprints SET name = ?, description = ?, graph = ?, skills = ?, updated_at = CURRENT_TIMESTAMP \
                  WHERE user_id = ? AND name = ?",
             )
             .bind(&req.name)
             .bind(&req.description)
             .bind(&req.graph)
+            .bind(req.skills.as_deref())
             .bind(user_id.to_string())
             .bind(name)
             .execute(&self.pool)
@@ -920,7 +924,7 @@ pub(crate) mod postgres {
 
         pub async fn list(&self, user_id: Uuid) -> Result<Vec<BlueprintRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, name, description, graph, position, created_at, updated_at FROM blueprints \
+                "SELECT id, name, description, graph, skills, position, created_at, updated_at FROM blueprints \
                  WHERE user_id = $1 ORDER BY position ASC, created_at ASC",
             )
             .bind(user_id.to_string())
@@ -931,7 +935,7 @@ pub(crate) mod postgres {
 
         pub async fn get(&self, user_id: Uuid, name: &str) -> Result<Option<BlueprintRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, name, description, graph, position, created_at, updated_at FROM blueprints \
+                "SELECT id, name, description, graph, skills, position, created_at, updated_at FROM blueprints \
                  WHERE user_id = $1 AND name = $2",
             )
             .bind(user_id.to_string())
@@ -947,7 +951,7 @@ pub(crate) mod postgres {
             id: Uuid,
         ) -> Result<Option<BlueprintRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, name, description, graph, position, created_at, updated_at FROM blueprints \
+                "SELECT id, name, description, graph, skills, position, created_at, updated_at FROM blueprints \
                  WHERE user_id = $1 AND id = $2",
             )
             .bind(user_id.to_string())
@@ -973,14 +977,15 @@ pub(crate) mod postgres {
         ) -> Result<BlueprintRow, Error> {
             let id = Uuid::new_v4();
             let res = sqlx::query(
-                "INSERT INTO blueprints (id, user_id, name, description, graph, position) \
-                 VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT MAX(position) + 1 FROM blueprints WHERE user_id = $6), 0))",
+                "INSERT INTO blueprints (id, user_id, name, description, graph, skills, position) \
+                 VALUES ($1, $2, $3, $4, $5, $6, COALESCE((SELECT MAX(position) + 1 FROM blueprints WHERE user_id = $7), 0))",
             )
             .bind(id.to_string())
             .bind(user_id.to_string())
             .bind(&req.name)
             .bind(&req.description)
             .bind(&req.graph)
+            .bind(req.skills.as_deref())
             .bind(user_id.to_string())
             .execute(&self.pool)
             .await
@@ -1003,12 +1008,13 @@ pub(crate) mod postgres {
             req: NewBlueprint,
         ) -> Result<Option<BlueprintRow>, Error> {
             let res = sqlx::query(
-                "UPDATE blueprints SET name = $1, description = $2, graph = $3, updated_at = CURRENT_TIMESTAMP \
-                 WHERE user_id = $4 AND name = $5",
+                "UPDATE blueprints SET name = $1, description = $2, graph = $3, skills = $4, updated_at = CURRENT_TIMESTAMP \
+                 WHERE user_id = $5 AND name = $6",
             )
             .bind(&req.name)
             .bind(&req.description)
             .bind(&req.graph)
+            .bind(req.skills.as_deref())
             .bind(user_id.to_string())
             .bind(name)
             .execute(&self.pool)

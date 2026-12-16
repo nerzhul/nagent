@@ -70,12 +70,58 @@ pub enum NodeCategory {
     Output,
 }
 
+/// Type carried by a typed port (plan 1797432465368 phase 1). Every
+/// port is `Text` until a descriptor declares otherwise; `Number` /
+/// `Bool` / `Json` let a tool arg receive a real JSON value across an
+/// edge instead of the stringified `{{port}}` template result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PortType {
+    Text,
+    Number,
+    Bool,
+    Json,
+}
+
+impl PortType {
+    /// Stable lowercase name — the wire format and the string used in
+    /// validation error messages.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PortType::Text => "text",
+            PortType::Number => "number",
+            PortType::Bool => "bool",
+            PortType::Json => "json",
+        }
+    }
+}
+
+/// One declared named output port of a node (plan 1797432465368
+/// phase 1). The legacy `out` port stays implicit (always the text
+/// channel) and is never declared here; `output_ports` adds typed
+/// ports on top of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortSpec {
+    pub name: String,
+    pub ty: PortType,
+}
+
 #[derive(Debug, Clone)]
 pub struct NodeDescriptor {
     pub type_id: String,
     pub category: NodeCategory,
     /// Accepted input port names. Empty for input nodes.
     pub input_ports: Vec<String>,
+    /// Typed input ports (plan 1797432465368 phase 1): declared port
+    /// name → type. Empty = today's behavior (every input port is
+    /// `Text`). A port declared here is a valid edge target even when
+    /// absent from `input_ports`.
+    pub input_port_types: Vec<(String, PortType)>,
+    /// Typed named output ports (plan 1797432465368 phase 1). Empty =
+    /// today's behavior: the single implicit `out: Text` port. The
+    /// `out` name stays reserved for the text channel and is always a
+    /// valid source while `has_output` is true.
+    pub output_ports: Vec<PortSpec>,
     pub has_output: bool,
     /// One-line description for the palette (kept short — the editor
     /// clamps it to two lines).
@@ -95,6 +141,8 @@ pub fn core_descriptors() -> Vec<NodeDescriptor> {
             type_id: "input.text".into(),
             category: NodeCategory::Input,
             input_ports: vec![],
+            input_port_types: vec![],
+            output_ports: vec![],
             has_output: true,
             hint: "Constant text; overridable per run (task parameters)".into(),
             schema: None,
@@ -103,6 +151,8 @@ pub fn core_descriptors() -> Vec<NodeDescriptor> {
             type_id: "llm.prompt".into(),
             category: NodeCategory::Llm,
             input_ports: vec!["input".into()],
+            input_port_types: vec![],
+            output_ports: vec![],
             has_output: true,
             hint:
                 "Send a prompt template to a model; {{port}} placeholders inject upstream outputs"
@@ -113,6 +163,8 @@ pub fn core_descriptors() -> Vec<NodeDescriptor> {
             type_id: "output.text".into(),
             category: NodeCategory::Output,
             input_ports: vec!["in".into()],
+            input_port_types: vec![],
+            output_ports: vec![],
             has_output: false,
             hint: "Terminal text output of the pipeline".into(),
             schema: None,
@@ -149,5 +201,50 @@ impl Graph {
 
     pub fn outgoing(&self, node_id: &str) -> Vec<&Edge> {
         self.edges.iter().filter(|e| e.from == node_id).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn port_type_wire_names_are_lowercase() {
+        // The wire format is pinned: editor / config JSON uses the
+        // lowercase names, and validation errors print the same ones.
+        for (ty, name) in [
+            (PortType::Text, "text"),
+            (PortType::Number, "number"),
+            (PortType::Bool, "bool"),
+            (PortType::Json, "json"),
+        ] {
+            assert_eq!(ty.as_str(), name);
+            let encoded = serde_json::to_string(&ty).unwrap();
+            assert_eq!(encoded, format!("\"{name}\""));
+            let decoded: PortType = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, ty);
+        }
+    }
+
+    #[test]
+    fn port_spec_round_trips() {
+        let spec = PortSpec {
+            name: "number".into(),
+            ty: PortType::Number,
+        };
+        let encoded = serde_json::to_string(&spec).unwrap();
+        assert_eq!(encoded, r#"{"name":"number","ty":"number"}"#);
+        let decoded: PortSpec = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, spec);
+    }
+
+    #[test]
+    fn core_descriptors_declare_no_typed_ports() {
+        // Legacy behavior: every core descriptor keeps the implicit
+        // `out: Text` output and untyped input ports.
+        for d in core_descriptors() {
+            assert!(d.input_port_types.is_empty(), "{}", d.type_id);
+            assert!(d.output_ports.is_empty(), "{}", d.type_id);
+        }
     }
 }

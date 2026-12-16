@@ -43,6 +43,7 @@ use crate::blueprints::BlueprintsState;
 const MAX_NAME_LEN: usize = 41;
 const MAX_DESCRIPTION_BYTES: usize = 512;
 const MAX_PARAMS_BYTES: usize = 64 * 1024;
+const MAX_BLUEPRINT_SKILLS: usize = 32;
 
 fn is_valid_name(name: &str) -> bool {
     let len = name.len();
@@ -100,10 +101,20 @@ pub struct BlueprintBody {
     #[serde(default)]
     pub description: String,
     pub graph: Value,
+    /// Runbook attachments (consolidated plan §2.4 / P0-1): the slugs
+    /// of the caller's skills documenting how to drive this graph, in
+    /// attachment order. Absent / empty = no runbook; every entry must
+    /// be a valid skill slug that exists for the caller (400
+    /// otherwise). Duplicates are dropped; at most
+    /// [`MAX_BLUEPRINT_SKILLS`] entries.
+    #[serde(default)]
+    pub skills: Option<Vec<String>>,
 }
 
-fn validate_blueprint_body(
+async fn validate_blueprint_body(
     bp: &BlueprintsState,
+    store: &nagent_db::Db,
+    user_id: uuid::Uuid,
     body: &BlueprintBody,
 ) -> Result<NewBlueprint, AuthError> {
     let name = body.name.trim();
@@ -128,10 +139,60 @@ fn validate_blueprint_body(
         )));
     }
     parse_and_validate_graph(bp, &graph_raw)?;
+    // Runbook attachments: every referenced skill must belong to the
+    // caller (a foreign or missing name is a 400, never a leak — the
+    // skills surface is invisible across users). Deleting a skill
+    // later leaves the reference dangling until the next save.
+    let skills = match body.skills.as_deref() {
+        None | Some([]) => None,
+        Some(list) => {
+            if list.len() > MAX_BLUEPRINT_SKILLS {
+                return Err(AuthError::BadRequest(format!(
+                    "`skills` must have at most {MAX_BLUEPRINT_SKILLS} entries"
+                )));
+            }
+            // Normalize: trim each entry, drop duplicates, keep the
+            // attachment order.
+            let mut normalized: Vec<String> = Vec::with_capacity(list.len());
+            for raw in list {
+                let entry = raw.trim();
+                if !nagent_db::skills::is_valid_skill_name(entry) {
+                    return Err(AuthError::BadRequest(
+                        "`skills` entries must be skill slugs: 1-41 chars, starting with a \
+                         lowercase letter or digit, then lowercase letters, digits, `-` or `_`"
+                            .into(),
+                    ));
+                }
+                if !normalized.iter().any(|existing| existing == entry) {
+                    normalized.push(entry.to_string());
+                }
+            }
+            for entry in &normalized {
+                let exists = store
+                    .for_user(user_id)
+                    .skills()
+                    .get(entry)
+                    .await
+                    .map_err(AuthError::from)?
+                    .is_some();
+                if !exists {
+                    return Err(AuthError::BadRequest(format!(
+                        "`skill` `{entry}` not found — create the skill first, or send an \
+                         empty `skills` list to detach the runbooks"
+                    )));
+                }
+            }
+            Some(
+                serde_json::to_string(&normalized)
+                    .map_err(|e| AuthError::Internal(format!("skills encode: {e}")))?,
+            )
+        }
+    };
     Ok(NewBlueprint {
         name: name.to_string(),
         description: body.description.trim().to_string(),
         graph: graph_raw,
+        skills,
     })
 }
 
@@ -142,6 +203,10 @@ fn blueprint_to_json(b: &nagent_db::BlueprintRow) -> Value {
         "name": b.name,
         "description": b.description,
         "graph": graph,
+        "skills": b
+            .skills
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok()),
         "position": b.position,
         "created_at": b.created_at.to_rfc3339(),
         "updated_at": b.updated_at.to_rfc3339(),
@@ -171,8 +236,8 @@ pub async fn create_blueprint_handler(
 ) -> Result<Response, AuthError> {
     check_csrf(&headers, &user)?;
     let bp = blueprints_state(&state)?;
-    let req = validate_blueprint_body(bp, &body)?;
     let store = auth_store(&state)?;
+    let req = validate_blueprint_body(bp, &store, user.id, &body).await?;
     let created = store
         .for_user(user.id)
         .blueprints()
@@ -213,8 +278,8 @@ pub async fn update_blueprint_handler(
 ) -> Result<Response, AuthError> {
     check_csrf(&headers, &user)?;
     let bp = blueprints_state(&state)?;
-    let req = validate_blueprint_body(bp, &body)?;
     let store = auth_store(&state)?;
+    let req = validate_blueprint_body(bp, &store, user.id, &body).await?;
     let old = store
         .for_user(user.id)
         .blueprints()
@@ -321,6 +386,7 @@ pub async fn duplicate_blueprint_handler(
             name: name.to_string(),
             description: src.description.clone(),
             graph: src.graph.clone(),
+            skills: src.skills.clone(),
         })
         .await
         .map_err(AuthError::from)?;
@@ -2398,8 +2464,9 @@ pub async fn install_template_handler(
         name: name.to_string(),
         description: template.description.to_string(),
         graph: graph.clone(),
+        skills: None,
     };
-    let req = validate_blueprint_body(bp, &body)?;
+    let req = validate_blueprint_body(bp, &store, user.id, &body).await?;
     let created_bp = store
         .for_user(user.id)
         .blueprints()

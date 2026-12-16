@@ -381,6 +381,13 @@ pub struct BlueprintRow {
     /// JSON text: `{version, nodes[], edges[]}` (validated by
     /// `nagent-blueprints` before it reaches the repository).
     pub graph: String,
+    /// JSON array of skill slugs attached as this graph's runbooks
+    /// (consolidated plan §2.4 / P0-1, migration 0044); `None` or
+    /// `[]` = no runbook attached. Array order is the attachment
+    /// order. Validated against the caller's skills at save time; a
+    /// deleted skill leaves the reference dangling until the next
+    /// save.
+    pub skills: Option<String>,
     pub position: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -391,6 +398,9 @@ pub struct NewBlueprint {
     pub name: String,
     pub description: String,
     pub graph: String,
+    /// Runbook attachments — JSON array of skill slugs (see
+    /// [`BlueprintRow::skills`]); `None` = no runbook.
+    pub skills: Option<String>,
 }
 
 /// One row of the `tasks` table: a named reference to a blueprint.

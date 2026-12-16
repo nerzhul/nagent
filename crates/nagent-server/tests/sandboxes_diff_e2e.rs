@@ -269,6 +269,7 @@ async fn create_run(h: &Harness, sandbox_id: Option<Uuid>) -> (String, Uuid) {
             name: format!("bp-{}", &Uuid::new_v4().simple().to_string()[..8]),
             description: "diff e2e".into(),
             graph: "{}".into(),
+            skills: None,
         })
         .await
         .expect("create blueprint");

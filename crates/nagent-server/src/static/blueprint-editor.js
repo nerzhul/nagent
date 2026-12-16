@@ -858,7 +858,12 @@ export const blueprintEditor = (function () {
     try {
       const updated = await apiFetch(`${BASE_PATH}/${encodeURIComponent(bp.name)}`, {
         method: "PUT",
-        body: { name: bp.name, description: bp.description || "", graph: serializeGraph() },
+        body: {
+          name: bp.name,
+          description: bp.description || "",
+          graph: serializeGraph(),
+          skills: bp.skills || null,
+        },
       });
       bp = updated;
       markClean();

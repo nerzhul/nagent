@@ -394,10 +394,16 @@ fn collect_ports(
                             || n.type_.starts_with("tool.")
                     })
                     .unwrap_or(false);
+                // Phase 1 of the typed-ports plan: `value` mirrors the
+                // text until phase 2 lets a source node expose typed
+                // outputs; every edge carries its text as a JSON
+                // string for now.
+                let text = src.text.clone();
                 ports.insert(
                     port.clone(),
                     PortValue {
-                        text: src.text.clone(),
+                        value: Value::String(text.clone()),
+                        text,
                         trusted,
                     },
                 );
@@ -488,6 +494,8 @@ mod tests {
                 type_id: "input.demo".into(),
                 category: NodeCategory::Input,
                 input_ports: vec![],
+                input_port_types: vec![],
+                output_ports: vec![],
                 has_output: true,
                 hint: "demo".into(),
                 schema: None,
@@ -782,6 +790,8 @@ mod tests {
                 type_id: "tool.demo_tool".into(),
                 category: NodeCategory::Tool,
                 input_ports: vec!["input".into()],
+                input_port_types: vec![],
+                output_ports: vec![],
                 has_output: true,
                 hint: "demo tool".into(),
                 schema: Some(json!({

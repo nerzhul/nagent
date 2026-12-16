@@ -112,7 +112,7 @@ Graph-ify `issue-to-pr`: a `[blueprints]`-level skill reference so a
 runbook can be attached to a graph. This is the full autonomous dev
 loop behind the human checkpoints of HL1/HL5.
 
-### 2.5 Blueprint typed ports (plan `1796738091518`, phases 1–5, M)
+### 2.5 Blueprint typed ports (design annex `1796738091518`; detailed phased work plan `1797432465368`)
 
 Let users plug tools together with **typed** values: a tool that finds
 a PR number exposes it as an output port; drag an edge onto the
@@ -386,7 +386,7 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | --- | --- | --- | --- | --- |
 | **P0-1** | Dev loop v1: HL1 + HL2 scoped grants + `[blueprints]` skill ref + per-task `auto_create_draft_pr` (§2.3–2.4) | A | The harness working end-to-end in dev, behind human checkpoints | L |
 | **P1-2** | HL5 checkpoint UI + HL3 run observability (§2.3) | A | Make runs legible and approvable in dev | M + S–M |
-| **P1-3** | Blueprint typed ports, phases 1–4 (§2.5) | A | Plug tools together with typed values; powers the dev-loop graphs | M |
+| **P1-3** | Blueprint typed ports — work plan `.kilo/plans/1797432465368-blueprints-typed-ports-impl.md` (§2.5) | A | Plug tools together with typed values; powers the dev-loop graphs | M |
 | **P1-4** | Webhook→runs drain + polling monitors + schedules in settings export (§2.6) | A/B | Autonomy beyond the daily loop | M |
 | **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
 | **P1-6** | HL6 spec-first loop (§2.7) | A | Structured intake → approved spec → plan → tasks, each gate human | M–L |
@@ -534,6 +534,7 @@ git history:
 | `1795942354379` tts-engine-alternatives | pillar B voice quality (§3.3) | annex — keeps requirements + full candidate table + risks |
 | `1796633920624` frontend-vue-typescript | §4.2 | annex — keeps target layout + binary prerequisites + code-volume/testing analysis |
 | `1796738091518` blueprints-typed-ports-tool-plugging | §2.5 | annex — keeps measured state anchors + test plan + risks |
+| `1797432465368` blueprints-typed-ports-impl | §2.5 / P1-3 | dedicated phased work plan — open |
 | `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2) | deleted 2026-12-16 — implemented; the open D2 detail lives in §4.1/§3.3 |
 | `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H6) | deleted 2026-12-16 — implemented; the inventory + comparison table are recoverable from the git history |
 | `1797361165554` h2-at-mention-context-injection | — | pruned to the remaining flagged options + deferred decision |

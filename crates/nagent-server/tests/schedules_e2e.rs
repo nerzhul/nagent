@@ -791,6 +791,7 @@ async fn scheduled_task_rejects_non_allowlisted_tool_node() {
             name: "ghost".to_string(),
             description: "tool graph saved under a different allowlist".to_string(),
             graph: tool_graph().to_string(),
+            skills: None,
         })
         .await
         .expect("insert blueprint");

@@ -514,7 +514,13 @@ tables (migration `0020`; the old `saved_prompts` table and its
 added in migration `0025`, plan 1796759253278 — resolved at run time
 by `resolve_task_run` with an ownership check, precedence **task >
 chat session > none**, and threaded into the per-run `UserContext`
-(`blueprints/runtime.rs::user_ctx`) exactly like the chat path):
+(`blueprints/runtime.rs::user_ctx`) exactly like the chat path; the
+optional `blueprints.skills` column attaching the caller's skills as
+the graph's runbooks — a JSON array of slugs, every entry validated
+against the caller's skills at save time (foreign or missing names are
+a plain 400, duplicates dropped, max 32 entries), copied on duplicate,
+instance-local because skills are not part of the settings export —
+was added in migration `0044`, consolidated plan §2.4 / P0-1):
 `GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/:name`,
 `POST …/duplicate`, `GET /api/blueprints/meta/node-types` (each
 `tool.*` descriptor carries the agent's `parameters_schema` as
