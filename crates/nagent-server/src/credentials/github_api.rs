@@ -1381,7 +1381,7 @@ pub fn build_github_api_router(state: Arc<crate::AppState>) -> axum::Router<Arc<
         return axum::Router::new();
     }
     let store = auth.store.clone();
-    let cfg: nagent_github::GithubConfig = state.config.agents.github.clone().into();
+    let cfg: nagent_github::GithubConfig = state.config.agents.github.clone();
     let http = rest::client(&rest::RestConfig {
         connect_timeout_ms: 30_000,
         max_connections_per_host: 8,
@@ -1393,7 +1393,7 @@ pub fn build_github_api_router(state: Arc<crate::AppState>) -> axum::Router<Arc<
     // config is always present in the config layer — when the
     // `shortcut` vault service has no token, the handler just reports
     // `configured: false`.
-    let shortcut_cfg: nagent_shortcut::ShortcutConfig = state.config.agents.shortcut.clone().into();
+    let shortcut_cfg: nagent_shortcut::ShortcutConfig = state.config.agents.shortcut.clone();
     let shortcut_http = rest::client(&rest::RestConfig {
         connect_timeout_ms: 30_000,
         max_connections_per_host: 8,

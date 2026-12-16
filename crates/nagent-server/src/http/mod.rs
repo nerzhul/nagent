@@ -241,7 +241,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             crate::credentials::routes::build_protected_credentials_router(state.clone());
         // Plan 1790963194218: the CalDAV setup-only probe
         // endpoint is mounted in its own router so the
-        // generic `ProbeState<CalDavConfig>` newtype does
+        // generic `ProbeState<CalDavAgentConfig>` newtype does
         // not have to live inside the credentials router's
         // `CredentialState` (a per-feature field on a
         // shared struct would be a code smell — see

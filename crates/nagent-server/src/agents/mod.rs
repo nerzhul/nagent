@@ -14,7 +14,7 @@
 //!   [`crate::documents::DocumentStore`] + the chat-session
 //!   binding, so the `read_document` agent can stay in
 //!   `nagent-agents` without reaching into the DB.
-//! - Provides the [`AgentRegistryFactory`] helper that the boot
+//! - Provides the [`build_registry`] helper that the boot
 //!   path calls to wire the registry given a `Config` +
 //!   `DocumentStore` + `ChatSessions`. The static factory table
 //!   lives on `nagent-agents::AgentRegistry::from_config`; this
@@ -697,33 +697,38 @@ pub fn build_registry(
     credentials_key: Option<Arc<CredentialsKey>>,
     todo_store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
 ) -> AgentRegistry {
-    // Plan 4.C: the plain per-agent *Config structs moved to
-    // `nagent-agents`; the server-side `AgentConfig` owns the
-    // `from_env_with_toml` parser and feeds the sub-configs to
-    // `AgentRegistry::from_config` after a straight field-by-field
-    // conversion (the runtime structs are deliberately identical
-    // in shape so the conversion is a plain `clone()`).
+    // Plan 4.C + config-unification plan 1797412730173: the plain
+    // per-agent *Config structs live in `nagent-agents`; the
+    // server-side `config::agents` module owns the env/TOML
+    // parsers, which fill those structs directly (no mirror
+    // structs, no conversion glue), and `AgentRegistry::from_config`
+    // consumes them as-is.
     let cfgs = nagent_agents::AgentConfigs {
-        web_fetch: cfg.web_fetch.clone().into(),
-        weather: cfg.weather.clone().into(),
-        unit_convert: cfg.unit_convert.clone().into(),
-        wikipedia: cfg.wikipedia.clone().into(),
-        dictionary: cfg.dictionary.clone().into(),
-        stock: cfg.stock.clone().into(),
+        web_fetch: cfg.web_fetch.clone(),
+        weather: cfg.weather.clone(),
+        unit_convert: cfg.unit_convert.clone(),
+        wikipedia: cfg.wikipedia.clone(),
+        dictionary: cfg.dictionary.clone(),
+        stock: cfg.stock.clone(),
         calculate: Default::default(),
         datetime: Default::default(),
-        read_document: cfg.read_document.clone().into(),
-        caldav: cfg.caldav.clone().into(),
-        x_timeline: cfg.x_timeline.clone().into(),
-        memory: cfg.memory.clone().into(),
-        skills: cfg.skills.clone().into(),
-        email: cfg.email.clone().into(),
-        github: cfg.github.clone().into(),
-        shortcut: cfg.shortcut.clone().into(),
-        local_fs: cfg.local_fs.clone().into(),
-        local_exec: cfg.local_exec.clone().into(),
+        read_document: cfg.read_document.clone(),
+        caldav: cfg.caldav.clone(),
+        x_timeline: cfg.x_timeline.clone(),
+        memory: cfg.memory.clone(),
+        // Only the master switch crosses the crate boundary; the
+        // byte/count caps are enforced server-side by the
+        // `SkillSource` adapter over the `skills` table.
+        skills: nagent_agents::SkillsAgentConfig {
+            enabled: cfg.skills.enabled,
+        },
+        email: cfg.email.agent.clone(),
+        github: cfg.github.clone(),
+        shortcut: cfg.shortcut.clone(),
+        local_fs: cfg.local_fs.clone(),
+        local_exec: cfg.local_exec.clone(),
         sandboxes: cfg.sandboxes.clone(),
-        mcp: cfg.mcp.clone().into(),
+        mcp: cfg.mcp.clone(),
         // Plan 1791317253718: the `search_tools` meta-agent has
         // its own per-feature knob (`default_top_k`); the v1
         // server-side config does not surface it — `default()` is
@@ -842,232 +847,4 @@ pub fn build_registry(
         );
     }
     registry
-}
-
-// The server-side runtime structs are deliberately identical in shape
-// to the agents crate's plain structs; the `From` impls below let
-// `build_registry` convert the lot with a single `.into()` per field.
-// When the shape diverges (e.g. a new knob the agents crate does
-// not need), the `From` impl picks the safe default.
-
-impl From<crate::config::WebFetchConfig> for nagent_agents::WebFetchAgentConfig {
-    fn from(c: crate::config::WebFetchConfig) -> Self {
-        Self {
-            allow_public: c.allow_public,
-            allowlist: c.allowlist,
-            max_bytes: c.max_bytes,
-            timeout_ms: c.timeout_ms,
-            user_agent: c.user_agent,
-        }
-    }
-}
-
-impl From<crate::config::WeatherConfig> for nagent_agents::WeatherAgentConfig {
-    fn from(c: crate::config::WeatherConfig) -> Self {
-        Self {
-            api_key: c.api_key,
-            timeout_ms: c.timeout_ms,
-            base_url: c.base_url,
-        }
-    }
-}
-
-impl From<crate::config::UnitConvertConfig> for nagent_agents::UnitConvertAgentConfig {
-    fn from(c: crate::config::UnitConvertConfig) -> Self {
-        Self {
-            timeout_ms: c.timeout_ms,
-        }
-    }
-}
-
-impl From<crate::config::WikipediaConfig> for nagent_agents::WikipediaAgentConfig {
-    fn from(c: crate::config::WikipediaConfig) -> Self {
-        Self {
-            timeout_ms: c.timeout_ms,
-            base_url: c.base_url,
-            user_agent: c.user_agent,
-        }
-    }
-}
-
-impl From<crate::config::DictionaryConfig> for nagent_agents::DictionaryAgentConfig {
-    fn from(c: crate::config::DictionaryConfig) -> Self {
-        Self {
-            timeout_ms: c.timeout_ms,
-            base_url: c.base_url,
-        }
-    }
-}
-
-impl From<crate::config::StockConfig> for nagent_agents::StockAgentConfig {
-    fn from(c: crate::config::StockConfig) -> Self {
-        Self {
-            timeout_ms: c.timeout_ms,
-            api_key: c.api_key,
-            base_url: c.base_url,
-            requests_per_minute: c.requests_per_minute,
-        }
-    }
-}
-
-impl From<crate::config::ReadDocumentConfig> for nagent_agents::ReadDocumentAgentConfig {
-    fn from(c: crate::config::ReadDocumentConfig) -> Self {
-        Self {
-            timeout_ms: c.timeout_ms,
-            max_extracted_chars: c.max_extracted_chars,
-            max_pages_per_call: c.max_pages_per_call,
-            max_page_chars_per_call: c.max_page_chars_per_call,
-        }
-    }
-}
-
-impl From<crate::config::agents::CalDavConfig> for nagent_agents::CalDavAgentConfig {
-    fn from(c: crate::config::agents::CalDavConfig) -> Self {
-        Self {
-            timeout_ms: c.timeout_ms,
-            allowlist: c.allowlist,
-            max_events: c.max_events,
-            max_body_bytes: c.max_body_bytes,
-        }
-    }
-}
-
-impl From<crate::config::agents::XTimelineConfig> for nagent_agents::XTimelineAgentConfig {
-    fn from(c: crate::config::agents::XTimelineConfig) -> Self {
-        Self {
-            timeout_ms: c.timeout_ms,
-            max_posts: c.max_posts,
-            allowlist: c.allowlist,
-            cache_ttl_secs: c.cache_ttl_secs,
-            base_url: c.base_url,
-        }
-    }
-}
-
-impl From<crate::config::agents::MemoryConfig> for nagent_agents::config::MemoryAgentConfig {
-    fn from(c: crate::config::agents::MemoryConfig) -> Self {
-        // The runtime config is field-for-field identical to the
-        // agents-crate struct; the only reason for the pair is
-        // that the TOML / env parsing lives in `nagent-server`'s
-        // `config::agents` module while the agents crate stays
-        // TOML-free.
-        Self {
-            recalled_top_k: c.recalled_top_k,
-        }
-    }
-}
-
-impl From<crate::config::agents::SkillsConfig> for nagent_agents::config::SkillsAgentConfig {
-    fn from(c: crate::config::agents::SkillsConfig) -> Self {
-        // Only the master switch crosses the crate boundary; the
-        // byte/count caps are enforced server-side by the
-        // `SkillSource` adapter over the `skills` table.
-        Self { enabled: c.enabled }
-    }
-}
-
-impl From<crate::config::agents::EmailConfig> for nagent_agents::EmailAgentConfig {
-    fn from(c: crate::config::agents::EmailConfig) -> Self {
-        // Plan 1791566269874: the runtime `EmailConfig` carries
-        // the operator knobs (split IMAP / SMTP allowlists,
-        // recipient allow-list, TLS posture) while the
-        // agents-crate `EmailAgentConfig` carries the
-        // protocol-level knobs (timeout, body caps, recipient
-        // allow-list) AND the two per-protocol hostname
-        // allow-lists. The descriptor table threads the right
-        // one to each agent (IMAP list to the four read /
-        // flag-set agents, SMTP list to `email_send`). The
-        // split keeps a permissive read posture from
-        // accidentally exposing a write path.
-        Self {
-            timeout_ms: c.timeout_ms,
-            max_messages_per_call: c.max_messages_per_call,
-            max_body_bytes: c.max_body_bytes,
-            max_attachment_bytes: c.max_attachment_bytes,
-            recipient_allowlist: c.recipient_allowlist,
-            default_probe_helo: c.default_probe_helo,
-            imap_allowlist: c.imap_allowlist,
-            smtp_allowlist: c.smtp_allowlist,
-        }
-    }
-}
-
-impl From<crate::config::agents::GithubConfig> for nagent_agents::GithubAgentConfig {
-    fn from(c: crate::config::agents::GithubConfig) -> Self {
-        Self {
-            timeout_ms: c.timeout_ms,
-            max_items: c.max_items,
-            max_body_bytes: c.max_body_bytes,
-            cache_ttl_secs: c.cache_ttl_secs,
-            cache_persist_ttl_secs: c.cache_persist_ttl_secs,
-            allowlist: c.allowlist,
-            base_url: c.base_url,
-            max_accounts: c.max_accounts,
-            aggregate_concurrency: c.aggregate_concurrency,
-            max_patch_bytes: c.max_patch_bytes,
-            max_diff_bytes: c.max_diff_bytes,
-            max_tree_entries: c.max_tree_entries,
-            max_files_pages: c.max_files_pages,
-        }
-    }
-}
-
-impl From<crate::config::agents::ShortcutConfig> for nagent_agents::ShortcutAgentConfig {
-    fn from(c: crate::config::agents::ShortcutConfig) -> Self {
-        Self {
-            timeout_ms: c.timeout_ms,
-            max_items: c.max_items,
-            max_body_bytes: c.max_body_bytes,
-            cache_ttl_secs: c.cache_ttl_secs,
-            allowlist: c.allowlist,
-            base_url: c.base_url,
-            backlog_query: c.backlog_query,
-        }
-    }
-}
-
-impl From<crate::config::agents::LocalFsConfig> for nagent_agents::LocalFsAgentConfig {
-    fn from(c: crate::config::agents::LocalFsConfig) -> Self {
-        Self {
-            allowed_roots: c.allowed_roots,
-            max_file_bytes: c.max_file_bytes,
-            max_total_bytes: c.max_total_bytes,
-            max_files: c.max_files,
-            follow_symlinks: c.follow_symlinks,
-            max_write_bytes: c.max_write_bytes,
-            skip_dirs: c.skip_dirs,
-            detect_project_dirs: c.detect_project_dirs,
-        }
-    }
-}
-
-impl From<crate::config::agents::LocalExecConfig> for nagent_agents::LocalExecAgentConfig {
-    fn from(c: crate::config::agents::LocalExecConfig) -> Self {
-        Self {
-            allowed_commands: c.allowed_commands,
-            timeout_ms: c.timeout_ms,
-            max_output_bytes: c.max_output_bytes,
-            output_tail_bytes: c.output_tail_bytes,
-            git_write_verbs: c.git_write_verbs,
-        }
-    }
-}
-
-impl From<crate::config::agents::McpConfig> for nagent_agents::McpAgentConfig {
-    fn from(c: crate::config::agents::McpConfig) -> Self {
-        // Field-for-field; the server-side struct owns the TOML/env
-        // parsing (including `token_env` resolution), the agents
-        // crate only carries plain data.
-        Self {
-            servers: c.servers,
-            allowlist: c.allowlist,
-            allow_public: c.allow_public,
-            connect_timeout_ms: c.connect_timeout_ms,
-            call_timeout_ms: c.call_timeout_ms,
-            schema_cache_secs: c.schema_cache_secs,
-            max_output_bytes: c.max_output_bytes,
-            max_schema_bytes: c.max_schema_bytes,
-            max_servers_per_user: c.max_servers_per_user,
-        }
-    }
 }

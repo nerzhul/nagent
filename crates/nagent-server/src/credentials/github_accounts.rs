@@ -651,7 +651,7 @@ pub fn build_github_accounts_router(
     if auth.credential_resolver.is_none() {
         return axum::Router::new();
     }
-    let cfg: nagent_github::GithubConfig = state.config.agents.github.clone().into();
+    let cfg: nagent_github::GithubConfig = state.config.agents.github.clone();
     let http = rest::client(&rest::RestConfig {
         connect_timeout_ms: 30_000,
         max_connections_per_host: 8,

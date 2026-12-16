@@ -95,7 +95,7 @@ pub fn build_sandboxes_state(
     cfg: &SandboxesConfig,
     store: nagent_db::Db,
     credentials_key: Option<Arc<CredentialsKey>>,
-    agents_github: &crate::config::agents::GithubConfig,
+    agents_github: &nagent_agents::GithubAgentConfig,
 ) -> Option<SandboxesState> {
     if !cfg.enabled {
         return None;
@@ -107,7 +107,7 @@ pub fn build_sandboxes_state(
         .pool_max_idle_per_host(8)
         .build()
         .ok()?;
-    let github_cfg: nagent_github::GithubConfig = agents_github.clone().into();
+    let github_cfg: nagent_github::GithubConfig = agents_github.clone();
     Some(SandboxesState {
         store,
         cfg: cfg.clone(),

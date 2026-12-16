@@ -760,7 +760,7 @@ pub fn build_shortcut_api_router(
         return axum::Router::new();
     }
     let store = auth.store.clone();
-    let cfg: nagent_shortcut::ShortcutConfig = state.config.agents.shortcut.clone().into();
+    let cfg: nagent_shortcut::ShortcutConfig = state.config.agents.shortcut.clone();
     let http = rest::client(&rest::RestConfig {
         connect_timeout_ms: 30_000,
         max_connections_per_host: 8,

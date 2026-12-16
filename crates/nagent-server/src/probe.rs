@@ -25,8 +25,9 @@ use std::sync::Arc;
 use axum::extract::FromRef;
 use nagent_db::NewAuthEvent;
 
-use crate::config::agents::{CalDavConfig, EmailConfig, GithubConfig, ShortcutConfig};
+use crate::config::agents::EmailConfig;
 use crate::state::AppState;
+use nagent_agents::{CalDavAgentConfig, GithubAgentConfig, ShortcutAgentConfig};
 
 /// Trait implemented by every per-integration config that
 /// exposes a setup-only HTTP probe.
@@ -65,7 +66,7 @@ pub trait ProbeConfig: Send + Sync + 'static {
     fn max_body_bytes(&self) -> usize;
 }
 
-impl ProbeConfig for CalDavConfig {
+impl ProbeConfig for CalDavAgentConfig {
     fn service_id(&self) -> &'static str {
         "caldav"
     }
@@ -102,10 +103,10 @@ impl ProbeConfig for EmailConfig {
         "email_imap_probe"
     }
     fn allowlist(&self) -> &[String] {
-        &self.imap_allowlist
+        &self.agent.imap_allowlist
     }
     fn timeout_ms(&self) -> u64 {
-        self.timeout_ms
+        self.agent.timeout_ms
     }
     fn max_body_bytes(&self) -> usize {
         // The IMAP / SMTP wire bodies are textual (IMAP
@@ -145,10 +146,10 @@ impl ProbeConfig for EmailSmtpConfig {
         "email_smtp_probe"
     }
     fn allowlist(&self) -> &[String] {
-        &self.0.smtp_allowlist
+        &self.0.agent.smtp_allowlist
     }
     fn timeout_ms(&self) -> u64 {
-        self.0.timeout_ms
+        self.0.agent.timeout_ms
     }
     fn max_body_bytes(&self) -> usize {
         // Mirror the IMAP cap — both protocols are textual
@@ -164,7 +165,7 @@ impl ProbeConfig for EmailSmtpConfig {
 /// email probes. The allow-list is the `[agents.github]`
 /// allow-list (default `["api.github.com"]`); the audit kind
 /// prefix is `github_probe`.
-impl ProbeConfig for GithubConfig {
+impl ProbeConfig for GithubAgentConfig {
     fn service_id(&self) -> &'static str {
         "github"
     }
@@ -204,7 +205,7 @@ impl<C: ProbeConfig> std::fmt::Debug for ProbeState<C> {
     }
 }
 
-impl FromRef<Arc<AppState>> for ProbeState<CalDavConfig> {
+impl FromRef<Arc<AppState>> for ProbeState<CalDavAgentConfig> {
     fn from_ref(state: &Arc<AppState>) -> Self {
         // The probe handler is mounted only when auth is
         // enabled (the auth subtree is the parent). A
@@ -269,7 +270,7 @@ impl FromRef<Arc<AppState>> for ProbeState<EmailSmtpConfig> {
 /// Plan 1795597719368 — GitHub probe state. Built from the
 /// `[agents.github]` config so the probe validates the API host
 /// against the same allow-list the chat agents use.
-impl FromRef<Arc<AppState>> for ProbeState<GithubConfig> {
+impl FromRef<Arc<AppState>> for ProbeState<GithubAgentConfig> {
     fn from_ref(state: &Arc<AppState>) -> Self {
         let store = state
             .auth
@@ -291,7 +292,7 @@ impl FromRef<Arc<AppState>> for ProbeState<GithubConfig> {
 /// `[agents.shortcut]` allow-list (default
 /// `["api.app.shortcut.com"]`); the audit kind prefix is
 /// `shortcut_probe`.
-impl ProbeConfig for ShortcutConfig {
+impl ProbeConfig for ShortcutAgentConfig {
     fn service_id(&self) -> &'static str {
         "shortcut"
     }
@@ -314,7 +315,7 @@ impl ProbeConfig for ShortcutConfig {
 /// Plan 1795597719369 — Shortcut probe state. Built from the
 /// `[agents.shortcut]` config so the probe validates the API host
 /// against the same allow-list the chat agents use.
-impl FromRef<Arc<AppState>> for ProbeState<ShortcutConfig> {
+impl FromRef<Arc<AppState>> for ProbeState<ShortcutAgentConfig> {
     fn from_ref(state: &Arc<AppState>) -> Self {
         let store = state
             .auth
@@ -421,11 +422,11 @@ pub fn write_probe_audit<C: ProbeConfig>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::agents::CalDavConfig;
+    use nagent_agents::CalDavAgentConfig;
 
     #[test]
     fn caldav_probe_config_returns_stable_ids() {
-        let cfg = CalDavConfig::default();
+        let cfg = CalDavAgentConfig::default();
         assert_eq!(cfg.service_id(), "caldav");
         assert_eq!(cfg.audit_kind_prefix(), "caldav_probe");
     }
@@ -434,7 +435,7 @@ mod tests {
     fn empty_allowlist_is_exposed() {
         // The probe handler refuses calls when the
         // allowlist is empty. The test pins the contract.
-        let cfg = CalDavConfig::default();
+        let cfg = CalDavAgentConfig::default();
         assert!(cfg.allowlist().is_empty());
     }
 

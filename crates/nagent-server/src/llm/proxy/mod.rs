@@ -443,7 +443,7 @@ pub async fn chat_completions(
     // "`read_document` → `web_fetch` needs confirmation") lives
     // entirely in the `web_fetch` agent's own impl + reads
     // `cfg.web_fetch.allowlist` directly via its captured
-    // `WebFetchConfig`. No allowlist needs to be threaded through
+    // `WebFetchAgentConfig`. No allowlist needs to be threaded through
     // the tool loop here.
 
     // Permission intercept: drive any decision sentinel at the

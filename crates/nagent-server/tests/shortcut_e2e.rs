@@ -805,7 +805,7 @@ async fn probe_is_fail_closed_and_redacted() {
         max_connections: 1,
         auto_migrate: true,
     };
-    // Empty allowlist → fail-closed. (Default ShortcutConfig has
+    // Empty allowlist → fail-closed. (Default ShortcutAgentConfig has
     // ["api.app.shortcut.com"]; force empty here.)
     Arc::make_mut(&mut builder.config).agents.shortcut.allowlist = Vec::new();
     let services = Arc::new(ServiceRegistry::new(&[SHORTCUT_SERVICE]));

@@ -494,7 +494,7 @@ async fn chat_worktree_service_path_matches_the_tool_surface() {
             &cfg,
             h.store.clone(),
             None,
-            &nagent_server::config::agents::GithubConfig::default(),
+            &nagent_agents::GithubAgentConfig::default(),
         )
         .expect("sandboxes state")
     };

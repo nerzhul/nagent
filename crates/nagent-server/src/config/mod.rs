@@ -57,11 +57,7 @@ pub use server::{Config, ConfigError};
 // Section re-exports keep the existing `crate::config::FooConfig`
 // canonical paths resolving unchanged for downstream users (lib,
 /// agents/*, llm/*, …).
-pub use agents::{
-    AgentConfig, DictionaryConfig, GithubConfig, LocalFsConfig, MemoryConfig, ReadDocumentConfig,
-    ShortcutConfig, StockConfig, UnitConvertConfig, WeatherConfig, WebFetchConfig, WikipediaConfig,
-    XTimelineConfig,
-};
+pub use agents::AgentConfig;
 pub use allowed_origins::AllowedOriginsConfig;
 pub use auth::{
     AuthBackendKind, AuthConfig, AuthCredentialsConfig, AuthDbConfig, AuthOidcConfig,

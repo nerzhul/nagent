@@ -104,8 +104,8 @@ pub fn build_blueprints_state(
     let runtime = Arc::new(runtime::ServerRuntime {
         store: auth.store.clone(),
         key,
-        github_cfg: config.agents.github.clone().into(),
-        shortcut_cfg: config.agents.shortcut.clone().into(),
+        github_cfg: config.agents.github.clone(),
+        shortcut_cfg: config.agents.shortcut.clone(),
         http,
         llm: llm.cloned(),
         auth: Some(auth.clone()),

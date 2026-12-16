@@ -43,6 +43,8 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::routing::{get, post};
 use nagent_agents::DictionaryAgentConfig;
 use nagent_agents::ServiceRegistry;
+use nagent_agents::WeatherAgentConfig;
+use nagent_agents::WebFetchAgentConfig;
 use nagent_agents::WikipediaAgentConfig;
 #[cfg(feature = "calculate-agent")]
 use nagent_agents::agents::calculate_agent::CalculateAgent;
@@ -62,9 +64,7 @@ use nagent_agents::agents::web_fetch::WebFetchAgent;
 use nagent_agents::agents::wikipedia_agent::WikipediaAgent;
 use nagent_server::agents::UserContext;
 use nagent_server::agents::{Agent, AgentRegistry};
-use nagent_server::config::{
-    AgentConfig, LlmConfig, LlmProvider, RateLimitConfig, WeatherConfig, WebFetchConfig,
-};
+use nagent_server::config::{AgentConfig, LlmConfig, LlmProvider, RateLimitConfig};
 use nagent_server::http::build_router;
 use nagent_server::llm::LlmClient;
 use nagent_server::{AppState, Config as ServerConfig};
@@ -411,12 +411,12 @@ async fn web_fetch_invoke_succeeds_against_loopback() {
     // it for the test by setting `allowlist` to a wildcard and
     // `allow_public` to true. In production the operator would
     // configure these against the intended target.
-    let cfg = WebFetchConfig {
+    let cfg = WebFetchAgentConfig {
         allow_public: true,
         allowlist: vec!["*".into()],
-        ..WebFetchConfig::default()
+        ..WebFetchAgentConfig::default()
     };
-    let agent = WebFetchAgent::new(cfg.into());
+    let agent = WebFetchAgent::new(cfg);
 
     let args = serde_json::json!({"url": page_url});
     let result = agent.invoke(&test_ctx(), args).await.expect("invoke");
@@ -438,12 +438,12 @@ async fn web_fetch_adaptive_retry_fetches_larger_pages() {
     );
     let page_url = spawn_static_page_server(page, "text/html; charset=utf-8").await;
 
-    let cfg = WebFetchConfig {
+    let cfg = WebFetchAgentConfig {
         allow_public: true,
         allowlist: vec!["*".into()],
-        ..WebFetchConfig::default()
+        ..WebFetchAgentConfig::default()
     };
-    let agent = WebFetchAgent::new(cfg.into());
+    let agent = WebFetchAgent::new(cfg);
 
     let args = serde_json::json!({"url": page_url, "max_bytes": 10_000});
     let result = agent
@@ -470,13 +470,13 @@ async fn web_fetch_adaptive_retry_caps_at_server_limit() {
     let page = "x".repeat(200_000);
     let page_url = spawn_static_page_server(page, "text/html; charset=utf-8").await;
 
-    let cfg = WebFetchConfig {
+    let cfg = WebFetchAgentConfig {
         allow_public: true,
         allowlist: vec!["*".into()],
         max_bytes: 50 * 1024,
-        ..WebFetchConfig::default()
+        ..WebFetchAgentConfig::default()
     };
-    let agent = WebFetchAgent::new(cfg.into());
+    let agent = WebFetchAgent::new(cfg);
     let args = serde_json::json!({"url": page_url, "max_bytes": 1024});
     let err = agent
         .invoke(&test_ctx(), args)
@@ -495,7 +495,7 @@ async fn web_fetch_missing_url_is_invalid_arguments() {
     // AGENTS.md §9: no HTTP invoke route exists in any build, so the
     // argument-validation contract is asserted in-process (the HTTP
     // 400 mapping died with the route).
-    let agent = WebFetchAgent::new(WebFetchConfig::default().into());
+    let agent = WebFetchAgent::new(WebFetchAgentConfig::default());
     let err = agent
         .invoke(&test_ctx(), serde_json::json!({}))
         .await
@@ -790,14 +790,11 @@ async fn weather_agent_parses_weatherapi_fixture() {
         }]}
     });
     let base_url = spawn_weatherapi_fixture(canned).await;
-    let agent = WeatherAgent::new(
-        WeatherConfig {
-            api_key: "test-key".into(),
-            base_url,
-            ..Default::default()
-        }
-        .into(),
-    );
+    let agent = WeatherAgent::new(WeatherAgentConfig {
+        api_key: "test-key".into(),
+        base_url,
+        ..Default::default()
+    });
     let result = agent
         .invoke(&test_ctx(), serde_json::json!({"location": "Paris"}))
         .await
@@ -822,14 +819,11 @@ async fn weather_agent_surfaces_upstream_error_message() {
         "error": {"code": 1006, "message": "No matching location found."}
     });
     let base_url = spawn_weatherapi_fixture(canned).await;
-    let agent = WeatherAgent::new(
-        WeatherConfig {
-            api_key: "test-key".into(),
-            base_url,
-            ..Default::default()
-        }
-        .into(),
-    );
+    let agent = WeatherAgent::new(WeatherAgentConfig {
+        api_key: "test-key".into(),
+        base_url,
+        ..Default::default()
+    });
     let err = agent
         .invoke(&test_ctx(), serde_json::json!({"location": "Atlantis"}))
         .await
@@ -852,7 +846,7 @@ async fn weather_agent_caps_days_to_fourteen() {
     // The schema guard exists so the LLM cannot request a
     // 30-day forecast and balloon the response. The cap moved
     // from 7 (Open-Meteo) to 14 (WeatherAPI free tier).
-    let agent = WeatherAgent::new(WeatherConfig::default().into());
+    let agent = WeatherAgent::new(WeatherAgentConfig::default());
     let schema = agent.parameters_schema();
     let days = &schema["properties"]["days"];
     assert_eq!(days["minimum"], 1);
@@ -862,7 +856,7 @@ async fn weather_agent_caps_days_to_fourteen() {
 #[cfg(feature = "weather-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn weather_agent_missing_api_key_is_a_clear_error() {
-    let agent = WeatherAgent::new(WeatherConfig::default().into());
+    let agent = WeatherAgent::new(WeatherAgentConfig::default());
     let err = agent
         .invoke(&test_ctx(), serde_json::json!({"location": "Paris"}))
         .await
@@ -968,7 +962,7 @@ async fn calculate_agent_rejects_invalid_chars() {
 #[cfg(feature = "unit-convert-agent")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unit_convert_agent_converts_miles_to_km() {
-    let agent = UnitConvertAgent::new(nagent_server::config::UnitConvertConfig::default().into());
+    let agent = UnitConvertAgent::new(nagent_agents::UnitConvertAgentConfig::default());
     let result = agent
         .invoke(
             &test_ctx(),
@@ -989,7 +983,7 @@ async fn unit_convert_agent_converts_miles_to_km() {
 async fn unit_convert_agent_rejects_cross_category() {
     // In-process assertion of the InvalidArguments contract (AGENTS.md
     // §9: the HTTP invoke route no longer exists in any build).
-    let agent = UnitConvertAgent::new(nagent_server::config::UnitConvertConfig::default().into());
+    let agent = UnitConvertAgent::new(nagent_agents::UnitConvertAgentConfig::default());
     let err = agent
         .invoke(
             &test_ctx(),
@@ -1094,14 +1088,14 @@ async fn web_fetch_sends_browser_user_agent() {
     );
     let page_url = format!("{}/page", spawn_router(app).await);
 
-    let cfg = WebFetchConfig {
+    let cfg = WebFetchAgentConfig {
         allow_public: true,
         allowlist: vec!["*".into()],
-        ..WebFetchConfig::default()
+        ..WebFetchAgentConfig::default()
     };
     let agent = WebFetchAgent::with_pool(
         nagent_agents::egress::EgressPool::new().strict(),
-        cfg.clone().into(),
+        cfg.clone(),
     );
     agent
         .invoke(&test_ctx(), serde_json::json!({"url": page_url}))

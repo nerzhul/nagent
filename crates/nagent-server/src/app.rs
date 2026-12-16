@@ -383,7 +383,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     #[cfg(feature = "mcp-agent")]
     let mcp_state: Option<crate::mcp::McpState> = {
         let registry_handle = agents.clone();
-        let mcp_cfg: nagent_agents::McpAgentConfig = cfg.agents.mcp.clone().into();
+        let mcp_cfg: nagent_agents::McpAgentConfig = cfg.agents.mcp.clone();
         let state = crate::mcp::build_mcp_state(&registry_handle, &mcp_cfg);
         if cfg.agents.enabled {
             crate::mcp::register_operator_servers(&state).await;

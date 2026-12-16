@@ -13,7 +13,7 @@
 //! ## Hardening
 //!
 //! The principal URL is validated against the same
-//! `EgressConfig` the chat agents use (`CalDavConfig::allowlist`).
+//! `EgressConfig` the chat agents use (`CalDavAgentConfig::allowlist`).
 //! The default `allowlist` is empty, so the endpoint refuses
 //! every call until the operator sets `CALDAV_ALLOWLIST` —
 //! fail-closed.
@@ -29,7 +29,7 @@
 //! ## Design
 //!
 //! The handler is wired through the generic
-//! `crate::probe::ProbeState<CalDavConfig>` newtype so
+//! `crate::probe::ProbeState<CalDavAgentConfig>` newtype so
 //! adding a second probe (e.g. CardDAV) is one new
 //! `impl ProbeConfig for CardDavConfig` + one new
 //! `FromRef<Arc<AppState>> for ProbeState<CardDavConfig>` —
@@ -51,8 +51,8 @@ use nagent_agents::egress::host_matches_allowlist;
 
 use crate::auth::AuthUser;
 use crate::auth::error::AuthError;
-use crate::config::agents::CalDavConfig;
 use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
+use nagent_agents::CalDavAgentConfig;
 
 #[derive(Debug, Deserialize)]
 pub struct ProbeCalendarsBody {
@@ -80,7 +80,7 @@ struct ProbeErrorBody {
 }
 
 pub async fn probe_calendars(
-    State(state): State<ProbeState<CalDavConfig>>,
+    State(state): State<ProbeState<CalDavAgentConfig>>,
     axum::Extension(user): axum::Extension<AuthUser>,
     Json(body): Json<ProbeCalendarsBody>,
 ) -> Result<Response, AuthError> {
@@ -394,11 +394,11 @@ pub fn build_caldav_probe_router(
     state: Arc<crate::AppState>,
 ) -> axum::Router<Arc<crate::AppState>> {
     // Mirror the credentials router pattern: the handler's
-    // `State<ProbeState<CalDavConfig>>` extractor is wired
+    // `State<ProbeState<CalDavAgentConfig>>` extractor is wired
     // through `with_state` so the returned router is
     // `Router<Arc<AppState>>` (phantom-state, same shape as
     // every other mount_* helper in `http/mod.rs`).
-    let probe_state = ProbeState::<CalDavConfig> {
+    let probe_state = ProbeState::<CalDavAgentConfig> {
         cfg: Arc::new(state.config.agents.caldav.clone()),
         store: state
             .auth

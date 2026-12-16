@@ -63,10 +63,10 @@ use nagent_support::rest;
 
 use crate::auth::AuthUser;
 use crate::auth::error::AuthError;
-use crate::config::agents::GithubConfig;
 use crate::credentials::crypto::decrypt_row;
 use crate::credentials::key::CredentialsKey;
 use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
+use nagent_agents::GithubAgentConfig;
 
 /// Newtype wrapper exposing the audit kind prefix
 /// `github_probe_repo` for the repo probe (the token probe uses
@@ -74,7 +74,7 @@ use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
 /// timeout, and service id so the audit rows stay grep-able by
 /// service while telling the two probes apart.
 #[derive(Debug, Clone)]
-pub struct GithubProbeRepoConfig(pub GithubConfig);
+pub struct GithubProbeRepoConfig(pub GithubAgentConfig);
 
 impl ProbeConfig for GithubProbeRepoConfig {
     fn service_id(&self) -> &'static str {
@@ -140,7 +140,7 @@ impl std::fmt::Debug for GithubProbeRepoState {
 
 /// Host of the configured `base_url`, for the `_host:<host>`
 /// audit companion row. Empty string skips the companion row.
-fn base_url_host(cfg: &GithubConfig) -> String {
+fn base_url_host(cfg: &GithubAgentConfig) -> String {
     Url::parse(&cfg.base_url)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_string()))
@@ -456,7 +456,7 @@ pub fn build_github_probe_repo_router(
             store: auth.store.clone(),
         },
         key: state.credential_encryption_key(),
-        client: GithubClient::new(cfg.into(), http),
+        client: GithubClient::new(cfg, http),
     };
     axum::Router::new()
         .route(
@@ -472,7 +472,7 @@ mod tests {
 
     #[test]
     fn probe_repo_config_uses_the_repo_audit_prefix() {
-        let cfg = GithubProbeRepoConfig(GithubConfig::default());
+        let cfg = GithubProbeRepoConfig(GithubAgentConfig::default());
         assert_eq!(cfg.service_id(), "github");
         assert_eq!(cfg.audit_kind_prefix(), "github_probe_repo");
         assert_eq!(cfg.allowlist(), &["api.github.com".to_string()]);
@@ -495,14 +495,14 @@ mod tests {
 
     #[test]
     fn base_url_host_extracts_the_host() {
-        let cfg = GithubConfig {
+        let cfg = GithubAgentConfig {
             base_url: "https://ghes.example.com/api/v3".into(),
-            ..GithubConfig::default()
+            ..GithubAgentConfig::default()
         };
         assert_eq!(base_url_host(&cfg), "ghes.example.com");
-        let bad = GithubConfig {
+        let bad = GithubAgentConfig {
             base_url: "not a url".into(),
-            ..GithubConfig::default()
+            ..GithubAgentConfig::default()
         };
         assert_eq!(base_url_host(&bad), "");
     }

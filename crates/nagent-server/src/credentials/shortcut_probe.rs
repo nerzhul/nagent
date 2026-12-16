@@ -56,8 +56,8 @@ use nagent_support::rest;
 
 use crate::auth::AuthUser;
 use crate::auth::error::AuthError;
-use crate::config::agents::ShortcutConfig;
 use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
+use nagent_agents::ShortcutAgentConfig;
 
 /// Accepts either auth mode: a classic `api_token` (sent as
 /// `Shortcut-Token`) or an OAuth `access_token` (sent as
@@ -122,7 +122,7 @@ fn error_response(status: StatusCode, message: String) -> Response {
 }
 
 pub async fn probe_shortcut(
-    State(state): State<ProbeState<ShortcutConfig>>,
+    State(state): State<ProbeState<ShortcutAgentConfig>>,
     axum::Extension(user): axum::Extension<AuthUser>,
     Json(body): Json<ProbeShortcutBody>,
 ) -> Result<Response, AuthError> {
@@ -333,7 +333,7 @@ pub async fn probe_shortcut(
 pub fn build_shortcut_probe_router(
     state: Arc<crate::AppState>,
 ) -> axum::Router<Arc<crate::AppState>> {
-    let probe_state = ProbeState::<ShortcutConfig> {
+    let probe_state = ProbeState::<ShortcutAgentConfig> {
         cfg: Arc::new(state.config.agents.shortcut.clone()),
         store: state
             .auth
@@ -363,7 +363,7 @@ pub fn build_shortcut_probe_router(
 /// `shortcut_probe_teams` while sharing the `[agents.shortcut]`
 /// allow-list, timeout and service id with the token probe.
 #[derive(Debug, Clone)]
-pub struct ShortcutTeamsProbeConfig(pub ShortcutConfig);
+pub struct ShortcutTeamsProbeConfig(pub ShortcutAgentConfig);
 
 impl ProbeConfig for ShortcutTeamsProbeConfig {
     fn service_id(&self) -> &'static str {
@@ -429,7 +429,7 @@ pub struct ProbeTeamsResponse {
     pub teams: Vec<serde_json::Value>,
 }
 
-fn base_url_host(cfg: &ShortcutConfig) -> String {
+fn base_url_host(cfg: &ShortcutAgentConfig) -> String {
     Url::parse(&cfg.base_url)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_string()))
@@ -455,7 +455,7 @@ pub async fn probe_teams(
             "exactly one of `api_token` or `access_token` is required".into(),
         ));
     };
-    let wire_cfg: nagent_shortcut::ShortcutConfig = state.cfg.0.clone().into();
+    let wire_cfg: nagent_shortcut::ShortcutConfig = state.cfg.0.clone();
     let http = rest::client(&rest::RestConfig {
         connect_timeout_ms: 30_000,
         ..rest::RestConfig::default()
@@ -559,7 +559,7 @@ pub fn build_shortcut_probe_teams_router(
 /// `shortcut_probe_workflows` while sharing the `[agents.shortcut]`
 /// allow-list, timeout and service id with the token probe.
 #[derive(Debug, Clone)]
-pub struct ShortcutWorkflowsProbeConfig(pub ShortcutConfig);
+pub struct ShortcutWorkflowsProbeConfig(pub ShortcutAgentConfig);
 
 impl ProbeConfig for ShortcutWorkflowsProbeConfig {
     fn service_id(&self) -> &'static str {
@@ -646,7 +646,7 @@ pub async fn probe_workflows(
             "exactly one of `api_token` or `access_token` is required".into(),
         ));
     };
-    let wire_cfg: nagent_shortcut::ShortcutConfig = state.cfg.0.clone().into();
+    let wire_cfg: nagent_shortcut::ShortcutConfig = state.cfg.0.clone();
     let http = rest::client(&rest::RestConfig {
         connect_timeout_ms: 30_000,
         ..rest::RestConfig::default()
@@ -760,12 +760,12 @@ pub fn build_shortcut_probe_workflows_router(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::agents::ShortcutConfig;
     use crate::probe::ProbeConfig;
+    use nagent_agents::ShortcutAgentConfig;
 
     #[test]
     fn shortcut_probe_config_returns_stable_ids() {
-        let cfg = ShortcutConfig::default();
+        let cfg = ShortcutAgentConfig::default();
         assert_eq!(cfg.service_id(), "shortcut");
         assert_eq!(cfg.audit_kind_prefix(), "shortcut_probe");
         assert_eq!(cfg.allowlist(), &["api.app.shortcut.com".to_string()]);
@@ -773,7 +773,7 @@ mod tests {
 
     #[test]
     fn shortcut_probe_workflows_config_returns_stable_ids() {
-        let cfg = ShortcutWorkflowsProbeConfig(ShortcutConfig::default());
+        let cfg = ShortcutWorkflowsProbeConfig(ShortcutAgentConfig::default());
         assert_eq!(cfg.service_id(), "shortcut");
         assert_eq!(cfg.audit_kind_prefix(), "shortcut_probe_workflows");
         assert_eq!(cfg.allowlist(), &["api.app.shortcut.com".to_string()]);

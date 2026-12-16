@@ -52,8 +52,8 @@ use nagent_support::rest;
 
 use crate::auth::AuthUser;
 use crate::auth::error::AuthError;
-use crate::config::agents::GithubConfig;
 use crate::probe::{ProbeConfig, ProbeOutcome, ProbeState, write_probe_audit};
+use nagent_agents::GithubAgentConfig;
 
 #[derive(Debug, Deserialize)]
 pub struct ProbeGithubBody {
@@ -84,7 +84,7 @@ fn error_response(status: StatusCode, message: String) -> Response {
 }
 
 pub async fn probe_github(
-    State(state): State<ProbeState<GithubConfig>>,
+    State(state): State<ProbeState<GithubAgentConfig>>,
     axum::Extension(user): axum::Extension<AuthUser>,
     Json(body): Json<ProbeGithubBody>,
 ) -> Result<Response, AuthError> {
@@ -266,7 +266,7 @@ pub async fn probe_github(
 pub fn build_github_probe_router(
     state: Arc<crate::AppState>,
 ) -> axum::Router<Arc<crate::AppState>> {
-    let probe_state = ProbeState::<GithubConfig> {
+    let probe_state = ProbeState::<GithubAgentConfig> {
         cfg: Arc::new(state.config.agents.github.clone()),
         store: state
             .auth
@@ -286,12 +286,12 @@ pub fn build_github_probe_router(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::agents::GithubConfig;
     use crate::probe::ProbeConfig;
+    use nagent_agents::GithubAgentConfig;
 
     #[test]
     fn github_probe_config_returns_stable_ids() {
-        let cfg = GithubConfig::default();
+        let cfg = GithubAgentConfig::default();
         assert_eq!(cfg.service_id(), "github");
         assert_eq!(cfg.audit_kind_prefix(), "github_probe");
         assert_eq!(cfg.allowlist(), &["api.github.com".to_string()]);

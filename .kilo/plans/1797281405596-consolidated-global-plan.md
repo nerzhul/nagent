@@ -359,11 +359,12 @@ contract and `tests/static_assets.rs` are untouched.
 ### 4.3 Maintainability bundle (medium)
 
 Deferred to dedicated plans (operator decision 2026-12-16 — L/H-risk,
-not one-pass safe): config unification → plan `1797412730173`
-(`config/agents.rs` mirrors, ~1 900 LOC, per-integration slices +
-env-parity snapshot guard); `__nagent*` bridge removal → plan
-`1797412900000` (65 files, ~70 globals, sequenced with the TS
-migration).
+not one-pass safe): config unification → **landed 2026-12-16** (plan
+`1797412730173` purged after implementation; `config/agents.rs`
+mirrors dropped, the server parsers fill the agents-crate configs
+directly, `tests/config_parity.rs` is the env-parity guard);
+`__nagent*` bridge removal → plan `1797412900000` (65 files, ~70
+globals, sequenced with the TS migration).
 
 Remaining quick wins (not yet done): dead-code removal (27
 `#[allow(dead_code)]` sites — per-item verification; some are
@@ -404,7 +405,7 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
 | **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
-| **P2-5** | Maintainability bundle: config unification → plan `1797412730173`, bridge removal → plan `1797412900000`; dead-code / katex-lazy / descriptor-policy / db-markers remain (§4.3) | §4 | Fewer files per knob; reviewable security policy | M–L |
+| **P2-5** | Maintainability bundle: config unification **landed 2026-12-16** (plan purged), bridge removal → plan `1797412900000`; dead-code / katex-lazy / descriptor-policy / db-markers remain (§4.3) | §4 | Fewer files per knob; reviewable security policy | M–L |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
 | **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
 | **P2-9** | PM3 memory consolidation + X11 user profile (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |

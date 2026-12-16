@@ -60,9 +60,9 @@ fn probe_audit_schema_is_grep_friendly() {
 
 #[test]
 fn caldav_config_implements_probe_config() {
-    use nagent_server::config::agents::CalDavConfig;
+    use nagent_agents::CalDavAgentConfig;
     use nagent_server::probe::ProbeConfig;
-    let cfg = CalDavConfig::default();
+    let cfg = CalDavAgentConfig::default();
     assert_eq!(cfg.service_id(), "caldav");
     assert_eq!(cfg.audit_kind_prefix(), "caldav_probe");
     let _ = cfg.allowlist();

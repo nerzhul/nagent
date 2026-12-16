@@ -490,14 +490,14 @@ pub struct TomlAgentConfig {
     #[serde(default)]
     pub caldav: Option<TomlCalDavConfig>,
     /// Knobs for the `x_timeline` agent (plan 1790695073418).
-    /// Mirrors [`crate::config::XTimelineConfig`]. Parsed
+    /// Parsed into [`nagent_agents::XTimelineAgentConfig`]. Parsed
     /// unconditionally so a TOML typo surfaces at boot rather than
     /// silently dropping the section; the agent itself is only
     /// registered when the `x-agent` cargo feature is on.
     #[serde(default)]
     pub x_timeline: Option<TomlXTimelineConfig>,
     /// Knobs for the four `memory_*` agents (plan 1791267136806).
-    /// Mirrors [`crate::config::MemoryAgentConfig`]. Parsed
+    /// Parsed into [`nagent_agents::MemoryAgentConfig`]. Parsed
     /// unconditionally so a TOML typo surfaces at boot; the agents
     /// are only registered when the `memory-agent` cargo feature is
     /// on. The `[agents.memory]` sub-table holds the
@@ -505,21 +505,21 @@ pub struct TomlAgentConfig {
     #[serde(default)]
     pub memory: Option<TomlMemoryConfig>,
     /// Knobs for the IMAP/SMTP email agent family (plan
-    /// 1791566269874). Mirrors [`crate::config::EmailConfig`].
+    /// 1791566269874). Mirrors [`crate::config::agents::EmailConfig`].
     /// Parsed unconditionally so a TOML typo surfaces at boot; the
     /// agents are only registered when the `email-agent` cargo
     /// feature is on.
     #[serde(default)]
     pub email: Option<TomlEmailConfig>,
     /// Knobs for the ten read-only `github_*` agents (plan
-    /// 1795597719368). Mirrors [`crate::config::agents::GithubConfig`].
+    /// 1795597719368). Parsed into [`nagent_agents::GithubAgentConfig`].
     /// Parsed unconditionally so a TOML typo surfaces at boot; the
     /// agents are only registered when the `github-agent` cargo
     /// feature is on.
     #[serde(default)]
     pub github: Option<TomlGithubConfig>,
     /// Knobs for the ten read-only `shortcut_*` agents (plan
-    /// 1795597719369). Mirrors [`crate::config::agents::ShortcutConfig`].
+    /// 1795597719369). Parsed into [`nagent_agents::ShortcutAgentConfig`].
     /// Parsed unconditionally so a TOML typo surfaces at boot; the
     /// agents are only registered when the `shortcut-agent` cargo
     /// feature is on.
@@ -527,14 +527,14 @@ pub struct TomlAgentConfig {
     pub shortcut: Option<TomlShortcutConfig>,
     /// Knobs for the `local_list_files` / `local_read_file`
     /// agents (plan 1795894436141 residual §2). Mirrors
-    /// [`crate::config::agents::LocalFsConfig`]. Parsed
+    /// [`nagent_agents::LocalFsAgentConfig`]. Parsed
     /// unconditionally so a TOML typo surfaces at boot; the agents
     /// are only registered when the `local-fs-agent` cargo feature
     /// is on AND `allowed_roots` is non-empty.
     #[serde(default)]
     pub local_fs: Option<TomlLocalFsConfig>,
     /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1).
-    /// Mirrors [`crate::config::agents::LocalExecConfig`]. Parsed
+    /// Mirrors [`nagent_agents::LocalExecAgentConfig`]. Parsed
     /// unconditionally; the agent is only registered when the
     /// `local-exec-agent` cargo feature is on (part of `all-agents`)
     /// AND `local_fs.allowed_roots` is non-empty (or `[sandboxes]` is
@@ -543,7 +543,7 @@ pub struct TomlAgentConfig {
     pub local_exec: Option<TomlLocalExecConfig>,
     /// Knobs for the `mcp_*` agents (plan 1796030114001) — remote
     /// MCP servers projected into the registry. Mirrors
-    /// [`crate::config::agents::McpConfig`]. Parsed unconditionally;
+    /// [`nagent_agents::McpAgentConfig`]. Parsed unconditionally;
     /// registration only happens when the `mcp-agent` cargo feature
     /// is on.
     #[serde(default)]
@@ -552,7 +552,7 @@ pub struct TomlAgentConfig {
 
 /// `[agents.mcp]` — operator-level remote MCP servers + the global
 /// knobs (plan 1796030114001). Mirrors
-/// [`crate::config::agents::McpConfig`].
+/// [`nagent_agents::McpAgentConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlMcpConfig {
@@ -612,7 +612,7 @@ pub struct TomlMcpServer {
 /// `local_read_file` tools plus the `local_write_file` /
 /// `local_edit_file` write tools (behind the `local-write-agent`
 /// cargo feature) — all sandboxed to `allowed_roots`. Mirrors
-/// [`crate::config::agents::LocalFsConfig`].
+/// [`nagent_agents::LocalFsAgentConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlLocalFsConfig {
@@ -732,7 +732,7 @@ pub struct TomlSandboxesGitConfig {
 /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1) —
 /// run one allowlisted command (argv array, no shell) inside the
 /// `[agents.local_fs].allowed_roots` sandbox. Mirrors
-/// [`crate::config::agents::LocalExecConfig`].
+/// [`nagent_agents::LocalExecAgentConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlLocalExecConfig {
@@ -782,8 +782,8 @@ pub struct TomlWeatherConfig {
     pub base_url: Option<String>,
 }
 
-/// Knobs for the `unit_convert` tool (no API key). Mirrors
-/// [`crate::config::UnitConvertConfig`].
+/// Knobs for the `unit_convert` tool (no API key). Parsed into
+/// [`nagent_agents::UnitConvertAgentConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlUnitConvertConfig {
@@ -791,7 +791,7 @@ pub struct TomlUnitConvertConfig {
 }
 
 /// Knobs for the `wikipedia` tool (no API key, only `User-Agent`).
-/// Mirrors [`crate::config::WikipediaConfig`].
+/// Parsed into [`nagent_agents::WikipediaAgentConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlWikipediaConfig {
@@ -800,8 +800,8 @@ pub struct TomlWikipediaConfig {
     pub user_agent: Option<String>,
 }
 
-/// Knobs for the `dictionary` tool (no API key). Mirrors
-/// [`crate::config::DictionaryConfig`].
+/// Knobs for the `dictionary` tool (no API key). Parsed into
+/// [`nagent_agents::DictionaryAgentConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlDictionaryConfig {
@@ -810,7 +810,7 @@ pub struct TomlDictionaryConfig {
 }
 
 /// Knobs for the `get_stock` tool (anonymous; no API key). Mirrors
-/// [`crate::config::StockConfig`].
+/// [`nagent_agents::StockAgentConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlStockConfig {
@@ -825,7 +825,7 @@ pub struct TomlStockConfig {
 }
 
 /// Knobs for the `read_document` tool. Mirrors
-/// [`crate::config::ReadDocumentConfig`].
+/// [`nagent_agents::ReadDocumentAgentConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlReadDocumentConfig {
@@ -836,7 +836,7 @@ pub struct TomlReadDocumentConfig {
 }
 
 /// Knobs for the CalDAV plugin. Mirrors
-/// [`crate::config::CalDavConfig`]. The agents are only
+/// [`nagent_agents::CalDavAgentConfig`]. The agents are only
 /// registered when the `caldav-agent` cargo feature is on;
 /// this struct is parsed unconditionally so a TOML typo
 /// surfaces at boot rather than silently dropping the
@@ -851,7 +851,7 @@ pub struct TomlCalDavConfig {
 }
 
 /// Knobs for the `x_timeline` agent. Mirrors
-/// [`crate::config::XTimelineConfig`]. Parsed unconditionally
+/// [`nagent_agents::XTimelineAgentConfig`]. Parsed unconditionally
 /// so a TOML typo surfaces at boot; the agent itself is only
 /// registered when the `x-agent` cargo feature is on.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -900,7 +900,7 @@ pub struct TomlShortcutOAuthConfig {
 }
 
 /// Knobs for the IMAP/SMTP email agent family (plan
-/// 1791566269874). Mirrors [`crate::config::EmailConfig`].
+/// 1791566269874). Mirrors [`crate::config::agents::EmailConfig`].
 /// Parsed unconditionally so a TOML typo surfaces at boot; the
 /// agents are only registered when the `email-agent` cargo
 /// feature is on.
@@ -908,7 +908,7 @@ pub struct TomlShortcutOAuthConfig {
 /// The `imap_allowlist` and `smtp_allowlist` are split so
 /// operators can dial the read and write postures
 /// independently — see the module-level comment on
-/// [`crate::config::EmailConfig`] for the rationale.
+/// [`crate::config::agents::EmailConfig`] for the rationale.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlEmailConfig {
@@ -928,7 +928,7 @@ pub struct TomlEmailConfig {
 /// Knobs for the twenty read-only `github_*` agents (plan
 /// 1795597719368 + the nine project-analysis tools of plan
 /// 1795894436141 §1). Mirrors
-/// [`crate::config::agents::GithubConfig`]. Parsed
+/// [`nagent_agents::GithubAgentConfig`]. Parsed
 /// unconditionally so a TOML typo surfaces at boot; the agents
 /// are only registered when the `github-agent` cargo feature is
 /// on.
@@ -966,7 +966,7 @@ pub struct TomlGithubConfig {
 
 /// Knobs for the ten read-only `shortcut_*` agents (plan
 /// 1795597719369). Mirrors
-/// [`crate::config::agents::ShortcutConfig`]. Parsed
+/// [`nagent_agents::ShortcutAgentConfig`]. Parsed
 /// unconditionally so a TOML typo surfaces at boot; the agents
 /// are only registered when the `shortcut-agent` cargo feature
 /// is on.

@@ -86,7 +86,11 @@ fn weather_egress_pins_the_configured_host_with_a_1s_floor() {
         egress.timeout_ms, 1_000,
         "the weather floor is 1000 ms — a faster upstream config must not slow the clamp away"
     );
-    assert_eq!(egress.max_bytes, 128 * 1024, "the weather response cap moved");
+    assert_eq!(
+        egress.max_bytes,
+        128 * 1024,
+        "the weather response cap moved"
+    );
 }
 
 #[test]
@@ -114,11 +118,7 @@ fn stock_egress_pins_the_configured_host_with_the_shared_floor() {
         requests_per_minute: 8,
     };
     let egress = super::stock_agent::egress_config_for(&cfg);
-    assert_common_posture(
-        &egress,
-        "api.twelvedata.com",
-        &versioned_ua("stock-agent"),
-    );
+    assert_common_posture(&egress, "api.twelvedata.com", &versioned_ua("stock-agent"));
     // The shared stock floor + cap (locked literals — `HTTP_TIMEOUT_MS`
     // / `MAX_UPSTREAM_BYTES` are private to the agent module).
     assert_eq!(egress.timeout_ms, 8_000, "the stock timeout floor moved");
@@ -138,7 +138,10 @@ fn stock_stooq_egress_pins_the_hardcoded_stooq_host() {
     };
     let egress = super::stock_agent_stooq::egress_config_for(&cfg);
     assert_common_posture(&egress, "stooq.com", &versioned_ua("stock-agent"));
-    assert_eq!(egress.timeout_ms, 60_000, "above the floor, the config wins");
+    assert_eq!(
+        egress.timeout_ms, 60_000,
+        "above the floor, the config wins"
+    );
     assert_eq!(egress.max_bytes, 16 * 1024, "the Stooq response cap moved");
 }
 
@@ -156,7 +159,11 @@ fn dictionary_egress_pins_the_configured_host_with_a_1s_floor() {
         &versioned_ua("dictionary-agent"),
     );
     assert_eq!(egress.timeout_ms, 1_000, "the dictionary floor is 1000 ms");
-    assert_eq!(egress.max_bytes, 128 * 1024, "the dictionary response cap moved");
+    assert_eq!(
+        egress.max_bytes,
+        128 * 1024,
+        "the dictionary response cap moved"
+    );
 }
 
 #[test]
@@ -172,7 +179,11 @@ fn wikipedia_egress_pins_the_configured_host_and_keeps_the_configured_ua() {
     let egress = super::wikipedia_agent::egress_config_for(&cfg);
     assert_common_posture(&egress, "en.wikipedia.org", &cfg.user_agent);
     assert_eq!(egress.timeout_ms, 5_000);
-    assert_eq!(egress.max_bytes, 64 * 1024, "the wikipedia response cap moved");
+    assert_eq!(
+        egress.max_bytes,
+        64 * 1024,
+        "the wikipedia response cap moved"
+    );
 }
 
 #[test]
@@ -186,8 +197,14 @@ fn web_fetch_egress_is_a_pure_config_projection_with_default_deny() {
         !cfg.allow_public,
         "the web_fetch default must stay default-deny for public IPs"
     );
-    assert!(!egress.allow_public, "default-deny must survive the projection");
-    assert!(egress.allowlist.is_empty(), "the default allow-list must stay empty");
+    assert!(
+        !egress.allow_public,
+        "default-deny must survive the projection"
+    );
+    assert!(
+        egress.allowlist.is_empty(),
+        "the default allow-list must stay empty"
+    );
     assert_eq!(egress.timeout_ms, cfg.timeout_ms);
     assert_eq!(egress.max_bytes, cfg.max_bytes);
     assert_eq!(egress.user_agent, cfg.user_agent);

@@ -249,16 +249,17 @@ pub async fn probe_imap(
                 .into(),
         ));
     }
-    // Build a tiny `EmailAgentConfig` (the wire client
-    // only reads `timeout_ms` + `max_body_bytes`) and
-    // hand it to the IMAP capability. The `From` impl
-    // projects the server's `EmailConfig` down to the
-    // agents-crate shape — see the comment on the `From`
-    // for the field-level rationale.
-    let agent_cfg = Arc::new(nagent_agents::EmailAgentConfig::from(
-        crate::config::agents::EmailConfig::from_env_with_toml(None)
+    // Build the agents-crate `EmailAgentConfig` (the wire
+    // client only reads `timeout_ms` + `max_body_bytes`) and
+    // hand it to the IMAP capability. The protocol knobs are
+    // parsed straight from the env / defaults — the probe runs
+    // before the user has saved anything into the vault, so
+    // there is no per-user state to consult.
+    let agent_cfg = Arc::new(
+        crate::config::agents::parse_email(None)
+            .map(|cfg| cfg.agent)
             .map_err(|e| AuthError::Internal(e.to_string()))?,
-    ));
+    );
     let imap_impl = nagent_agents::agents::email::EmailImapImpl::new(agent_cfg);
     let imap_cfg = nagent_agents::agents::email::ImapConnectConfig {
         host: body.host.clone(),
@@ -382,8 +383,8 @@ pub async fn probe_smtp(
     // server's response to MAIL FROM alone is enough to
     // know whether the relay will accept the envelope
     // sender).
-    let client = nagent_agents::agents::email::SmtpClient::new(state.cfg.timeout_ms);
-    let helo = state.cfg.default_probe_helo.clone();
+    let client = nagent_agents::agents::email::SmtpClient::new(state.cfg.agent.timeout_ms);
+    let helo = state.cfg.agent.default_probe_helo.clone();
     let mut session = match client
         .connect(
             &smtp_cfg.host,
@@ -572,9 +573,13 @@ mod tests {
     fn smtp_probe_allowlist_is_independent_from_imap() {
         use crate::config::agents::EmailConfig;
         use crate::probe::{EmailSmtpConfig, ProbeConfig};
+        use nagent_agents::EmailAgentConfig;
         let cfg = EmailConfig {
-            imap_allowlist: vec!["imap.example.com".to_string()],
-            smtp_allowlist: vec!["smtp.example.com".to_string()],
+            agent: EmailAgentConfig {
+                imap_allowlist: vec!["imap.example.com".to_string()],
+                smtp_allowlist: vec!["smtp.example.com".to_string()],
+                ..EmailAgentConfig::default()
+            },
             ..EmailConfig::default()
         };
         // The bare EmailConfig (IMAP path) reports the IMAP
