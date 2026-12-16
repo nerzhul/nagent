@@ -415,9 +415,11 @@ pub struct TaskRow {
     /// Sandbox attached to the task (plan 1796759253278, migration
     /// 0025). Resolved at run time; precedence task > chat session.
     pub sandbox_id: Option<Uuid>,
-    /// Gate the optional per-task `auto_create_draft_pr` on green CI
-    /// (plan 1797854580000 phase 4, migration 0030). Informational in
-    /// v1; approvals stay human.
+    /// Gate the HL2 scoped-grant auto-approvals on green CI (plan
+    /// 1797854580000 phase 4, migration `0030`): the runtime withholds
+    /// a task's scoped grants while it is set (the head branch is not
+    /// human-pushed yet at approval time, so CI cannot be verified —
+    /// fail closed). Informational in v1; approvals stay human.
     pub require_green_ci: bool,
     pub position: i64,
     pub created_at: DateTime<Utc>,
@@ -554,6 +556,15 @@ pub struct NewSkill {
 pub struct ToolPermissionRow {
     pub id: Uuid,
     pub tool_name: String,
+    /// Scoped grant (HL2, migration `0046`): the task this grant
+    /// belongs to. `None` = the original permanent per-user grant
+    /// ("Toujours autoriser"). A scoped grant auto-approves one tool
+    /// for that task's runs only — never a session or permanent
+    /// override; deleting the task cascades the grant away.
+    pub task_id: Option<Uuid>,
+    /// v1 argument pattern: an exact `key=value` match against one
+    /// string arg of the call; `None` = any args.
+    pub arg_pattern: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -717,6 +728,11 @@ pub struct PendingApprovalRow {
     /// `"pending"` | `"approved"` | `"denied"`.
     pub status: String,
     pub decided_at: Option<DateTime<Utc>>,
+    /// Who decided the call (migration `0046`, P0-1 / HL2): `None` =
+    /// the human session decision; `Some("scoped_grant")` = the
+    /// runtime auto-approved it on the task's scoped grant. The audit
+    /// trail of an autonomous approval.
+    pub decided_by: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 

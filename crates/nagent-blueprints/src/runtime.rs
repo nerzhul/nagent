@@ -58,6 +58,16 @@ pub struct RunCtx {
     /// user pref ?? default true).
     pub sandbox_write: bool,
     pub sandbox_exec: bool,
+    /// The task that launched this run, when any (P0-1 / HL2). Scoped
+    /// tool grants apply only to runs of their own task; `None` = a
+    /// manual or non-task run, where no scoped grant can fire.
+    pub task_id: Option<Uuid>,
+    /// `tasks.require_green_ci` of the launching task. When set,
+    /// scoped auto-approvals are withheld — the head branch is not
+    /// human-pushed yet at approval time, so CI cannot be verified and
+    /// the call fails closed to the human. `false` when `task_id` is
+    /// `None`.
+    pub task_require_green_ci: bool,
 }
 
 /// Events emitted while the engine walks the DAG; the server maps them

@@ -77,6 +77,32 @@ impl PendingApprovals {
             PendingApprovals::Postgres(p) => p.decide(user_id, id, status).await,
         }
     }
+
+    /// Record an autonomous approval (P0-1 / HL2, migration `0046`):
+    /// the runtime skipped the park on the task's scoped grant, and
+    /// the run's approval surface must show that the call went through
+    /// without a human. The row is born `approved` with
+    /// `decided_by = scoped_grant` — `decide` never touches it (it
+    /// only transitions `pending` rows). `args_summary` is capped by
+    /// the CALLER like every other row (AGENTS.md §6).
+    pub async fn record_auto(
+        &self,
+        user_id: Uuid,
+        run_id: Uuid,
+        tool_name: &str,
+        args_summary: &str,
+    ) -> Result<PendingApprovalRow, Error> {
+        match self {
+            PendingApprovals::Sqlite(s) => {
+                s.record_auto(user_id, run_id, tool_name, args_summary)
+                    .await
+            }
+            PendingApprovals::Postgres(p) => {
+                p.record_auto(user_id, run_id, tool_name, args_summary)
+                    .await
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -105,6 +131,17 @@ impl ScopedPendingApprovals {
     ) -> Result<Option<PendingApprovalRow>, Error> {
         self.inner.decide(self.user_id, id, status).await
     }
+
+    pub async fn record_auto(
+        &self,
+        run_id: Uuid,
+        tool_name: &str,
+        args_summary: &str,
+    ) -> Result<PendingApprovalRow, Error> {
+        self.inner
+            .record_auto(self.user_id, run_id, tool_name, args_summary)
+            .await
+    }
 }
 
 fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<PendingApprovalRow, Error> {
@@ -119,6 +156,7 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<PendingApprovalRow, Er
         decided_at: row
             .try_get::<Option<String>, _>("decided_at")?
             .map(|s| parse_ts(&s)),
+        decided_by: row.try_get::<Option<String>, _>("decided_by")?,
         created_at: parse_ts(&row.try_get::<String, _>("created_at")?),
     })
 }
@@ -135,6 +173,7 @@ fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<PendingApprovalRow, Error> {
         decided_at: row
             .try_get::<Option<String>, _>("decided_at")?
             .map(|s| parse_ts(&s)),
+        decided_by: row.try_get::<Option<String>, _>("decided_by")?,
         created_at: parse_ts(&row.try_get::<String, _>("created_at")?),
     })
 }
@@ -176,7 +215,7 @@ pub(crate) mod sqlite {
             .execute(&self.pool)
             .await?;
             let row = sqlx::query(
-                "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, created_at FROM pending_approvals WHERE id = ?"
+                "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals WHERE id = ?"
             )
             .bind(id.to_string())
             .fetch_optional(&self.pool)
@@ -195,7 +234,7 @@ pub(crate) mod sqlite {
         ) -> Result<Vec<PendingApprovalRow>, Error> {
             let rows = match status {
                 Some(st) => sqlx::query(
-                    "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, created_at FROM pending_approvals \
+                    "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals \
                      WHERE user_id = ? AND status = ? ORDER BY created_at DESC, id DESC LIMIT ?"
                 )
                 .bind(user_id.to_string())
@@ -204,7 +243,7 @@ pub(crate) mod sqlite {
                 .fetch_all(&self.pool)
                 .await?,
                 None => sqlx::query(
-                    "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, created_at FROM pending_approvals \
+                    "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals \
                      WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?"
                 )
                 .bind(user_id.to_string())
@@ -234,13 +273,45 @@ pub(crate) mod sqlite {
                 return Ok(None);
             }
             let row = sqlx::query(
-                "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, created_at FROM pending_approvals WHERE user_id = ? AND id = ?"
+                "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals WHERE user_id = ? AND id = ?"
             )
             .bind(user_id.to_string())
             .bind(id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_sqlite).transpose()
+        }
+
+        pub async fn record_auto(
+            &self,
+            user_id: Uuid,
+            run_id: Uuid,
+            tool_name: &str,
+            args_summary: &str,
+        ) -> Result<PendingApprovalRow, Error> {
+            let id = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO pending_approvals \
+                     (id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by) \
+                 VALUES (?, ?, ?, ?, ?, 'approved', CURRENT_TIMESTAMP, 'scoped_grant')",
+            )
+            .bind(id.to_string())
+            .bind(user_id.to_string())
+            .bind(run_id.to_string())
+            .bind(tool_name)
+            .bind(args_summary)
+            .execute(&self.pool)
+            .await?;
+            let row = sqlx::query(
+                "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals WHERE id = ?"
+            )
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+            row.as_ref()
+                .map(row_to_sqlite)
+                .transpose()
+                .map(|o| o.expect("pending_approvals row missing after insert"))
         }
     }
 }
@@ -282,7 +353,7 @@ pub(crate) mod postgres {
             .execute(&self.pool)
             .await?;
             let row = sqlx::query(
-                "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, created_at FROM pending_approvals WHERE id = $1"
+                "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals WHERE id = $1"
             )
             .bind(id.to_string())
             .fetch_optional(&self.pool)
@@ -301,7 +372,7 @@ pub(crate) mod postgres {
         ) -> Result<Vec<PendingApprovalRow>, Error> {
             let rows = match status {
                 Some(st) => sqlx::query(
-                    "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, created_at FROM pending_approvals \
+                    "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals \
                      WHERE user_id = $1 AND status = $2 ORDER BY created_at DESC, id DESC LIMIT $3"
                 )
                 .bind(user_id.to_string())
@@ -310,7 +381,7 @@ pub(crate) mod postgres {
                 .fetch_all(&self.pool)
                 .await?,
                 None => sqlx::query(
-                    "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, created_at FROM pending_approvals \
+                    "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals \
                      WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2"
                 )
                 .bind(user_id.to_string())
@@ -340,13 +411,45 @@ pub(crate) mod postgres {
                 return Ok(None);
             }
             let row = sqlx::query(
-                "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, created_at FROM pending_approvals WHERE user_id = $1 AND id = $2"
+                "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals WHERE user_id = $1 AND id = $2"
             )
             .bind(user_id.to_string())
             .bind(id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_pg).transpose()
+        }
+
+        pub async fn record_auto(
+            &self,
+            user_id: Uuid,
+            run_id: Uuid,
+            tool_name: &str,
+            args_summary: &str,
+        ) -> Result<PendingApprovalRow, Error> {
+            let id = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO pending_approvals \
+                     (id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by) \
+                 VALUES ($1, $2, $3, $4, $5, 'approved', CURRENT_TIMESTAMP, 'scoped_grant')",
+            )
+            .bind(id.to_string())
+            .bind(user_id.to_string())
+            .bind(run_id.to_string())
+            .bind(tool_name)
+            .bind(args_summary)
+            .execute(&self.pool)
+            .await?;
+            let row = sqlx::query(
+                "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals WHERE id = $1"
+            )
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+            row.as_ref()
+                .map(row_to_pg)
+                .transpose()
+                .map(|o| o.expect("pending_approvals row missing after insert"))
         }
     }
 }

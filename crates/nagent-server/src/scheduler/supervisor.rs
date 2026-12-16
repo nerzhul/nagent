@@ -173,6 +173,7 @@ pub(crate) async fn launch_task_run(
         resolved.inputs,
         source,
         schedule_id,
+        Some(task),
         permit,
         resolved.sandbox,
     )

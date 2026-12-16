@@ -520,7 +520,26 @@ the graph's runbooks — a JSON array of slugs, every entry validated
 against the caller's skills at save time (foreign or missing names are
 a plain 400, duplicates dropped, max 32 entries), copied on duplicate,
 instance-local because skills are not part of the settings export —
-was added in migration `0044`, consolidated plan §2.4 / P0-1):
+was added in migration `0044`, consolidated plan §2.4 / P0-1). The
+HL2 **scoped grants** (P0-1, migration `0045`) share the
+`tool_permissions` table: rows carrying `task_id` + an optional
+`arg_pattern` (partial unique indexes replace the flat `UNIQUE(user_id,
+tool_name)`; the permanent surface filters `task_id IS NULL` so a
+scoped grant never reaches the chat tool loop). `execute_run` threads
+the launching task into `RunCtx` (`task_id` + `task_require_green_ci`);
+the blueprint runtime skips the park for a scoped grant's tool in that
+task's runs only, withheld while `require_green_ci` is set (the head
+branch is not human-pushed yet, so CI cannot be verified — fail closed
+to the human); each autonomous approval is audited as a
+`pending_approvals` row born `approved` with `decided_by =
+'scoped_grant'` (column added by migration `0045`; `NULL` = the human
+session decision). Operator decision 2026-12-16: PR creation stays a
+blueprint output node (`github_create_pr`, human-gated) — no task
+toggle exists, and no product surface creates scoped grants in v1; the
+machinery is the foundation the schedule autonomy levels (l3) and the
+factory board (HL11) wire into. The absolute invariants never move:
+`github_create_pr` hardcodes `draft: true`, and no remote git verb
+exists):
 `GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/:name`,
 `POST …/duplicate`, `GET /api/blueprints/meta/node-types` (each
 `tool.*` descriptor carries the agent's `parameters_schema` as
@@ -1171,7 +1190,11 @@ three buttons.
   entries and session overrides, matching the LLM-mediated path's
   own lack of state. The **permanent** grants (plan 1796470390095)
   are the exception: they live in `nagent_db` (`tool_permissions`)
-  and survive restarts.
+  and survive restarts. Scoped grants (HL2, migration `0045`) share
+  the table but never reach this path: `list()` / `has()` filter
+  `task_id IS NULL`, and the task-scoped auto-approvals they would
+  enable are checked only by the blueprint runtime against the run's
+  own task (no product surface creates them in v1).
 
 #### 3.4.2 Per-call strict, user-only authority (plan 1791834996882)
 

@@ -1737,6 +1737,235 @@ async fn text_into_typed_port_is_rejected_at_save() {
     assert!(msg.contains("number"), "{msg}");
 }
 
+// ---- P0-1 dev loop: HL2 scoped grants (PR step human-gated by default) ----
+
+fn auto_pr_registry() -> nagent_server::agents::AgentRegistry {
+    let mut registry = nagent_server::agents::AgentRegistry::empty();
+    // The dev loop's PR step: gated like the real `github_create_pr`
+    // (the real agent forces `draft: true`; the stub only needs the
+    // confirmation gate + the name the scoped grant targets).
+    registry.push_agent(StubEchoAgent {
+        name: "github_create_pr",
+        gated: true,
+    });
+    registry
+}
+
+fn auto_pr_graph() -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "t1", "type": "input.text", "name": "input", "position": {"x":0,"y":0},
+              "config": { "text": "hello" } },
+            { "id": "tool1", "type": "tool.github_create_pr", "name": "create_pr", "position": {"x":300,"y":0},
+              "config": { "args": { "text": "{{input}}" } } },
+            { "id": "o1", "type": "output.text", "name": "out", "position": {"x":600,"y":0},
+              "config": {} }
+        ],
+        "edges": [
+            { "id": "e1", "from": "t1", "from_port": "out", "to": "tool1", "to_port": "input" },
+            { "id": "e2", "from": "tool1", "from_port": "out", "to": "o1", "to_port": "in" }
+        ]
+    })
+}
+
+async fn boot_auto_pr(tag: &str) -> (Harness, nagent_db::Db, Uuid) {
+    boot_ex(
+        tag,
+        Some((auto_pr_registry(), vec!["github_create_pr".to_string()])),
+    )
+    .await
+}
+
+async fn create_auto_pr_task(h: &Harness, body: serde_json::Value) -> serde_json::Value {
+    let (status, resp) = call(h, "POST", "/api/tasks", Some(body), Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::CREATED, "{resp}");
+    resp
+}
+
+async fn fire_task_run(h: &Harness, task: &str, bp: &str) -> String {
+    let req = HttpRequest::builder()
+        .method("POST")
+        .uri(format!("/api/tasks/{task}/run"))
+        .header(axum::http::header::AUTHORIZATION, &h.bearer)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::json!({}).to_string()))
+        .unwrap();
+    let resp = h.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    drop(resp);
+    for _ in 0..50 {
+        let (status, body) = call(
+            h,
+            "GET",
+            &format!("/api/blueprints/{bp}/runs"),
+            None,
+            Some(&h.bearer),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        if body["count"].as_i64().unwrap_or(0) > 0 {
+            return body["data"][0]["id"].as_str().unwrap().to_string();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("task run never appeared");
+}
+
+#[tokio::test]
+async fn scoped_grant_approves_the_pr_step_without_human() {
+    let (h, store, user) = boot_auto_pr("bp_autopr").await;
+    call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("autop", auto_pr_graph())),
+        Some(&h.bearer),
+    )
+    .await;
+    create_auto_pr_task(
+        &h,
+        serde_json::json!({
+            "name": "devloop",
+            "blueprint": "autop",
+            "params": {},
+        }),
+    )
+    .await;
+    // The HL2 scoped grant — the audited policy foundation the future
+    // autonomy surfaces (schedule l3, factory board) wire into. No
+    // product surface creates it in v1 (operator decision 2026-12-16:
+    // PR creation stays a human-gated blueprint output node); the test
+    // stands in for that future writer.
+    let task_id = store
+        .for_user(user)
+        .tasks()
+        .get("devloop")
+        .await
+        .unwrap()
+        .expect("task")
+        .id;
+    assert!(
+        store
+            .for_user(user)
+            .tool_permissions()
+            .grant_scoped(task_id, "github_create_pr", None)
+            .await
+            .unwrap()
+    );
+
+    let run_id = fire_task_run(&h, "devloop", "autop").await;
+    // The scoped grant skips the park: the run finishes with no
+    // pending approval ever existing.
+    let run = wait_run_finished(&h, "autop", &run_id).await;
+    assert_eq!(run["status"], "ok", "{run}");
+
+    // The autonomous approval is audited on the run's approvals
+    // surface: born approved, decided by the scoped grant.
+    let (status, body) = call(
+        &h,
+        "GET",
+        &format!("/api/blueprints/autop/runs/{run_id}/approvals"),
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = body["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["tool_name"], "github_create_pr");
+    assert_eq!(rows[0]["status"], "approved");
+    assert_eq!(rows[0]["decided_by"], "scoped_grant");
+}
+
+#[tokio::test]
+async fn pr_call_parks_without_scoped_grant() {
+    // Default behavior: PR creation is a blueprint output node and
+    // stays human-gated — with no scoped grant for the task, the call
+    // parks.
+    let (h, _store, _user) = boot_auto_pr("bp_autopr_nogrant").await;
+    call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("autop", auto_pr_graph())),
+        Some(&h.bearer),
+    )
+    .await;
+    create_auto_pr_task(
+        &h,
+        serde_json::json!({
+            "name": "devloop",
+            "blueprint": "autop",
+            "params": {},
+        }),
+    )
+    .await;
+    let run_id = fire_task_run(&h, "devloop", "autop").await;
+    let approval = wait_approval(&h, "autop", &run_id).await;
+    assert_eq!(approval["tool_name"], "github_create_pr");
+    assert_eq!(approval["decided_by"], serde_json::Value::Null);
+    let (status, body) = call(
+        &h,
+        "POST",
+        &format!(
+            "/api/blueprints/autop/runs/{run_id}/approvals/{}",
+            approval["id"].as_str().unwrap()
+        ),
+        Some(serde_json::json!({ "decision": "approved" })),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let run = wait_run_finished(&h, "autop", &run_id).await;
+    assert_eq!(run["status"], "ok", "{run}");
+}
+
+#[tokio::test]
+async fn require_green_ci_withholds_scoped_auto_approval() {
+    let (h, store, user) = boot_auto_pr("bp_autopr_ci").await;
+    call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("autop", auto_pr_graph())),
+        Some(&h.bearer),
+    )
+    .await;
+    create_auto_pr_task(
+        &h,
+        serde_json::json!({
+            "name": "devloop",
+            "blueprint": "autop",
+            "params": {},
+            "require_green_ci": true,
+        }),
+    )
+    .await;
+    let task_id = store
+        .for_user(user)
+        .tasks()
+        .get("devloop")
+        .await
+        .unwrap()
+        .expect("task")
+        .id;
+    assert!(
+        store
+            .for_user(user)
+            .tool_permissions()
+            .grant_scoped(task_id, "github_create_pr", None)
+            .await
+            .unwrap()
+    );
+    let run_id = fire_task_run(&h, "devloop", "autop").await;
+    // The head branch is not human-pushed yet at approval time, so CI
+    // cannot be verified: the scoped grant fails closed to the human.
+    let approval = wait_approval(&h, "autop", &run_id).await;
+    assert_eq!(approval["tool_name"], "github_create_pr");
+    assert_eq!(approval["decided_by"], serde_json::Value::Null);
+}
+
 async fn fire_run(h: &Harness, name: &str) -> String {
     let req = HttpRequest::builder()
         .method("POST")

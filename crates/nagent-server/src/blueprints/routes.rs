@@ -601,6 +601,7 @@ pub async fn run_blueprint_handler(
         graph,
         body.inputs,
         sandbox,
+        None,
         body.async_mode || query.wants_async(),
     )
     .await
@@ -665,6 +666,10 @@ pub(crate) async fn execute_run(
     mut inputs: HashMap<String, String>,
     source: &str,
     schedule_id: Option<uuid::Uuid>,
+    // The task that launched this run (P0-1 / HL2), when any: its id
+    // and `require_green_ci` gate the scoped-grant auto-approvals of
+    // the run. `None` = a manual or non-task run.
+    task: Option<&nagent_db::TaskRow>,
     permit: tokio::sync::OwnedSemaphorePermit,
     sandbox: Option<crate::sandboxes::ResolvedSandbox>,
 ) -> Result<RunHandle, AuthError> {
@@ -759,6 +764,10 @@ pub(crate) async fn execute_run(
     let hub = bp.hub.clone();
     let blueprint_id = row.id;
     let source_owned = source.to_string();
+    // P0-1 / HL2: the launching task's run context, copied out of the
+    // borrow (Copy types) so the spawn below takes them as 'static.
+    let task_id = task.map(|t| t.id);
+    let task_require_green_ci = task.map(|t| t.require_green_ci).unwrap_or(false);
 
     tokio::spawn(async move {
         let persist_store = store2.clone();
@@ -804,6 +813,11 @@ pub(crate) async fn execute_run(
                 .or_else(|| sandbox.as_ref().map(|s| s.root.clone())),
             sandbox_write: sandbox.as_ref().map(|s| s.write).unwrap_or(true),
             sandbox_exec: sandbox.as_ref().map(|s| s.exec_).unwrap_or(true),
+            // P0-1 / HL2: the launching task gates the scoped-grant
+            // auto-approvals of this run (and `require_green_ci`
+            // withholds them — fail closed to the human).
+            task_id,
+            task_require_green_ci,
         };
         let tx = tx;
         let emit = |event: RunEvent| {
@@ -1101,6 +1115,9 @@ async fn spawn_run(
     graph: Graph,
     inputs: HashMap<String, String>,
     sandbox: Option<crate::sandboxes::ResolvedSandbox>,
+    // The task that launched the run (P0-1 / HL2); `None` for a bare
+    // blueprint run.
+    task: Option<&nagent_db::TaskRow>,
     async_mode: bool,
 ) -> Result<Response, AuthError> {
     let slots = if async_mode {
@@ -1117,7 +1134,7 @@ async fn spawn_run(
         }
     };
     let handle = execute_run(
-        store, user.id, bp, row, graph, inputs, "manual", None, permit, sandbox,
+        store, user.id, bp, row, graph, inputs, "manual", None, task, permit, sandbox,
     )
     .await?;
     if async_mode {
@@ -1565,9 +1582,9 @@ pub struct TaskBody {
     /// validated for ownership; `null`/omitted detaches.
     #[serde(default)]
     pub sandbox: Option<String>,
-    /// Gate the optional per-task `auto_create_draft_pr` on green CI
-    /// (plan 1797854580000 phase 4, migration 0030). Informational on
-    /// the run in v1; approvals stay human.
+    /// Gate the HL2 scoped-grant auto-approvals on green CI (plan
+    /// 1797854580000 phase 4, migration 0030). Informational on the
+    /// run in v1; approvals stay human.
     #[serde(default)]
     pub require_green_ci: Option<bool>,
 }
@@ -1994,6 +2011,7 @@ pub async fn run_task_handler(
         resolved.graph,
         resolved.inputs,
         resolved.sandbox,
+        Some(&task),
         query.wants_async(),
     )
     .await
@@ -2014,6 +2032,9 @@ fn approval_to_json(r: &nagent_db::PendingApprovalRow) -> Value {
         "args_summary": r.args_summary,
         "status": r.status,
         "decided_at": r.decided_at.map(|t| t.to_rfc3339()),
+        // `null` = the human session decision; `scoped_grant` = the
+        // runtime auto-approved it on the task's HL2 grant (P0-1).
+        "decided_by": r.decided_by,
         "created_at": r.created_at.to_rfc3339(),
     })
 }

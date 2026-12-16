@@ -104,8 +104,11 @@ Confirmation ladder per node, same as the chat tool loop: if the agent's
 `requires_confirmation` allows the call it runs immediately; a persisted
 per-user grant (Settings → Tools "Toujours autoriser", honored only when
 the agent's `allow_permanent_override()` is true — pinned tools like
-`email_send` and the sandboxed write tools opt out) skips the park;
-otherwise the call is **parked**: a `pending_approvals` row is persisted
+`email_send` and the sandboxed write tools opt out) skips the park; a
+task-scoped grant (HL2, see the Tasks section) would skip it for that
+task's runs only, audited as `decided_by = "scoped_grant"` — but no
+product surface creates scoped grants in v1, so a gated call always
+parks; otherwise the call is **parked**: a `pending_approvals` row is persisted
 (`run_id`, `tool_name`, capped `args_summary` — never a credential,
 AGENTS.md §6) and the run blocks until a human decides or the run
 deadline (`max_run_seconds`) expires. The SSE stream announces the pause:
@@ -319,9 +322,11 @@ url, log_excerpt}]}` — a pure pass-through to the GitHub API at request
 time (no CI state is stored server-side; the only cache is the existing
 SHA-keyed GitHub response cache); job-log excerpts are capped at 4 KiB
 and token-scrubbed (AGENTS.md §6). Tasks accept a `require_green_ci`
-flag (migration `0030`, exposed in the task JSON) that will gate the
-optional per-task `auto_create_draft_pr` on green CI; in v1 it is
-informational and `github_create_pr` stays confirm-on-write.
+flag (migration `0030`, exposed in the task JSON): when it is set, the
+runtime withholds the task's HL2 scoped grants (below) — the head
+branch is not human-pushed yet at approval time, so CI cannot be
+verified and gated calls fail closed to the human. Informational in
+v1; approvals stay human.
 
 ## Tasks and the `/name` command
 
@@ -330,8 +335,29 @@ pointing at one blueprint. The **Tasks** tab lists the caller's tasks
 with Run (opens the referenced blueprint's editor in run mode), Edit
 blueprint, and Delete; "New task" = pick a name + an existing blueprint.
 The chat composer's slash menu is fed by `GET /api/tasks`; typing
-`/name` opens the referenced blueprint's run view. There is no
-server-side task execution path — a task is only a named pointer.
+`/name` opens the referenced blueprint's run view. `POST
+/api/tasks/:name/run` executes the task's blueprint over SSE (the same
+run surface as a manual run; `?async=1` parks it on a background slot).
+
+### HL2 scoped grants (P0-1 infrastructure, dormant in v1)
+
+`tool_permissions` rows carry an optional `task_id` + `arg_pattern`
+(migration `0045`): a row with a `task_id` is a **scoped grant** — it
+would auto-approve one tool for that task's runs only, never a session
+(L3) or permanent override. Operator decision 2026-12-16: PR creation
+stays a **blueprint output node** (the terminal `github_create_pr`,
+`draft: true` hardcoded) and remains human-gated — there is no task
+toggle. No product surface creates scoped grants in v1; the machinery
+(grant/revoke/has with `arg_pattern` exact-`key=value` matching, the
+runtime check in the blueprint runtime, the `decided_by =
+"scoped_grant"` audit row on the run's approvals surface, the
+`require_green_ci` fail-closed withhold, and the task-delete cascade)
+is the foundation the schedule autonomy levels (l3) and the factory
+board (HL11) wire into. Scoped grants never leak into the permanent
+"Toujours autoriser" surface the chat tool loop consumes (`list()` /
+`has()` filter `task_id IS NULL`). The absolute invariants never move:
+the PR stays `draft: true`, the agent never merges, and the `head`
+branch must be human-pushed before the PR can exist.
 
 ## Shipped templates (daily brief)
 

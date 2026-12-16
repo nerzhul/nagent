@@ -851,10 +851,16 @@ impl Runtime for ServerRuntime {
             return Ok(None);
         }
         // A persisted per-user grant (Settings → Tools "Toujours
-        // autoriser") skips the park — but only when the agent allows
-        // permanent overrides (writes like `email_send` stay pinned).
+        // autoriser") or the run task's HL2 scoped grant skips the
+        // park — but only when the agent allows permanent overrides
+        // (writes like `email_send` stay pinned). The scoped skip is
+        // audited in `run_tool`, the point where the call actually
+        // proceeds.
         if agent.allow_permanent_override()
-            && self.has_permanent_grant(ctx.user_id, &call.agent).await?
+            && (self.has_permanent_grant(ctx.user_id, &call.agent).await?
+                || self
+                    .has_scoped_run_grant(ctx, &call.agent, &call.args)
+                    .await?)
         {
             return Ok(None);
         }
@@ -892,10 +898,29 @@ impl Runtime for ServerRuntime {
         let agent = self.resolve_tool_agent(&call, ctx).await?;
         let uctx = self.user_ctx(ctx);
         let mut approval_id: Option<Uuid> = None;
-        if !agent.requires_confirmation(&uctx, &call.args).is_allowed()
-            && !(agent.allow_permanent_override()
-                && self.has_permanent_grant(ctx.user_id, &call.agent).await?)
-        {
+        let needs_confirmation = !agent.requires_confirmation(&uctx, &call.args).is_allowed();
+        let mut granted = false;
+        if needs_confirmation && agent.allow_permanent_override() {
+            if self.has_permanent_grant(ctx.user_id, &call.agent).await? {
+                // Permanent per-user grant: the grant row is the record.
+                granted = true;
+            } else if self
+                .has_scoped_run_grant(ctx, &call.agent, &call.args)
+                .await?
+            {
+                // HL2 scoped grant (P0-1): a grant for the run's own
+                // task auto-approves this tool for this task's runs
+                // (no product surface creates them in v1 — the
+                // machinery is the foundation the schedule autonomy
+                // levels and the factory board wire into). The grant
+                // row is the authorization record; this row the
+                // execution record, visible on the run's approvals
+                // (`decided_by = scoped_grant`).
+                self.record_auto_approval(ctx, &call).await?;
+                granted = true;
+            }
+        }
+        if needs_confirmation && !granted {
             // The parked row was created by `tool_preview` (which the
             // engine always calls first); fall back to parking here so
             // a direct `run_tool` without preview still fail-closes.
@@ -1054,6 +1079,53 @@ impl ServerRuntime {
             .await
             .map_err(|e| RuntimeError::Failed(format!("tool permissions read: {e}")))?;
         Ok(rows.iter().any(|r| r.tool_name == tool))
+    }
+
+    /// Whether the run's task carries an HL2 scoped grant covering
+    /// this call (P0-1): a grant for the run's own task whose
+    /// `arg_pattern` matches the args. Withheld while the task gates
+    /// on green CI — the head branch is not human-pushed yet at
+    /// approval time, so CI cannot be verified and the call fails
+    /// closed to the human. `None` task (manual or non-task run): no
+    /// scoped grant fires; the chat tool loop never sees them either
+    /// (no task context there).
+    async fn has_scoped_run_grant(
+        &self,
+        ctx: &RunCtx,
+        tool: &str,
+        args: &Value,
+    ) -> Result<bool, RuntimeError> {
+        let Some(task_id) = ctx.task_id else {
+            return Ok(false);
+        };
+        if ctx.task_require_green_ci {
+            return Ok(false);
+        }
+        self.store
+            .for_user(ctx.user_id)
+            .tool_permissions()
+            .has_scoped(task_id, tool, args)
+            .await
+            .map_err(|e| RuntimeError::Failed(format!("scoped grant read: {e}")))
+    }
+
+    /// Record an autonomous approval (the audit trail of an HL2
+    /// scoped-grant skip): a `pending_approvals` row born `approved`
+    /// with `decided_by = scoped_grant`, visible on the run's
+    /// approvals surface. `args_summary` stays capped
+    /// (AGENTS.md §6).
+    async fn record_auto_approval(
+        &self,
+        ctx: &RunCtx,
+        call: &nagent_blueprints::ToolCall,
+    ) -> Result<(), RuntimeError> {
+        self.store
+            .for_user(ctx.user_id)
+            .pending_approvals()
+            .record_auto(ctx.run_id, &call.agent, &args_summary(&call.args))
+            .await
+            .map_err(|e| RuntimeError::Failed(format!("auto-approval audit: {e}")))?;
+        Ok(())
     }
 }
 

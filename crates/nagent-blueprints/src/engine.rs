@@ -637,6 +637,8 @@ mod tests {
             sandbox_root: None,
             sandbox_write: true,
             sandbox_exec: true,
+            task_id: None,
+            task_require_green_ci: false,
         }
     }
 

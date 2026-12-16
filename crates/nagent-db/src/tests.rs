@@ -2731,6 +2731,136 @@ mod tool_permissions {
                 .unwrap()
         );
     }
+
+    #[test]
+    fn arg_pattern_matching_rules() {
+        // HL2 scoped-grant argument matching (P0-1, migration 0046):
+        // NULL matches any args; `key=value` matches one string arg
+        // exactly; anything else fails closed.
+        use crate::tool_permissions::arg_pattern_matches;
+        let args = serde_json::json!({ "repo": "owner/repo", "n": 1 });
+        assert!(arg_pattern_matches(&args, None));
+        assert!(arg_pattern_matches(&args, Some("repo=owner/repo")));
+        assert!(!arg_pattern_matches(&args, Some("repo=other")));
+        assert!(!arg_pattern_matches(&args, Some("repo")));
+        assert!(!arg_pattern_matches(&args, Some("n=1")));
+        assert!(!arg_pattern_matches(&args, Some("")));
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn scoped_grants_round_trip_and_stay_off_the_permanent_surface() {
+        // HL2 scoped grants (P0-1, migration 0046): a grant with a
+        // `task_id` auto-approves one tool for that task's runs only,
+        // and must never surface in the permanent-grant list the chat
+        // tool loop consumes.
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("alice-scoped@example.com", "Alice", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bp = db
+            .for_user(alice)
+            .blueprints()
+            .create(crate::NewBlueprint {
+                name: "scoped".to_string(),
+                description: "desc".to_string(),
+                graph: r#"{"version":1,"nodes":[],"edges":[]}"#.to_string(),
+                skills: None,
+            })
+            .await
+            .unwrap();
+        let task = db
+            .for_user(alice)
+            .tasks()
+            .create(crate::NewTask {
+                name: "devloop".to_string(),
+                blueprint_id: bp.id,
+                params: "{}".to_string(),
+                sandbox_id: None,
+                require_green_ci: false,
+            })
+            .await
+            .unwrap();
+        let perms = db.for_user(alice).tool_permissions();
+        let args = serde_json::json!({ "repo": "owner/repo" });
+        // Pattern grant: matches the exact `key=value`, fails closed
+        // on a mismatch.
+        assert!(
+            perms
+                .grant_scoped(task.id, "github_create_pr", Some("repo=owner/repo"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            perms
+                .has_scoped(task.id, "github_create_pr", &args)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !perms
+                .has_scoped(
+                    task.id,
+                    "github_create_pr",
+                    &serde_json::json!({ "repo": "other" })
+                )
+                .await
+                .unwrap()
+        );
+        // Idempotent, and a NULL pattern matches any args.
+        assert!(
+            !perms
+                .grant_scoped(task.id, "github_create_pr", Some("repo=owner/repo"))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            perms
+                .revoke_scoped(task.id, "github_create_pr")
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(
+            perms
+                .grant_scoped(task.id, "github_create_pr", None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            perms
+                .has_scoped(task.id, "github_create_pr", &serde_json::json!({}))
+                .await
+                .unwrap()
+        );
+
+        // The scoped grant never leaks into the permanent surface.
+        assert!(
+            !perms
+                .list()
+                .await
+                .unwrap()
+                .iter()
+                .any(|r| r.tool_name == "github_create_pr")
+        );
+        assert!(!perms.has("github_create_pr").await.unwrap());
+
+        // Deleting the task cascades the grant away (FK).
+        db.for_user(alice)
+            .blueprints()
+            .delete("scoped")
+            .await
+            .unwrap();
+        assert!(
+            !perms
+                .has_scoped(task.id, "github_create_pr", &args)
+                .await
+                .unwrap()
+        );
+    }
 }
 
 #[cfg(test)]
