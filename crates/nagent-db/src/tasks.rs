@@ -1,5 +1,4 @@
-//! Per-user tasks repository (plan 1796228370881, migration 0020;
-//! `params` column added in migration 0021).
+//! Per-user tasks repository(migration 0021).
 //!
 //! A task is a named reference to one blueprint plus the stored values
 //! (`params`, JSON `{node_id: {field: value}}`) for the blueprint's

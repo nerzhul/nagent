@@ -139,15 +139,6 @@ impl AnyPool {
             AnyPool::Sqlite(_) => None,
         }
     }
-
-    pub fn engine(&self) -> DbEngine {
-        match self {
-            #[cfg(feature = "db-sqlite")]
-            AnyPool::Sqlite(_) => DbEngine::Sqlite,
-            #[cfg(feature = "db-postgres")]
-            AnyPool::Postgres(_) => DbEngine::Postgres,
-        }
-    }
 }
 
 impl AnyPool {

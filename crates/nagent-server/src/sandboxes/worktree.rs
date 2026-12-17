@@ -1,5 +1,4 @@
-//! Per-run git worktrees inside a dev sandbox (plan 1797854580000
-//! phase 3, H3 run isolation).
+//! Per-run git worktrees inside a dev sandbox.
 //!
 //! A run whose sandbox holds a git clone executes in a dedicated
 //! worktree `<sandbox_root>/runs/<run_id>` on a local branch
@@ -25,7 +24,7 @@ use super::{clone, diff};
 pub const RUNS_DIR_NAME: &str = "runs";
 
 /// Chat-session worktrees live one level down in their own directory
-/// (plan 1797899000000 W1 phase 1): `<root>/worktrees/<session_id>`
+/// `<root>/worktrees/<session_id>`
 /// on branch `nagent/chat-<session_id>`.
 pub const CHAT_WORKTREES_DIR_NAME: &str = "worktrees";
 /// Cap on the worktree list response (plan item 7).
@@ -59,7 +58,6 @@ pub fn chat_branch(session_id: Uuid) -> String {
 }
 
 /// Chat-session worktree path relative to the sandbox root
-/// (plan 1797899000000 W1 phase 1).
 pub fn chat_worktree_rel(session_id: Uuid) -> String {
     format!("{CHAT_WORKTREES_DIR_NAME}/{session_id}")
 }
@@ -186,7 +184,7 @@ fn dir_size_walk_capped(root: &Path, max_entries: usize) -> Option<u64> {
 
 /// Create a worktree of `target_name` under `<root>/<dir_name>` on
 /// `branch`, based on `base` (default: the clone's `HEAD`). Shared by
-/// the run and chat-session worktrees (plan 1797899000000 W1); the
+/// the run and chat-session worktrees; the
 /// returned path is canonicalised and verified to stay under `root`.
 async fn create_worktree_at(
     repo_dir: &Path,
@@ -275,7 +273,7 @@ pub async fn create_run_worktree(
 }
 
 /// Create the chat-session worktree of `session_id` from the clone at
-/// `repo_dir` (plan 1797899000000 W1 phase 1): `<root>/worktrees/<session_id>`
+/// `repo_dir`: `<root>/worktrees/<session_id>`
 /// on local branch `nagent/chat-<session_id>`. One worktree per
 /// session; the caller enforces that and the `dest` confinement.
 ///
@@ -339,8 +337,7 @@ pub struct WorktreeInfo {
 }
 
 /// One chat-session worktree as rendered by
-/// `GET /api/sandboxes/:id/chat-worktrees` (plan 1797899000000 W1
-/// phase 1). `dest` names the repo clone the worktree was created
+/// `GET /api/sandboxes/:id/chat-worktrees`. `dest` names the repo clone the worktree was created
 /// from; `session_id` is the directory name under `worktrees/`.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatWorktreeInfo {
@@ -423,8 +420,7 @@ pub async fn list_worktrees(root: &Path, git_canon: &Path) -> Vec<WorktreeInfo> 
     out
 }
 
-/// List the sandbox's chat-session worktrees (plan 1797899000000 W1
-/// phase 1): same porcelain parse as [`list_worktrees`], filtered to
+/// List the sandbox's chat-session worktrees: same porcelain parse as [`list_worktrees`], filtered to
 /// the `worktrees/` directory, each entry labelled with the repo
 /// clone (`dest`) it belongs to.
 pub async fn list_chat_worktrees(root: &Path, git_canon: &Path) -> Vec<ChatWorktreeInfo> {
@@ -513,7 +509,7 @@ pub async fn remove_run_worktree(
 }
 
 /// Remove the chat-session worktree of `session_id` from whichever
-/// clone owns it (plan 1797899000000 W1 phase 1). Returns `Ok(false)`
+/// clone owns it. Returns `Ok(false)`
 /// when no such worktree exists. Local verbs only; the caller clears
 /// the `chat_sessions.worktree` row afterwards.
 pub async fn remove_chat_worktree(

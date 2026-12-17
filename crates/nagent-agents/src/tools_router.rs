@@ -216,9 +216,9 @@ impl ToolsRouter {
         }
     }
 
-    /// Index one more agent after boot (plan 1796030114001: MCP
-    /// servers registered per user at CRUD time). No-op when the
-    /// name is already indexed or is the reserved `search_tools`
+    /// Index one more agent after boot (MCP servers registered per user at
+    /// CRUD time). No-op when the name is already indexed or is the
+    /// reserved `search_tools`
     /// meta-tool. Re-sorts by name so the score tie-break stays
     /// deterministic. `schema` is the agent's argument JSON-Schema,
     /// carried into [`ToolSearchHit`] so `search_tools` returns
@@ -579,7 +579,7 @@ mod tests {
         // the description contains "person, event, concept,
         // topic" but no "marie" / "curie" / "tell". v1 has no
         // stemming so a literal "biography of Marie Curie"
-        // matches via the keyword synonym (the plan's stated
+        // matches via the keyword synonym (the stated
         // motivation for the `keywords()` extension point on the
         // `Agent` trait).
         let reg = registry(vec![weather(), calculate(), wikipedia()]);

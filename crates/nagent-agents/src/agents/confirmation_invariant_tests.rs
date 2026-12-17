@@ -52,7 +52,7 @@ impl Agent for NoOverrideAgent {
 
 #[test]
 fn two_calls_in_same_context_both_need_confirmation() {
-    // Plan 1791834996882: the LLM-mediated same-turn re-call
+    // the LLM-mediated same-turn re-call
     // shortcut is gone. The previous code path was:
     //
     //   if ctx.was_invoked(self.name()) {
@@ -82,7 +82,7 @@ fn two_calls_in_same_context_both_need_confirmation() {
     assert!(
         matches!(d2, ConfirmationDecision::NeedsConfirmation { .. }),
         "second call in the same turn must STILL require \
-             confirmation (plan 1791834996882); got {d2:?}"
+             confirmation; got {d2:?}"
     );
     // `allow_session_override` defaults to `true` so the
     // tool loop's session-bypass still works for any agent

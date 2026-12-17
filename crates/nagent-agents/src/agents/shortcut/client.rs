@@ -14,8 +14,7 @@
 //!   `Shortcut-Token: …`). When the stored OAuth token is expired
 //!   or within [`REFRESH_SKEW_SECS`] of expiry and a
 //!   `refresh_token` is saved, the token is refreshed proactively
-//!   and written back through the `SecretSink` (the X pattern,
-//!   plan 1790695073418);
+//!   and written back through the `SecretSink` (the X pattern);
 //! - [`ShortcutClient::get`] / [`post`] — the `ctx`-flavoured
 //!   calls every `shortcut_*` tool uses (resolve auth → delegate →
 //!   on a 401 with a saved refresh token, refresh once and retry
@@ -47,9 +46,7 @@ use crate::agents::{AgentError, UserContext};
 
 use super::optional_secret;
 
-// Re-exported so `super::client::truncate` / `build_url` /
-// `redact_auth_headers` keep resolving at their old paths.
-pub use nagent_shortcut::{build_url, redact_auth_headers, truncate};
+pub use nagent_shortcut::truncate;
 
 use nagent_shortcut::ShortcutAuth;
 

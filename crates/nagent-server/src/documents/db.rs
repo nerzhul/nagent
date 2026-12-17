@@ -1,6 +1,6 @@
 //! `documents/db.rs` — re-export only.
 //!
-//! Plan 4.A: every per-user document query lives directly on
+//! every per-user document query lives directly on
 //! [`nagent_db::documents::Documents`] (scoped per user via
 //! [`nagent_db::documents::Documents::for_user`]). Routes / CLI
 //! drive it through `state.documents.db().documents...`.

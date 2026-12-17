@@ -50,7 +50,7 @@ pub enum FieldKind {
 }
 
 // `SelectOption` + `LANGUAGE_OPTIONS` + `language_label` moved to
-// `nagent-support` (consolidated plan §1.2 B, P1-5): the chat prompt
+// `nagent-support`the chat prompt
 // layer (`nagent-llm::prompt`) renders the same language list and may
 // never depend on `nagent-agents`. Re-exported here so every existing
 // `nagent_agents::LANGUAGE_OPTIONS` / `FieldKind::Select` path stays

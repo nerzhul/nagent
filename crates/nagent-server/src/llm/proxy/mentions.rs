@@ -1,5 +1,4 @@
 //! `llm::proxy::mentions` — H2 @-mention context injection
-//! (consolidated plan §2.1, plan `1797985400000` annex).
 //!
 //! The composer lets the user type `@file:<path>`, `@folder:<path>`,
 //! `@url:<link>`, `@diff` and `@doc:<id>` in a message. This stage

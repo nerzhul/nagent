@@ -1,5 +1,5 @@
 //! Server-side [`GithubCacheStore`] impl over the `github_cache`
-//! table (plan 1795894436141 residual §1).
+//! table.
 //!
 //! This is the same crate-boundary pattern as
 //! [`StoreDocumentSource`]: the `nagent-github` wire crate only

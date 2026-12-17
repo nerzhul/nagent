@@ -1132,8 +1132,6 @@ async fn bearer_mode_accepts_lowercase_scheme() {
     );
 }
 
-// ---- Reasoning-truncation auto-continue contract ---------------------------
-//
 // Reasoning-capable models (qwen3.5 with reasoning on, DeepSeek-R1,
 // o1/o3) can hit the upstream's per-request token cap before ever
 // producing a visible `delta.content` answer — the upstream surfaces
@@ -1415,8 +1413,6 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
     );
 }
 
-// ---- Tool search + BM25 router round-trip (plan 1791317253718) ----------
-//
 // End-to-end test of the new discovery surface. The mock upstream
 // pretends to be a tool-aware LLM that:
 //   1. receives a request with the dynamic `tools=[]` (the test
@@ -1529,8 +1525,8 @@ async fn start_test_server_with_llm_and_agents(upstream_url: String) -> String {
 
     let mut builder = app_state();
     Arc::make_mut(&mut builder.config).llm = llm_cfg;
-    // Wire the agents crate's agent registry. Plan 1791317253718
-    // — at minimum we need `search_tools` + `get_weather` + the
+    // Wire the agents crate's agent registry. At minimum we need
+    // `search_tools` + `get_weather` + the
     // meta-agent. The full `AgentRegistry::from_config` walks
     // every per-feature descriptor; a slim build that compiles
     // without `all-agents` will produce an empty registry, and
@@ -1650,8 +1646,6 @@ async fn tool_search_round_trip() {
     );
 }
 
-// ---- Plan/Act mode (plan 1797985400000 H4) --------------------------------
-//
 // `body.plan_mode` is server-side only: the proxy strips it, filters
 // the round-0 `tools=[]` to the read-only set, injects the plan-mode
 // system block, and the tool loop gates dispatch — a hallucinated
@@ -1816,9 +1810,7 @@ async fn plan_mode_filters_tools_and_gates_dispatch() {
     );
 }
 
-// ---- Provider selection (`[llm].provider`) ----------------------------------
-//
-// Plan 1795597719367: `provider = "mistral"` must forward the body
+// `provider = "mistral"` must forward the body
 // without the Ollama-native `options` object, with top-level
 // `max_tokens`, with the `MISTRAL_API_KEY` bearer, and with a
 // `nagent/<version>` User-Agent — while `provider = "ollama"` keeps
@@ -2113,7 +2105,7 @@ async fn models_list_parses_mistral_shaped_catalog() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn models_list_carries_reasoning_capability_hints() {
-    // Plan 1797985400000 R1-e: `/v1/models` entries gain a
+    // `/v1/models` entries gain a
     // `reasoning: {"levels": […]}` hint for models inside a known
     // family (built-in or operator map); models outside both carry no
     // hint so clients can tell "unknown" from "no levels".
@@ -2456,7 +2448,7 @@ async fn proxy_summarizes_oversized_client_tool_history_before_forwarding() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reasoning_level_maps_to_openai_compatible_effort_and_is_stripped() {
-    // Plan 1797985400000 R2: the chat client sends
+    // the chat client sends
     // `reasoning: {"level": …}`; the proxy maps it onto the generic
     // OpenAI-compatible `reasoning_effort` knob (Ollama included) and
     // never forwards the client-facing field.
@@ -2497,7 +2489,7 @@ async fn reasoning_level_maps_to_openai_compatible_effort_and_is_stripped() {
 async fn anthropic_reasoning_level_becomes_a_thinking_block_upstream() {
     // The Anthropic path keeps `reasoning` through
     // `adapt_request_body` and turns it into the `thinking` block in
-    // `to_anthropic_body` on every send (plan 1797985400000 R1/R2).
+    // `to_anthropic_body` on every send.
     let (upstream, on_request, on_body) = spawn_capturing_upstream(sse_body(&["ok"])).await;
     let cfg = provider_test_cfg(upstream.clone(), LlmProvider::Anthropic);
     let chat_url = start_test_server_with_llm_cfg(cfg).await;

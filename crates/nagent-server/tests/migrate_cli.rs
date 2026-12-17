@@ -1,4 +1,4 @@
-//! End-to-end tests for the new `stt-server migrate` namespace + the
+//! End-to-end tests for the `nagent-server migrate` namespace + the
 //! migration primitives on [`AuthStore`].
 //!
 //! The CLI parsing logic is unit-tested in `migrate_cli.rs`'s

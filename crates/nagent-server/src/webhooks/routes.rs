@@ -1,5 +1,4 @@
-//! Routes for the inbound webhook receiver (plan 1796658886857 Axis 3
-//! §3.4 item 1, migration 0024): `POST /api/webhooks/:source`.
+//! Routes for the inbound webhook receiver(migration 0024): `POST /api/webhooks/:source`.
 //!
 //! Mounted in the **public** subtree (the HMAC signature is the
 //! credential, not a nagent session) with two layers of its own:

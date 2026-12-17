@@ -14,7 +14,7 @@
 //!    `n_ctx` across slots (non-llama servers answer 404 or a different
 //!    shape → treated as "unknown");
 //! 4. `[llm].ollama_num_ctx`, when the operator pinned it — **Ollama
-//!    providers only** (P0-1, consolidated plan §1.3): the knob is only
+//!    providers only** (P0-1): the knob is only
 //!    forwarded on the Ollama dialect, so it must not back the window
 //!    of any other provider.
 //!
@@ -72,15 +72,15 @@ pub async fn resolve_context_window(
         return cached;
     }
     let probed = probe_upstream(model, cfg, http).await;
-    // P0-1 (consolidated plan §1.3): the configured fallback is
+    // the configured fallback is
     // provider-aware — see [`configured_window_fallback`].
     let window = probed.or_else(|| configured_window_fallback(cfg));
     write_cache(model, window);
     window
 }
 
-/// The configured-window fallback for a provider (P0-1, consolidated
-/// plan §1.3): `[llm].ollama_num_ctx` only backs the Ollama dialect —
+/// The configured-window fallback for a provider:
+/// `[llm].ollama_num_ctx` only backs the Ollama dialect —
 /// `adapt_request_body` forwards `options.num_ctx` there and nowhere
 /// else — so non-Ollama providers must not compact against a window the
 /// upstream never sees. They fall through to `None` (the compaction gate
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(read_cache("never-written-model"), None);
     }
 
-    /// P0-1 (consolidated plan §1.3): `ollama_num_ctx` only backs the
+    /// `ollama_num_ctx` only backs the
     /// Ollama dialect — a non-Ollama provider with the knob pinned must
     /// NOT resolve a window from it (the knob is never forwarded on the
     /// wire for those providers, so compacting against it would shrink

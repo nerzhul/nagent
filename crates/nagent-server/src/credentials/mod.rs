@@ -13,7 +13,7 @@
 //! - [`resolver`]: `CredentialResolver` — async reader that decrypts
 //!   on demand and writes one audit row per call. The per-request
 //!   plaintext cache used to live here but moved to
-//!   `nagent_agents::credential_cache` (plan 4.C.2 / R2) so it can
+//!   `nagent_agents::credential_cache` so it can
 //!   share the `TtlMap` infrastructure every other per-user map
 //!   uses.
 //! - [`routes`]: HTTP handlers for the `/api/integrations*` family.

@@ -1,6 +1,6 @@
 //! Per-user long-term memory repository
 //!
-//! (plan 1791267136806, §1.2–§1.4). Mirrors [`crate::credentials`]
+//! Mirrors [`crate::credentials`]
 //! in shape: an engine-agnostic [`Memories`] enum that owns the
 //! per-engine SQL, a [`ScopedMemories`] view that drops the
 //! `user_id` argument from its per-row methods, and
@@ -10,9 +10,9 @@
 //!
 //! The taxonomy columns (`subject`, `predicate`, `tags`) stay
 //! plaintext so the recall query can stay a `WHERE … LIKE …` scan
-//! without per-row decryption. The plan §1.2 documents the
-//! tradeoff (a subject/predicate leak still leaks the shape of the
-//! user's facts) and reserves a blind-index PR for v2.
+//! without per-row decryption. The tradeoff (a subject/predicate leak
+//! still leaks the shape of the user's facts) is deliberate, and a
+//! blind-index PR is reserved for v2.
 
 use uuid::Uuid;
 
@@ -21,7 +21,7 @@ use crate::pool::AnyPool;
 use crate::types::{MemoryMeta, MemoryRow, NewMemoryRequest};
 
 /// Maximum number of rows the recall path is allowed to return.
-/// Matches the plan §1.4 `LIMIT 64` so a corrupt `value_ciphertext`
+/// Matches the `LIMIT 64` so a corrupt `value_ciphertext`
 /// row cannot blow the per-chat memory budget by an unbounded
 /// decrypt loop. The top-K for the auto-injected system block is a
 /// smaller number (`[memory].recalled_top_k`, default 10) — the
@@ -57,7 +57,7 @@ impl Memories {
 
     /// Store one (already-encrypted) memory for `user_id`.
     ///
-    /// Enforces the dedup-by-value contract from plan §1.3:
+    /// Enforces the dedup-by-value contract:
     /// `(user_id, subject, predicate)` is treated as a logical
     /// triple and the row's `value_nonce` / `value_ciphertext` are
     /// replaced atomically when the same subject+predicate pair
@@ -80,7 +80,7 @@ impl Memories {
     /// (the `MemorySource` adapter in `nagent-server`).
     ///
     /// The recall query bumps `last_used_at` to the current
-    /// timestamp on every row it surfaces (plan §1.4); the bump
+    /// timestamp on every row it surfaces; the bump
     /// happens in the same transaction so the audit / ranking stay
     /// consistent.
     pub async fn recall(
@@ -114,7 +114,7 @@ impl Memories {
     /// (forgetting another user's row) is refused with `Ok(0)` so
     /// a route handler cannot tell "exists but other user" from
     /// "does not exist" (matches the `Credentials` cross-user
-    /// pattern — see plan §4 "Risks and mitigations").
+    /// pattern).
     pub async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
         match self {
             Memories::Sqlite(s) => s.forget(user_id, id).await,
@@ -123,8 +123,8 @@ impl Memories {
     }
 
     /// List up to `limit` FULL rows (ciphertext included) for
-    /// `user_id`, oldest first — the PM3 consolidation scan
-    /// (consolidated plan §2.2). Unlike `recall` / `list_meta` this
+    /// `user_id`, oldest first — the PM3 consolidation scan.
+    /// Unlike `recall` / `list_meta` this
     /// is NOT capped at [`RECALL_HARD_LIMIT`]: it serves a
     /// maintenance job whose batch size the caller configures
     /// (`[consolidation].max_memories_per_user`), and the rows carry

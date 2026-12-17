@@ -758,7 +758,7 @@ pub(crate) mod sqlite {
         }
 
         pub async fn delete_run(&self, user_id: Uuid, run_id: Uuid) -> Result<u64, Error> {
-            // Plan 1797854400000: events/artifacts share the run's
+            // events/artifacts share the run's
             // lifecycle — cascade before the row disappears.
             sqlx::query("DELETE FROM run_events WHERE user_id = ? AND run_id = ?")
                 .bind(user_id.to_string())
@@ -784,7 +784,7 @@ pub(crate) mod sqlite {
             blueprint_id: Uuid,
             keep: i64,
         ) -> Result<u64, Error> {
-            // Plan 1797854400000: cascade the pruned runs' events +
+            // cascade the pruned runs' events +
             // artifacts with the same predicate, before the rows go.
             sqlx::query(
                 "DELETE FROM run_events WHERE user_id = ? AND run_id IN (\
@@ -1160,7 +1160,7 @@ pub(crate) mod postgres {
         }
 
         pub async fn delete_run(&self, user_id: Uuid, run_id: Uuid) -> Result<u64, Error> {
-            // Plan 1797854400000: events/artifacts share the run's
+            // events/artifacts share the run's
             // lifecycle — cascade before the row disappears.
             sqlx::query("DELETE FROM run_events WHERE user_id = $1 AND run_id = $2")
                 .bind(user_id.to_string())
@@ -1186,7 +1186,7 @@ pub(crate) mod postgres {
             blueprint_id: Uuid,
             keep: i64,
         ) -> Result<u64, Error> {
-            // Plan 1797854400000: cascade the pruned runs' events +
+            // cascade the pruned runs' events +
             // artifacts with the same predicate, before the rows go.
             sqlx::query(
                 "DELETE FROM run_events WHERE user_id = $1 AND run_id IN (\

@@ -241,7 +241,7 @@ async fn features_reflects_runtime_configuration() {
 
 /// Without `[voice.external]` the `/api/features` flags report
 /// `stt: false` / `tts: false` (no external voice service configured,
-/// and there is no in-process pipeline either — plan 1791998742957),
+/// and there is no in-process pipeline either),
 /// so the frontend hides every voice control. The endpoint must
 /// still answer 200 and the other flags must stay unaffected.
 #[tokio::test]
@@ -319,7 +319,7 @@ async fn healthz_returns_200() {
 
 #[tokio::test]
 async fn metrics_returns_prometheus_text() {
-    // HL3: `/metrics` is public (like `/healthz`) and serves the
+    // `/metrics` is public (like `/healthz`) and serves the
     // process-wide counters in Prometheus text exposition format. The
     // registry is a process-global static shared across the test
     // process, so assert the shape, never an exact count.
@@ -631,7 +631,7 @@ async fn features_llm_reasoning_hints_and_defaults() {
         .unwrap();
     let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
 
-    // Plan 1797985400000 R1-e: the Settings → LLM surface reads the
+    // the Settings → LLM surface reads the
     // server default + the capability-map source from here.
     assert_eq!(
         body["llm_reasoning"]["default"].as_str(),

@@ -83,7 +83,7 @@ pub async fn purge_older_than(
                 continue;
             }
         }
-        // Plan 1791384190579: PDFs since the per-page store
+        // PDFs since the per-page store
         // landed carry a sibling `<doc>.pages/` directory of
         // encrypted blobs (`meta.bin` + `page-NNNN.bin`). The
         // periodic sweep unlinks the whole tree so a re-upload

@@ -16,7 +16,7 @@
 //!   adjacent: `echo_on_edit = false` so the saved value is
 //!   not re-displayed on every form open.
 //! - `show_dashboard` (Checkbox) — gates the "PRs" dashboard tab
-//!   in the top menu (plan 1795686864347).
+//!   in the top menu.
 //! - `dashboard_repos` (Text) — the per-user confidential repo
 //!   list for that dashboard: a JSON array of `"owner/repo"`
 //!   strings (cap 50). Managed by the integrations UI through
@@ -136,7 +136,7 @@ pub const GITHUB_SERVICE: ServiceDef = ServiceDef {
             required: false,
             help: Some(
                 "Which GitHub account the `github_*` tools use when no explicit \
-                 `account` argument is given (plan 1795793328177). Defaults to \
+                 `account` argument is given. Defaults to \
                  `\"default\"` (the personal access token above). The integrations \
                  form renders this as a dropdown fed by `GET \
                  /api/integrations/github/accounts`.",
@@ -202,7 +202,7 @@ pub const GITHUB_SERVICE: ServiceDef = ServiceDef {
     // `accounts` and `repo_accounts` are written out of band through
     // the dedicated endpoints, so the generic form never renders or
     // submits them (a hidden field would risk the tokens round-
-    // tripping through the generic PUT — see plan §1.1).
+    // tripping through the generic PUT).
     managed_fields: &["accounts", "repo_accounts"],
     docs_url: Some("https://github.com/nagent/nagent/blob/main/docs/integrations/github.md"),
 };

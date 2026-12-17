@@ -5,9 +5,6 @@ import { getActiveId, loadSessions, sortedSessions, getSessionListSnapshot, sess
 import { setThemeMode } from "/static/theme.js";
 import { mode } from "/static/mode.js";
 
-// Module scope (evaluated once): the badge listeners must survive shell
-// re-clones without keeping a stale per-mount closure, so they dispatch
-// through the current mount's loadBadges handle instead of a window flag.
 let currentLoadBadges = null;
 const refreshBadges = () => currentLoadBadges?.();
 window.addEventListener("hashchange", refreshBadges);

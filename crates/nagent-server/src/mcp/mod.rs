@@ -1,4 +1,4 @@
-//! Server-side glue for the `mcp_*` agents (plan 1796030114001).
+//! Server-side glue for the `mcp_*` agents.
 //!
 //! - [`McpState`] — the registry handle + live-client cache + the
 //!   global config, stored on `AppState`. Holds the per-user

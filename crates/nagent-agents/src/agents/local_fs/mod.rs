@@ -1,5 +1,4 @@
-//! `local_fs` agent family (plan 1795894436141 residual §2, plus
-//! the P0-4 write tools) — chat tools over the server's local
+//! `local_fs` agent family — chat tools over the server's local
 //! filesystem:
 //!
 //! | Tool | Purpose | Feature |
@@ -87,9 +86,8 @@ use crate::LocalFsAgentConfig;
 use crate::agents::{AgentError, ConfirmationDecision};
 
 /// Shared argument parsing for the tools: the optional `root`
-/// string (plan 1796759253278: omitted = the active dev sandbox, when
-/// one is attached to the session/task) and the optional `path` /
-/// `glob` strings.
+/// string (omitted = the active dev sandbox, when one is attached to
+/// the session/task) and the optional `path` / `glob` strings.
 pub(crate) struct CommonArgs {
     pub root: Option<String>,
     pub path: Option<String>,
@@ -281,7 +279,7 @@ pub(crate) fn roots_description(sandbox: &FsSandbox) -> String {
     }
 }
 
-/// LLM-facing description of the `root` parameter (plan 1796759253278):
+/// LLM-facing description of the `root` parameter:
 /// optional when a dev sandbox is attached to the session/task — it
 /// then defaults to the sandbox root; required otherwise.
 pub(crate) fn root_param_description(sandbox: &FsSandbox) -> String {
@@ -292,7 +290,7 @@ pub(crate) fn root_param_description(sandbox: &FsSandbox) -> String {
     )
 }
 
-/// Render the root for the approval card (plan 1796759253278 P6):
+/// Render the root for the approval card:
 /// when a dev sandbox is active, a root that is the sandbox root is
 /// shown as `<sandbox>`; without a sandbox the raw argument is shown.
 /// Display only — enforcement stays on absolute paths.
@@ -907,8 +905,6 @@ mod tests {
         assert!(err.to_string().contains("disabled"));
     }
 
-    // ---- plan 1796759253278: optional root with an active sandbox ----
-
     fn ctx_with_sandbox(root: &std::path::Path) -> UserContext {
         let mut c = ctx();
         c.set_sandbox(root.to_path_buf(), true, true, None);
@@ -1204,8 +1200,6 @@ mod tests {
             );
             assert!(!fx.root.join("new.txt").exists());
         }
-
-        // ---- plan 1796759253278: sandbox write gating + quota ----
 
         struct RefusingQuota;
 

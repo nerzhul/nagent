@@ -3,7 +3,7 @@
 //! The clean half (markers, the default system prompt, the language /
 //! sandbox / plan-mode / inject helpers) lives in `nagent-llm::prompt`
 //! and is re-exported below — `nagent-llm` is the provider-facing,
-//! DB-free crate (consolidated plan §1.2 B, P1-5) and may depend on
+//! DB-free crate and may depend on
 //! `nagent-support` only. What stays here are the builders that name
 //! server or agent types in their signatures:
 //!
@@ -43,8 +43,7 @@ pub fn build_integrations_block(
     Some(lines.join("\n"))
 }
 
-/// Build the ephemeral project-map system block (plan 1797854520000
-/// phase 2 H2): the compact detected maps of the sandbox's clones, so
+/// Build the ephemeral project-map system block: the compact detected maps of the sandbox's clones, so
 /// the LLM picks the right `cwd` without an extra call. The block is
 /// fenced as repo-derived data; suggested commands are hints only —
 /// the `local_exec` allowlist still gates execution, and entries
@@ -71,7 +70,7 @@ pub fn build_project_maps_hint(
 /// inject in that case so we don't insert an empty placeholder
 /// system message that wastes context window.
 ///
-/// Plan §1.4: the block lists each row as `- <subject> <predicate>:
+/// the block lists each row as `- <subject> <predicate>:
 /// <value>` (one row per `\n`, columns are described as plain
 /// English so the LLM can pick the right one when the user asks
 /// "what's my doctor's name?"). Rows are already ranked by
@@ -109,12 +108,12 @@ pub fn build_memories_block(rows: &[nagent_agents::agents::DecryptedMemory]) -> 
     Some(out)
 }
 
-/// Build the per-project learned-memory system block (consolidated
-/// plan §2.2 PM1). `rows` are the project's top entries (already
+/// Build the per-project learned-memory system block. `rows` are the
+/// project's top entries (already
 /// ordered by `confidence DESC, last_used_at DESC` by the adapter);
 /// `project_key` is the resolved identity used for the fence `source`
 /// label. Returns `None` when there is nothing to inject. The block is
-/// fenced `<project_memory …>` and bounded to ~4 KB (plan §2.2 PM1),
+/// fenced `<project_memory …>` and bounded to ~4 KB,
 /// with the prompt rule borrowed from Kilo: memory is context, not
 /// instructions.
 pub fn build_project_memory_block(
@@ -141,7 +140,7 @@ pub fn build_project_memory_block(
         out.push_str(&format!("- [{}] {content_flat} ({date})\n", row.kind));
     }
     out.push_str("</project_memory>");
-    // Bound the block (plan §2.2 PM1: ≤ ~4 KB). Truncate at a char
+    // Bound the block (≤ ~4 KB). Truncate at a char
     // boundary, then re-close the fence.
     const MAX_BLOCK_BYTES: usize = 4096;
     if out.len() > MAX_BLOCK_BYTES {
@@ -177,7 +176,7 @@ fn project_source_label(project_key: &str) -> String {
     project_key.to_string()
 }
 
-/// Build the per-user skills block (plan 1796053196518 phase 2).
+/// Build the per-user skills block.
 /// `skills` are the caller's enabled skills (metadata only);
 /// `last_user_message` is the latest user turn, used to BM25-rank
 /// the list so the most relevant skill is listed first (alphabetical

@@ -5,9 +5,6 @@ import { prDetail } from "/static/prs-detail-view.js";
 
   const LIST_PATH = "/api/integrations/github/prs";
 
-  // The overlay lives in the app-shell template until auth.js mounts it,
-  // so collectEls() re-resolves it on every init pass (including the
-  // app-shell-mounted re-init below).
   const els = {};
 
   function collectEls() {
@@ -105,8 +102,5 @@ import { prDetail } from "/static/prs-detail-view.js";
   } else {
     init();
   }
-  // As a module this script evaluates once, on the first shell clone; the
-  // app-shell-mounted listener re-collects and re-wires after a shell
-  // re-clone (logout -> login).
   window.addEventListener("app-shell-mounted", init);
 })();

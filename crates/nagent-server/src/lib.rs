@@ -3,7 +3,7 @@
 //! auth). The voice pipeline (STT + TTS) is NOT compiled into this
 //! crate: it runs in the standalone `nagent-voice-service` binary and
 //! the browser reaches it directly with a JWT minted by
-//! `GET /api/voice/token` (plan 1791998742957).
+//! `GET /api/voice/token`.
 //!
 //! ## Subsystems
 //!
@@ -93,10 +93,5 @@ pub mod tool_permissions;
 pub mod version;
 pub mod webhooks;
 
-pub type AgentsConfig = config::AgentConfig;
-
 pub use config::Config;
-pub use state::{
-    AppState, AuthState, ChatMessagesState, ChatSessionsState, DocumentsState, LlmState,
-};
-pub use version::VersionInfo;
+pub use state::{AppState, AuthState, ChatMessagesState, ChatSessionsState};

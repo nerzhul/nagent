@@ -1,7 +1,7 @@
 //! `x_oauth` — `[x_oauth]` section.
 //!
 //! Per-user X (Twitter) OAuth 2.0 PKCE flow. The OAuth dance is a
-//! per-user **integration** (plan 1790695073418) — not a nagent
+//! per-user **integration**  — not a nagent
 //! login backend — so this section is intentionally **not** under
 //! `[auth.*]` (which controls *how the user signs into nagent*).
 //!

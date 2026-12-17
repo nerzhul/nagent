@@ -1,11 +1,10 @@
-//! `http::origin_guard` — plan S-2: `Origin` / `Host` validation.
+//! `http::origin_guard` — `Origin` / `Host` validation.
 //!
 //! A public deployment of `nagent-server` is exposed to cross-site
 //! request forgery and DNS-rebinding when the bind address is
 //! reachable. (The WebSocket STT pipeline no longer lives in this
-//! binary — plan 1791998742957 moved it to `nagent-voice-service`,
-//! which runs its own Origin check — but the HTTP routes still need
-//! the same guard.)
+//! binary — it moved to `nagent-voice-service`, which runs its own
+//! Origin check — but the HTTP routes still need the same guard.)
 //!
 //! ## What this module enforces
 //!

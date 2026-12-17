@@ -1,5 +1,4 @@
 //! `/v1/mcp/servers*` HTTP surface — per-user MCP server registry
-//! (plan 1796030114001 phase 2).
 //!
 //! Routes (all on the auth-protected `/v1/*` envelope, CSRF-checked
 //! on the mutating ones):

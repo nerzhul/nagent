@@ -1,11 +1,11 @@
 #![cfg(feature = "todo-write-agent")]
 
 //! End-to-end tests for the `todo_write` per-session task-progress
-//! tool (consolidated plan P1-8, plan 1797333400000 §5.2), through
+//! tool, through
 //! the product API with a mock upstream:
 //!
 //! 1. **Discovery + dispatch + echo**: round 0 ships the discovery
-//!    surface only (`search_tools`, plan 1791317253718 — the same
+//!    surface only (`search_tools` — the same
 //!    posture every non-pinned tool has); the model calls
 //!    `todo_write`, the dispatch writes the store, and the tool
 //!    result echoes the full list + `progress` through the SSE
@@ -428,7 +428,6 @@ async fn todo_write_full_flow_and_cross_user_isolation() {
     let (h, peers) = boot("todo_e2e_main").await;
     let user_a = h.user;
 
-    // ---- Scenario 1: A writes a list through the product API. ----
     let (status, sse) = post_chat(
         &h,
         &h.bearer,
@@ -466,9 +465,7 @@ async fn todo_write_full_flow_and_cross_user_isolation() {
         "expected 3 streaming rounds; captured: {captured:?}"
     );
 
-    // Round 0 ships the discovery surface only (plan 1791317253718 —
-    // every non-pinned tool is discovered through `search_tools` on
-    // the first round); `todo_write` joins from round 1 on.
+    // Round 0 ships the discovery surface only; `todo_write` joins from round 1 on.
     let round0 = tool_names(streams[0]);
     assert!(
         round0.contains(&"search_tools".to_string()),
@@ -528,7 +525,6 @@ async fn todo_write_full_flow_and_cross_user_isolation() {
     // its re-injected block — the leak check below must not flag it).
     let after_a = h.captured.lock().await.len();
 
-    // ---- Scenario 2: cross-user isolation. ----
     // User B runs three turns: B's own session twice (the second one
     // triggers the pre-send shrink — 3 units > keep_last 1), then a
     // replay of A's session header. None of B's requests may carry

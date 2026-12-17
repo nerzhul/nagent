@@ -244,8 +244,6 @@ function wire() {
   }
 }
 
-// As a module this script evaluates once per page load, so the document
-// listener below no longer needs a re-execution guard.
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
     e.preventDefault();

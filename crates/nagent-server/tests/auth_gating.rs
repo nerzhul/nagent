@@ -8,7 +8,7 @@
 //! nothing else — every functional call (`/v1/*`,
 //! `/api/me`, `/api/auth/logout`) returns `401` until a valid
 //! session cookie is presented. (The STT `/ws` route no longer
-//! exists in this binary — plan 1791998742957 — but the auth gate
+//! exists in this binary but the auth gate
 //! still 401s it before the 404 fallback, which the test below
 //! pins.)
 //!
@@ -162,7 +162,7 @@ async fn ws_route_is_rejected_for_anonymous_when_auth_enabled() {
     let app = build_router(state);
 
     // `/ws` no longer exists in this binary (the STT pipeline moved
-    // to `nagent-voice-service`, plan 1791998742957), but the
+    // to `nagent-voice-service`), but the
     // `RequireAuth` layer wraps the whole protected subtree
     // including the 404 fallback, so an anonymous request still gets
     // a plain 401 before any routing happens.

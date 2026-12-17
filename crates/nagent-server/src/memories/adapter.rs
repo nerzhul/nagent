@@ -1,12 +1,12 @@
 //! `UserDbMemorySource` — server-side adapter that turns a
 //! `nagent_db::Db` + `Arc<CredentialsKey>` into a
-//! `nagent_agents::MemorySource` (plan 1791267136806, §2.2).
+//! `nagent_agents::MemorySource`.
 //!
 //! Mirrors the `CredentialResolver` / `StoreDocumentSource`
 //! pattern: encryption happens here, the agents crate only sees
 //! `SecretString`-wrapped plaintext in the `DecryptedMemory`
 //! return path, and every operation writes one `auth_events`
-//! audit row (plan §1.7).
+//! audit row.
 
 use std::sync::Arc;
 
@@ -75,7 +75,7 @@ impl UserDbMemorySource {
     fn audit(&self, user_id: Uuid, kind: &'static str, extra_target: Option<&str>) {
         let mut ev = NewAuthEvent::auth(Some(user_id), kind, "memory");
         ev.target_service = Some("memory".into());
-        // The plan §1.7 audit table only carries `id`/`subject`/
+        // The audit table only carries `id`/`subject`/
         // `predicate`/etc., never plaintext. `target_service =
         // "memory"` is the discriminator; any richer context is
         // reserved for a follow-up plan.
@@ -241,7 +241,7 @@ impl MemorySource for UserDbMemorySource {
     async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<(), AgentError> {
         // Cross-user safety: `ScopedMemories::forget` is filtered
         // on `user_id`, so this returns `Ok(0)` when `id` belongs
-        // to another user. The plan §4 mitigation maps that to a
+        // to another user. The mitigation maps that to a
         // plain "not found" surface so the LLM cannot tell
         // "exists but other user" from "does not exist".
         let affected = self

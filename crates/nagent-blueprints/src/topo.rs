@@ -1,5 +1,5 @@
 //! Deterministic topological order (Kahn's algorithm) over the
-//! blueprint graph (plan 1796228370881 §3).
+//! blueprint graph.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 

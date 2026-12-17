@@ -1,6 +1,5 @@
 //! `GET /api/integrations/github/prs` + `GET /api/integrations/github/prs/:owner/:repo/:number`
 //! — the **pure-API** backing endpoints for the "PRs" dashboard tab
-//! (plan 1795686864347).
 //!
 //! Unlike the `github_*` chat tools, these endpoints never go
 //! through the LLM: the handler reads the caller's PAT from the
@@ -128,7 +127,7 @@ pub struct OwnerReposQuery {
     /// hides them unless its "show archived" box is ticked).
     #[serde(default)]
     pub include_archived: Option<bool>,
-    /// `account` selector (plan 1795793328177): a configured account
+    /// `account` selector: a configured account
     /// name or `"default"` (the default — the saved
     /// `default_account` when set); `"all"` merges the lists across
     /// every configured account, deduped.
@@ -159,7 +158,7 @@ pub struct ListPrsQuery {
     /// just-merged PR disappears immediately.
     #[serde(default)]
     pub refresh: Option<bool>,
-    /// `account` selector (plan 1795793328177): a configured account
+    /// `account` selector: a configured account
     /// name or `"default"`; `"all"` (the default when absent)
     /// aggregates across every configured account, each repo
     /// resolved to the account that can read it.
@@ -270,7 +269,7 @@ async fn shortcut_vault_auth(
 /// `owner/repo`, require it to be one of the configured
 /// `dashboard_repos`, and resolve it to the `(account, token)` pair
 /// that can read it (persisted `repo_accounts` map, else live
-/// resolution — plan 1795793328177). Returns
+/// resolution). Returns
 /// `(full_name, account, token)`.
 // See `vault_field_in` for why the `Response` error variant is not boxed.
 #[allow(clippy::result_large_err)]
@@ -308,7 +307,7 @@ async fn resolve_pr_context(
 }
 
 /// Every configured account as `(name, token)`, default first
-/// (plan 1795793328177): `personal_access_token` as `"default"`,
+/// `personal_access_token` as `"default"`,
 /// then the parsed `github.accounts` blob (cap `max_accounts`).
 /// Errors when neither exists (400 — integration not configured).
 // See `vault_field` for why the `Response` error variant is not boxed.
@@ -550,7 +549,7 @@ fn audit_outcome(e: &GithubError) -> ProbeOutcome {
 
 /// `GET /api/integrations/github/prs?repo=&state=open&limit=&enrich=&refresh=&account=&include_drafts=`
 ///
-/// `?account=` (plan 1795793328177): absent or `all` aggregates
+/// `?account=`: absent or `all` aggregates
 /// across every configured account (each `dashboard_repos` entry
 /// resolved to the account that can read it via the persisted
 /// `repo_accounts` map, else live resolution; rows tagged
@@ -1055,7 +1054,7 @@ pub async fn get_pr_shortcut(
 ///   caller's own login (`via: "self"`, served by `default`). No
 ///   upstream call: the list is exactly what the user selected.
 /// - `?account=all`: live fan-out across every configured account,
-///   merged + deduped by login (plan 1795793328177).
+///   merged + deduped by login.
 /// - `?account=<name>` / `"default"`: one account's live owner list.
 pub async fn list_owners(
     State(state): State<GithubApiState>,

@@ -109,15 +109,12 @@ fn rewrite_reasoning_aliases(value: &Value) -> Option<Value> {
                 continue;
             };
             for alias in REASONING_ALIASES {
-                if !obj.contains_key(*alias) {
-                    continue;
+                if let Some(moved) = obj.remove(*alias) {
+                    if obj.get("reasoning").is_none() && moved.is_string() {
+                        obj.insert("reasoning".into(), moved);
+                    }
+                    rewritten = true;
                 }
-                let moved = obj.remove(*alias);
-                let is_str = moved.as_ref().map(|v| v.is_string()).unwrap_or(false);
-                if obj.get("reasoning").is_none() && is_str {
-                    obj.insert("reasoning".into(), moved.unwrap());
-                }
-                rewritten = true;
             }
         }
     }
@@ -281,8 +278,7 @@ pub struct RoundOutcome {
     pub reasoning_chars: usize,
     /// Concatenated `delta.reasoning` text streamed this round. The
     /// tool loop accumulates it across the turn and persists it with
-    /// the assistant message so a reload keeps the reasoning pill
-    /// (plan `1797985400000` R1-c).
+    /// the assistant message so a reload keeps the reasoning pill.
     pub reasoning_text: String,
     pub finish_reason: Option<String>,
     pub tool_calls: Vec<PendingToolCall>,
@@ -549,7 +545,7 @@ pub fn sse_error_event(reason: &str, detail: &str) -> String {
     format!("event: error\ndata: {payload}\n\n")
 }
 
-/// `round_paused` SSE frame (plan 1791834996882). Emitted exactly
+/// `round_paused` SSE frame. Emitted exactly
 /// once at the end of a paused round, right after the
 /// `tool_result` frame carrying `needs_approval: true`. The
 /// client uses it to:
@@ -570,7 +566,7 @@ pub fn sse_round_paused(id: &str, name: &str, reason: &str) -> String {
     format!("event: round_paused\ndata: {payload}\n\n")
 }
 
-/// `message_saved` SSE frame (plan 1796922474025 phase 1): emitted
+/// `message_saved` SSE frame: emitted
 /// once the server has persisted the final assistant message of the
 /// turn, right before `[DONE]`. Carries the server-side `message_id`
 /// so the client knows the turn is durable even if it disconnects

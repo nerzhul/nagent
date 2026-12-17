@@ -1,5 +1,4 @@
-//! Per-user skills repository (plan 1796053196518 phase 1, migration
-//! `0026`).
+//! Per-user skills repository (migration 0026).
 //!
 //! Mirrors [`crate::mcp_servers`] in shape: an engine-agnostic
 //! [`Skills`] enum that owns the per-engine SQL, and a
@@ -17,7 +16,7 @@ use crate::error::Error;
 use crate::pool::AnyPool;
 use crate::types::{NewSkill, SkillRow};
 
-/// Hard cap on one skill body (plan 1796053196518 §1.2).
+/// Hard cap on one skill body.
 pub const MAX_SKILL_BODY_BYTES: usize = 32 * 1024;
 /// Hard cap on the one-line description shown in the injected block.
 pub const MAX_DESCRIPTION_BYTES: usize = 512;
@@ -30,12 +29,13 @@ pub const MAX_SKILLS_PER_USER: i64 = 64;
 /// LLM-safe by construction (same rule as MCP server / provider
 /// names).
 pub fn is_valid_skill_name(name: &str) -> bool {
-    let len = name.len();
-    if len == 0 || len > 41 {
+    if name.len() > 41 {
         return false;
     }
     let mut chars = name.chars();
-    let first = chars.next().unwrap();
+    let Some(first) = chars.next() else {
+        return false;
+    };
     if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
         return false;
     }

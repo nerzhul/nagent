@@ -1,5 +1,5 @@
 //! Generic "setup-only probe" abstraction for per-user
-//! integrations (plan 1790963194218, §2.7 "Setup-only helpers").
+//! integrations.
 //!
 //! A *probe* is a setup-only HTTP endpoint the integrations
 //! UI uses to discover remote resources (e.g. a CalDAV
@@ -84,7 +84,7 @@ impl ProbeConfig for CalDavAgentConfig {
     }
 }
 
-/// Plan 1791566269874 — the IMAP probe uses the same
+/// the IMAP probe uses the same
 /// `ProbeConfig` trait so the audit-row schema and the
 /// fail-closed allowlist posture are identical to the CalDAV
 /// probe. The `EmailConfig` carries **two** allow-lists
@@ -110,7 +110,7 @@ impl ProbeConfig for EmailConfig {
     }
     fn max_body_bytes(&self) -> usize {
         // The IMAP / SMTP wire bodies are textual (IMAP
-        // responses, SMTP `EHLO` greeti0ngs); 256 KiB is a
+        // responses, SMTP `EHLO` greetings); 256 KiB is a
         // generous cap for a `LIST` / `CAPABILITY` response
         // and far below the per-call body-size cap the runtime
         // agents use.
@@ -159,7 +159,7 @@ impl ProbeConfig for EmailSmtpConfig {
     }
 }
 
-/// Plan 1795597719368 — the GitHub probe uses the same
+/// the GitHub probe uses the same
 /// `ProbeConfig` trait so the audit-row schema and the
 /// fail-closed allowlist posture are identical to the CalDAV /
 /// email probes. The allow-list is the `[agents.github]`
@@ -225,7 +225,7 @@ impl FromRef<Arc<AppState>> for ProbeState<CalDavAgentConfig> {
     }
 }
 
-/// Plan 1791566269874 — IMAP + SMTP probe state. The
+/// IMAP + SMTP probe state. The
 /// `ProbeState<EmailConfig>` extractor is what the
 /// `email_imap/probe` handler reads; the SMTP probe uses the
 /// [`ProbeState<EmailSmtpConfig>`] newtype (defined just below)
@@ -267,7 +267,7 @@ impl FromRef<Arc<AppState>> for ProbeState<EmailSmtpConfig> {
     }
 }
 
-/// Plan 1795597719368 — GitHub probe state. Built from the
+/// GitHub probe state. Built from the
 /// `[agents.github]` config so the probe validates the API host
 /// against the same allow-list the chat agents use.
 impl FromRef<Arc<AppState>> for ProbeState<GithubAgentConfig> {
@@ -285,7 +285,7 @@ impl FromRef<Arc<AppState>> for ProbeState<GithubAgentConfig> {
     }
 }
 
-/// Plan 1795597719369 — the Shortcut probe uses the same
+/// the Shortcut probe uses the same
 /// `ProbeConfig` trait so the audit-row schema and the
 /// fail-closed allowlist posture are identical to the CalDAV /
 /// email / GitHub probes. The allow-list is the
@@ -312,7 +312,7 @@ impl ProbeConfig for ShortcutAgentConfig {
     }
 }
 
-/// Plan 1795597719369 — Shortcut probe state. Built from the
+/// Shortcut probe state. Built from the
 /// `[agents.shortcut]` config so the probe validates the API host
 /// against the same allow-list the chat agents use.
 impl FromRef<Arc<AppState>> for ProbeState<ShortcutAgentConfig> {
@@ -360,7 +360,7 @@ pub enum ProbeOutcome {
     /// The supplied credentials were missing the `url` field
     /// in the request body.
     BadRequest,
-    /// Plan 1791566269874 — the IMAP / SMTP wire layer is
+    /// the IMAP / SMTP wire layer is
     /// compiled in but not implemented in v1 (the probe
     /// endpoint accepts the request shape, validates the
     /// allowlist, and writes the audit row, but the actual

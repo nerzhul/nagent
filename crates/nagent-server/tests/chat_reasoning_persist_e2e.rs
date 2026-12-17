@@ -1,4 +1,4 @@
-//! Plan `1797985400000` R4 — the persisted reasoning trace survives a
+//! The persisted reasoning trace survives a
 //! reload: a mock upstream streams `delta.reasoning` frames through a
 //! bound chat session, and the assistant row the server persisted
 //! afterwards carries the full trace in `chat_messages.reasoning`, so

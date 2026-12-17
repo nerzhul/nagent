@@ -13,7 +13,7 @@
 //! layers.
 //!
 //! There is no STT/TTS subtree: the voice pipeline runs only in the
-//! standalone `nagent-voice-service` binary (plan 1791998742957) —
+//! standalone `nagent-voice-service` binary —
 //! this server never serves `/ws` or `/v1/audio/*`.
 
 use std::sync::Arc;
@@ -121,7 +121,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/version", get(misc::version_handler))
         .route("/static/*path", get(misc::static_path_handler));
 
-    // Plan 1796658886857 Axis 3 §3.4 item 1: inbound webhook receiver
+    // inbound webhook receiver
     // `POST /api/webhooks/:source`. Public on purpose — the provider's
     // HMAC signature is the credential — with its own body cap and
     // per-IP rate limit inside the sub-router. Mounted only when the
@@ -147,7 +147,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let mut protected: Router<Arc<AppState>> = mount_features(state.clone());
 
     // `GET /api/voice/token` — mints the browser JWT for the external
-    // voice service (plan 1791998742957). There is no embedded voice
+    // voice service. There is no embedded voice
     // mode: the main server never serves `/ws` or `/v1/audio/*`, those
     // routes live in the `nagent-voice-service` binary.
     protected = protected.merge(voice_token::build_voice_token_router(state.clone()));
@@ -156,7 +156,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         protected = protected.merge(mount_agents(state.clone()));
     }
 
-    // Plan 1796030114001 phase 2: per-user MCP server registry. Mounted
+    // per-user MCP server registry. Mounted
     // when the `mcp-agent` feature is on (the routes need `state.mcp`).
     #[cfg(feature = "mcp-agent")]
     if state.mcp.is_some() {
@@ -175,7 +175,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         protected = protected.merge(mount_chat_sessions(state.clone()));
     }
 
-    // Consolidated plan §3.1 L1: reminders + timers + the
+    // reminders + timers + the
     // `/api/events` push WebSocket. Mounted when the reminders state
     // exists (`[reminders].enabled = true` + auth DB).
     if state.reminders.is_some() {
@@ -240,7 +240,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         let identity = crate::auth::router::build_protected_auth_router(state.clone());
         let credentials_routes =
             crate::credentials::routes::build_protected_credentials_router(state.clone());
-        // Plan 1790963194218: the CalDAV setup-only probe
+        // the CalDAV setup-only probe
         // endpoint is mounted in its own router so the
         // generic `ProbeState<CalDavAgentConfig>` newtype does
         // not have to live inside the credentials router's
@@ -260,7 +260,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             crate::credentials::email_probe::build_email_probe_router,
             state
         );
-        // Plan 1795597719368: the GitHub setup-only probe endpoint
+        // the GitHub setup-only probe endpoint
         // is mounted the same way as the CalDAV / email probes —
         // feature-gated on `github-agent`, empty router otherwise.
         feature_gated_router!(
@@ -269,7 +269,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             crate::credentials::github_probe::build_github_probe_router,
             state
         );
-        // Plan 1795686864347: the repo-access probe
+        // the repo-access probe
         // (`POST /api/integrations/github/probe-repo`, reads the
         // vault PAT) and the pure-API PR dashboard
         // (`GET /api/integrations/github/prs…`) — same
@@ -286,7 +286,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             crate::credentials::github_api::build_github_api_router,
             state
         );
-        // Plan 1795793328177: named GitHub accounts CRUD
+        // named GitHub accounts CRUD
         // (`GET/POST /api/integrations/github/accounts`,
         // `DELETE …/accounts/:name`) — the `github.accounts`
         // multi-token vault blob is managed only through these
@@ -297,7 +297,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             crate::credentials::github_accounts::build_github_accounts_router,
             state
         );
-        // Plan 1795597719369: the Shortcut setup-only probe endpoint
+        // the Shortcut setup-only probe endpoint
         // is mounted the same way as the GitHub probe —
         // feature-gated on `shortcut-api`, empty router otherwise.
         feature_gated_router!(
@@ -527,7 +527,7 @@ fn mount_chat_sessions(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Memory audit / forget routes — `GET /api/memories` and
-/// `DELETE /api/memories/:id` (plan 1791267136806, §7.9). Mounted
+/// `DELETE /api/memories/:id`. Mounted
 /// under the auth-protected subtree (`RequireAuth` + CSRF
 /// middleware) so the SPA can list + forget without a separate
 /// envelope. The router is a no-op when `auth.enabled = false`
@@ -538,8 +538,7 @@ fn mount_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Per-user skills CRUD — `GET/POST /api/skills`,
-/// `PUT/DELETE /api/skills/:name` (plan 1796053196518 phase 1,
-/// migration `0026`). Same mounting contract as `mount_memories`:
+/// `PUT/DELETE /api/skills/:name` (migration 0026). Same mounting contract as `mount_memories`:
 /// only fires inside the `auth.enabled` block, so the protected
 /// subtree's `RequireAuth` + CSRF middleware applies automatically.
 fn mount_skills(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -547,7 +546,7 @@ fn mount_skills(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Permanent tool permissions — `GET /api/tool-permissions` and
-/// `DELETE /api/tool-permissions/:tool_name` (plan 1796470390095).
+/// `DELETE /api/tool-permissions/:tool_name`.
 /// Same mounting contract as `mount_memories`: only fires inside the
 /// `auth.enabled` block, so the protected subtree's `RequireAuth` +
 /// CSRF middleware applies automatically. Mounts nothing when the
@@ -570,7 +569,7 @@ fn mount_blueprints(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Cron scheduler over tasks — `/api/schedules`,
-/// `/api/tasks/:name/schedule*` (plan 1796658886857 Axis 3). Same
+/// `/api/tasks/:name/schedule*`. Same
 /// mounting contract as `mount_blueprints`: only fires inside the
 /// `auth.enabled` block, so the protected subtree's `RequireAuth` +
 /// CSRF middleware applies automatically. Mounts nothing when
@@ -583,8 +582,7 @@ fn mount_scheduler(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::scheduler::routes::build_scheduler_router(state)
 }
 
-/// Webhook bindings — `/api/webhook-bindings*` (plan 1797490828000,
-/// P1-4). Same mounting contract as `mount_scheduler`: only fires inside
+/// Webhook bindings — `/api/webhook-bindings*`. Same mounting contract as `mount_scheduler`: only fires inside
 /// the `auth.enabled` block. Mounts nothing when the drain is off
 /// (no `DrainState`: `[webhooks].drain_enabled = false` or blueprints
 /// off) — bindings are only actionable while the drain runs.
@@ -595,7 +593,7 @@ fn mount_webhook_bindings(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::webhooks::bindings::build_bindings_router(state)
 }
 
-/// Polling monitors — `/api/monitors*` (plan 1797490828000, P1-4). Same
+/// Polling monitors — `/api/monitors*`. Same
 /// mounting contract as `mount_scheduler`: only fires inside the
 /// `auth.enabled` block. Mounts nothing when `[monitors].enabled =
 /// false` or blueprints are off (no `MonitorsState`).
@@ -606,7 +604,7 @@ fn mount_monitors(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::monitors::routes::build_monitors_router(state)
 }
 
-/// Specs — `/api/specs*` (plan 1797495944528, HL6). Same mounting
+/// Specs — `/api/specs*`. Same mounting
 /// contract as `mount_monitors`: only fires inside the `auth.enabled`
 /// block. Mounts nothing when `[specs].enabled = false` or the
 /// sandboxes subsystem is off (no `SpecsState`).
@@ -618,8 +616,7 @@ fn mount_specs(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Per-user dev sandboxes — `/api/sandboxes*` plus the
-/// `/v1/chat/session/:sid` sandbox attach routes (plan 1796759253278,
-/// migration 0025). Same mounting contract as `mount_blueprints`: only
+/// `/v1/chat/session/:sid` sandbox attach routes(migration 0025). Same mounting contract as `mount_blueprints`: only
 /// fires inside the `auth.enabled` block, so the protected subtree's
 /// `RequireAuth` + CSRF middleware applies automatically. Mounts
 /// nothing when `[sandboxes].enabled = false` (no `SandboxesState`).
@@ -628,8 +625,7 @@ fn mount_sandboxes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Per-user LLM provider registry — `GET/POST /api/llm/providers`,
-/// `PATCH/DELETE /api/llm/providers/:name` (plan 1796220971384 phase
-/// 1). Same mounting contract as `mount_blueprints`: only fires inside
+/// `PATCH/DELETE /api/llm/providers/:name`. Same mounting contract as `mount_blueprints`: only fires inside
 /// the `auth.enabled` block, so the protected subtree's `RequireAuth`
 /// + CSRF middleware applies automatically.
 fn mount_llm_providers() -> Router<Arc<AppState>> {

@@ -1,5 +1,4 @@
-//! Env/TOML/default parity snapshot for the `[agents]` config layer
-//! (plan 1797412730173 — config unification).
+//! Env/TOML/default parity snapshot for the `[agents]` config layer.
 //!
 //! The server config layer is mid-refactor: the per-agent mirror
 //! structs in `nagent-server`'s `config::agents` are being replaced

@@ -10,7 +10,7 @@
 //! it.
 //!
 //! Moved verbatim out of the handler in the P1-5 decomposition
-//! (consolidated plan §1.2 B): no behaviour change.
+//! no behaviour change.
 
 use axum::Extension;
 use secrecy::ExposeSecret;
@@ -52,7 +52,7 @@ pub(super) async fn inject_user_blocks(
                 if let Some(block) = build_reply_language_block(prefs.reply_language.as_deref()) {
                     inject_reply_language_block(body, &block);
                 }
-                // Plan 1791267136806 §1.5 + §7.7: when the user has
+                // when the user has
                 // opted in (`memory_enabled = true`) AND the LLM
                 // state has a wired `MemorySource`, decrypt the
                 // top-N rows and inject the summary block. The
@@ -94,7 +94,7 @@ pub(super) async fn inject_user_blocks(
                 );
             }
         }
-        // Plan 1796053196518 phase 2: per-user skills block, injected
+        // per-user skills block, injected
         // right after the memories block (same `messages[1]`-stacking
         // discipline). The source is `None` when the subsystem is
         // killed, so the inject is skipped silently — the
@@ -185,11 +185,11 @@ pub(super) async fn inject_user_blocks(
     strip_user_timezone_if_disabled(body, cfg.allow_user_timezone);
     strip_user_reply_language_if_disabled(body, cfg.allow_user_reply_language);
     strip_user_memories_if_disabled(body, cfg.allow_user_memory);
-    // Consolidated plan §2.2 PM1: the per-project memory block shares
+    // the per-project memory block shares
     // the `LLM_ALLOW_USER_MEMORY` kill-switch (defence-in-depth strip).
     strip_project_memory_if_disabled(body, cfg.allow_user_memory);
     strip_user_shortcut_language_if_disabled(body, cfg.allow_user_shortcut_language);
-    // Plan 1796053196518 phase 2: the skills kill-switch. When
+    // the skills kill-switch. When
     // `LLM_ALLOW_USER_SKILLS=false`, strip the `USER_SKILLS_MARKER`-
     // prefixed system message before it reaches the upstream model.
     strip_user_skills_if_disabled(body, cfg.allow_user_skills);

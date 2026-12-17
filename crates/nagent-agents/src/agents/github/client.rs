@@ -9,7 +9,6 @@
 //!
 //! - [`GithubClient::resolve_account`] — resolve a named account
 //!   (or the default) from the vault via `UserContext::secret`
-//!   (plan 1795793328177 §1.2);
 //! - [`GithubClient::get`] — the `ctx`-flavoured GET the
 //!   `github_*` tools call (resolve the default account →
 //!   delegate); [`GithubClient::get_with_account`] takes an
@@ -35,11 +34,7 @@ use serde_json::Value;
 use crate::GithubAgentConfig;
 use crate::agents::{AgentError, UserContext};
 
-// Re-exported so `super::client::truncate` / `build_url` /
-// `redact_authorization` keep resolving at their old paths.
-pub use nagent_github::{
-    GITHUB_API_VERSION, MAX_RAW_RESPONSE_BYTES, build_url, redact_authorization, truncate,
-};
+pub use nagent_github::truncate;
 
 /// Wrapper around [`nagent_github::GithubClient`] that resolves
 /// the PAT from the [`UserContext`]. `Clone` shares the inner
@@ -97,7 +92,7 @@ impl GithubClient {
             })
     }
 
-    /// Resolve one account (plan 1795793328177 §1.2): explicit
+    /// Resolve one account: explicit
     /// `account` arg → `github.default_account` field → `"default"`.
     pub async fn resolve_account(
         &self,
@@ -149,7 +144,7 @@ impl GithubClient {
     /// Rate-limit-aware variant of [`Self::get_with_account`]: takes
     /// the `user_id` so the client can short-circuit when the
     /// account's tracked quota is exhausted and record the response
-    /// `X-RateLimit-*` headers (plan 1795894436141 residual §1.3).
+    /// `X-RateLimit-*` headers.
     pub async fn get_with_account_tracked(
         &self,
         user_id: uuid::Uuid,

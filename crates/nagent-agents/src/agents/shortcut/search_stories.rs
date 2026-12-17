@@ -22,7 +22,7 @@ impl SearchStoriesAgent {
         Self { client }
     }
 
-    /// Typed output ports (plan 1797432465368 phase 3): the first
+    /// Typed output ports: the first
     /// returned story's id — the canonical hand-off to the
     /// `id: integer` args of the story-detail agents. The pointer
     /// resolves against the `{ok, data: {stories: […]}}` envelope

@@ -1,5 +1,5 @@
 //! End-to-end test for the `task_spawn` scoped-delegation agent
-//! (consolidated plan §3.5 X10 / §2.1 H6 — the safe first step of
+//! (the safe first step of
 //! subtask isolation).
 //!
 //! The contract under test, end to end through `/v1/chat/completions`
@@ -231,7 +231,7 @@ async fn task_spawn_parks_then_folds_a_fenced_report_back() {
     let sid = Uuid::new_v4();
     let client = reqwest::Client::new();
 
-    // ---- Turn 1: the model delegates; the spawn parks.
+    // Turn 1: the model delegates; the spawn parks.
     let resp1 = client
         .post(format!("{url}/v1/chat/completions"))
         .header(header::CONTENT_TYPE, "application/json")
@@ -259,7 +259,7 @@ async fn task_spawn_parks_then_folds_a_fenced_report_back() {
     );
     assert!(body1.contains("[DONE]"), "turn 1 closes cleanly: {body1}");
 
-    // ---- Turn 2: the approval sentinel runs the nested loop; the
+    // Turn 2: the approval sentinel runs the nested loop; the
     // fenced report splices into the history and the parent continues.
     let resp2 = client
         .post(format!("{url}/v1/chat/completions"))
@@ -296,7 +296,7 @@ async fn task_spawn_parks_then_folds_a_fenced_report_back() {
         "the fenced subtask report must reach the UI as the tool result: {body2}"
     );
 
-    // ---- The captured upstream bodies pin the isolation + caps.
+    // The captured upstream bodies pin the isolation + caps.
     let captured = captured.lock().await;
     assert_eq!(
         captured.len(),

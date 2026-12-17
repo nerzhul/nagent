@@ -1,4 +1,4 @@
-//! Per-request LLM provider resolution (plan 1796220971384 phase 2).
+//! Per-request LLM provider resolution.
 //!
 //! A chat-completions request selects its upstream provider through
 //! either of two channels:

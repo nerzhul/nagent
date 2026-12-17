@@ -596,7 +596,7 @@ async fn delete_session_is_scoped_and_removes_messages() {
     assert_eq!(status, StatusCode::OK);
 }
 
-/// X1 (consolidated plan §3.2, migration 0040): the archive flag is
+/// the archive flag is
 /// a sidebar grouping — archiving hides the session from the default
 /// list, keeps messages + binding intact, is scoped per user, and is
 /// reversible.

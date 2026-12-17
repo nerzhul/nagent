@@ -1,6 +1,6 @@
 //! `chat_messages` repository.
 //!
-//! Per-session chat message store (plan 1791464974103). The table
+//! Per-session chat message store. The table
 //! is the source of truth for messages in the Discussion-mode UI
 //! — localStorage becomes a hydration cache. A3 (edit / regenerate)
 //! needs a stable per-message id and optimistic concurrency on
@@ -158,7 +158,7 @@ impl ScopedChatMessages {
     }
 
     /// Full-text-ish search over the session's message content
-    /// (X1, consolidated plan §3.2): case-insensitive `LIKE %q%`
+    /// (X1): case-insensitive `LIKE %q%`
     /// with `%` / `_` escaped, newest matches first, capped at
     /// `limit` (the route layer clamps it to 50). Returns full
     /// [`MessageRecord`]s so the UI can render the matches. The
@@ -214,7 +214,7 @@ impl ScopedChatMessages {
     }
 
     /// Append, or return the existing row when `msg.id` is already
-    /// present (plan 1796922474025 phase 1): the client mints the
+    /// present: the client mints the
     /// message id, so a retried POST must not duplicate the row.
     pub async fn append_or_get(
         &self,
@@ -1107,7 +1107,7 @@ mod tests {
         seed_user(&db, user).await;
         db.admin().chat_sessions.bind(session, user).await.unwrap();
         let messages = db.for_user(user).chat_messages();
-        // L7 (migration 0039): the assistant tool_calls round-trip
+        // (migration 0039): the assistant tool_calls round-trip
         // verbatim so a server-side rebuild can replay them losslessly.
         let tool_calls = r#"[{"id":"call_1","type":"function","function":{"name":"local_write_file","arguments":"{\"path\":\"a.rs\"}"}}]"#
             .to_string();

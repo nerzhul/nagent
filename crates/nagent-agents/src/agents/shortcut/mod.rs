@@ -1,4 +1,4 @@
-//! Shortcut agent family (plan 1795597719369) — ten **read-only**
+//! Shortcut agent family — ten **read-only**
 //! chat tools over the Shortcut REST API v3
 //! (`https://api.app.shortcut.com/api/v3`) with the calling user's
 //! API token:
@@ -33,7 +33,7 @@
 //!
 //! Every tool is read-only but still hits a third-party service
 //! with the user's credentials, so every call requires the
-//! inline approval card (strict per-call, plan 1791834996882 —
+//! inline approval card (strict per-call —
 //! no same-turn re-call shortcut). The session-wide "Toujours
 //! pour cette session" override is allowed for all of them
 //! (the trait default).

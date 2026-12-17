@@ -1,4 +1,4 @@
-//! HTTP surface of the blueprint subsystem (plan 1796228370881):
+//! HTTP surface of the blueprint subsystem:
 //!
 //! - `GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/:name`,
 //!   `POST /api/blueprints/:name/duplicate`
@@ -101,7 +101,7 @@ pub struct BlueprintBody {
     #[serde(default)]
     pub description: String,
     pub graph: Value,
-    /// Runbook attachments (consolidated plan §2.4 / P0-1): the slugs
+    /// Runbook attachments: the slugs
     /// of the caller's skills documenting how to drive this graph, in
     /// attachment order. Absent / empty = no runbook; every entry must
     /// be a valid skill slug that exists for the caller (400
@@ -400,7 +400,7 @@ pub async fn node_types_handler(State(state): State<Arc<AppState>>) -> Result<Re
     let data: Vec<Value> = descriptors
         .values()
         .map(|d| {
-            // Typed ports (plan 1797432465368): `input_port_types` is
+            // Typed ports: `input_port_types` is
             // the name → type map the editor renders one pin per
             // declared port from; `output_ports` lists the typed
             // output pins (the implicit `out` text channel is not
@@ -434,7 +434,7 @@ pub struct RunBody {
     /// already carries a sandbox; always ownership-checked.
     #[serde(default)]
     pub sandbox_id: Option<uuid::Uuid>,
-    /// Plan 1797854400000 phase 2 (H6): when true, return `202` + a
+    /// when true, return `202` + a
     /// JSON run handle instead of the SSE stream, and take a
     /// background (not interactive) run slot.
     #[serde(default)]
@@ -442,7 +442,6 @@ pub struct RunBody {
 }
 
 /// `?async=1` query alias for callers that cannot set a body field
-/// (plan 1797854400000 phase 2).
 #[derive(Debug, Deserialize)]
 pub struct AsyncQuery {
     #[serde(rename = "async")]
@@ -456,7 +455,7 @@ impl AsyncQuery {
 }
 
 /// One `RunEvent` as `(sse event name, JSON payload)` — shared by the
-/// SSE mapper and the persisted event log (plan 1797854400000), so
+/// SSE mapper and the persisted event log, so
 /// both surfaces always agree on the wire shape.
 fn run_event_parts(event: &RunEvent) -> (&'static str, Value) {
     match event {
@@ -500,7 +499,7 @@ fn run_event_to_sse(event: &RunEvent) -> String {
     format!("event: {event_name}\ndata: {data}\n\n")
 }
 
-/// Persisted form of one event (plan 1797854400000): the event name
+/// Persisted form of one event: the event name
 /// merged into the payload object, stored as one JSON document.
 fn run_event_json(event: &RunEvent) -> Value {
     let (name, data) = run_event_parts(event);
@@ -666,7 +665,7 @@ pub(crate) async fn execute_run(
     mut inputs: HashMap<String, String>,
     source: &str,
     schedule_id: Option<uuid::Uuid>,
-    // The triggering `webhook_events` row (plan 1797490828000, P1-4)
+    // The triggering `webhook_events` row
     // when `source = "webhook"`; `None` for every other source.
     webhook_event_id: Option<uuid::Uuid>,
     // The task that launched this run (P0-1 / HL2), when any: its id
@@ -703,7 +702,7 @@ pub(crate) async fn execute_run(
     tracing::info!(run_id = %run_id, blueprint = %row.name, source = %source, "blueprint run started");
     crate::observability::METRICS.note_run_started();
 
-    // Plan 1797854580000 phase 3 (H3 run isolation): when the run's
+    // when the run's
     // sandbox holds git clones, execute in a per-run worktree under
     // `<sandbox_root>/runs/<run_id>` instead of the shared clone
     // working tree. Local-only git, no credential; on failure the
@@ -754,7 +753,7 @@ pub(crate) async fn execute_run(
     }
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(64);
-    // Plan 1797854400000 phase 1: the same events are persisted to
+    // the same events are persisted to
     // `run_events` (dual-write) so headless callers can poll them; the
     // SSE channel stays the live path and persistence failure never
     // fails the run.
@@ -764,13 +763,13 @@ pub(crate) async fn execute_run(
     let engine = bp.engine.clone();
     let cfg = bp.cfg.clone();
     let sandboxes_state = bp.sandboxes.clone();
-    // L2 daily brief (plan `1797365547598`): clone the push hub before
+    // L2 daily brief: clone the push hub before
     // the spawn so the `async move` block does not capture the borrowed
     // `bp` reference (which would escape the function).
     let hub = bp.hub.clone();
     let blueprint_id = row.id;
     let source_owned = source.to_string();
-    // P0-1 / HL2: the launching task's run context, copied out of the
+    // The launching task's run context, copied out of the
     // borrow (Copy types) so the spawn below takes them as 'static.
     let task_id = task.map(|t| t.id);
     let task_require_green_ci = task.map(|t| t.require_green_ci).unwrap_or(false);
@@ -809,7 +808,7 @@ pub(crate) async fn execute_run(
             run_id,
             deadline,
             max_node_output_bytes: cfg.max_node_output_bytes,
-            // Plan 1796759253278: the run's attached sandbox (if any)
+            // the run's attached sandbox (if any)
             // rides on the RunCtx; the runtime turns it into the
             // per-run UserContext's sandbox confinement. Plan
             // 1797854580000 phase 3: when a per-run worktree was
@@ -819,7 +818,7 @@ pub(crate) async fn execute_run(
                 .or_else(|| sandbox.as_ref().map(|s| s.root.clone())),
             sandbox_write: sandbox.as_ref().map(|s| s.write).unwrap_or(true),
             sandbox_exec: sandbox.as_ref().map(|s| s.exec_).unwrap_or(true),
-            // P0-1 / HL2: the launching task gates the scoped-grant
+            // The launching task gates the scoped-grant
             // auto-approvals of this run (and `require_green_ci`
             // withholds them — fail closed to the human).
             task_id,
@@ -869,7 +868,7 @@ pub(crate) async fn execute_run(
             crate::observability::METRICS.note_run_failed();
             tracing::warn!(run_id = %run_id, error = %error.as_deref().unwrap_or("unknown"), "blueprint run failed");
         }
-        // Plan 1797854400000 phase 1: persist the run outcome as
+        // persist the run outcome as
         // artifacts (`result.json` / `error.txt`), capped; a failure
         // here is logged only — the run row already carries it.
         {
@@ -916,7 +915,7 @@ pub(crate) async fn execute_run(
                 }
             }
         }
-        // Plan 1797854580000 phase 3: prune keeps the run rows' cap
+        // prune keeps the run rows' cap
         // as before, and each pruned run's worktree is removed from
         // disk (best effort, logged only).
         let doomed = store2
@@ -1038,13 +1037,12 @@ struct ChatReport<'a> {
     status: &'a str,
     result_json: Option<&'a str>,
     error: Option<&'a str>,
-    /// L2 daily brief (plan `1797365547598`): the shared server→browser
+    /// L2 daily brief: the shared server→browser
     /// push hub, broadcast to after the report is posted.
     hub: Option<Arc<crate::reminders::hub::EventHub>>,
 }
 
-/// `report = "chat_session"` delivery (plan 1796658886857 §3.4 item
-/// 4): post a finished scheduled run's report as an assistant message
+/// `report = "chat_session"` delivery: post a finished scheduled run's report as an assistant message
 /// into the user's most recently active chat session — the one the
 /// browser bound on boot, so the digest is visible in Discussion.
 /// Best-effort: a failure here never changes the run's recorded
@@ -1091,7 +1089,7 @@ async fn deliver_chat_report(rep: ChatReport<'_>) {
     match scoped.chat_messages().append(session_id, msg).await {
         Ok(_) => {
             record_audit(rep.store, rep.user_id, "schedule_report_posted");
-            // L2 daily brief (plan `1797365547598`, consolidated §3.5):
+            // L2 daily brief:
             // push the report to connected browsers. The chat message
             // appended above is the durable copy (visible on the next
             // history fetch even if no tab is open); this broadcast is
@@ -1116,7 +1114,7 @@ async fn deliver_chat_report(rep: ChatReport<'_>) {
 
 /// SSE wrapper over [`execute_run`]: acquires an interactive run slot
 /// and streams the events back to the browser. With `async_mode`
-/// (plan 1797854400000 phase 2) the caller gets a `202` + JSON run
+/// the caller gets a `202` + JSON run
 /// handle instead, on a background slot, and polls
 /// `GET /api/runs/:id/events`.
 #[allow(clippy::too_many_arguments)]
@@ -1173,8 +1171,7 @@ async fn spawn_run(
         .map_err(|e| AuthError::Internal(format!("sse response: {e}")))
 }
 
-/// `checks` summary of a finished run (plan 1797854580000 phase 4
-/// item 1): exit code of every `tool.local_exec` node output, parsed
+/// `checks` summary of a finished run: exit code of every `tool.local_exec` node output, parsed
 /// from the persisted (already capped) run result. Capped at 20.
 fn run_checks(r: &nagent_db::BlueprintRunRow) -> Value {
     const MAX_CHECKS: usize = 20;
@@ -1218,11 +1215,11 @@ fn run_to_json(r: &nagent_db::BlueprintRunRow) -> Value {
         "schedule_id": r.schedule_id.map(|u| u.to_string()),
         "webhook_event_id": r.webhook_event_id.map(|u| u.to_string()),
         "sandbox_id": r.sandbox_id.map(|u| u.to_string()),
-        // Plan 1797854580000 phase 3: per-run worktree (relative to
+        // per-run worktree (relative to
         // the sandbox root) and the isolation flag.
         "worktree": r.worktree,
         "isolated": r.worktree.is_some(),
-        // Plan 1797854580000 phase 4: local-check summary.
+        // local-check summary.
         "checks": run_checks(r),
         "started_at": r.started_at.to_rfc3339(),
         "finished_at": r.finished_at.map(|t| t.to_rfc3339()),
@@ -1330,9 +1327,7 @@ pub struct RunDiffQuery {
 }
 
 /// `GET /api/blueprints/:name/runs/:run_id/diff?repo=<dest>&base=<ref>&format=json|patch`
-/// — read-only diff of the repo the run worked in (plan 1797854580000
-/// phase 1; reads the sandbox working tree until per-run worktrees
-/// land in phase 3). The run's sandbox comes from
+/// — read-only diff of the repo the run worked in. The run's sandbox comes from
 /// `blueprint_runs.sandbox_id` (migration 0027); cross-user → 404.
 pub async fn run_diff_handler(
     State(state): State<Arc<AppState>>,
@@ -1391,7 +1386,7 @@ pub async fn run_diff_handler(
             )));
         }
     };
-    // Plan 1797854580000 phase 3: when the run has a worktree, the
+    // when the run has a worktree, the
     // diff is computed inside it (committed + uncommitted run
     // changes vs the branch point). Default base = merge-base of the
     // worktree HEAD and the clone's HEAD. When the worktree is gone
@@ -1455,8 +1450,7 @@ pub struct RunCiQuery {
 }
 
 /// `GET /api/blueprints/:name/runs/:run_id/ci?repo=<dest>&sha=<sha>&refresh=`
-/// — read-only CI summary of the run's head sha (plan 1797854580000
-/// phase 4, H4): aggregated conclusion + workflow-run jobs with
+/// — read-only CI summary of the run's head sha: aggregated conclusion + workflow-run jobs with
 /// capped, scrubbed log excerpts. Pure pass-through to GitHub at
 /// request time; no CI state is stored server-side. Cross-user → 404.
 pub async fn run_ci_handler(
@@ -1559,7 +1553,7 @@ pub async fn delete_run_handler(
     let store = auth_store(&state)?;
     let run_id = uuid::Uuid::parse_str(&path.run_id)
         .map_err(|_| AuthError::BadRequest("bad run id".into()))?;
-    // Plan 1797854580000 phase 3: fetch the row first so its
+    // fetch the row first so its
     // worktree can be removed from disk after the row is deleted.
     let run = store
         .for_user(user.id)
@@ -1592,7 +1586,7 @@ pub struct TaskBody {
     /// `{node_id: {field: value}}`, reused on every run.
     #[serde(default)]
     pub params: Value,
-    /// Sandbox id to attach to the task (plan 1796759253278) —
+    /// Sandbox id to attach to the task —
     /// validated for ownership; `null`/omitted detaches.
     #[serde(default)]
     pub sandbox: Option<String>,
@@ -1904,7 +1898,7 @@ pub(crate) struct ResolvedTaskRun {
     pub blueprint: nagent_db::BlueprintRow,
     pub graph: Graph,
     pub inputs: HashMap<String, String>,
-    /// Attached dev sandbox for the run (plan 1796759253278).
+    /// Attached dev sandbox for the run.
     pub sandbox: Option<crate::sandboxes::ResolvedSandbox>,
 }
 
@@ -1947,7 +1941,7 @@ pub(crate) async fn resolve_task_run(
             }
         }
     }
-    // Plan 1796759253278: resolve the attached dev sandbox.
+    // resolve the attached dev sandbox.
     // Precedence: task `sandbox_id` > chat-session `sandbox_id` (a
     // slash-command run in Discussion carries the session header) >
     // none. A task/session that references a sandbox while the
@@ -1993,7 +1987,7 @@ pub(crate) async fn resolve_task_run(
     })
 }
 
-/// Launch a webhook-triggered run (plan 1797490828000, P1-4): resolve
+/// Launch a webhook-triggered run: resolve
 /// the bound task's run exactly like a scheduled one, then inject the
 /// event's facts into the graph before starting it with
 /// `source = "webhook"`, linked to the triggering `webhook_events` row.
@@ -2061,7 +2055,7 @@ fn inject_webhook_facts(mut graph: Graph, event: &nagent_db::WebhookEventRow) ->
     graph
 }
 
-/// Launch a monitor-triggered run (plan 1797490828000, P1-4): resolve
+/// Launch a monitor-triggered run: resolve
 /// the bound task's run exactly like a scheduled one and start it with
 /// `source = "poll"`. No event injection — a monitor run executes the
 /// task's stored params as-is.
@@ -2109,7 +2103,7 @@ pub async fn run_task_handler(
         .await
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
-    // Plan 1796759253278: slash-command runs in Discussion carry the
+    // slash-command runs in Discussion carry the
     // chat-session header; its sandbox is the fallback when the task
     // has none (precedence: task > session > none).
     let chat_session_id = crate::llm::client::parse_chat_session_header(&headers);
@@ -2128,8 +2122,6 @@ pub async fn run_task_handler(
     .await
 }
 
-// ---- run approvals (v2 `tool.*` nodes, plan 1796658886857 §4.2 P1-2) -------
-//
 // A gated `tool.<agent>` node parks a persisted `pending_approvals`
 // row and blocks the run; these endpoints list and decide them. The
 // DB row is the source of truth for the status; the in-memory
@@ -2262,8 +2254,6 @@ pub(crate) fn record_audit(store: &nagent_db::Db, user_id: uuid::Uuid, kind: &st
     });
 }
 
-// ---- global run-id addressed read API (plan 1797854400000 phase 3, H6) ----
-//
 // `/api/runs/:run_id/*` lets an external agent drive a run without
 // knowing the blueprint name: poll events, fetch artifacts, decide
 // parked approvals. All routes sit on the auth-protected subtree
@@ -2479,7 +2469,7 @@ pub struct RunApprovalPath {
 
 /// `POST /api/runs/:run_id/approvals/:approval_id` — decide a parked
 /// approval without knowing the blueprint name (alias of the
-/// per-blueprint decide handler, plan 1797854400000 phase 3).
+/// per-blueprint decide handler).
 pub async fn global_decide_approval_handler(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
@@ -2531,7 +2521,7 @@ pub async fn global_decide_approval_handler(
 }
 
 /// `GET /api/blueprints/templates` — the blueprints shipped with the
-/// binary (L2 daily brief, plan `1797365547598`). The digest node's
+/// binary (L2 daily brief). The digest node's
 /// model placeholder is resolved to the instance's `[llm].default_model`
 /// for display (an empty default leaves the placeholder visible).
 pub async fn list_templates_handler(

@@ -281,7 +281,7 @@ async fn export_with_correct_password_returns_preferences_integrations_blueprint
 
     assert!(body["blueprints"].is_array());
     assert!(body["tasks"].is_array());
-    // Autonomy objects (plan 1797490828000, P1-4): the export carries
+    // Autonomy objects: the export carries
     // schedules, webhook bindings and monitors so a migrated instance
     // does not silently lose its automations. Empty here (nothing
     // seeded), but the keys must exist.

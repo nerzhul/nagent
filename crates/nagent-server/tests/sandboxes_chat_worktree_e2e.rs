@@ -1,5 +1,4 @@
-//! End-to-end tests for chat-session worktrees (plan 1797899000000
-//! W1): `POST/GET/DELETE /api/sandboxes/:id/chat-worktrees[/:session_id]`
+//! End-to-end tests for chat-session worktrees: `POST/GET/DELETE /api/sandboxes/:id/chat-worktrees[/:session_id]`
 //! create / list / remove the per-session worktree
 //! (`<root>/worktrees/<session_id>` on `nagent/chat-<session>`), the
 //! `local_git_worktree` service path (create/list/remove through the
@@ -473,7 +472,7 @@ async fn chat_worktree_requires_a_sandbox_and_a_bound_session() {
 
 #[tokio::test]
 async fn chat_worktree_service_path_matches_the_tool_surface() {
-    // Plan 1797899000000 W1 phase 2: the `local_git_worktree` tool
+    // the `local_git_worktree` tool
     // goes through the same service functions — exercised here
     // directly (the tool loop needs a full LLM mock, which the
     // HTTP route tests above already cover end to end).

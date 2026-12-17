@@ -47,9 +47,6 @@ export function getActiveId() {
 
 export function setActiveId(id) {
   activeId = id || "";
-  // Plan/Apply is a per-session choice (plan 1797985400000 ergonomics
-  // follow-up): every session starts in Apply unless the user switched
-  // it for THAT session. Re-anchor on every active-session change.
   syncPlanModeSession(id || "");
 }
 
@@ -124,12 +121,6 @@ export function deleteSession(id) {
   if (idx !== -1) sessionsCache.splice(idx, 1);
 }
 
-// Session-list handoff state shared by the sidebar Vue app (app-sidebar.js)
-// and the session store layer (chat/sessions.js). Both modules already
-// import this file, so the handoff needs no window bridge and no new import
-// edge: the sink is assigned by the sidebar setup on every mount, and the
-// snapshot carries the last rendered list so a remount starts from fresh
-// data instead of localStorage alone.
 export const sessionListSink = { current: null };
 
 let sessionListSnapshot = null;

@@ -1,4 +1,4 @@
-//! Async SMTP wire client (plan 1791566269874 Phase 5).
+//! Async SMTP wire client.
 //!
 //! Thin adapter over the well-tested
 //! [`async-smtp`](https://docs.rs/async-smtp) crate. The
@@ -93,7 +93,7 @@ impl SmtpTlsMode {
 /// Per-call SMTP client handle. Carries only the
 /// per-request timeout; the actual connection is opened
 /// fresh on every call (the per-call connection model
-/// the plan §1.5 specifies).
+/// the specifies).
 #[derive(Clone)]
 pub struct SmtpClient {
     timeout: Duration,

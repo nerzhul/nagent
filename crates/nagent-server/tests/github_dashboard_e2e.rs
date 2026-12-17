@@ -721,7 +721,7 @@ async fn probe_repo_ok_404_400_and_missing_token() {
     .await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     let body = body_json(resp).await;
-    // Plan 1795793328177: the all-accounts-404 message names the
+    // the all-accounts-404 message names the
     // accounts tried — never a token (AGENTS.md §6).
     let err = body["error"].as_str().unwrap();
     assert!(

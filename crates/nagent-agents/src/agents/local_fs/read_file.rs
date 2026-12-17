@@ -50,7 +50,7 @@ crate::agents::agent_descriptor!(
     "local_read_file",
     "local-fs-agent",
     |cfgs, _pool| {
-        // Plan 1796759253278: the local_* tools also register
+        // the local_* tools also register
         // when [sandboxes] is enabled with empty allowed_roots —
         // they then only work inside an active per-user sandbox.
         if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {

@@ -110,7 +110,7 @@ async fn markdown_vendor_loading_contract() {
             !html.contains(eager),
             "index.html eagerly references {eager} — KaTeX and \
              highlight.js must stay lazy-loaded through \
-             /static/vendor-lazy.js (P2-5)"
+             /static/vendor-lazy.js"
         );
     }
     // The lazy loader must stay wired to all five vendor assets: a
@@ -1498,8 +1498,6 @@ async fn v_html_only_inside_safe_html_markdown_components() {
     }
 }
 
-// ---- Transcript export (P0 — Export SRT / VTT / JSON) -----------------------
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn app_js_exposes_srt_vtt_json_builders() {
     // The export dropdown is wired to four pure functions inside
@@ -1605,8 +1603,6 @@ async fn audio_js_passes_segments_to_on_final_transcript() {
         "audio.js no longer forwards `p.segments` to `onFinalTranscript`. The SRT/VTT/JSON exporters will produce empty files."
     );
 }
-
-// ---- Keyboard shortcuts surface (P1) ----------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sidebar_auth_buttons_respect_hidden() {
@@ -1827,7 +1823,7 @@ async fn index_html_wraps_app_shell_in_template() {
         "<main id=\"view-discussion\"",
         "id=\"shortcuts-modal\"",
         "id=\"auth-pill\"",
-        // A1 (plan 1791464974103): the per-session export
+        // A1: the per-session export
         // menu must live inside the template so it does not
         // leak to anonymous visitors on `auth.enabled = true`
         // builds (same rule as the rest of the chat UI).
@@ -1998,8 +1994,6 @@ async fn state_changing_fetches_carry_csrf_header() {
         "auth.js is missing the `csrfHeaders` helper. Protected POSTs have no way to read the per-session CSRF token."
     );
 }
-// --- Plan R8a: serving contract ----------------------------------------
-//
 // The static handler now returns zero-copy bodies (rust-embed
 // `Cow<'static, [u8]>`), a per-file `ETag` (SHA-256, 16 hex chars,
 // weak), `If-None-Match` round-trip semantics, and a split
@@ -2378,8 +2372,6 @@ async fn chat_js_wire_once_guards_survive_shell_reclones() {
     }
 }
 
-// ---- Hash routing + welcome dashboard (plan .kilo/plans/1796459854920) ------
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn router_js_served_and_wires_hashchange() {
     // router.js is the hash-routing layer: it must be served as a real
@@ -2650,7 +2642,7 @@ async fn chat_settings_live_in_one_drawer_not_a_duplicated_bar() {
 async fn reasoning_pill_auto_expands_while_live_and_collapses_on_settle() {
     // The pill used to stay collapsed at all times, so streamed
     // thinking was invisible unless the user happened to notice the
-    // summary row (plan 1797985400000 R3). It now opens on the first
+    // summary row. It now opens on the first
     // live reasoning delta and collapses again when the answer starts
     // ("Thought for 9s") — unless the user enabled "keep the thinking
     // trace expanded" in Chat settings. The labels and the duration
@@ -2681,7 +2673,7 @@ async fn reasoning_pill_auto_expands_while_live_and_collapses_on_settle() {
     assert!(
         js.contains("details.open = true"),
         "the live pill must auto-expand on the first reasoning delta — a \
-         collapsed one hides the thinking entirely (plan 1797985400000 R3)"
+         collapsed one hides the thinking entirely"
     );
     assert!(
         js.contains("expandReasoningByDefault"),
@@ -2715,7 +2707,7 @@ async fn reasoning_pill_auto_expands_while_live_and_collapses_on_settle() {
          pill + tool trace) and append a stopped note — wiping the bubble \
          with textContent leaves a cancelled turn without its trace"
     );
-    // The server is the source of truth (plan 1796922474025 phase 2): the
+    // The server is the source of truth: the
     // browser no longer pushes messages or stores chat state in
     // localStorage, and the server never persisted a reasoning duration
     // (the old `reasoning_ms` POST field had no column), so the sync
@@ -2749,7 +2741,7 @@ async fn reasoning_pill_auto_expands_while_live_and_collapses_on_settle() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reasoning_selector_feeds_the_request_body() {
-    // Plan 1797985400000 R2: the composer carries the Off/Auto/Low/
+    // the composer carries the Off/Auto/Low/
     // Medium/High selector and `chat/stream.js` sends the choice as
     // `reasoning.level` on every turn; the preference module owns the
     // localStorage keys.
@@ -3157,7 +3149,7 @@ async fn composer_queues_messages_instead_of_dropping_them() {
 }
 
 /// The Tasks view carries the webhook-binding and polling-monitor
-/// sandboxes (plan 1797490828000, P1-4): the per-task buttons, the two
+/// sandboxes: the per-task buttons, the two
 /// sandbox sections and the run-source badge copy. A refactor that drops
 /// any of them leaves the autonomy triggers unreachable from the UI.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3204,7 +3196,7 @@ async fn tasks_view_carries_webhook_and_monitor_sandboxes() {
     }
 }
 
-/// The chat carries the spec-first-loop UI (plan 1797495944528, HL6):
+/// The chat carries the spec-first-loop UI:
 /// the header button + popover, the `spec_stage` push branch (gate
 /// notification + Plan-mode re-assert) and the specs module driving
 /// `/api/specs*` with the human gate actions.

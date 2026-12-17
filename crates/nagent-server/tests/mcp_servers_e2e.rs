@@ -1,5 +1,5 @@
 //! End-to-end test for the per-user MCP server registry
-//! (plan 1796030114001 phase 2): `GET/POST /v1/mcp/servers`,
+//! `GET/POST /v1/mcp/servers`,
 //! `PUT/DELETE /v1/mcp/servers/:name`, `POST …/probe` — auth
 //! gating, CRUD, duplicate-name 409, name-slug validation,
 //! SSRF refusal of the endpoint URL, the vault token lifecycle

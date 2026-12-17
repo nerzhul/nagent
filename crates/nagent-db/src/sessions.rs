@@ -32,7 +32,7 @@ impl Sessions {
     /// returned [`ScopedSessions`] does not take a `user_id`
     /// argument on its per-row methods so a handler holding a
     /// scoped view cannot accidentally delete another user's
-    /// sessions (plan 4.A, plan S4).
+    /// sessions.
     ///
     /// Operations that are inherently keyed by `token_hash` (the
     /// auth-ceremony lookups: `lookup_by_token_hash`, `touch`,

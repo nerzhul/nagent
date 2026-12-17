@@ -13,7 +13,7 @@
 //!    Refuser); `chat.js`
 //!    sends a synthetic user message whose first token is a sentinel
 //!    (`[APPROVE:tool_call_id]`, `[APPROVE_ALWAYS:tool_name]`,
-//!    `[APPROVE_PERMANENT:tool_name]` (plan 1796470390095),
+//!    `[APPROVE_PERMANENT:tool_name]`,
 //!    `[DENY:tool_call_id]`, or `[DENY:tool_call_id|reason]` when the
 //!    user picked a refusal reason in the deny popover).
 //! 3. [`parse_decision_prefix`] recognises the sentinel on the next
@@ -65,7 +65,7 @@ pub(crate) enum DecisionPrefix {
         tool_name: String,
     },
     /// Approve every future call of the named tool, persistently
-    /// (per-user `tool_permissions` row — plan 1796470390095). Only
+    /// (per-user `tool_permissions` row). Only
     /// honoured when the tool exists in the registry, the operator
     /// kill-switch is on, and the agent has not opted out via
     /// `Agent::allow_permanent_override`; otherwise degrades to
@@ -92,7 +92,7 @@ pub(crate) enum DecisionPrefix {
 /// Format:
 /// - `[APPROVE:<tool_call_id>]`
 /// - `[APPROVE_ALWAYS:<tool_name>]`
-/// - `[APPROVE_PERMANENT:<tool_name>]` — plan 1796470390095,
+/// - `[APPROVE_PERMANENT:<tool_name>]`,
 ///   persistent per-user grant ("Toujours autoriser")
 /// - `[DENY:<tool_call_id>]`
 /// - `[DENY:<tool_call_id>|<reason>]` — optional refusal reason; the
@@ -400,7 +400,7 @@ pub(crate) fn approval_prompt(tool_name: &str, args: &serde_json::Value) -> Appr
                 danger: Danger::Medium,
             }
         }
-        // Consolidated plan §2.2 PM1: `project_memory_forget` is the
+        // `project_memory_forget` is the
         // only destructive project-memory tool, so it is the only one
         // that reaches this approval card (store / recall are `Allow`).
         "project_memory_forget" => {
@@ -425,7 +425,7 @@ pub(crate) fn approval_prompt(tool_name: &str, args: &serde_json::Value) -> Appr
                 danger: Danger::Medium,
             }
         }
-        // Plan 1796053196518 phase 2: `save_skill` renders the full
+        // `save_skill` renders the full
         // body (capped) so the user reviews exactly what will be
         // persisted — the guard against injected content steering
         // the model into storing a malicious skill.
@@ -577,7 +577,7 @@ fn evict_expired(state: &mut SessionPermissionState, now: Instant) {
 
 /// Build the JSON payload describing an approval request, matching
 /// the shape the chat UI expects in the `prompt` field of the
-/// `tool_result` SSE event. `permanent_allowed` (plan 1796470390095)
+/// `tool_result` SSE event. `permanent_allowed`
 /// tells the card whether the "Toujours autoriser" button should be
 /// shown — pinned always-ask tools (`email_send`, destructive MCP
 /// tools) pass `false` via `Agent::allow_permanent_override`.
@@ -606,7 +606,7 @@ pub(crate) fn approval_prompt_json(
 /// fork-point assistant, or a curl body with messages after the
 /// sentinel). Append a minimal user nudge so round 0 is servable.
 /// The user-visible content to persist for a request whose last user
-/// message is `raw` (consolidated plan: the chat history must never
+/// message is `raw` (the chat history must never
 /// carry server-synthesized text). A decision sentinel (`[APPROVE:…]`
 /// / `[DENY:…]`) persists only its natural-language carry-over — the
 /// user's actual words — and `None` when the sentinel is pure: an
@@ -821,24 +821,24 @@ pub(crate) async fn run_permission_intercept(
     user_id: uuid::Uuid,
     resolver: Option<std::sync::Arc<dyn nagent_agents::SecretSource>>,
     permission_store: PermissionStore,
-    // Plan 1796470390095: per-user permanent tool grants. `None` on
+    // per-user permanent tool grants. `None` on
     // the `auth.enabled = false` trust boundary; `permanent_enabled`
     // is the operator kill-switch (`LLM_ALLOW_PERMANENT_TOOL_
     // PERMISSIONS`). Both must be present to persist a grant.
     tool_perms: Option<nagent_db::Db>,
     permanent_enabled: bool,
-    // Plan 1796759253278: active dev sandbox for the request, so a
+    // active dev sandbox for the request, so a
     // parked `local_*` approval executes with the same confinement /
     // capability gates as the in-loop dispatch.
     sandbox: Option<crate::llm::tool_loop::SandboxAttachment>,
-    // Consolidated plan §2.2 PM1: per-project learned-memory source +
+    // per-project learned-memory source +
     // resolved `project_key`, so a parked `project_memory_forget`
     // approval re-invokes the agent with the same wiring as the
     // in-loop dispatch (otherwise the approved forget fails closed with
     // "source not wired").
     project_memory_source: Option<std::sync::Arc<dyn nagent_agents::agents::ProjectMemorySource>>,
     project_key: Option<String>,
-    // Consolidated plan §3.5 X10 / §2.1 H6: the subtask LLM runner, so
+    // the subtask LLM runner, so
     // a parked `task_spawn` approval can run its nested loop against
     // the same resolved upstream as the in-loop dispatch.
     subtask_llm: Option<std::sync::Arc<dyn nagent_agents::agents::SubtaskLlmSource>>,
@@ -937,16 +937,16 @@ pub(crate) async fn run_permission_intercept(
                 ),
                 None => nagent_agents::UserContext::for_tests(user_id, services),
             };
-            // Plan 1796759253278: parked approvals on `local_*` tools
+            // parked approvals on `local_*` tools
             // run inside the active sandbox, same as in-loop calls.
             if let Some(sb) = &sandbox {
                 ctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
             }
-            // Consolidated plan §2.2 PM1: wire the per-project
+            // wire the per-project
             // learned-memory source + key so a parked
             // `project_memory_forget` approval can actually forget.
             ctx.set_project_memories(project_memory_source.clone(), project_key.clone());
-            // Consolidated plan §3.5 X10: wire the subtask LLM runner
+            // wire the subtask LLM runner
             // so a parked `task_spawn` approval can run its nested
             // loop (otherwise the approved spawn fails closed).
             ctx.set_subtask_llm(subtask_llm.clone());
@@ -1007,7 +1007,7 @@ pub(crate) async fn run_permission_intercept(
             Some((new_body, frames))
         }
         DecisionPrefix::ApprovePermanent { tool_name } => {
-            // Plan 1796470390095: persist a per-user grant when the
+            // persist a per-user grant when the
             // tool is known to this build, the operator kill-switch
             // is on, a DB handle is wired, and the agent has not
             // opted out (`Agent::allow_permanent_override`). Any

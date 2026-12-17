@@ -79,7 +79,7 @@ pub const MAX_RAW_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const ERROR_BODY_CAP: usize = 2048;
 
 /// Hard cap on the number of repos in the per-user
-/// `dashboard_repos` vault field (plan 1795686864347). Bounds
+/// `dashboard_repos` vault field. Bounds
 /// the fan-out of `GET /api/integrations/github/prs`.
 pub const MAX_DASHBOARD_REPOS: usize = 50;
 
@@ -105,7 +105,6 @@ type RepoAccountEntry = (Option<String>, DateTime<Utc>);
 /// `X-RateLimit-Remaining` / `X-RateLimit-Reset` response headers.
 /// `reset` is a unix epoch second. Used to short-circuit calls when
 /// the primary quota is exhausted instead of burning requests
-/// (plan 1795894436141 residual §1.3).
 #[derive(Debug, Clone, Copy)]
 struct RateLimitState {
     remaining: i64,
@@ -170,7 +169,7 @@ pub struct GithubClient {
     /// Per-`(user_id, account)` rate-limit state, refreshed from
     /// every response's `X-RateLimit-*` headers. Short-circuits
     /// with [`GithubError::RateLimited`] when the remaining quota
-    /// hits 0 (plan 1795894436141 residual §1.3).
+    /// hits 0.
     rate_limits: Arc<Mutex<std::collections::HashMap<(uuid::Uuid, String), RateLimitState>>>,
 }
 
@@ -591,7 +590,7 @@ impl GithubClient {
     }
 
     /// The full two-tier cached GET used by the `github_*` chat
-    /// tools (plan 1795894436141 residual §1):
+    /// tools:
     ///
     /// 1. rate-limit short-circuit for `(user_id, account)`;
     /// 2. L1 hit → [`GetCached::Cached`];
@@ -1065,12 +1064,10 @@ fn map_egress_error(e: EgressError) -> GithubError {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Dashboard / probe helpers — pure-API reads used by the nagent-server
 // `GET /api/integrations/github/prs…` endpoints and by the setup-only
 // `POST /api/integrations/github/probe-repo`. They never go through
 // the LLM; they share the client's response cache.
-// ---------------------------------------------------------------------------
 
 /// Tool name used for the repo probe cache entries.
 const API_PROBE_REPO_TOOL: &str = "api_probe_repo";
@@ -2110,10 +2107,8 @@ pub async fn list_dashboard_prs(
     }))
 }
 
-// ---------------------------------------------------------------------------
-// Multi-account fan-out (plan 1795793328177): named accounts, repo →
+// Multi-account fan-out: named accounts, repo →
 // account resolution, and the cross-account dashboard aggregation.
-// ---------------------------------------------------------------------------
 
 /// One resolved `(name, token)` pair for the fan-out helpers.
 pub struct AccountToken<'a> {

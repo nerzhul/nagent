@@ -62,7 +62,7 @@ crate::agents::agent_descriptor!(
     "local-write-agent",
     untrusted: false,
     |cfgs, _pool| {
-        // Plan 1796759253278: the local_* tools also register
+        // the local_* tools also register
         // when [sandboxes] is enabled with empty allowed_roots —
         // they then only work inside an active per-user sandbox.
         if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
@@ -168,7 +168,7 @@ impl Agent for WriteFileAgent {
             .unwrap_or(false);
         let (sandbox, root) = resolve_root_arg(ctx, &self.inner.sandbox, parsed.root.as_deref())?;
 
-        // Plan 1796759253278: writes inside the active dev sandbox
+        // writes inside the active dev sandbox
         // require the effective write capability + the per-user disk
         // quota.
         let in_sandbox = ctx.sandbox_root().is_some_and(|r| r == root);

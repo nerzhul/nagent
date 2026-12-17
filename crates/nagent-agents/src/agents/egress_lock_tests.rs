@@ -15,7 +15,7 @@
 //! pin. If a pin legitimately changes, the failing test is the
 //! forcing function for a conscious re-review.
 //!
-//! Consolidated plan §4.3 (maintainability bundle): "shared
+//! "shared
 //! `egress_config_for` (still defined in 5 agent files)" — the
 //! wrappers stay per-agent (their differences ARE the posture); the
 //! locks are what makes that safe.

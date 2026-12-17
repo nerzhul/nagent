@@ -4,9 +4,6 @@ import { mountApp, formatDate, safeHttpsUrl } from "/static/vue-support.js";
 const fmtDate = formatDate;
 const safeAppUrl = safeHttpsUrl;
 
-// Module-level state: shortcut-stories.js (the data layer) pushes stories
-// through `storiesView` without a window bridge, and the state survives an
-// app-shell re-clone.
 const stories = ref([]);
 const listState = ref("rows");
 const selected = ref(new Set());
@@ -112,8 +109,6 @@ const StoriesView = {
 };
 
 function mountStoriesView() {
-  // Fresh state per mount: the shell may have been re-cloned after a
-  // logout/login, and the previous user's stories must not linger.
   stories.value = [];
   listState.value = "rows";
   selected.value = new Set();

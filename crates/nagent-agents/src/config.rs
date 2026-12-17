@@ -12,8 +12,6 @@ pub use crate::agents::config_doc::{
     SkillsAgentConfig, StockAgentConfig, ToolSearchAgentConfig, UnitConvertAgentConfig,
     WeatherAgentConfig, WebFetchAgentConfig, WikipediaAgentConfig, XTimelineAgentConfig,
 };
-// ---- MCP remote servers (plan 1796030114001) ---------------------------
-//
 // Plain data, always compiled (like every other per-agent config);
 // the `mcp-agent` cargo feature only gates the client / agent code
 // that consumes them.
@@ -62,7 +60,7 @@ pub struct McpUserServer {
     pub enabled: bool,
 }
 
-/// Knobs for the `mcp_*` agent family (plan 1796030114001).
+/// Knobs for the `mcp_*` agent family.
 #[derive(Debug, Clone)]
 pub struct McpAgentConfig {
     /// Operator-level servers, registered at boot.
@@ -131,10 +129,10 @@ pub struct AgentConfigs {
     pub shortcut: ShortcutAgentConfig,
     pub local_fs: LocalFsAgentConfig,
     pub local_exec: LocalExecAgentConfig,
-    /// Dev-sandbox exec policy (plan 1796759253278), filled from the
+    /// Dev-sandbox exec policy, filled from the
     /// top-level `[sandboxes]` section by the server.
     pub sandboxes: SandboxAgentConfig,
-    /// MCP knobs (plan 1796030114001). Parsed unconditionally; the
+    /// MCP knobs. Parsed unconditionally; the
     /// `mcp-agent` cargo feature gates registration only.
     pub mcp: McpAgentConfig,
 }

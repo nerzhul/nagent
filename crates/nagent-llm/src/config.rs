@@ -1,7 +1,7 @@
 //! `config` — the provider-facing LLM configuration types.
 //!
 //! Moved here from `nagent-server/src/config/llm.rs` in the P1-5
-//! `nagent-llm` extraction (consolidated plan §1.2 B): every module
+//! `nagent-llm` extraction: every module
 //! that speaks the provider wire format (`provider`, `anthropic`,
 //! `client`, `context_window`, …) names these types, and `nagent-llm`
 //! may not depend on `nagent-server`. The server keeps the config
@@ -99,7 +99,7 @@ pub enum LlmProvider {
     Mistral,
     /// Hosted Anthropic API (`https://api.anthropic.com`). An outbound
     /// API key is required; the proxy translates the OpenAI-shaped
-    /// wire protocol to `/v1/messages` (plan 1796220971384 phase 3).
+    /// wire protocol to `/v1/messages`.
     Anthropic,
 }
 
@@ -166,7 +166,7 @@ impl From<String> for LlmProvider {
 }
 
 /// Server-side default reasoning level applied when a chat request
-/// carries no `reasoning` field (plan `1797985400000` R1-b). `Auto`
+/// carries no `reasoning` field. `Auto`
 /// keeps the provider default and sends no knob at all; the other
 /// levels are injected as `reasoning: {"level": …}` and then gated by
 /// the capability map exactly like a client-supplied choice.
@@ -204,8 +204,8 @@ impl ReasoningDefaultLevel {
     }
 }
 
-/// One entry of the reasoning-capability map (plan `1797985400000`
-/// R1): which model families honour a reasoning level, and which
+/// One entry of the reasoning-capability map: which model families
+/// honour a reasoning level, and which
 /// levels they honour. Consulted by
 /// `crate::provider::adapt_request_body` for the gated
 /// providers; additive on top of the built-in families.
@@ -256,7 +256,7 @@ pub struct LlmConfig {
     /// does not specify one.
     pub default_model: String,
     /// Display filter for the models the chat UI offers on the
-    /// `internal` provider (plan 1796220971384): raw JSON text, either
+    /// `internal` provider: raw JSON text, either
     /// `"all"` or a JSON array of model ids. Display filter only —
     /// hidden models stay callable via an explicit `internal/<model>`
     /// full id. Env var `LLM_VISIBLE_MODELS`, TOML key
@@ -370,7 +370,7 @@ pub struct LlmConfig {
     /// `strip_user_skills_if_disabled` (defensive strip).
     pub allow_user_skills: bool,
     /// Whether users may permanently allow a tool from the approval
-    /// card ("Toujours autoriser", plan 1796470390095). When `false`
+    /// card ("Toujours autoriser"). When `false`
     /// the tool loop ignores the persisted `tool_permissions` rows
     /// and the intercept degrades `[APPROVE_PERMANENT:…]` to a
     /// session-only override. Env var
@@ -513,7 +513,7 @@ pub struct LlmConfig {
     /// `LLM_MODEL_CONTEXT_LENGTHS` (a JSON object), TOML table
     /// `[llm.model_context_lengths]`. Empty by default.
     pub model_context_lengths: std::collections::BTreeMap<String, u64>,
-    /// Reasoning-capability map (plan `1797985400000` R1): model-id
+    /// Reasoning-capability map: model-id
     /// patterns and the reasoning levels they honour, consulted for
     /// the gated providers (OpenAI-compatible `reasoning_effort`,
     /// Anthropic `thinking`). Additive on top of the built-in
@@ -522,7 +522,7 @@ pub struct LlmConfig {
     /// Empty by default.
     pub reasoning_models: Vec<ReasoningModelCapability>,
     /// Server-side default reasoning level for chat requests that
-    /// carry no `reasoning` field (plan `1797985400000` R1-b). Env var
+    /// carry no `reasoning` field. Env var
     /// `LLM_REASONING_DEFAULT`, TOML key `[llm].reasoning_default`.
     /// Defaults to `auto` (provider default, no knob sent).
     pub reasoning_default: ReasoningDefaultLevel,

@@ -268,9 +268,9 @@ fn make_server_cfg(upstream_url: String) -> ServerConfig {
         agents: {
             let mut agents = AgentConfig::default();
             // The Twelve Data stock agent refuses to register without
-            // an operator API key (startup guard, consolidated plan
-            // §3.2 P2-3); these tests pin the feature-on →
-            // registered behaviour, so hand it a placeholder key.
+            // an operator API key (startup guard); these tests pin the
+            // feature-on → registered behaviour, so hand it a placeholder
+            // key.
             agents.stock.api_key = "test-key".into();
             agents
         },
@@ -359,8 +359,6 @@ async fn agents_list_404s_when_disabled() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
-// ---- 1b. /v1/agents/:name/schema ----
-//
 // The PR dashboard reads a tool's own schema to name the exact
 // argument keys it declares (a remote MCP tool spells the Shortcut
 // group `team_id`, not `group_id`), so the route must return the
@@ -639,7 +637,7 @@ async fn tool_loop_dispatches_and_completes() {
     let captured = captured.lock().await;
     assert_eq!(captured.len(), 2, "expected 2 upstream calls");
     // Round 1: request must carry the injected `tools` array. Since
-    // plan 1791317253718 the round-level builder ships only
+    //
     // `search_tools` plus the BM25 pre-selection plus per-session
     // discovered tools — `web_fetch` is NOT projected into `tools=[]`
     // on round 0 anymore (the LLM discovers it via `search_tools`).

@@ -1,4 +1,4 @@
-//! Project-rules injection (plan 1797985400000 H5).
+//! Project-rules injection.
 //!
 //! When the chat agent works inside an attached sandbox, each clone's
 //! `AGENTS.md` is read (capped at [`MAX_RULES_BYTES`]) and injected

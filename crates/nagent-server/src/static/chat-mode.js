@@ -1,12 +1,3 @@
-// Chat header mode control (plan 1797985400000 H4 + ergonomics
-// follow-up): the Plan/Apply switch lives in the chat header as an
-// icon dropdown, next to the sandbox / worktree context icons, so the
-// composer row stays about sending. Every session starts in Apply;
-// Plan is a per-session choice (see `chat/plan-mode.js`).
-//
-// Loaded as a module after the shell markup exists; `wireMode` is
-// idempotent and re-runs on `app-shell-mounted`.
-
 import { getPlanMode, setPlanMode } from "/static/chat/plan-mode.js";
 import { isWired, markWired } from "/static/wired.js";
 
@@ -60,8 +51,6 @@ function wireMode() {
         closeModeMenu();
         const wantPlan = item.dataset.mode === "plan";
         if (wantPlan === getPlanMode()) return;
-        // Switching INTO Apply re-enables writes — confirm first;
-        // switching back to Plan is always safe.
         if (!wantPlan) {
           const ok = await window.nagentConfirm(
             "Switch to Apply mode? The model will be able to write files, run commands and mutate external services. Plan mode keeps the session read-only.",

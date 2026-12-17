@@ -1,4 +1,4 @@
-//! Runtime primitives the engine calls into (plan 1796228370881 §3).
+//! Runtime primitives the engine calls into.
 //!
 //! The crate stays pure: everything that touches the network, the
 //! vault or the LLM goes through [`Runtime`], implemented by the
@@ -33,8 +33,8 @@ pub struct NodeOutput {
 }
 
 /// One `tool.<agent>` node call requested by the engine: the agent
-/// name (the `tool.` suffix) and the rendered JSON arguments (v2,
-/// plan 1796658886857 §4.2 P1-2). The server resolves the agent in
+/// name (the `tool.` suffix) and the rendered JSON arguments (v2).
+/// The server resolves the agent in
 /// its registry and enforces the confirmation ladder before invoking.
 #[derive(Debug, Clone)]
 pub struct ToolCall {
@@ -50,7 +50,7 @@ pub struct RunCtx {
     pub run_id: Uuid,
     pub deadline: Instant,
     pub max_node_output_bytes: usize,
-    /// Active per-user dev sandbox for this run (plan 1796759253278),
+    /// Active per-user dev sandbox for this run,
     /// resolved server-side from the task's (or chat session's)
     /// `sandbox_id`. `None` = no sandbox attached.
     pub sandbox_root: Option<std::path::PathBuf>,

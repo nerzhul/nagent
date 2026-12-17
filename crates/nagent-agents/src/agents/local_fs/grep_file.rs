@@ -1,4 +1,4 @@
-//! `local_grep` agent (plan 1796759253278 §3.7) — literal substring
+//! `local_grep` agent — literal substring
 //! search in file CONTENTS under one allowed root, with an optional
 //! path glob filter, line numbers, optional context lines and caps.
 //!

@@ -1,4 +1,4 @@
-//! `chat_messages` HTTP handlers (plan 1791464974103).
+//! `chat_messages` HTTP handlers.
 //!
 //! Five routes, all `RequireAuth` + CSRF on state-changing methods:
 //!
@@ -305,7 +305,7 @@ pub struct AppendRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub reasoning: Option<String>,
-    /// Client-minted message id (plan 1796922474025 phase 1): when
+    /// Client-minted message id: when
     /// present the append is an upsert on this id, so a retried
     /// request cannot duplicate the row.
     #[serde(default)]
@@ -382,8 +382,7 @@ pub async fn list_handler(
 }
 
 /// `GET /v1/chat/session/:sid/todos` — the session's current
-/// `todo_write` checklist (consolidated plan P1-8, phase 4, decision
-/// D8): the in-memory store snapshot that hydrates the chat todo
+/// `todo_write` checklist: the in-memory store snapshot that hydrates the chat todo
 /// strip and the inline checklist cards. An empty store (server
 /// restart, no list yet) yields empty `items` — never an error.
 /// Same `(user, session)` binding check as `list_handler`.

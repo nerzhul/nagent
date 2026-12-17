@@ -1,4 +1,4 @@
-//! End-to-end test for the GitHub plugin (plan 1795597719368).
+//! End-to-end test for the GitHub plugin.
 //!
 //! Focused on the cross-cutting concerns the unit tests in
 //! `nagent-agents` cannot exercise:
@@ -40,7 +40,7 @@ const GITHUB_TOOLS: &[&str] = &[
     "github_search_issues",
     "github_read_file",
     "github_list_accounts",
-    // Plan 1795894436141 §1: project-analysis tools.
+    // project-analysis tools.
     "github_get_pr_files",
     "github_get_pr_diff",
     "github_list_pr_commits",
@@ -50,7 +50,7 @@ const GITHUB_TOOLS: &[&str] = &[
     "github_search_code",
     "github_list_org_repos",
     "github_get_commit",
-    // Plan 1796022909851 gap G2: CI observability.
+    // CI observability.
     "github_list_workflow_runs",
     "github_get_job_log",
 ];
@@ -83,11 +83,9 @@ async fn temp_store() -> nagent_db::Db {
     store
 }
 
-// ---------------------------------------------------------------------------
 // Loopback GitHub API fixture (hand-rolled HTTP/1.1 over TCP; the
 // workspace has no wiremock dep, and `Connection: close` makes
 // reqwest open a fresh connection per request).
-// ---------------------------------------------------------------------------
 
 struct Fixture {
     addr: std::net::SocketAddr,
@@ -232,7 +230,7 @@ fn agent_registry_contains_exactly_twenty_six_github_tools() {
 
 #[test]
 fn github_write_tools_are_registered_and_never_l3() {
-    // Plan 1796658886857 §4.2 P1-2: four scope-limited write tools.
+    // four scope-limited write tools.
     use nagent_agents::AgentRegistry;
     use nagent_agents::config::AgentConfigs;
     use nagent_agents::egress::EgressPool;
@@ -267,8 +265,8 @@ fn github_service_def_shape() {
     use nagent_agents::{FieldKind, ServiceRegistry};
     let reg = ServiceRegistry::new(&[GITHUB_SERVICE]);
     let svc = reg.get("github").expect("github service registered");
-    // Plan 1795686864347: PAT + username + the two dashboard fields.
-    // Plan 1795793328177: + default_account + accounts + repo_accounts.
+    // PAT + username + the two dashboard fields.
+    // + default_account + accounts + repo_accounts.
     // Org-selection model: + default_orgs (the default account's orgs).
     assert_eq!(svc.fields.len(), 8);
     let pat = &svc.fields[0];

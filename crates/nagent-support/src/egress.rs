@@ -453,7 +453,7 @@ pub struct ValidateOk {
     pub addresses: Vec<SocketAddr>,
 }
 
-/// Shared `reqwest::Client` pool for every network agent (plan 4.C).
+/// Shared `reqwest::Client` pool for every network agent.
 ///
 /// Two policy classes are pre-built once at boot and reused across
 /// every agent of that class — the connection pool, TLS roots,
@@ -821,8 +821,6 @@ mod tests {
         assert!(t.starts_with("h"));
         assert!(t.ends_with("…[truncated]"));
     }
-
-    // ---- EgressPool (plan 4.C) ------------------------------------------
 
     #[test]
     fn egress_pool_returns_distinct_strict_and_public_clients() {

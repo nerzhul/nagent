@@ -731,8 +731,6 @@ mod tests {
         vec!["github.com".to_string()]
     }
 
-    // ---- repo spec ---------------------------------------------------------
-
     #[test]
     fn parse_owner_repo_shorthand_uses_first_allowed_host() {
         let spec = parse_repo_spec("octo/hello", &hosts()).unwrap();
@@ -817,8 +815,6 @@ mod tests {
         }
     }
 
-    // ---- dest confinement ----------------------------------------------------
-
     struct TempGit(PathBuf);
     impl TempGit {
         fn new() -> Self {
@@ -876,8 +872,6 @@ mod tests {
         std::fs::write(g.0.join("file"), "x").unwrap();
         assert!(ensure_dest_available(&g.0.join("file")).is_err());
     }
-
-    // ---- askpass guard ---------------------------------------------------------
 
     #[test]
     fn askpass_script_holds_path_never_token_and_cleans_up() {
@@ -946,8 +940,6 @@ mod tests {
         }
     }
 
-    // ---- scrub + argv ----------------------------------------------------------
-
     #[test]
     fn scrub_token_replaces_every_occurrence() {
         let token = SecretString::from("ghp_abc");
@@ -989,8 +981,6 @@ mod tests {
         assert!(argv.contains(&"--".to_string()));
     }
 
-    // ---- HEAD fallback -----------------------------------------------------------
-
     #[test]
     fn head_branch_from_file_parses_ref_and_detached() {
         let g = TempGit::new();
@@ -1007,8 +997,6 @@ mod tests {
         std::fs::write(repo.join(".git").join("HEAD"), "garbage").unwrap();
         assert_eq!(head_branch_from_file(&repo), None);
     }
-
-    // ---- listing -----------------------------------------------------------------
 
     #[tokio::test]
     async fn list_repos_skips_non_git_entries_and_missing_dir() {

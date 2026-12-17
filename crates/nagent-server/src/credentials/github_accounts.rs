@@ -1,6 +1,6 @@
 //! `GET/POST/DELETE /api/integrations/github/accounts` — the
 //! dedicated CRUD endpoints for the per-user **named GitHub
-//! accounts** (plan 1795793328177 §3).
+//! accounts**.
 //!
 //! The `github.accounts` vault blob holds several tokens, so it is
 //! managed **only** through these endpoints — never through the

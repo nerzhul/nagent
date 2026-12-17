@@ -1,7 +1,7 @@
 //! `POST /api/integrations/github/probe-repo` — setup-only helper
 //! used by the integrations UI to verify that the **saved** GitHub
 //! PAT has access to a repo before the repo is appended to the
-//! per-user `dashboard_repos` list (plan 1795686864347).
+//! per-user `dashboard_repos` list.
 //!
 //! Unlike `POST /api/integrations/github/probe` (which takes the
 //! token in the request body because nothing is saved yet), this
@@ -104,7 +104,7 @@ pub struct ProbeRepoBody {
 }
 
 /// `account` is the name of the configured account that could read
-/// the repo (plan 1795793328177) — a name, never a token.
+/// the repo — a name, never a token.
 #[derive(Debug, Serialize)]
 pub struct ProbeRepoResponse {
     pub ok: bool,
@@ -186,7 +186,7 @@ async fn vault_field(
 }
 
 /// Every configured account as `(name, token)`, default first
-/// (plan 1795793328177): `personal_access_token` as `"default"`,
+/// `personal_access_token` as `"default"`,
 /// then the parsed `github.accounts` blob.
 // See `vault_field` for why the `Response` error variant is not boxed.
 #[allow(clippy::result_large_err)]
@@ -294,8 +294,8 @@ async fn record_repo_account(
 }
 
 /// Handler: verify that at least one configured account has access
-/// to `body.repo` (plan 1795793328177 — every account is tried,
-/// default first) and record the winning account in the
+/// to `body.repo` (every account is tried, default first) and record
+/// the winning account in the
 /// `github.repo_accounts` vault map.
 pub async fn probe_repo(
     State(state): State<GithubProbeRepoState>,

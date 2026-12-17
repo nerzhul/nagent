@@ -216,8 +216,6 @@ pub fn decode_frame(bytes: &[u8]) -> Result<Payload, CodecError> {
     Payload::from_tagged(tag, tail)
 }
 
-// --- From impls so callers can `encode(audio_frame)` without the enum. -------
-
 impl From<AudioFrame> for Payload {
     fn from(v: AudioFrame) -> Self {
         Self::Audio(v)

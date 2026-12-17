@@ -1,8 +1,8 @@
 //! Shared building blocks.
 //!
 //! Public surface of the `nagent-support` crate — formerly the
-//! in-crate `support/` module of `stt-server`. Extracted in
-//! plan 4.G so the same primitives are shared by every other
+//! in-crate `support/` module of `stt-server`. Extracted so the same
+//! primitives are shared by every other
 //! `nagent-*` crate without dragging in the full server.
 //!
 //! - [`ratelimit`] — `governor`-backed per-key bucket maps (GCRA)

@@ -1,4 +1,4 @@
-//! End-to-end tests for the spec-first loop (plan 1797495944528, HL6):
+//! End-to-end tests for the spec-first loop:
 //! the governed [`SpecWriteService`] (stage machine, section merge,
 //! approved-section lock) over a REAL chat worktree, the HTTP surface
 //! (`GET /api/specs`, `GET/DELETE /api/specs/:id`,

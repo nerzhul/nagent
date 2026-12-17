@@ -26,7 +26,7 @@
 //!
 //! ## v1 status
 //!
-//! Plan 1791566269874 splits the email family into six phases; the
+//!
 //! v1 commit ships the **endpoint wiring, audit rows, allowlist
 //! validation, and the JSON shape** end-to-end. The actual
 //! TCP+TLS+IMAP/SMTP wire layer for the probe is a follow-up
@@ -214,8 +214,7 @@ fn is_valid_host(host: &str) -> bool {
 }
 
 /// Handler: probe the IMAP server with the supplied credentials.
-/// Calls the real IMAP wire client (Phases 3-5 of
-/// plan 1791566269874 landed in the same commit). On success
+/// Calls the real IMAP wire client. On success
 /// the response is a `ProbeImapResponse` with the server's
 /// mailboxes + capabilities; on failure the response is a
 /// JSON error body with the wire client's diagnosis.
@@ -364,7 +363,7 @@ pub async fn probe_smtp(
         ));
     }
     // Wire the SMTP capability through the real client
-    // (Phase 5 of plan 1791566269874). The probe
+    // (Phase 5). The probe
     // round-trips `EHLO` / `STARTTLS` / `AUTH PLAIN` /
     // `MAIL FROM:<from>` so a misconfigured `from_address`
     // surfaces a 553-class error from the relay BEFORE the
@@ -555,7 +554,7 @@ mod tests {
         }
     }
 
-    /// Plan 1791566269874: IMAP and SMTP have **separate**
+    /// IMAP and SMTP have **separate**
     /// hostname allow-lists. The IMAP probe must check the
     /// IMAP list; the SMTP probe must check the SMTP list.
     /// A config that allows the IMAP host but not the SMTP

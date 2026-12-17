@@ -1,5 +1,4 @@
-//! Resolve the `project_key` of an attached sandbox (consolidated plan
-//! §2.2 PM1).
+//! Resolve the `project_key` of an attached sandbox.
 //!
 //! The `project_key` is the stable identity a per-project memory is
 //! filed under. It is a **normalized remote URL** (`git:<host>/<owner>/

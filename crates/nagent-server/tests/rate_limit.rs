@@ -8,7 +8,7 @@
 //!   with a `Retry-After` header.
 //!
 //! (The STT `/ws` bucket moved to `nagent-voice-service` with the
-//! voice split, plan 1791998742957 — its rate limiter is covered by
+//! voice split — its rate limiter is covered by
 //! that crate's tests.)
 //!
 //! The HTTP test does not need the upstream Ollama: the rejection

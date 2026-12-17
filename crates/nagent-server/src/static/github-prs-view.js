@@ -32,9 +32,6 @@ const CI_LABELS = {
   unknown: "n/a",
 };
 
-// Module-level table state: github-prs.js (the data layer) pushes rows and
-// enrichment through `prsView` without going through a window bridge, and
-// the state survives an app-shell re-clone.
 const rows = ref([]);
 const tableState = ref("rows");
 const loaderLabel = ref("");
@@ -176,8 +173,6 @@ const PrsTable = {
 };
 
 function mountPrsTable() {
-  // Fresh state per mount: the shell may have been re-cloned after a
-  // logout/login, and the previous user's rows must not linger.
   rows.value = [];
   tableState.value = "rows";
   loaderLabel.value = "";

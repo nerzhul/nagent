@@ -93,13 +93,13 @@ pub struct AppStateBuilder {
     #[cfg(feature = "mcp-agent")]
     pub mcp: Option<crate::mcp::McpState>,
     pub skill_source: Option<Arc<dyn SkillSource>>,
-    /// BM25 tools router (plan 1791317253718 — round-1 pre-selection).
+    /// BM25 tools router.
     /// `None` by default; tests that exercise the discovery surface
     /// build one from the registry they pass to
     /// [`Self::with_agents`] and attach it via
     /// [`Self::with_tools_router`].
     pub tools_router: Option<Arc<nagent_agents::ToolsRouter>>,
-    /// Process-shared todo store (consolidated plan P1-8). `None` by
+    /// Process-shared todo store. `None` by
     /// default; tests that exercise `todo_write` pass the SAME `Arc`
     /// they handed to `agents::build_registry` (the agent and the
     /// tool loop's compaction re-injection must share one store).
@@ -170,8 +170,8 @@ impl AppStateBuilder {
         }
     }
 
-    /// Wire the per-user skills source onto `LlmState.skill_source`
-    /// (plan 1796053196518 phase 2). Tests for the proxy skills
+    /// Wire the per-user skills source onto `LlmState.skill_source`.
+    /// Tests for the proxy skills
     /// block and the `load_skill` / `save_skill` agents attach a
     /// DB-backed (or stub) source here.
     pub fn with_skill_source(mut self, source: Arc<dyn SkillSource>) -> Self {
@@ -214,7 +214,7 @@ impl AppStateBuilder {
         self
     }
 
-    /// Wire the shared todo store (consolidated plan P1-8) into the
+    /// Wire the shared todo store into the
     /// LLM state. Pass the SAME `Arc` handed to
     /// `agents::build_registry` — the `todo_write` agent and the tool
     /// loop's compaction re-injection must observe one store.
@@ -279,7 +279,7 @@ impl AppStateBuilder {
             .unwrap_or_else(|| self.config.rate_limit.llm_per_min);
         let llm_limiter = RateLimiter::new(RateLimitPolicy::llm(llm_rate));
 
-        // Consolidated plan §3.1 L1: the reminders state is built
+        // the reminders state is built
         // before the LLM state so its capability sources can be
         // threaded into `LlmState` (mirrors `app.rs`).
         let reminders = self.auth_store.clone().and_then(|store| {
@@ -301,13 +301,13 @@ impl AppStateBuilder {
                 memory_source: None,
                 project_memory_source: None,
                 skill_source: self.skill_source,
-                // Consolidated plan §2.1 H2: the `@doc` mention source
+                // the `@doc` mention source
                 // stays `None` in tests unless a document-backed e2e
                 // wires one (the resolver surfaces an error note).
                 document_source: None,
                 reminder_source,
                 timer_source,
-                // Consolidated plan P1-8: the shared todo store —
+                // the shared todo store —
                 // `None` unless the test wired one via
                 // [`Self::with_todo_store`] (the `todo_write` agent is
                 // pushed by `agents::build_registry`, which the tests
@@ -341,7 +341,7 @@ impl AppStateBuilder {
         });
 
         let documents = self.documents.map(|store| DocumentsState { store });
-        // Plan 1797899000000 W1 phase 1: the sandboxes handle is
+        // the sandboxes handle is
         // built before the chat-session state so the session-delete
         // cascade can reach it (mirrors `app.rs`).
         let sandboxes = self.auth_store.clone().and_then(|store| {
@@ -366,7 +366,7 @@ impl AppStateBuilder {
                 permission_store: permission_store.clone(),
                 discovered_tools: discovered_tools.clone(),
             });
-        // Plan 1791464974103: the chat-messages handle is paired
+        // the chat-messages handle is paired
         // with the chat-sessions handle (so the per-row routes
         // can re-verify the `(user, session)` binding). The test
         // builder pairs the two when both are present; tests
@@ -393,7 +393,7 @@ impl AppStateBuilder {
             &self.config,
             self.credentials_key.clone(),
             self.agents.clone(),
-            // L2 daily brief (plan `1797365547598`): share the
+            // L2 daily brief: share the
             // reminders push hub so scheduled reports broadcast.
             reminders.as_ref().map(|r| r.hub.clone()),
         );

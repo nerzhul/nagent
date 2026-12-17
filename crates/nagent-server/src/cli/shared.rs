@@ -2,7 +2,7 @@
 //! guard and sqlite-parent-dir mkdir were previously duplicated
 //! across [`crate::cli::auth`], [`crate::cli::migrate`], and
 //! [`crate::cli::documents`]; they live here so each subcommand can
-//! import them once (plan `1792262220000-clap-derive-migration`).
+//! import them once.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

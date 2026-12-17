@@ -11,9 +11,6 @@ const LIST_PATH = "/api/tasks";
 const BLUEPRINTS_PATH = "/api/blueprints";
 const RECENT_RUNS_PATH = "/api/tasks/runs?limit=25";
 
-// Stable export the command palette and slash menu import; the
-// implementation object is recreated by setup() on every mount so a shell
-// re-clone (re-login) never shows the previous user's tasks.
 let impl = null;
 
 export const tasksView = {
@@ -61,10 +58,6 @@ const TasksView = {
     const sandboxesEnabled = ref(feature("sandboxes"));
     const sandboxesList = ref([]);
 
-    // Reminders & timers (consolidated plan §3.1 L1) — the Tasks-tab
-    // view of the same activity data the chat header's drawer shows.
-    // Gated by the `reminders` feature flag; hidden entirely when the
-    // subsystem is off.
     const remindersEnabled = ref(feature("reminders"));
     const activityRows = ref([]);
     const activityBusy = ref(null);
@@ -110,7 +103,6 @@ const TasksView = {
           : `/api/reminders/${row.id}/cancel`;
         await api.post(path, {});
         await loadReminders();
-        // Keep the chat header's activity drawer in sync.
         document.dispatchEvent(new CustomEvent("nagent:activity-changed"));
       } catch (err) {
         setStatus(`Could not cancel: ${err.data?.error || err.message}`, "error");
@@ -144,10 +136,6 @@ const TasksView = {
     const schedError = ref("");
     const schedForm = reactive({ cron: "", enabled: true, autonomy: "l2", report: "chat_session" });
 
-    // Webhook bindings + polling monitors (plan 1797490828000, P1-4).
-    // A binding maps (repo, event) → this task; a monitor polls a repo
-    // and runs this task when the cursor advances. Both are managed from
-    // a sandbox opened on the task row, like the schedule.
     const bindings = ref([]);
     const monitors = ref([]);
     const webhookOpen = ref(false);
@@ -439,8 +427,6 @@ const TasksView = {
     }
 
     function runTask(t) {
-      // The openRun fallback below was only reachable when the run API was
-      // missing; with the static import it always exists.
       blueprintRun.runTask(t.name, { stay: true });
     }
 
@@ -808,8 +794,6 @@ const TasksView = {
     if (sandboxesEnabled.value) loadSandboxes();
     if (remindersEnabled.value) loadReminders();
 
-    // A reminder or timer firing elsewhere (chat bubble path) changes
-    // the live set — refresh when this tab is the visible one.
     document.addEventListener("nagent:activity-changed", () => {
       if (tabVisible.value) loadReminders();
     });

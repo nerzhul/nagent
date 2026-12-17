@@ -124,8 +124,6 @@ export const ModelCombo = {
   },
 };
 
-// Module-level handle on the mounted combo's API; chat.js drives the
-// composer combo through getModelCombo() instead of a window bridge.
 let comboApi = null;
 
 const ChatModelCombo = {

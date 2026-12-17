@@ -1,4 +1,4 @@
-//! Integration tests for `GET /api/voice/token` (plan 1791998742957).
+//! Integration tests for `GET /api/voice/token`.
 //!
 //! The main server has no in-process voice pipeline anymore: it only
 //! mints the HMAC-SHA256 JWT the browser presents to the external

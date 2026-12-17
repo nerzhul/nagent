@@ -1,5 +1,4 @@
-//! In-memory per-session todo store (consolidated plan P1-8, plan
-//! `.kilo/plans/1797333400000-todo-write-task-progress.md` §3.2).
+//! In-memory per-session todo store.
 //!
 //! Deliberately NOT feature-gated (unlike the `todo_write` agent in
 //! [`crate::agents::todo_write`]): the server builds one store per
@@ -39,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Maximum number of checklist items per call (Claude `TodoWrite`
-/// shape, plan §3.1).
+/// shape).
 pub const MAX_ITEMS: usize = 20;
 
 /// Maximum `content` length per item (characters).
@@ -108,7 +107,7 @@ pub type TodoKey = (Uuid, Uuid);
 #[derive(Clone, Default)]
 pub struct TodoStore {
     inner: Arc<Mutex<HashMap<TodoKey, SessionTodos>>>,
-    /// First-written-first-evicted order (the plan's FIFO cap).
+    /// First-written-first-evicted order (the FIFO cap).
     order: Arc<Mutex<VecDeque<TodoKey>>>,
 }
 

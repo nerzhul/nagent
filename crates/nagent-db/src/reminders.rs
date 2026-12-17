@@ -1,5 +1,4 @@
-//! Reminders repository (consolidated plan §3.1 L1 — reminders +
-//! timers + activity center, migration 0041).
+//! Reminders repository(migration 0041).
 //!
 //! Mirrors [`crate::project_memories`] in shape: an engine-agnostic
 //! [`Reminders`] enum that owns the per-engine SQL and a

@@ -112,9 +112,6 @@ export function createLiveReasoningBlock(startedAt) {
     append(delta) {
       state.text += delta;
       if (state.finishedMs === null) state.label = lastReasoningLine(state.text) || THINKING_LABEL;
-      // Re-open on every new live delta unless the user collapsed it by
-      // hand: tool rounds force-collapse the pill, and without this the
-      // rest of the turn would stream thinking invisibly.
       if (state.finishedMs === null && !userToggled && !details.open) {
         details.open = true;
       }

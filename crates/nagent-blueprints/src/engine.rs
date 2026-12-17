@@ -1,4 +1,4 @@
-//! The DAG execution engine (plan 1796228370881 §3).
+//! The DAG execution engine.
 //!
 //! [`Engine::run`] validates the graph, walks it in topological order,
 //! and drives the [`crate::runtime::Runtime`] for the nodes that need
@@ -275,7 +275,7 @@ impl Engine {
                 ))
             }
             NodeCategory::Tool => {
-                // v2 (plan 1796658886857 §4.2 P1-2): render the `args`
+                // v2: render the `args`
                 // JSON template against the upstream ports, ask the
                 // runtime whether the call may run, then run it (the
                 // runtime parks gated calls until approval).
@@ -288,7 +288,7 @@ impl Engine {
                 let args_tpl = node.config.get("args").cloned().unwrap_or(Value::Null);
                 let mut args = crate::render::render_args(&args_tpl, &ports)
                     .map_err(|e| RuntimeError::Failed(e.to_string()))?;
-                // Typed edges (plan 1797432465368 phase 2): an
+                // Typed edges: an
                 // incoming edge into a declared typed input port
                 // overrides the rendered template with the value the
                 // edge carried — the source's typed output value when
@@ -417,7 +417,7 @@ fn stringify_value(value: &Value) -> String {
 }
 
 /// Resolve one incoming edge value into the argument the callee
-/// receives (plan 1797432465368 phase 2). The save-time matrix
+/// receives. The save-time matrix
 /// guarantees which transitions reach here: exact types flow
 /// unchanged, the `Text` widening stringifies, and the `Json` sink
 /// carries any value. Untrusted text content keeps the fence the
@@ -466,7 +466,7 @@ fn collect_ports(
                             || n.type_.starts_with("tool.")
                     })
                     .unwrap_or(false);
-                // Typed ports (plan 1797432465368 phase 2): the source
+                // Typed ports: the source
                 // runtime records its typed output values under
                 // `meta.ports`, keyed by port name; the edge carries
                 // the typed value of its SOURCE port when present and
@@ -1211,7 +1211,7 @@ mod tests {
         assert_eq!(runtime.peak.load(Ordering::SeqCst), 1);
     }
 
-    /// Typed-ports fixture (plan 1797432465368 phase 2):
+    /// Typed-ports fixture:
     /// `tool.typed_src` exposes a `number` output port and its
     /// runtime records the typed value under `meta.ports` (what the
     /// server runtime derives from the agent's `x-extract`);

@@ -1,6 +1,6 @@
 //! `stt/` — WebSocket STT pipeline.
 //!
-//! Ported from `nagent-server`'s `stt/` module (plan 1791998742957):
+//! Ported from `nagent-server`'s `stt/` module:
 //! same framing, validation, session map, result router, watchdog
 //! and concurrency caps; only the upgrade handler differs (JWT from
 //! `?token=` instead of the main server's session cookie + origin

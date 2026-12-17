@@ -1,4 +1,4 @@
-//! `local_find` agent (plan 1796759253278 §3.7) — find files by
+//! `local_find` agent — find files by
 //! **basename glob** under one allowed root, sorted by mtime
 //! descending, capped.
 //!

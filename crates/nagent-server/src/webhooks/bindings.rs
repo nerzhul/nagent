@@ -1,5 +1,4 @@
-//! Webhook binding CRUD (plan 1797490828000, P1-4 consolidated §2.6
-//! item 1, migration 0046).
+//! Webhook binding CRUD(migration 0046).
 //!
 //! A binding maps one inbound delivery shape `(source, repo, event)` to
 //! ONE task — the task the drain launches when a matching

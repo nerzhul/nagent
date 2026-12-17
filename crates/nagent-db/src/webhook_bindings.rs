@@ -1,5 +1,4 @@
-//! Per-user webhook bindings repository (plan 1797490828000, P1-4,
-//! migration 0046).
+//! Per-user webhook bindings repository(migration 0046).
 //!
 //! A binding maps one inbound delivery shape — `(source, repo, event)`
 //! — to ONE task (`UNIQUE(user_id, source, repo, event)`): the task the

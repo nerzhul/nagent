@@ -105,10 +105,6 @@ function handleScheduleReport(evt) {
   document.dispatchEvent(new CustomEvent("nagent:activity-changed"));
 }
 
-// Spec-first loop (plan 1797495944528, HL6): a stage changed on one of
-// the user's specs. Notify, re-assert Plan mode while a gate is open on
-// the ACTIVE session (the read-only guardrail — the decision stays
-// human), and let the specs popover refresh via the DOM event.
 function handleSpecStage(evt) {
   const stage = String(evt.stage || "");
   const title = String(evt.title || "spec");

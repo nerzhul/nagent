@@ -34,7 +34,7 @@ pub type SessionTokenHash = [u8; SESSION_HASH_BYTES];
 /// the raw row, they get a higher-level auth-user struct.
 #[derive(Debug, Clone)]
 pub struct SessionRecord {
-    /// SHA-256 hash of the opaque token (security plan #7).
+    /// SHA-256 hash of the opaque token
     /// Stored in `sessions.token_hash` and used as the primary
     /// key. The plaintext token is never persisted and never
     /// reflected back from a `lookup_*` — it is only returned at
@@ -162,7 +162,7 @@ pub struct UserCredentialRow {
     pub ciphertext: Vec<u8>,
 }
 
-// Plaintext view of the `memories` table (plan 1791267136806).
+// Plaintext view of the `memories` table.
 // `value_nonce` / `value_ciphertext` and `notes_nonce` /
 // `notes_ciphertext` are AES-256-GCM outputs; the encryption key
 // lives in `nagent-server` (`[auth.credentials].key`). The
@@ -230,8 +230,7 @@ pub struct NewMemoryRequest {
     pub source_kind: String,
 }
 
-/// One per-project learned-memory row (plan §2.2 PM1, migration
-/// 0037). `content_nonce` / `content_ciphertext` are the AES-256-GCM
+/// One per-project learned-memory row (migration 0037). `content_nonce` / `content_ciphertext` are the AES-256-GCM
 /// sealed fact; decryption happens in the `nagent-server`
 /// `ProjectMemorySource` adapter, never here. `project_key` and
 /// `kind` are plaintext so the recall query stays an index scan.
@@ -265,7 +264,7 @@ pub struct NewProjectMemory {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
-/// One reminder row (consolidated plan §3.1 L1, migration 0041).
+/// One reminder row(migration 0041).
 /// `status` is one of `pending` / `fired` / `cancelled` (validated at
 /// the repository + agent layers, never by a DB CHECK — same posture
 /// as `project_memories.kind`). Every timestamp is stored as an
@@ -317,12 +316,12 @@ pub struct UserPreferences {
     /// Settings-tab `<input type="number" min="0" max="2">`
     /// contract does the client-side clamp.
     pub temperature: Option<f32>,
-    /// Opt-in flag for the LLM-driven long-term memory subsystem
-    /// (plan 1791267136806, §1.6). Defaults to `false` so a user
+    /// Opt-in flag for the LLM-driven long-term memory subsystem.
+    /// Defaults to `false` so a user
     /// who never opens Settings → Memory is never auto-injected
     /// and the LLM is told to refuse `memory_store` calls.
     pub memory_enabled: bool,
-    /// Per-user dev-sandbox write capability (plan 1796759253278).
+    /// Per-user dev-sandbox write capability.
     /// `None` (NULL) = no opinion; the effective capability is
     /// `[sandboxes].write_enabled` (global lock) ?? this ?? `true`.
     pub sandbox_write: Option<bool>,
@@ -345,7 +344,7 @@ pub struct UserPreferencesUpdate {
     pub additional_instructions: Option<String>,
     pub temperature: Option<f32>,
     pub memory_enabled: bool,
-    /// Plan 1796759253278: per-user sandbox capability knobs.
+    /// per-user sandbox capability knobs.
     /// `None` stores NULL ("no opinion" — the global lock or the
     /// `true` default decides).
     pub sandbox_write: Option<bool>,
@@ -382,7 +381,7 @@ pub struct BlueprintRow {
     /// `nagent-blueprints` before it reaches the repository).
     pub graph: String,
     /// JSON array of skill slugs attached as this graph's runbooks
-    /// (consolidated plan §2.4 / P0-1, migration 0044); `None` or
+    /// (migration 0044); `None` or
     /// `[]` = no runbook attached. Array order is the attachment
     /// order. Validated against the caller's skills at save time; a
     /// deleted skill leaves the reference dangling until the next
@@ -412,8 +411,7 @@ pub struct TaskRow {
     pub name: String,
     pub blueprint_id: Uuid,
     pub params: String,
-    /// Sandbox attached to the task (plan 1796759253278, migration
-    /// 0025). Resolved at run time; precedence task > chat session.
+    /// Sandbox attached to the task (migration 0025). Resolved at run time; precedence task > chat session.
     pub sandbox_id: Option<Uuid>,
     /// Gate the HL2 scoped-grant auto-approvals on green CI (plan
     /// 1797854580000 phase 4, migration `0030`): the runtime withholds
@@ -464,7 +462,7 @@ pub struct BlueprintRunRow {
     /// with no sandbox attached.
     pub sandbox_id: Option<Uuid>,
     /// Per-run git worktree path relative to the sandbox root
-    /// (`runs/<run_id>`, migration 0029, plan 1797854580000 phase 3);
+    /// (`runs/<run_id>`, migration 0029);
     /// `None` = the run executed directly in the sandbox root.
     pub worktree: Option<String>,
     pub started_at: DateTime<Utc>,
@@ -531,8 +529,7 @@ pub struct NewMcpServer {
     pub tool_allowlist: String,
 }
 
-/// One row of the `skills` table (plan 1796053196518, migration
-/// `0026`): a per-user named bundle of markdown instructions. Plaintext
+/// One row of the `skills` table (migration 0026): a per-user named bundle of markdown instructions. Plaintext
 /// by design — a skill is user-authored content, not a credential
 /// (AGENTS.md §6), so errors and audit rows carry the name only.
 #[derive(Debug, Clone)]
@@ -691,7 +688,7 @@ impl MigrationStatus {
 }
 
 /// One row of the `schedules` table: a cron schedule bound to one
-/// task (plan 1796658886857 Axis 3). `next_run_at` is the supervisor's
+/// task. `next_run_at` is the supervisor's
 /// due-cursor, precomputed by the server in UTC `YYYY-MM-DD HH:MM:SS`.
 #[derive(Debug, Clone)]
 pub struct ScheduleRow {
@@ -723,7 +720,7 @@ pub struct NewSchedule {
 }
 
 /// One row of the `pending_approvals` table: a headless tool call
-/// parked for human consent (plan 1796658886857 §3.3). `args_summary`
+/// parked for human consent. `args_summary`
 /// is capped + redacted by the caller before insert — never a
 /// credential (AGENTS.md §6).
 #[derive(Debug, Clone)]
@@ -751,8 +748,7 @@ pub struct NewPendingApproval {
     pub args_summary: String,
 }
 
-/// One row of the `run_events` table (migration 0031, plan
-/// 1797854400000): a persisted `RunEvent` of one blueprint run, as
+/// One row of the `run_events` table (migration 0031): a persisted `RunEvent` of one blueprint run, as
 /// JSON (`{"event": <name>, ...payload}`). `seq` is the per-run
 /// monotonic sequence the poll endpoint (`?after=<seq>`) reads.
 /// Event bodies inherit the existing output caps + redaction — never
@@ -829,7 +825,7 @@ pub struct NewProjectMap {
 }
 
 /// New row for the `webhook_events` table — one inbound provider
-/// delivery (plan 1796658886857 Axis 3 §3.4 item 1, migration 0024).
+/// delivery(migration 0024).
 /// The raw payload and the signature are never persisted (AGENTS.md
 /// §6); only the payload hash is stored. `event_summary` is the bounded,
 /// whitelisted JSON excerpt of the structured event facts (migration
@@ -929,8 +925,7 @@ pub struct NewMonitor {
     pub next_check_at: DateTime<Utc>,
 }
 
-/// One row of the `specs` table (migration 0048, plan 1797495944528
-/// HL6): the lifecycle record of a spec-first-loop document. The
+/// One row of the `specs` table(migration migration 0048): the lifecycle record of a spec-first-loop document. The
 /// document content lives only in the session worktree
 /// (`.nagent/specs/<id>.md`) — the row never carries section content.
 /// `stage` is the human-gated state machine

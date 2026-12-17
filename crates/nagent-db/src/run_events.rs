@@ -1,5 +1,4 @@
-//! Per-user persisted run event log + artifacts (plan 1797854400000,
-//! H6 async headless run API, migration 0031).
+//! Per-user persisted run event log + artifacts(migration 0031).
 //!
 //! Runs used to be SSE-only; headless callers now poll
 //! `GET /api/runs/:id/events?after=<seq>`. `run_events` keeps every

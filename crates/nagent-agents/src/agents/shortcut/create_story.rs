@@ -548,7 +548,7 @@ impl Agent for CreateStoryAgent {
         // A preview performs no write: it only resolves the same
         // defaults a real call would use (cached reads) and returns
         // the POST payload, so it is allowed without an approval
-        // card (plan 1795894436143 §4.5).
+        // card.
         if args
             .get("preview")
             .and_then(|v| v.as_bool())
@@ -776,7 +776,7 @@ impl Agent for CreateStoryAgent {
             body["external_links"] = json!([url]);
         }
 
-        // Preview mode (plan 1795894436143 §4.5): return the exact
+        // Preview mode: return the exact
         // POST payload without writing anything. No cache
         // invalidation either — nothing was created.
         if args

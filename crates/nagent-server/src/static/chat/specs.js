@@ -1,15 +1,3 @@
-// Spec-first loop UI (plan 1797495944528, HL6): the chat-header
-// button + popover carrying the session's specs — list with stage
-// badges, the document viewer (rendered through the sanitized
-// markdown pipeline), the human gate actions (Approve / Reject /
-// Approve & continue) and the `spec_stage` push wiring.
-//
-// The gate decisions post to `/api/specs/:id/decide` (CSRF); the
-// optional "continue" chains a normal chat turn after a successful
-// decision — at the tasks gate it flips the session to Apply mode
-// first (the button click IS the conscious act) so the implementation
-// turn can write. "Approve" alone never runs the model.
-
 import { watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { store } from "/static/store.js";
 import { markdownToHtml } from "/static/vue-components.js";
@@ -136,8 +124,6 @@ async function approveAndContinue(spec) {
   if (!ok) return;
   if (!specs.find((s) => s.id === spec.id)) return;
   if (spec.stage === "tasks_review") {
-    // The tasks gate chains into the implementation turn: Apply mode
-    // first (the button click is the conscious act), then the prompt.
     setPlanMode(false);
     void streamReply(
       sid,
@@ -172,10 +158,6 @@ function renderGateActions(container, spec) {
     spec.stage === "tasks_review"
       ? "Approve & start implementation"
       : "Approve & continue";
-  // The app's global button classes carry the visual language
-  // (`button.primary` / `button.danger` / `button.ghost` in style.css)
-  // — reusing them keeps the gate consistent with the rest of the UI
-  // and avoids restyling text colors over filled backgrounds.
   container.append(
     mk("Approve", "primary", () => decide(spec, "approve")),
     mk("Reject", "danger", () => decide(spec, "reject")),
@@ -256,7 +238,6 @@ async function hydrate() {
     );
     if (sid !== requested) return;
     if (!resp.ok) {
-      // The subsystem is off (routes unmounted) — keep the button away.
       if (specsBtn()) specsBtn().hidden = true;
       specs = [];
       render();
@@ -327,9 +308,6 @@ document.addEventListener("keydown", (ev) => {
   else closePop();
 });
 
-// The `spec_stage` push (activity.js): refresh the popover state and,
-// while a gate is open on the ACTIVE session, keep the session in Plan
-// mode (the read-only guardrail; the gates stay human-decided).
 document.addEventListener("nagent:spec-stage", (ev) => {
   const detail = ev?.detail;
   if (!detail) return;

@@ -1,5 +1,4 @@
-//! Per-user dev sandboxes repository (plan 1796759253278, migration
-//! `0025_sandboxes`).
+//! Per-user dev sandboxes repository (migration `0025_sandboxes`).
 //!
 //! One row per `(user_id, name)`; `root` is the absolute, canonicalised
 //! on-disk directory under the operator `[sandboxes].base_dir`
@@ -105,7 +104,7 @@ impl Sandboxes {
     }
 
     /// Per-sandbox opt-out for the project-rules injection (migration
-    /// 0036, plan 1797985400000 H5). Returns the updated row, or
+    /// 0036). Returns the updated row, or
     /// `Ok(None)` for a foreign / unknown id.
     pub async fn set_rules_opt_out(
         &self,
@@ -156,7 +155,7 @@ impl ScopedSandboxes {
     }
 
     /// Ownership-checked resolve used by the LLM proxy and the
-    /// task-run path (plan 1796759253278 §3.3 `resolve_for_chat`).
+    /// task-run path.
     pub async fn resolve(&self, id: Uuid) -> Result<Option<SandboxRow>, Error> {
         self.get(id).await
     }

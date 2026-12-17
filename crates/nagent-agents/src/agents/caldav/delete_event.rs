@@ -101,7 +101,7 @@ impl Agent for DeleteEventAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate (plan 1791834996882). Deletion is
+        // Strict per-call gate. Deletion is
         // the most destructive CalDAV verb — the inline approval
         // card fires on every call; only the session override
         // skips it.

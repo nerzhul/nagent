@@ -105,7 +105,7 @@ fn old_root_level_keys_are_rejected() {
 
 #[test]
 fn consolidation_section_parses() {
-    // PM3 memory-consolidation knobs (consolidated plan §2.2).
+    // PM3 memory-consolidation knobs.
     let text = r#"
             [consolidation]
             enabled = true

@@ -1,7 +1,6 @@
 //! End-to-end tests for the session-bound context rebuild — the
 //! multi-turn store replay behind the `X-Chat-Session-Id` header
-//! (consolidated plan §1.3 P1-1 follow-up; the L7 stage of
-//! `chat_completions`).
+//! (the L7 stage of `chat_completions`).
 //!
 //! The rebuild replaces the client-sent conversation tail with the
 //! lossless replay of the server-side store (`chat_messages` +

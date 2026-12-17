@@ -14,7 +14,7 @@
 //! most providers enforce.
 //!
 //! The implementation is a [`nagent_support::ttl_map::TtlMap`]
-//! keyed by the random `state` string (plan 4.B R2). The map is
+//! keyed by the random `state` string. The map is
 //! backed by `dashmap` and bounded by both a per-entry TTL and a
 //! hard `max_entries` cap, so a runaway `/start` burst cannot
 //! grow the map without bound. The store itself is payload-agnostic.

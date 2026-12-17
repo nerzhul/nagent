@@ -1,10 +1,6 @@
 import { ref, computed } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, formatDate, safeHttpsUrl } from "/static/vue-support.js";
 import { Markdown } from "/static/vue-components.js";
-// Benign import cycle: shortcut-stories.js imports `storyDetail` from this
-// module while this module imports `storiesNav` from it. shortcut-stories.js
-// always finishes evaluating before this module's body runs (dependency
-// order), and every cross-module call happens after evaluation anyway.
 import { storiesNav } from "/static/shortcut-stories.js";
 
 const detail = ref({ story: {}, comments: [] });

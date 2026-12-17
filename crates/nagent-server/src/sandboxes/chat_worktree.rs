@@ -1,4 +1,4 @@
-//! Chat-session worktrees (plan 1797899000000 W1 phase 1): the
+//! Chat-session worktrees: the
 //! service layer shared by the HTTP routes
 //! (`/api/sandboxes/:id/chat-worktrees*`) and the `local_git_worktree`
 //! agent tool.
@@ -260,7 +260,7 @@ pub async fn remove(
 /// worktree was created at. The base is the stored creation sha when
 /// the row carries it; rows written before that field fell back to the
 /// merge-base of the worktree HEAD and the clone HEAD (same rule as
-/// the per-run worktree diff, plan 1797854580000 phase 3). Read-only
+/// the per-run worktree diff). Read-only
 /// git verbs only; the worktree path is canonicalised and confined
 /// under the sandbox root before any git call.
 pub async fn diff(
@@ -491,7 +491,7 @@ fn service_err(e: ChatWorktreeError) -> nagent_agents::agents::AgentError {
 }
 
 /// Server-side [`nagent_agents::agents::ChatWorktreeSource`] impl
-/// (plan 1797899000000 W1 phase 2): wraps the [`tool_create`] /
+/// wraps the [`tool_create`] /
 /// [`tool_list`] / [`tool_remove`] service functions so the
 /// `local_git_worktree` tool and the HTTP routes share one code
 /// path. Attached to the per-round `UserContext` by the tool loop

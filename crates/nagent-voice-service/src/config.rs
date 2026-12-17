@@ -126,7 +126,7 @@ impl std::fmt::Debug for AuthSection {
 }
 
 /// Which STT backend runs. The real whisper-rs backend is always
-/// compiled in (no cargo feature anymore, plan 1791998742957); `mock`
+/// compiled in (no cargo feature anymore); `mock`
 /// exists for tests and smoke runs without a model file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]

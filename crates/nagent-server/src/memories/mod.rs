@@ -1,4 +1,4 @@
-//! Per-user long-term memory subsystem (plan 1791267136806).
+//! Per-user long-term memory subsystem.
 //!
 //! Two sub-modules:
 //! - [`adapter`] — `UserDbMemorySource`, the server-side impl of

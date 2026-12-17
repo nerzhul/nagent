@@ -1,5 +1,4 @@
-//! `monitors` — polling monitors over tasks (plan 1797490828000, P1-4
-//! consolidated §2.6 item 2, migration 0047).
+//! `monitors` — polling monitors over tasks(migration 0047).
 //!
 //! A monitor is the change-based sibling of a [`crate::scheduler`]:
 //! instead of a cron `next_run_at`, it carries a persisted `cursor` and

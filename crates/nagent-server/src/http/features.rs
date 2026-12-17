@@ -22,7 +22,7 @@
 //! "llm": true,                // LLM proxy is wired
 //! "llm_models": ["qwen2.5:14b", "llama3.1"], // upstream models (or [default_model] fallback)
 //! "llm_provider": "ollama",   // [llm].provider ("ollama" | "openai-compatible" | "mistral")
-//! "llm_reasoning": {           // plan 1797985400000 R1-e: Settings → LLM surface
+//! "llm_reasoning": {           // Settings → LLM surface
 //!   "default": "auto",         // [llm].reasoning_default
 //!   "operator_entries": 0      // [llm].reasoning_models entry count
 //! },
@@ -50,7 +50,7 @@
 //! already gates every other `/api/*` route. Cookies are
 //! sufficient; CSRF is not checked because this is a `GET`.
 //!
-//! ## Voice split (plan 1791998742957)
+//! ## Voice split
 //!
 //! `voice_embedded` is always `false`: this binary never compiles the
 //! STT/TTS pipeline — it lives in the standalone `nagent-voice-service`.
@@ -68,7 +68,7 @@ use axum::extract::State;
 pub struct ModelEntry {
     pub id: String,
     pub full_id: String,
-    /// Reasoning capability hint (plan `1797985400000` R1-e): the
+    /// Reasoning capability hint: the
     /// levels the resolved provider honours for this model, or
     /// `None` when the model sits outside every known family — the
     /// composer selector then shows every level and no warn badge.
@@ -100,7 +100,7 @@ pub struct LlmReasoningInfo {
     pub operator_entries: usize,
 }
 
-/// One provider's slice of the model list (plan 1796220971384).
+/// One provider's slice of the model list.
 #[derive(Debug, Clone, Serialize)]
 pub struct ModelGroup {
     pub provider: String,
@@ -150,7 +150,7 @@ pub struct Features {
     /// the dropdown is never empty.
     #[serde(rename = "llm_models")]
     pub llm_models: Vec<String>,
-    /// Models grouped by provider (plan 1796220971384 phase 2): the
+    /// Models grouped by provider: the
     /// `internal` instance provider first, then the caller's enabled
     /// user providers. Each model carries its `provider/model` full id.
     /// `visible_models` (per provider) is applied here — a display
@@ -165,7 +165,7 @@ pub struct Features {
     /// the dropdown" for a hosted provider instead of `ollama pull`).
     #[serde(rename = "llm_provider")]
     pub llm_provider: Option<String>,
-    /// Server-side reasoning posture (plan `1797985400000` R1-e):
+    /// Server-side reasoning posture:
     /// effective default level + capability-map source, rendered in
     /// Settings → LLM. `None` when the LLM proxy is not wired.
     #[serde(rename = "llm_reasoning")]
@@ -202,7 +202,7 @@ pub struct Features {
     #[serde(rename = "chat_sessions")]
     pub chat_sessions_enabled: bool,
     /// Server-side chat message store is wired
-    /// (`state.chat_messages.is_some()`, plan 1791464974103).
+    /// (`state.chat_messages.is_some()`).
     /// When false the A3 edit / regenerate + A1 export menu
     /// hide — the browser keeps using the localStorage copy as
     /// before.
@@ -227,13 +227,13 @@ pub struct Features {
     pub sandboxes_enabled: bool,
     /// Per-user skills subsystem is wired (`LlmState.skill_source`
     /// is `Some`, i.e. `[skills].enabled`, `LLM_ALLOW_USER_SKILLS`
-    /// and an auth DB, plan 1796053196518). The frontend hides the
+    /// and an auth DB). The frontend hides the
     /// Settings → Skills tab when `false`.
     #[serde(rename = "skills")]
     pub skills_enabled: bool,
     /// Reminders + timers + activity center subsystem is wired
-    /// (consolidated plan §3.1 L1: `AppState.reminders` is `Some`,
-    /// i.e. `[reminders].enabled` + an auth DB). The frontend hides
+    /// (`AppState.reminders` is `Some`, i.e. `[reminders].enabled` +
+    /// an auth DB). The frontend hides
     /// the activity drawer, the `/api/events` WebSocket client and the
     /// Settings → Notifications tab when `false`.
     #[serde(rename = "reminders")]
@@ -256,7 +256,7 @@ impl Features {
     }
 
     /// `from_state` with the calling user, so the caller's own LLM
-    /// providers join the `llm_model_groups` (plan 1796220971384).
+    /// providers join the `llm_model_groups`.
     pub async fn from_state_as_user(
         state: &Arc<AppState>,
         user: Option<&crate::auth::session::AuthUser>,
@@ -264,7 +264,7 @@ impl Features {
         let documents_enabled = state.documents.is_some();
         let llm_enabled = state.llm.is_some();
         let chat_enabled = state.config.chat.enabled;
-        // Plan 1791998742957: the `/ws` and `/v1/audio/*` routes live
+        // the `/ws` and `/v1/audio/*` routes live
         // on the external voice service, but the UI must still show
         // the voice controls when `[voice.external]` is configured —
         // so `stt` / `tts` report the external service's presence.
@@ -273,11 +273,11 @@ impl Features {
         let tts_enabled = state.config.voice.external.is_some();
         let chat_sessions_enabled = state.chat_sessions.is_some();
         let chat_messages_enabled = state.chat_messages.is_some();
-        // Plan 1796759253278: sandboxes subsystem mounted?
+        // sandboxes subsystem mounted?
         let sandboxes_enabled = state.sandboxes.is_some();
-        // Consolidated plan §3.1 L1: reminders subsystem mounted?
+        // reminders subsystem mounted?
         let reminders_enabled = state.reminders.is_some();
-        // Plan 1796053196518 phase 2: skills source wired?
+        // skills source wired?
         let skills_enabled = state.llm.as_ref().is_some_and(|l| l.skill_source.is_some());
 
         // `llm_models` is populated only when the proxy is wired.
@@ -298,14 +298,14 @@ impl Features {
             .llm
             .as_ref()
             .map(|llm_state| llm_state.cfg.provider.as_str().to_string());
-        // Plan 1797985400000 R1-e: surface the server-side reasoning
+        // surface the server-side reasoning
         // default + capability-map source in Settings → LLM.
         let llm_reasoning = state.llm.as_ref().map(|llm_state| LlmReasoningInfo {
             default: llm_state.cfg.reasoning_default.as_str().to_string(),
             operator_entries: llm_state.cfg.reasoning_models.len(),
         });
 
-        // Plan 1796220971384 phase 2: per-provider model groups —
+        // per-provider model groups —
         // `internal` first, then the caller's enabled user providers.
         // Each upstream fetch is bounded by `UPSTREAM_MODELS_TIMEOUT`
         // and best-effort: a down user provider degrades to its
@@ -383,7 +383,7 @@ pub async fn features_handler(
     Json(Features::from_state_as_user(&state, auth_user.as_ref().map(|axum::Extension(u)| u)).await)
 }
 
-/// Build the per-provider model groups (plan 1796220971384 phase 2).
+/// Build the per-provider model groups.
 /// `internal` first, then each of the caller's enabled user providers;
 /// each group's models are filtered by the provider's `visible_models`
 /// (display filter only) and carry `provider/model` full ids.
@@ -483,7 +483,7 @@ async fn build_model_groups(
         .await;
         let models = filter_visible(models, &row.visible_models);
         let provider_name = row.name.clone();
-        // Plan 1797985400000 R1-e: the capability map is global
+        // the capability map is global
         // (`[llm].reasoning_models`), but the family set follows the
         // user provider's kind — Anthropic models get the Claude
         // families, everything else the OpenAI-compatible set.

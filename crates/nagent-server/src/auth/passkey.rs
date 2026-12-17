@@ -20,7 +20,7 @@
 //! A follow-up may move the state to the DB to survive process
 //! restarts.
 //!
-//! Plan 4.B: the map is bounded (TTL = 5 min, hard cap) so a
+//! the map is bounded (TTL = 5 min, hard cap) so a
 //! runaway client that keeps calling `/start` without finishing
 //! cannot grow the map without bound. The previous DashMap had
 //! the TTL but no cap; the new TtlMap enforces both.
@@ -106,8 +106,8 @@ pub enum CeremonyKind {
 
 /// Build the [`PasskeyState`]. Runs once at boot. Returns
 /// `AuthError::Internal` when the operator's `rp_id` / `origins`
-/// configuration is invalid (see plan §"WebAuthn `rp_id` must
-/// match the browser's effective domain").
+/// configuration is invalid (the `rp_id` must match the browser's
+/// effective domain).
 pub fn build_state(
     store: nagent_db::Db,
     cfg: std::sync::Arc<crate::config::Config>,
@@ -429,7 +429,7 @@ pub async fn login_finish_handler(
         .sessions
         .create(user.id, ttl, Some(&ip.to_string()), None)
         .await?;
-    // Security plan #7: pull the plaintext token out of the
+    // Pull the plaintext token out of the
     // SessionRecord exactly once. After this line the token is
     // either in the cookie, in the JSON body, or in the local
     // `session_token` binding; the DB only sees the hash.
@@ -466,7 +466,7 @@ pub async fn login_finish_handler(
         created_at: user.created_at,
         csrf_token: session.csrf_token.clone(),
         session_expires_at: session.expires_at,
-        // Security plan #7: mirror the password login path —
+        // Mirror the password login path —
         // `session_token_hash` carries the SHA-256 for the
         // logout round-trip, the JSON body carries the
         // plaintext token for the API client.

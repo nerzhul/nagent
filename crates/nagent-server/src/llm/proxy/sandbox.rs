@@ -12,7 +12,7 @@
 //! the resolved `project_key`.
 //!
 //! Moved verbatim out of the handler in the P1-5 decomposition
-//! (consolidated plan §1.2 B): no behaviour change.
+//! no behaviour change.
 
 use axum::Extension;
 use serde_json::Value;
@@ -30,16 +30,16 @@ use crate::state::{AppState, LlmState, OptArcAgentRegistry, OptArcAuthState};
 pub(super) struct SandboxResolution {
     /// The capability-checked attachment threaded into the tool loop.
     pub attach: Option<SandboxAttachment>,
-    /// H7 (consolidated plan §2.1 / P0-2): the post-write verify
+    /// the post-write verify
     /// command, captured only when a sandbox is attached.
     pub verify_command: Option<String>,
-    /// Plan 1797985400000 H3: the worktree root to checkpoint before
+    /// the worktree root to checkpoint before
     /// each write round (`None` when the session owns no worktree).
     pub chat_worktree_root: Option<std::path::PathBuf>,
-    /// Consolidated plan §2.2 PM1: the resolved project key of the
+    /// the resolved project key of the
     /// attached sandbox (`None` when no sandbox or memory is off).
     pub project_key: Option<String>,
-    /// Consolidated plan §2.1 H2: the ownership-checked sandbox id of
+    /// the ownership-checked sandbox id of
     /// the request (`None` when no sandbox is attached). Consumed by
     /// the `@diff` mention resolver, which passes it to
     /// `chat_worktree::diff` as the `expected_sandbox` guard.
@@ -57,7 +57,7 @@ pub(super) async fn resolve_sandbox(
     llm_state: &LlmState,
     chat_session_id: Option<Uuid>,
 ) -> Result<SandboxResolution, LlmError> {
-    // Plan 1796759253278: optional per-request dev sandbox. The
+    // optional per-request dev sandbox. The
     // client sends only the sandbox ID in `body.sandbox`; the key is
     // removed here so it never reaches the upstream, and the root is
     // resolved server-side with an ownership check (unknown/foreign
@@ -106,12 +106,12 @@ pub(super) async fn resolve_sandbox(
         effective_sandbox = Some(binding.to_string());
     }
     let mut sandbox_attach: Option<SandboxAttachment> = None;
-    // H7 (consolidated plan §2.1 / P0-2): the `[sandboxes]` verify
+    // the `[sandboxes]` verify
     // command run after a write round in a sandbox session. Captured
     // only when a sandbox is actually attached (the hook is meaningless
     // without one); threaded into the tool loop.
     let mut verify_command: Option<String> = None;
-    // Plan 1797985400000 H3: when the session owns a chat worktree and
+    // when the session owns a chat worktree and
     // a sandbox is attached, the tool loop checkpoints that worktree
     // before each write round. `None` otherwise.
     let mut chat_worktree_root: Option<std::path::PathBuf> = None;
@@ -119,11 +119,11 @@ pub(super) async fn resolve_sandbox(
     // `<root>/git/`), used to disambiguate the project identity of a
     // multi-repo sandbox. `None` when the session has no worktree.
     let mut worktree_dest: Option<String> = None;
-    // Consolidated plan §2.1 H2: the ownership-checked sandbox id,
+    // the ownership-checked sandbox id,
     // consumed by the `@diff` mention resolver (set only when a
     // sandbox actually resolves).
     let mut sandbox_id: Option<Uuid> = None;
-    // Consolidated plan §2.2 PM1: the resolved `project_key` of the
+    // the resolved `project_key` of the
     // attached sandbox, threaded into the tool loop so the
     // `project_memory_*` / `project_recall` agents file under the right
     // project. `None` when no sandbox is attached or memory is off.
@@ -149,7 +149,7 @@ pub(super) async fn resolve_sandbox(
         match crate::sandboxes::resolve_for_chat(sb_state, user.id, sid).await {
             Ok(Some(root)) => {
                 // Effective capabilities: global lock ?? user
-                // preference ?? default true (plan §1).
+                // preference ?? default true.
                 let prefs = auth.store.for_user(user.id).preferences().get().await.ok();
                 let write = sb_state
                     .cfg
@@ -176,7 +176,7 @@ pub(super) async fn resolve_sandbox(
                     })
                     .unwrap_or_default();
                 let hint = build_sandbox_hint(&root, &registered_names);
-                // Plan 1797899000000 W1 phase 2: when the session
+                // when the session
                 // has a chat worktree, announce it in the same
                 // ephemeral hint (never persisted — same rules as
                 // the sandbox hint itself).
@@ -209,7 +209,7 @@ pub(super) async fn resolve_sandbox(
                     hint
                 };
                 inject_sandbox_hint(body, &hint);
-                // Plan 1797985400000 H5: project rules — each clone's
+                // project rules — each clone's
                 // `AGENTS.md`, fenced, injected as its own ephemeral
                 // block. Per-sandbox opt-out lives on the row
                 // (migration 0036).
@@ -228,7 +228,7 @@ pub(super) async fn resolve_sandbox(
                         ),
                     );
                 }
-                // Consolidated plan §2.2 PM1: per-project learned
+                // per-project learned
                 // memory. Resolved from the attached sandbox's repo (or
                 // the session's worktree-bound repo), gated on the same
                 // `memory_enabled` opt-in + `LLM_ALLOW_USER_MEMORY`
@@ -278,10 +278,10 @@ pub(super) async fn resolve_sandbox(
                     exec_,
                     quota,
                 });
-                // H7: capture the verify command only now that a sandbox
+                // Capture the verify command only now that a sandbox
                 // is actually attached (the hook runs inside it).
                 verify_command = sb_state.cfg.verify_command.clone();
-                // H2: the `@diff` mention resolver needs the id as the
+                // The `@diff` mention resolver needs the id as the
                 // `expected_sandbox` guard of `chat_worktree::diff`.
                 sandbox_id = Some(sid);
             }

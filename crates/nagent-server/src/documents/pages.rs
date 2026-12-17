@@ -762,7 +762,7 @@ end
         bytes
     }
 
-    /// Plan 1791384190579 follow-up: the extraction path is now
+    /// the extraction path is now
     /// `pdf-extract` (see [`extract_page_text`] doc-block), which
     /// parses ToUnicode CMaps via `adobe-cmap-parser` and
     /// recovers gracefully on the CMap streams lopdf 0.34

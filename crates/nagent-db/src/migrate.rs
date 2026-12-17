@@ -1,19 +1,16 @@
 //! Migration runner shared by both engines.
 //!
-//! Plan 5.D relocates the migration files under `db/migrations/` so
-//! every domain table is owned by exactly one migration. Each
-//! migration filename encodes its order (`0001_init`, `0002_…`);
-//! this module is the single place that knows how to apply, inspect
-//! and reverse them.
+//! The migration files live under `db/migrations/` so every domain
+//! table is owned by exactly one migration. Each migration filename
+//! encodes its order (`0001_init`, `0002_…`); this module is the
+//! single place that knows how to apply, inspect and reverse them.
 //!
 //! ## Layering note
 //!
-//! [`crate::auth::store::AuthStore::migrate`] /
-//! [`crate::auth::store::AuthStore::migration_status`] /
-//! [`crate::auth::store::AuthStore::revert_to`] now delegate here.
-//! The CLI (`stt-server migrate …`) and the boot path go through
-//! the wrapper, so the migration runner only has to be correct
-//! once.
+//! The server-side `AuthStore` delegates its `migrate`,
+//! `migration_status` and `revert_to` methods here. The CLI
+//! (`nagent-server migrate …`) and the boot path go through the
+//! wrapper, so the migration runner only has to be correct once.
 
 use sqlx::migrate::Migrator;
 

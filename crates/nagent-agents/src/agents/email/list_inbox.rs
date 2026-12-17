@@ -4,7 +4,7 @@
 //! v1 per-call connection model: every invocation opens a fresh
 //! IMAP connection, runs `SELECT` + `SEARCH ALL` + `FETCH
 //! ENVELOPE`, and closes. See `super::client_imap` for the wire
-//! layer (Phase 3 follow-up to plan 1791566269874).
+//! layer.
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn requires_confirmation_is_strict_even_in_same_turn() {
-        // Plan 1791834996882: same-turn re-call shortcut is
+        // same-turn re-call shortcut is
         // closed — both calls must require confirmation.
         let agent = ListInboxAgent::new(Arc::new(EmailAgentConfig::default()), None, Vec::new());
         let mut ctx = UserContext::for_tests(Uuid::new_v4(), Arc::new(ServiceRegistry::empty()));
@@ -305,7 +305,7 @@ mod tests {
         assert!(
             matches!(d2, ConfirmationDecision::NeedsConfirmation { .. }),
             "second call in the same turn must STILL require \
-             confirmation (plan 1791834996882); got {d2:?}"
+             confirmation; got {d2:?}"
         );
     }
 

@@ -1,5 +1,5 @@
 //! Read-only `git diff` runner + unified-diff parser for the sandbox /
-//! run diff endpoints (plan 1797854580000 phase 1).
+//! run diff endpoints.
 //!
 //! Git is only ever invoked with read-only verbs (`diff`, `numstat`,
 //! `rev-parse`) — no remote verb, no credential (local reads need
@@ -372,7 +372,7 @@ pub async fn diff_for_repo(
 
 /// Compute the diff for an explicit repo/worktree directory (the
 /// caller has already confined it under the sandbox root — e.g. a
-/// per-run worktree, plan 1797854580000 phase 3). `clone_commit` is
+/// per-run worktree). `clone_commit` is
 /// the clone-time commit used as the default base when `base` is
 /// `None`.
 pub async fn diff_for_dir(

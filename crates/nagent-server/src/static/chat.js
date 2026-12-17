@@ -164,8 +164,6 @@ Object.assign(chatRuntime.deps, {
 });
 
 function wireMessageActionsOnce() {
-  // As a module this script evaluates once per page load, so the document
-  // listener below no longer needs a re-execution guard.
   document.addEventListener("nagent:message-action", async (e) => {
     const { action, messageId } = e.detail || {};
     if (!messageId) return;
@@ -225,10 +223,6 @@ function loadModels() {
   const chatHeaderEl = document.querySelector(".chat-header");
   const voiceGraphEl = document.querySelector(".voice-graph");
   const inDiscussionView = chatHeaderEl !== null;
-  // The composer DOM may be absent in this document (the features
-  // fetch-fallback path, a torn-down view) — guard every element like
-  // `applyFeatureGates` does so this listener degrades gracefully
-  // instead of throwing.
   const noticeEl = disabledNoticeEl();
   const form = formEl();
   const modelSelect = modelEl();
@@ -264,10 +258,6 @@ function loadModels() {
           .map((id) => ({ id, full_id: `internal/${id}` })),
       }];
 
-  // Plan 1797985400000 R1-e: publish the per-model reasoning
-  // capability hints so the composer's Think selector can filter its
-  // levels and badge a dropped one. Registered even when the list is
-  // empty so a previous provider's hints never linger.
   registerReasoningCaps(groups);
   document.dispatchEvent(new CustomEvent("nagent:reasoning-caps-updated"));
 
@@ -310,9 +300,6 @@ function loadModels() {
         }));
       });
     }
-    // The saved-model pick above sets the value without a change event;
-    // announce it so the composer's Think selector resolves its options
-    // against the model that is actually selected.
     document.dispatchEvent(new CustomEvent("nagent:model-selected", {
       detail: { value: modelSelect.value },
     }));

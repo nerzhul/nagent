@@ -1,4 +1,4 @@
-//! `local_delete_file` agent (plan 1796759253278 §3.7) — delete ONE
+//! `local_delete_file` agent — delete ONE
 //! file under an allowed root.
 //!
 //! Directories are refused (use `git rm` or an exec'd command for
@@ -136,7 +136,7 @@ impl Agent for DeleteFileAgent {
         })?;
         let (sandbox, root) = resolve_root_arg(ctx, &self.inner.sandbox, parsed.root.as_deref())?;
 
-        // Plan 1796759253278: deleting inside the active dev sandbox
+        // deleting inside the active dev sandbox
         // requires the effective write capability. The quota is not
         // checked — deletion frees space.
         let in_sandbox = ctx.sandbox_root().is_some_and(|r| r == root);

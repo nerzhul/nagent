@@ -31,7 +31,7 @@ use serde::Deserialize;
 use crate::auth::error::{AuthError, require_auth_store};
 use crate::auth::middleware::check_csrf;
 use nagent_agents::{FieldKind, ServiceDef, ServiceRegistry};
-// Plan 4.A: the `AuthStore` shim is on its way out. The
+// the `AuthStore` shim is on its way out. The
 // `CredentialState` exposes the shared `nagent_db::Db` directly
 // (its `store: nagent_db::Db` field) and route handlers reach
 // per-user scoped views through it.

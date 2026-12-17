@@ -16,7 +16,7 @@
 //!   from the persisted compaction summary when one exists (P0-1).
 //!
 //! Moved verbatim out of the handler in the P1-5 decomposition
-//! (consolidated plan §1.2 B): no behaviour change.
+//! no behaviour change.
 
 use serde_json::Value;
 use tracing::warn;
@@ -42,7 +42,7 @@ pub(super) struct ChatStoreHandles {
 /// `auth.enabled = false` trust boundary or when the messages
 /// subsystem is not wired).
 pub(super) fn chat_store_handles(app: &AppState, user_id: Uuid) -> ChatStoreHandles {
-    // Plan 1796922474025 phase 1: server-side turn persistence. With
+    // server-side turn persistence. With
     // a bound chat session and the messages subsystem wired, upsert
     // the turn's user message now (idempotent on the client-minted
     // id when present); the tool loop persists the final assistant
@@ -65,7 +65,7 @@ pub(super) fn chat_store_handles(app: &AppState, user_id: Uuid) -> ChatStoreHand
     } else {
         None
     };
-    // P0-1 (consolidated plan §1.3): scoped compaction-summary store
+    // scoped compaction-summary store
     // (migration 0042). The rebuild below reads it to start from the
     // persisted summary; the pre-send gate and the tool loop's
     // compaction funnels write it after every summary.
@@ -191,7 +191,7 @@ pub(super) async fn rebuild_conversation_in_body(
     chat_tool_events: &Option<ScopedChatToolEvents>,
     chat_compactions: &Option<ScopedChatCompactions>,
 ) {
-    // L7 step 2 (consolidated plan §1.3 / P1-4): rebuild the tool-loop
+    // rebuild the tool-loop
     // conversation from the server-side store instead of trusting the
     // client-sent history. Gated on a bound session + a non-empty,
     // self-consistent store; on any gap (no session, empty store, a
@@ -202,7 +202,7 @@ pub(super) async fn rebuild_conversation_in_body(
     // head of the array and are preserved; only the conversation tail is
     // replaced by the lossless store replay.
     //
-    // P0-1 (consolidated plan §1.3): when the session carries a
+    // when the session carries a
     // persisted compaction row (migration `0042`), the rebuild starts
     // from the summary — the rows it covers are skipped instead of
     // replayed, so a long session's per-turn summarize cost stops

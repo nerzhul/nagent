@@ -1,5 +1,4 @@
-//! HMAC-SHA256 verification for inbound webhooks (plan 1796658886857
-//! Axis 3 §3.4 item 1).
+//! HMAC-SHA256 verification for inbound webhooks.
 //!
 //! Hand-rolled on the already-direct `sha2` dependency (RFC 2104:
 //! `H((K ^ opad) || H((K ^ ipad) || msg))`, 64-byte block) so no new

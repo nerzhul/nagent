@@ -1,5 +1,5 @@
 //! End-to-end tests for the GitHub multi-account support
-//! (plan 1795793328177): the dedicated
+//! the dedicated
 //! `GET/POST/DELETE /api/integrations/github/accounts` endpoints,
 //! the cross-account `?account=` aggregation on the PR dashboard,
 //! and the `probe-repo` repo→account recording.
@@ -415,10 +415,8 @@ async fn boot(fx: &Fixture, max_accounts: usize, seed_vault: bool) -> Harness {
     h
 }
 
-// ---------------------------------------------------------------------------
 // HTTP helpers — every response body is captured into `bodies` so the
 // §6 assertion can scan all of them at once.
-// ---------------------------------------------------------------------------
 
 struct Seen {
     bodies: Vec<String>,

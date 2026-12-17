@@ -1,5 +1,4 @@
-//! Persistent L2 cache for the GitHub client (plan 1795894436141
-//! residual §1).
+//! Persistent L2 cache for the GitHub client.
 //!
 //! The wire client keeps a short-lived **L1** in-process map (TTL
 //! `cache_ttl_secs`). This module defines the **L2** tier: a

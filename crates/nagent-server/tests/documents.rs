@@ -621,7 +621,7 @@ async fn read_document_invalid_page_range_is_rejected() {
 
 #[tokio::test]
 async fn read_document_unknown_filename_surfaces_clear_error() {
-    // Plan 1791384190579 follow-up turned this scenario from
+    //
     // "parse-time UUID validation rejects every filename" into
     // "filename is a legitimate input; a missing match surfaces a
     // clear InvalidArguments error". The store has no documents
@@ -652,7 +652,7 @@ async fn read_document_unknown_filename_surfaces_clear_error() {
     }
 }
 
-/// Plan 1791384190579 follow-up: the original production failure
+/// the original production failure
 /// was the LLM passing the filename (`five_steps_perform_2009.pdf`)
 /// in `data.name` instead of the UUID. The fix lets the LLM pass
 /// either input. We pin the recoverable-error path here for the
@@ -948,8 +948,6 @@ async fn read_document_blocks_disk_path_escape() {
     let _ = std::fs::remove_dir_all(&outside_dir);
 }
 
-// ---- Plan 1791384190579 follow-up: real-world fixture ----
-//
 // `tests/fixtures/five_steps_perform_2009.pdf` is a real 55-page
 // PDF that triggers the `lopdf 0.34` ToUnicode-CMap error on every
 // page when text goes through `lopdf::Document::extract_text`. We
@@ -996,7 +994,7 @@ async fn read_document_real_pdf_with_malformed_cmap_extracts_cleanly() {
     assert_eq!(page_count, 55, "all 55 pages must be in the index");
     assert_eq!(
         unreadable_pages, 0,
-        "every page must extract via pdf-extract (was 55 under lopdf 0.34, see plan 1791384190579)"
+        "every page must extract via pdf-extract (was 55 under lopdf 0.34)"
     );
     assert!(
         preview.contains("PostgreSQL") || preview.contains("Five Steps"),
@@ -1016,8 +1014,6 @@ async fn read_document_real_pdf_with_malformed_cmap_extracts_cleanly() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-// ---- Plan 1791384190579: per-page encrypted store tests ----
-//
 // The `read_document_pdf_*` tests above exercise the legacy
 // re-extraction path. The tests below pin the new contract:
 // real page count surfaced in the bubble, range-mode read

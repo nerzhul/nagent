@@ -1,5 +1,4 @@
-//! Boot supervisor for the reminders subsystem (consolidated plan
-//! §3.1 L1). One loop, started from `app::build_app`, ticks every
+//! Boot supervisor for the reminders subsystem. One loop, started from `app::build_app`, ticks every
 //! `[reminders].tick_secs` seconds and claims due reminders from the
 //! DB — the database is the source of truth for reminders, so restarts
 //! and schedule edits need no in-memory sync (same posture as the

@@ -1,4 +1,4 @@
-//! `{{port}}` template rendering (plan 1796228370881 §3).
+//! `{{port}}` template rendering.
 //!
 //! The only templating feature is `{{port_name}}` substitution.
 //! Deliberately no conditionals / loops / code — the template is pure
@@ -19,8 +19,7 @@ pub const UNTRUSTED_CLOSE: &str = "\n</untrusted_input>";
 #[derive(Debug, Clone)]
 pub struct PortValue {
     pub text: String,
-    /// Typed payload carried by the edge (plan 1797432465368 phase
-    /// 1). Phase 2 wires the engine to populate it from the source
+    /// Typed payload carried by the edge. Phase 2 wires the engine to populate it from the source
     /// node's typed output; today every source produces its text as a
     /// JSON string, so `value` mirrors `text`.
     pub value: serde_json::Value,

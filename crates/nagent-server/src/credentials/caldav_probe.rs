@@ -414,9 +414,3 @@ pub fn build_caldav_probe_router(
         )
         .with_state(probe_state)
 }
-
-// Re-export the audit / outcome helpers so the integration
-// tests in `tests/caldav_e2e.rs` can build a fully-typed
-// assertion without depending on the private `crate::probe`
-// re-exports.
-pub use crate::probe::{ProbeOutcome as PublicProbeOutcome, ProbeState as PublicProbeState};

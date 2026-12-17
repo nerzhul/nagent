@@ -124,8 +124,7 @@ impl Default for DictionaryAgentConfig {
     }
 }
 
-/// Knobs for the `get_stock_quote` agent (Twelve Data `/quote`,
-/// consolidated plan §3.2 P2-3).
+/// Knobs for the `get_stock_quote` agent (Twelve Data `/quote`).
 ///
 /// The API key is an operator-level secret (env `STOCK_API_KEY` or
 /// TOML `[agents.stock].api_key`) — never a per-user vault credential.
@@ -221,8 +220,7 @@ impl Default for ReadDocumentAgentConfig {
     }
 }
 
-/// Knobs for the `local_fs` agent family (plan 1795894436141
-/// residual §2): `local_list_files` / `local_read_file` (read-only)
+/// Knobs for the `local_fs` agent family: `local_list_files` / `local_read_file` (read-only)
 /// plus, behind the `local-write-agent` feature,
 /// `local_write_file` / `local_edit_file` (sandboxed writes).
 ///
@@ -287,7 +285,7 @@ impl Default for LocalFsAgentConfig {
     }
 }
 
-/// Knobs for the `local_exec` agent (plan 1796022909851 gap G1):
+/// Knobs for the `local_exec` agent:
 /// `local_exec` runs ONE allowlisted command (argv array, no shell)
 /// with its working directory inside the
 /// `[agents.local_fs].allowed_roots` sandbox.
@@ -419,7 +417,7 @@ pub struct SandboxAgentConfig {
     pub git_write_verbs: Vec<String>,
 }
 
-/// Knobs for the CalDAV agent family (plan 1790963194218).
+/// Knobs for the CalDAV agent family.
 ///
 /// v1 ships three agents — `caldav_list_events`,
 /// `caldav_get_event`, `caldav_create_event` — and a setup-only
@@ -466,7 +464,7 @@ impl Default for CalDavAgentConfig {
 /// v1 ships a single read-only agent that reads the calling user's
 /// authenticated X home timeline (mode "Abonnements" by default,
 /// "Pour Vous" on demand). The agent refreshes the access token
-/// itself when X returns 401 (locked decision from the plan) and
+/// itself when X returns 401 (locked decision) and
 /// caches the latest response per `(user_id, mode)` for
 /// `cache_ttl_secs` so the user can ask "résume ma timeline X"
 /// twice in a row without two upstream calls.
@@ -507,7 +505,7 @@ impl Default for XTimelineAgentConfig {
 
 /// Knobs for the four memory agents
 /// (`memory_store` / `memory_recall` / `memory_list` /
-/// `memory_forget`, plan 1791267136806).
+/// `memory_forget`).
 #[derive(Debug, Clone)]
 pub struct MemoryAgentConfig {
     /// Maximum number of decrypted rows the `memory_recall` agent
@@ -517,8 +515,8 @@ pub struct MemoryAgentConfig {
     pub recalled_top_k: usize,
 }
 
-/// Knobs for the two skill agents (`load_skill` / `save_skill`,
-/// plan 1796053196518 phase 2). The agents crate only needs the
+/// Knobs for the two skill agents (`load_skill` / `save_skill`).
+/// The agents crate only needs the
 /// master switch: the byte/count caps are enforced by the
 /// server-side `SkillSource` adapter over the `skills` table, so a
 /// smaller value here would only weaken the gate.
@@ -539,7 +537,7 @@ impl Default for SkillsAgentConfig {
 
 impl Default for MemoryAgentConfig {
     fn default() -> Self {
-        // Default mirrors the plan §1.4 "K = 10 for the
+        // Default mirrors the "K = 10 for the
         // auto-prompt". Both the auto-prompt injection and the
         // `memory_recall` agent use this knob; the two paths
         // share the same effect because the system block is
@@ -548,7 +546,7 @@ impl Default for MemoryAgentConfig {
     }
 }
 
-/// Knobs for the `search_tools` meta-agent (plan 1791317253718).
+/// Knobs for the `search_tools` meta-agent.
 ///
 /// Today the only knob is the `top_k` fallback. The hard cap
 /// (`<= 20`) and the lower bound (`>= 1`) live on the agent
@@ -569,7 +567,7 @@ impl Default for ToolSearchAgentConfig {
     }
 }
 
-/// Knobs for the IMAP/SMTP email agent family (plan 1791566269874).
+/// Knobs for the IMAP/SMTP email agent family.
 ///
 /// v1 ships five agents — `email_list_inbox`, `email_get_message`,
 /// `email_search`, `email_send`, `email_mark_read` — and two

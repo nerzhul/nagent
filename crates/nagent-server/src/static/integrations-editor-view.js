@@ -1,17 +1,12 @@
 import { reactive, ref, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
-// Per-host probe result sinks, registered by the ProbeResults component and
-// pushed to by integrations.js. A module-level WeakMap keeps the registry
-// alive across shell re-clones without a window bridge.
 const probeResults = new WeakMap();
 
 export function pushProbeResults(hostEl, data) {
   probeResults.get(hostEl)?.set(data);
 }
 
-// Stable export integrations.js drives the editor drawer through; the
-// implementation is recreated by setup() on every mount.
 let impl = null;
 
 export const integrationEditor = {

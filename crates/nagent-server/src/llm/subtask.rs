@@ -1,5 +1,5 @@
-//! Per-request subtask LLM runner (consolidated plan §3.5 X10 /
-//! §2.1 H6 — the `task_spawn` agent's nested loop).
+//! Per-request subtask LLM runner (the `task_spawn` agent's nested
+//! loop).
 //!
 //! [`UpstreamRunner`] implements
 //! [`nagent_agents::agents::SubtaskLlmSource`] over the CALLER's

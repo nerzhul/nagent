@@ -1,4 +1,4 @@
-//! `mcp` agent family (plan 1796030114001) — remote MCP servers
+//! `mcp` agent family — remote MCP servers
 //! projected into the [`AgentRegistry`](crate::agents::AgentRegistry)
 //! as `mcp_<server>_<tool>` agents.
 //!

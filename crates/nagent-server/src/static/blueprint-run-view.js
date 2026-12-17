@@ -1,23 +1,14 @@
 import { reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
-// Benign import cycle: blueprint-run.js imports `runForm`/`runView` from
-// this module while this module imports `decideApproval` from it. Every
-// cross-module call happens after evaluation (event handlers), never at
-// module load time.
 import { decideApproval, decideRunApproval, checkRunCi } from "/static/blueprint-run.js";
 
 const runFormState = reactive({ fields: [], sandboxes: [], sandboxesEnabled: false, sandboxId: "", sandboxError: "" });
 
-// Module-level drawer state: blueprint-run.js pushes run progress through
-// `runView` without a window bridge, and the state survives a shell re-clone.
 const steps = ref([]);
 const outputParts = ref([]);
 const warnings = ref("");
 const actionsVisible = ref(false);
 const diff = reactive({ visible: false, files: [], stats: "", base: "", error: "", truncated: false });
-// HL5 checkpoint UI: the run's local-check summary (exit codes of the
-// `tool.local_exec` nodes), the CI conclusion of the run's head sha, and
-// the parked approvals of a stored run (decide without the live SSE).
 const checks = ref([]);
 const ci = reactive({ visible: false, loading: false, error: "", conclusion: "", detail: "", url: "", jobs: [] });
 const approvals = ref([]);
@@ -188,8 +179,6 @@ const RunDrawer = {
 };
 
 function mountBlueprintRunViews() {
-  // Fresh drawer state per mount (the shell may have been re-cloned after a
-  // logout/login); runFormState keeps its original module-level lifetime.
   steps.value = [];
   outputParts.value = [];
   warnings.value = "";

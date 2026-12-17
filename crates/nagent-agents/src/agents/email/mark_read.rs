@@ -1,5 +1,5 @@
 //! `email_mark_read` agent — set or clear the `\Seen` flag on a
-//! single message. Plan 1791566269874 Phase 4.
+//! single message.
 
 use async_trait::async_trait;
 use serde_json::{Value, json};

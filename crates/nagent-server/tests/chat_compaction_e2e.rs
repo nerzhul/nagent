@@ -1,4 +1,4 @@
-//! End-to-end tests for consolidated plan §1.3 P0-1 — persisted /
+//! End-to-end tests— persisted /
 //! incremental context compaction, through the product API with a
 //! mock upstream:
 //!
@@ -342,7 +342,7 @@ async fn compaction_persists_and_the_next_turn_rebuilds_from_the_summary() {
     let h = boot("chat_compaction_e2e", 1, true).await;
     let sid = mint_session(&h).await;
 
-    // ---- Turn 1: three rounds (two tool rounds + the final answer).
+    // Turn 1: three rounds (two tool rounds + the final answer).
     // The proactive funnel fires between rounds 1 and 2 (threshold 0,
     // keep_last 1): the user message is the compacted-away unit, the
     // tool exchange is the kept tail.
@@ -402,7 +402,7 @@ async fn compaction_persists_and_the_next_turn_rebuilds_from_the_summary() {
     );
     drop(captured);
 
-    // ---- Turn 2: the client re-sends the FULL history (including the
+    // Turn 2: the client re-sends the FULL history (including the
     // covered user message). The rebuild must start from the persisted
     // summary: the covered row is skipped even though the client sent
     // it, and the pre-send gate compacts the replayed tool round into
@@ -452,7 +452,7 @@ async fn compaction_persists_and_the_next_turn_rebuilds_from_the_summary() {
         "the pre-send compaction must advance the marker past the first turn's rows"
     );
 
-    // ---- The UI keeps the full history: every row is still there,
+    // The UI keeps the full history: every row is still there,
     // covered ones included (only the LLM-facing context is compacted).
     let rows = h
         .store

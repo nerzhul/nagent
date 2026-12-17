@@ -1,10 +1,6 @@
 import { reactive, ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi } from "/static/vue-support.js";
 import { PageHeader } from "/static/vue-components.js";
-// Benign import cycles: blueprint-editor.js and blueprint-run.js form lazy
-// cycles with this module (each imports one of the others' APIs). Every
-// cross-module call happens after evaluation (event handlers, async flows),
-// never at module load time.
 import { blueprintRun } from "/static/blueprint-run.js";
 import { blueprintEditor } from "/static/blueprint-editor.js";
 import { mode } from "/static/mode.js";
@@ -15,9 +11,6 @@ const api = useApi();
 
 const apiFetch = (path, options) => api.request(path, options);
 
-// Stable export the other modules import; the implementation object is
-// recreated by setup() on every mount so a shell re-clone (re-login) never
-// shows the previous user's blueprint list.
 let impl = null;
 
 export const blueprintsView = {

@@ -1,4 +1,4 @@
-//! PM3 memory consolidation (consolidated plan §2.2): the background
+//! PM3 memory consolidation: the background
 //! job that keeps a user's long-term memory store coherent.
 //!
 //! One supervisor loop (same shape as the documents purge / reminders

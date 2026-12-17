@@ -1,7 +1,8 @@
 //! `voice.external` — `[voice.external]` section: how `nagent-server`
 //! reaches the standalone `nagent-voice-service` and mints the HMAC
-//! JWT the browser uses to authenticate against it
-//! (plan 1791998742957). There is no embedded voice mode anymore: this
+//! JWT the browser uses to authenticate against it.
+
+//! There is no embedded voice mode anymore: this
 //! binary never compiles STT/TTS code, so the section is REQUIRED —
 //! a missing/empty section is a boot error (fail-closed: without a
 //! shared secret the server would mint unverifiable tokens).

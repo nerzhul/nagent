@@ -1,6 +1,6 @@
 //! Build script for `nagent-server`.
 //!
-//! Three responsibilities:
+//! Two responsibilities:
 //!
 //! 1. Compute a content hash of every file under `src/static/` and
 //!    expose it two ways:
@@ -20,11 +20,6 @@
 //!    this step the UI only ever compared two values that come from
 //!    the same disk file (`/static/version.txt` and `/api/version`'s
 //!    `frontend`), so the banner never fired.
-//!
-//! 3. (Removed with the voice split, plan 1791998742957: the `sonic` /
-//!    `pcaudio` link directives for the espeak-rs-sys 0.2.0 packaging
-//!    bug moved to `nagent-voice-service/build.rs`, gated on ITS
-//!    `tts` feature — this crate no longer links the TTS engine.)
 
 use std::fs;
 use std::io::Write;

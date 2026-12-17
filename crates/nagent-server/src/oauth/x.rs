@@ -11,8 +11,7 @@
 //! - `GET  /api/auth/login/x/callback`  — verify state, exchange code, UPSERT vault row.
 //! - `POST /api/auth/login/x/disconnect` — clear the vault row.
 //!
-//! Refresh is handled in the agent itself (plan 1790695073418 —
-//! locked decision); this file only owns the connect/disconnect
+//! Refresh is handled in the agent itself; this file only owns the connect/disconnect
 //! half of the dance.
 
 use std::sync::Arc;

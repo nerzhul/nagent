@@ -33,8 +33,7 @@ impl From<Error> for ChatSessionError {
     }
 }
 
-/// One row of the per-user session list (plan 1796922474025 phase 1
-/// item 4 — `GET /v1/chat/sessions`). Always scoped by `user_id`.
+/// One row of the per-user session list. Always scoped by `user_id`.
 #[derive(Debug, Clone)]
 pub struct ChatSessionSummary {
     pub id: Uuid,
@@ -46,7 +45,7 @@ pub struct ChatSessionSummary {
     /// Migration 0028. Empty = not derived yet (set from the first
     /// user message by the LLM proxy, or via the rename route).
     pub title: String,
-    /// Migration 0035 (plan 1797899000000 W1): the chat-session
+    /// Migration 0035: the chat-session
     /// worktree binding as raw JSON (`{"dest": …, "name": …}`),
     /// `None` when the session has no worktree. Parsed by the
     /// server layer; the DB only stores and forwards the text.
@@ -117,7 +116,7 @@ impl ChatSessions {
     }
 
     /// Provider id stored on the session (`None` = the `internal`
-    /// default). Plan 1796220971384 phase 2.
+    /// default).
     pub async fn get_llm_provider(
         &self,
         session_id: Uuid,
@@ -168,8 +167,7 @@ impl ChatSessions {
         }
     }
 
-    /// Sandbox attached to the session (plan 1796759253278, migration
-    /// 0025). `None` = no active sandbox.
+    /// Sandbox attached to the session (migration 0025). `None` = no active sandbox.
     pub async fn get_sandbox(
         &self,
         session_id: Uuid,
@@ -193,8 +191,7 @@ impl ChatSessions {
         }
     }
 
-    /// Chat-session worktree binding (migration 0035, plan
-    /// 1797899000000 W1): raw JSON text or `None`. Scoped by
+    /// Chat-session worktree binding (migration 0035): raw JSON text or `None`. Scoped by
     /// `user_id` — a foreign session reads as `None`.
     pub async fn get_worktree(
         &self,
@@ -224,7 +221,7 @@ impl ChatSessions {
 
     /// Rename a session (migration 0028). Returns the row count so
     /// the caller can map 0 to a 404 (foreign or missing session —
-    /// indistinguishable, plan 1796922474025 phase 0).
+    /// indistinguishable).
     pub async fn set_title(
         &self,
         session_id: Uuid,

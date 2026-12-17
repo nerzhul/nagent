@@ -1,6 +1,5 @@
 //! `webhooks` — `[webhooks]` section: the inbound webhook receiver
-//! `POST /api/webhooks/:source` (plan 1796658886857 Axis 3 §3.4 item 1,
-//! P1-3; migration 0024).
+//! `POST /api/webhooks/:source` (migration 0024).
 //!
 //! The endpoint is public (no session auth — the provider signature is
 //! the credential), so it carries its own guardrails: HMAC verification
@@ -35,7 +34,7 @@ pub struct WebhooksConfig {
     /// `None` = fail closed: the GitHub source answers 503.
     pub github_secret: Option<String>,
     /// Master switch for the drain supervisor + the `/api/webhook-bindings`
-    /// routes (plan 1797490828000, P1-4). Defaults to `true`; the drain
+    /// routes. Defaults to `true`; the drain
     /// only runs when the blueprints subsystem is on too (a binding runs
     /// a task). When `false`, pending rows accumulate but are never
     /// drained and the binding routes are unmounted.

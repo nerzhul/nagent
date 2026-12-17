@@ -1,4 +1,4 @@
-//! Integration tests for plan 1791834996882 — user-driven tool
+//! Integration tests — user-driven tool
 //! permission flow (no LLM-mediated bypass).
 //!
 //! ## Coverage
@@ -7,8 +7,7 @@
 //!    `event: tool_result` with `needs_approval: true`, then
 //!    `event: round_paused`, then closes the stream with
 //!    `[DONE]`. Other tool calls the LLM issued in the same round
-//!    are NOT dispatched; per N5 (consolidated plan §3.3 / backlog
-//!    P0-1) they are no longer dropped silently — each gets a
+//!    are NOT dispatched; per N5 they are no longer dropped silently — each gets a
 //!    `chat_tool_events` row with `decision: "dropped"` and the
 //!    approval frame carries them in a `dropped` list so the UI can
 //!    warn, while the agent never runs and the LLM does NOT receive
@@ -364,7 +363,7 @@ fn search_tools_is_registered_and_not_gated() {
 /// after the user has previously sent `[APPROVE_ALWAYS:email_send]`.
 /// The trait-level test in `nagent-agents::agents` already covers
 /// the agent side, this test pins the server-side `force_allow`
-/// logic end-to-end (plan 1791834996882 §4, regression guard).
+/// logic end-to-end.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn session_override_forces_allow_but_email_send_pin_holds() {
     use nagent_server::llm::permission::PermissionStore;
@@ -402,10 +401,6 @@ async fn session_override_forces_allow_but_email_send_pin_holds() {
          pin lives in the agent, not the store"
     );
 }
-
-// ---------------------------------------------------------------------------
-// Approve-sentinel regression
-// ---------------------------------------------------------------------------
 
 /// A gated stub whose `invoke` SUCCEEDS and counts invocations, so the
 /// approve-turn test can assert the intercept actually ran the tool

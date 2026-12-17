@@ -1,8 +1,6 @@
 import { ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
-// Stable export settings-io.js drives the dialog through; the implementation
-// is recreated by setup() on every mount.
 let impl = null;
 
 export const exportDialog = {

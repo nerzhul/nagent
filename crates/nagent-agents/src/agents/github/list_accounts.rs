@@ -1,5 +1,5 @@
 //! `github_list_accounts` — vault metadata for every configured
-//! GitHub account (plan 1795793328177 §2.4). No network call: the
+//! GitHub account. No network call: the
 //! rows come from `github.personal_access_token` (the `"default"`
 //! account), the `github.accounts` JSON blob, and the
 //! `github.default_account` pointer. **Never returns tokens**

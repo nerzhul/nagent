@@ -1,5 +1,4 @@
-//! Per-user registered MCP servers repository (plan 1796030114001
-//! phase 2).
+//! Per-user registered MCP servers repository.
 //!
 //! Mirrors [`crate::blueprints`] in shape: an engine-agnostic
 //! [`McpServers`] enum that owns the per-engine SQL, and a
@@ -58,8 +57,8 @@ impl McpServers {
 
     /// Every row across all users, as `(user_id, row)` pairs — used
     /// at boot to re-register per-user MCP agents after a restart
-    /// (plan 1796030114001: without it, a restart silently drops all
-    /// per-user `mcp_*` agents until the next CRUD call).
+    /// (without it, a restart silently drops all per-user `mcp_*`
+    /// agents until the next CRUD call).
     pub async fn list_all(&self) -> Result<Vec<(Uuid, McpServerRow)>, Error> {
         match self {
             McpServers::Sqlite(s) => s.list_all().await,

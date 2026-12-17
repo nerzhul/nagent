@@ -1,6 +1,6 @@
 //! `cli/` — operator-facing subcommands (`auth`, `migrate`, `documents`).
 //!
-//! Driven by `clap` derive (plan `1792262220000-clap-derive-migration`);
+//! Driven by `clap` derive;
 //! the top-level [`Cli`] parser owns the global `--config PATH` flag
 //! and dispatches to one of the three subcommand namespaces via
 //! [`Command`]. Each namespace holds its own `#[derive(Parser)]`

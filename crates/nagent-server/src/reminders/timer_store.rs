@@ -1,4 +1,4 @@
-//! In-memory timer store (consolidated plan §3.1 L1).
+//! In-memory timer store.
 //!
 //! Timers are deliberately NOT persisted in v1 — the plan keeps them
 //! "in-memory server-side for v1 (the user is on the same browser)".

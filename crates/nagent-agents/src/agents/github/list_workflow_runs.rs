@@ -1,6 +1,6 @@
 //! `github_list_workflow_runs` — `GET /repos/{owner}/{repo}/actions/runs`
 //! (or `GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs`).
-//! Plan 1796022909851 gap G2: CI observability for the autonomous dev
+//! CI observability for the autonomous dev
 //! loop. Read-only; the token needs the `actions:read` scope.
 
 use async_trait::async_trait;

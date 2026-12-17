@@ -11,7 +11,7 @@
 //! 4. When the LLM emits a final `finish_reason: "stop"` (no tool
 //!    calls), close the channel with `data: [DONE]\n\n`.
 //!
-//! Plan 4.C: the cross-agent confirmation rule (e.g.
+//! the cross-agent confirmation rule (e.g.
 //! "`read_document` → `web_fetch` requires user confirmation")
 //! lives entirely in the agent's own
 //! [`crate::agents::Agent::requires_confirmation`] impl; this
@@ -97,8 +97,8 @@ fn search_loop_stop_message(streak: u32) -> String {
 
 /// Build the synthetic `role: "tool"` content the LLM sees on a
 /// gated refusal. The LLM's default behaviour on a refusal is
-/// to re-issue the call — exactly the vector plan 1791834996882
-/// wants closed — so the wording has to be unambiguous about
+/// to re-issue the call — exactly the vector this gate wants closed
+/// — so the wording has to be unambiguous about
 /// NOT retrying AND NOT continuing the turn. The agent's
 /// `reason` (the same text surfaced to the user on the approval
 /// card) is appended so the LLM can quote it back if needed.
@@ -201,8 +201,7 @@ const CONTEXT_EXCEEDED_HINTS: &[&str] = &[
     "Or switch to a model with a larger context window.",
 ];
 
-/// Opening fence of the todo re-injection block (plan 1797333400000
-/// phase 2). Doubles as the "already injected" marker the summary
+/// Opening fence of the todo re-injection block. Doubles as the "already injected" marker the summary
 /// funnels check before appending a second copy.
 const TODO_BLOCK_MARKER: &str = "<todo_list source=\"todo_write\">";
 
@@ -212,7 +211,7 @@ const TODO_BLOCK_MARKER: &str = "<todo_list source=\"todo_write\">";
 const TODO_BLOCK_MAX_ITEMS: usize = 10;
 
 /// The fenced block carrying the session's current todo list
-/// (consolidated plan P1-8, plan 1797333400000 phase 2), or `None`
+/// or `None`
 /// when the store is unwired, no session is bound, or the list is
 /// empty/cleared.
 ///
@@ -419,7 +418,7 @@ fn body_messages(body: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// P1-1 (consolidated plan §1.3): the result of one concurrent
+/// the result of one concurrent
 /// dispatch task. The `payload` is the full tool output (`[error] …`
 /// on failure) — the same string the sequential loop streamed and
 /// persisted.
@@ -429,7 +428,7 @@ struct DispatchOutcome {
     duration_ms: u64,
 }
 
-/// P1-1: one classified call of a round. Phase A (sequential, in the
+/// One classified call of a round. Phase A (sequential, in the
 /// model's call order) decides the kind and spawns the dispatches;
 /// phase B/C consume the entries in that same order so the upstream
 /// sees the identical `assistant{tool_calls} + tool{results}`
@@ -485,8 +484,7 @@ enum ImmediateDebug {
     UnknownAgent { suggestions: Vec<String> },
 }
 
-/// Bundled inputs for [`run_tool_loop`] (consolidated plan §1.2
-/// workstream C — P1-7 seams). The tool loop used to take ~29
+/// Bundled inputs for [`run_tool_loop`]. The tool loop used to take ~29
 /// positional parameters, which made the single call site
 /// (`llm::proxy::chat_completions`) easy to mis-order and hard to
 /// read. Grouping them into one documented struct keeps the call site
@@ -526,33 +524,31 @@ pub(crate) struct ToolLoopCtx {
     pub user_id: uuid::Uuid,
     /// Per-user credential resolver for the per-round `UserContext`.
     pub resolver: Option<Arc<dyn SecretSource>>,
-    /// Per-user long-term memory source (plan 1791267136806 §2.2).
+    /// Per-user long-term memory source.
     pub memory_source: Option<Arc<dyn MemorySource>>,
     /// Per-project learned-memory source + the resolved `project_key`
-    /// (consolidated plan §2.2 PM1), attached to every per-round
+    /// , attached to every per-round
     /// `UserContext` so the `project_memory_*` / `project_recall` agents
     /// can run. `None` source = killed; `None` key = no sandbox attached
     /// / memory off — the agents then fail closed.
     pub project_memory_source: Option<Arc<dyn nagent_agents::agents::ProjectMemorySource>>,
     pub project_key: Option<String>,
-    /// Per-user skills source (plan 1796053196518 phase 2).
+    /// Per-user skills source.
     pub skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
-    /// Persistent reminder store + in-memory timer source (consolidated
-    /// plan §3.1 L1), attached to every per-round `UserContext` so the
+    /// Persistent reminder store + in-memory timer source, attached to
+    /// every per-round `UserContext` so the
     /// `reminder_*` / `timer_*` agents can run. `None` when
     /// `[reminders].enabled = false` or no auth DB — the agents then
     /// fail closed.
     pub reminder_source: Option<Arc<dyn nagent_agents::agents::ReminderSource>>,
     pub timer_source: Option<Arc<dyn nagent_agents::agents::TimerSource>>,
-    /// Per-request subtask LLM runner (consolidated plan §3.5 X10 /
-    /// §2.1 H6): the `task_spawn` agent's nested loop completes
+    /// Per-request subtask LLM runner: the `task_spawn` agent's nested loop completes
     /// against the caller's resolved upstream. Attached to every
     /// per-round `UserContext`; `None` would make the agent fail
     /// closed (never expected on this path — the proxy always builds
     /// one after provider resolution).
     pub subtask_llm: Option<Arc<dyn nagent_agents::agents::SubtaskLlmSource>>,
-    /// Process-shared in-memory todo store (consolidated plan P1-8,
-    /// plan 1797333400000). Read after every compaction funnel to
+    /// Process-shared in-memory todo store. Read after every compaction funnel to
     /// re-inject the session's current checklist (the model's
     /// bounded "where was I" signal); the `todo_write` agent holds
     /// the same `Arc`.
@@ -567,25 +563,25 @@ pub(crate) struct ToolLoopCtx {
     pub discovered_tools: Option<DiscoveredTools>,
     /// Active dev sandbox for this request (resolved server-side).
     pub sandbox: Option<SandboxAttachment>,
-    /// H7 (consolidated plan §2.1 / P0-2): the `[sandboxes]` verify
+    /// the `[sandboxes]` verify
     /// command run after a write round in a sandbox session, fed back
     /// as a bounded observation (max 1 auto-run per turn). `None` when
     /// the hook is off or no sandbox is attached.
     pub verify_command: Option<String>,
     /// Chat-session worktree lifecycle for the `local_git_worktree`
-    /// tool (plan 1797899000000 W1 phase 2). `None` when `[sandboxes]`
+    /// tool. `None` when `[sandboxes]`
     /// is off or no auth DB is wired — the tool then fails closed.
     pub chat_worktrees: Option<Arc<dyn nagent_agents::agents::ChatWorktreeSource>>,
-    /// Spec-first-loop document source for the `spec_write` tool
-    /// (plan 1797495944528, HL6). `None` when `[specs]` is off or the
+    /// Spec-first-loop document source for the `spec_write` tool.
+    /// `None` when `[specs]` is off or the
     /// sandboxes/auth subsystems are off — the tool fails closed.
     pub specs: Option<Arc<dyn nagent_agents::agents::SpecSource>>,
-    /// Plan/Act mode (plan 1797985400000 H4): when true the tool
+    /// Plan/Act mode: when true the tool
     /// surface is filtered to `PLAN_MODE_TOOLS` on every round and
     /// dispatch rejects anything outside that set with a tool error.
     pub plan_mode: bool,
     /// Sandbox root whose chat worktree (of `chat_session_id`) is
-    /// checkpointed before each write round (plan 1797985400000 H3).
+    /// checkpointed before each write round.
     /// `None` when the session owns no worktree or no sandbox is
     /// attached — no checkpoints, no restore points.
     pub checkpoint_root: Option<std::path::PathBuf>,
@@ -595,8 +591,7 @@ pub(crate) struct ToolLoopCtx {
     pub chat_messages: Option<nagent_db::chat_messages::ScopedChatMessages>,
     /// Scoped chat-tool-events writer for the persisted tool trace.
     pub chat_tool_events: Option<nagent_db::chat_tool_events::ScopedChatToolEvents>,
-    /// Scoped compaction-summary store (consolidated plan §1.3 P0-1,
-    /// migration `0042`). Every compaction funnel persists its raw
+    /// Scoped compaction-summary store (migration 0042). Every compaction funnel persists its raw
     /// summary + covered-through marker here so the next turn's
     /// rebuild starts from the summary instead of re-summarizing the
     /// ever-growing older set from raw. `None` when no auth DB is
@@ -682,7 +677,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
     // loop correct even when a future caller hands it an unadapted
     // body.
     adapt_request_body(&mut body, &llm_cfg);
-    // Plan/Act mode (plan 1797985400000 H4): round 0's body arrives
+    // Plan/Act mode: round 0's body arrives
     // already filtered by the proxy; rounds 1+ are filtered right
     // after the rebuild below.
     if plan_mode {
@@ -692,7 +687,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
     let mut auto_continue_count: u32 = 0;
     let mut search_only_streak: u32 = 0;
     let mut search_blocked = false;
-    // H7 (consolidated plan §2.1 / P0-2): the post-write verify hook
+    // the post-write verify hook
     // auto-runs at most once per turn (the "write batch" budget) so a
     // looping write never spawns an endless verify cascade.
     let mut verify_auto_run = false;
@@ -728,8 +723,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
     let mut round_tool_calls: Vec<Vec<String>> = Vec::new();
     // `delta.reasoning` trace of every round of this turn, in order —
     // persisted with the assistant message so a reload keeps the
-    // reasoning pill for reasoning-channel models (plan 1797985400000
-    // R1-c). Narration-in-content models fill the same column from
+    // reasoning pill for reasoning-channel models. Narration-in-content models fill the same column from
     // `round_texts`; the two are concatenated when both exist.
     let mut reasoning_trace = String::new();
     info!(
@@ -740,7 +734,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         let stream = match current_stream.take() {
             Some(s) => s,
             _ => {
-                // Plan 1791317253718: before the next round's
+                // before the next round's
                 // outgoing body leaves the proxy, rebuild `tools=[]`
                 // so the router pre-selection + the discovered
                 // schema list stay authoritative. We fold in the
@@ -761,14 +755,14 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     search_blocked,
                     pinned,
                 );
-                // Plan/Act mode (plan 1797985400000 H4): the rebuild
+                // Plan/Act mode: the rebuild
                 // may re-admit write tools (history names, client
                 // tools) — re-apply the read-only filter every round.
                 if plan_mode {
                     filter_tools_for_plan_mode(&mut body);
                 }
 
-                // Plan 1796220971384 phase 3: anthropic providers need the
+                // anthropic providers need the
                 // OpenAI-shaped body translated to `/v1/messages` on every
                 // round the loop opens itself.
                 let wire_body = match crate::llm::anthropic::wire_format(&llm_cfg) {
@@ -853,7 +847,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                                 && let Some(rewritten) = compacted_messages(
                                     &messages,
                                     budget,
-                                    // Plan 1797333400000 phase 2:
+                                    //
                                     // re-inject the session's todo
                                     // list into the summary so the
                                     // model never loses its working
@@ -871,7 +865,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             {
                                 body["messages"] = Value::Array(rewritten);
                                 compactions_this_turn += 1;
-                                // P0-1 (consolidated plan §1.3): persist
+                                // persist
                                 // the raw summary + covered-through marker
                                 // so the next turn's rebuild starts from
                                 // the summary. Best effort — a failure
@@ -944,7 +938,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             }
         };
 
-        // Plan 1796156438437: per-round debug event — the exact
+        // per-round debug event — the exact
         // `tools=[]` names sent upstream on this round plus the BM25
         // pre-selection with scores. This is the primary signal for
         // "was the tool even offered to the model" analysis.
@@ -1034,7 +1028,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 .await;
         }
 
-        // Plan 1796156438437: what the upstream produced this round —
+        // what the upstream produced this round —
         // finish_reason, reasoning size, assistant text and every
         // tool_call with its (redacted) arguments.
         if let Some(dbg) = &tool_debug_log {
@@ -1111,7 +1105,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 && let Some(rewritten) = compacted_messages(
                     &messages,
                     budget,
-                    // Plan 1797333400000 phase 2: re-inject the
+                    // re-inject the
                     // session's todo list into the summary (this also
                     // covers the manual `/compact` path — the session
                     // flag forces the compaction through this same
@@ -1125,7 +1119,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             {
                 body["messages"] = Value::Array(rewritten);
                 compactions_this_turn += 1;
-                // P0-1 (consolidated plan §1.3): persist the raw
+                // persist the raw
                 // summary + covered-through marker (migration 0042) so
                 // the next turn's rebuild starts from the summary —
                 // the per-turn summarize cost stops growing with the
@@ -1307,7 +1301,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     ]),
                 );
             }
-            // Plan 1796922474025 phase 1: persist the final
+            // persist the final
             // assistant message server-side before closing the
             // stream. The loop runs in a detached task, so this
             // write lands even if the browser already disconnected.
@@ -1448,7 +1442,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 })
             }).collect::<Vec<_>>(),
         });
-        // L7 (consolidated plan §1.3 / P1-4): capture this round's
+        // capture this round's
         // tool_calls + narration BEFORE `assistant_entry` is moved into
         // `messages`, so the persistence below writes them next to the
         // results (`chat_tool_events`). A server-side rebuild can then
@@ -1481,7 +1475,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             }
         }
 
-        // Plan 1797985400000 H3: checkpoint the chat worktree before
+        // checkpoint the chat worktree before
         // each round that dispatches a write tool, so the session
         // always keeps a known-good restore point (the Sandboxes tab
         // lists + restores them). Best effort: a failed checkpoint
@@ -1516,13 +1510,13 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             }
         }
 
-        // H7 (consolidated plan §2.1 / P0-2): track whether a write
+        // track whether a write
         // tool actually ran AND succeeded this round, so the
         // post-dispatch verify hook fires only on a real write — a
         // gated / refused / errored write does not trigger it.
         let mut write_ran = false;
 
-        // P1-1 (consolidated plan §1.3): a round's independent tool
+        // a round's independent tool
         // calls run CONCURRENTLY. Classification stays sequential and
         // in the model's call order — it preserves the permission
         // ladder (the first gated call parks the round; N5: every call
@@ -1552,7 +1546,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         // `for_tests` and let the session-scoped agents
         // surface a clear tool error.
         //
-        // The `memory_source` (plan 1791267136806, §7.6) is
+        // The `memory_source`  is
         // attached via `for_chat_session_with_memories` whenever
         // the operator compiled the `memory-agent` feature AND
         // `LLM_ALLOW_USER_MEMORY=true`. When the source is
@@ -1575,37 +1569,37 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 }
                 (None, _) => UserContext::for_tests(user_id, services),
             };
-            // Plan 1796053196518 phase 2: attach the per-user skills
+            // attach the per-user skills
             // source (same pattern as `set_sandbox` below).
             ctx.set_skills(skill_source.clone());
-            // Consolidated plan §2.2 PM1: attach the per-project
+            // attach the per-project
             // learned-memory source + the resolved `project_key` (same
             // pattern as `set_skills`). `None` / `None` when the
             // subsystem is killed or no sandbox is attached — the
             // project-memory agents then fail closed.
             ctx.set_project_memories(project_memory_source.clone(), project_key.clone());
-            // Consolidated plan §3.1 L1: attach the reminder / timer
+            // attach the reminder / timer
             // sources (same pattern as `set_skills`). `None` when the
             // subsystem is off — the `reminder_*` / `timer_*` agents
             // then fail closed.
             ctx.set_reminders(reminder_source.clone());
             ctx.set_timers(timer_source.clone());
-            // Consolidated plan §3.5 X10 / §2.1 H6: attach the
+            // attach the
             // subtask LLM runner so a dispatched `task_spawn` can run
             // its nested loop against the caller's resolved upstream.
             ctx.set_subtask_llm(subtask_llm.clone());
-            // Plan 1796759253278: attach the active dev sandbox (if
+            // attach the active dev sandbox (if
             // any) so the `local_*` tools confine to it and apply
             // the write/exec capability + quota gates.
             if let Some(sb) = &sandbox {
                 ctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
             }
-            // Plan 1797899000000 W1 phase 2: attach the chat-session
+            // attach the chat-session
             // worktree lifecycle (if wired) so `local_git_worktree`
             // can create / list / remove the session's worktree
             // through the server-side service.
             ctx.set_chat_worktrees(chat_worktrees.clone());
-            // Plan 1797495944528 (HL6): attach the spec-first-loop
+            // attach the spec-first-loop
             // source (if wired) so `spec_write` writes the session's
             // spec document through the server-side service.
             ctx.set_specs(specs.clone());
@@ -1638,7 +1632,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     continue;
                 }
             };
-            // Plan/Act mode (plan 1797985400000 H4): Plan mode is
+            // Plan/Act mode: Plan mode is
             // read-only — a call outside the read-only set is answered
             // with a tool error so the model can recover (keep
             // planning, or ask the user to switch to Act) instead of
@@ -1671,7 +1665,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
 
             let args_value: Value = serde_json::from_str(&tc.arguments).unwrap_or(Value::Null);
 
-            // Plan 1796156438437: one `tool_dispatch` event per call the
+            // one `tool_dispatch` event per call the
             // LLM emitted (arguments redacted + truncated by the sink).
             if let Some(dbg) = &tool_debug_log {
                 dbg.event(
@@ -1727,7 +1721,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             // (`web_fetch` after `read_document`) see the right
             // history and refused calls don't pollute it. The previous
             // same-tool `was_invoked(self.name())` shortcut used by the
-            // two-step pattern is gone (plan 1791834996882).
+            // two-step pattern is gone.
             let ctx = build_round_ctx();
 
             // Session-wide override short-circuit: if the user
@@ -1743,9 +1737,9 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             // [`Agent::allow_session_override`] (default `true`).
             // `email_send` overrides to `false` so the always-ask
             // pin survives a session-wide "Toujours pour cette
-            // session" click (plan 1791834996882, §1).
+            // session" click.
             //
-            // Plan 1796470390095: the persisted "Toujours autoriser"
+            // the persisted "Toujours autoriser"
             // grant is a second, independent bypass source. It is
             // gated by [`Agent::allow_permanent_override`] (default
             // `true`; `email_send` and destructive MCP tools opt
@@ -1770,12 +1764,12 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                         if let nagent_agents::ConfirmationDecision::NeedsConfirmation { reason } =
                             decision
                         {
-                            // P1-1: the round parks on this call — the
+                            // The round parks on this call — the
                             // calls before it already ran concurrently
                             // (their results are emitted, in order, by
                             // phase B/C before the approval card) and
                             // every call after it is dropped (N5 /
-                            // P0-1: `decision: "dropped"` rows + the
+                            // `decision: "dropped"` rows + the
                             // dropped list on the card, plan
                             // 1791834996882). The park itself — pending
                             // entry, approval card, `round_paused`,
@@ -1788,7 +1782,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                                     name: name.clone(),
                                     args: args_value,
                                     reason,
-                                    // Plan 1796470390095: whether the
+                                    // whether the
                                     // "Toujours autoriser" button is
                                     // available for this tool (pinned
                                     // tools like `email_send` opt out
@@ -1800,7 +1794,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             break;
                         }
                     }
-                    // P1-1: the dispatch runs concurrently with the
+                    // The dispatch runs concurrently with the
                     // round's other independent calls. The task owns
                     // the context + the args; the result is collected
                     // in call order by phase B/C. A panicking agent
@@ -1815,7 +1809,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                         let dispatch_started = std::time::Instant::now();
                         let result = agent.invoke(&ctx, args_value).await;
                         let dispatch_ms = dispatch_started.elapsed().as_millis() as u64;
-                        // Plan 4.C: record the invocation only when we
+                        // record the invocation only when we
                         // actually dispatch — the per-task context
                         // carries the audit trail (cross-tool gates
                         // inspect `ctx.was_invoked(...)`). Refused
@@ -1889,7 +1883,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             }
         }
 
-        // P1-1 phase B/C: collect the concurrent dispatches, then emit
+        // Phase B/C: collect the concurrent dispatches, then emit
         // every wire frame, persisted row and conversation message in
         // the model's ORIGINAL call order — the upstream sees the same
         // `assistant{tool_calls} + tool{results}` sequence as the
@@ -1903,7 +1897,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     payload,
                     debug,
                 } => {
-                    // Plan 1796156438437: the debug events of the two
+                    // the debug events of the two
                     // immediate-error paths (search-loop block, stale
                     // name), emitted alongside the result frame.
                     match debug {
@@ -1926,7 +1920,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             }
                         }
                         Some(ImmediateDebug::UnknownAgent { suggestions }) => {
-                            // Plan 1796156438437: the stale-name case is
+                            // the stale-name case is
                             // one of the key routing symptoms — log the
                             // called name and the suggestions sent back.
                             if let Some(dbg) = &tool_debug_log {
@@ -1977,7 +1971,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     search_query,
                     search_top_k,
                 } => {
-                    // P1-1: a panicking dispatch task degrades to a
+                    // A panicking dispatch task degrades to a
                     // tool error — the round continues with the other
                     // results instead of aborting the stream (the task
                     // boundary is the isolation point).
@@ -2006,7 +2000,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             }
                         }
                     };
-                    // Plan 1796156438437: `tool_result` (ok, duration,
+                    // `tool_result` (ok, duration,
                     // redacted payload) plus a dedicated `search_tools`
                     // event carrying the query, top_k and returned hits.
                     if let Some(dbg) = &tool_debug_log {
@@ -2080,13 +2074,13 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                         "tool_call_id": call.id,
                         "content": llm_content,
                     }));
-                    // H7 (P0-2): a write tool that actually ran +
+                    // A write tool that actually ran +
                     // succeeded marks the round as a write batch, which
                     // arms the post-dispatch verify hook below.
                     if ok && crate::sandboxes::checkpoints::WRITE_TOOLS.contains(&name.as_str()) {
                         write_ran = true;
                     }
-                    // Plan 1791317253718: record every successfully
+                    // record every successfully
                     // dispatched agent into the per-session discovered
                     // store so the next round's `tools=[]` keeps the
                     // schema live. The meta-agent (`search_tools`)
@@ -2140,7 +2134,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     // `chat_tool_events` so the UI re-renders them on
                     // reload, and surface the list on the approval card
                     // so the user knows they did not run (no longer
-                    // dropped silently, plan 1791834996882).
+                    // dropped silently).
                     warn!(
                         agent = %name,
                         id = %call.id,
@@ -2253,7 +2247,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             }
         }
 
-        // H7 (consolidated plan §2.1 / P0-2): after a round that
+        // after a round that
         // actually wrote, run the configured `[sandboxes]` verify
         // command at most once per turn and feed the result back as a
         // bounded observation so the model can self-correct. The run
@@ -2297,17 +2291,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The "needs confirmation" logic + the allowlist host matcher used
-// to live here as private helpers; both moved into
-// `nagent-agents::agents::web_fetch::WebFetchAgent::requires_confirmation`
-// during plan 4.C so the tool loop is generic and does not need to
-// know any agent by name. The unit tests for those helpers are now
-// colocated with the agent impl (see `crates/nagent-agents/src/agents/
-// web_fetch.rs`).
-
-// ---------------------------------------------------------------------------
-// Per-round `tools=[]` rebuild (plan 1791317253718).
+// Per-round `tools=[]` rebuild.
 //
 // Runs immediately before every tool-loop round that opens a
 // fresh upstream connection. The proxy's round-0 injection
@@ -2333,7 +2317,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
 // - `body["tools"]` is missing (the LLM never asked for any
 //   tool surface — leave it alone so a `curl` caller that
 //   omitted the field stays a passthrough).
-/// Plan-mode enforcement (plan 1797985400000 H4): keep only the
+/// Plan-mode enforcement: keep only the
 /// read-only tools of [`crate::llm::prompt::PLAN_MODE_TOOLS`] in the
 /// request's `tools` array. Client-supplied tools are dropped too —
 /// Plan mode is read-only by definition. Tools without a function name
@@ -2350,7 +2334,7 @@ pub(crate) fn filter_tools_for_plan_mode(body: &mut Value) {
     }
 }
 
-/// H7 (P0-2): format the `local_exec` verify envelope into a bounded,
+/// Format the `local_exec` verify envelope into a bounded,
 /// LLM-facing observation. Pulls the exit code + stdout/stderr out of
 /// the structured envelope; falls back to the raw (already capped)
 /// payload when it cannot be parsed. The result runs through
@@ -2574,10 +2558,10 @@ pub(crate) struct PreSendCompaction {
     pub summarized: bool,
 }
 
-/// Pre-send gate (plan `1797985400000` H1): the client-sent history
-/// can already sit at or above the proactive share of the window
-/// before round 0 — P0-1 caps tool content, not the whole history.
-/// Consolidated plan §1.3 (P0-1): the gate now summarizes through the
+/// Pre-send gate: the client-sent history can already sit at or above
+/// the proactive share of the window before round 0 — the cap covers
+/// tool content, not the whole history. The gate now summarizes through
+/// the
 /// same funnel as the in-loop compactions and persists the summary +
 /// covered-through marker; the shrink-drop (which silently amnesias
 /// the dropped units for the turn) stays the fallback when the
@@ -2649,8 +2633,8 @@ pub(crate) async fn pre_send_shrink(
             summarized: true,
         });
     }
-    // Fallback: the pre-P0-1 shrink-drop. Plan 1797333400000 phase 2:
-    // the drop may have removed the region that carried the last
+    // Fallback: the shrink-drop. The drop may have removed the region
+    // that carried the last
     // `todo_write` result, and this path has no summary message to
     // append to — inject the session's current list as a standalone
     // system message in the head system region instead (it survives
@@ -2830,8 +2814,7 @@ mod tests {
                 {"type": "function", "function": {"name": "local_grep", "parameters": {}}},
                 {"type": "function", "function": {"name": "local_write_file", "parameters": {}}},
                 {"type": "function", "function": {"name": "search_tools", "parameters": {}}},
-                // Consolidated plan P1-8 (decision D5): the session
-                // checklist survives the plan-mode filter.
+                // The session checklist survives the plan-mode filter.
                 {"type": "function", "function": {"name": "todo_write", "parameters": {}}},
                 {"type": "function", "function": {"parameters": {}}},
             ]

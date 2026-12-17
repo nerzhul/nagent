@@ -1,4 +1,4 @@
-//! IMAP/SMTP email agent family (plan 1791566269874).
+//! IMAP/SMTP email agent family.
 //!
 //! v1 ships five LLM-callable agents and two setup-only HTTP probe
 //! endpoints:
@@ -13,7 +13,7 @@
 //! the requested command, and closes the connection. No persistent
 //! state lives on the server. A v2 follow-up can layer a per-user
 //! pool (keyed on `user_id`) without changing the capability trait
-//! or any agent code; see plan §5 for the rationale.
+//! or any agent code.
 //!
 //! ## Hardening
 //!

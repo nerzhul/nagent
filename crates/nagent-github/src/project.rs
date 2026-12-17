@@ -94,8 +94,8 @@ pub fn project_review(r: &Value, max_body_bytes: usize) -> Value {
 
 /// Project one workflow run from the `workflow_runs` array of
 /// `GET /repos/{o}/{r}/actions/runs` (or the workflow-scoped
-/// `/actions/workflows/{id}/runs` variant) — plan 1796022909851
-/// gap G2. Long string fields (`name`, `head_branch`) are capped
+/// `/actions/workflows/{id}/runs` variant). Long string fields
+/// (`name`, `head_branch`) are capped
 /// at `max_body_bytes`.
 pub fn project_workflow_run(r: &Value, max_body_bytes: usize) -> Value {
     json!({
@@ -241,7 +241,6 @@ pub fn login_of(v: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
-// ---------------------------------------------------------------------------
 // Shortcut story-link detection on GitHub payloads.
 //
 // A PR can reference a Shortcut story in its title (`sc-123 …`, legacy
@@ -250,7 +249,6 @@ pub fn login_of(v: &Value) -> Value {
 // extract the candidate story ids and recognise the app's comments;
 // verifying that the PR is actually attached to the story is the
 // caller's job (Shortcut side).
-// ---------------------------------------------------------------------------
 
 /// Byte-level "word char" for token boundaries: alphanumerics and `_`
 /// count as word; `-`, `.`, `/`, `[` … are boundaries, so `sc-123`

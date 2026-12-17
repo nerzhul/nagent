@@ -59,8 +59,8 @@ fn every_descriptor_builds_an_agent_with_matching_id() {
         cfgs.local_fs.allowed_roots = vec![std::env::temp_dir()];
     }
     // The Twelve Data stock descriptor refuses to build without an
-    // operator API key (startup guard, consolidated plan §3.2 P2-3 —
-    // the registry skips it with a warning) — give it a placeholder
+    // operator API key (startup guard — the registry skips it with a
+    // warning) — give it a placeholder
     // key so the id-match check below runs. The refuse-on-empty
     // posture itself is covered by the stock agent's own
     // `missing_key_refuses_registration` test.
@@ -88,7 +88,7 @@ fn every_descriptor_builds_an_agent_with_matching_id() {
             d.id,
             agent.name()
         );
-        // P2-5 stage 1: the descriptor's declared fencing policy
+        // Stage 1: the descriptor's declared fencing policy
         // and the built agent's `untrusted_output()` must never
         // drift. Migrated agents implement the method as
         // `Self::DESCRIPTOR.untrusted_output` (compile-enforced);
@@ -131,8 +131,7 @@ fn local_fs_descriptors_refuse_empty_allowed_roots() {
     }
 }
 
-/// Same fail-closed posture for `local_exec` (plan 1796022909851
-/// gap G1): an empty `allowed_roots` must make the descriptor
+/// Same fail-closed posture for `local_exec`: an empty `allowed_roots` must make the descriptor
 /// refuse to build so the registry never exposes a tool that
 /// could exec outside the sandbox.
 #[cfg(feature = "local-exec-agent")]
@@ -179,7 +178,7 @@ fn descriptor_table_is_nonempty_when_any_feature_is_on() {
     );
 }
 
-/// Plan 1796053196518 phase 2: the `load_skill` / `save_skill`
+/// the `load_skill` / `save_skill`
 /// descriptors register when the `skills-agent` feature is on and
 /// build only while `[skills].enabled` is true
 /// (`SKILLS_ENABLED=false` makes the build refuse so the registry

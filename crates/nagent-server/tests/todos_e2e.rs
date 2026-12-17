@@ -1,6 +1,6 @@
 //! `GET /v1/chat/session/:sid/todos` — the session `todo_write`
 //! checklist snapshot that hydrates the chat todo strip and the
-//! inline checklist cards (consolidated plan P1-8, phase 4).
+//! inline checklist cards.
 //!
 //! Coverage: auth gating, the `(user, session)` binding check (a
 //! foreign session is an indistinguishable 404), the empty-store

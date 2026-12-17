@@ -3,7 +3,7 @@
 //! OIDC/passkey sub-states, LLM client, agent registry, documents
 //! store, per-IP rate limiters) lives in [`app::build_app`]. The
 //! voice pipeline (STT/TTS) is not compiled into this binary — it
-//! runs in `nagent-voice-service` (plan 1791998742957).
+//! runs in `nagent-voice-service`.
 
 use std::net::SocketAddr;
 

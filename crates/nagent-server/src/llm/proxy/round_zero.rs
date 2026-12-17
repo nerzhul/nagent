@@ -10,7 +10,7 @@
 //! returned byte stream for every subsequent round.
 //!
 //! Moved verbatim out of the `chat_completions` handler in the P1-5
-//! decomposition (consolidated plan §1.2 B): no behaviour change.
+//! decomposition: no behaviour change.
 
 use axum::http::StatusCode;
 use serde_json::Value;

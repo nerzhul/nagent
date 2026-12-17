@@ -1,10 +1,5 @@
 import { bpEditorView, bpInspector } from "/static/blueprint-editor-view.js";
 import { nagentFeatures } from "/static/chat/features.js";
-// Benign import cycles: blueprints-view.js imports `blueprintEditor` from
-// this module (and this module imports `blueprintsView` back), and
-// blueprint-run.js forms the same pair with `blueprintRun`. Every
-// cross-module call happens after evaluation (event handlers, async flows),
-// never at module load time.
 import { blueprintsView } from "/static/blueprints-view.js";
 import { blueprintRun } from "/static/blueprint-run.js";
 
@@ -1158,9 +1153,6 @@ export const blueprintEditor = (function () {
     if (type) addNode(type, smartPosition(type));
   });
 
-  // The editor elements live in the app-shell template. As a module this
-  // script evaluates once (on the first shell clone); re-wire on every
-  // app-shell-mounted so a shell re-clone (re-login) gets fresh elements.
   window.addEventListener("app-shell-mounted", () => {
     wire();
     void loadDescriptors();

@@ -1,4 +1,4 @@
-//! Per-project learned-memory subsystem (consolidated plan §2.2 PM1).
+//! Per-project learned-memory subsystem.
 //!
 //! Two sub-modules:
 //! - [`adapter`] — `UserDbProjectMemorySource`, the server-side impl

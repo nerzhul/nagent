@@ -180,7 +180,7 @@ pub struct LoginResponse {
     /// 32-byte OS-RNG value). API clients (no cookie jar) carry
     /// this in the `Authorization: Bearer …` header; browser
     /// clients get the same value via the `Set-Cookie` header.
-    /// Security plan #7: the server only persists the SHA-256 of
+    /// The server only persists the SHA-256 of
     /// this token; a DB leak / log reader no longer yields a
     /// usable session id.
     pub session_token: String,
@@ -288,7 +288,7 @@ pub async fn login_handler(
         .sessions
         .create(user.id, ttl, Some(&ip.to_string()), None)
         .await?;
-    // Security plan #7: pull the plaintext token out of the
+    // Pull the plaintext token out of the
     // SessionRecord exactly once — it is the only moment the
     // token is held in this scope. After this line the token
     // either lives in the cookie, the JSON body, or has been
@@ -302,8 +302,7 @@ pub async fn login_handler(
 
     // The log line includes a 6-byte prefix of the SHA-256 of
     // the token for log correlation without leaking the
-    // plaintext. Security plan #7 explicitly forbids the
-    // plaintext token in logs.
+    // plaintext.
     let token_hash_for_log = crate::auth::session::sha256_of(
         &crate::auth::session::decode_session_token(&session_token)
             .expect("token from create_session must round-trip"),
@@ -338,7 +337,7 @@ pub async fn login_handler(
         created_at: user.created_at,
         csrf_token: session.csrf_token.clone(),
         session_expires_at: session.expires_at,
-        // Security plan #7: the JSON body's `session_token`
+        // The JSON body's `session_token`
         // carries the plaintext (the only thing the client sees);
         // `AuthUser.session_token_hash` carries the SHA-256 (the
         // only thing the server holds) so handlers like

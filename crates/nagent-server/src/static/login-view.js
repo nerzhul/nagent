@@ -1,10 +1,6 @@
 import { ref, watch, nextTick } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 
-// The modal API is created when Vue mounts the component; auth.js reads it
-// through getLoginApi() and injects its submit handler through
-// setLoginSubmitHandler() (auth.js evaluates after this module, so the
-// injection direction keeps the import graph acyclic).
 let loginApi = null;
 let submitHandler = null;
 

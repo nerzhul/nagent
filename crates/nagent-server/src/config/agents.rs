@@ -1,6 +1,6 @@
 //! `agents` — `[agents]` section + per-agent config parsers.
 //!
-//! Config unification (plan 1797412730173): the per-agent runtime
+//! Config unification: the per-agent runtime
 //! structs live in `nagent-agents` as plain data (no TOML/env
 //! knowledge); this module owns the env/TOML/default resolution and
 //! the `parse_*` functions fill those structs directly — no mirror
@@ -76,22 +76,22 @@ pub struct AgentConfig {
     /// the historical `read_document_enabled = true` line is
     /// silently ignored.
     pub read_document: ReadDocumentAgentConfig,
-    /// Knobs for the CalDAV plugin (plan 1790963194218). v1
+    /// Knobs for the CalDAV plugin. v1
     /// exposes three LLM tools (`caldav_list_events`,
     /// `caldav_get_event`, `caldav_create_event`) and a
     /// setup-only HTTP probe endpoint; the field is always
     /// parsed; the actual agents are only registered when the
     /// `caldav-agent` cargo feature is on.
     pub caldav: CalDavAgentConfig,
-    /// Knobs for the X timeline agent (plan 1790695073418). The
+    /// Knobs for the X timeline agent. The
     /// field is always parsed; the actual agent is only
     /// registered when the `x-agent` cargo feature is on.
     pub x_timeline: XTimelineAgentConfig,
-    /// Knobs for the four `memory_*` agents (plan 1791267136806).
+    /// Knobs for the four `memory_*` agents.
     /// The field is always parsed; the actual agents are only
     /// registered when the `memory-agent` cargo feature is on.
     pub memory: MemoryAgentConfig,
-    /// Knobs for the skills subsystem (plan 1796053196518 phase 2).
+    /// Knobs for the skills subsystem.
     /// Not parsed from `[agents]` — the top-level `[skills]` section
     /// is resolved in `Config::from_env_with_toml`, which fills this
     /// field after `AgentConfig::from_env_with_toml` runs (same
@@ -112,23 +112,23 @@ pub struct AgentConfig {
     /// agents are only registered when the `shortcut-agent` cargo
     /// feature is on.
     pub shortcut: ShortcutAgentConfig,
-    /// Knobs for the `local_list_files` / `local_read_file` agents
-    /// (plan 1795894436141 residual §2). The field is always
+    /// Knobs for the `local_list_files` / `local_read_file` agents.
+    /// The field is always
     /// parsed; the actual agents are only registered when the
     /// `local-fs-agent` cargo feature is on AND `allowed_roots` is
     /// non-empty (empty = feature disabled).
     pub local_fs: LocalFsAgentConfig,
-    /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1).
+    /// Knobs for the `local_exec` agent.
     /// Always parsed; the agent is only registered when the
     /// `local-exec-agent` cargo feature is on (part of `all-agents`)
     /// AND `local_fs.allowed_roots` is non-empty (or `[sandboxes]` is
     /// enabled).
     pub local_exec: LocalExecAgentConfig,
-    /// Knobs for the `mcp_*` agents (plan 1796030114001) — remote
+    /// Knobs for the `mcp_*` agents — remote
     /// MCP servers. Always parsed; registration only happens when
     /// the `mcp-agent` cargo feature is on.
     pub mcp: McpAgentConfig,
-    /// Dev-sandbox exec policy (plan 1796759253278). Not parsed from
+    /// Dev-sandbox exec policy. Not parsed from
     /// `[agents]` — the top-level `[sandboxes]` section is not in
     /// scope of `from_env_with_toml` here, so `Config::from_env_with_toml`
     /// fills this field in after resolving `[sandboxes]`.
@@ -201,7 +201,7 @@ impl AgentConfig {
 }
 
 /// Parse the `[agents.memory]` table into the agents-crate
-/// [`MemoryAgentConfig`] (plan 1791267136806).
+/// [`MemoryAgentConfig`].
 ///
 /// The `[agents.memory]` table only exposes `recalled_top_k` — a
 /// single cap that bounds the number of rows the LLM ever sees in
@@ -227,7 +227,7 @@ pub fn parse_memory(
     })
 }
 
-/// Knobs for the skills subsystem (plan 1796053196518 phase 2).
+/// Knobs for the skills subsystem.
 /// Parsed from the top-level `[skills]` section (not `[agents]`);
 /// env vars win over TOML, defaults last.
 ///
@@ -482,7 +482,7 @@ pub fn parse_dictionary(
 }
 
 /// Parse the `[agents.stock]` section into the agents-crate
-/// [`StockAgentConfig`] (Twelve Data, consolidated plan §3.2 P2-3).
+/// [`StockAgentConfig`] (Twelve Data).
 /// The API key is operator-level (env `STOCK_API_KEY` / TOML
 /// `[agents.stock].api_key`), never a per-user vault credential.
 pub fn parse_stock(
@@ -550,7 +550,7 @@ pub fn parse_read_document(
 }
 
 /// Parse the `[agents.caldav]` section into the agents-crate
-/// [`CalDavAgentConfig`] (plan 1790963194218).
+/// [`CalDavAgentConfig`].
 ///
 /// v1 ships three LLM tools — `caldav_list_events`,
 /// `caldav_get_event`, `caldav_create_event` — and a
@@ -591,7 +591,7 @@ pub fn parse_caldav(
 }
 
 /// Parse the `[agents.x_timeline]` section into the agents-crate
-/// [`XTimelineAgentConfig`] (plan 1790695073418).
+/// [`XTimelineAgentConfig`].
 pub fn parse_x_timeline(
     toml: Option<&crate::config::file::TomlXTimelineConfig>,
 ) -> Result<XTimelineAgentConfig, ConfigError> {
@@ -719,7 +719,7 @@ pub fn parse_email(
 }
 
 /// Parse the protocol-level knobs of the `[agents.email]` section
-/// into the agents-crate [`EmailAgentConfig`] (plan 1791566269874).
+/// into the agents-crate [`EmailAgentConfig`].
 ///
 /// `allowlist` posture note: the IMAP allow-list governs *reads* —
 /// what the user is allowed to fetch / search through the LLM —
@@ -790,9 +790,7 @@ fn parse_email_agent(
     })
 }
 
-/// Parse the `[agents.github]` section into [`GithubAgentConfig`]
-/// (plan 1795597719368 + the nine project-analysis tools of plan
-/// 1795894436141 §1).
+/// Parse the `[agents.github]` section into [`GithubAgentConfig`].
 ///
 /// The per-user personal access token is NOT part of this config —
 /// it lives in the per-user vault under the `github` service id.
@@ -883,7 +881,7 @@ pub fn parse_github(
 }
 
 /// Parse the `[agents.local_fs]` section into [`LocalFsAgentConfig`]
-/// (plan 1795894436141 residual §2): the read-only
+/// the read-only
 /// `local_list_files` / `local_read_file` tools plus, behind the
 /// `local-write-agent` cargo feature, the sandboxed
 /// `local_write_file` / `local_edit_file` write tools — all
@@ -953,7 +951,7 @@ pub fn parse_local_fs(
 }
 
 /// Parse the `[agents.local_exec]` section into
-/// [`LocalExecAgentConfig`] (plan 1796022909851 gap G1) — run one
+/// [`LocalExecAgentConfig`]  — run one
 /// allowlisted command (no shell) inside the
 /// `[agents.local_fs].allowed_roots` sandbox.
 ///
@@ -1216,7 +1214,6 @@ mod github_config_tests {
 }
 
 /// Parse the `[agents.shortcut]` section into [`ShortcutAgentConfig`]
-/// (plan 1795597719369).
 ///
 /// The per-user API token is NOT part of this config — it lives in
 /// the per-user vault under the `shortcut` service id. These are the

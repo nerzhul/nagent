@@ -1,5 +1,4 @@
-//! `chat_compactions` repository (consolidated plan §1.3, P0-1:
-//! persisted / incremental context compaction, migration 0042).
+//! `chat_compactions` repository(migration 0042).
 //!
 //! One active row per `(user_id, session_id)`: the latest compaction
 //! summary + the `chat_messages.ordinal` of the last row it covers.

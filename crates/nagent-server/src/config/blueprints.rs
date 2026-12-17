@@ -1,5 +1,4 @@
 //! `blueprints` — `[blueprints]` section: per-user node-graph pipelines
-//! (plan 1796228370881).
 //!
 //! `enabled` is the master switch. When `false`, the
 //! `/api/blueprints*` and `/api/tasks*` routes are not mounted and
@@ -37,14 +36,13 @@ pub struct BlueprintsConfig {
     pub max_concurrent_runs_per_user: usize,
     /// Run history rows kept per blueprint (oldest pruned).
     pub max_runs_per_blueprint: i64,
-    /// Persisted events kept per run (plan 1797854400000, migration
-    /// 0031); once the cap is hit, new events stop being persisted
+    /// Persisted events kept per run (migration 0031); once the cap is hit, new events stop being persisted
     /// (the live SSE channel is unaffected).
     pub max_events_per_run: i64,
     /// Per-artifact body cap (bytes) in `run_artifacts` (same plan).
     pub max_artifact_bytes: usize,
-    /// v2 allowlist of agents callable as `tool.<agent>` graph nodes
-    /// (plan 1796658886857 §4.2 P1-2). Exact names or `prefix_*`
+    /// v2 allowlist of agents callable as `tool.<agent>` graph nodes.
+    /// Exact names or `prefix_*`
     /// wildcards. Default: the read-only sandbox reads, `github_*`,
     /// and the `email_*` / `caldav_*` / `shortcut_*` integration
     /// agents the reference blueprints (e.g. `daily-digest`) are made

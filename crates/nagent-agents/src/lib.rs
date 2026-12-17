@@ -42,8 +42,8 @@ pub mod services;
 // catalogue entry for the Shortcut integration (API token / OAuth
 // pair used by the pure-API stories dashboard and probes), not part
 // of the `shortcut_*` chat agents — it stays available even when
-// `shortcut-agent` is off (plan 1796030114001: MCP is the default
-// Shortcut surface in chat).
+// `shortcut-agent` is off (MCP is the default Shortcut surface in
+// chat).
 pub mod shortcut_service;
 pub mod tools_router;
 #[cfg(feature = "x-agent")]

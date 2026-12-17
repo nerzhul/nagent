@@ -1,5 +1,4 @@
-//! Path sandbox for the `local_fs` agents (plan 1795894436141
-//! residual §2).
+//! Path sandbox for the `local_fs` agents.
 //!
 //! The sandbox is the whole security model of the local-fs tools,
 //! so it is deliberately paranoid and layered:
@@ -104,7 +103,7 @@ impl FsSandbox {
     }
 
     /// A copy of this sandbox with `extra_root` added to the allowed
-    /// roots (plan 1796759253278): the active per-user dev sandbox
+    /// roots: the active per-user dev sandbox
     /// root is unioned in for one request/run. The extra root must
     /// already be canonicalised and confined by the caller (the server
     /// re-canonicalises + checks `base_dir` on every resolve).
@@ -157,7 +156,7 @@ impl FsSandbox {
                 "`root` must not contain `..` components".into(),
             ));
         }
-        // Plan 1796759253278 amendment: no tilde / env-var expansion
+        // no tilde / env-var expansion
         // exists anywhere in the pipeline (Rust paths never expand
         // `~`; exec is shell-less), so a `~` or `$…` in `root` can
         // only be an attempt at one — refuse explicitly instead of
@@ -309,7 +308,7 @@ fn validate_relative_path(path_arg: &str) -> Result<(), AgentError> {
     for c in p.components() {
         match c {
             Component::Normal(name) => {
-                // Plan 1796759253278 amendment: refuse `~…` and
+                // refuse `~…` and
                 // `$…` components explicitly. No expansion happens
                 // (no shell, Rust never expands `~`), so these can
                 // only be literal names — refused to make the
@@ -477,7 +476,7 @@ mod tests {
 
     #[test]
     fn relative_path_validation_refuses_tilde_and_dollar_components() {
-        // Plan 1796759253278 amendment: no tilde/env expansion exists
+        // no tilde/env expansion exists
         // anywhere (Rust never expands `~`, exec is shell-less), so
         // `~…` / `$…` components are refused explicitly instead of
         // being confined as literal directory names.

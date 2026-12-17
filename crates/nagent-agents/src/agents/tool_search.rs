@@ -6,7 +6,7 @@
 //! (see [`crate::tools_router`]); the response is a JSON
 //! payload the LLM can use to plan its next round. The payload
 //! also carries the caller's BM25-matching enabled skills
-//! (plan 1796053196518 phase 3) so a skill hidden by the
+//! so a skill hidden by the
 //! injected block's cap is still discoverable via `load_skill`.
 //!
 //! Contract:
@@ -34,13 +34,7 @@ use crate::agents::{Agent, AgentError, ConfirmationDecision, UserContext};
 use crate::config::ToolSearchAgentConfig;
 use crate::tools_router::{SEARCH_TOOLS_NAME, ToolsRouter};
 
-/// Stable wire name for the meta-tool. Re-exported so other
-/// crates reach the agent's file via the `SEARCH_TOOLS_NAME`
-/// constant without having to import the router module.
-pub use crate::tools_router::SEARCH_TOOLS_NAME as SEARCH_TOOLS_AGENT_NAME;
-
-/// Default `top_k` when the LLM does not pass one. Matches the
-/// value in the plan.
+/// Default `top_k` when the LLM does not pass one.
 const DEFAULT_TOP_K: usize = 5;
 /// Hard cap on `top_k` so a chatty model cannot request the
 /// entire registry.
@@ -200,7 +194,7 @@ impl Agent for ToolSearchAgent {
         // Walk the BM25 index. `top_k` is already validated
         // (1..=MAX) so the cap can never be `0`.
         let hits = router.search(&req.query, req.top_k);
-        // Phase 3 of plan 1796053196518: the injected skills
+        // the injected skills
         // block is capped, so `search_tools` also surfaces the
         // caller's enabled skills matching the query — the model
         // then pulls the full body with `load_skill`.

@@ -1,12 +1,8 @@
-//! Provider-facing, DB-free LLM primitives (consolidated plan §1.2
-//! workstream B — P1-7 seams, finished by P1-5).
+//! Provider-facing, DB-free LLM primitives.
 //!
 //! This crate holds the LLM modules that carry no `AppState` /
 //! database / agent-registry dependencies, so they can be reused and
-//! reasoned about behind a clean boundary. The P1-5 increment moved
-//! the provider-wire surface (`provider`, `anthropic`, `client`,
-//! `context_window`, `privacy`, the clean half of `prompt`, and the
-//! configuration types) out of `nagent-server/src/llm`.
+//! reasoned about behind a clean boundary.
 //!
 //! ## Layering rule
 //!

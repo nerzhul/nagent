@@ -15,7 +15,6 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::error::Error;
-use crate::migrate::MigrationStatus;
 use crate::pool::AnyPool;
 use crate::types::DocumentRow;
 
@@ -168,20 +167,6 @@ impl Documents {
             Documents::Postgres(s) => s.delete_row_by_id(id).await,
         }
     }
-
-    /// Migration status for the `uploaded_documents` table. Used
-    /// by `boot::ensure_documents_table` to surface a clear error
-    /// when the operator ran a partial boot.
-    pub async fn migration_status(&self) -> Result<MigrationStatus, DocumentError> {
-        match self {
-            Documents::Sqlite(s) => {
-                Ok(crate::migrate::status(&AnyPool::Sqlite(s.pool.clone())).await?)
-            }
-            Documents::Postgres(s) => {
-                Ok(crate::migrate::status(&AnyPool::Postgres(s.pool.clone())).await?)
-            }
-        }
-    }
 }
 
 /// Per-user scoped view over [`Documents`]. The `user_id` is
@@ -303,7 +288,7 @@ impl ScopedDocuments {
     /// HTTP handler can unlink the encrypted per-page directory in
     /// the same atomic step. Mirrors [`Self::delete`] and is the
     /// preferred entry point for the `/v1/documents/{id}` DELETE
-    /// route since plan 1791384190579.
+    /// route.
     pub async fn delete_with_pages_dir(
         &self,
         id: Uuid,

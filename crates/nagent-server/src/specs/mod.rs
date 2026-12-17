@@ -1,5 +1,4 @@
-//! The spec-first loop (plan 1797495944528, HL6 / P1-6 consolidated
-//! §2.7, migration `0048`).
+//! The spec-first loop (migration 0048).
 //!
 //! Intake produces a spec document in the attached sandbox
 //! (`.nagent/specs/<id>.md` inside the chat session's worktree —
@@ -7,7 +6,7 @@
 //! human gate** and the chat auto-switches to Plan mode at each step
 //! (driven by the `SpecStage` push event).
 //!
-//! Division of labour (see the plan §3.1 for the full rationale):
+//! Division of labour (see the for the full rationale):
 //! the **worktree file** owns the content and the git history; the
 //! **DB row** owns the lifecycle — stage machine, ownership and gates.
 //! The gates cannot live in the document: in Apply mode the model can

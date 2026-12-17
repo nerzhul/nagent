@@ -1,5 +1,4 @@
-//! Three `project_memory_*` chat agents (consolidated plan §2.2 PM1 —
-//! per-project learned memory).
+//! Three `project_memory_*` chat agents (per-project learned memory).
 //!
 //! - `project_memory_store` — persist one fact / gotcha / decision the
 //!   agent learned about the **attached project** (the sandbox's repo).
@@ -51,13 +50,12 @@ fn project_key_unavailable() -> AgentError {
     )
 }
 
-/// The `kind` values `project_memory_store` accepts (plan §2.2 PM1 —
-/// the first three mirror Kilo's project / environment / corrections
+/// The `kind` values `project_memory_store` accepts (the first three
+/// mirror Kilo's project / environment / corrections
 /// files, `digest` is reserved for PM2 session digests).
 const PROJECT_MEMORY_KINDS: &[&str] = &["fact", "gotcha", "decision", "digest"];
 
-/// Hard cap on the rows `project_recall` returns (plan §2.2 PM1:
-/// "capped at 50").
+/// Hard cap on the rows `project_recall` returns.
 pub const PROJECT_RECALL_MAX: usize = 50;
 
 /// High-confidence secret markers. A memory write whose content
@@ -185,7 +183,7 @@ impl Agent for ProjectMemoryStoreAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Plan §2.2 PM1: `Allow`. The write is reversible through
+        // `Allow`. The write is reversible through
         // `project_memory_forget` and guarded by the redaction scan
         // above, so it does not need an approval card.
         ConfirmationDecision::Allow
@@ -197,7 +195,7 @@ impl Agent for ProjectMemoryStoreAgent {
             .project_memories()
             .ok_or_else(|| source_unavailable(ctx))?;
         let project_key = ctx.project_key().ok_or_else(project_key_unavailable)?;
-        // Redaction scan (AGENTS.md §6 + plan §2.2 PM1): refuse to
+        // Redaction scan (AGENTS.md §6): refuse to
         // store anything that looks like a secret. The error names the
         // detector, never the matched value.
         if let Some(kind) = detect_secret_kind(&req.content) {
@@ -306,7 +304,7 @@ impl Agent for ProjectRecallAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Plan §2.2 PM1: read-only, `Allow`.
+        // read-only, `Allow`.
         ConfirmationDecision::Allow
     }
 
@@ -413,7 +411,7 @@ impl Agent for ProjectMemoryForgetAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Plan §2.2 PM1: destructive in the UX sense (the entry
+        // destructive in the UX sense (the entry
         // disappears and `project_memory_store` would have to
         // re-learn it), so the user sees an "are you sure?" bubble.
         ConfirmationDecision::NeedsConfirmation {

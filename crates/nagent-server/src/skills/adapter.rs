@@ -1,6 +1,5 @@
 //! `UserDbSkillSource` — server-side adapter that turns a
 //! `nagent_db::Db` into a `nagent_agents::agents::SkillSource`
-//! (plan 1796053196518 phase 2).
 //!
 //! Skills are plaintext user-authored markdown (not a credential,
 //! AGENTS.md §6), so no encryption key is needed — unlike

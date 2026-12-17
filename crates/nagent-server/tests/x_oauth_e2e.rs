@@ -1,5 +1,4 @@
 //! End-to-end test for the X OAuth + `x_timeline` integration
-//! (plan 1790695073418).
 //!
 //! Focused on the cross-cutting concerns that the unit tests
 //! in `nagent-agents` and the `oauth::x` lib tests cannot
@@ -101,7 +100,7 @@ fn x_account_service_def_is_registered_when_feature_on() {
 
 #[test]
 fn x_timeline_descriptor_is_in_table_when_feature_on() {
-    // Plan 1790695073418: `x_timeline` must appear in the static
+    // `x_timeline` must appear in the static
     // `AGENT_DESCRIPTORS` slice when the `x-agent` cargo feature
     // is on. The id matches `XTimelineAgent::name()`.
     let mut found = false;

@@ -54,7 +54,7 @@ pub async fn me_handler(axum::Extension(user): axum::Extension<AuthUser>) -> Jso
 /// "no user-supplied value" / "fall back to the proxy default".
 ///
 /// `memory_enabled` is the opt-in flag for the LLM-driven
-/// long-term memory subsystem (plan 1791267136806, §1.6). Defaults
+/// long-term memory subsystem. Defaults
 /// to `false`; flipping it on in Settings → Memory reveals the
 /// "Stored memories" list and tells the LLM it may call
 /// `memory_store` proactively.
@@ -109,7 +109,7 @@ pub struct PutPreferencesBody {
     pub temperature: Option<f32>,
     #[serde(default)]
     pub memory_enabled: Option<bool>,
-    /// Plan 1796759253278: per-user dev-sandbox capability knobs.
+    /// per-user dev-sandbox capability knobs.
     /// `null`/missing stores NULL = "no opinion" (the operator's
     /// `[sandboxes].write_enabled` / `exec_enabled` lock, or the
     /// `true` default, decides).
@@ -326,7 +326,7 @@ pub async fn export_settings_handler(
         }
     }
 
-    // Blueprints + tasks (plan 1796228370881; replaced saved prompts).
+    // Blueprints + tasks.
     let bp_rows = store.for_user(user.id).blueprints().list().await?;
     let blueprints: Vec<serde_json::Value> = bp_rows
         .iter()
@@ -366,7 +366,7 @@ pub async fn export_settings_handler(
         })
         .collect();
 
-    // Autonomy objects (plan 1797490828000, P1-4): schedules, webhook
+    // Autonomy objects: schedules, webhook
     // bindings and monitors reference tasks by name. They carry no
     // secrets — policy fields and identifiers only — so they ride the
     // same password-gated export as everything else. `sandbox_id` is
@@ -494,8 +494,7 @@ pub async fn logout_handler(
 
 #[cfg(test)]
 mod tests {
-    //! Regression tests for security plan #1 ("logout does not revoke
-    //! the session"). The pre-fix bug: `logout_handler` called
+    //! Regression tests. The pre-fix bug: `logout_handler` called
     //! `delete_session(user.id)` instead of
     //! `delete_session(user.session_token_hash)`, so the SQL `DELETE FROM
     //! sessions WHERE id = ?` matched zero rows and the stolen
@@ -774,8 +773,6 @@ mod tests {
         );
     }
 
-    // ---- /api/me/preferences ----------------------------------------------
-    //
     // The HTTP handlers for `/api/me/preferences` are thin wrappers
     // over `AuthStore::get_user_preferences` /
     // `upsert_user_preferences` — they unwrap the auth store off

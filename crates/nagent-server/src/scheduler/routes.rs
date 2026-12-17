@@ -1,4 +1,4 @@
-//! HTTP surface of the scheduler subsystem (plan 1796658886857 Axis 3):
+//! HTTP surface of the scheduler subsystem:
 //!
 //! - `GET /api/schedules` — every schedule of the caller, joined with
 //!   its task name

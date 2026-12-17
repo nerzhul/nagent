@@ -1,4 +1,4 @@
-//! End-to-end test for the Shortcut plugin (plan 1795597719369).
+//! End-to-end test for the Shortcut plugin.
 //!
 //! Focused on the cross-cutting concerns the unit tests in
 //! `nagent-agents` cannot exercise:
@@ -72,11 +72,9 @@ async fn temp_store() -> nagent_db::Db {
     store
 }
 
-// ---------------------------------------------------------------------------
 // Loopback Shortcut API fixture (hand-rolled HTTP/1.1 over TCP; the
 // workspace has no wiremock dep, and `Connection: close` makes
 // reqwest open a fresh connection per request).
-// ---------------------------------------------------------------------------
 
 struct Fixture {
     addr: std::net::SocketAddr,
@@ -1648,12 +1646,10 @@ async fn probe_teams_lists_workspace_teams_without_vault() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // OAuth auth mode: a vault `access_token` row must be sent as
 // `Authorization: Bearer …` (not `Shortcut-Token`), and the probes
 // accept `access_token` in the body. The classic `api_token` path
 // above keeps working unchanged (fallback).
-// ---------------------------------------------------------------------------
 
 const TEST_OAUTH_TOKEN: &str = "oauth_access_token_e2e_xyz";
 

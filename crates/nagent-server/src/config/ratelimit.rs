@@ -1,7 +1,7 @@
 //! `ratelimit` — per-IP rate-limit knobs (`[server.rate_limits]`).
 //!
 //! Only the LLM proxy bucket lives here now — the STT bucket moved to
-//! `nagent-voice-service` with the voice split (plan 1791998742957).
+//! `nagent-voice-service` with the voice split.
 //!
 //! See [`crate::rate_limit`] for the implementation.
 
@@ -15,8 +15,7 @@ pub struct RateLimitConfig {
     /// to `/v1/chat/completions` and `/v1/models`.
     pub llm_per_min: u32,
     /// Maximum inbound webhook deliveries per source IP per minute.
-    /// Applied to `POST /api/webhooks/:source` (plan 1796658886857
-    /// Axis 3 §3.4 item 1).
+    /// Applied to `POST /api/webhooks/:source`.
     pub webhooks_per_min: u32,
 }
 

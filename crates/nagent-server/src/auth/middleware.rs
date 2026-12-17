@@ -37,7 +37,7 @@ pub async fn extract_auth_user(
     let Some(extracted) = session::extract_session_token(headers, state.cfg.cookie_name()) else {
         return Ok(None);
     };
-    // Security plan #7: hash the plaintext token here and never
+    // Hash the plaintext token here and never
     // let it cross this function boundary. The DB only ever sees
     // the SHA-256.
     let raw_token = match session::decode_session_token(&extracted.token) {
@@ -63,11 +63,9 @@ pub async fn extract_auth_user(
         created_at: user.created_at,
         csrf_token: session.csrf_token,
         session_expires_at: session.expires_at,
-        // Security plan #7: `AuthUser` no longer carries the
+        // `AuthUser` no longer carries the
         // plaintext token. `logout_handler` deletes by the
-        // SHA-256 of the token (security plan #1 used the UUID
-        // session id, which was plaintext in the DB — see
-        // security plan #7 for the rationale).
+        // SHA-256 of the token.
         session_token_hash: session.token_hash,
         // Drive the CSRF check. `extracted.source` is the
         // credential that *resolved* the session — a junk
@@ -96,7 +94,7 @@ pub async fn extract_auth_user(
 /// clients cannot be tricked into cross-site submissions, so the
 /// check is skipped for them).
 ///
-/// **Security plan #17 fix.** The pre-fix implementation skipped
+/// The pre-fix implementation skipped
 /// CSRF whenever *any* `Authorization: Bearer …` header was
 /// present, even when authentication came from the cookie. An
 /// attacker who could set any header on a cross-origin request
@@ -481,8 +479,8 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK, "bearer must skip CSRF");
     }
 
-    /// Regression for security plan #17. Before the fix,
-    /// `check_csrf` looked at the raw `Authorization` header — any
+    /// Before the fix, `check_csrf` looked at the raw
+    /// `Authorization` header — any
     /// `Bearer …` value (even `"Bearer junk"`) silenced CSRF for a
     /// cookie-authenticated request, letting a cross-origin
     /// attacker bypass the check by adding a junk header. The
@@ -540,7 +538,7 @@ mod tests {
         assert_eq!(
             resp.status(),
             StatusCode::FORBIDDEN,
-            "cookie auth + bogus Bearer header must NOT bypass CSRF (security plan #17)"
+            "cookie auth + bogus Bearer header must NOT bypass CSRF"
         );
 
         // 2. Cookie + correct Bearer header (different session), NO CSRF.

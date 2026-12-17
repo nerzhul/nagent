@@ -22,7 +22,7 @@ impl Passkeys {
     /// returned [`ScopedPasskeys`] does not take a `user_id`
     /// argument on its per-row methods so a handler holding a
     /// scoped view cannot accidentally delete / list another
-    /// user's passkeys (plan 4.A, plan S4).
+    /// user's passkeys.
     ///
     /// Operations that are inherently keyed by `credential_id` or
     /// `passkey_id` (the auth ceremony lookups) stay on the

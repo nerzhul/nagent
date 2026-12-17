@@ -1,5 +1,5 @@
 //! `email_search` agent — run a constrained IMAP `SEARCH` and
-//! return matching summaries. Plan 1791566269874 Phase 4.
+//! return matching summaries.
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -62,7 +62,7 @@ impl Agent for SearchAgent {
          small allow-list of IMAP criteria tokens: `ALL`, `UNSEEN`, `SEEN`, `SUBJECT <text>`, \
          `FROM <text>`, `TO <text>`, `BODY <text>`, `SINCE <date>`, `BEFORE <date>`, \
          `UID <set>`. Free-form Gmail-style queries (`from:alice subject:report`) are \
-         deliberately v2 — see plan 1791566269874 §10 Q4. Returns the matching message \
+         deliberately v2. Returns the matching message \
          summaries, capped at `limit` (default 25, cap 100). Read operations on a third-party \
          service with the user's credentials are gated by the inline approval card."
     }
@@ -108,7 +108,7 @@ impl Agent for SearchAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate (plan 1791834996882). See
+        // Strict per-call gate. See
         // `email_list_inbox::requires_confirmation` for the
         // rationale: the previous two-step pattern is closed,
         // every call must require a fresh user click. The
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn requires_confirmation_is_strict_even_in_same_turn() {
-        // Plan 1791834996882: same-turn re-call shortcut is
+        // same-turn re-call shortcut is
         // closed — both calls must require confirmation.
         let agent = SearchAgent::new(Arc::new(EmailAgentConfig::default()), None, Vec::new());
         let mut ctx = UserContext::for_tests(Uuid::new_v4(), Arc::new(ServiceRegistry::empty()));
@@ -221,7 +221,7 @@ mod tests {
         assert!(
             matches!(d2, ConfirmationDecision::NeedsConfirmation { .. }),
             "second call in the same turn must STILL require \
-             confirmation (plan 1791834996882); got {d2:?}"
+             confirmation; got {d2:?}"
         );
     }
 

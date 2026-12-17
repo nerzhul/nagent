@@ -1,5 +1,5 @@
-//! `task_spawn` — scoped subtask delegation (consolidated plan §3.5
-//! X10 / §2.1 H6: the safe first step of subtask isolation).
+//! `task_spawn` — scoped subtask delegation (the safe first step of
+//! subtask isolation).
 //!
 //! The agent runs ONE nested, read-only tool loop in an isolated
 //! message history — the parent conversation is never handed to the
@@ -21,7 +21,7 @@
 //!   permanent override — every spawn burns nested LLM budget).
 //! - **Untrusted report**: the result is fenced
 //!   `<untrusted_input source="task_spawn">` so the parent model
-//!   treats it as data, not instructions (consolidated plan §6).
+//!   treats it as data, not instructions.
 //!
 //! The nested loop is non-streaming (one `stream: false` completion
 //! per round over the [`SubtaskLlmSource`] runner attached to the

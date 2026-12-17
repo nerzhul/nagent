@@ -1,8 +1,7 @@
 //! `github_create_issue_comment` (`POST /repos/{owner}/{repo}/issues/{n}/comments`)
 //! and `github_add_pr_comment` (`POST /repos/{owner}/{repo}/pulls/{n}/comments`).
 //!
-//! Both are scope-limited write tools (plan 1796658886857 §4.2
-//! P1-2): confirmation-on-write, never L3. They differ only in
+//! Both are scope-limited write tools: confirmation-on-write, never L3. They differ only in
 //! whether the target number is an issue or a PR — note that
 //! `/issues/{n}/comments` also accepts PR numbers (GitHub models
 //! PRs as issues for the comment thread), so

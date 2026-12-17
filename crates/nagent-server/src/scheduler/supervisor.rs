@@ -1,5 +1,4 @@
-//! Boot supervisor for the scheduler subsystem (plan 1796658886857
-//! Axis 3). One loop, started from `app::build_app`, ticks every
+//! Boot supervisor for the scheduler subsystem. One loop, started from `app::build_app`, ticks every
 //! `[scheduler].tick_secs` seconds and claims due schedules from the
 //! DB — the database is the source of truth, so restarts, schedule
 //! edits and multi-process deployments need no in-memory sync.
@@ -156,8 +155,7 @@ pub(crate) async fn launch_task_run(
     permit: tokio::sync::OwnedSemaphorePermit,
 ) -> Result<Uuid, crate::auth::error::AuthError> {
     // Headless runs have no chat session: only the task's own
-    // `sandbox_id` applies (plan 1796759253278 precedence: task >
-    // session > none).
+    // `sandbox_id` applies.
     let resolved = resolve_task_run(store, user_id, bp, task, None).await?;
     let source = if schedule_id.is_some() {
         "schedule"

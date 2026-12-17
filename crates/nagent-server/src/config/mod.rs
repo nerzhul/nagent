@@ -18,7 +18,7 @@
 //! - [`limits`] — HTTP transport guardrails (`LimitsConfig`).
 //! - [`llm`] — `[llm]` section + `LlmAuthMode`.
 //! - [`voice_external`] — `[voice.external]` section (external voice
-//!   service split, plan 1791998742957).
+//!   service split).
 //! - [`auth`] — `[auth]` section + per-backend sub-configs.
 //! - [`agents`] — `[agents]` section + per-agent sub-configs.
 //! - [`documents`] — `[documents]` section.

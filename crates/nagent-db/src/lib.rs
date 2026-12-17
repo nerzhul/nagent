@@ -125,18 +125,7 @@ pub struct Db {
 impl Db {
     pub async fn connect(opts: &DbOptions) -> Result<Self, Error> {
         let pool = AnyPool::connect(opts).await?;
-        Ok(Self::from_pool(pool))
-    }
-
-    /// Build a [`Db`] from an existing [`AnyPool`]. Used by the
-    /// integration tests and any code path that already holds a
-    /// pool (the `migrate` CLI, the auto-bootstrap).
-    pub fn from_pool(pool: AnyPool) -> Self {
-        Self { pool }
-    }
-
-    pub fn engine(&self) -> DbEngine {
-        self.pool.engine()
+        Ok(Self { pool })
     }
 
     /// Run the embedded migration set against the pool. Idempotent;
@@ -211,8 +200,6 @@ impl Db {
         }
     }
 
-    // -- Raw SQL escape hatch (integration tests only) -------------
-    //
     // Production code talks to the per-domain repositories
     // (`db.users.create`, `db.documents.for_user(uid).insert`, …).
     // The integration tests, however, need to assert on schema
@@ -429,7 +416,7 @@ impl UserDb {
     }
 
     /// Scoped chat messages: every per-row method filters by
-    /// `user_id` automatically (plan 1791464974103). The A3
+    /// `user_id` automatically. The A3
     /// edit / regenerate flow goes through this view so a
     /// handler holding a scoped `chat_messages()` cannot
     /// accidentally read or mutate another user's messages.
@@ -437,8 +424,7 @@ impl UserDb {
         chat_messages::ChatMessages::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped compaction summaries (consolidated plan §1.3 P0-1,
-    /// migration `0042`): `get` / `upsert` filter by `user_id`
+    /// Scoped compaction summaries (migration 0042): `get` / `upsert` filter by `user_id`
     /// automatically, so the LLM-proxy rebuild can never read another
     /// user's persisted compaction.
     pub fn chat_compactions(&self) -> chat_compactions::ScopedChatCompactions {
@@ -459,13 +445,13 @@ impl UserDb {
     }
 
     /// Scoped preferences: `get` / `upsert` filter by `user_id`
-    /// automatically. Plan 4.A.
+    /// automatically.
     pub fn preferences(&self) -> preferences::ScopedPreferences {
         preferences::Preferences::new(&self.inner.pool).for_user(self.user_id)
     }
 
     /// Scoped passkeys: `list` / `delete_all` filter by `user_id`
-    /// automatically. Plan 4.A. The auth-ceremony lookups
+    /// automatically. The auth-ceremony lookups
     /// (`get_by_credential_id`, `bump_counter`) stay on the
     /// unscoped repository because they are keyed by
     /// `credential_id` / `passkey_id`.
@@ -474,7 +460,7 @@ impl UserDb {
     }
 
     /// Scoped sessions: `delete_all` / `count` filter by `user_id`
-    /// automatically. Plan 4.A. The auth-ceremony operations
+    /// automatically. The auth-ceremony operations
     /// (`lookup_by_token_hash`, `touch`, `delete`) stay on the
     /// unscoped repository because they are keyed by `token_hash`.
     pub fn sessions(&self) -> sessions::ScopedSessions {
@@ -490,7 +476,7 @@ impl UserDb {
         memories::Memories::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped skills (plan 1796053196518, migration 0026): `list` /
+    /// Scoped skills(migration 0026): `list` /
     /// `list_enabled` / `get` / `create` / `update` / `delete` filter
     /// by `user_id` automatically, so a route handler cannot read or
     /// mutate another user's skills.
@@ -498,7 +484,7 @@ impl UserDb {
         skills::Skills::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped blueprints (plan 1796228370881): `list` / `get` /
+    /// Scoped blueprints: `list` / `get` /
     /// `create` / `update` / `delete` / run history filter by
     /// `user_id` automatically, so a route handler cannot read or
     /// mutate another user's blueprints.
@@ -506,27 +492,25 @@ impl UserDb {
         blueprints::Blueprints::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped tasks (plan 1796228370881): tasks reference blueprints;
+    /// Scoped tasks: tasks reference blueprints;
     /// all per-row methods filter by `user_id` automatically.
     pub fn tasks(&self) -> tasks::ScopedTasks {
         tasks::Tasks::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped dev sandboxes (plan 1796759253278, migration 0025):
+    /// Scoped dev sandboxes(migration 0025):
     /// every per-row method filters by `user_id` automatically.
     pub fn sandboxes(&self) -> sandboxes::ScopedSandboxes {
         sandboxes::Sandboxes::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped cached project maps (migration 0033, plan 1797854520000
-    /// phase 2 H2): every per-row method filters by `user_id`
+    /// Scoped cached project maps(migration migration 0033): every per-row method filters by `user_id`
     /// automatically.
     pub fn project_maps(&self) -> project_maps::ScopedProjectMaps {
         project_maps::ProjectMaps::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped per-project learned memories (consolidated plan §2.2
-    /// PM1, migration 0037): every per-row method filters by
+    /// Scoped per-project learned memories(migration 0037): every per-row method filters by
     /// `user_id` automatically, and the content stays encrypted at
     /// rest (the server-side `ProjectMemorySource` adapter owns the
     /// `[auth.credentials].key` and decrypts inside the request).
@@ -534,7 +518,7 @@ impl UserDb {
         project_memories::ProjectMemories::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped reminders (consolidated plan §3.1 L1, migration 0041):
+    /// Scoped reminders(migration 0041):
     /// `create` / `list` / `cancel` / `undelivered` / `mark_delivered`
     /// filter by `user_id` automatically, so a route handler or agent
     /// cannot read or mutate another user's reminders. The unscoped
@@ -544,7 +528,7 @@ impl UserDb {
         reminders::Reminders::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped schedules (plan 1796658886857 Axis 3, migration 0023):
+    /// Scoped schedules(migration 0023):
     /// schedules reference tasks; all per-row methods filter by
     /// `user_id` automatically, so a route handler cannot read or
     /// mutate another user's schedules.
@@ -552,7 +536,7 @@ impl UserDb {
         schedules::Schedules::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped webhook bindings (plan 1797490828000, migration 0046):
+    /// Scoped webhook bindings(migration 0046):
     /// bindings reference tasks; all per-row methods filter by
     /// `user_id` automatically, so a route handler cannot read or
     /// mutate another user's bindings.
@@ -560,15 +544,14 @@ impl UserDb {
         webhook_bindings::WebhookBindings::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped polling monitors (plan 1797490828000, migration 0047):
+    /// Scoped polling monitors(migration 0047):
     /// monitors reference tasks; all per-row methods filter by
     /// `user_id` automatically.
     pub fn monitors(&self) -> monitors::ScopedMonitors {
         monitors::Monitors::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped spec-first-loop rows (plan 1797495944528, HL6, migration
-    /// 0048): the stage machine lives here; every method filters by
+    /// Scoped spec-first-loop rows (migration 0048): the stage machine lives here; every method filters by
     /// `user_id` automatically.
     pub fn specs(&self) -> specs::ScopedSpecs {
         specs::Specs::new(&self.inner.pool).for_user(self.user_id)
@@ -580,15 +563,14 @@ impl UserDb {
         pending_approvals::PendingApprovals::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped persisted run events + artifacts (migration 0031, plan
-    /// 1797854400000): every per-row method filters by `user_id`
+    /// Scoped persisted run events + artifacts (migration 0031): every per-row method filters by `user_id`
     /// automatically, so the `/api/runs/:id/*` routes cannot read
     /// another user's run log.
     pub fn run_events(&self) -> run_events::ScopedRunEvents {
         run_events::RunEvents::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped MCP servers (plan 1796030114001 phase 2): `list` /
+    /// Scoped MCP servers: `list` /
     /// `get` / `create` / `update` / `delete` filter by `user_id`
     /// automatically, so a route handler cannot read or mutate
     /// another user's registered servers.
@@ -596,7 +578,7 @@ impl UserDb {
         mcp_servers::McpServers::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped LLM providers (plan 1796220971384 phase 1): `list` /
+    /// Scoped LLM providers: `list` /
     /// `get` / `create` / `update` / `delete` filter by `user_id`
     /// automatically, so a route handler cannot read or mutate
     /// another user's registered providers.
@@ -613,7 +595,7 @@ impl UserDb {
             .for_user(self.user_id)
     }
 
-    /// Scoped permanent tool permissions (plan 1796470390095):
+    /// Scoped permanent tool permissions:
     /// `list` / `has` / `grant` / `revoke` filter by `user_id`
     /// automatically, so a route handler cannot read or mutate
     /// another user's grants.
@@ -660,46 +642,7 @@ pub struct AdminDb {
     pub webhook_events: webhook_events::WebhookEvents,
     pub webhook_bindings: webhook_bindings::WebhookBindings,
     pub monitors: monitors::Monitors,
-    /// Spec-first-loop lifecycle rows (plan 1797495944528, HL6,
-    /// migration 0048). Content lives in the session worktree; the row
+    /// Spec-first-loop lifecycle rows(migration 0048). Content lives in the session worktree; the row
     /// carries the stage machine only.
     pub specs: specs::Specs,
-}
-
-impl AdminDb {
-    /// Convenience constructor for the migration runner and the
-    /// integration tests, which already hold a pool and want to
-    /// build a fresh handle without going through [`Db::admin`].
-    pub fn from_pool(pool: &AnyPool) -> Self {
-        Self {
-            users: users::Users::new(pool),
-            sessions: sessions::Sessions::new(pool),
-            passkeys: passkeys::Passkeys::new(pool),
-            events: events::Events::new(pool),
-            credentials: credentials::Credentials::new(pool),
-            preferences: preferences::Preferences::new(pool),
-            documents: documents::Documents::new(pool),
-            chat_sessions: chat_sessions::ChatSessions::new(pool),
-            chat_messages: chat_messages::ChatMessages::new(pool),
-            chat_compactions: chat_compactions::ChatCompactions::new(pool),
-            chat_message_blocks: chat_message_blocks::ChatMessageBlocks::new(pool),
-            chat_tool_events: chat_tool_events::ChatToolEvents::new(pool),
-            memories: memories::Memories::new(pool),
-            blueprints: blueprints::Blueprints::new(pool),
-            tasks: tasks::Tasks::new(pool),
-            sandboxes: sandboxes::Sandboxes::new(pool),
-            project_maps: project_maps::ProjectMaps::new(pool),
-            project_memories: project_memories::ProjectMemories::new(pool),
-            reminders: reminders::Reminders::new(pool),
-            schedules: schedules::Schedules::new(pool),
-            pending_approvals: pending_approvals::PendingApprovals::new(pool),
-            github_cache: github_cache::GithubCache::new(pool),
-            mcp_servers: mcp_servers::McpServers::new(pool),
-            llm_providers: llm_providers::LlmProviders::new(pool),
-            webhook_events: webhook_events::WebhookEvents::new(pool),
-            webhook_bindings: webhook_bindings::WebhookBindings::new(pool),
-            monitors: monitors::Monitors::new(pool),
-            specs: specs::Specs::new(pool),
-        }
-    }
 }

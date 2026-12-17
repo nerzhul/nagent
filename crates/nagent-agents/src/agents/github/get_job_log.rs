@@ -2,7 +2,7 @@
 //! GitHub answers `302` with a signed log URL; the shared reqwest
 //! pool follows it (default `limited(10)` redirect policy) and the
 //! final body is the raw job log, capped at
-//! `[agents.github].max_body_bytes`. Plan 1796022909851 gap G2.
+//! `[agents.github].max_body_bytes`.
 //! Read-only; the token needs the `actions:read` scope.
 
 use async_trait::async_trait;

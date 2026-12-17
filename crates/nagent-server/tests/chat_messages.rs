@@ -1,5 +1,4 @@
 //! HTTP integration tests for the `chat_messages` family
-//! (plan 1791464974103).
 //!
 //! The data-layer surface is covered by the in-crate unit
 //! tests in `nagent_db::chat_messages`. This file exercises the

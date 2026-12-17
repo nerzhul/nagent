@@ -1,5 +1,4 @@
-//! Persisted context-compaction state (consolidated plan §1.3,
-//! P0-1) + the server-side conversation rebuild (L7) it feeds.
+//! Persisted context-compaction state + the server-side conversation rebuild (L7) it feeds.
 //!
 //! Two responsibilities live here because they share the same store
 //! replay:
@@ -499,8 +498,6 @@ mod tests {
             "an empty kept tail must not produce a summary-only body"
         );
     }
-
-    // -- covered_through_marker -------------------------------------
 
     #[test]
     fn marker_maps_the_tail_back_to_the_row_boundary() {

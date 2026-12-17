@@ -29,8 +29,8 @@
 //!   `models_list`, `agents_list`). No direct-invoke handler exists
 //!   in any build (AGENTS.md §9).
 //!
-//! Consolidated plan §1.2 B (P1-5) finished the `nagent-llm`
-//! extraction: `anthropic`, `client`, `config`, `context_window`,
+//! The `nagent-llm` extraction finished: `anthropic`, `client`,
+//! `config`, `context_window`,
 //! `privacy`, `provider` and `prompt`'s clean half now live in the
 //! `nagent-llm` crate (provider-facing, DB-free; it may depend on
 //! `nagent-support` only — `tests/layering.rs` enforces it). They are
@@ -42,14 +42,13 @@
 //! resolution glue), plus `prompt`'s five coupled builders.
 
 pub use nagent_llm::{anthropic, client, context_window, privacy, provider};
-/// Persisted compaction summaries (consolidated plan §1.3 P0-1,
-/// migration `0042`) + the L7 server-side conversation rebuild the
+/// Persisted compaction summaries (migration 0042) + the L7 server-side conversation rebuild the
 /// summaries feed.
 pub mod compaction;
-/// Plan 1796156438437: optional JSONL tool-call debug log
+/// optional JSONL tool-call debug log
 /// (`[llm].tool_debug_log_path`), written by the tool loop.
 pub mod debug_log;
-/// Plan 1791317253718: per-session tool-discovery store. The
+/// per-session tool-discovery store. The
 /// chat-completions route writes here on every successful tool
 /// dispatch (and on `search_tools` itself) and reads it on every
 /// round to keep the discovered JSON Schemas in the round's
@@ -72,7 +71,7 @@ pub mod proxy;
 /// [`providers`].
 pub mod resolve;
 /// Per-request subtask LLM runner for the `task_spawn` agent's nested
-/// loop (consolidated plan §3.5 X10 / §2.1 H6).
+/// loop.
 pub mod subtask;
 pub mod tool_loop;
 /// Tool-result summarization for the model side of the prompt: the full
@@ -86,8 +85,8 @@ pub mod tool_output;
 pub use client::{CHAT_SESSION_HEADER, LlmClient, LlmError, parse_chat_session_header};
 pub use privacy::{strip_user_location_if_disabled, strip_user_timezone_if_disabled};
 pub use proxy::{agents_list, chat_completions, models_list};
-// Consolidated plan §1.2 B (P1-5): `sse` + `context_budget` + the
-// config types moved to the `nagent-llm` crate. Re-exported here so
+// `sse` + `context_budget` + the config types moved to the
+// `nagent-llm` crate. Re-exported here so
 // the existing `crate::llm::{sse, context_budget}::*` call sites keep
 // working.
 pub use nagent_llm::{context_budget, sse};

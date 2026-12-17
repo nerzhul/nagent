@@ -1,5 +1,4 @@
-//! Per-user task schedules repository (plan 1796658886857 Axis 3,
-//! migration 0023).
+//! Per-user task schedules repository(migration 0023).
 //!
 //! A schedule binds one 5-field cron expression to ONE task
 //! (`UNIQUE(user_id, task_id)`), never to a bare blueprint: the task

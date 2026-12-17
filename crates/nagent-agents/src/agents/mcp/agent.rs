@@ -573,7 +573,7 @@ impl Agent for McpToolAgent {
 
     fn allow_permanent_override(&self) -> bool {
         // Same posture for the persisted "Toujours autoriser"
-        // grant (plan 1796470390095): destructive remote tools
+        // grant: destructive remote tools
         // stay pinned to always-ask across sessions.
         !self.tool.destructive
     }

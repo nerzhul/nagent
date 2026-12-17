@@ -1,5 +1,5 @@
 //! `consolidation` — `[consolidation]` section: the PM3 memory
-//! consolidation job (consolidated plan §2.2).
+//! consolidation job.
 //!
 //! The job is a background supervisor (same shape as the documents
 //! purge / reminders loops): every `interval_hours` it walks the users

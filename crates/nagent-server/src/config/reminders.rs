@@ -1,5 +1,5 @@
 //! `reminders` — `[reminders]` section: the L1 reminders + timers +
-//! activity-center subsystem (consolidated plan §3.1).
+//! activity-center subsystem.
 //!
 //! `enabled` is the master switch. When `false`, the `/api/reminders*`
 //! and `/api/timers*` routes are not mounted, the `/api/events`

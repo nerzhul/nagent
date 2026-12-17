@@ -7,7 +7,7 @@
 //!
 //! All fields are written by the OAuth callback handler
 //! (`/api/auth/login/x/callback`) and refreshed in place by the
-//! `x_timeline` agent itself (locked decision in plan 1790695073418):
+//! `x_timeline` agent itself (locked decision):
 //! when X returns 401, the agent POSTs to `/2/oauth2/token` and
 //! writes the new `access_token` + `refresh_token` + `token_expires_at`
 //! back to the vault. The display-only fields (`x_user_id`,

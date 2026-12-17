@@ -1,7 +1,7 @@
 //! Per-user blueprint pipelines + tasks
 //!
 //! - [`routes`]: `/api/blueprints*` (CRUD + node-type meta + run SSE + run history) and `/api/tasks*`, mounted on the auth-protected subtree where `/api/prompts` used to live.
-//! - [`runtime`]: the server-side [`nagent_blueprints::Runtime`] impl — GitHub PR / Shortcut story input providers (vault credentials, same resolution as the dashboard endpoints), the LLM adapter (`provider/model` full id resolved through [`crate::llm::resolve::resolve_upstream`]) and the v2 `tool.<agent>` nodes (agent registry + confirmation ladder, plan 1796658886857 §4.2 P1-2).
+//! - [`runtime`]: the server-side [`nagent_blueprints::Runtime`] impl — GitHub PR / Shortcut story input providers (vault credentials, same resolution as the dashboard endpoints), the LLM adapter (`provider/model` full id resolved through [`crate::llm::resolve::resolve_upstream`]) and the v2 `tool.<agent>` nodes (agent registry + confirmation ladder).
 //! - [`approvals`]: the in-memory resolve channel for parked `tool.*` approvals.
 //!
 //! The engine itself lives in the pure `nagent-blueprints` crate.
@@ -28,24 +28,24 @@ pub struct BlueprintsState {
     /// Per-user concurrent run slots (interactive SSE runs).
     pub run_slots: Arc<tokio::sync::Semaphore>,
     /// Background slots for non-interactive async runs
-    /// (`async_mode`, plan 1797854400000 phase 2) — the same
+    /// (`async_mode`) — the same
     /// interactive/background split the scheduler has, so a polling
     /// external agent cannot starve the browser's runs.
     pub bg_run_slots: Arc<tokio::sync::Semaphore>,
     pub engine: nagent_blueprints::Engine,
     /// Parked `tool.*` approvals waiting on the approve/deny endpoint.
     pub approvals: Arc<approvals::RunApprovalRegistry>,
-    /// Dev-sandbox subsystem state (plan 1796759253278) — needed by
+    /// Dev-sandbox subsystem state — needed by
     /// `resolve_task_run` to resolve `tasks.sandbox_id` at run time.
     pub sandboxes: Option<crate::sandboxes::SandboxesState>,
-    /// L2 daily brief (plan `1797365547598`): the shared server→browser
+    /// L2 daily brief: the shared server→browser
     /// push hub, so `deliver_chat_report` can broadcast a
     /// `schedule_report` event after posting a scheduled run's report
     /// into the chat session. `None` when `[reminders].enabled = false`
     /// (the WS transport lives in the reminders router) — the report is
     /// still persisted in the session history, the push is simply absent.
     pub hub: Option<Arc<crate::reminders::hub::EventHub>>,
-    /// L2 daily brief (plan `1797365547598`): the instance's
+    /// L2 daily brief: the instance's
     /// `[llm].default_model`, captured at build time. The shipped
     /// `daily-brief` template's digest node carries a model placeholder
     /// that install/list resolve to this — sourced from the config (not
@@ -91,7 +91,7 @@ pub fn build_blueprints_state(
         .build()
         .ok()?;
     let approvals = Arc::new(approvals::RunApprovalRegistry::new());
-    // Plan 1796759253278: the sandbox state is rebuilt here from the
+    // the sandbox state is rebuilt here from the
     // same config + auth DB the app-level state uses (identical inputs
     // → identical state); task runs resolve `tasks.sandbox_id` through
     // it.

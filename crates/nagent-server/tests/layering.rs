@@ -1,5 +1,4 @@
-//! Layering boundary test for the `nagent-llm` crate (consolidated
-//! plan §1.2 workstream B — P1-7 seams, P1-5 increment).
+//! Layering boundary test for the `nagent-llm` crate.
 //!
 //! `nagent-llm` holds the provider-facing, DB-free LLM primitives
 //! extracted out of `nagent-server/src/llm`. Its boundary: it may
@@ -35,8 +34,8 @@ const FORBIDDEN: &[&str] = &[
 ];
 
 /// Internal crates `nagent-llm` is allowed to depend on. `nagent-support`
-/// is the only permitted internal dep (plan §1.2 B: "nagent-llm may
-/// depend on nagent-support only"); the list is kept explicit so adding
+/// is the only permitted internal dep; the list is kept explicit so
+/// adding
 /// one is a deliberate, reviewed act.
 const ALLOWED_INTERNAL: &[&str] = &["nagent-support"];
 
@@ -69,7 +68,7 @@ fn nagent_llm_does_not_depend_on_server_side_crates() {
         assert!(
             !deps.contains(*forbidden),
             "layering violation: `nagent-llm` must not depend on `{forbidden}` \
-             (consolidated plan §1.2 B — nagent-llm is DB-free / server-free); \
+            (nagent-llm is DB-free / server-free); \
              current [dependencies]: {deps:?}"
         );
     }
@@ -88,7 +87,7 @@ fn nagent_llm_internal_deps_are_within_the_allowed_set() {
             assert!(
                 ALLOWED_INTERNAL.contains(&key.as_str()),
                 "layering violation: `nagent-llm` internal dep `{key}` is not allowed \
-                 (only {ALLOWED_INTERNAL:?}); consolidated plan §1.2 B"
+                 (only {ALLOWED_INTERNAL:?})"
             );
         }
     }

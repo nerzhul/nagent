@@ -1,5 +1,4 @@
-//! Boot supervisor for the polling monitors (plan 1797490828000, P1-4
-//! consolidated §2.6 item 2, migration 0047).
+//! Boot supervisor for the polling monitors(migration 0047).
 //!
 //! One loop, started from `app::build_app`, ticks every
 //! `[monitors].tick_secs` seconds and claims due monitors from the DB —

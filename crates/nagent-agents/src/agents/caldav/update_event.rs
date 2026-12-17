@@ -9,7 +9,7 @@
 //! preserved so CalDAV clients keep tracking the same event.
 //!
 //! Confirm-on-write: same strict per-call gate as
-//! `caldav_create_event` (plan 1791834996882) — the session
+//! `caldav_create_event`  — the session
 //! override button is the only click-skip path and lives in the
 //! tool loop.
 
@@ -134,7 +134,7 @@ impl Agent for UpdateEventAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate (plan 1791834996882) — same
+        // Strict per-call gate — same
         // posture as `caldav_create_event`: a write to the
         // user's calendar always surfaces the inline approval
         // card; only the session override skips it.
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn requires_confirmation_is_strict_even_in_same_turn() {
-        // Plan 1791834996882: same-turn re-call shortcut is
+        // same-turn re-call shortcut is
         // closed for write tools too.
         let agent = UpdateEventAgent::new(CalDavAgentConfig::default());
         let mut ctx = UserContext::for_tests(

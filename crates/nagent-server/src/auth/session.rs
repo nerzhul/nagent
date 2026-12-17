@@ -36,11 +36,11 @@ pub use nagent_db::{
 
 /// Outcome of [`extract_session_token`]. The token (when present)
 /// is paired with the [`SessionSource`] so the auth middleware can
-/// route the CSRF decision correctly. Security plan #17 fix: the
-/// source is now per-resolved-credential, not "any
+/// route the CSRF decision correctly. The source is
+/// per-resolved-credential, not "any
 /// `Authorization: Bearer …` header present on the request".
 ///
-/// Security plan #7: the field is the plaintext token (base64url
+/// The field is the plaintext token (base64url
 /// of the 32 random bytes), not a UUID. The middleware hashes it
 /// before it hits the database.
 #[derive(Debug)]
@@ -60,7 +60,7 @@ pub struct ExtractedSession {
 /// every header present on it. A cookie + a junk `Authorization:
 /// Bearer not-a-token` header resolves as `SessionSource::Cookie`,
 /// so the CSRF check stays enforced on state-changing verbs
-/// (security plan #17).
+///
 pub fn extract_session_token(
     headers: &axum::http::HeaderMap,
     cookie_name: &str,
@@ -231,10 +231,10 @@ mod tests {
 
     #[test]
     fn extract_session_token_rejects_legacy_uuid_format() {
-        // Security plan #7: cookies minted by the pre-#7 deployment
-        // were UUIDs in plaintext. They must NOT resolve after the
-        // deploy — that would re-enable the session-hijack vector
-        // for any still-in-flight cookie.
+        // Cookies minted by the legacy deployment were UUIDs in
+        // plaintext. They must NOT resolve after the deploy — that
+        // would re-enable the session-hijack vector for any
+        // still-in-flight cookie.
         let mut h = HeaderMap::new();
         h.insert(
             axum::http::header::COOKIE,
@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn extract_session_token_cookie_with_junk_bearer_is_cookie_source() {
-        // Security plan #17: a junk `Authorization: Bearer …`
+        // A junk `Authorization: Bearer …`
         // header on a cookie-authenticated request must NOT make
         // the session look like a bearer auth. The bearer lookup
         // returns `None` (the value is not a base64url token of

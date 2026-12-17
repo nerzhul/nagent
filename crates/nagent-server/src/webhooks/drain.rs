@@ -1,5 +1,4 @@
-//! Boot supervisor for the webhook→runs drain (plan 1797490828000,
-//! P1-4 consolidated §2.6 item 1, migration 0046).
+//! Boot supervisor for the webhook→runs drain(migration 0046).
 //!
 //! One loop, started from `app::build_app`, ticks every
 //! `[webhooks].drain_tick_secs` seconds and drains the `pending`

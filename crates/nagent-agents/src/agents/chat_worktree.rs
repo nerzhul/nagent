@@ -1,4 +1,4 @@
-//! `local_git_worktree` agent (plan 1797899000000 W1 phase 2) — the
+//! `local_git_worktree` agent — the
 //! chat-session worktree lifecycle: `create` / `list` / `remove` over
 //! the server-side [`ChatWorktreeSource`](crate::agents::ChatWorktreeSource).
 //!

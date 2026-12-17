@@ -121,9 +121,6 @@ window.addEventListener("app-shell-mounted", wireChatSidebarOnce);
 document.addEventListener("nagent:sidebar-vue-mounted", wireChatSidebarOnce);
 wireChatSidebarOnce();
 
-// Document-level listeners are registered once per page load; chat.js also
-// calls this after its own init, so the module-level guard (not a window
-// flag) keeps the registrations from duplicating.
 let sessionListEventsWired = false;
 
 export function wireSessionListEvents() {

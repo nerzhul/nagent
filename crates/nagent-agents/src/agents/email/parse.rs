@@ -56,7 +56,7 @@ pub fn validate_search_criteria(criteria: &str) -> Result<String, AgentError> {
             return Err(AgentError::InvalidArguments(format!(
                 "IMAP SEARCH: token `{tok}` is not in the v1 allow-list. \
                  Supported tokens: {}. Free-form Gmail-style queries (`from:alice subject:report`) \
-                 are deliberately v2 — see plan 1791566269874 §10 Q4.",
+                 are deliberately v2.",
                 allowed_keywords.join(", ")
             )));
         }

@@ -1,6 +1,5 @@
 //! `scheduler` — `[scheduler]` section: the boot supervisor that runs
-//! per-user cron schedules over tasks (plan 1796658886857 Axis 3,
-//! migration 0023).
+//! per-user cron schedules over tasks(migration 0023).
 //!
 //! `enabled` is the master switch. When `false`, the `/api/schedules*`
 //! and `/api/tasks/:name/schedule*` routes are not mounted,

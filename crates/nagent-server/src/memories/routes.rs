@@ -1,4 +1,4 @@
-//! Per-user long-term memory HTTP surface (plan 1791267136806).
+//! Per-user long-term memory HTTP surface.
 //!
 //! Two routes share the `auth.enabled` boundary:
 //!
@@ -111,7 +111,7 @@ pub async fn delete_memory_handler(
         .map_err(|e| AuthError::Internal(format!("memory_forget failed: {e}")))?;
     if affected == 0 {
         // Cross-user OR non-existent. Both surface as 404 — the
-        // caller cannot tell which (per plan §4 risk mitigation).
+        // caller cannot tell which.
         return Err(AuthError::NotFound);
     }
     Ok((StatusCode::NO_CONTENT, "").into_response())

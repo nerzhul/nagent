@@ -1,5 +1,4 @@
-//! Per-user pending headless approvals repository (plan 1796658886857
-//! §3.3, migration 0023).
+//! Per-user pending headless approvals repository(migration 0023).
 //!
 //! A row parks one tool call made by a headless (scheduled / webhook)
 //! run that needs human consent before it can proceed. `args_summary`

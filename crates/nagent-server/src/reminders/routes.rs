@@ -1,5 +1,5 @@
 //! `/api/reminders*`, `/api/timers*` and `/api/events` — the L1
-//! activity-center + push surface (consolidated plan §3.1).
+//! activity-center + push surface.
 //!
 //! Routes (all on the auth-protected subtree, CSRF-checked on the
 //! mutating ones):

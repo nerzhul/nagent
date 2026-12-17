@@ -145,33 +145,32 @@ pub struct TomlConfig {
     /// deps (`pdf-extract` + `mime_guess`).
     #[serde(default)]
     pub documents: Option<TomlDocumentsConfig>,
-    /// Blueprint pipeline knobs (plan 1796228370881). See
+    /// Blueprint pipeline knobs. See
     /// [`TomlBlueprintsConfig`] and [`crate::config::BlueprintsConfig`].
     #[serde(default)]
     pub blueprints: Option<TomlBlueprintsConfig>,
-    /// Scheduler knobs (plan 1796658886857 Axis 3). See
+    /// Scheduler knobs. See
     /// [`TomlSchedulerConfig`] and [`crate::config::SchedulerConfig`].
     #[serde(default)]
     pub scheduler: Option<TomlSchedulerConfig>,
-    /// Polling monitor knobs (plan 1797490828000, P1-4). See
+    /// Polling monitor knobs. See
     /// [`TomlMonitorsConfig`] and [`crate::config::MonitorsConfig`].
     #[serde(default)]
     pub monitors: Option<TomlMonitorsConfig>,
-    /// Spec-first-loop knobs (plan 1797495944528, HL6). See
+    /// Spec-first-loop knobs. See
     /// [`TomlSpecsConfig`] and [`crate::config::SpecsConfig`].
     #[serde(default)]
     pub specs: Option<TomlSpecsConfig>,
-    /// PM3 memory consolidation knobs (consolidated plan §2.2). See
+    /// PM3 memory consolidation knobs. See
     /// [`TomlConsolidationConfig`] and
     /// [`crate::config::ConsolidationConfig`].
     #[serde(default)]
     pub consolidation: Option<TomlConsolidationConfig>,
-    /// Inbound webhook receiver knobs (plan 1796658886857 Axis 3 §3.4
-    /// item 1). See [`TomlWebhooksConfig`] and
+    /// Inbound webhook receiver knobs. See [`TomlWebhooksConfig`] and
     /// [`crate::config::WebhooksConfig`].
     #[serde(default)]
     pub webhooks: Option<TomlWebhooksConfig>,
-    /// X OAuth 2.0 PKCE flow config (plan 1790695073418). Top-level
+    /// X OAuth 2.0 PKCE flow config. Top-level
     /// (not under `[auth.*]`) because the X flow is a per-user
     /// integration, not a nagent login backend. Always parsed so a
     /// build without the `x-agent` cargo feature still surfaces
@@ -189,13 +188,13 @@ pub struct TomlConfig {
     pub voice: Option<TomlVoiceConfig>,
     #[serde(default)]
     pub sandboxes: Option<TomlSandboxesConfig>,
-    /// `[skills]` — per-user LLM skills (plan 1796053196518). Always
+    /// `[skills]` — per-user LLM skills. Always
     /// parsed so a TOML typo surfaces at boot; the subsystem is wired
     /// when `skills.enabled = true` (default) AND auth is on.
     #[serde(default)]
     pub skills: Option<TomlSkillsConfig>,
     /// `[reminders]` — the L1 reminders + timers + activity-center
-    /// subsystem (consolidated plan §3.1, migration 0041). Always
+    /// subsystem(migration 0041). Always
     /// parsed so a TOML typo surfaces at boot; the subsystem is wired
     /// when `reminders.enabled = true` (default) AND the auth DB is
     /// reachable.
@@ -274,7 +273,7 @@ pub struct TomlLlmConfig {
     /// model ids. Mirrors the `LLM_VISIBLE_MODELS` env var; env wins
     /// when both are set. Display filter only — hidden models stay
     /// callable through `/v1/chat/completions` with an explicit
-    /// `internal/<model>` full id (plan 1796220971384).
+    /// `internal/<model>` full id.
     pub visible_models: Option<String>,
     pub api_key: Option<String>,
     /// Bearer key required on inbound `/v1/*` requests when
@@ -316,7 +315,7 @@ pub struct TomlLlmConfig {
     /// `LLM_ALLOW_USER_MEMORY` env var; env wins when both are set.
     /// Defaults to `true`. Independent from the three other
     /// kill-switches: an operator may forbid one without touching
-    /// the others (plan 1791267136806, §1.5).
+    /// the others.
     pub allow_user_memory: Option<bool>,
     /// Whether the proxy is allowed to inject the per-user Shortcut
     /// story-language system message (`USER_SHORTCUT_LANGUAGE_MARKER`)
@@ -333,7 +332,7 @@ pub struct TomlLlmConfig {
     /// 1796053196518 phase 2.
     pub allow_user_skills: Option<bool>,
     /// Whether users may permanently allow a tool from the
-    /// approval card ("Toujours autoriser", plan 1796470390095) —
+    /// approval card ("Toujours autoriser") —
     /// the grant persists per-user in `tool_permissions` and skips
     /// the confirmation card across sessions and restarts. When
     /// `false`, the button is hidden, the sentinel degrades to a
@@ -502,14 +501,14 @@ pub struct TomlAgentConfig {
     pub read_document_enabled: Option<bool>,
     #[serde(default)]
     pub caldav: Option<TomlCalDavConfig>,
-    /// Knobs for the `x_timeline` agent (plan 1790695073418).
+    /// Knobs for the `x_timeline` agent.
     /// Parsed into [`nagent_agents::XTimelineAgentConfig`]. Parsed
     /// unconditionally so a TOML typo surfaces at boot rather than
     /// silently dropping the section; the agent itself is only
     /// registered when the `x-agent` cargo feature is on.
     #[serde(default)]
     pub x_timeline: Option<TomlXTimelineConfig>,
-    /// Knobs for the four `memory_*` agents (plan 1791267136806).
+    /// Knobs for the four `memory_*` agents.
     /// Parsed into [`nagent_agents::MemoryAgentConfig`]. Parsed
     /// unconditionally so a TOML typo surfaces at boot; the agents
     /// are only registered when the `memory-agent` cargo feature is
@@ -539,14 +538,14 @@ pub struct TomlAgentConfig {
     #[serde(default)]
     pub shortcut: Option<TomlShortcutConfig>,
     /// Knobs for the `local_list_files` / `local_read_file`
-    /// agents (plan 1795894436141 residual §2). Mirrors
+    /// agents. Mirrors
     /// [`nagent_agents::LocalFsAgentConfig`]. Parsed
     /// unconditionally so a TOML typo surfaces at boot; the agents
     /// are only registered when the `local-fs-agent` cargo feature
     /// is on AND `allowed_roots` is non-empty.
     #[serde(default)]
     pub local_fs: Option<TomlLocalFsConfig>,
-    /// Knobs for the `local_exec` agent (plan 1796022909851 gap G1).
+    /// Knobs for the `local_exec` agent.
     /// Mirrors [`nagent_agents::LocalExecAgentConfig`]. Parsed
     /// unconditionally; the agent is only registered when the
     /// `local-exec-agent` cargo feature is on (part of `all-agents`)
@@ -554,7 +553,7 @@ pub struct TomlAgentConfig {
     /// enabled).
     #[serde(default)]
     pub local_exec: Option<TomlLocalExecConfig>,
-    /// Knobs for the `mcp_*` agents (plan 1796030114001) — remote
+    /// Knobs for the `mcp_*` agents — remote
     /// MCP servers projected into the registry. Mirrors
     /// [`nagent_agents::McpAgentConfig`]. Parsed unconditionally;
     /// registration only happens when the `mcp-agent` cargo feature
@@ -564,7 +563,7 @@ pub struct TomlAgentConfig {
 }
 
 /// `[agents.mcp]` — operator-level remote MCP servers + the global
-/// knobs (plan 1796030114001). Mirrors
+/// knobs. Mirrors
 /// [`nagent_agents::McpAgentConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -599,7 +598,7 @@ pub struct TomlMcpConfig {
     pub max_servers_per_user: Option<usize>,
 }
 
-/// One entry of `[agents.mcp].servers[]` (plan 1796030114001).
+/// One entry of `[agents.mcp].servers[]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlMcpServer {
@@ -620,8 +619,7 @@ pub struct TomlMcpServer {
     pub enabled: Option<bool>,
 }
 
-/// Knobs for the `local_fs` agent family (plan 1795894436141
-/// residual §2): the read-only `local_list_files` /
+/// Knobs for the `local_fs` agent family: the read-only `local_list_files` /
 /// `local_read_file` tools plus the `local_write_file` /
 /// `local_edit_file` write tools (behind the `local-write-agent`
 /// cargo feature) — all sandboxed to `allowed_roots`. Mirrors
@@ -689,18 +687,18 @@ pub struct TomlSandboxesConfig {
     /// Global lock for the exec capability, same semantics. Env
     /// `SANDBOXES_EXEC_ENABLED`.
     pub exec_enabled: Option<bool>,
-    /// H7 (consolidated plan §2.1 / backlog P0-2): optional command the
+    /// optional command the
     /// tool loop runs after a write round in a sandbox session (project
     /// test/lint) and feeds back as a bounded observation. Whitespace-
     /// split into argv (no shell); `argv[0]` must be in the effective
     /// `allowed_commands`. Env `SANDBOXES_VERIFY_COMMAND`.
     pub verify_command: Option<String>,
     /// `[sandboxes.git]` — knobs for the Sandboxes-tab GitHub clone
-    /// (`POST /api/sandboxes/:id/clone`, plan 1796827409303).
+    /// (`POST /api/sandboxes/:id/clone`).
     pub git: Option<TomlSandboxesGitConfig>,
 }
 
-/// `[skills]` — per-user LLM skills (plan 1796053196518 phase 2).
+/// `[skills]` — per-user LLM skills.
 /// Mirrors [`crate::config::agents::SkillsConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -742,7 +740,7 @@ pub struct TomlSandboxesGitConfig {
     pub max_clone_output_bytes: Option<usize>,
 }
 
-/// Knobs for the `local_exec` agent (plan 1796022909851 gap G1) —
+/// Knobs for the `local_exec` agent —
 /// run one allowlisted command (argv array, no shell) inside the
 /// `[agents.local_fs].allowed_roots` sandbox. Mirrors
 /// [`nagent_agents::LocalExecAgentConfig`].
@@ -768,7 +766,7 @@ pub struct TomlLocalExecConfig {
     pub git_write_verbs: Option<Vec<String>>,
 }
 
-/// Knobs for the `memory_*` agents (plan 1791267136806).
+/// Knobs for the `memory_*` agents.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TomlMemoryConfig {
@@ -952,7 +950,7 @@ pub struct TomlGithubConfig {
     pub max_items: Option<usize>,
     pub max_body_bytes: Option<usize>,
     pub cache_ttl_secs: Option<u64>,
-    /// Persistent L2 cache TTL (plan 1795894436141 residual §1).
+    /// Persistent L2 cache TTL.
     /// Env `GITHUB_AGENT_CACHE_PERSIST_TTL_SECS`.
     pub cache_persist_ttl_secs: Option<u64>,
     pub allowlist: Option<Vec<String>>,
@@ -1029,7 +1027,7 @@ pub struct TomlAllowedOriginsConfig {
     pub origins: Option<Vec<String>>,
 }
 
-/// Trusted-proxy knobs (security plan #5).
+/// Trusted-proxy knobs
 ///
 /// When the server sits behind a reverse proxy (ingress-nginx,
 /// Caddy, an AWS ALB, …) every TCP connection peers from the
@@ -1234,7 +1232,7 @@ pub struct TomlDocumentsConfig {
     pub default_ttl_days: Option<u32>,
 }
 
-/// `[blueprints]` TOML section (plan 1796228370881). See
+/// `[blueprints]` TOML section. See
 /// [`crate::config::BlueprintsConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1252,18 +1250,17 @@ pub struct TomlBlueprintsConfig {
     pub max_run_seconds: Option<u64>,
     pub max_concurrent_runs_per_user: Option<usize>,
     pub max_runs_per_blueprint: Option<i64>,
-    /// Persisted run events kept per run (plan 1797854400000,
-    /// migration 0031); `BLUEPRINTS_MAX_EVENTS_PER_RUN` env wins.
+    /// Persisted run events kept per run(migration 0031); `BLUEPRINTS_MAX_EVENTS_PER_RUN` env wins.
     pub max_events_per_run: Option<i64>,
     /// Per-artifact body cap in `run_artifacts` (same plan);
     /// `BLUEPRINTS_MAX_ARTIFACT_BYTES` env wins.
     pub max_artifact_bytes: Option<usize>,
     /// v2 allowlist of agents callable as `tool.<agent>` nodes
-    /// (plan 1796658886857 §4.2 P1-2); `BLUEPRINTS_TOOL_AGENTS` env wins.
+    /// ; `BLUEPRINTS_TOOL_AGENTS` env wins.
     pub tool_agents: Option<Vec<String>>,
 }
 
-/// `[scheduler]` TOML section (plan 1796658886857 Axis 3). See
+/// `[scheduler]` TOML section. See
 /// [`crate::config::SchedulerConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1295,8 +1292,8 @@ fn merge_toml_scheduler(
     }
 }
 
-/// `[consolidation]` TOML section (PM3 memory consolidation,
-/// consolidated plan §2.2); the runtime counterpart is
+/// `[consolidation]` TOML section (PM3 memory consolidation); the
+/// runtime counterpart is
 /// [`crate::config::ConsolidationConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1324,7 +1321,7 @@ fn merge_toml_consolidation(
     }
 }
 
-/// `[webhooks]` TOML section (plan 1796658886857 Axis 3 §3.4 item 1).
+/// `[webhooks]` TOML section.
 /// See [`crate::config::WebhooksConfig`]. The `github_secret` is the
 /// HMAC secret configured on the GitHub webhook — it is operator-level,
 /// never a user credential, and never logged (AGENTS.md §6).
@@ -1366,7 +1363,7 @@ fn merge_toml_webhooks(
     }
 }
 
-/// `[monitors]` TOML section (plan 1797490828000, P1-4). See
+/// `[monitors]` TOML section. See
 /// [`crate::config::MonitorsConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1398,7 +1395,7 @@ fn merge_toml_monitors(
     }
 }
 
-/// `[specs]` TOML section (plan 1797495944528, HL6). See
+/// `[specs]` TOML section. See
 /// [`crate::config::SpecsConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1524,7 +1521,7 @@ fn merge_toml_skills(
     }
 }
 
-/// `[reminders]` TOML section (consolidated plan §3.1 L1). See
+/// `[reminders]` TOML section. See
 /// [`crate::config::RemindersConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

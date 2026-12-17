@@ -1,5 +1,4 @@
-//! Per-user tool permission grants repository (plan 1796470390095,
-//! HL2 scoped grants per P0-1 / migration 0046).
+//! Per-user tool permission grants repository(migration 0046).
 //!
 //! Mirrors [`crate::mcp_servers`] in shape: an engine-agnostic
 //! [`ToolPermissions`] enum that owns the per-engine SQL, and a

@@ -182,7 +182,7 @@ fn is_loopback(ip: IpAddr) -> bool {
 
 /// Resolve the source IP for a request, honouring
 /// `X-Forwarded-For` only when the TCP peer is in the
-/// `TrustedProxiesConfig::cidrs` list (security plan #5).
+/// `TrustedProxiesConfig::cidrs` list
 ///
 /// Behaviour matrix:
 ///
@@ -228,7 +228,7 @@ impl RateLimitPolicy {
         Self::new(per_min)
     }
 
-    /// Inbound-webhook policy (plan 1796658886857 Axis 3 §3.4 item 1).
+    /// Inbound-webhook policy.
     pub fn webhooks(per_min: u32) -> Self {
         Self::new(per_min)
     }

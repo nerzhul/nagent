@@ -1,5 +1,5 @@
 //! The server-side [`SpecSource`] implementation the `spec_write` chat
-//! tool dispatches through (plan 1797495944528, HL6).
+//! tool dispatches through.
 //!
 //! One governed write per call: resolve the session's OWN chat
 //! worktree (W1), load or create the `specs` lifecycle row, validate
@@ -12,7 +12,7 @@
 //!
 //! The write never commits and never pushes: the document lands in the
 //! worktree's working tree and the human commits it (AGENTS.md §7
-//! posture, plan §9-3).
+//! posture).
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -60,7 +60,7 @@ fn internal(msg: impl Into<String>) -> AgentError {
 }
 
 /// Bootstrap the session's chat worktree — the auto-create path of
-/// `spec_write` (plan 1797495944528, HL6): the sandbox must be
+/// `spec_write`: the sandbox must be
 /// writable and hold exactly one repo clone, and the worktree is
 /// created from that clone with the same W1 service the
 /// `local_git_worktree` tool and the sandbox routes use. A stale
@@ -116,7 +116,7 @@ async fn bootstrap_worktree(
     dests.sort();
     let dest = match dests.len() {
         0 => return Err(no_clones()),
-        1 => dests.into_iter().next().expect("exactly one dest"),
+        1 => dests.remove(0),
         n => {
             return Err(internal(format!(
                 "the session's worktree must track exactly one repo, but this sandbox \

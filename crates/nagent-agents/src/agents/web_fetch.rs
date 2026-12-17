@@ -85,9 +85,8 @@ impl WebFetchAgent {
     }
 
     /// Construct the agent on top of a shared `reqwest::Client`
-    /// from the [`EgressPool`] (plan 4.C — every network agent
-    /// drains the same connection pool instead of building its
-    /// own). The SSRF pre-flight check still runs on every call;
+    /// from the [`EgressPool`] (every network agent drains the same
+    /// connection pool instead of building its own). The SSRF pre-flight check still runs on every call;
     /// only the underlying HTTP client is shared.
     pub fn with_pool(http: reqwest::Client, cfg: WebFetchAgentConfig) -> Self {
         let egress = EgressClient::from_shared_client(http, egress_config_for(&cfg));

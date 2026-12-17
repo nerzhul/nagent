@@ -1,4 +1,4 @@
-//! H2 project-map detection (plan 1797854520000 phase 2): given one
+//! Project-map detection: given one
 //! project root (a clone `<sandbox_root>/git/<dest>`, or any allowed
 //! subdir), read its manifests and produce a `ProjectMap` — detected
 //! ecosystem + suggested build/test/lint/fmt/check commands. The

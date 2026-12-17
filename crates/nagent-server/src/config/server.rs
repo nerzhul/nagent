@@ -52,7 +52,7 @@ pub struct Config {
     /// Per-source-IP rate limit for the LLM proxy (`/v1/*`). Loopback
     /// IPs always bypass.
     pub rate_limit: RateLimitConfig,
-    /// Trusted-proxy CIDR list (security plan #5). When non-empty
+    /// Trusted-proxy CIDR list When non-empty
     /// the rate-limit resolver will honour the `X-Forwarded-For`
     /// header for connections whose peer IP is in the list.
     /// Empty by default — operators behind a reverse proxy must
@@ -73,25 +73,25 @@ pub struct Config {
     /// whether the `/v1/documents*` routes are mounted and the
     /// `read_document` agent is registered.
     pub documents: DocumentsConfig,
-    /// Blueprint pipelines + tasks (plan 1796228370881). Master
+    /// Blueprint pipelines + tasks. Master
     /// switch + the per-knob limits; controls whether the
     /// `/api/blueprints*` and `/api/tasks*` routes are mounted.
     pub blueprints: BlueprintsConfig,
-    /// Cron scheduler over tasks (plan 1796658886857 Axis 3). Master
+    /// Cron scheduler over tasks. Master
     /// switch + supervisor knobs; controls whether the schedule routes
     /// are mounted and the boot supervisor is spawned. Requires
     /// `blueprints` to be on (schedules run tasks).
     pub scheduler: SchedulerConfig,
-    /// Polling monitors over tasks (plan 1797490828000, P1-4). Master
+    /// Polling monitors over tasks. Master
     /// switch + supervisor knobs; controls whether the monitor routes
     /// are mounted and the boot supervisor is spawned. Requires
     /// `blueprints` to be on (monitors run tasks).
     pub monitors: MonitorsConfig,
-    /// Spec-first loop (plan 1797495944528, HL6). Master switch +
+    /// Spec-first loop. Master switch +
     /// write caps; controls whether the `/api/specs*` routes and the
     /// `spec_write` chat tool source are wired.
     pub specs: SpecsConfig,
-    /// PM3 memory consolidation job (consolidated plan §2.2). Opt-in
+    /// PM3 memory consolidation job. Opt-in
     /// master switch + interval + the LLM-adjudication privacy switch;
     /// controls whether the consolidation supervisor is spawned.
     pub consolidation: ConsolidationConfig,
@@ -106,8 +106,8 @@ pub struct Config {
     /// empty, the allow-list is derived from `bind_addr` so the
     /// historical dev workflow keeps working on loopback binds.
     pub allowed_origins: AllowedOriginsConfig,
-    /// `[x_oauth]` — X (Twitter) OAuth 2.0 PKCE flow config
-    /// (plan 1790695073418). Top-level (not under `[auth.*]`)
+    /// `[x_oauth]` — X (Twitter) OAuth 2.0 PKCE flow config.
+    /// Top-level (not under `[auth.*]`)
     /// because the X flow is a per-user integration, not a
     /// nagent login backend. The routes are mounted only when
     /// `x_oauth.enabled = true` AND `x_oauth.client_id` is
@@ -135,7 +135,7 @@ pub struct Config {
     /// in `SandboxesConfig::from_env_with_toml`).
     pub sandboxes: SandboxesConfig,
     /// `[reminders]` — the L1 reminders + timers + activity-center
-    /// subsystem (consolidated plan §3.1, migration 0041). Master
+    /// subsystem(migration 0041). Master
     /// switch + supervisor / cap knobs; controls whether the
     /// `/api/reminders*`, `/api/timers*` and `/api/events` routes are
     /// mounted, whether the boot supervisor is spawned, and whether
@@ -210,7 +210,7 @@ impl Config {
             allowed_commands: sandboxes.allowed_commands.clone(),
             git_write_verbs: sandboxes.git_write_verbs.clone(),
         };
-        // Plan 1796053196518 phase 2: the top-level `[skills]` section
+        // the top-level `[skills]` section
         // feeds the runtime knobs (block caps) and the agent
         // registry's master switch (`AgentConfigs.skills.enabled`).
         agents.skills = crate::config::agents::SkillsConfig::from_env_with_toml(

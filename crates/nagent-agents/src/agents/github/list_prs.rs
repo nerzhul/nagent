@@ -21,7 +21,7 @@ impl ListPrsAgent {
         Self { client }
     }
 
-    /// Typed output ports (plan 1797432465368 phase 3): the first
+    /// Typed output ports: the first
     /// returned PR's number — the canonical hand-off to the
     /// `number: integer` args of the PR-detail agents. The pointer
     /// resolves against the `{ok, data: {pull_requests: […]}}`

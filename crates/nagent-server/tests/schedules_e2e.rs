@@ -1,5 +1,4 @@
-//! End-to-end tests for the scheduler surface (plan 1796658886857
-//! Axis 3, migration 0023): `GET /api/schedules`,
+//! End-to-end tests for the scheduler surface(migration 0023): `GET /api/schedules`,
 //! `GET/PUT/DELETE /api/tasks/:name/schedule`,
 //! `POST /api/tasks/:name/schedule/run-now`, and the boot supervisor's
 //! `tick_once` claiming a due schedule into a headless
@@ -696,7 +695,7 @@ async fn schedules_are_per_user() {
     assert_eq!(body["cron"], "0 9 * * *");
 }
 
-/// P0-3: a scheduled task MAY use allowlisted `tool.*` nodes; a gated
+/// A scheduled task MAY use allowlisted `tool.*` nodes; a gated
 /// call in the headless run parks on `pending_approvals`, is decided
 /// through the run's approve route, and the finished run's report is
 /// posted to the user's chat session (`report = "chat_session"`).
@@ -771,7 +770,7 @@ async fn scheduled_tool_node_parks_decides_and_reports_to_chat() {
     assert_eq!(msg.model.as_deref(), Some("blueprint:daily"));
 }
 
-/// P0-3 fail-closed: a `tool.*` node whose agent is NOT in
+/// Fail-closed: a `tool.*` node whose agent is NOT in
 /// `[blueprints].tool_agents` is rejected at schedule time with a
 /// targeted 400 (the blueprint row is inserted directly because the
 /// blueprints API would already refuse to save such a graph under
@@ -866,7 +865,7 @@ async fn report_none_skips_chat_delivery() {
     assert!(msgs.is_empty(), "report=none must not post: {msgs:?}");
 }
 
-/// L2 daily brief (plan `1797365547598`, consolidated §3.5): a
+/// L2 daily brief: a
 /// scheduled run with `report = "chat_session"` broadcasts a
 /// `schedule_report` event through the shared push hub (so an open tab
 /// gets the browser notification + view-only bubble) in addition to

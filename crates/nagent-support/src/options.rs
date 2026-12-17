@@ -1,4 +1,4 @@
-//! Shared vocabulary lists (consolidated plan §1.2 B, P1-5 seam).
+//! Shared vocabulary lists.
 //!
 //! [`SelectOption`] + [`LANGUAGE_OPTIONS`] used to live in
 //! `nagent-agents/src/services.rs` (the integrations field-descriptor

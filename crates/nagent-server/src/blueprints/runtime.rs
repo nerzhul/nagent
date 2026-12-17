@@ -33,7 +33,6 @@ pub struct ServerRuntime {
     pub auth: Option<AuthState>,
     /// v2 `tool.*` nodes: the agent registry to resolve names against
     /// plus the pieces needed to build a per-run `UserContext`
-    /// (plan 1796658886857 §4.2 P1-2).
     pub agents: nagent_agents::AgentRegistry,
     pub services: Arc<nagent_agents::ServiceRegistry>,
     pub resolver: Option<Arc<crate::credentials::CredentialResolver>>,
@@ -43,7 +42,7 @@ pub struct ServerRuntime {
     /// Allowlist of agents exposed as `tool.<agent>` nodes
     /// (`[blueprints].tool_agents`); exact names or `prefix_*`.
     pub tool_agents: Vec<String>,
-    /// Dev-sandbox subsystem state (plan 1796759253278) — used to
+    /// Dev-sandbox subsystem state — used to
     /// build the per-run quota source when the run has a sandbox.
     pub sandboxes: Option<crate::sandboxes::SandboxesState>,
 }
@@ -85,7 +84,7 @@ fn schema_type_to_port_type(ty: &str) -> PortType {
 }
 
 /// Derive a `tool.*` descriptor's input ports from the agent's
-/// `parameters_schema` (plan 1797432465368 phase 2): one typed port
+/// `parameters_schema`: one typed port
 /// per schema property, plus the legacy `input` template channel —
 /// which stays untyped so edges into it keep the `{{input}}`
 /// substitution behavior instead of overriding a same-named arg.
@@ -103,7 +102,7 @@ fn derive_input_ports(schema: &Value) -> (Vec<String>, Vec<(String, PortType)>) 
 }
 
 /// Derive a `tool.*` descriptor's typed output ports from the agent's
-/// `output_schema` (plan 1797432465368 phase 2): one port per
+/// `output_schema`: one port per
 /// `properties` entry. The implicit `out` text channel is unchanged;
 /// `None` / no `properties` = no typed ports.
 fn derive_output_ports(schema: Option<&Value>) -> Vec<PortSpec> {
@@ -138,7 +137,7 @@ fn extracted_type_matches(value: &Value, declared: &str) -> bool {
 }
 
 /// Resolve the `x-extract` JSON pointers of an agent's `output_schema`
-/// against its result envelope (plan 1797432465368 phase 2). Every
+/// against its result envelope. Every
 /// pointer that resolves AND matches the declared property type
 /// becomes a typed port value the engine wires into downstream args;
 /// a miss or a type mismatch drops the port and returns a warning
@@ -219,7 +218,7 @@ async fn vault_field(
 
 /// Every configured GitHub account as `(name, token)`, `default`
 /// first (the `personal_access_token` vault row), then the parsed
-/// `accounts` blob (plan 1795793328177).
+/// `accounts` blob.
 async fn github_accounts(
     rt: &ServerRuntime,
     user_id: Uuid,
@@ -614,8 +613,8 @@ impl Runtime for ServerRuntime {
                 schema: None,
             },
         ];
-        // L2 daily-brief data sources (plan `1797365547598`,
-        // consolidated §2.6 item 4): dedicated `input.*` providers so
+        // L2 daily-brief data sources: dedicated `input.*` providers
+        // so
         // a scheduled brief is customizable (task params) and runs
         // unattended (no confirmation ladder), without touching the
         // `tool_agents` allowlist.
@@ -648,7 +647,7 @@ impl Runtime for ServerRuntime {
                     s.push_str("...");
                     s
                 };
-                // Typed ports (plan 1797432465368 phase 2): the
+                // Typed ports: the
                 // node's input ports are derived from the agent's
                 // `parameters_schema` (one typed port per schema
                 // property, plus the legacy `input` template
@@ -683,7 +682,7 @@ impl Runtime for ServerRuntime {
             "github_pr" => fetch_github_pr(self, ctx, &node.config).await,
             "shortcut_story" => fetch_shortcut_story(self, ctx, &node.config).await,
             // The bounded webhook-event excerpt the drain injected into
-            // the node config (plan 1797490828000, P1-4). `{}` on a
+            // the node config. `{}` on a
             // manual/schedule run of the same blueprint — fail-soft. The
             // engine's render fences this `input.*` output as untrusted.
             "webhook_event" => {
@@ -698,7 +697,7 @@ impl Runtime for ServerRuntime {
                     meta: json!({ "source": "webhook_event" }),
                 })
             }
-            // L2 daily-brief data sources (plan `1797365547598`).
+            // L2 daily-brief data sources.
             "email_inbox" => super::inputs::email_inbox(self, ctx, &node.config).await,
             "caldav_today" => super::inputs::caldav_today(self, ctx, &node.config).await,
             "github_notifications" => {
@@ -716,7 +715,7 @@ impl Runtime for ServerRuntime {
         let Some(llm) = self.llm.as_ref() else {
             return Err(RuntimeError::Failed("the LLM proxy is disabled".into()));
         };
-        // L2 principle (plan `1797365547598`, operator feedback):
+        // L2 principle:
         // blueprints run on the caller's own configured providers —
         // the instance provider is not a dependency. A full
         // `provider/model` id resolves as-is (per-user providers
@@ -775,7 +774,7 @@ impl Runtime for ServerRuntime {
             "messages": build_messages(&req),
             "stream": false,
         });
-        // Plan 1796759253278: ephemeral sandbox hint on the run's LLM
+        // ephemeral sandbox hint on the run's LLM
         // prompt when the task has a sandbox attached (same text as
         // the chat proxy's hint; never persisted — run prompts are
         // rebuilt per run from the graph).
@@ -790,7 +789,7 @@ impl Runtime for ServerRuntime {
                 .collect();
             let hint = crate::llm::prompt::build_sandbox_hint(root, &registered_names);
             crate::llm::prompt::inject_sandbox_hint(&mut body, &hint);
-            // Plan 1797854520000 phase 2 (H2): compact detected project
+            // compact detected project
             // maps of the sandbox's clones, so the LLM picks the right
             // `cwd` for `local_exec` without an extra call. Ephemeral
             // like the sandbox hint; fenced as repo-derived data.
@@ -934,7 +933,7 @@ impl Runtime for ServerRuntime {
                 .has_scoped_run_grant(ctx, &call.agent, &call.args)
                 .await?
             {
-                // HL2 scoped grant (P0-1): a grant for the run's own
+                // Scoped grant: a grant for the run's own
                 // task auto-approves this tool for this task's runs
                 // (no product surface creates them in v1 — the
                 // machinery is the foundation the schedule autonomy
@@ -998,7 +997,7 @@ impl Runtime for ServerRuntime {
             "agent": call.agent,
             "approval_id": approval_id.map(|u| u.to_string()),
         });
-        // Typed output ports (plan 1797432465368 phase 2): resolve the
+        // Typed output ports: resolve the
         // agent's `x-extract` JSON pointers against its result
         // envelope; every hit becomes a typed port value the engine
         // wires into downstream args. A miss drops the port and
@@ -1041,12 +1040,12 @@ impl ServerRuntime {
     /// Per-run `UserContext` — same wiring the chat tool loop uses:
     /// the boot-time `CredentialResolver` wrapped in a
     /// `ResolverSecretSource`. When
-    /// the run has an attached dev sandbox (plan 1796759253278), the
+    /// the run has an attached dev sandbox, the
     /// context gets the sandbox root + effective capabilities + quota
     /// source so the `local_*` tools confine to it.
     ///
     /// `pub(super)` so the `input.*` providers in [`super::inputs`]
-    /// (L2 daily brief, plan `1797365547598`) can build the same
+    /// (L2 daily brief) can build the same
     /// context when they delegate to an agent directly.
     pub(super) fn user_ctx(&self, ctx: &RunCtx) -> nagent_agents::UserContext {
         let user_id = ctx.user_id;
@@ -1190,7 +1189,7 @@ fn truncate_str(s: &str, cap: usize) -> String {
 }
 
 /// Resolve a bare model id against the caller's enabled per-user LLM
-/// providers (L2 principle, plan `1797365547598`: blueprints use the
+/// providers (L2 principle: blueprints use the
 /// user's own configured providers; the instance provider is not a
 /// dependency). Each enabled provider's model list is fetched
 /// best-effort — degrading to its `default_model` on failure, the same

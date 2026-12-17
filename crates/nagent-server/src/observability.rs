@@ -1,5 +1,5 @@
 //! Process-wide run/approval counters and the `/metrics` renderer
-//! (HL3 run observability, consolidated plan §2.3).
+//! (HL3 run observability).
 //!
 //! A minimal, lock-free counter registry — enough to answer "is the
 //! harness healthy and busy" without pulling in a metrics framework.

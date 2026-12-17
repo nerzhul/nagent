@@ -1,7 +1,6 @@
 //! `github_create_issue` — `POST /repos/{owner}/{repo}/issues`.
 //!
-//! One of the four scope-limited write tools (plan 1796658886857
-//! §4.2 P1-2). Writes are never L3-cached: every call raises the
+//! One of the four scope-limited write tools. Writes are never L3-cached: every call raises the
 //! inline confirmation card, and the reason names the target
 //! repository and the issue title so the user approves exactly
 //! what will be created.

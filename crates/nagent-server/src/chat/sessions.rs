@@ -30,7 +30,7 @@
 //! `(user_id, chat_session_id)` lets multiple tabs coexist
 //! without one tab's docs leaking to the others.
 //!
-//! Plan 4.A: the SQL and the binding primitives live in
+//! the SQL and the binding primitives live in
 //! `nagent_db::chat_sessions`; this module only owns the HTTP
 //! handler + the `axum` state wrapper.
 
@@ -122,8 +122,7 @@ impl ChatSessions {
 
     /// Return a scoped view of the repository bound to `user_id`.
     /// Route handlers that already hold an `AuthUser` should
-    /// prefer this so the `user_id` filter cannot be dropped
-    /// .
+    /// prefer this so the `user_id` filter cannot be dropped.
     pub fn for_user(&self, user_id: Uuid) -> ScopedChatSessions {
         self.inner.repo.for_user(user_id)
     }
@@ -138,7 +137,7 @@ pub struct ChatSessionResponse {
 }
 
 /// Response shape of `GET /v1/chat/sessions` — one entry per session
-/// owned by the caller (plan 1796922474025 phase 1 item 4). The list
+/// owned by the caller. The list
 /// is `for_user`-scoped at the repo layer, so another user's session
 /// can never appear here.
 #[derive(Debug, Clone, Serialize)]
@@ -153,7 +152,7 @@ pub struct ChatSessionSummaryResponse {
     /// Migration 0028; empty string when not derived yet.
     #[serde(default)]
     pub title: String,
-    /// Migration 0035 (plan 1797899000000 W1): the chat-session
+    /// Migration 0035: the chat-session
     /// worktree binding — `{"dest": …, "name": …}` when the session
     /// has a worktree, absent otherwise. The composer badge reads it
     /// to show the active worktree branch.
@@ -352,7 +351,7 @@ pub async fn delete_handler(
 ) -> Result<axum::response::Response, RouteError> {
     crate::auth::middleware::check_csrf(&headers, &user).map_err(|_| RouteError::Forbidden)?;
     let sid = uuid::Uuid::parse_str(&path.sid).ok();
-    // Plan 1797899000000 W1 phase 1 item 4: deleting a session also
+    // deleting a session also
     // removes its chat worktree. The disk cleanup runs first (it
     // reads the `worktree` + `sandbox_id` rows, which the DELETE
     // below is about to drop) and is fully scoped by `user_id`, so a

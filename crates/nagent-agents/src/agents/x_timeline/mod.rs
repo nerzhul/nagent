@@ -1,7 +1,7 @@
 //! `x_timeline` — X (Twitter) timeline agent. Gated on every call:
 //! the user must click "Autoriser" or "Toujours pour cette session"
 //! before the tool runs. The agent refreshes the access token itself
-//! when X returns 401 (locked decision in plan 1790695073418) and
+//! when X returns 401 (locked decision) and
 //! caches the parsed response per `(user_id, mode)` for
 //! `cache_ttl_secs`.
 //!
@@ -104,8 +104,8 @@ impl XTimelineAgent {
 
     /// Refresh the access token via `grant_type=refresh_token`.
     /// Lives in the agent so the locked decision "refresh
-    /// handled by the agent itself" is honoured
-    /// (plan 1790695073418). The wire call goes through
+    /// handled by the agent itself" is honoured.
+    /// The wire call goes through
     /// `oauth2::Client::exchange_refresh_token`; only the
     /// status → `AgentError` mapping is bespoke.
     async fn refresh_access_token(

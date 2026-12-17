@@ -47,9 +47,6 @@ const SECTIONS = [
   },
 ];
 
-// Mirrors SECTION_STORAGE_KEY from mode.js: the nav initialises from the
-// stored section and then follows mode via the settingssectionchange event,
-// so no direct import of the mode module is needed (that would be a cycle).
 function readStoredSection() {
   try {
     return localStorage.getItem("nagent.settings.section") || "privacy";
@@ -82,8 +79,6 @@ const SettingsNav = {
     const langVersion = ref(0);
     onLangChange(() => { langVersion.value += 1; });
     onMounted(async () => {
-      // mode.js re-wires the nav buttons (Vue re-rendered them) when it
-      // hears this event; it used to be a direct mode.rebind() call.
       document.dispatchEvent(new CustomEvent("nagent:settings-nav-mounted"));
       try {
         const resp = await fetch("/api/features", {

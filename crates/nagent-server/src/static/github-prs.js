@@ -12,9 +12,6 @@ import { chat } from "/static/chat.js";
 
   const ACCOUNTS_PATH = "/api/integrations/github/accounts";
 
-  // The app shell lives in a <template> until auth.js probes /api/me and
-  // clones it into #app-root, so these elements do not exist at module
-  // evaluation time; collectEls() re-resolves them on every init pass.
   const els = {};
 
   function collectEls() {
@@ -951,9 +948,5 @@ import { chat } from "/static/chat.js";
   } else {
     init();
   }
-  // As a module this script evaluates once, on the first shell clone (the
-  // DOM already exists at that point, so the immediate init() wires the
-  // initial elements); the app-shell-mounted listener re-collects and
-  // re-wires after a shell re-clone (logout -> login).
   window.addEventListener("app-shell-mounted", init);
 })();

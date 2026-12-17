@@ -116,8 +116,7 @@ pub struct AuthDbConfig {
     /// `AuthConfig::from_env_with_toml` resolution fails when
     /// `auth.enabled = true` and this is unset.
     pub backend: String,
-    /// Connection URL — see the plan §"DB schema" for the canonical
-    /// sqlite + postgres URLs.
+    /// Connection URL — the canonical sqlite + postgres URLs.
     pub url: String,
     /// Maximum simultaneous connections. Defaults to 16.
     pub max_connections: u32,

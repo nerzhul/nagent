@@ -1,5 +1,4 @@
-//! HTTP surface of the monitors subsystem (plan 1797490828000, P1-4
-//! consolidated §2.6 item 2, migration 0047):
+//! HTTP surface of the monitors subsystem(migration 0047):
 //!
 //! - `GET /api/monitors` — every monitor of the caller, joined with its
 //!   task name
@@ -40,7 +39,7 @@ use crate::scheduler::routes::validate_headless_graph;
 const MAX_NAME_LEN: usize = 64;
 const MAX_REPO_LEN: usize = 256;
 /// v1 monitor kinds. `github_prs` polls the open PRs of a repo; more
-/// kinds are flagged follow-ups (consolidated plan §11-3).
+/// kinds are flagged follow-ups.
 const VALID_KINDS: [&str; 1] = ["github_prs"];
 
 fn monitors_state(state: &Arc<AppState>) -> Result<&MonitorsState, AuthError> {

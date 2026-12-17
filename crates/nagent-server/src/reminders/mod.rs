@@ -1,5 +1,5 @@
 //! `reminders` — the L1 reminders + timers + activity-center
-//! subsystem (consolidated plan §3.1).
+//! subsystem.
 //!
 //! One-shot notifications the LLM sets through the `reminder_*` /
 //! `timer_*` chat agents: at `fire_at` the user's browser receives a

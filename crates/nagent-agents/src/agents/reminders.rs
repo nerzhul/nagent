@@ -1,5 +1,5 @@
-//! Six reminder / timer chat agents (consolidated plan §3.1 L1 —
-//! reminders + timers + activity center).
+//! Six reminder / timer chat agents (reminders + timers + activity
+//! center).
 //!
 //! - `reminder_set` — persist one reminder (migration 0041) that the
 //!   boot supervisor fires at `fire_at`: the user's browser gets a
@@ -11,7 +11,7 @@
 //! - `reminder_cancel` — remove one pending reminder by id.
 //! - `timer_set` / `timer_list` / `timer_cancel` — the same trio over
 //!   the in-memory timer store. Timers are deliberately ephemeral in
-//!   v1 (consolidated plan §3.1: "in-memory server-side for v1 — the
+//!   v1(the
 //!   user is on the same browser"): a server restart drops them, so
 //!   anything the user needs to survive a restart is a `reminder_set`.
 //!
@@ -148,10 +148,6 @@ fn envelope(data: Value, source: &str) -> String {
     .expect("json encode")
 }
 
-// ---------------------------------------------------------------------
-// reminder_set
-// ---------------------------------------------------------------------
-
 #[derive(Clone)]
 pub struct ReminderSetAgent;
 
@@ -240,10 +236,6 @@ impl Agent for ReminderSetAgent {
     }
 }
 
-// ---------------------------------------------------------------------
-// reminder_list
-// ---------------------------------------------------------------------
-
 #[derive(Clone)]
 pub struct ReminderListAgent;
 
@@ -323,10 +315,6 @@ impl Agent for ReminderListAgent {
     }
 }
 
-// ---------------------------------------------------------------------
-// reminder_cancel
-// ---------------------------------------------------------------------
-
 #[derive(Clone)]
 pub struct ReminderCancelAgent;
 
@@ -403,10 +391,6 @@ impl Agent for ReminderCancelAgent {
         ))
     }
 }
-
-// ---------------------------------------------------------------------
-// timer_set
-// ---------------------------------------------------------------------
 
 #[derive(Clone)]
 pub struct TimerSetAgent;
@@ -489,10 +473,6 @@ impl Agent for TimerSetAgent {
     }
 }
 
-// ---------------------------------------------------------------------
-// timer_list
-// ---------------------------------------------------------------------
-
 #[derive(Clone)]
 pub struct TimerListAgent;
 
@@ -561,10 +541,6 @@ impl Agent for TimerListAgent {
         ))
     }
 }
-
-// ---------------------------------------------------------------------
-// timer_cancel
-// ---------------------------------------------------------------------
 
 #[derive(Clone)]
 pub struct TimerCancelAgent;

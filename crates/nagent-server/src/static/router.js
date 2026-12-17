@@ -1,6 +1,3 @@
-// Hash router: owns URL parsing/writing and hashchange dispatch. View state
-// lives in mode.js, which subscribes through onRoute(); the router never
-// imports the mode module, keeping the import graph acyclic.
 const routeCallbacks = [];
 
 function parseHash() {
@@ -24,8 +21,6 @@ function replaceHash(url) {
   }
 }
 
-// Unconsumed deep-link route. mode.js reads it during boot to avoid
-// mirroring the stored mode into the hash before the deep link is applied.
 let pending = parseHash();
 
 export function onRoute(cb) {
@@ -60,9 +55,6 @@ export const router = {
 window.addEventListener("hashchange", () => applyFromHash(true));
 
 window.addEventListener("app-shell-mounted", () => {
-  // The original classic script re-ran (and re-parsed the hash) on every
-  // shell clone; as a module this listener is the explicit equivalent, so
-  // a re-login restores the mode that was in the hash at logout time.
   pending = parseHash();
   const p = pending;
   pending = { mode: "", section: "" };

@@ -37,12 +37,12 @@
 //! | ON             | `false`         | Same as OFF |
 //! | ON             | `true`          | Full feature set |
 //!
-//! Plan 4.A: `DocumentStore` now wraps [`nagent_db::Db`] directly
+//! `DocumentStore` now wraps [`nagent_db::Db`] directly
 //! (no more `AuthStore` shim) and exposes a `.db()` accessor for the
 //! shared DB handle so routes / CLI / agent can reach per-user
 //! repositories without an intermediate facade.
 
-// `read_document` agent now lives in `nagent-agents` (plan 4.C).
+// `read_document` agent now lives in `nagent-agents`.
 // The server-side glue that implements `DocumentSource` on top of
 // `DocumentStore` + `ChatSessions` is in `crate::agents::mod`.
 pub mod db;
@@ -217,9 +217,3 @@ pub struct DocumentSummary {
 pub type UuidLike = uuid::Uuid;
 
 pub use storage::{DEFAULT_EXTENSION, DiskLayout, path_for_uuid};
-
-// `ReadDocumentAgent` lives in `nagent-agents` (plan 4.C). Re-export
-// here so any code that previously imported it via `crate::documents::`
-// keeps compiling. Gated on the cargo feature.
-#[cfg(feature = "read-document-agent")]
-pub use nagent_agents::ReadDocumentAgent as ReadDocumentAgentExport;

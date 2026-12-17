@@ -1,5 +1,4 @@
 //! End-to-end tests for the H2 @-mention context injection stage
-//! (consolidated plan §2.1, plan `1797985400000` annex).
 //!
 //! The mock upstream records the request body the proxy forwards, so
 //! the tests assert on the injected `<user-mentions>` block:

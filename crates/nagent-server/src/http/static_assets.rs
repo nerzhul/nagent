@@ -72,10 +72,11 @@ pub fn mime_for(path: &str) -> &'static str {
 /// the same bytes will hash identically across requests, but a
 /// reverse proxy that re-encodes the body would invalidate a strong
 /// ETag while a weak one only signals "same content equivalence".
-fn etag_for(bytes: &[u8]) -> String {
+fn etag_for(bytes: &[u8]) -> HeaderValue {
     let digest = Sha256::digest(bytes);
     let hex = format!("{digest:x}");
-    format!("W/\"{}\"", &hex[..16])
+    HeaderValue::from_str(&format!("W/\"{}\"", &hex[..16]))
+        .expect("a W/\"<hex>\" string is valid header bytes by construction")
 }
 
 /// Build the `Cache-Control` value for a given asset path.
@@ -148,7 +149,7 @@ pub fn serve(path: &str, if_none_match: Option<&HeaderValue>) -> Response {
         };
         raw.split(',').any(|tag| {
             let tag = tag.trim();
-            tag == "*" || tag == etag
+            tag == "*" || tag.as_bytes() == etag.as_bytes()
         })
     });
 
@@ -159,7 +160,7 @@ pub fn serve(path: &str, if_none_match: Option<&HeaderValue>) -> Response {
         // version it now holds.
         return Response::builder()
             .status(StatusCode::NOT_MODIFIED)
-            .header(header::ETAG, HeaderValue::from_str(&etag).unwrap())
+            .header(header::ETAG, etag)
             .header(
                 header::CACHE_CONTROL,
                 HeaderValue::from_static(cache_control_for(path)),
@@ -180,7 +181,7 @@ pub fn serve(path: &str, if_none_match: Option<&HeaderValue>) -> Response {
         header::CONTENT_TYPE,
         HeaderValue::from_static(mime_for(path)),
     );
-    h.insert(header::ETAG, HeaderValue::from_str(&etag).unwrap());
+    h.insert(header::ETAG, etag);
     h.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static(cache_control_for(path)),
@@ -199,6 +200,7 @@ mod tests {
         let c = etag_for(b"hello!");
         assert_eq!(a, b);
         assert_ne!(a, c);
+        let a = a.to_str().unwrap();
         assert!(a.starts_with("W/\""));
         assert!(a.ends_with('"'));
     }
@@ -208,6 +210,7 @@ mod tests {
         let e = etag_for(b"any bytes");
         // `W/"` (3 chars) + 16 hex chars + closing `"` (1 char) = 20 chars.
         assert_eq!(e.len(), 3 + 16 + 1);
+        let e = e.to_str().unwrap();
         assert!(e.starts_with("W/\""));
         assert!(e.ends_with('"'));
         let inner = &e[3..3 + 16];

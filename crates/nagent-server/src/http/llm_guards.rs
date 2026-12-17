@@ -67,7 +67,7 @@ pub async fn llm_rate_limit_middleware(
 /// Kept here (rather than next to `Config`) so the wiring stays in one
 /// place — the limiter is built once per process and shared via
 /// [`crate::AppState`]. (The STT limiter lives in `nagent-voice-service`
-/// since the voice split, plan 1791998742957.)
+/// since the voice split)
 pub fn build_llm_rate_limiter(cfg: &Config) -> RateLimiter {
     RateLimiter::new(RateLimitPolicy::llm(cfg.rate_limit.llm_per_min))
 }

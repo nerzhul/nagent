@@ -1,4 +1,4 @@
-//! Anthropic wire translation (plan 1796220971384 phase 3).
+//! Anthropic wire translation.
 //!
 //! The proxy speaks OpenAI-shaped `/v1/chat/completions` to the
 //! browser and the tool loop; when the resolved provider is
@@ -74,8 +74,8 @@ pub fn auth_headers(cfg: &LlmConfig) -> Vec<(HeaderName, HeaderValue)> {
     }
 }
 
-/// Extended-thinking budget presets for the three UI effort levels
-/// (plan `1797985400000` R1/R2). Anthropic requires
+/// Extended-thinking budget presets for the three UI effort levels.
+/// Anthropic requires
 /// `max_tokens > budget_tokens`; [`to_anthropic_body`] raises the
 /// request's `max_tokens` when the budget would not fit.
 fn thinking_budget(level: &ReasoningLevel) -> Option<u32> {
@@ -87,8 +87,8 @@ fn thinking_budget(level: &ReasoningLevel) -> Option<u32> {
     }
 }
 
-/// Built-in Claude families with known extended-thinking support
-/// (plan `1797985400000` R1). Operator config (`[llm].reasoning_models`)
+/// Built-in Claude families with known extended-thinking support.
+/// Operator config (`[llm].reasoning_models`)
 /// adds families on top; anything outside both fails open — no
 /// `thinking` block, provider default stands.
 pub(crate) const ANTHROPIC_REASONING_FAMILIES: &[&str] = &[
@@ -99,7 +99,7 @@ pub(crate) const ANTHROPIC_REASONING_FAMILIES: &[&str] = &[
     "claude*fable*",
 ];
 
-/// Resolve the client's `reasoning.level` (plan `1797985400000` R2)
+/// Resolve the client's `reasoning.level`
 /// into an Anthropic `thinking` budget, gated on the capability map.
 /// Anthropic rejects `thinking` on models that do not support it, so
 /// unlike the OpenAI-compatible family this gate is hard: no match,

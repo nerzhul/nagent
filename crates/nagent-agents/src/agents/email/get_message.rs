@@ -1,5 +1,5 @@
 //! `email_get_message` agent — fetch the full body of one message
-//! by IMAP UID. Plan 1791566269874 Phase 3.
+//! by IMAP UID.
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -100,7 +100,7 @@ impl Agent for GetMessageAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate (plan 1791834996882). The
+        // Strict per-call gate. The
         // previous two-step pattern (first call refuses,
         // second runs) was the LLM-mediated bypass the user
         // wants closed — every call must require a fresh
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn requires_confirmation_is_strict_even_in_same_turn() {
-        // Plan 1791834996882: same-turn re-call shortcut is
+        // same-turn re-call shortcut is
         // closed — both calls must require confirmation.
         let agent = GetMessageAgent::new(Arc::new(EmailAgentConfig::default()), None, Vec::new());
         let mut ctx = UserContext::for_tests(Uuid::new_v4(), Arc::new(ServiceRegistry::empty()));
@@ -203,7 +203,7 @@ mod tests {
         assert!(
             matches!(d2, ConfirmationDecision::NeedsConfirmation { .. }),
             "second call in the same turn must STILL require \
-             confirmation (plan 1791834996882); got {d2:?}"
+             confirmation; got {d2:?}"
         );
     }
 

@@ -1,7 +1,7 @@
-//! Four `memory_*` chat agents (plan 1791267136806).
+//! Four `memory_*` chat agents.
 //!
 //! - `memory_store` — persist one fact the user explicitly stated.
-//!   The system prompt tells the LLM when to call this (plan §1.1);
+//!   The system prompt tells the LLM when to call this;
 //!   the call is `Allow` because it is idempotent through the
 //!   `(subject, predicate)` dedup + reversible through `memory_forget`.
 //! - `memory_recall` — pull the top-K decrypted rows by
@@ -461,7 +461,7 @@ impl Agent for MemoryListAgent {
 
 /// Forget one memory by id. Destructive in the UX sense (the row
 /// disappears), even though `memory_store` could re-create it:
-/// the plan §2.3 contract is `NeedsConfirmation` so the chat UI
+/// the contract is `NeedsConfirmation` so the chat UI
 /// surfaces a "are you sure?" bubble before the deletion lands.
 #[derive(Clone)]
 pub struct MemoryForgetAgent;
@@ -519,7 +519,7 @@ impl Agent for MemoryForgetAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Plan §2.3: destructive in the UX sense (the row
+        // destructive in the UX sense (the row
         // disappears and `memory_store` would have to re-create
         // it from scratch). The reason string is surfaced to the
         // LLM verbatim so the next round sees a clear

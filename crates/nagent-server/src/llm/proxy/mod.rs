@@ -59,7 +59,7 @@ struct ChatRequest {
 }
 
 mod persistence;
-/// Round-level `tools=[]` builder + its tests (plan 1791317253718).
+/// Round-level `tools=[]` builder + its tests.
 /// Extracted in the P1-5 decomposition; re-exported here so the
 /// `crate::llm::proxy::build_tools_for_round*` paths stay stable.
 mod round_zero;
@@ -68,7 +68,7 @@ mod user_blocks;
 
 mod sandbox;
 
-/// H2 @-mention context injection (consolidated plan §2.1).
+/// @-mention context injection.
 mod mentions;
 
 mod tools;
@@ -132,7 +132,7 @@ pub async fn chat_completions(
     // the LLM can recover.
     let chat_session_id = parse_chat_session_header(&headers);
 
-    // Plan 1796220971384 phase 2: resolve the upstream provider for
+    // resolve the upstream provider for
     // this request — the `x-llm-provider` header wins, then a
     // `provider/model` full id in the body's `model` field, else the
     // `internal` instance provider. The resolved config drives the
@@ -176,7 +176,7 @@ pub async fn chat_completions(
     // Drop the `services` shadow so the parameter is used.
     let _ = services;
 
-    // Plan/Act mode (plan 1797985400000 H4): `body.plan_mode` is a
+    // Plan/Act mode: `body.plan_mode` is a
     // server-side-only switch — the key is removed here so it never
     // reaches the upstream; the tool loop filters the tool surface to
     // the read-only set and gates dispatch on it. The prompt block
@@ -188,7 +188,7 @@ pub async fn chat_completions(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     if plan_mode {
-        // Plan 1797495944528 (HL6): the read-only surface named in the
+        // the read-only surface named in the
         // block is the INTERSECTION of the static plan-mode set and the
         // registered agents (an unregistered `spec_write` must not be
         // dangled to the model), and the spec-first routing only fires
@@ -220,7 +220,7 @@ pub async fn chat_completions(
     // here; the tool loop below reuses the same `forward_body` for
     // every round, so the prepend propagates automatically.
     inject_default_system_prompt(&mut forward_body, cfg.system_prompt.as_deref());
-    // Server-side default reasoning level (plan 1797985400000 R1-b):
+    // Server-side default reasoning level:
     // injected exactly as the client would send it, then gated by the
     // capability map like any client-supplied choice.
     if forward_body.get("reasoning").is_none()
@@ -258,7 +258,7 @@ pub async fn chat_completions(
         chat_session_id,
     )
     .await?;
-    // Consolidated plan §2.1 H2: resolve the `@file:` / `@folder:` /
+    // resolve the `@file:` / `@folder:` /
     // `@url:` / `@diff` / `@doc:` mentions of the last user message
     // and inject their content as one fenced, untrusted-marked
     // ephemeral system block. Runs after the sandbox resolution (it
@@ -311,7 +311,7 @@ pub async fn chat_completions(
             obj.insert("tools".into(), Value::Array(merged));
         }
     }
-    // Plan/Act mode (plan 1797985400000 H4): round 0 ships the
+    // Plan/Act mode: round 0 ships the
     // read-only surface only; rounds 1+ re-apply the filter in the
     // tool loop after every rebuild.
     if plan_mode {
@@ -338,7 +338,7 @@ pub async fn chat_completions(
         fwd.insert(name, value);
     }
 
-    // Plan 1796220971384 phase 3: anthropic providers speak
+    // anthropic providers speak
     // `/v1/messages`, not `/v1/chat/completions`.
     let upstream_url = crate::llm::anthropic::request_url(&cfg);
 
@@ -390,7 +390,7 @@ pub async fn chat_completions(
     // per-user agents surface a clear tool error instead of
     // panicking. Resolved before the pre-send gate below because the
     // todo re-injection keys its store on the authenticated
-    // `(user, session)` pair (plan 1797333400000).
+    // `(user, session)` pair.
     let user_id = auth_user
         .map(|axum::Extension(u)| u.id)
         .unwrap_or_else(uuid::Uuid::nil);
@@ -402,7 +402,7 @@ pub async fn chat_completions(
     // rebuild block.
     let headers_clone = fwd.clone();
     let url_clone = upstream_url.clone();
-    // Plan 1796470390095: handle on the per-user permanent tool
+    // handle on the per-user permanent tool
     // grants table, gated by the operator kill-switch. `None` on the
     // `auth.enabled = false` trust boundary or when
     // `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS=false` — the tool loop
@@ -412,7 +412,7 @@ pub async fn chat_completions(
     } else {
         None
     };
-    // Plan 1797899000000 W1 phase 2: the chat-session worktree
+    // the chat-session worktree
     // lifecycle for the `local_git_worktree` tool. Wired when
     // `[sandboxes]` is enabled and the auth DB is reachable — the
     // service resolves the sandbox from the session's own binding,
@@ -427,7 +427,7 @@ pub async fn chat_completions(
             )),
             _ => None,
         };
-    // Plan 1797495944528 (HL6): the spec-first-loop source for the
+    // the spec-first-loop source for the
     // `spec_write` tool. Wired when `[specs]` is on (the state already
     // carries the store + sandboxes + hub); the service resolves the
     // session's worktree from the session binding, so the LLM never
@@ -452,7 +452,7 @@ pub async fn chat_completions(
         .as_ref()
         .and_then(|auth| auth.credential_resolver.clone())
         .map(|r| std::sync::Arc::new(ResolverSecretSource::new(r)) as _);
-    // Plan 1791267136806 §7.6: the per-user memory source is
+    // the per-user memory source is
     // wired into the LLM state at boot time
     // (`LlmState.memory_source`). The proxy threads it into the
     // per-tool-round `UserContext` so the four `memory_*` agents
@@ -461,7 +461,7 @@ pub async fn chat_completions(
     // not loaded at boot, in which case the agents fail closed.
     let memory_source: Option<std::sync::Arc<dyn nagent_agents::agents::MemorySource>> =
         llm_state.memory_source.clone();
-    // Consolidated plan §2.2 PM1: the per-project learned-memory source
+    // the per-project learned-memory source
     // + the resolved `project_key`, threaded into the tool loop so the
     // `project_memory_*` / `project_recall` agents can run. `None`
     // source = killed (`LLM_ALLOW_USER_MEMORY=false`); `None` key = no
@@ -470,7 +470,7 @@ pub async fn chat_completions(
         std::sync::Arc<dyn nagent_agents::agents::ProjectMemorySource>,
     > = llm_state.project_memory_source.clone();
     // `project_key` (resolved above) is moved into the tool loop below.
-    // Plan 4.C: the tool loop is now generic over
+    // the tool loop is now generic over
     // `Agent::requires_confirmation`. The cross-agent rule (e.g.
     // "`read_document` → `web_fetch` needs confirmation") lives
     // entirely in the `web_fetch` agent's own impl + reads
@@ -508,7 +508,7 @@ pub async fn chat_completions(
     // every round it opens itself, so it needs the *resolved* config
     // (user providers included), not the internal one.
     let llm_cfg = std::sync::Arc::new(cfg.clone());
-    // Consolidated plan §3.5 X10 / §2.1 H6: the subtask LLM runner for
+    // the subtask LLM runner for
     // the `task_spawn` agent's nested loop, bound to THIS request's
     // resolved upstream (same provider, model and key). Built once per
     // request: the in-loop dispatch attaches it to every per-round
@@ -532,14 +532,14 @@ pub async fn chat_completions(
         permission_store.0.clone(),
         tool_perms.clone(),
         cfg.allow_permanent_tool_permissions,
-        // Plan 1796759253278: parked approvals on sandbox tools run
+        // parked approvals on sandbox tools run
         // with the same confinement as in-loop dispatches.
         sandbox_attach.clone(),
-        // Consolidated plan §2.2 PM1: so a parked `project_memory_forget`
+        // so a parked `project_memory_forget`
         // approval re-invokes with the project-memory wiring.
         project_memory_source.clone(),
         project_key.clone(),
-        // Consolidated plan §3.5 X10: so a parked `task_spawn`
+        // so a parked `task_spawn`
         // approval can run its nested loop.
         subtask_llm.clone(),
     )
@@ -590,8 +590,7 @@ pub async fn chat_completions(
     )
     .await;
 
-    // Pre-send gate (plan 1797985400000 H1 + consolidated plan §1.3
-    // P0-1): the rebuilt history can already sit at or above the
+    // Pre-send gate: the rebuilt history can already sit at or above the
     // proactive share of the window before round 0 — P0-1 caps tool
     // content, not the whole history. The gate runs AFTER the rebuild
     // on purpose: it then sees the authoritative conversation
@@ -641,7 +640,7 @@ pub async fn chat_completions(
     let first_stream =
         round_zero::open_round_zero(llm, &cfg, &model, &upstream_url, &fwd, &body_for_loop).await?;
 
-    // Plan 1796156438437: `request_start` event for the tool-call
+    // `request_start` event for the tool-call
     // debug log — the initial `tools=[]` with full schemas is the
     // discriminating signal when analysing "was `mcp_shortcut_*` even
     // offered to the model on round 0". No-op when the log is off.
@@ -695,53 +694,53 @@ pub async fn chat_completions(
             user_id,
             resolver,
             memory_source,
-            // Consolidated plan §2.2 PM1: per-project learned-memory
+            // per-project learned-memory
             // source + the resolved `project_key`.
             project_memory_source,
             project_key,
-            // Plan 1796053196518 phase 2: per-user skills source.
+            // per-user skills source.
             skill_source: llm_state.skill_source.clone(),
-            // Consolidated plan §3.1 L1: reminder / timer agent
+            // reminder / timer agent
             // sources (`None` when the subsystem is off — the six
             // agents fail closed).
             reminder_source: llm_state.reminder_source.clone(),
             timer_source: llm_state.timer_source.clone(),
-            // Consolidated plan §3.5 X10 / §2.1 H6: the `task_spawn`
+            // the `task_spawn`
             // nested-loop runner (built above, per request).
             subtask_llm,
-            // Consolidated plan P1-8: the shared todo store for the
+            // the shared todo store for the
             // post-compaction re-injection.
             todo_store: llm_state.todo_store.clone(),
             permission_store: permission_store.0,
-            // Plan 1796470390095: permanent tool grants (kill-switch
+            // permanent tool grants (kill-switch
             // gated when `tool_perms` was built above).
             tool_perms,
             tools_router: llm_state.tools_router.clone(),
-            // Plan 1791317253718: per-session discovered-tools store.
+            // per-session discovered-tools store.
             discovered_tools: Some(discovered_tools.0.clone()),
-            // Plan 1796759253278: active dev sandbox for this request.
+            // active dev sandbox for this request.
             sandbox: sandbox_attach,
-            // H7 (consolidated plan §2.1 / P0-2): post-write verify
+            // post-write verify
             // command, set only when a sandbox is attached.
             verify_command,
-            // Plan 1797899000000 W1 phase 2: chat-session worktree
+            // chat-session worktree
             // lifecycle for the `local_git_worktree` tool.
             chat_worktrees,
-            // Plan 1797495944528 (HL6): spec-first-loop source for
+            // spec-first-loop source for
             // the `spec_write` tool.
             specs: spec_source,
-            // Plan/Act mode (plan 1797985400000 H4).
+            // Plan/Act mode.
             plan_mode,
-            // Plan 1797985400000 H3: chat worktree root to checkpoint.
+            // chat worktree root to checkpoint.
             checkpoint_root: chat_worktree_root,
-            // Plan 1796156438437: tool-call debug log sink.
+            // tool-call debug log sink.
             tool_debug_log,
-            // Plan 1796922474025 phase 1: persist the final assistant
+            // persist the final assistant
             // message at turn end.
             chat_messages,
             // Migration 0032: persist every tool result.
             chat_tool_events,
-            // P0-1 (consolidated plan §1.3): persist the compaction
+            // persist the compaction
             // summaries the funnels produce (migration 0042).
             chat_compactions,
             // Chat turn timeline UI phase 4: persist the ordered
@@ -959,7 +958,7 @@ pub async fn models_list(State(llm_state): State<ArcLlmState>) -> Result<Respons
             .into_iter()
             .map(|id| {
                 let mut entry = json!({ "id": id, "object": "model" });
-                // Plan 1797985400000 R1-e: reasoning capability hint —
+                // reasoning capability hint —
                 // present only when the model sits inside a known
                 // family (built-in or operator map), so clients can
                 // filter the Think selector without probing.
@@ -980,13 +979,6 @@ pub async fn models_list(State(llm_state): State<ArcLlmState>) -> Result<Respons
         .body(Body::from(body))
         .expect("static response builder is valid"))
 }
-
-// ---------------------------------------------------------------------------
-// Agents HTTP surface — moved to `crate::agents::routes`. The
-// `llm::agents_list` name is kept here as a thin re-export. There is
-// no `agent_invoke` re-export: AGENTS.md §9 forbids any HTTP route
-// that dispatches to an agent by name, in any build.
-// ---------------------------------------------------------------------------
 
 /// `GET /v1/agents` — list every agent registered on this server.
 ///

@@ -47,7 +47,7 @@ crate::agents::agent_descriptor!(
     "local_list_files",
     "local-fs-agent",
     |cfgs, _pool| {
-        // Plan 1796759253278: the local_* tools also register
+        // the local_* tools also register
         // when [sandboxes] is enabled with empty allowed_roots —
         // they then only work inside an active per-user sandbox.
         if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
@@ -124,7 +124,7 @@ impl Agent for ListFilesAgent {
     }
 
     fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {
-        // Plan 1796759253278 P6: sandbox-relative display when a dev
+        // sandbox-relative display when a dev
         // sandbox is active.
         let root = display_root(ctx, args.get("root").and_then(|v| v.as_str()).unwrap_or(""));
         confirm_reason(self.name(), &root, None)
@@ -221,7 +221,7 @@ mod tests {
         let cfg = LocalFsAgentConfig::default();
         let agent = ListFilesAgent::from_config(cfg);
         let schema = agent.parameters_schema();
-        // Plan 1796759253278: `root` is optional when a dev sandbox is
+        // `root` is optional when a dev sandbox is
         // active — the schema must not require it, and its
         // description must say so.
         assert_eq!(schema["required"], json!([]));

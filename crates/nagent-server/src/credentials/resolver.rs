@@ -97,11 +97,10 @@ impl CredentialResolver {
     /// - `Err(CredentialError::DecryptFailed)` when AES-GCM rejected
     ///   the ciphertext (always audited).
     ///
-    /// The previous cached variant (`get(..., &SecretCache)`) was
-    /// removed in plan 4.C.2 / R2: the per-request cache lives in
-    /// `nagent_agents::credential_cache::SecretCache` (now backed
-    /// by a `TtlMap`), so the server-side resolver stays cache-free
-    /// and the caller decides whether to consult the cache.
+    /// The per-request cache lives in
+    /// `nagent_agents::credential_cache::SecretCache` (backed by a
+    /// `TtlMap`); the server-side resolver stays cache-free and the
+    /// caller decides whether to consult the cache.
     pub async fn get_raw(
         &self,
         user_id: Uuid,
@@ -170,7 +169,7 @@ pub async fn read_decrypted_field(
     decrypt_row(key, &row).ok()
 }
 
-/// Write-side adapter that backs [`SecretSink`] (plan 1790695073418).
+/// Write-side adapter that backs [`SecretSink`].
 ///
 /// Companion to [`CredentialResolver`] but lives next to the same
 /// `Db` + `CredentialsKey` so reads and writes share the audit row

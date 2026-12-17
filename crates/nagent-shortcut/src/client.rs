@@ -438,11 +438,9 @@ fn map_egress_error(e: EgressError) -> ShortcutError {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Dashboard helpers — pure-API reads used by the nagent-server
 // `GET /api/integrations/shortcut/stories…` endpoints. They never
 // go through the LLM; they share the client's response cache.
-// ---------------------------------------------------------------------------
 
 /// Tool name used for the dashboard list cache entries (kept
 /// distinct from the LLM tool names so the two never collide).
@@ -622,11 +620,9 @@ pub async fn get_story_detail(
         .map_err(|e| ShortcutError::Transport(format!("shortcut encode: {e}")))
 }
 
-// ---------------------------------------------------------------------------
 // Groups / writes — used by the `shortcut_list_teams` chat tool, the
 // `GET /api/integrations/shortcut/teams` setup endpoint, and the
 // `shortcut_create_story` chat tool. Writes never touch the cache.
-// ---------------------------------------------------------------------------
 
 /// `GET /groups` — the workspace's **groups**, the entities stories
 /// are filed into; each `id` is the UUID sent as `group_id` on

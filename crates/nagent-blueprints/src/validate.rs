@@ -1,4 +1,4 @@
-//! Graph validation (plan 1796228370881 §2).
+//! Graph validation.
 //!
 //! Runs at save time (HTTP 400) and again at run time. All checks are
 //! structural — config values are only checked for presence and size
@@ -123,8 +123,7 @@ fn target_port_type(desc: &NodeDescriptor, port: &str) -> PortType {
         .unwrap_or(PortType::Text)
 }
 
-/// Edge type-compatibility matrix (plan 1797432465368 phase 1,
-/// consolidated §2.5). Allowed: exact match (`Text→Text`,
+/// Edge type-compatibility matrix. Allowed: exact match (`Text→Text`,
 /// `Number→Number`, `Bool→Bool`, `Json→Json`); any source into the
 /// `Text` channel (the universal render sink — numbers, booleans and
 /// JSON stringify into it, exactly like the legacy `{{port}}`
@@ -197,7 +196,6 @@ pub fn validate_graph(
         }
         // Source port: the reserved `out` text channel is always
         // valid; declared `output_ports` add typed ports on top
-        // (plan 1797432465368 phase 1).
         if e.from_port != "out" && !from_desc.output_ports.iter().any(|p| p.name == e.from_port) {
             let mut accepted = vec!["out".to_string()];
             accepted.extend(from_desc.output_ports.iter().map(|p| p.name.clone()));
@@ -230,7 +228,7 @@ pub fn validate_graph(
                 });
             }
         }
-        // Typed-edge compatibility (plan 1797432465368 phase 1): the
+        // Typed-edge compatibility: the
         // source and target port types must flow per the matrix below;
         // descriptors without declared types keep every port `Text`,
         // so pre-typed-ports graphs validate unchanged.
@@ -350,7 +348,7 @@ fn validate_node_config(
             }
         }
         NodeCategory::Tool => {
-            // v2 `tool.<agent>` (plan 1796658886857 §4.2 P1-2): the
+            // v2 `tool.<agent>`: the
             // type id carries the agent name, the config carries the
             // args template. Structural checks only — the agent name
             // itself is validated against the descriptor set (the

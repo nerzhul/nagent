@@ -1,6 +1,5 @@
 //! `monitors` — `[monitors]` section: the boot supervisor that polls
 //! GitHub for changes and runs per-user tasks when the cursor advances
-//! (plan 1797490828000, P1-4 consolidated §2.6 item 2, migration 0047).
 //!
 //! `enabled` is the master switch. When `false`, the `/api/monitors*`
 //! routes are not mounted, `AppState.monitors` is `None` and no

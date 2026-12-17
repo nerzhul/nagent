@@ -694,9 +694,6 @@ function closeActiveDrawer() {
   closeDrawerRoot(state.overlay, { remove: true });
 }
 
-// The right-side drawer shell (diff + checkpoints list): one instance
-// at a time; Escape, the scrim and the × all close it. Returns the
-// body container to fill and a close handle.
 function makeDrawer(title, subtitle) {
   closeActiveDrawer();
   const overlay = document.createElement("div");
@@ -781,9 +778,6 @@ function openDiffDrawer(sb, { title, subtitle, url, patchUrl, patchName }) {
     });
 }
 
-// Checkpoints drawer (plan 1797985400000 H3): lists the chat
-// worktree's checkpoint commits, newest first, each with a
-// destructive one-click restore behind `nagentConfirm`.
 function openCheckpointsDrawer(sb, w) {
   const label = (w.title && String(w.title).trim()) || String(w.session_id || "").slice(0, 8);
   const { body } = makeDrawer(`Checkpoints: ${w.dest}`, label);
@@ -1043,23 +1037,14 @@ function renderChatWorktrees(tbody, sb, list) {
   }
 }
 
-// Jump to the Discussion mode with the given chat session loaded.
-// The session list is refreshed first so the switch resolves even for
-// a session this tab never rendered.
 async function openChatSession(sessionId) {
   try {
     await refreshSessionsFromServer();
   } catch (_e) {
-    // The switch still resolves from the cached list when present.
   }
   mode.show("discussion", sessionId);
 }
 
-// Fetch + rebase a chat worktree onto the fresh upstream. A conflict
-// leaves the rebase stopped in the worktree: the status line points at
-// the chat session (the session link is in the same row) because the
-// agent can resolve it there — `rebase` is allowed through
-// `local_exec`'s git verbs.
 async function syncChatWorktree(sb, w, btn) {
   const label = (w.title && String(w.title).trim()) || String(w.session_id || "").slice(0, 8);
   const ok = await window.nagentConfirm(
@@ -1339,10 +1324,6 @@ async function pickSandbox(id) {
   } catch (err) {
     setStatus(`Could not attach the sandbox to this session: ${err.message}`, true);
   }
-  // The worktree belongs to the session's sandbox binding; after a
-  // switch, re-resolve the icon against the new sandbox (a worktree
-  // left in the old one is not listed there and the icon hides until
-  // the session points back at it).
   void refreshWorktreeIcon(cachedSessionId);
 }
 
@@ -1371,9 +1352,6 @@ async function loadSessionSandbox() {
   cachedSessionId = sid;
   try {
     const info = await apiFetch(`/v1/chat/session/${encodeURIComponent(sid)}`, "GET");
-    // A fresher attach is in flight (the user just picked a sandbox):
-    // the GET can still answer with the stale binding — keep the
-    // client selection instead of clobbering it.
     if (pendingPersistCount > 0 || persistingSid === sid) return;
     selectedId = (info && info.sandbox_id) || "";
   } catch (_e) {
@@ -1384,11 +1362,6 @@ async function loadSessionSandbox() {
   void refreshWorktreeIcon(sid);
 }
 
-// Plan 1797985400000 follow-up: the chat header carries the session
-// context as discreet icons — the sandbox picker (icon dropdown) and
-// the chat worktree (icon + tooltip, click jumps to the Sandboxes tab
-// where diff / checkpoints / sync live). Decorative lookups fail
-// hidden.
 async function refreshWorktreeIcon(sid) {
   const btn = $("chat-worktree-btn");
   if (!btn) return;
@@ -1412,14 +1385,9 @@ async function refreshWorktreeIcon(sid) {
     btn.title = `Open the worktree diff · ${parts.join(" · ")}`;
     btn.hidden = false;
   } catch (_e) {
-    // The icon is decorative; a failed lookup leaves it hidden.
   }
 }
 
-// Plan 1797985400000 ergonomics follow-up: open the current
-// session's chat-worktree diff straight from the chat header (the
-// worktree icon click). Returns false when no worktree could be
-// resolved (caller then falls back to the Sandboxes tab).
 async function openChatWorktreeDiff() {
   if (!enabled) return false;
   const sid = await getServerSessionId();
@@ -1444,10 +1412,6 @@ async function openChatWorktreeDiff() {
   }
 }
 
-// The attach PATCH is serialized and flagged: a send that races it
-// would otherwise observe the stale server binding and clobber the
-// fresh client selection (`loadSessionSandbox` overwriting
-// `selectedId`), silently running the first turn outside the sandbox.
 let persistChain = Promise.resolve();
 let pendingPersistCount = 0;
 let persistingSid = null;
@@ -1502,9 +1466,6 @@ function wirePill() {
   if (wtBtn && !isWired(wtBtn)) {
     markWired(wtBtn);
     wtBtn.addEventListener("click", async () => {
-      // Direct diff access from the chat (plan 1797985400000
-      // ergonomics follow-up); fall back to the Sandboxes tab when no
-      // worktree could be resolved (fetch error, deleted binding).
       const ok = await openChatWorktreeDiff();
       if (!ok) router.go("sandboxes", "");
     });

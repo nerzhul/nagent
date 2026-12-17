@@ -25,7 +25,7 @@ impl ListIssuesAgent {
         Self { client }
     }
 
-    /// Typed output ports (plan 1797432465368 phase 3): the first
+    /// Typed output ports: the first
     /// returned issue's number. The pointer resolves against the
     /// `{ok, data: {issues: […]}}` envelope `invoke` produces; a
     /// drift there must update both.

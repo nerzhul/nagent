@@ -2,9 +2,6 @@ import { ref } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp } from "/static/vue-support.js";
 import { humanSize, mimeBadgeClass, mimeLabel, renderChips } from "/static/attachment-format.js";
 
-// Module-level so the attachments logic can push slot updates without
-// importing this module's component instances, and so the slots survive
-// an app-shell re-clone.
 const slots = ref([]);
 let viewReady = false;
 
@@ -30,10 +27,6 @@ const AttachmentsView = {
   },
 };
 
-// Message-attachment chips tray (used inside chat messages). Lives here
-// rather than in vue-components.js so the chips renderer stays a leaf
-// import and the generic component module does not depend on the
-// attachments feature.
 export const AttachmentsTray = {
   props: {
     attachments: { type: Array, default: () => [] },
@@ -45,8 +38,6 @@ export const AttachmentsTray = {
 };
 
 function mountAttachmentsView() {
-  // Fresh slot display per mount: the shell may have been re-cloned after a
-  // logout/login and the previous user's pending files must not linger.
   slots.value = [];
   mountApp("#chat-attach-chips", AttachmentsView);
 }

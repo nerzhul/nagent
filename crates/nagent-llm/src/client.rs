@@ -63,7 +63,7 @@ impl LlmClient {
 
 /// Build the outbound `Authorization: Bearer …` header pair from an
 /// upstream API key. Shared by the proxy's per-request forward (which
-/// uses the *resolved* provider's key, plan 1796220971384) and the
+/// uses the *resolved* provider's key) and the
 /// `/v1/models` fetch. The key never enters a log or error string
 /// (AGENTS.md §6).
 pub fn bearer_header(api_key: Option<&str>) -> Option<(HeaderName, HeaderValue)> {

@@ -7,7 +7,7 @@ use crate::config::{
     ConfigError, env_opt, resolve_csv, resolve_opt_primitive, resolve_opt_string, resolve_primitive,
 };
 
-// P1-5 (consolidated plan §1.2 B): the provider-facing config types
+// the provider-facing config types
 // moved to `nagent-llm` — the crate that speaks the provider wire
 // format owns them. Re-exported here so every existing
 // `crate::config::LlmConfig` / `crate::config::llm::…` path keeps
@@ -197,7 +197,7 @@ pub fn llm_config_from_env_with_toml(
         toml.max_tokens,
         "LLM_MAX_TOKENS",
     )?;
-    // Tool-call debug log (plan 1796156438437): one flag — the
+    // Tool-call debug log: one flag — the
     // path. `None` = off, so the hot path never touches the disk.
     // An empty env var is treated as unset (same contract as
     // `resolve_opt_string`).

@@ -65,9 +65,6 @@ function syncHashFromDom() {
   if (mode === "settings") {
     section = activeSettingsSection();
   } else if (mode === "discussion") {
-    // Mirrors activeSessionId() from chat/messages.js without importing the
-    // chat module (mode <-> chat would be an import cycle); chatRuntime is
-    // the shared store-layer handle for the active session.
     const dep = chatRuntime.deps.activeSessionId;
     section = (dep ? dep() : chatRuntime.currentSessionId) || "";
     if (!section) {
@@ -106,9 +103,6 @@ function applySettingsSection(section, { dispatch = true } = {}) {
     `.settings-section[data-section-page="${section}"]`,
   ) ? section : SECTION_DEFAULT;
 
-  // The settings nav (settings-nav-view.js) keeps its highlight in sync by
-  // listening for the settingssectionchange event below; it initialises from
-  // the same localStorage key, so no direct nav poke is needed here.
   for (const pane of document.querySelectorAll(".settings-section")) {
     pane.hidden = pane.dataset.sectionPage !== target;
   }
@@ -225,18 +219,11 @@ function showSettingsSection(section) {
   applySettingsSection(section);
 }
 
-// Route application: the router owns hash parsing; mode owns view state.
-// applyFromHash always shows a route (an empty hash falls back to the
-// default mode inside show()); the app-shell deep-link dispatch passes
-// dispatch=false and an empty route means "just resync the hash".
 onRoute((p, dispatch) => {
   if (p.mode || dispatch) show(p.mode, p.section, { dispatch: !!dispatch });
   else syncHashFromDom();
 });
 
-// The settings nav (Vue-rendered) asks for a rebind after it mounts and
-// requests a section switch when a section becomes unavailable; both used
-// to reach mode.js through the window bridge.
 document.addEventListener("nagent:settings-nav-mounted", () => {
   rebind();
 });
@@ -247,9 +234,6 @@ document.addEventListener("nagent:settings-section-request", (e) => {
 
 boot();
 
-// As a module this script evaluates once per page load; a shell re-clone
-// (logout -> login) re-runs boot() through this listener, which is what the
-// classic script's per-mount re-execution used to do.
 window.addEventListener("app-shell-mounted", boot);
 
 function setStoriesEnabled(on) {

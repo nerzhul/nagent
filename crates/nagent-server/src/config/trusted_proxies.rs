@@ -1,9 +1,9 @@
-//! `trusted_proxies` — `[server].trusted_proxies` CIDR list (security plan #5).
+//! `trusted_proxies` — `[server].trusted_proxies` CIDR list
 
 use crate::config::file::TomlTrustedProxiesConfig;
 use crate::config::{ConfigError, env_opt, resolve_primitive};
 
-/// Trusted-proxy configuration (security plan #5).
+/// Trusted-proxy configuration
 ///
 /// The rate-limit resolver uses `cidr` to decide whether
 /// `X-Forwarded-For` is trustworthy for a given TCP connection:

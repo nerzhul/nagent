@@ -1,5 +1,4 @@
-//! Per-user polling monitors repository (plan 1797490828000, P1-4,
-//! migration 0047).
+//! Per-user polling monitors repository(migration 0047).
 //!
 //! A monitor is the change-based sibling of [`crate::schedules`]:
 //! instead of a cron `next_run_at`, it carries a persisted `cursor`

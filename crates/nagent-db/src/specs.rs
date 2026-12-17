@@ -1,5 +1,4 @@
-//! Per-user specs repository (plan 1797495944528, HL6 / P1-6,
-//! migration 0048).
+//! Per-user specs repository(migration 0048).
 //!
 //! One row per spec-first-loop document. The row carries the lifecycle
 //! ONLY — the `## Spec` / `## Plan` / `## Tasks` content lives in the

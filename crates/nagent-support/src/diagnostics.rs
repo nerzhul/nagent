@@ -1,5 +1,5 @@
 //! Pure parser extracting structured `file:line:col` diagnostics from
-//! compiler/test output (plan 1797854520000 phase 1, H1). Input is
+//! compiler/test output. Input is
 //! untrusted command output, so this is pure string parsing — no
 //! evaluation, no I/O; the caller keeps fence-wrapping the raw text
 //! for the LLM unchanged (AGENTS.md §6). Recognised shapes, in

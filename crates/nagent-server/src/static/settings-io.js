@@ -111,8 +111,6 @@ function handleExport(statusEl) {
   if (!window.nagentAuth) {
     return handleExportLocalOnly(statusEl);
   }
-  // The Vue export dialog is a static import and always available; the
-  // legacy manual-dialog fallback that used to live here is gone.
   exportDialog.open();
 }
 
@@ -263,9 +261,6 @@ async function handleImportFile(fileInput, statusEl) {
   );
 }
 
-// Per-element guard (wired.js): the settings IO elements live in the shell
-// template and are re-created on every shell clone, so a module-level
-// once-flag would leave the fresh elements unwired after a re-login.
 function wireSettingsIo() {
   const fileInput = document.getElementById("settings-import-file");
   if (!fileInput) return;
@@ -279,8 +274,6 @@ function wireSettingsIo() {
   });
 }
 
-// As a module this script evaluates once per page load, so the document-level
-// event registrations below no longer need a re-execution guard.
 {
   const statusEl = () => document.getElementById("settings-io-status");
   document.addEventListener("nagent:settings-io-export", () => {

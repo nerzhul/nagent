@@ -52,8 +52,8 @@ impl Preferences {
 /// Per-user scoped view over [`Preferences`].
 ///
 /// The scoped methods (`get`, `upsert`) do NOT take a `user_id`
-/// argument; the filter is fixed at construction. Plan 4.A / S4
-/// (per-user isolation enforced by construction).
+/// argument; the filter is fixed at construction (per-user isolation
+/// enforced by construction).
 #[derive(Debug, Clone)]
 pub struct ScopedPreferences {
     inner: Preferences,

@@ -1,7 +1,7 @@
 //! `Agent` trait, `UserContext`, `AgentRegistry`, and the agent
 //! implementations.
 //!
-//! Plan 4.C: the entire agent subsystem lives here so adding a new
+//! the entire agent subsystem lives here so adding a new
 //! agent is "one directory, one factory line, one feature line,
 //! docs". The crate has zero dependency on `nagent-server` or
 //! `sqlx`; per-user credentials flow through the [`SecretSource`]
@@ -106,8 +106,7 @@ pub trait SecretSource: Send + Sync {
 }
 
 /// What an agent needs from the auth subtree to **write back**
-/// refreshed per-user secrets (plan 1790695073418 — the X OAuth
-/// "refresh handled by the agent itself" locked decision).
+/// refreshed per-user secrets.
 ///
 /// Mirror image of [`SecretSource`]: the same crate boundary is
 /// enforced (agents cannot reach the DB / key), the impl lives in
@@ -368,7 +367,7 @@ pub enum DocumentShape {
 }
 
 /// What an agent needs from the memory subtree to read / write /
-/// list / forget per-user long-term memories. Plan 1791267136806.
+/// list / forget per-user long-term memories.
 ///
 /// The crate boundary is the same shape as the other capability
 /// traits: the agents crate never sees the raw `nagent_db::Db` or
@@ -421,7 +420,7 @@ pub trait MemorySource: Send + Sync {
     async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<(), AgentError>;
 }
 
-/// Per-user skills source (plan 1796053196518 phase 2). Every
+/// Per-user skills source. Every
 /// method takes the `user_id` first, so a cross-user access is
 /// impossible by construction; the server-side adapter
 /// (`UserDbSkillSource`) scopes the repository with
@@ -588,7 +587,7 @@ pub struct MemoryMeta {
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-/// Per-project learned-memory source (consolidated plan §2.2 PM1).
+/// Per-project learned-memory source.
 /// Every method takes the `user_id` first, so a cross-user access is
 /// impossible by construction; the server-side adapter scopes the
 /// repository with `store.for_user(user_id)`.
@@ -692,8 +691,7 @@ impl std::fmt::Debug for DecryptedProjectMemory {
     }
 }
 
-/// One reminder row as the agents layer sees it (consolidated plan
-/// §3.1 L1). The server-side [`ReminderSource`] adapter maps the
+/// One reminder row as the agents layer sees it. The server-side [`ReminderSource`] adapter maps the
 /// `nagent_db::reminders` row onto this shape; the agents crate never
 /// touches the DB directly.
 #[derive(Debug, Clone)]
@@ -709,7 +707,7 @@ pub struct ReminderItem {
     pub fired_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-/// Persistent reminder store capability (consolidated plan §3.1 L1).
+/// Persistent reminder store capability.
 /// Implemented server-side over the `reminders` table (migration
 /// 0041); the agents crate only sees this trait, keeping the crate
 /// boundary clean (same pattern as [`MemorySource`]). Every method is
@@ -744,8 +742,7 @@ pub trait ReminderSource: Send + Sync {
     async fn cancel(&self, user_id: Uuid, id: Uuid) -> Result<bool, AgentError>;
 }
 
-/// One in-memory timer as the agents layer sees it (consolidated plan
-/// §3.1 L1). Timers are deliberately NOT persisted in v1: the plan
+/// One in-memory timer as the agents layer sees it. Timers are deliberately NOT persisted in v1: the plan
 /// keeps them server-side in memory ("the user is on the same
 /// browser"), so a server restart drops them — the same trade-off the
 /// plan accepted for v1.
@@ -757,7 +754,7 @@ pub struct TimerItem {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// In-memory timer capability (consolidated plan §3.1 L1). Implemented
+/// In-memory timer capability. Implemented
 /// server-side by the `TimerStore` shared by the agents, the boot
 /// supervisor and the activity-center routes; the agents crate only
 /// sees this trait. Every method is scoped to `user_id`.
@@ -806,7 +803,7 @@ impl ConfirmationDecision {
 /// `Send + Sync` is required because `AppState` is cloned into every
 /// axum handler task; the registry is shared across all of them.
 ///
-/// Plan 1791317253718: the LLM-facing surface is now a single
+/// the LLM-facing surface is now a single
 /// meta-agent ([`crate::agents::tool_search::ToolSearchAgent`])
 /// plus a per-round BM25 pre-selection (see
 /// [`crate::tools_router::ToolsRouter`]) plus the per-session
@@ -833,7 +830,7 @@ pub trait Agent: Send + Sync {
     /// verbatim.
     fn parameters_schema(&self) -> Value;
 
-    /// v2 typed blueprint ports (plan 1797432465368 phase 2): JSON
+    /// v2 typed blueprint ports: JSON
     /// Schema describing the agent's result, used by the blueprint
     /// runtime to derive the `tool.<agent>` node's typed output
     /// ports. The shape is `{ "properties": { port: {type, ...} },
@@ -859,7 +856,7 @@ pub trait Agent: Send + Sync {
     /// is `NeedsConfirmation` for every agent — `web_fetch` overrides
     /// this to enforce the indirect prompt-injection rule (plan #10).
     ///
-    /// Plan 1791834996882: this is now strictly per-call — every
+    /// this is now strictly per-call — every
     /// gated call requires a fresh user click. The previous
     /// two-step pattern (first call refuses, same-turn re-call
     /// allows) is closed at every override. The only click-skip
@@ -880,14 +877,14 @@ pub trait Agent: Send + Sync {
     /// `SendAgent` overrides to `false` so `email_send` keeps the
     /// always-ask pin even after the user has clicked "Toujours
     /// pour cette session" — the server's `force_allow` short-
-    /// circuit honours this flag (plan 1791834996882, §1).
+    /// circuit honours this flag.
     fn allow_session_override(&self) -> bool {
         true
     }
 
     /// Whether the **permanent** override (the per-user
     /// `tool_permissions` row persisted by the "Toujours autoriser"
-    /// button, plan 1796470390095) is allowed to skip the inline
+    /// button) is allowed to skip the inline
     /// approval card for this tool across all future sessions.
     /// Default = `true`. `SendAgent` and destructive MCP tools
     /// override to `false` so they stay pinned to always-ask —
@@ -905,8 +902,7 @@ pub trait Agent: Send + Sync {
     /// declare `untrusted: false` on their [`agent_descriptor`]
     /// registration and implement this method as
     /// `Self::DESCRIPTOR.untrusted_output` — the descriptor const
-    /// is the single declaration site (consolidated plan §4.3 P2-5
-    /// stage 1), and `descriptor_table_tests` locks the two together
+    /// is the single declaration site, and `descriptor_table_tests` locks the two together
     /// for every registered agent. Agents pushed outside the
     /// descriptor table (`push_agent_boxed`) keep a hand-written
     /// override.
@@ -952,7 +948,7 @@ pub struct UserContext {
     /// `CredentialsMissing` without touching the DB.
     resolver: Option<Arc<dyn SecretSource>>,
     /// `None` for `for_tests()` contexts and any agent path that
-    /// has not been wired with a sink (plan 1790695073418). When
+    /// has not been wired with a sink. When
     /// `None`, [`UserContext::update_secret`] returns
     /// `AgentFailed("credential sink not wired in this context")`
     /// so refresh-style agents fail closed outside the chat-session
@@ -972,21 +968,20 @@ pub struct UserContext {
     /// `memory_recall`, `memory_list`, `memory_forget`) reach for
     /// it through [`UserContext::memories`].
     memories: Option<Arc<dyn MemorySource>>,
-    /// Per-user skills source (plan 1796053196518 phase 2), attached
+    /// Per-user skills source, attached
     /// by the tool loop the same way as `memories`. `None` when the
     /// subsystem is killed (`SKILLS_ENABLED=false` /
     /// `LLM_ALLOW_USER_SKILLS=false`); the `load_skill` /
     /// `save_skill` agents then fail closed.
     skills: Option<Arc<dyn SkillSource>>,
-    /// Per-project learned-memory source (consolidated plan §2.2
-    /// PM1), attached by the tool loop the same way as `memories`.
+    /// Per-project learned-memory source, attached by the tool loop the same way as `memories`.
     /// `None` when the subsystem is killed
     /// (`LLM_ALLOW_USER_MEMORY=false`) or no credentials key / DB is
     /// wired; the `project_memory_*` / `project_recall` agents then
     /// fail closed.
     project_memories: Option<Arc<dyn ProjectMemorySource>>,
     /// Resolved `project_key` for the request's attached sandbox
-    /// (consolidated plan §2.2 PM1): a normalized remote URL
+    /// : a normalized remote URL
     /// (`git:<host>/<owner>/<repo>`) or `path:<canonical root>` for
     /// non-git roots. Resolved server-side (the agents crate has no
     /// git helpers) and attached by the tool loop; `None` when no
@@ -1019,34 +1014,32 @@ pub struct UserContext {
     sandbox_write: bool,
     /// Effective exec capability inside the active sandbox.
     sandbox_exec: bool,
-    /// Optional per-user disk-quota checker (plan 1796759253278):
+    /// Optional per-user disk-quota checker:
     /// write tools consult it before writing inside the active
     /// sandbox. `None` in test contexts — writes then skip the quota
     /// check (the confinement layers still apply).
     sandbox_quota: Option<Arc<dyn SandboxQuotaSource>>,
-    /// Chat-session worktree lifecycle (plan 1797899000000 W1
-    /// phase 2), attached by the tool loop the same way as the
+    /// Chat-session worktree lifecycle, attached by the tool loop the same way as the
     /// sandbox. `None` when `[sandboxes]` is off or the build has no
     /// auth DB — the `local_git_worktree` tool then fails closed with
     /// a clear error.
     chat_worktrees: Option<Arc<dyn ChatWorktreeSource>>,
-    /// Spec-first-loop document source (plan 1797495944528, HL6),
+    /// Spec-first-loop document source,
     /// attached by the tool loop the same way as `chat_worktrees`.
     /// `None` when `[specs]` is off or the sandboxes/auth subsystems
     /// are off — the `spec_write` tool then fails closed with a clear
     /// error.
     specs: Option<Arc<dyn SpecSource>>,
-    /// Persistent reminder store (consolidated plan §3.1 L1),
+    /// Persistent reminder store,
     /// attached by the tool loop the same way as `memories`. `None`
     /// when `[reminders].enabled = false` or no auth DB is wired —
     /// the `reminder_*` agents then fail closed with a clear error.
     reminders: Option<Arc<dyn ReminderSource>>,
-    /// In-memory timer store (consolidated plan §3.1 L1), attached by
+    /// In-memory timer store, attached by
     /// the tool loop next to `reminders`. `None` in the same cases —
     /// the `timer_*` agents then fail closed.
     timers: Option<Arc<dyn TimerSource>>,
-    /// Per-request subtask LLM source (consolidated plan §3.5 X10 /
-    /// §2.1 H6), attached by the tool loop and the approval intercept
+    /// Per-request subtask LLM source, attached by the tool loop and the approval intercept
     /// over the caller's resolved upstream. `None` outside a chat
     /// turn — the `task_spawn` agent then fails closed with a clear
     /// error.
@@ -1065,7 +1058,7 @@ pub trait SandboxQuotaSource: Send + Sync {
     async fn check_write(&self, user_id: Uuid, incoming_bytes: u64) -> Result<(), String>;
 }
 
-/// Chat-session worktree lifecycle (plan 1797899000000 W1 phase 2).
+/// Chat-session worktree lifecycle.
 /// Implemented server-side over `sandboxes/chat_worktree.rs` — the
 /// agents crate only sees this trait, keeping the crate boundary
 /// clean (same pattern as [`SandboxQuotaSource`]). Every method is
@@ -1095,7 +1088,7 @@ pub trait ChatWorktreeSource: Send + Sync {
     async fn remove(&self, user_id: Uuid, session_id: Uuid) -> Result<Value, AgentError>;
 }
 
-/// Spec-first-loop document writes (plan 1797495944528, HL6).
+/// Spec-first-loop document writes.
 /// Implemented server-side over the `specs` table + the session's
 /// worktree — the agents crate only sees this trait, keeping the crate
 /// boundary clean (same pattern as [`ChatWorktreeSource`]). Every
@@ -1127,7 +1120,7 @@ pub trait SpecSource: Send + Sync {
 }
 
 /// One non-streaming completion round for a nested subtask loop
-/// (consolidated plan §3.5 X10 / §2.1 H6 — the `task_spawn` agent).
+/// (the `task_spawn` agent).
 /// Implemented server-side over the CALLER's resolved upstream (same
 /// provider, model and key as the parent turn): the agents crate has
 /// no LLM plumbing, so the `task_spawn` agent reaches it through the
@@ -1290,8 +1283,8 @@ impl UserContext {
         }
     }
 
-    /// Chat-session constructor with the [`MemorySource`] attached
-    /// (plan 1791267136806, §2.2). The memory subsystem is
+    /// Chat-session constructor with the [`MemorySource`] attached.
+    /// The memory subsystem is
     /// optional — a build without the `memory-agent` cargo feature
     /// (or with the operator kill-switch
     /// `LLM_ALLOW_USER_MEMORY=false`) calls
@@ -1395,8 +1388,7 @@ impl UserContext {
         Ok(())
     }
 
-    /// Chat-session worktree lifecycle (plan 1797899000000 W1 phase
-    /// 2). `None` when `[sandboxes]` is off or no auth DB is wired —
+    /// Chat-session worktree lifecycle. `None` when `[sandboxes]` is off or no auth DB is wired —
     /// the `local_git_worktree` tool fails closed in that case.
     pub fn chat_worktrees(&self) -> Option<&dyn ChatWorktreeSource> {
         self.chat_worktrees.as_deref()
@@ -1408,8 +1400,7 @@ impl UserContext {
         self.chat_worktrees = source;
     }
 
-    /// Borrow the wired spec-first-loop source (plan 1797495944528,
-    /// HL6). `None` when `[specs]` is off or the sandboxes/auth
+    /// Borrow the wired spec-first-loop source. `None` when `[specs]` is off or the sandboxes/auth
     /// subsystems are off — the `spec_write` tool fails closed.
     pub fn specs(&self) -> Option<&dyn SpecSource> {
         self.specs.as_deref()
@@ -1421,8 +1412,7 @@ impl UserContext {
         self.specs = source;
     }
 
-    /// Borrow the wired persistent-reminder store (consolidated plan
-    /// §3.1 L1). `None` when the subsystem is not wired in this
+    /// Borrow the wired persistent-reminder store. `None` when the subsystem is not wired in this
     /// context (`[reminders].enabled = false` / no auth DB) — the
     /// `reminder_*` agents fail closed in that case.
     pub fn reminders(&self) -> Option<&dyn ReminderSource> {
@@ -1435,8 +1425,7 @@ impl UserContext {
         self.reminders = source;
     }
 
-    /// Borrow the wired in-memory timer store (consolidated plan
-    /// §3.1 L1). `None` in the same cases as [`UserContext::reminders`]
+    /// Borrow the wired in-memory timer store. `None` in the same cases as [`UserContext::reminders`]
     /// — the `timer_*` agents fail closed.
     pub fn timers(&self) -> Option<&dyn TimerSource> {
         self.timers.as_deref()
@@ -1448,8 +1437,7 @@ impl UserContext {
         self.timers = source;
     }
 
-    /// Borrow the wired [`SubtaskLlmSource`] (consolidated plan §3.5
-    /// X10). `None` outside a chat turn with a resolved upstream —
+    /// Borrow the wired [`SubtaskLlmSource`]. `None` outside a chat turn with a resolved upstream —
     /// the `task_spawn` agent fails closed.
     pub fn subtask_llm(&self) -> Option<&dyn SubtaskLlmSource> {
         self.subtask_llm.as_deref()
@@ -1521,9 +1509,7 @@ impl UserContext {
     }
 
     /// Write back one or more `(field, plaintext)` rows under
-    /// `service` for the calling user (plan 1790695073418 — the X
-    /// OAuth "refresh handled by the agent itself" locked
-    /// decision). The companion of [`Self::user`]; the impl is
+    /// `service` for the calling user. The companion of [`Self::user`]; the impl is
     /// the inverse direction of [`SecretSource`] and lives next to
     /// it on the server side.
     ///
@@ -1549,7 +1535,7 @@ impl UserContext {
         sink.update(self.user_id, service, fields).await
     }
 
-    /// Borrow the wired [`MemorySource`] (plan 1791267136806, §2.2).
+    /// Borrow the wired [`MemorySource`].
     /// Returns `None` for any context that was not built with a
     /// memory source — test contexts and chat contexts where the
     /// operator disabled memory at boot
@@ -1565,8 +1551,7 @@ impl UserContext {
         self.memories.as_deref()
     }
 
-    /// Borrow the wired [`SkillSource`] (plan 1796053196518 phase
-    /// 2). `None` when the subsystem is not wired in this context —
+    /// Borrow the wired [`SkillSource`]. `None` when the subsystem is not wired in this context —
     /// the `load_skill` / `save_skill` agents fail closed.
     pub fn skills(&self) -> Option<&dyn SkillSource> {
         self.skills.as_deref()
@@ -1579,8 +1564,7 @@ impl UserContext {
         self.skills = source;
     }
 
-    /// Borrow the wired [`ProjectMemorySource`] (consolidated plan
-    /// §2.2 PM1). `None` when the subsystem is not wired in this
+    /// Borrow the wired [`ProjectMemorySource`]. `None` when the subsystem is not wired in this
     /// context — the `project_memory_store` / `project_recall` /
     /// `project_memory_forget` agents fail closed.
     pub fn project_memories(&self) -> Option<&dyn ProjectMemorySource> {
@@ -1588,7 +1572,7 @@ impl UserContext {
     }
 
     /// The resolved `project_key` for the request's attached sandbox
-    /// (consolidated plan §2.2 PM1): a normalized remote URL
+    /// : a normalized remote URL
     /// (`git:<host>/<owner>/<repo>`) or `path:<canonical root>`.
     /// `None` when no sandbox is attached or the project cannot be
     /// identified — the project-memory agents then fail closed with a
@@ -1685,15 +1669,14 @@ impl AgentRegistry {
     /// agent is built with `EgressClient::from_shared_client(...)`
     /// against one of the pool's clients, so the connection pool
     /// and TLS roots stay warm across agents of the same policy
-    /// class (plan 4.C).
+    /// class.
     ///
     /// A descriptor that returns `Err` from its `build` closure
     /// is logged at `warn` and skipped — the rest of the registry
     /// still loads. Several descriptors validate their config this
     /// way (local-fs / local-exec refuse an empty `allowed_roots`,
     /// skills refuse when `[skills].enabled = false`, and the
-    /// Twelve Data stock agent refuses an empty `api_key` —
-    /// consolidated plan §3.2 P2-3).
+    /// Twelve Data stock agent refuses an empty `api_key`).
     pub fn from_config(
         cfgs: &crate::config::AgentConfigs,
         enabled: bool,
@@ -1734,7 +1717,7 @@ impl AgentRegistry {
     /// Remove every agent whose name starts with `prefix`, returning
     /// the number of agents removed. Used when a per-user MCP server
     /// is deleted and its `mcp_<server>_*` agents must leave the
-    /// global registry (plan 1796030114001 §2).
+    /// global registry.
     pub fn remove_prefix(&mut self, prefix: &str) -> usize {
         let mut agents = self.inner.write_agents();
         let before = agents.len();
@@ -1753,7 +1736,7 @@ impl AgentRegistry {
     /// Snapshot every registered agent (cloned `Arc`s). Used by the
     /// test helpers, the boot log line, and the BM25 router build.
     /// Returns an owned `Vec` because the inner list now lives behind
-    /// a `RwLock` (post-boot registration, plan 1796030114001).
+    /// a `RwLock` (post-boot registration).
     pub fn iter(&self) -> Vec<Arc<dyn Agent>> {
         self.inner.read_agents().clone()
     }
@@ -1940,8 +1923,7 @@ pub struct AgentDescriptor {
     /// Surfaced for the `get_log` debug helper; not enforced
     /// at runtime because the table itself is `cfg`-gated.
     pub feature: &'static str,
-    /// Declared fencing policy (consolidated plan §4.3 P2-5,
-    /// stage 1): whether this agent's output is wrapped in the
+    /// Declared fencing policy: whether this agent's output is wrapped in the
     /// untrusted-input fence before it goes back to the model.
     /// This is the single declaration site — the agent's
     /// `Agent::untrusted_output` implementation reads this const
@@ -1960,7 +1942,7 @@ pub struct AgentDescriptor {
     /// fail every invoke. Descriptors that validate their config:
     /// local-fs / local-exec (empty `allowed_roots`), skills
     /// (`[skills].enabled = false`), and the Twelve Data stock agent
-    /// (empty `api_key`, consolidated plan §3.2 P2-3).
+    /// (empty `api_key`).
     pub build: AgentBuildFn,
 }
 
@@ -1993,7 +1975,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     wikipedia_agent::WikipediaAgent::DESCRIPTOR,
     #[cfg(feature = "dictionary-agent")]
     dictionary_agent::DictionaryAgent::DESCRIPTOR,
-    // Plan 1790963194218 + the B2 follow-up: the CalDAV plugin
+    // the CalDAV plugin
     // ships five LLM tools (list / get / create / update /
     // delete). They share the same `CalDavAgentConfig` and the
     // same per-call `CalDavClient` shape — built inside `invoke`
@@ -2011,14 +1993,14 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     caldav::update_event::UpdateEventAgent::DESCRIPTOR,
     #[cfg(feature = "caldav-agent")]
     caldav::delete_event::DeleteEventAgent::DESCRIPTOR,
-    // Plan 1790695073418: X timeline agent. Read-only v1; refresh
+    // X timeline agent. Read-only v1; refresh
     // is handled inside the agent itself when X returns 401
     // (locked decision). The shared client is `pool.public()`
     // because `api.x.com` is a public host (with the agent's
     // `allowlist` enforcing exactly that host).
     #[cfg(feature = "x-agent")]
     x_timeline::XTimelineAgent::DESCRIPTOR,
-    // Plan 1791267136806 §2.3: four memory agents (memory_store /
+    // four memory agents (memory_store /
     // memory_recall / memory_list / memory_forget). They share the
     // `MemoryAgentConfig` knob (currently just `recalled_top_k`)
     // and the `MemorySource` capability (the per-request adapter
@@ -2033,7 +2015,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     memory::MemoryListAgent::DESCRIPTOR,
     #[cfg(feature = "memory-agent")]
     memory::MemoryForgetAgent::DESCRIPTOR,
-    // Consolidated plan §2.2 PM1: the three per-project learned-memory
+    // the three per-project learned-memory
     // agents (`project_memory_store` / `project_recall` /
     // `project_memory_forget`). Stateless — every round-trip goes
     // through `UserContext::project_memories()` + the resolved
@@ -2045,7 +2027,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     project_memory::ProjectRecallAgent::DESCRIPTOR,
     #[cfg(feature = "project-memory-agent")]
     project_memory::ProjectMemoryForgetAgent::DESCRIPTOR,
-    // Consolidated plan §3.1 L1: the six reminder / timer chat agents
+    // the six reminder / timer chat agents
     // (`reminder_set` / `reminder_list` / `reminder_cancel` /
     // `timer_set` / `timer_list` / `timer_cancel`). Stateless — every
     // call round-trips through `UserContext::reminders()` /
@@ -2064,7 +2046,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     reminders::TimerListAgent::DESCRIPTOR,
     #[cfg(feature = "reminders-agent")]
     reminders::TimerCancelAgent::DESCRIPTOR,
-    // Plan 1796053196518 phase 2: the two skill meta-agents
+    // the two skill meta-agents
     // (`load_skill` read-only / `save_skill` confirm-on-write). Both
     // are stateless — every call round-trips through
     // `UserContext::skills()`. When `[skills].enabled = false`
@@ -2074,7 +2056,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     skills::LoadSkillAgent::DESCRIPTOR,
     #[cfg(feature = "skills-agent")]
     skills::SaveSkillAgent::DESCRIPTOR,
-    // Plan 1791317253718: `search_tools` meta-agent. The router
+    // `search_tools` meta-agent. The router
     // is wired post-construction by the server's boot path
     // (`AgentRegistry::wire_router`); the descriptor table only
     // shapes the agent's config and registers the name. The
@@ -2082,7 +2064,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // `agents.get(&name)` dispatch is unchanged.
     #[cfg(feature = "tool-search-agent")]
     tool_search::ToolSearchAgent::DESCRIPTOR,
-    // Plan 1791566269874: IMAP/SMTP email agent family. v1 ships
+    // IMAP/SMTP email agent family. v1 ships
     // five LLM tools (read + flag-set + send); the wire client
     // itself is a Phase 3-5 follow-up so the agents return a
     // clear "wire layer not implemented" error today. The
@@ -2111,7 +2093,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     email::send::SendAgent::DESCRIPTOR,
     #[cfg(feature = "email-agent")]
     email::mark_read::MarkReadAgent::DESCRIPTOR,
-    // Plan 1795597719368: ten read-only GitHub tools. All share
+    // ten read-only GitHub tools. All share
     // the `GithubAgentConfig` and drain the shared
     // `pool.public()` client; each descriptor builds its own
     // `GithubClient` (own cache, same reqwest pool). Write
@@ -2137,13 +2119,13 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     github::search_issues::SearchIssuesAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
     github::read_file::ReadFileAgent::DESCRIPTOR,
-    // Plan 1795793328177: `github_list_accounts` — vault-only
+    // `github_list_accounts` — vault-only
     // account discovery (name / username / scopes / is_default,
     // never tokens) so the LLM can pick an `account` argument
     // for the other `github_*` tools.
     #[cfg(feature = "github-agent")]
     github::list_accounts::ListAccountsAgent::DESCRIPTOR,
-    // Plan 1795894436141 §1: nine more read-only tools for
+    // nine more read-only tools for
     // real project analysis — PR files / diff / commits /
     // reviews / comments, repo tree, code search, org repos,
     // commit detail. Same config, same shared pool, same
@@ -2166,14 +2148,14 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     github::list_org_repos::ListOrgReposAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
     github::get_commit::GetCommitAgent::DESCRIPTOR,
-    // Plan 1796022909851 gap G2: CI observability (read-only,
+    // CI observability (read-only,
     // `actions:read` scope) so the dev loop can read its own CI
     // failures.
     #[cfg(feature = "github-agent")]
     github::list_workflow_runs::ListWorkflowRunsAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
     github::get_job_log::GetJobLogAgent::DESCRIPTOR,
-    // Plan 1796658886857 §4.2 P1-2: the scope-limited write tools.
+    // the scope-limited write tools.
     // Confirm-on-write, never L3 (`allow_session_override` = false),
     // and `github_create_pr` is hardcoded to draft — the agent never
     // opens a mergeable PR and never pushes (AGENTS.md §7).
@@ -2185,7 +2167,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     github::create_comment::CreateIssueCommentAgent::DESCRIPTOR_PR,
     #[cfg(feature = "github-agent")]
     github::create_pr::CreatePrAgent::DESCRIPTOR,
-    // Plan 1795597719369: the read-only Shortcut tools plus
+    // the read-only Shortcut tools plus
     // `shortcut_list_teams` / `shortcut_list_templates` (local
     // vault read) / `shortcut_create_story` (the first write
     // tool). All share the `ShortcutAgentConfig` and drain the
@@ -2226,7 +2208,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // allowed (trait default).
     #[cfg(feature = "shortcut-agent")]
     shortcut::create_story::CreateStoryAgent::DESCRIPTOR,
-    // Plan 1795894436141 residual §2: the local-fs read-only
+    // the local-fs read-only
     // tools. Both are gated on the `local-fs-agent` feature AND
     // on a non-empty `allowed_roots` — an empty list disables
     // the feature, so the build closure refuses and the registry
@@ -2236,7 +2218,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     local_fs::ListFilesAgent::DESCRIPTOR,
     #[cfg(feature = "local-fs-agent")]
     local_fs::ReadFileAgent::DESCRIPTOR,
-    // Plan 1796759253278 §3.7: `local_find` / `local_grep` — basename
+    // `local_find` / `local_grep` — basename
     // glob search and literal content search, read-only, same
     // gating as the other local-fs tools.
     #[cfg(feature = "local-fs-agent")]
@@ -2255,25 +2237,25 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     local_fs::WriteFileAgent::DESCRIPTOR,
     #[cfg(feature = "local-write-agent")]
     local_fs::EditFileAgent::DESCRIPTOR,
-    // Plan 1796759253278 §3.7: `local_delete_file` — delete one file
+    // `local_delete_file` — delete one file
     // (dirs and symlinks refused), same write-feature gating as the
     // other write tools.
     #[cfg(feature = "local-write-agent")]
     local_fs::DeleteFileAgent::DESCRIPTOR,
-    // Plan 1797899000000 W1 phase 2: `local_git_worktree` — the
+    // `local_git_worktree` — the
     // chat-session worktree lifecycle over the server-side
     // `ChatWorktreeSource`; same write-feature gating, fails closed
     // when no source is wired or no sandbox is attached to the
     // session.
     #[cfg(feature = "local-write-agent")]
     chat_worktree::GitWorktreeAgent::DESCRIPTOR,
-    // Plan 1797495944528 (HL6): `spec_write` — the governed
+    // `spec_write` — the governed
     // spec-first-loop write over the server-side `SpecSource`; it
     // joins Plan mode's toolset next to `todo_write` and fails closed
     // when the source is not wired or no chat session is bound.
     #[cfg(feature = "spec-write-agent")]
     spec_write::SpecWriteAgent::DESCRIPTOR,
-    // Plan 1796022909851 gap G1: `local_exec` — run ONE allowlisted
+    // `local_exec` — run ONE allowlisted
     // command (argv array, no shell) inside the same `allowed_roots`
     // sandbox. Gated on the `local-exec-agent` feature (part of
     // `all-agents`) AND on a non-empty `allowed_roots` (or
@@ -2285,7 +2267,7 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
 #[cfg(test)]
 mod descriptor_table_tests;
 
-/// Trait-level invariant test for plan 1791834996882: a stub
+/// Trait-level invariant test: a stub
 /// agent that used the historical "first call refuses, second
 /// allows" pattern (`was_invoked(self.name())`) must NOT
 /// short-circuit on the second call once the bypass is removed.
@@ -2328,13 +2310,13 @@ pub mod caldav;
 #[cfg(feature = "email-agent")]
 pub mod email;
 
-/// Plan 1795597719368: ten read-only `github_*` tools over the
+/// ten read-only `github_*` tools over the
 /// GitHub REST API (per-user personal access token). One cargo
 /// feature gates the whole family.
 #[cfg(feature = "github-agent")]
 pub mod github;
 
-/// Plan 1795597719369: ten read-only `shortcut_*` tools over the
+/// ten read-only `shortcut_*` tools over the
 /// Shortcut REST API v3 (per-user API token). One cargo feature
 /// gates the whole family.
 #[cfg(feature = "shortcut-agent")]
@@ -2342,7 +2324,7 @@ pub mod shortcut;
 
 #[cfg(feature = "calculate-agent")]
 pub mod calculate_agent;
-/// Plan 1797899000000 W1 phase 2: `local_git_worktree` — the
+/// `local_git_worktree` — the
 /// chat-session worktree lifecycle (create / list / remove) over the
 /// server-side [`ChatWorktreeSource`] capability trait. Gated on
 /// `local-write-agent` (it creates and removes directories); the
@@ -2354,19 +2336,19 @@ pub mod chat_worktree;
 pub mod datetime_agent;
 #[cfg(feature = "dictionary-agent")]
 pub mod dictionary_agent;
-/// Plan 1796022909851 gap G1: `local_exec` — run one allowlisted
+/// `local_exec` — run one allowlisted
 /// command (argv array, no shell) inside the same `allowed_roots`
 /// sandbox. `local-exec-agent` is part of `all-agents`; the runtime
 /// fail-closed gate (`allowed_roots` non-empty or `[sandboxes]` on)
 /// still applies.
 #[cfg(feature = "local-exec-agent")]
 pub mod local_exec;
-/// Plan 1795894436141 residual §2: `local_list_files` /
+/// `local_list_files` /
 /// `local_read_file` — read-only local-filesystem tools confined to
 /// the operator-configured `allowed_roots` sandbox.
 #[cfg(feature = "local-fs-agent")]
 pub mod local_fs;
-/// Plan 1796030114001: remote MCP servers (streamable HTTP) projected
+/// remote MCP servers (streamable HTTP) projected
 /// into the registry as `mcp_<server>_<tool>` agents. Client half of
 /// the official `rmcp` SDK; the per-user server rows resolve through
 /// the [`crate::agents::mcp::McpServerSource`] capability trait.
@@ -2374,7 +2356,7 @@ pub mod local_fs;
 pub mod mcp;
 #[cfg(feature = "memory-agent")]
 pub mod memory;
-/// Consolidated plan §2.2 PM1: per-project learned memory. The three
+/// per-project learned memory. The three
 /// `project_memory_*` / `project_recall` agents reach the encrypted
 /// store through the [`crate::agents::ProjectMemorySource`] capability
 /// trait + the resolved `project_key` on the context.
@@ -2382,7 +2364,7 @@ pub mod memory;
 pub mod project_memory;
 #[cfg(feature = "read-document-agent")]
 pub mod read_document;
-/// Consolidated plan §3.1 L1: the six `reminder_*` / `timer_*` chat
+/// the six `reminder_*` / `timer_*` chat
 /// agents. They reach the persistent store through the
 /// [`crate::agents::ReminderSource`] capability and the in-memory
 /// timers through [`crate::agents::TimerSource`]; both are wired
@@ -2391,7 +2373,7 @@ pub mod read_document;
 pub mod reminders;
 #[cfg(feature = "skills-agent")]
 pub mod skills;
-/// Spec-first-loop document write (plan 1797495944528, HL6) over the
+/// Spec-first-loop document write over the
 /// server-side [`SpecSource`] capability trait. Gated on
 /// `spec-write-agent`; the runtime fail-closed gates are the attached
 /// source + the session's own chat worktree.
@@ -2399,27 +2381,25 @@ pub mod skills;
 pub mod spec_write;
 #[cfg(feature = "stock-agent")]
 pub mod stock_agent;
-/// Legacy Stooq backend for `get_stock_quote` (consolidated plan
-/// §3.2 P2-3): preserved verbatim, non-default. Registration prefers
+/// Legacy Stooq backend for `get_stock_quote`: preserved verbatim, non-default. Registration prefers
 /// the Twelve Data backend when both features are on — the two never
 /// share the agent id at the same time.
 #[cfg(feature = "stock-agent-stooq")]
 pub mod stock_agent_stooq;
-/// In-memory per-session todo store (consolidated plan P1-8, plan
-/// 1797333400000). Deliberately NOT feature-gated: the server builds
+/// In-memory per-session todo store. Deliberately NOT feature-gated: the server builds
 /// one store per process unconditionally (the `LlmState` field + the
 /// `build_registry` parameter reference it in every feature
 /// configuration); the `todo-write-agent` feature gates only the
 /// [`todo_write`] agent that consumes it.
 pub mod todo_store;
-/// Consolidated plan P1-8 (plan 1797333400000): the per-session
+/// the per-session
 /// `todo_write` task-progress tool. The agent is pushed via
 /// `AgentRegistry::push_agent_boxed` in the server's
 /// `agents::build_registry` (it needs the shared [`todo_store::TodoStore`]),
 /// not the descriptor table.
 #[cfg(feature = "todo-write-agent")]
 pub mod todo_write;
-/// Plan 1791317253718: `search_tools` meta-agent. The BM25
+/// `search_tools` meta-agent. The BM25
 /// router it consults lives in `crate::tools_router`. The
 /// `tool-search-agent` feature follows the one-feature-per-
 /// agent convention so a slim build drops both the agent and

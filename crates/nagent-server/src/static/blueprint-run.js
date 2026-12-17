@@ -1,8 +1,4 @@
 import { runForm, runView } from "/static/blueprint-run-view.js";
-// Benign import cycle: blueprint-editor.js imports `blueprintRun` from this
-// module while this module imports `blueprintEditor` from it. Every
-// cross-module call happens after evaluation (event handlers, async run
-// flows), never at module load time.
 import { blueprintEditor } from "/static/blueprint-editor.js";
 import { feature } from "/static/chat/features.js";
 import { router } from "/static/router.js";
@@ -13,12 +9,6 @@ const runModule = (function () {
 
   const BASE_PATH = "/api/blueprints";
 
-  // The run drawer lives in the app-shell template. As a module this script
-  // evaluates once (on the first shell clone), so collectEls()/wireRunDrawer()
-  // re-run on every app-shell-mounted to cover shell re-clones (re-login).
-  // The imperative steps/output fallbacks that used els.steps/output/actions
-  // are gone: the Vue run drawer (runView) is a static import and always
-  // present, so those branches were unreachable.
   const els = {};
 
   function collectEls() {
@@ -264,8 +254,6 @@ const runModule = (function () {
       setStep(payload.node_id, nodeLabel(bp, payload.node_id), "failed", payload.error || "error");
     } else if (eventName === "run_finished" && payload) {
       showResult(bp, payload);
-      // HL5: the diff preview now appears on live completion too (it
-      // used to load only when re-opening a stored run).
       if (currentName && currentRunId) void loadRunDiff(currentName, currentRunId);
     } else if (eventName === "run_failed" && payload) {
       setStep("__run__", "run", "failed", payload.error || "run failed");
@@ -469,8 +457,6 @@ const runModule = (function () {
       }
       currentRunId = runId;
       void loadRunDiff(name, runId);
-      // HL5 checkpoint UI: the run's local-check summary and any parked
-      // approvals (decide a stored/async run without the live SSE).
       runView.setChecks(run.checks || []);
       void loadRunApprovals(name, runId);
     } catch (err) {

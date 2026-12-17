@@ -347,7 +347,7 @@ async fn blueprints_crud_conflict_and_validation() {
 
 #[tokio::test]
 async fn blueprint_skills_ref_lifecycle() {
-    // Consolidated plan §2.4 / P0-1: a blueprint can attach several
+    // a blueprint can attach several
     // of the caller's skills as runbooks (an ordered list). The list
     // is validated entry by entry at save time (valid slug + exists
     // for the caller), deduplicated, capped, surfaced on the blueprint
@@ -542,8 +542,8 @@ async fn node_types_meta_lists_v1_plus_l2_types() {
         .map(|d| d["type"].as_str().unwrap())
         .collect();
     // The five v1 descriptor types, the five L2 daily-brief `input.*`
-    // providers (plan `1797365547598`, consolidated §2.6 item 4) and
-    // the webhook-event input (plan 1797490828000, P1-4). Sorted by
+    // providers and
+    // the webhook-event input. Sorted by
     // type_id (the handler iterates a BTreeMap).
     assert_eq!(
         types,
@@ -656,7 +656,7 @@ async fn shipped_templates_list_and_install_daily_brief() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// L2 daily brief (plan `1797365547598`): the `input.reminders`
+/// L2 daily brief: the `input.reminders`
 /// provider reads the reminders store directly and emits the upcoming
 /// pending reminders as markdown. A graph of just
 /// `input.reminders -> output.text` runs headless (no LLM, no tool →
@@ -1250,8 +1250,6 @@ async fn recent_runs_endpoint_lists_runs_across_blueprints_with_names() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-// ---- v2 `tool.<agent>` nodes (plan 1796658886857 §4.2 P1-2) ---------------
-
 struct StubEchoAgent {
     name: &'static str,
     gated: bool,
@@ -1492,7 +1490,7 @@ async fn tool_node_descriptor_listed_and_run_allowed_without_approval() {
     assert_eq!(tool_desc["category"], "tool");
     assert_eq!(tool_desc["input_ports"][0], "input");
     // The agent's parameters schema is exposed so the editor can render
-    // a form instead of raw JSON (plan 1796658886857 P1-2 UI follow-up).
+    // a form instead of raw JSON.
     assert_eq!(tool_desc["schema"]["properties"]["text"]["type"], "string");
     assert_eq!(
         tool_desc["schema"]["properties"]["count"]["type"],
@@ -1544,8 +1542,6 @@ async fn tool_node_descriptor_listed_and_run_allowed_without_approval() {
     assert!(raw.contains("event: run_finished"), "{raw}");
     assert!(raw.contains("[DONE]"), "{raw}");
 }
-
-// ---- typed ports (plan 1797432465368 phases 2–3, e2e per the annex) -------
 
 struct StubTypedSrcAgent;
 
@@ -1743,8 +1739,6 @@ async fn text_into_typed_port_is_rejected_at_save() {
     assert!(msg.contains("dst"), "{msg}");
     assert!(msg.contains("number"), "{msg}");
 }
-
-// ---- P0-1 dev loop: HL2 scoped grants (PR step human-gated by default) ----
 
 fn auto_pr_registry() -> nagent_server::agents::AgentRegistry {
     let mut registry = nagent_server::agents::AgentRegistry::empty();

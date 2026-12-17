@@ -1,4 +1,4 @@
-//! Async IMAP wire client (plan 1791566269874 Phase 3+).
+//! Async IMAP wire client.
 //!
 //! Thin adapter over the well-tested synchronous
 //! [`imap`](https://docs.rs/imap/latest/imap/) crate. Every
@@ -113,7 +113,7 @@ impl ImapTlsMode {
 /// Per-call IMAP client handle. Carries only the
 /// per-request timeout; the actual connection is opened
 /// fresh on every call (the per-call connection model
-/// the plan §1.5 specifies).
+/// the specifies).
 #[derive(Clone)]
 pub struct ImapClient {
     timeout: Duration,

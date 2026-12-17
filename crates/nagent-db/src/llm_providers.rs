@@ -1,4 +1,4 @@
-//! Per-user LLM providers repository (plan 1796220971384 phase 1).
+//! Per-user LLM providers repository.
 //!
 //! Mirrors [`crate::mcp_servers`] in shape: an engine-agnostic
 //! [`LlmProviders`] enum that owns the per-engine SQL, and a

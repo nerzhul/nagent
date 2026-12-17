@@ -106,7 +106,7 @@ impl Agent for GetEventAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate (plan 1791834996882). See
+        // Strict per-call gate. See
         // `caldav_list_events::requires_confirmation` for the
         // rationale: the previous same-turn re-call shortcut is
         // closed, the only click-skip is the session-wide
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn requires_confirmation_is_strict_even_in_same_turn() {
-        // Plan 1791834996882: same-turn re-call shortcut is
+        // same-turn re-call shortcut is
         // closed — both calls must require confirmation, the
         // session override is the only click-skip path (and
         // lives in the tool loop, not here).
@@ -248,7 +248,7 @@ mod tests {
         assert!(
             matches!(d2, ConfirmationDecision::NeedsConfirmation { .. }),
             "second call in the same turn must STILL require \
-             confirmation (plan 1791834996882); got {d2:?}"
+             confirmation; got {d2:?}"
         );
     }
 

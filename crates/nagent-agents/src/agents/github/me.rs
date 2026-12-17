@@ -1,6 +1,6 @@
 //! `github_me` — `GET /user`: the authenticated user's GitHub
 //! profile (login, name, plan, counts). With `account: "all"`,
-//! fans out across every configured account (plan 1795793328177).
+//! fans out across every configured account.
 
 use async_trait::async_trait;
 use serde_json::{Value, json};

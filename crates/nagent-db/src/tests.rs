@@ -2188,7 +2188,7 @@ mod mcp_servers {
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn llm_providers_crud_scoped_per_user() {
-        // Plan 1796220971384 phase 1: per-user LLM provider rows.
+        // per-user LLM provider rows.
         fn req(name: &str) -> NewLlmProvider {
             NewLlmProvider {
                 name: name.to_string(),
@@ -2288,7 +2288,7 @@ mod mcp_servers {
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn list_all_returns_rows_with_their_user_id() {
-        // Boot-time per-user MCP re-registration (plan 1796030114001)
+        // Boot-time per-user MCP re-registration
         // relies on `list_all` carrying the owning user_id — the
         // vault token is read per user at registration time.
         let db = sqlite_db().await;
@@ -2421,7 +2421,7 @@ mod blueprints {
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn skills_runbook_attachments_round_trip() {
-        // Consolidated plan §2.4 / P0-1: a blueprint can carry runbook
+        // a blueprint can carry runbook
         // attachments (a JSON array of skill slugs); NULL round-trips
         // as `None` and an update can attach, replace or detach them.
         let db = sqlite_db().await;
@@ -2826,7 +2826,7 @@ mod tool_permissions {
 
     #[test]
     fn arg_pattern_matching_rules() {
-        // HL2 scoped-grant argument matching (P0-1, migration 0046):
+        // Scoped-grant argument matching (migration 0046):
         // NULL matches any args; `key=value` matches one string arg
         // exactly; anything else fails closed.
         use crate::tool_permissions::arg_pattern_matches;
@@ -2842,7 +2842,7 @@ mod tool_permissions {
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn scoped_grants_round_trip_and_stay_off_the_permanent_surface() {
-        // HL2 scoped grants (P0-1, migration 0046): a grant with a
+        // Scoped grants (migration 0046): a grant with a
         // `task_id` auto-approves one tool for that task's runs only,
         // and must never surface in the permanent-grant list the chat
         // tool loop consumes.
@@ -3551,7 +3551,7 @@ mod reminders {
     }
 }
 
-/// Autonomy-trigger repositories (plan 1797490828000, P1-4):
+/// Autonomy-trigger repositories:
 /// `webhook_bindings`, `monitors` and the `webhook_events` drain
 /// lifecycle. These guard the SQL the drain/monitors supervisors run on
 /// both engines — binding wildcard specificity, monitor due/claim/
@@ -3835,7 +3835,7 @@ mod autonomy {
     }
 }
 
-/// Specs repository (plan 1797495944528, HL6, migration 0048): CRUD,
+/// Specs repository(migration 0048): CRUD,
 /// per-user scoping and the compare-and-set stage transitions the
 /// human gates and the `spec_write` tool run through.
 mod specs_repo {

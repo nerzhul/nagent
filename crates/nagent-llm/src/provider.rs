@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 use crate::config::{LlmConfig, LlmProvider};
 
 /// Reasoning-effort level a chat client may request per turn via the
-/// `reasoning.level` field of the `/v1/chat/completions` body
-/// (plan `1797985400000` R2). Mapped to each provider's own knob by
+/// `reasoning.level` field of the `/v1/chat/completions` body.
+/// Mapped to each provider's own knob by
 /// [`adapt_request_body`]; `Auto` means "keep whatever the provider
 /// defaults to", so nothing is injected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +82,7 @@ fn take_reasoning_level(body: &mut Value) -> Option<ReasoningLevel> {
 
 /// Built-in model families whose reasoning levels the generic
 /// OpenAI-compatible `reasoning_effort` knob honours. Operator
-/// config (`[llm].reasoning_models`, plan `1797985400000` R1) adds
+/// config (`[llm].reasoning_models`) adds
 /// families on top; anything outside both fails open — the knob is
 /// dropped and the provider default stands.
 pub(crate) const OPENAI_REASONING_FAMILIES: &[&str] = &[
@@ -117,7 +117,7 @@ fn model_matches_pattern(model: &str, pattern: &str) -> bool {
     true
 }
 
-/// Capability hint for one model id (plan `1797985400000` R1-e): the
+/// Capability hint for one model id: the
 /// reasoning levels the resolved provider would honour for this model,
 /// as wire strings. `None` = the model sits outside every known family
 /// — the composer selector then shows every level and no dropped-level
@@ -178,7 +178,7 @@ pub(crate) fn reasoning_levels_for(
     None
 }
 
-/// P1-1 (consolidated plan §1.1 item 3): Ollama's default 2048-token
+/// Ollama's default 2048-token
 /// context window truncates thinking models mid-thought. True when the
 /// selected model is a known reasoning family (built-in or operator
 /// capability map) AND `ollama_num_ctx` is left unset, so the request
@@ -307,7 +307,7 @@ pub fn adapt_request_body(body: &mut Value, cfg: &LlmConfig) {
         LlmProvider::Ollama => {
             inject_ollama_num_predict(body, cfg.ollama_num_predict);
             inject_ollama_num_ctx(body, cfg.ollama_num_ctx);
-            // P1-1 (§1.1 item 3): nudge the operator when a thinking
+            // Nudge the operator when a thinking
             // model runs on the 2048-token default context window.
             if ollama_num_ctx_nudge_needed(&model, cfg) {
                 warn_ollama_num_ctx_once(&model);
@@ -476,13 +476,7 @@ pub(crate) fn inject_ollama_num_predict(forward_body: &mut Value, ollama_num_pre
     let Some(obj) = forward_body.as_object_mut() else {
         return;
     };
-    let options = if let Some(existing) = obj.get_mut("options") {
-        existing
-    } else {
-        obj.insert("options".into(), json!({}));
-        obj.get_mut("options")
-            .expect("just inserted `options` as object")
-    };
+    let options = obj.entry("options").or_insert_with(|| json!({}));
     let Some(options_obj) = options.as_object_mut() else {
         // `options` was set by the client to a non-object
         // (e.g. a string). Don't overwrite — let the upstream
@@ -508,20 +502,13 @@ pub(crate) fn inject_ollama_num_predict(forward_body: &mut Value, ollama_num_pre
 /// when explicitly told to. Preserves any pre-existing
 /// `options.num_ctx` the browser set on the request — the
 /// server knob wins on conflict so a misbehaving client
-/// cannot shrink the context window. Moved here unchanged
-/// from `proxy.rs`.
+/// cannot shrink the context window.
 pub(crate) fn inject_ollama_num_ctx(forward_body: &mut Value, ollama_num_ctx: Option<u32>) {
     let Some(ctx) = ollama_num_ctx else { return };
     let Some(obj) = forward_body.as_object_mut() else {
         return;
     };
-    let options = if let Some(existing) = obj.get_mut("options") {
-        existing
-    } else {
-        obj.insert("options".into(), json!({}));
-        obj.get_mut("options")
-            .expect("just inserted `options` as object")
-    };
+    let options = obj.entry("options").or_insert_with(|| json!({}));
     let Some(options_obj) = options.as_object_mut() else {
         // `options` was set by the client to a non-object
         // (e.g. a string). Don't overwrite — let the upstream

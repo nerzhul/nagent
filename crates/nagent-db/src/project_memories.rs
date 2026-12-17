@@ -1,4 +1,4 @@
-//! Per-project learned-memory repository (consolidated plan §2.2 PM1).
+//! Per-project learned-memory repository.
 //!
 //! Mirrors [`crate::memories`] in shape: an engine-agnostic
 //! [`ProjectMemories`] enum that owns the per-engine SQL, a

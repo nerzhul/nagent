@@ -1,6 +1,5 @@
-//! Round-level `tools=[]` assembly (plan 1791317253718) — extracted
-//! from `proxy.rs` in the P1-5 decomposition (consolidated plan §1.2
-//! B). Composes the four tool-name sources (meta-tool, pinned set,
+//! Round-level `tools=[]` assembly — extracted
+//! from `proxy.rs` in the P1-5 decomposition. Composes the four tool-name sources (meta-tool, pinned set,
 //! BM25 pre-selection, per-session discovered store) into the wire
 //! array the upstream sees for one chat-completions round.
 
@@ -11,7 +10,7 @@ use crate::agents::AgentRegistry;
 use crate::llm::discovered_tools::DiscoveredTools;
 
 /// Build the `tools=[]` array for a single chat-completions
-/// round (plan 1791317253718). Composes four sources:
+/// round. Composes four sources:
 ///
 /// 1. The `search_tools` meta-agent (always present, first in
 ///    the list — some upstreams cache the schema by position
@@ -167,8 +166,8 @@ pub(crate) fn build_tools_for_round_opts(
 
 #[cfg(test)]
 mod build_tools_for_round_tests {
-    //! Unit tests for the round-level `tools=[]` builder
-    //! (plan 1791317253718). Composition order, de-duplication,
+    //! Unit tests for the round-level `tools=[]` builder.
+    //! Composition order, de-duplication,
     //! and the empty-registry / no-router / no-discovered-set
     //! edges all live here so a future refactor that
     //! accidentally re-orders the three sources trips the

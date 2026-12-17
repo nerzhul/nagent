@@ -1,5 +1,4 @@
-//! End-to-end tests for per-run worktree isolation (plan 1797854580000
-//! phase 3): a run with an attached sandbox executes in
+//! End-to-end tests for per-run worktree isolation: a run with an attached sandbox executes in
 //! `<root>/runs/<run_id>` on a local `nagent/run-<id>` branch; the run
 //! JSON carries `worktree` + `isolated`; the run diff reads the
 //! worktree; `GET/DELETE /api/sandboxes/:id/worktrees[/:run_id]` list

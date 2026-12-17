@@ -1,4 +1,4 @@
-//! PM3 memory adjudication (consolidated plan §2.2): the LLM step of
+//! PM3 memory adjudication: the LLM step of
 //! the consolidation job. Memories are grouped by `subject`; a group
 //! of two or more is sent to the instance LLM, which identifies
 //! duplicates (merge them) and contradictions (pick the winner, demote

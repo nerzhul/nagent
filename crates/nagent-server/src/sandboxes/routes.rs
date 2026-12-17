@@ -1,4 +1,4 @@
-//! HTTP routes for the sandboxes subsystem (plan 1796759253278):
+//! HTTP routes for the sandboxes subsystem:
 //!
 //! - `GET    /api/sandboxes`                — list the caller's sandboxes (+ size)
 //! - `POST   /api/sandboxes {name}`          — create (201)
@@ -6,7 +6,7 @@
 //! - `PATCH  /api/sandboxes/:id {name?}`     — rename
 //! - `DELETE /api/sandboxes/:id`             — hard delete (confined)
 //! - `GET/POST/DELETE /api/sandboxes/:id/chat-worktrees[/:session_id]`
-//!   — chat-session worktree lifecycle (plan 1797899000000 W1 phase 1)
+//!   — chat-session worktree lifecycle
 //! - `GET /api/sandboxes/:id/chat-worktrees/:session_id/diff` —
 //!   read-only diff of a chat-session worktree against its creation
 //!   commit (JSON hunks or `application/x-patch`)
@@ -708,8 +708,7 @@ pub struct CiQuery {
 }
 
 /// `GET /api/sandboxes/:id/repos/:dest/ci?sha=<sha>&refresh=` —
-/// read-only CI summary of one cloned repo (plan 1797854580000 phase
-/// 4): aggregated conclusion + workflow-run jobs with capped,
+/// read-only CI summary of one cloned repo: aggregated conclusion + workflow-run jobs with capped,
 /// scrubbed log excerpts. Pure pass-through to GitHub at request
 /// time; no CI state is stored server-side. `sha` defaults to the
 /// repo HEAD. Ownership-checked, confined under the sandbox root.
@@ -818,7 +817,7 @@ async fn git_dir_of(root: &std::path::Path) -> Result<std::path::PathBuf, AuthEr
 }
 
 /// `GET /api/sandboxes/:id/worktrees` — the per-run worktrees under
-/// `<root>/runs/` (plan 1797854580000 phase 3 item 7): run id,
+/// `<root>/runs/`: run id,
 /// relative path, branch, head, capped size (`null` when the walk hit
 /// its entry cap), dirty flag. Capped list, token-free local git.
 pub async fn list_worktrees_handler(
@@ -848,7 +847,7 @@ pub struct WorktreePath {
 }
 
 /// `DELETE /api/sandboxes/:id/worktrees/:run_id` — clear one run
-/// worktree (plan 1797854580000 phase 3 item 7): local
+/// worktree: local
 /// `git worktree remove --force` + `worktree prune`, confinement
 /// under `<root>/runs/`, CSRF on the mutation, per-user scoping. The
 /// run row's `worktree` field is cleared too, so run deletion /
@@ -916,7 +915,7 @@ fn chat_worktree_err(e: &super::chat_worktree::ChatWorktreeError) -> AuthError {
 }
 
 /// `POST /api/sandboxes/:id/chat-worktrees` — create the chat-session
-/// worktree (plan 1797899000000 W1 phase 1): `<root>/worktrees/
+/// worktree: `<root>/worktrees/
 /// <session_id>` on branch `nagent/chat-<session_id>`, from the clone
 /// `dest`. The session must belong to the caller and be attached to
 /// sandbox `:id` (a foreign or mismatched pair is an indistinguishable
@@ -964,7 +963,7 @@ pub async fn create_chat_worktree_handler(
 }
 
 /// `GET /api/sandboxes/:id/chat-worktrees` — the chat-session
-/// worktrees of the sandbox (plan 1797899000000 W1 phase 1): session
+/// worktrees of the sandbox: session
 /// id, repo `dest`, relative path, branch, head, capped size, dirty,
 /// plus the session `title` (empty when the session has none).
 /// Ownership-checked, token-free local git.
@@ -1161,7 +1160,7 @@ pub async fn chat_worktree_restore_handler(
 }
 
 /// `DELETE /api/sandboxes/:id/chat-worktrees/:session_id` — remove
-/// one chat-session worktree (plan 1797899000000 W1 phase 1): local
+/// one chat-session worktree: local
 /// `git worktree remove --force` + `worktree prune`, confinement
 /// under `<root>/worktrees/`, CSRF on the mutation, and the
 /// `chat_sessions.worktree` row cleared so a later create can re-use
@@ -1193,7 +1192,7 @@ pub async fn delete_chat_worktree_handler(
 
 /// `GET /api/sandboxes/:id/project-map?repo=<dest>` (or `?path=<rel>`
 /// for a non-git subdir) — the cached project map of one project root
-/// in the sandbox (plan 1797854520000 phase 2 H2): detected ecosystem
+/// in the sandbox: detected ecosystem
 /// and suggested commands (`not_allowed` flags included), computed
 /// and stored on miss, served from the cache while fresh. Read-only,
 /// ownership-checked, confined under the sandbox root.
@@ -1241,7 +1240,7 @@ pub async fn project_map_handler(
 
 /// `GET /api/sandboxes/:id/project-maps` — the project maps of every
 /// clone in the sandbox (compute-on-miss per repo, capped at 25), each
-/// labeled with its `repo` dest (plan 1797854520000 phase 2 H2).
+/// labeled with its `repo` dest.
 pub async fn project_maps_handler(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,

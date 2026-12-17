@@ -1,5 +1,4 @@
 //! `webhooks` — inbound webhook receiver `POST /api/webhooks/:source`
-//! (plan 1796658886857 Axis 3 §3.4 item 1, P1-3; migration 0024).
 //!
 //! The endpoint is public — the provider's HMAC signature is the
 //! credential, not a nagent session — so it lives in the public

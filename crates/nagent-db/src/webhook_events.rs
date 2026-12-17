@@ -1,5 +1,4 @@
-//! Inbound webhook delivery log (plan 1796658886857 Axis 3 §3.4
-//! item 1, migration 0024).
+//! Inbound webhook delivery log(migration 0024).
 //!
 //! `POST /api/webhooks/:source` is enqueue-only in v1: the handler
 //! verifies the provider signature, dedupes on `(source, delivery_id)`

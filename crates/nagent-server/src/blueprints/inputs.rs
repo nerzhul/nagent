@@ -1,10 +1,9 @@
-//! L2 daily-brief `input.*` providers (plan `1797365547598`,
-//! consolidated §3.5 / §2.6 item 4).
+//! L2 daily-brief `input.*` providers.
 //!
 //! These are the data sources a scheduled daily brief pulls from:
 //! inbox, today's calendar, GitHub notifications, upcoming reminders
 //! and weather. They are dedicated `input.*` node types rather than
-//! `tool.<agent>` nodes for three reasons (plan §0.2):
+//! `tool.<agent>` nodes for three reasons:
 //!
 //! 1. **Customizable** — `resolve_task_run` merges task `params` into
 //!    `input.*` node configs only; `tool.*` args are frozen in the

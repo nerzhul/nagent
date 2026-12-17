@@ -1647,8 +1647,6 @@ async function openEditor(svc, opts = {}) {
   };
 }
 
-// As a module this script evaluates once per page load, so the document
-// listeners below no longer need a re-execution guard.
 {
   document.addEventListener("nagent:integration-submit", async (e) => {
     const form = e.detail?.form;

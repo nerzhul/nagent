@@ -10,9 +10,6 @@
 //! - espeak-ng's `speech.c` references `audio_object_open` etc.
 //!   (libpcaudio) — same.
 //!
-//! (Moved here from `nagent-server/build.rs` with the voice split,
-//! plan 1791998742957: the main server no longer links the TTS engine.)
-//!
 //! All three libs ship as system packages on every distro we care
 //! about. Linking dynamically is preferred for the smaller binary.
 

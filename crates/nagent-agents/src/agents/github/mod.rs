@@ -1,5 +1,4 @@
-//! GitHub agent family (plan 1795597719368, extended by plan
-//! 1795894436141 and plan 1796022909851 gap G2) — twenty-two
+//! GitHub agent family — twenty-two
 //! **read-only** chat tools over the GitHub REST API with the
 //! calling user's personal access token(s):
 //!
@@ -28,7 +27,7 @@
 //! | `github_list_workflow_runs` | `GET /repos/{owner}/{repo}/actions/runs` (or `/actions/workflows/{id}/runs`) |
 //! | `github_get_job_log` | `GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs` (302 → signed URL, followed; `actions:read`) |
 //!
-//! ## Multi-account (plan 1795793328177)
+//! ## Multi-account
 //!
 //! Every tool gains an optional **`account`** argument: a name from
 //! `github.accounts`, `"default"` (the `personal_access_token`), or
@@ -59,7 +58,7 @@
 //!
 //! Every tool is read-only but still hits a third-party service
 //! with the user's credentials, so every call requires the
-//! inline approval card (strict per-call, plan 1791834996882 —
+//! inline approval card (strict per-call —
 //! no same-turn re-call shortcut). The session-wide "Toujours
 //! pour cette session" override is allowed for all of them
 //! (the trait default). The confirmation card names the resolved
@@ -105,7 +104,7 @@ use crate::GithubAgentConfig;
 use crate::agents::{AgentError, ConfirmationDecision, UserContext};
 
 /// Run one tool end-to-end for one resolved account through the
-/// two-tier cache (plan 1795894436141 residual §1):
+/// two-tier cache:
 /// L1 hit / live L2 row → served without network; L2 row with an
 /// etag → `If-None-Match` revalidation (a `304` refreshes the entry
 /// for free); otherwise an authenticated GET → projection → JSON
@@ -324,8 +323,8 @@ pub(crate) fn parse_account_arg(args: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The shared `account` schema property added to every tool
-/// (plan §2). `aggregates` enables the `"all"` fan-out value in the
+/// The shared `account` schema property added to every tool.
+/// `aggregates` enables the `"all"` fan-out value in the
 /// description (only the four account-scoped tools aggregate).
 pub(crate) fn account_prop(aggregates: bool) -> Value {
     let mut desc = "Which configured GitHub account to use: a name from `github_list_accounts`, or `\"default\"` (the personal access token). Omit for the default account.".to_string();
@@ -338,7 +337,7 @@ pub(crate) fn account_prop(aggregates: bool) -> Value {
     })
 }
 
-/// Resolve the account for a **repo-scoped** tool (plan §2.3):
+/// Resolve the account for a **repo-scoped** tool:
 ///
 /// 1. explicit `account` arg (not `"all"` — repo-scoped tools do
 ///    not fan out) → resolve by name;
@@ -527,8 +526,7 @@ pub(crate) fn confirm_reason_for(tool: &str, account: Option<&str>) -> Confirmat
     }
 }
 
-/// Confirmation reason for a **write** tool (plan 1796658886857
-/// §4.2 P1-2). Unlike the read tools, the card must say what will
+/// Confirmation reason for a **write** tool. Unlike the read tools, the card must say what will
 /// be created and where, because the effect is public and cannot
 /// be undone by re-reading. `action` is a short human phrase built
 /// from the args (e.g. ``create the issue `Fix x` in `o/r` ``);

@@ -1,5 +1,4 @@
-//! Server→browser push hub (consolidated plan §3.1 L1, the delivery
-//! half of §2.6 item 3).
+//! Server→browser push hub.
 //!
 //! The main server had no server→browser channel before L1: the only
 //! WebSocket in the product was the STT pipeline, and it lives in the
@@ -49,14 +48,14 @@ pub enum ServerEvent {
         message: String,
         fire_at: String,
     },
-    /// An in-memory timer reached its `fire_at` (consolidated plan
-    /// §3.1: timers are ephemeral in v1).
+    /// An in-memory timer reached its `fire_at` (timers are ephemeral
+    /// in v1).
     TimerDue {
         id: Uuid,
         message: String,
         fire_at: String,
     },
-    /// L2 daily brief (plan `1797365547598`, consolidated §3.5): a
+    /// L2 daily brief: a
     /// scheduled blueprint run with `report = "chat_session"` just
     /// posted its report into the user's latest chat session. `body`
     /// is the posted report (already capped); the client fires a
@@ -69,7 +68,7 @@ pub enum ServerEvent {
         session_id: Uuid,
         body: String,
     },
-    /// A spec-first-loop stage changed (plan 1797495944528, HL6): the
+    /// A spec-first-loop stage changed: the
     /// chat renders / resolves the gate card for `spec_id`, fires a
     /// browser notification, and auto-switches the targeted session to
     /// Plan mode while a gate is open (`*_review` stages). Best-effort

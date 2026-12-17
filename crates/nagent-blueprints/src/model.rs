@@ -1,4 +1,4 @@
-//! Graph data model for blueprints (plan 1796228370881).
+//! Graph data model for blueprints.
 //!
 //! A blueprint is a directed acyclic graph of typed nodes connected by
 //! edges between named ports. The model is plain serde data so it can
@@ -64,13 +64,12 @@ pub struct Edge {
 pub enum NodeCategory {
     Input,
     /// v2: `tool.<agent>` nodes call one registered agent mid-run
-    /// (plan 1796658886857 §3.4 item 3 / §4.2 P1-2).
     Tool,
     Llm,
     Output,
 }
 
-/// Type carried by a typed port (plan 1797432465368 phase 1). Every
+/// Type carried by a typed port. Every
 /// port is `Text` until a descriptor declares otherwise; `Number` /
 /// `Bool` / `Json` let a tool arg receive a real JSON value across an
 /// edge instead of the stringified `{{port}}` template result.
@@ -96,8 +95,7 @@ impl PortType {
     }
 }
 
-/// One declared named output port of a node (plan 1797432465368
-/// phase 1). The legacy `out` port stays implicit (always the text
+/// One declared named output port of a node. The legacy `out` port stays implicit (always the text
 /// channel) and is never declared here; `output_ports` adds typed
 /// ports on top of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,12 +110,12 @@ pub struct NodeDescriptor {
     pub category: NodeCategory,
     /// Accepted input port names. Empty for input nodes.
     pub input_ports: Vec<String>,
-    /// Typed input ports (plan 1797432465368 phase 1): declared port
+    /// Typed input ports: declared port
     /// name → type. Empty = today's behavior (every input port is
     /// `Text`). A port declared here is a valid edge target even when
     /// absent from `input_ports`.
     pub input_port_types: Vec<(String, PortType)>,
-    /// Typed named output ports (plan 1797432465368 phase 1). Empty =
+    /// Typed named output ports. Empty =
     /// today's behavior: the single implicit `out: Text` port. The
     /// `out` name stays reserved for the text channel and is always a
     /// valid source while `has_output` is true.

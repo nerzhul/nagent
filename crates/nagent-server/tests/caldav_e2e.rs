@@ -1,4 +1,4 @@
-//! End-to-end test for the CalDAV plugin (plan 1790963194218).
+//! End-to-end test for the CalDAV plugin.
 //!
 //! Focused on the cross-cutting concerns that the unit tests
 //! in `nagent-agents` cannot exercise:
@@ -87,7 +87,7 @@ fn audit_row_target_service_is_caldav() {
 
 #[test]
 fn empty_allowlist_blocks_probe_even_for_loopback() {
-    // Plan 1790963194218: the operator's allowlist gates
+    // the operator's allowlist gates
     // every probe call. The default (empty) is fail-closed
     // — even a loopback wiremock is rejected because the
     // SSRF guard sees an empty list.

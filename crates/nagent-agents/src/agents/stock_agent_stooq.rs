@@ -1,6 +1,6 @@
 //! `get_stock_quote` agent: latest quote for a stock ticker via Stooq.
 //!
-//! **Legacy backend** (consolidated plan §3.2 P2-3): preserved
+//! **Legacy backend**: preserved
 //! verbatim behind the non-default `stock-agent-stooq` feature for
 //! operators who did not migrate to Twelve Data. Registration
 //! prefers the Twelve Data backend (`stock-agent`) when both

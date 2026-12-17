@@ -1,5 +1,4 @@
-//! Two `load_skill` / `save_skill` chat agents (plan 1796053196518
-//! phase 2).
+//! Two `load_skill` / `save_skill` chat agents.
 //!
 //! - `load_skill` — read-only: returns the full markdown body of one
 //!   of the user's skills so the model can follow it. `Allow` (no

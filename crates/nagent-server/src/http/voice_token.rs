@@ -1,6 +1,5 @@
 //! `GET /api/voice/token` — mints the short-lived HMAC-SHA256 JWT the
 //! browser presents to the external `nagent-voice-service`
-//! (plan 1791998742957).
 //!
 //! Mounted in the protected subtree (same auth envelope as
 //! `/api/features`): the browser's session cookie (or bearer) is
@@ -22,8 +21,7 @@
 //! }
 //! ```
 //!
-//! There is no embedded voice mode anymore (plan 1791998742957,
-//! amended): `voice_embedded` is always `false` and every field is
+//! There is no embedded voice mode anymore: `voice_embedded` is always `false` and every field is
 //! populated. `sub` carries the session id read from the cookie,
 //! `iss`/`aud` come from `[voice.external]`. When the section is
 //! missing the handler answers `503` (the build refuses to boot
@@ -66,8 +64,8 @@ pub(crate) fn mint_voice_token(
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VoiceTokenResponse {
-    /// Always `false`: this binary never embeds the voice pipeline
-    /// (plan 1791998742957). Kept in the response so the frontend has
+    /// Always `false`: this binary never embeds the voice pipeline.
+    /// Kept in the response so the frontend has
     /// a single code path.
     pub voice_embedded: bool,
     /// WebSocket URL of the external voice service (`…/ws`).

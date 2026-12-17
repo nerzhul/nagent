@@ -77,13 +77,13 @@ pub const DEFAULT_SANDBOX_GIT_WRITE_VERBS: &[&str] = &[
 /// Default per-user total disk quota across all sandboxes: 50 GiB.
 pub const DEFAULT_MAX_TOTAL_BYTES_PER_USER: u64 = 50 * 1024 * 1024 * 1024;
 
-/// Hosts the Sandboxes-tab clone (`POST /api/sandboxes/:id/clone`,
-/// plan 1796827409303) may fetch from. The clone URL is always
+/// Hosts the Sandboxes-tab clone (`POST /api/sandboxes/:id/clone`)
+/// may fetch from. The clone URL is always
 /// rebuilt server-side as `https://<host>/<owner>/<repo>.git`, so
 /// this list is the only way to steer the clone source.
 pub const DEFAULT_GIT_CLONE_HOSTS: &[&str] = &["github.com"];
 
-/// Default per-clone timeout, milliseconds (plan 1796827409303).
+/// Default per-clone timeout, milliseconds.
 pub const DEFAULT_CLONE_TIMEOUT_MS: u64 = 120_000;
 
 /// Default cap on captured stdout / stderr per stream of one clone.
@@ -141,7 +141,7 @@ pub struct SandboxesConfig {
     /// Global exec lock: `Some(b)` overrides per-user prefs.
     /// Env `SANDBOXES_EXEC_ENABLED`.
     pub exec_enabled: Option<bool>,
-    /// H7 (consolidated plan §2.1 / backlog P0-2): an optional command
+    /// an optional command
     /// the tool loop runs after a write round in a sandbox session —
     /// the project's test/lint — and feeds back as a bounded
     /// observation (max 1 auto-run per turn). Whitespace-split into
@@ -353,7 +353,7 @@ mod tests {
         let cfg = SandboxesConfig::from_env_with_toml(None).unwrap();
         assert!(
             cfg.verify_command.is_none(),
-            "the H7 post-write verify hook is off by default"
+            "the post-write verify hook is off by default"
         );
         let toml = crate::config::file::TomlSandboxesConfig {
             verify_command: Some("cargo test".into()),

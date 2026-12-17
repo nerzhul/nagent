@@ -273,7 +273,6 @@ fn route(
             ])),
         );
     }
-    // --- Plan 1795894436141 §1 routes (project analysis tools) ---
     if path.starts_with("/repos/octo/hello/pulls/7/files") {
         // per_page=2: page 1 is full (2 files), page 2 is short
         // (1 file) and ends the walk. (`&page=2` — a bare
@@ -650,7 +649,7 @@ async fn list_issues_filters_pull_requests_and_caps_body() {
     assert!(issue["body"].as_str().unwrap().ends_with("…[truncated]"));
 }
 
-// Plan 1795894436141 §1 loopback: the nine project-analysis tools
+// the nine project-analysis tools
 // against the fixture (pagination, diff Accept header, caps,
 // merged comments, input validation before any network call).
 
@@ -951,7 +950,7 @@ async fn pr_reviews_cap_the_body() {
     assert!(review["body"].as_str().unwrap().ends_with("…[truncated]"));
 }
 
-// Multi-account loopback (plan 1795793328177 §8): a fixture that
+// Multi-account loopback: a fixture that
 // answers differently per `Authorization` header, so each token
 // maps to its own persona. Asserts the fan-out hits each account
 // with its own token, per-account 401s land in `account_errors`
@@ -1333,7 +1332,7 @@ async fn single_account_call_uses_that_accounts_token() {
     assert_eq!(last.1, format!("Bearer {TOKEN_A}"));
 }
 
-// Plan 1795894436141 residual §1: two-tier cache (L1 + persistent
+// two-tier cache (L1 + persistent
 // L2), ETag revalidation (304 free / 200 refresh), rate-limit
 // short-circuit, per-account L2 isolation.
 

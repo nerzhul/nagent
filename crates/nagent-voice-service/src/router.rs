@@ -1,4 +1,4 @@
-//! axum router assembly for the voice service (plan 1791998742957).
+//! axum router assembly for the voice service.
 //!
 //! Routes:
 //!

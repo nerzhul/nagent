@@ -1,4 +1,4 @@
-//! Per-user permanent tool permissions (plan 1796470390095).
+//! Per-user permanent tool permissions.
 //!
 //! One sub-module:
 //! - [`routes`] — `GET /api/tool-permissions` +

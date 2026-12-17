@@ -7,7 +7,7 @@
 //! CLI parsing and feeds the result to `http::build_router`.
 //!
 //! There is no STT/TTS wiring here: the voice pipeline runs only in
-//! the standalone `nagent-voice-service` binary (plan 1791998742957)
+//! the standalone `nagent-voice-service` binary
 //! and this server just mints the browser JWT (`GET
 //! /api/voice/token`, see `[voice.external]`).
 //!
@@ -158,8 +158,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         None
     };
 
-    // ---- Voice service split (plan 1791998742957) ----------------------
-    //
     // This binary has no in-process STT/TTS pipeline at all: the `/ws`
     // and `/v1/audio/*` routes are served by the standalone
     // `nagent-voice-service`, and this server only mints the browser
@@ -200,7 +198,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // it); per-user providers registered through /api/llm/providers
     // keep working, so the chat stays usable with them.
     //
-    // Consolidated plan P1-8 (plan 1797333400000): the process-shared
+    // the process-shared
     // in-memory per-session todo store. Built unconditionally (the
     // type is ungated so `LlmState` + `build_registry` reference it in
     // every feature configuration); the `todo-write-agent` feature
@@ -221,7 +219,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         let llm_cfg = Arc::new(cfg.llm.clone());
         let client = LlmClient::new(llm_cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
         let llm_limiter = build_llm_rate_limiter(&cfg);
-        // Plan 1796156438437: optional JSONL tool-call debug log.
+        // optional JSONL tool-call debug log.
         // Enabled iff a path is configured; a failure to open the
         // file must never block boot, so it degrades to a `warn!` +
         // `None` (log off).
@@ -244,30 +242,30 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             client,
             rate_limiter: llm_limiter,
             cfg: cfg.llm.clone(),
-            // Plan 1791267136806 §7.6: filled in by the post-boot
+            // filled in by the post-boot
             // patch below (the credentials key + DB clone are not
             // in scope yet at this point — they live behind the
             // `has_credentials` gate a few lines below).
             memory_source: None,
-            // Consolidated plan §2.2 PM1: per-project learned memory,
+            // per-project learned memory,
             // filled in by the same post-boot patch (shares the
             // credentials key + DB with the per-user memory source).
             project_memory_source: None,
             skill_source: None,
-            // Consolidated plan §2.1 H2: the `@doc` mention resolver's
+            // the `@doc` mention resolver's
             // document source, filled in by the post-boot patch below
             // (same `StoreDocumentSource` wiring as the registry).
             document_source: None,
-            // Consolidated plan §3.1 L1: reminder / timer agent
+            // reminder / timer agent
             // sources, filled in by the post-boot patch from
             // `reminders_state`.
             reminder_source: None,
             timer_source: None,
-            // Consolidated plan P1-8: the shared todo store (built
+            // the shared todo store (built
             // above; the agent registration happens in
             // `build_registry`).
             todo_store: Some(todo_store.clone()),
-            // Plan 1791317253718: filled in after the agent
+            // filled in after the agent
             // registry is built (the router needs the registry's
             // agents to index). `None` until that patch runs.
             tools_router: None,
@@ -282,7 +280,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // from `[auth.credentials].key` in the resolved config
     // (TOML-only, no env-var indirection).
     //
-    // Plan 1791384190579: the same key is also wired into the
+    // the same key is also wired into the
     // `StoreDocumentSource` so the per-page encrypted store can
     // be decrypted at read time. The key is only resolved when
     // `auth.enabled` and a non-empty agent registry is in scope;
@@ -308,8 +306,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     };
     info!("{credentials_key_init_log}");
 
-    // ---- Per-user dev sandboxes (plan 1796759253278, migration 0025) ------
-    //
     // Per-user subsystem (rows are scoped by user_id), so the state
     // needs the auth DB and is `None` (routes unmounted, feature flag
     // off) without it — same posture as blueprints / webhooks. Built
@@ -357,8 +353,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         _ => None,
     };
 
-    // ---- GitHub persistent L2 cache (plan 1795894436141 residual §1) ----
-    //
     // When the auth DB is reachable, install the `github_cache`-backed
     // `GithubCacheStore` process-wide so every `GithubClient` (the
     // chat-tool clients built by the descriptor table AND the
@@ -383,7 +377,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         info!("agent registry empty (no agents compiled in or AGENTS_ENABLED=false)");
     }
 
-    // ---- MCP remote servers (plan 1796030114001) -----------------------
     // Operator-level `[agents.mcp].servers[]` are discovered now, so
     // the empty→None conversion below sees the MCP agents and the
     // BM25 router built later indexes them. The registry handle is a
@@ -450,7 +443,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // no surface to render. `#[cfg]` on the array elements keeps
     // the table one flat list — the previous one-cfg-arm-per-
     // feature-combination matrix did not scale past three
-    // features (plan 1795597719368 added the fourth).
+    // features.
     static SERVICES: &[ServiceDef] = &[
         #[cfg(feature = "caldav-agent")]
         nagent_agents::caldav_service::CALDAV_SERVICE,
@@ -467,7 +460,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     ];
     let services = ServiceRegistry::new(SERVICES).into_arc();
 
-    // Plan 1790695073418: build the X OAuth state when the cargo
+    // build the X OAuth state when the cargo
     // feature is on AND the operator supplied a `client_id` (the
     // master switch is `x_oauth.enabled`, defaulted to `false`).
     // The encryption key is the same `[auth.credentials].key` the
@@ -531,12 +524,12 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     // (which runs after this closure) can share the key + DB.
     let auth_credentials_key_for_memory = credentials_key.clone();
     let auth_store_for_memory = auth_store.clone();
-    // Consolidated plan §2.2 PM1: the per-project memory source shares
+    // the per-project memory source shares
     // the same key + DB; captured as separate clones because
     // `build_memory_source` consumes its pair.
     let auth_credentials_key_for_project_memory = credentials_key.clone();
     let auth_store_for_project_memory = auth_store.clone();
-    // Consolidated plan §2.2 PM3: the memory consolidation supervisor
+    // the memory consolidation supervisor
     // decrypts memory values, so it needs the same key — captured
     // before `AuthState` consumes the original.
     let auth_credentials_key_for_consolidation = credentials_key.clone();
@@ -559,9 +552,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         }
     });
 
-    // ---- Reminders + timers + activity center (consolidated plan
-    // ---- §3.1 L1) ---------------------------------------------------
-    //
     // Built before the LLM source patch below so the `reminder_*` /
     // `timer_*` agent sources can be threaded into `LlmState`. The
     // state needs the auth DB (reminders are per-user rows, migration
@@ -571,7 +561,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         .clone()
         .and_then(|store| crate::reminders::build_reminders_state(&cfg.reminders, store));
 
-    // Plan 1791267136806 §7.6: the source is built AFTER
+    // the source is built AFTER
     // `credentials_key` so it can share the encryption key with
     // the per-user vault. The `disable_key` sentinel leaves the
     // source as `None` so the LLM proxy threads a None
@@ -581,7 +571,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     if let Some(llm_ref) = llm.as_mut() {
         llm_ref.memory_source =
             build_memory_source(&cfg, auth_credentials_key_for_memory, auth_store_for_memory);
-        // Consolidated plan §2.2 PM1: the per-project learned-memory
+        // the per-project learned-memory
         // source, killed by the same `LLM_ALLOW_USER_MEMORY` switch
         // (one user opt-in for both memory surfaces, no new knob).
         llm_ref.project_memory_source = build_project_memory_source(
@@ -589,12 +579,12 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             auth_credentials_key_for_project_memory,
             auth_store_for_project_memory,
         );
-        // Plan 1796053196518 phase 2: the skills source needs no
+        // the skills source needs no
         // credentials key (skills are plaintext), only the auth DB —
         // and it is killed by `LLM_ALLOW_USER_SKILLS=false` OR
         // `[skills].enabled = false`.
         llm_ref.skill_source = build_skill_source(&cfg, auth_store.clone());
-        // Consolidated plan §2.1 H2: the `@doc` mention resolver's
+        // the `@doc` mention resolver's
         // document source. Same wiring as the `read_document` agent's
         // `StoreDocumentSource` in `build_registry` (document store +
         // chat-session binding + credentials key); `None` when the
@@ -609,7 +599,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
                 auth.as_ref().and_then(|a| a.credentials_key.clone()),
             )) as Arc<dyn nagent_agents::agents::DocumentSource>
         });
-        // Consolidated plan §3.1 L1: the reminder / timer agent
+        // the reminder / timer agent
         // sources. `RemindersState` implements both capability
         // traits and is cheap to clone (the DB pool, the timer store
         // and the event hub are shared `Arc`s), so the clone threaded
@@ -621,7 +611,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             llm_ref.reminder_source = Some(reminders.clone());
             llm_ref.timer_source = Some(reminders);
         }
-        // Plan 1791317253718: build the BM25 router from the
+        // build the BM25 router from the
         // final registry (the agents we just built, including
         // any server-side extras like `read_document`) and
         // hand it to every agent that wants it (today:
@@ -638,8 +628,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         }
     }
 
-    // ---- Blueprints subsystem (plan 1796228370881) -------------------
-    //
     // Built after `auth` / `credentials_key` so the runtime can read
     // the per-user vault; `None` when `[blueprints].enabled = false`
     // or there is no credentials key (no vault → no input providers).
@@ -650,15 +638,13 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         &cfg,
         auth.as_ref().and_then(|a| a.credentials_key.clone()),
         agents.clone(),
-        // L2 daily brief (plan `1797365547598`): share the reminders
+        // L2 daily brief: share the reminders
         // push hub so scheduled reports broadcast `schedule_report`
         // through the same `/api/events` WebSocket. `None` when
         // reminders are off (the WS transport lives in that router).
         reminders_state.as_ref().map(|r| r.hub.clone()),
     );
 
-    // ---- Scheduler (plan 1796658886857 Axis 3) ------------------------
-    //
     // Built after blueprints (a schedule runs a task, so the blueprints
     // runtime must exist). The boot supervisor is spawned here, same
     // pattern as the documents purge job: one loop, DB as the source of
@@ -670,8 +656,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::scheduler::start_supervisor(s);
     }
 
-    // ---- Reminders supervisor (consolidated plan §3.1 L1) ------------
-    //
     // One loop ticking every `[reminders].tick_secs`: claims due
     // reminders (atomic pending → fired) + sweeps due in-memory
     // timers, broadcasting both through the `/api/events` hub. Spawned
@@ -680,8 +664,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::reminders::start_supervisor(rs);
     }
 
-    // ---- Memory consolidation supervisor (PM3, consolidated plan §2.2) ----
-    //
     // One loop ticking every `[consolidation].interval_hours`: per
     // user, decay stale memory confidence and (opt-in) adjudicate
     // duplicate / contradictory memories through the instance LLM.
@@ -702,8 +684,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::consolidation::start_supervisor(cs);
     }
 
-    // ---- Webhooks receiver (plan 1796658886857 Axis 3 §3.4 item 1) -----
-    //
     // Public route (the HMAC signature is the credential), but the
     // repo → owner mapping reads the per-user vault, so the state needs
     // the auth DB and is `None` (route unmounted) without it.
@@ -711,8 +691,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::webhooks::build_webhooks_state(&cfg.webhooks, store, &cfg.rate_limit)
     });
 
-    // ---- Webhook→runs drain (plan 1797490828000, P1-4) ----------------
-    //
     // Built after blueprints (a binding runs a task). The drain
     // supervisor claims pending `webhook_events` rows and launches their
     // headless runs; same pattern as the scheduler supervisor.
@@ -723,8 +701,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::webhooks::drain::start_drain_supervisor(s);
     }
 
-    // ---- Polling monitors supervisor (plan 1797490828000, P1-4) -------
-    //
     // Built after blueprints + the credentials key (a monitor polls
     // GitHub with the user's vault token). Same supervisor pattern.
     let monitors_state = auth_store.clone().and_then(|store| {
@@ -740,8 +716,6 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::monitors::start_supervisor(ms);
     }
 
-    // ---- Spec-first loop (plan 1797495944528, HL6) --------------------
-    //
     // Requires the sandboxes subsystem (the spec documents live in the
     // chat sessions' worktrees). Shares the reminders push hub for the
     // `SpecStage` gate events; no supervisor of its own — the loop is
@@ -778,13 +752,12 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
     }))
 }
 
-/// Build the per-user long-term memory source (plan
-/// 1791267136806, §7.6). `Some(_)` when:
+/// Build the per-user long-term memory source. `Some(_)` when:
 /// - `[auth.credentials].key` was successfully parsed (so we can
 ///   encrypt / decrypt the value / notes columns), AND
 /// - `LLM_ALLOW_USER_MEMORY` is not explicitly `false`
-///   (`LLM_ALLOW_USER_MEMORY=false` is the operator kill switch,
-///   plan §1.5; default is `true`), AND
+///   (`LLM_ALLOW_USER_MEMORY=false` is the operator kill switch;
+///   default is `true`), AND
 /// - the auth DB connection succeeded (the `memories` table lives
 ///   on the auth DB, so without one there is nothing to read /
 ///   write from).
@@ -811,8 +784,7 @@ fn build_memory_source(
     Some(Arc::new(source))
 }
 
-/// Build the per-project learned-memory source (consolidated plan
-/// §2.2 PM1). Mirrors [`build_memory_source`]: killed by the same
+/// Build the per-project learned-memory source. Mirrors [`build_memory_source`]: killed by the same
 /// `LLM_ALLOW_USER_MEMORY` operator switch (one user opt-in covers both
 /// the per-user and per-project memory surfaces — no new knob), and
 /// `None` without a credentials key or DB. Returning `None` is the safe
@@ -836,7 +808,7 @@ fn build_project_memory_source(
     Some(Arc::new(source))
 }
 
-/// Build the per-user skills source (plan 1796053196518 phase 2).
+/// Build the per-user skills source.
 /// Skills are plaintext user content, so unlike the memory source no
 /// credentials key is needed — only the auth DB. `None` when the
 /// operator killed the subsystem (`LLM_ALLOW_USER_SKILLS=false` or

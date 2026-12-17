@@ -129,7 +129,7 @@ pub fn strip_user_reply_language_if_disabled(forward_body: &mut Value, allow: bo
 
 /// Drop the per-user long-term memory system message
 /// (`USER_MEMORIES_MARKER`) when the kill-switch is forced
-/// (`LLM_ALLOW_USER_MEMORY=false`). Plan 1791267136806 §1.5.
+/// (`LLM_ALLOW_USER_MEMORY=false`).5.
 ///
 /// Four kill-switches (`USER_LOCATION`, `USER_TIMEZONE`,
 /// `USER_REPLY_LANGUAGE`, `USER_MEMORIES`) are independent —
@@ -164,7 +164,7 @@ pub fn strip_user_memories_if_disabled(forward_body: &mut Value, allow: bool) {
 
 /// Drop the per-project learned-memory system block
 /// (`PROJECT_MEMORY_MARKER`) when the kill-switch is forced
-/// (`LLM_ALLOW_USER_MEMORY=false`). Consolidated plan §2.2 PM1.
+/// (`LLM_ALLOW_USER_MEMORY=false`).
 ///
 /// Defence-in-depth, same posture as [`strip_user_memories_if_disabled`]:
 /// the proxy only injects the block when the source is wired (which the
@@ -225,7 +225,7 @@ pub fn strip_user_shortcut_language_if_disabled(forward_body: &mut Value, allow:
 
 /// Drop the per-user skills system message (`USER_SKILLS_MARKER`)
 /// when the kill-switch is forced (`LLM_ALLOW_USER_SKILLS=false`).
-/// Plan 1796053196518 phase 2. Independent from the other
+///
 /// kill-switches — each matches on its own prefix only.
 pub fn strip_user_skills_if_disabled(forward_body: &mut Value, allow: bool) {
     if allow {

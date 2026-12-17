@@ -152,8 +152,9 @@ impl Agent for ListEventsAgent {
         // credentials and exposes event titles, locations,
         // attendees. Every call in the session requires a
         // fresh user click on the inline approval card —
-        // there is no same-turn re-call shortcut any more
-        // (plan 1791834996882). The user can still opt into
+        // there is no same-turn re-call shortcut any more.
+
+        // The user can still opt into
         // a session-wide "Toujours pour cette session" for
         // this tool, which the tool loop's `force_allow`
         // bypass consults before calling this method.
@@ -319,7 +320,7 @@ mod tests {
 
     #[test]
     fn requires_confirmation_is_strict_even_in_same_turn() {
-        // Plan 1791834996882: the LLM-mediated same-turn re-call
+        // the LLM-mediated same-turn re-call
         // shortcut is gone. Both calls in a turn must require
         // confirmation — a session-wide "Toujours pour cette
         // session" override is the only path that bypasses the
@@ -343,7 +344,7 @@ mod tests {
         assert!(
             matches!(d2, ConfirmationDecision::NeedsConfirmation { .. }),
             "second call in the same turn must STILL require \
-             confirmation (plan 1791834996882); got {d2:?}"
+             confirmation; got {d2:?}"
         );
     }
 
@@ -438,7 +439,7 @@ mod tests {
         assert!(matches!(err, AgentError::InvalidArguments(_)));
     }
 
-    /// Cross-user isolation (plan §3, AGENTS.md §3): the
+    /// Cross-user isolation (AGENTS.md §3): the
     /// `CalDavClient` is built per-call from `ctx.secret(...)`,
     /// never from any shared global state. A test-only
     /// assertion that the constructor is the only way the

@@ -123,7 +123,7 @@ pub async fn all_accounts(
 }
 
 /// Resolve one account from the optional `account` argument.
-/// Resolution order (plan §1.2): explicit arg → `default_account`
+/// Resolution order: explicit arg → `default_account`
 /// field → `"default"`. `account: "all"` is NOT handled here — the
 /// fan-out tools call [`all_accounts`] directly.
 pub async fn resolve_account(

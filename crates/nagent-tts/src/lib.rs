@@ -1,6 +1,6 @@
 //! `nagent-tts` — local text-to-speech engine (Piper ONNX).
 //!
-//! Plan 4.F: the Piper engine and its supporting types
+//! the Piper engine and its supporting types
 //! (`Synthesizer` trait, `TtsEngine`, `MockSynthesizer`,
 //! `PiperSynthesizer`, `TtsError`, `VoiceMeta`, `SynthOutput`)
 //! moved out of `nagent-server` into this crate so the second
@@ -86,7 +86,7 @@ impl From<hound::Error> for TtsError {
 
 /// Plain per-engine settings the crate consumes. Built from the
 /// server's `[tts]` config section; lives here so the crate stays
-/// decoupled from `nagent-server`'s config plumbing (plan 4.D:
+/// decoupled from `nagent-server`'s config plumbing(
 /// agents expose plain `*Config` structs, the server builds them
 /// from env + TOML).
 #[derive(Debug, Clone)]

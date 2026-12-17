@@ -1,4 +1,4 @@
-//! `local_exec` agent (plan 1796022909851 gap G1) — run **one
+//! `local_exec` agent — run **one
 //! allowlisted local command** inside the `local_fs` sandbox, so the
 //! chat can run the test suite, boot a dev server or inspect git
 //! history without leaving the operator-configured roots.
@@ -130,7 +130,7 @@ const MAX_ARGV_LEN: usize = 64;
 const MAX_ARG_CHARS: usize = 4096;
 
 /// `local_exec` agent. Holds the shared fs sandbox (roots) plus the
-/// exec caps, plus the dev-sandbox exec policy (plan 1796759253278).
+/// exec caps, plus the dev-sandbox exec policy.
 #[derive(Clone)]
 pub struct ExecAgent {
     sandbox: Arc<FsSandbox>,
@@ -180,8 +180,8 @@ pub fn validate_argv(cfg: &LocalExecAgentConfig, argv: &[String]) -> Result<(), 
 
 /// Full validator: `allowed_commands` is the effective command list
 /// (operator `[agents.local_exec].allowed_commands`, or the dev-sandbox
-/// profile `[sandboxes].allowed_commands` when a sandbox is active —
-/// plan 1796759253278), `extra_git_verbs` the extra git write verbs
+/// profile `[sandboxes].allowed_commands` when a sandbox is active),
+/// `extra_git_verbs` the extra git write verbs
 /// allowed in sandbox mode.
 pub fn validate_argv_ex(
     allowed_commands: &[String],
@@ -237,7 +237,7 @@ pub fn validate_argv_ex(
 }
 
 /// `git`-specific rules: read-only verbs plus the sandbox-mode extra
-/// write verbs (plan 1796759253278), no dangerous flags, and a strict
+/// write verbs, no dangerous flags, and a strict
 /// remote-operand policy for `clone` / `fetch` / `pull`.
 fn validate_git_args(args: &[String], extra_verbs: &[String]) -> Result<(), AgentError> {
     let mut verb: Option<&str> = None;
@@ -539,7 +539,7 @@ crate::agents::agent_descriptor!(
     "local_exec",
     "local-exec-agent",
     |cfgs, _pool| {
-        // Plan 1796759253278: same relaxed gating as the fs
+        // same relaxed gating as the fs
         // tools — with [sandboxes] on, exec works inside an
         // active sandbox even with empty allowed_roots.
         if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
@@ -636,7 +636,7 @@ impl Agent for ExecAgent {
     }
 
     fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {
-        // Plan 1796759253278 P6: when a dev sandbox is active the card
+        // when a dev sandbox is active the card
         // shows sandbox-relative paths (display only — enforcement
         // stays on absolute paths).
         let root_raw = args.get("root").and_then(|v| v.as_str()).unwrap_or("");
@@ -673,7 +673,7 @@ impl Agent for ExecAgent {
         let obj = args.as_object().ok_or_else(|| {
             AgentError::InvalidArguments("arguments must be a JSON object".into())
         })?;
-        // Plan 1796759253278: `root` is optional when a dev sandbox is
+        // `root` is optional when a dev sandbox is
         // active (defaults to the sandbox root).
         let root_arg = obj
             .get("root")
@@ -701,7 +701,7 @@ impl Agent for ExecAgent {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
-        // Plan 1796759253278: when a dev sandbox is attached to the
+        // when a dev sandbox is attached to the
         // session/task, exec is confined to the sandbox root ONLY
         // (the operator allowed_roots are not visible in sandbox
         // mode), the command allowlist comes from
@@ -789,7 +789,7 @@ impl Agent for ExecAgent {
         };
 
         let outcome = self.run(&argv, &cwd).await?;
-        // Plan 1797854520000 phase 1 (H1): structured `file:line`
+        // structured `file:line`
         // diagnostics parsed from the (untrusted, capped) output so
         // an agent loop can jump straight to the failure. Relative
         // `file` paths (cargo emits crate-relative paths) are
@@ -1130,7 +1130,6 @@ mod tests {
         let agent = ExecAgent::from_config(fs_cfg(tmp.0.as_ref()), cfg);
         // printf emits a rustc-shaped diagnostic with a crate-relative
         // path; the envelope must resolve it against the resolved cwd
-        // (plan 1797854520000 phase 1).
         let out = agent
             .invoke(
                 &ctx(),
@@ -1386,8 +1385,6 @@ mod tests {
         }
         assert!(agent.allow_session_override());
     }
-
-    // ---- plan 1796759253278: dev-sandbox mode -----------------------
 
     fn dev_sandbox_cfg() -> crate::SandboxAgentConfig {
         crate::SandboxAgentConfig {

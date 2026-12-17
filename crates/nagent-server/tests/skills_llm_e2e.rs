@@ -1,5 +1,5 @@
 //! Phase 2/3 wiring end-to-end tests for the per-user skills
-//! subsystem (plan 1796053196518):
+//! subsystem:
 //!
 //! 1. The LLM proxy injects the per-user skills block at
 //!    `messages[1]` when the caller is authenticated and

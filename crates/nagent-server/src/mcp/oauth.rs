@@ -1,5 +1,4 @@
-//! Per-user OAuth 2.1 dance for MCP servers (plan 1796030114001,
-//! phase 2b — the "connect like the Shortcut blog" flow).
+//! Per-user OAuth 2.1 dance for MCP servers.
 //!
 //! MCP servers that require auth advertise it through RFC 9728
 //! Protected Resource Metadata. The flow, all server-side:

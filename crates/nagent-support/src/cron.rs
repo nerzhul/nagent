@@ -1,6 +1,6 @@
 //! Minimal 5-field cron expression parser (`minute hour day-of-month
 //! month day-of-week`) with `next_after` computation, used by the
-//! scheduler subsystem (plan 1796658886857 Axis 3) to derive a
+//! scheduler subsystem to derive a
 //! schedule's `next_run_at`.
 //!
 //! Supported syntax per field: `*`, `*/n`, `a`, `a-b`, `a-b/n`, comma

@@ -1,12 +1,12 @@
 //! `email_send` agent — send a message through the user's SMTP
-//! server. Plan 1791566269874 Phase 5.
+//! server.
 //!
 //! ## Hardening
 //!
 //! `email_send` is the strictest tool in the registry: the inline
 //! approval card fires on every invocation and the per-session
-//! "Always allow" override is **intentionally not wired** for it
-//! (see plan §1.1). The server-side check on the operator-set
+//! "Always allow" override is **intentionally not wired** for it.
+//! The server-side check on the operator-set
 //! `recipient_allowlist` is the second gate: a misconfigured vault
 //! row cannot be coerced into handing a message to an arbitrary
 //! address.
@@ -141,7 +141,7 @@ impl Agent for SendAgent {
         // "Toujours pour cette session" override is intentionally
         // **not** honoured for this tool — see
         // [`SendAgent::allow_session_override`] for the
-        // enforcement surface (plan 1791834996882). The tool
+        // enforcement surface. The tool
         // loop checks this flag before consulting the session
         // override set so `email_send` keeps the always-ask pin
         // even after the user clicked "Toujours pour cette
@@ -162,13 +162,12 @@ impl Agent for SendAgent {
         // must not bypass the gate for subsequent sends. The
         // tool loop's `force_allow` check honours this flag
         // before consulting the per-session override set
-        // (plan 1791834996882).
         false
     }
 
     fn allow_permanent_override(&self) -> bool {
         // Same always-ask pin for the persisted "Toujours
-        // autoriser" grant (plan 1796470390095): sending a real
+        // autoriser" grant: sending a real
         // email must never be skippable across sessions.
         false
     }
@@ -186,8 +185,8 @@ impl Agent for SendAgent {
                 config.host
             )));
         }
-        // Server-side recipient allow-list check (plan §1.1,
-        // §4). The operator-set list is the second gate: a
+        // Server-side recipient allow-list check. The operator-set list
+        // is the second gate: a
         // misconfigured vault cannot be coerced into handing
         // a message to an arbitrary address.
         let allowed = effective_recipient_allowlist(ctx, &self.cfg).await;
@@ -421,7 +420,7 @@ mod tests {
         // `NeedsConfirmation` unconditionally AND pins
         // `allow_session_override() = false` so the tool loop's
         // `force_allow` short-circuit never fires for this
-        // tool (plan 1791834996882).
+        // tool.
         let agent = SendAgent::new(Arc::new(EmailAgentConfig::default()), None, Vec::new());
         let ctx = UserContext::for_tests(Uuid::new_v4(), Arc::new(ServiceRegistry::empty()));
         let d = agent.requires_confirmation(&ctx, &Value::Null);

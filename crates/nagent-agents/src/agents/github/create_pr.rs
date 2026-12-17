@@ -1,7 +1,6 @@
 //! `github_create_pr` — `POST /repos/{owner}/{repo}/pulls`.
 //!
-//! The most consequential of the write tools (plan 1796658886857
-//! §4.2 P1-2), so it is pinned to **draft** PRs: the `draft` flag
+//! The most consequential of the write tools, so it is pinned to **draft** PRs: the `draft` flag
 //! is hardcoded `true` and not exposed as an argument. A draft PR
 //! is reviewable but cannot be merged, which keeps the harness
 //! ceiling from §9.3 ("PRs the harness opens are always draft; a

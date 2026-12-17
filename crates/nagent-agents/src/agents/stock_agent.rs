@@ -1,7 +1,7 @@
 //! `get_stock_quote` agent: latest quote for a stock ticker or a
 //! major index via Twelve Data.
 //!
-//! Consolidated plan §3.2 P2-3 replaces the Stooq backend: Stooq is
+//! Twelve Data replaces the Stooq backend: Stooq is
 //! Cloudflare-gated from datacenter IPs and has no index support.
 //! Twelve Data's `/quote` endpoint (free tier: 800 req/day,
 //! 8 req/min) covers equities **and** the 11 major indices, and works
@@ -91,7 +91,7 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 /// chat session's working set; the bound keeps memory flat.
 const CACHE_MAX_ENTRIES: usize = 256;
 
-/// The 11 major indices the agent covers (consolidated plan §3.2):
+/// The 11 major indices the agent covers:
 /// user-facing alias (lowercase, whitespace-collapsed) → canonical
 /// Twelve Data symbol. Kept as a flat table so adding an index is a
 /// one-line change.
@@ -382,7 +382,7 @@ crate::agents::agent_descriptor!(
     "get_stock_quote",
     "stock-agent",
     |cfgs, pool| {
-        // Startup guard (consolidated plan §3.2 P2-3): the feature is
+        // Startup guard: the feature is
         // compiled in but no operator key is configured → refuse to
         // register. `AgentRegistry::from_config` logs the skip, so
         // `get_stock_quote` is absent from the registry instead of
@@ -929,8 +929,6 @@ mod tests {
         })
     }
 
-    // -- schema / identity ------------------------------------------------
-
     #[test]
     fn name_and_schema_are_stable() {
         let agent = StockAgent::new();
@@ -950,8 +948,6 @@ mod tests {
         assert!(pattern.contains('^'), "pattern must allow `^`: {pattern}");
         assert!(pattern.contains('&'), "pattern must allow `&`: {pattern}");
     }
-
-    // -- parse_twelvedata_quote -------------------------------------------
 
     #[test]
     fn parse_twelvedata_quote_happy_equity() {
@@ -1035,8 +1031,6 @@ mod tests {
         assert_eq!(split_datetime(""), None);
     }
 
-    // -- ticker normalisation ---------------------------------------------
-
     #[test]
     fn normalise_ticker_generalized_for_indices() {
         // Canonical caret symbols pass through (uppercased).
@@ -1080,8 +1074,6 @@ mod tests {
         // A non-canonical symbol with no fallback entry: single.
         assert_eq!(tried_symbols("^ZZZZ"), vec!["^ZZZZ"]);
     }
-
-    // -- HTTP classification (loopback stub) --------------------------------
 
     #[test]
     fn fetch_classifies_unknown_symbol_as_no_data() {
@@ -1167,8 +1159,6 @@ mod tests {
             other => panic!("expected RateLimited, got {other:?}"),
         }
     }
-
-    // -- end-to-end invoke over the stub -----------------------------------
 
     #[test]
     fn loopback_stub_happy_path() {
@@ -1262,8 +1252,6 @@ mod tests {
         );
     }
 
-    // -- local token bucket -------------------------------------------------
-
     #[test]
     fn limiter_burst_fails_before_touching_upstream() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1294,8 +1282,6 @@ mod tests {
             "the rate-limited call must not reach upstream"
         );
     }
-
-    // -- cache TTL (paused clock) -------------------------------------------
 
     #[test]
     fn cache_serves_the_second_call_without_touching_upstream() {
@@ -1358,8 +1344,6 @@ mod tests {
         );
     }
 
-    // -- startup guard -------------------------------------------------------
-
     #[test]
     fn missing_key_refuses_registration() {
         let pool = crate::egress::EgressPool::new();
@@ -1377,8 +1361,6 @@ mod tests {
             "with a key the agent must register"
         );
     }
-
-    // -- argument validation --------------------------------------------------
 
     #[test]
     fn rejects_missing_ticker() {

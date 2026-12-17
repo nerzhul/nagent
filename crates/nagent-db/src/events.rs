@@ -6,7 +6,7 @@
 //! to `auth_events`. The `kind` column is the discriminator; the
 //! `target_service` column carries the integration id when the
 //! event is scoped to a credential vault row (currently `caldav`,
-//! `x_account`, or — plan 1791267136806 — `memory`).
+//! `x_account`, or `memory`).
 //!
 //! | `kind`                        | `target_service` | Emitted by                                |
 //! |-------------------------------|------------------|-------------------------------------------|
@@ -16,13 +16,13 @@
 //! | `credential_access`          | service id       | `credentials::resolver` (read or write)   |
 //! | `credential_missing`          | service id       | `credentials::resolver` (no row)         |
 //! | `credential_decrypt_failed`   | service id       | `credentials::resolver` (AES-GCM auth)    |
-//! | `memory_store`                | `memory`         | `memories::adapter` (plan 1791267136806) |
-//! | `memory_recall`               | `memory`         | `memories::adapter` (plan 1791267136806) |
-//! | `memory_forget`               | `memory`         | `memories::adapter` (plan 1791267136806) |
+//! | `memory_store`                | `memory`         | `memories::adapter` |
+//! | `memory_recall`               | `memory`         | `memories::adapter` |
+//! | `memory_forget`               | `memory`         | `memories::adapter` |
 //! | `memory_inject`               | `memory`         | reserved for follow-up per-row throttling|
 //! | `memory_decrypt_failed`       | `memory`         | `memories::adapter` (AES-GCM auth)        |
-//! | `tool_permission_grant`       | tool name        | `llm::permission` intercept (plan 1796470390095) |
-//! | `tool_permission_revoke`      | tool name        | `tool_permissions::routes` (plan 1796470390095)  |
+//! | `tool_permission_grant`       | tool name        | `llm::permission` intercept |
+//! | `tool_permission_revoke`      | tool name        | `tool_permissions::routes`  |
 //!
 //! Rows are appended by the `record_event` helper, which fires the
 //! insert on a `tokio::spawn` so a slow DB never blocks the hot path.

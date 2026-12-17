@@ -61,7 +61,7 @@ pub fn build_public_auth_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             .route("/api/auth/login/oidc/start", get(oidc_start))
             .route("/api/auth/login/oidc/callback", get(oidc_callback));
     }
-    // Plan 1790695073418: X OAuth flow. The handlers require an
+    // X OAuth flow. The handlers require an
     // authenticated session (the `start` handler reads the cookie
     // so the resulting tokens bind to the calling user), so the
     // routes are mounted under `RequireAuth` in the protected
@@ -107,7 +107,7 @@ pub fn build_protected_auth_router(state: Arc<AppState>) -> Router<Arc<AppState>
                 post(passkey_register_finish),
             );
     }
-    // Plan 1790695073418: X OAuth flow. All three endpoints live
+    // X OAuth flow. All three endpoints live
     // under `RequireAuth` so the start handler can read `AuthUser`
     // and bind the resulting tokens to the calling user. The URL
     // surface keeps the `/api/auth/login/x/...` prefix to mirror
@@ -133,7 +133,7 @@ pub fn build_protected_auth_router(state: Arc<AppState>) -> Router<Arc<AppState>
                 post(shortcut_disconnect),
             );
     }
-    // Plan 1796030114001 phase 2b: per-user MCP OAuth (RFC 9728
+    // per-user MCP OAuth (RFC 9728
     // discovery + RFC 7591 DCR + PKCE). Mounted under RequireAuth so
     // the tokens bind to the calling user; the callback redirect URI
     // is `<public_url>/api/auth/mcp/callback` (the server name travels

@@ -173,7 +173,7 @@ impl Agent for SpecWriteAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Governed session-artifact write (plan 1797495944528 §4-2/§4-3):
+        // Governed session-artifact write:
         // one server-built path inside the session's own worktree, the
         // stage machine + approved-section lock enforced server-side,
         // no egress, no secrets, never commits or pushes. Same D5

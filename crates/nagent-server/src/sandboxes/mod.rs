@@ -48,7 +48,7 @@ pub struct SandboxesState {
     /// Canonicalised `base_dir` — every sandbox root must live under it.
     pub base_dir: PathBuf,
     /// Vault encryption key, needed by the UI clone route
-    /// (`POST /api/sandboxes/:id/clone`, plan 1796827409303) to read
+    /// (`POST /api/sandboxes/:id/clone`) to read
     /// the caller's GitHub account token. `None` in app states built
     /// without the credentials framework — the clone route then
     /// refuses with a clear error.
@@ -320,7 +320,7 @@ pub async fn resolve_for_chat(
     Ok(Some(check_root_under_base(state, &row.root)?))
 }
 
-/// A sandbox resolved for a task/chat run (plan 1796759253278):
+/// A sandbox resolved for a task/chat run:
 /// canonical root + effective capabilities (global config, else the
 /// user pref, else default true).
 #[derive(Debug, Clone)]
@@ -330,7 +330,7 @@ pub struct ResolvedSandbox {
     pub write: bool,
     pub exec_: bool,
     /// Per-sandbox opt-out for the project-rules injection (migration
-    /// 0036, plan 1797985400000 H5).
+    /// 0036).
     pub rules_opt_out: bool,
 }
 
@@ -374,7 +374,7 @@ pub async fn resolve_sandbox(
 }
 
 /// [`nagent_agents::agents::SandboxQuotaSource`] impl over the
-/// sandboxes state (plan 1796759253278): refuses a write when the
+/// sandboxes state: refuses a write when the
 /// user's current total across all their sandboxes plus the incoming
 /// bytes would exceed `[sandboxes].max_total_bytes_per_user`. The
 /// check runs at write time in the `local_*` write tools — there is

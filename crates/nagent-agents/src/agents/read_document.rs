@@ -159,7 +159,7 @@ impl Agent for ReadDocumentAgent {
                 "mime": payload.mime,
                 "page_count": payload.page_count,
                 "extracted_chars": payload.extracted_chars,
-                // Plan 1791384190579 follow-up: surface the count
+                // surface the count
                 // of pages whose text extraction failed at
                 // upload time (e.g. unparseable ToUnicode CMap).
                 // The LLM uses this to know when the preview

@@ -1,4 +1,4 @@
-//! Server-side chat agents (plan 4.C thin layer).
+//! Server-side chat agents.
 //!
 //! The trait, the error type, the `UserContext`, the
 //! `AgentRegistry`, and every agent implementation live in the
@@ -683,7 +683,7 @@ fn map_pages_err(
 /// refuses PDFs to keep the protocol offline; the read path
 /// surfaces a clear "ask the user to re-upload" message.
 ///
-/// `todo_store` (consolidated plan P1-8, plan 1797333400000) is the
+/// `todo_store`  is the
 /// process-shared in-memory per-session checklist store: when `Some`
 /// AND agents are enabled, the `todo_write` agent is pushed onto the
 /// registry (gated by the `todo-write-agent` cargo feature). The same
@@ -697,7 +697,7 @@ pub fn build_registry(
     credentials_key: Option<Arc<CredentialsKey>>,
     todo_store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
 ) -> AgentRegistry {
-    // Plan 4.C + config-unification plan 1797412730173: the plain
+    // the plain
     // per-agent *Config structs live in `nagent-agents`; the
     // server-side `config::agents` module owns the env/TOML
     // parsers, which fill those structs directly (no mirror
@@ -729,7 +729,7 @@ pub fn build_registry(
         local_exec: cfg.local_exec.clone(),
         sandboxes: cfg.sandboxes.clone(),
         mcp: cfg.mcp.clone(),
-        // Plan 1791317253718: the `search_tools` meta-agent has
+        // the `search_tools` meta-agent has
         // its own per-feature knob (`default_top_k`); the v1
         // server-side config does not surface it — `default()` is
         // the conservative starting point. A future operator knob
@@ -737,7 +737,7 @@ pub fn build_registry(
         // other per-agent configs are.
         tool_search: Default::default(),
     };
-    // Plan 1791566269874: install the per-process IMAP /
+    // install the per-process IMAP /
     // SMTP capability impls so the agents built below can
     // reach the wire client. The descriptor table passes
     // `None` for `imap` / `smtp` to the agent constructor
@@ -763,7 +763,7 @@ pub fn build_registry(
     nagent_agents::agents::email::set_email_imap_impl(imap_impl);
     #[cfg(feature = "email-agent")]
     nagent_agents::agents::email::set_email_smtp_impl(smtp_impl);
-    // Plan 4.C (C): one shared `EgressPool` is built per process
+    // one shared `EgressPool` is built per process
     // and passed to every agent. Strict-class agents
     // (`web_fetch`) drain the strict client; public-class agents
     // (`weather`, `dictionary`, `stock`, `wikipedia`) drain the
@@ -794,7 +794,7 @@ pub fn build_registry(
         #[cfg(not(feature = "read-document-agent"))]
         let _ = (store, chat_sessions, credentials_key);
     }
-    // Consolidated plan P1-8 (plan 1797333400000): the `todo_write`
+    // the `todo_write`
     // agent is pushed (not descriptor-tabled — it needs the shared
     // store) when agents are enabled AND the server built a
     // `TodoStore` at boot. The same `Arc` lands on `LlmState` so the
@@ -810,7 +810,7 @@ pub fn build_registry(
         #[cfg(not(feature = "todo-write-agent"))]
         let _ = store;
     }
-    // Consolidated plan §3.5 X10 / §2.1 H6: `task_spawn` — scoped
+    // `task_spawn` — scoped
     // subtask delegation. Pushed (not descriptor-tabled — it needs a
     // registry clone to resolve its read-only nested tool surface)
     // whenever the agent registry is enabled. The nested LLM runner
@@ -824,10 +824,7 @@ pub fn build_registry(
     // Startup surface tool inventory. Logged once per registry build
     // so the operator can sanity-check what the registry is
     // shipping. The full list is no longer projected into
-    // `tools=[]` on every round (plan 1791317253718 — the
-    // round-level builder now ships only `search_tools` plus
-    // the BM25 pre-selection plus the per-session discovered
-    // set); the count + names are still useful for spotting
+    // `tools=[]` on every round; the count + names are still useful for spotting
     // regressions like the CalDAV / `read_document` omissions of
     // earlier sessions, so the log line stays.
     let tool_names: Vec<String> = registry

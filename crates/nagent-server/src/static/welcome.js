@@ -236,8 +236,6 @@ import { chat } from "/static/chat.js";
     if (activeIsWelcome()) loadAll();
   }
 
-  // As a module this script evaluates once per page load, so the listener
-  // registrations below no longer need a re-execution guard.
   document.addEventListener("modechange", (e) => {
     if (e?.detail?.mode === "welcome") loadAll();
   });

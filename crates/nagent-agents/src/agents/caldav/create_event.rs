@@ -125,7 +125,7 @@ impl Agent for CreateEventAgent {
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
-        // Strict per-call gate (plan 1791834996882). The previous
+        // Strict per-call gate. The previous
         // confirm-then-execute short-circuit let the LLM bypass
         // the card by re-invoking the same tool in the same
         // turn — the user wants that vector closed. The
@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn requires_confirmation_is_strict_even_in_same_turn() {
-        // Plan 1791834996882: the LLM-mediated same-turn re-call
+        // the LLM-mediated same-turn re-call
         // shortcut is gone. Both calls in a turn must require
         // confirmation — a session-wide "Toujours pour cette
         // session" override is the only path that bypasses the
@@ -299,7 +299,7 @@ mod tests {
         assert!(
             matches!(d2, ConfirmationDecision::NeedsConfirmation { .. }),
             "second call in the same turn must STILL require \
-             confirmation (plan 1791834996882); got {d2:?}"
+             confirmation; got {d2:?}"
         );
         // Suppress the unused-runtime lint.
         let _ = rt;

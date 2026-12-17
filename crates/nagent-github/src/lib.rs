@@ -57,17 +57,16 @@ pub use cache_store::{
 pub use client::{
     ACCEPT_DIFF, ACCEPT_JSON, AccountToken, CachedGetRequest, DashboardPrsQuery,
     GITHUB_API_VERSION, GetCached, GithubClient, MAX_DASHBOARD_REPOS, MAX_RAW_RESPONSE_BYTES,
-    MultiDashboardPrsQuery, PrQuery, RepoPrsQuery, args_hash, build_url, ci_status, get_pr_detail,
-    get_repo, list_dashboard_prs, list_dashboard_prs_multi, list_owner_repos, list_owners,
+    MultiDashboardPrsQuery, PrQuery, RepoPrsQuery, args_hash, ci_status, get_pr_detail, get_repo,
+    list_dashboard_prs, list_dashboard_prs_multi, list_owner_repos, list_owners,
     list_pr_issue_comments, list_prs_for_repo, pr_ci_status, redact_authorization,
     resolve_repo_account, truncate, valid_owner_name, valid_repo_full_name,
 };
 pub use project::{
-    extract_shortcut_story_ids, first_line, is_shortcut_app_comment, project_code_hit,
-    project_commit_detail, project_file_change, project_issue_comment, project_pr_commit,
-    project_pr_detail, project_pr_row, project_repo_list_item, project_repo_summary,
-    project_review, project_review_comment, project_tree_entries, project_workflow_run,
-    url_matches_pr,
+    extract_shortcut_story_ids, is_shortcut_app_comment, project_code_hit, project_commit_detail,
+    project_file_change, project_issue_comment, project_pr_commit, project_pr_detail,
+    project_pr_row, project_repo_list_item, project_repo_summary, project_review,
+    project_review_comment, project_tree_entries, project_workflow_run, url_matches_pr,
 };
 
 /// Errors surfaced by [`GithubClient`]. `nagent-agents` maps

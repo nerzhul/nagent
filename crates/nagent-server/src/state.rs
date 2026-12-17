@@ -27,7 +27,7 @@
 //!
 //! There is no STT/TTS sub-state: the voice pipeline (STT WebSocket +
 //! Piper TTS) runs only in the standalone `nagent-voice-service` binary
-//! (plan 1791998742957) — this crate never compiles it.
+//! — this crate never compiles it.
 
 use std::sync::Arc;
 
@@ -72,7 +72,7 @@ pub struct LlmState {
     /// `Arc<dyn MemorySource>` into every chat-session
     /// `UserContext` so the four `memory_*` agents can run.
     pub memory_source: Option<Arc<dyn nagent_agents::agents::MemorySource>>,
-    /// Per-project learned-memory source (consolidated plan §2.2 PM1).
+    /// Per-project learned-memory source.
     /// `None` when the operator killed the subsystem
     /// (`LLM_ALLOW_USER_MEMORY=false` / no `[auth.credentials].key`).
     /// The proxy resolves the attached sandbox's `project_key` and
@@ -81,14 +81,14 @@ pub struct LlmState {
     /// agents can run and the `<project_memory>` block can be
     /// injected.
     pub project_memory_source: Option<Arc<dyn nagent_agents::agents::ProjectMemorySource>>,
-    /// Per-user skills source (plan 1796053196518 phase 2). `None`
+    /// Per-user skills source. `None`
     /// when the subsystem is killed (`SKILLS_ENABLED=false` /
     /// `LLM_ALLOW_USER_SKILLS=false` / no auth DB). The proxy reads it
     /// for the per-round skills block; the tool loop threads it into
     /// every chat-session `UserContext` for `load_skill` /
     /// `save_skill`.
     pub skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
-    /// Consolidated plan §2.1 H2: the document read source the
+    /// the document read source the
     /// `@doc:<id>` mention resolver reads through. `None` when the
     /// documents subsystem is off or the auth DB is unreachable — the
     /// resolver then surfaces an error note instead of failing the
@@ -96,28 +96,28 @@ pub struct LlmState {
     /// uses (ownership enforced by the `(user, session)`-scoped
     /// store).
     pub document_source: Option<Arc<dyn nagent_agents::agents::DocumentSource>>,
-    /// Persistent reminder store (consolidated plan §3.1 L1). `None`
+    /// Persistent reminder store. `None`
     /// when `[reminders].enabled = false` or no auth DB. The tool loop
     /// threads it into every chat-session `UserContext` so the
     /// `reminder_*` agents can run.
     pub reminder_source: Option<Arc<dyn nagent_agents::agents::ReminderSource>>,
-    /// In-memory timer store (consolidated plan §3.1 L1). `None` in
+    /// In-memory timer store. `None` in
     /// the same cases as `reminder_source` — the `timer_*` agents fail
     /// closed.
     pub timer_source: Option<Arc<dyn nagent_agents::agents::TimerSource>>,
     /// Process-shared in-memory per-session todo store (consolidated
-    /// plan P1-8, plan 1797333400000). The `todo_write` agent holds
+    /// plan P1-8). The `todo_write` agent holds
     /// the same `Arc` (constructor-injected by `build_registry`); the
     /// tool loop reads it for the post-compaction re-injection.
     /// `Some` in every wired build — the type is ungated so a slim
     /// build (no `todo-write-agent`) still carries the (empty) store.
     pub todo_store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
-    /// Plan 1791317253718: the in-process BM25 router the proxy
+    /// the in-process BM25 router the proxy
     /// uses to pre-select tools per round. Built once at boot
     /// from the same `AgentRegistry` the rest of the server
     /// sees; cloned cheaply into the per-round tool builder.
     pub tools_router: Option<Arc<ToolsRouter>>,
-    /// Plan 1796156438437: optional JSONL tool-call debug log.
+    /// optional JSONL tool-call debug log.
     /// `Some` when `[llm].tool_debug_log_path` /
     /// `LLM_TOOL_DEBUG_LOG_PATH` is set (built once at boot in
     /// `app::build_app`); the proxy hands a clone to every tool loop
@@ -285,7 +285,7 @@ pub struct DocumentsState {
 #[derive(Clone, Debug)]
 pub struct ChatSessionsState {
     pub sessions: crate::chat::sessions::ChatSessions,
-    /// Sandboxes subsystem handle (plan 1797899000000 W1 phase 1):
+    /// Sandboxes subsystem handle:
     /// `None` when `[sandboxes].enabled = false` — the session-delete
     /// cascade then skips the chat-worktree cleanup (there is none to
     /// clean).
@@ -312,8 +312,7 @@ pub struct ChatMessagesState {
     /// payloads streamed to the UI, persisted so a reload can
     /// re-render them. The LLM never receives `content_full`.
     pub tool_events: nagent_db::chat_tool_events::ChatToolEvents,
-    /// Persisted compaction summaries (consolidated plan §1.3 P0-1,
-    /// migration `0042`): one active row per session — the latest
+    /// Persisted compaction summaries (migration 0042): one active row per session — the latest
     /// summary + the `chat_messages.ordinal` it covers. The LLM-proxy
     /// rebuild starts from the summary when a row exists; the UI keeps
     /// reading the full `chat_messages` history.
@@ -348,21 +347,21 @@ pub struct AppState {
     /// Per-session pending approvals and session-wide tool overrides.
     /// Always present; consulted by the tool loop's confirmation
     /// short-circuit and the chat-completion intercept path.
-    /// MCP remote-server subsystem state (plan 1796030114001).
+    /// MCP remote-server subsystem state.
     /// `None` when the `mcp-agent` cargo feature is off.
     #[cfg(feature = "mcp-agent")]
     pub mcp: Option<crate::mcp::McpState>,
     pub permission_store: PermissionStore,
-    /// Per-session tool-discovery store (plan 1791317253718).
+    /// Per-session tool-discovery store.
     /// Always present; the chat-completions route writes here
     /// after every successful tool dispatch so the round-level
     /// helper can ship the discovered JSON Schemas on the next
     /// round.
     pub discovered_tools: DiscoveredTools,
-    /// Blueprint pipelines + tasks subsystem (plan 1796228370881).
+    /// Blueprint pipelines + tasks subsystem.
     /// `None` when `[blueprints].enabled = false` or no auth backend.
     pub blueprints: Option<crate::blueprints::BlueprintsState>,
-    /// Cron scheduler over tasks (plan 1796658886857 Axis 3).
+    /// Cron scheduler over tasks.
     /// `None` when `[scheduler].enabled = false` or blueprints are off.
     pub scheduler: Option<crate::scheduler::SchedulerState>,
     /// Inbound webhook receiver `POST /api/webhooks/:source` (plan
@@ -370,27 +369,24 @@ pub struct AppState {
     /// `[webhooks].enabled = false` or there is no auth DB (the repo →
     /// owner mapping reads the per-user vault).
     pub webhooks: Option<crate::webhooks::WebhooksState>,
-    /// Webhook→runs drain supervisor (plan 1797490828000, P1-4,
-    /// migration 0046). `None` when `[webhooks].drain_enabled = false`
+    /// Webhook→runs drain supervisor(migration 0046). `None` when `[webhooks].drain_enabled = false`
     /// or blueprints are off — the `/api/webhook-bindings` routes stay
     /// unmounted and pending deliveries are never drained.
     pub webhook_drain: Option<crate::webhooks::drain::DrainState>,
-    /// Polling monitors supervisor (plan 1797490828000, P1-4, migration
-    /// 0047). `None` when `[monitors].enabled = false`, blueprints are
+    /// Polling monitors supervisor (migration 0047). `None` when `[monitors].enabled = false`, blueprints are
     /// off, or there is no credentials key — the `/api/monitors*` routes
     /// stay unmounted and no supervisor runs.
     pub monitors: Option<crate::monitors::MonitorsState>,
-    /// Spec-first loop (plan 1797495944528, HL6, migration 0048).
+    /// Spec-first loop(migration 0048).
     /// `None` when `[specs].enabled = false` or the sandboxes
     /// subsystem is off — the `/api/specs*` routes stay unmounted and
     /// the `spec_write` tool source stays unwired.
     pub specs: Option<crate::specs::SpecsState>,
-    /// Per-user dev sandboxes (plan 1796759253278, migration 0025).
+    /// Per-user dev sandboxes(migration 0025).
     /// `None` when `[sandboxes].enabled = false` or there is no auth
     /// DB — the `/api/sandboxes*` routes stay unmounted.
     pub sandboxes: Option<crate::sandboxes::SandboxesState>,
-    /// Reminders + timers + activity center (consolidated plan §3.1
-    /// L1, migration 0041). `None` when `[reminders].enabled = false`
+    /// Reminders + timers + activity center(migration 0041). `None` when `[reminders].enabled = false`
     /// or there is no auth DB — the `/api/reminders*`, `/api/timers*`
     /// and `/api/events` routes stay unmounted, no supervisor runs and
     /// the `reminder_*` / `timer_*` agents fail closed.
@@ -783,7 +779,7 @@ app_state_extractor!(arc ArcServices: Arc<nagent_agents::ServiceRegistry> = |s: 
         .unwrap_or_else(|| nagent_agents::ServiceRegistry::empty().into_arc())
 });
 
-// `Arc<AgentsConfig>` wrapper (the `[agents]` section of `Config`).
+// `Arc<AgentConfig>` wrapper (the `[agents]` section of `Config`).
 // Always present — the section is unconditional.
 app_state_extractor!(arc ArcAgentsConfig: Arc<crate::config::AgentConfig> = |s: &Arc<AppState>| {
     Arc::new(s.config.agents.clone())

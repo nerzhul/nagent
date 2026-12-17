@@ -1,9 +1,4 @@
 import { storiesView } from "/static/stories-view.js";
-// Benign import cycle: stories-detail-view.js imports `storiesNav` from
-// this module while this module imports `storyDetail` from it. This module
-// always finishes evaluating before stories-detail-view.js's body runs
-// (dependency order), and every cross-module call happens after evaluation
-// anyway (event handlers, computed getters).
 import { storyDetail } from "/static/stories-detail-view.js";
 import { mode } from "/static/mode.js";
 import { chat } from "/static/chat.js";
@@ -15,9 +10,6 @@ export const storiesNav = (function () {
   const INTEGRATION_PATH = "/api/integrations/shortcut";
   const FILTERS_LS_KEY = "nagent.stories.filters";
 
-  // The stories UI lives in the app-shell template until auth.js probes
-  // /api/me and clones it, so these elements do not exist at module
-  // evaluation time; collectEls() re-resolves them on every init pass.
   const els = {};
 
   function collectEls() {
@@ -505,9 +497,6 @@ export const storiesNav = (function () {
   } else {
     init();
   }
-  // As a module this script evaluates once, on the first shell clone; the
-  // app-shell-mounted listener re-collects and re-wires after a shell
-  // re-clone (logout -> login).
   window.addEventListener("app-shell-mounted", init);
 
   return api;

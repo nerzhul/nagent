@@ -723,7 +723,9 @@ pub async fn download_handler(
         HeaderValue::from_str(&disposition)
             .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
     );
-    Ok(resp.body(Body::from(bytes)).expect("static builder"))
+    Ok(resp
+        .body(Body::from(bytes))
+        .expect("header values validated by the fallbacks above"))
 }
 
 pub async fn delete_handler(
@@ -824,8 +826,6 @@ fn sanitise_for_disposition(name: &str) -> String {
         })
         .collect()
 }
-
-pub use super::extract as _extract_re_export;
 
 #[cfg(test)]
 mod tests {

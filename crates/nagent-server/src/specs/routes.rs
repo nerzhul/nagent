@@ -1,4 +1,4 @@
-//! HTTP surface of the spec-first loop (plan 1797495944528, HL6):
+//! HTTP surface of the spec-first loop:
 //!
 //! - `GET /api/specs?session_id=` — the caller's specs (optionally one
 //!   session's), newest activity first
@@ -13,7 +13,7 @@
 //!
 //! All routes sit on the auth-protected subtree (CSRF on mutations).
 //! There is deliberately NO auto-approval path: a gate is decided by
-//! a human session or not at all (plan §4-1).
+//! a human session or not at all.
 
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -1,7 +1,6 @@
 //! `UserDbProjectMemorySource` — server-side adapter that turns a
 //! `nagent_db::Db` + `Arc<CredentialsKey>` into a
-//! `nagent_agents::agents::ProjectMemorySource` (consolidated plan
-//! §2.2 PM1).
+//! `nagent_agents::agents::ProjectMemorySource`.
 //!
 //! Mirrors [`crate::memories::adapter::UserDbMemorySource`]:
 //! encryption happens here, the agents crate only sees

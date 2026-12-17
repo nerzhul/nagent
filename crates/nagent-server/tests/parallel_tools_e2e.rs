@@ -1,4 +1,4 @@
-//! Integration tests for consolidated plan §1.3 P1-1 — independent
+//! Integration tests— independent
 //! sibling tool calls in one round dispatch CONCURRENTLY, while the
 //! permission ladder stays sequential.
 //!
