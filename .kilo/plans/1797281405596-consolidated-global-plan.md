@@ -108,6 +108,12 @@ What remains of the loop:
 
 ### 2.6 Autonomy extension (roadmap §3.3)
 
+**Landed 2026-12-17** (dedicated plan `1797490828000-autonomy-triggers.md`
+deleted after implementation — recoverable from git history): the
+webhook→runs drain + `webhook_bindings`, the polling monitors
+(`github_prs` kind) and the settings-export completeness all shipped.
+See `docs/webhooks.md` « Draining into runs » and `docs/monitors.md`.
+
 1. Drain `webhook_events` into runs (event-driven review; the receiver
    only enqueues today).
 2. Polling monitors with persisted cursors (nearly free thanks to the
@@ -349,7 +355,6 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
-| **P1-4** | Webhook→runs drain + polling monitors + schedules in settings export (§2.6) | A/B | Autonomy beyond the daily loop | M |
 | **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
 | **P1-6** | HL6 spec-first loop (§2.7) | A | Structured intake → approved spec → plan → tasks, each gate human | M–L |
 | **P1-7** | Server-side tool-arg validation against `parameters_schema` before dispatch (§1.3) | §1 | Anti-hallucinated args; generalizes the MCP `sanitize_args` pattern to every agent | S–M |
@@ -372,7 +377,9 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 
 P0-1 (the dev loop: intake → draft PR behind human checkpoints + the
 HL2 scoped-grant machinery) and P1-2 (HL3 run observability + HL5
-checkpoint UI) landed 2026-12-16 — the focus order starts at P1-4.
+checkpoint UI) landed 2026-12-16, and P1-4 (webhook→runs drain +
+polling monitors + settings-export completeness, §2.6) landed
+2026-12-17 — the focus order starts at P1-5.
 
 The frontend TS migration (P2-4 / P3-4, §4.2) stays where it is: its
 reliability payoff is concentrated in **phase 0** (the `ui:check` CI
@@ -507,6 +514,7 @@ git history:
 | `1797412478194` privacy-tiers-provider-cascade | §3.5 B6 / P1-5 | dedicated plan — open |
 | `1797412900000` nagent-bridge-removal | §4.3 / P2-5 | deleted 2026-12-16 — implemented; the inventory + cluster sequence are recoverable from the git history |
 | `1797437121000` factory-board-run-graph | §2.8 (HL11) / P2-8 | dedicated plan — open (proposed 2026-12-16, operator ranking pending) |
+| `1797490828000` autonomy-triggers | §2.6 / P1-4 | deleted 2026-12-17 — implemented (webhook→runs drain + `webhook_bindings`, polling monitors, settings-export completeness); recoverable from git history |
 | (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
 
 **H-numbering crosswalk** (the collision between the two older plans):
