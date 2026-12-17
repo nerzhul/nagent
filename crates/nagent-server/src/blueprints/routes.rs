@@ -1313,7 +1313,14 @@ pub async fn get_run_handler(
         .await
         .map_err(AuthError::from)?
         .ok_or(AuthError::NotFound)?;
-    Ok(Json(run_to_json(&run)).into_response())
+    let mut body = run_to_json(&run);
+    // The run drawer only offers "Check CI" when the run can actually
+    // be queried: finished, sandbox-attached, sandboxes subsystem
+    // mounted. Deeper resolvability (git dir, repos, GitHub
+    // connection) still surfaces as endpoint errors on click.
+    body["ci_available"] =
+        json!(run.finished_at.is_some() && run.sandbox_id.is_some() && state.sandboxes.is_some());
+    Ok(Json(body).into_response())
 }
 
 #[derive(Debug, Deserialize)]

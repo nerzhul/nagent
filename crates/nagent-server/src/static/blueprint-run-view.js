@@ -10,10 +10,11 @@ const warnings = ref("");
 const actionsVisible = ref(false);
 const diff = reactive({ visible: false, files: [], stats: "", base: "", error: "", truncated: false });
 const checks = ref([]);
-const ci = reactive({ visible: false, loading: false, error: "", conclusion: "", detail: "", url: "", jobs: [] });
+const ci = reactive({ available: false, visible: false, loading: false, error: "", conclusion: "", detail: "", url: "", jobs: [] });
 const approvals = ref([]);
 
 function resetCi() {
+  ci.available = false;
   ci.visible = false;
   ci.loading = false;
   ci.error = "";
@@ -86,6 +87,9 @@ export const runView = {
   },
   setChecks(list) {
     checks.value = Array.isArray(list) ? list : [];
+  },
+  setCiAvailable(v) {
+    ci.available = !!v;
   },
   ciStart() {
     ci.visible = true;

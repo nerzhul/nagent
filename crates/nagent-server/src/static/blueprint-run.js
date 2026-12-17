@@ -458,6 +458,7 @@ const runModule = (function () {
       currentRunId = runId;
       void loadRunDiff(name, runId);
       runView.setChecks(run.checks || []);
+      runView.setCiAvailable(Boolean(run && run.ci_available));
       void loadRunApprovals(name, runId);
     } catch (err) {
       showError(`Could not load run: ${err.message}`);

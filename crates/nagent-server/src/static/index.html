@@ -1348,7 +1348,7 @@
             <p v-if="diff.truncated" class="bp-run-warnings">Diff truncated at the server cap.</p>
           </template>
         </section>
-        <div id="bp-run-ci" class="bp-run-ci">
+        <div id="bp-run-ci" class="bp-run-ci" v-if="ci.available">
           <button type="button" class="ghost" @click="onCheckCi" :disabled="ci.loading">Check CI</button>
           <div v-if="ci.visible" class="bp-run-ci-body">
             <p v-if="ci.loading">Checking CI…</p>

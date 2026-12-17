@@ -3342,3 +3342,42 @@ async fn chat_carries_the_spec_first_loop_ui() {
         "chat/activity.js lost the `spec_stage` push branch; gates no longer notify or re-assert Plan mode"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_drawer_ci_button_requires_a_ci_available_run() {
+    // The Check CI button is only meaningful for a finished run with
+    // a sandbox attached (the server stamps `ci_available` on the run
+    // detail); showing it on a live or sandbox-less run produced a
+    // no-op click or a confusing 400.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("id=\"bp-run-ci\" class=\"bp-run-ci\" v-if=\"ci.available\""),
+        "index.html must gate the Check CI block on `ci.available` — an always-visible button invites no-op clicks"
+    );
+    let view = reqwest::get(format!("{base}/static/blueprint-run-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        view.contains("setCiAvailable"),
+        "blueprint-run-view.js must expose setCiAvailable so the run loader can gate the button"
+    );
+    let run = reqwest::get(format!("{base}/static/blueprint-run.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        run.contains("run.ci_available"),
+        "blueprint-run.js must feed the server's ci_available flag into the view"
+    );
+}
