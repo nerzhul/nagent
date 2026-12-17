@@ -162,13 +162,32 @@ impl ReasoningFamilySet {
 /// resolved provider would honour for this model, as wire strings.
 /// `None` = the model sits outside every known family — the composer
 /// selector then shows every level and no dropped-level badge,
-/// because the server cannot know. The operator's
-/// `[llm].reasoning_models` map is additive on the family set.
+/// because the server cannot know.
+///
+/// Resolved discovered-first (plan `1797532119304` §6): a fresh card
+/// from [`crate::capabilities`] declares `capabilities.reasoning` and
+/// overrides the family lists both ways (`Some(true)` → the standard
+/// effort levels, `Some(false)` → no hint). Without a fresh card the
+/// built-in families apply, with the operator's
+/// `[llm].reasoning_models` map additive on top, exactly as before.
+/// `upstream_key` is the registry namespace of the upstream being
+/// listed — callers listing a *user* provider must pass that
+/// provider's key, not the internal one.
 pub fn reasoning_capability_hint(
     model: &str,
     cfg: &LlmConfig,
     families: ReasoningFamilySet,
+    upstream_key: &str,
 ) -> Option<Vec<String>> {
+    if let Some(card) = crate::capabilities::lookup_discovered(upstream_key, model)
+        && let Some(reasoning) = card.reasoning
+    {
+        return reasoning.then_some(vec![
+            "low".to_string(),
+            "medium".to_string(),
+            "high".to_string(),
+        ]);
+    }
     reasoning_levels_for(model, cfg, families.families()).map(|levels| {
         levels
             .iter()
@@ -233,7 +252,26 @@ pub(crate) fn inject_reasoning_effort(
     if level == ReasoningLevel::Auto {
         return;
     }
-    let Some(levels) = reasoning_levels_for(model, cfg, families) else {
+    // Discovered-first (plan `1797532119304` §6): a fresh card's
+    // `capabilities.reasoning` declares support both ways — `Some(true)`
+    // honours the standard effort levels, `Some(false)` drops the knob
+    // even for a family-matching id. Without a fresh card the built-in
+    // families + operator map decide, as before. This keeps the wire
+    // consistent with [`reasoning_capability_hint`], which resolves
+    // the same way for the UI — a level the selector offers must
+    // actually reach the upstream.
+    let key = crate::capabilities::upstream_key(&cfg.base_url);
+    let discovered = crate::capabilities::lookup_discovered(&key, model).and_then(|c| c.reasoning);
+    let levels = match discovered {
+        Some(true) => Some(vec![
+            ReasoningLevel::Low,
+            ReasoningLevel::Medium,
+            ReasoningLevel::High,
+        ]),
+        Some(false) => None,
+        None => reasoning_levels_for(model, cfg, families),
+    };
+    let Some(levels) = levels else {
         tracing::debug!(
             model = %model,
             "reasoning level requested for a model outside the capability map; leaving provider default"
@@ -429,6 +467,10 @@ fn has_content(m: &Value) -> bool {
 mod tests {
     use super::*;
     use crate::config::ReasoningModelCapability;
+
+    /// Registry namespace no test ever records into — the hint tests
+    /// exercise the family fallback, not the discovered tier.
+    const NO_REGISTRY: &str = "http://hint-test-no-registry";
 
     fn cfg(provider: LlmProvider) -> LlmConfig {
         LlmConfig {
@@ -683,7 +725,7 @@ mod tests {
         let cfg = cfg(LlmProvider::Ollama);
         let families = ReasoningFamilySet::for_provider(cfg.provider);
         assert_eq!(
-            reasoning_capability_hint("qwen3:32b", &cfg, families),
+            reasoning_capability_hint("qwen3:32b", &cfg, families, NO_REGISTRY),
             Some(vec![
                 "low".to_string(),
                 "medium".to_string(),
@@ -691,7 +733,7 @@ mod tests {
             ])
         );
         assert_eq!(
-            reasoning_capability_hint("gpt-5-mini", &cfg, families),
+            reasoning_capability_hint("gpt-5-mini", &cfg, families, NO_REGISTRY),
             Some(vec![
                 "low".to_string(),
                 "medium".to_string(),
@@ -699,7 +741,7 @@ mod tests {
             ])
         );
         assert_eq!(
-            reasoning_capability_hint("llama3.1", &cfg, families),
+            reasoning_capability_hint("llama3.1", &cfg, families, NO_REGISTRY),
             None,
             "models outside every family carry no hint"
         );
@@ -710,7 +752,7 @@ mod tests {
         let cfg = cfg(LlmProvider::Anthropic);
         let families = ReasoningFamilySet::for_provider(cfg.provider);
         assert_eq!(
-            reasoning_capability_hint("claude-sonnet-4-5", &cfg, families),
+            reasoning_capability_hint("claude-sonnet-4-5", &cfg, families, NO_REGISTRY),
             Some(vec![
                 "low".to_string(),
                 "medium".to_string(),
@@ -718,12 +760,12 @@ mod tests {
             ])
         );
         assert_eq!(
-            reasoning_capability_hint("claude-3-5-sonnet", &cfg, families),
+            reasoning_capability_hint("claude-3-5-sonnet", &cfg, families, NO_REGISTRY),
             None,
             "claude-3-5 sits outside the extended-thinking families"
         );
         assert_eq!(
-            reasoning_capability_hint("qwen3:32b", &cfg, families),
+            reasoning_capability_hint("qwen3:32b", &cfg, families, NO_REGISTRY),
             None,
             "the Anthropic family set does not cover OpenAI-compatible families"
         );
@@ -734,7 +776,7 @@ mod tests {
         let cfg = cfg(LlmProvider::Mistral);
         let families = ReasoningFamilySet::for_provider(cfg.provider);
         assert_eq!(
-            reasoning_capability_hint("mistral-5", &cfg, families),
+            reasoning_capability_hint("mistral-5", &cfg, families, NO_REGISTRY),
             Some(vec![
                 "low".to_string(),
                 "medium".to_string(),
@@ -742,12 +784,12 @@ mod tests {
             ])
         );
         assert_eq!(
-            reasoning_capability_hint("mistral-small-latest", &cfg, families),
+            reasoning_capability_hint("mistral-small-latest", &cfg, families, NO_REGISTRY),
             None,
             "non-reasoning Mistral models carry no hint"
         );
         assert_eq!(
-            reasoning_capability_hint("qwen3:32b", &cfg, families),
+            reasoning_capability_hint("qwen3:32b", &cfg, families, NO_REGISTRY),
             None,
             "the Mistral family set does not cover OpenAI-compatible families"
         );
@@ -762,10 +804,47 @@ mod tests {
         }];
         let families = ReasoningFamilySet::for_provider(cfg.provider);
         assert_eq!(
-            reasoning_capability_hint("local-thinker:7b", &cfg, families),
+            reasoning_capability_hint("local-thinker:7b", &cfg, families, NO_REGISTRY),
             Some(vec!["medium".to_string()])
         );
-        assert_eq!(reasoning_capability_hint("llama3.1", &cfg, families), None);
+        assert_eq!(
+            reasoning_capability_hint("llama3.1", &cfg, families, NO_REGISTRY),
+            None
+        );
+    }
+
+    #[test]
+    fn capability_hint_is_discovered_first() {
+        let cfg = cfg(LlmProvider::Mistral);
+        let families = ReasoningFamilySet::for_provider(cfg.provider);
+        let key = "http://hint-test-discovered";
+        crate::capabilities::record_cards(
+            key,
+            &[
+                crate::capabilities::ModelCard {
+                    reasoning: Some(true),
+                    ..crate::capabilities::ModelCard::bare("mistral-small-latest")
+                },
+                crate::capabilities::ModelCard {
+                    reasoning: Some(false),
+                    ..crate::capabilities::ModelCard::bare("mistral-5")
+                },
+            ],
+        );
+        assert_eq!(
+            reasoning_capability_hint("mistral-small-latest", &cfg, families, key),
+            Some(vec![
+                "low".to_string(),
+                "medium".to_string(),
+                "high".to_string()
+            ]),
+            "a discovered reasoning card hints the standard levels"
+        );
+        assert_eq!(
+            reasoning_capability_hint("mistral-5", &cfg, families, key),
+            None,
+            "a card declaring reasoning:false overrides the family hint"
+        );
     }
 
     #[test]

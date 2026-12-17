@@ -123,6 +123,50 @@ pub(crate) fn adapt_body(body: &mut Value, cfg: &LlmConfig) {
     inject_reasoning_effort(body, &model, level, cfg, openai::REASONING_FAMILIES);
 }
 
+/// The Ollama context-window probe, owned by this module like every
+/// other Ollama wire rule: `POST {base}/api/show` carries the model's
+/// `model_info` with the architecture-namespaced `*.context_length`
+/// key. Ollama-compatible servers that only expose llama.cpp slots
+/// fall back to the generic slots probe owned by [`crate::openai`].
+/// `None` when neither answers — the caller then falls back to the
+/// configured window or treats the window as unknown.
+pub(crate) async fn probe_context_window(
+    model: &str,
+    cfg: &LlmConfig,
+    http: &reqwest::Client,
+) -> Option<u64> {
+    probe_ollama_show(model, cfg, http)
+        .await
+        .or(openai::probe_slots_window(cfg, http).await)
+}
+
+async fn probe_ollama_show(model: &str, cfg: &LlmConfig, http: &reqwest::Client) -> Option<u64> {
+    let url = format!("{}/api/show", cfg.base_url.trim_end_matches('/'));
+    let resp = http
+        .post(&url)
+        .timeout(crate::context_window::PROBE_TIMEOUT)
+        .json(&serde_json::json!({ "name": model }))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    context_length_from_model_info(&body)
+}
+
+/// Pull `*.context_length` out of Ollama's `model_info` block. The key
+/// is namespaced per architecture (`qwen3.context_length`,
+/// `llama.context_length`, …) so we match on the suffix.
+fn context_length_from_model_info(body: &Value) -> Option<u64> {
+    let info = body.get("model_info")?.as_object()?;
+    info.iter()
+        .find(|(k, _)| k.ends_with(".context_length") || k.as_str() == "context_length")
+        .and_then(|(_, v)| v.as_u64())
+        .filter(|v| *v > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,5 +329,26 @@ mod tests {
         adapt_request_body(&mut b, &cfg);
         assert!(b.get("reasoning_effort").is_none());
         assert!(b.get("reasoning").is_none());
+    }
+
+    #[test]
+    fn reads_ollama_model_info_context_length() {
+        let body = json!({
+            "model_info": {
+                "general.architecture": "qwen3",
+                "qwen3.context_length": 32768u64,
+                "qwen3.embedding_length": 4096u64,
+            }
+        });
+        assert_eq!(context_length_from_model_info(&body), Some(32_768));
+    }
+
+    #[test]
+    fn ignores_zero_and_missing_context_length() {
+        let zero = json!({"model_info": {"qwen3.context_length": 0u64}});
+        assert_eq!(context_length_from_model_info(&zero), None);
+        let missing = json!({"model_info": {"general.architecture": "qwen3"}});
+        assert_eq!(context_length_from_model_info(&missing), None);
+        assert_eq!(context_length_from_model_info(&json!({})), None);
     }
 }

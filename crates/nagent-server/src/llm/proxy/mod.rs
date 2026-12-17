@@ -515,13 +515,7 @@ pub async fn chat_completions(
     // `UserContext`, and the approval intercept below needs it too —
     // a parked `task_spawn` approval runs the same nested loop.
     let subtask_llm: Option<std::sync::Arc<dyn SubtaskLlmSource>> = Some(std::sync::Arc::new(
-        crate::llm::subtask::UpstreamRunner::new(
-            http.clone(),
-            url_clone.clone(),
-            headers_clone.clone(),
-            model.clone(),
-            llm_cfg.clone(),
-        ),
+        crate::llm::subtask::UpstreamRunner::new(http.clone(), model.clone(), llm_cfg.clone()),
     ));
     let (mut body_for_loop, perm_pre_frames) = match run_permission_intercept(
         &forward_body,
@@ -603,8 +597,6 @@ pub async fn chat_completions(
         PreSendGateCtx {
             cfg: &cfg,
             http: &http,
-            headers: &fwd,
-            url: &upstream_url,
             todo_store: llm_state.todo_store.as_ref(),
             user_id,
             chat_session_id,
@@ -825,8 +817,22 @@ fn merge_pre_then_loop(
 pub(crate) async fn fetch_upstream_model_list(
     client: &crate::llm::client::LlmClient,
 ) -> Vec<String> {
+    fetch_upstream_model_cards(client)
+        .await
+        .into_iter()
+        .map(|c| c.id)
+        .collect()
+}
+
+/// Card-returning variant of [`fetch_upstream_model_list`]: the full
+/// parsed `/v1/models` entries, so callers can annotate models with
+/// their discovered capabilities (plan `1797532119304` §6). The fetch
+/// also records the listing into the capabilities registry.
+pub(crate) async fn fetch_upstream_model_cards(
+    client: &crate::llm::client::LlmClient,
+) -> Vec<crate::llm::capabilities::ModelCard> {
     let auth = client.auth_header().into_iter().collect::<Vec<_>>();
-    fetch_models_for(
+    fetch_model_cards_for(
         &client.http,
         &client.cfg().base_url,
         &auth,
@@ -843,11 +849,27 @@ pub(crate) async fn fetch_upstream_model_list(
 /// (a user may embed a key in `base_url`) and never a request header
 /// (AGENTS.md §6). Server-side logs keep the error kind only, for the
 /// same reason.
-pub(crate) async fn fetch_models_for_strict(
+/// Strict `/v1/models` fetch, card-returning core: the parsed
+/// upstream entries on success, or an `Err` describing the failure on
+/// transport error, non-2xx status, unreadable body, or timeout. The
+/// `Err` string is safe to surface to the HTTP client: it carries only
+/// the upstream status or a generic transport note — never the URL
+/// (a user may embed a key in `base_url`) and never a request header
+/// (AGENTS.md §6). Server-side logs keep the error kind only, for the
+/// same reason.
+///
+/// A successful non-empty listing is recorded into the capabilities
+/// registry ([`crate::llm::capabilities`]) under the normalized
+/// `base_url` namespace — the single choke point through which every
+/// fetch path (features, `/v1/models`, settings tests, blueprint
+/// model lists) refreshes the discovered cards. Empty or failed
+/// fetches record nothing, so a lenient fallback can never wipe a
+/// good namespace.
+pub(crate) async fn fetch_model_cards_for_strict(
     http: &reqwest::Client,
     base_url: &str,
     auth_headers: &[(axum::http::HeaderName, HeaderValue)],
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<crate::llm::capabilities::ModelCard>, String> {
     let url = crate::llm::provider::upstream_url(base_url, "models");
     debug!(%url, "fetching upstream models");
 
@@ -878,15 +900,14 @@ pub(crate) async fn fetch_models_for_strict(
             );
             "upstream returned an unreadable body".to_string()
         })?;
-        let arr = body.get("data").and_then(|d| d.as_array());
-        let models = arr
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|m| m.get("id").and_then(|id| id.as_str()).map(str::to_string))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        Ok(models)
+        let cards = crate::llm::capabilities::parse_model_cards(&body);
+        if !cards.is_empty() {
+            crate::llm::capabilities::record_cards(
+                &crate::llm::capabilities::upstream_key(base_url),
+                &cards,
+            );
+        }
+        Ok(cards)
     };
 
     match tokio::time::timeout(UPSTREAM_MODELS_TIMEOUT, parse).await {
@@ -901,30 +922,58 @@ pub(crate) async fn fetch_models_for_strict(
     }
 }
 
-/// Lenient variant for page-load surfaces (`/api/features`,
-/// `GET /v1/models`): bounded by [`UPSTREAM_MODELS_TIMEOUT`]; on any
-/// failure — or an empty upstream list — the result collapses to
-/// `[default_model]` so a picker is never empty. Settings-UI endpoints
-/// that let the user test a provider configuration must use
-/// [`fetch_models_for_strict`] instead, otherwise a wrong URL or API
-/// key silently shows up as "1 model".
+/// Id-returning wrapper over [`fetch_model_cards_for_strict`] — the
+/// shape the settings-test endpoints and the legacy callers expect.
+pub(crate) async fn fetch_models_for_strict(
+    http: &reqwest::Client,
+    base_url: &str,
+    auth_headers: &[(axum::http::HeaderName, HeaderValue)],
+) -> Result<Vec<String>, String> {
+    fetch_model_cards_for_strict(http, base_url, auth_headers)
+        .await
+        .map(|cards| cards.into_iter().map(|c| c.id).collect())
+}
+
+/// Lenient card-returning variant for page-load surfaces
+/// (`/api/features`, `GET /v1/models`): bounded by
+/// [`UPSTREAM_MODELS_TIMEOUT`]; on any failure — or an empty upstream
+/// list — the result collapses to a bare `[default_model]` card so a
+/// picker is never empty. Settings-UI endpoints that let the user
+/// test a provider configuration must use
+/// [`fetch_model_cards_for_strict`] instead, otherwise a wrong URL or
+/// API key silently shows up as "1 model". The fallback card is never
+/// recorded into the registry.
+pub(crate) async fn fetch_model_cards_for(
+    http: &reqwest::Client,
+    base_url: &str,
+    auth_headers: &[(axum::http::HeaderName, HeaderValue)],
+    default_model: &str,
+) -> Vec<crate::llm::capabilities::ModelCard> {
+    match fetch_model_cards_for_strict(http, base_url, auth_headers).await {
+        Ok(cards) if !cards.is_empty() => cards,
+        Ok(_) => {
+            warn!("upstream models list empty; falling back to default_model");
+            vec![crate::llm::capabilities::ModelCard::bare(default_model)]
+        }
+        Err(e) => {
+            warn!(error = %e, "upstream models fetch failed; falling back to default_model");
+            vec![crate::llm::capabilities::ModelCard::bare(default_model)]
+        }
+    }
+}
+
+/// Id-returning wrapper over [`fetch_model_cards_for`].
 pub(crate) async fn fetch_models_for(
     http: &reqwest::Client,
     base_url: &str,
     auth_headers: &[(axum::http::HeaderName, HeaderValue)],
     default_model: &str,
 ) -> Vec<String> {
-    match fetch_models_for_strict(http, base_url, auth_headers).await {
-        Ok(models) if !models.is_empty() => models,
-        Ok(_) => {
-            warn!("upstream models list empty; falling back to default_model");
-            vec![default_model.to_string()]
-        }
-        Err(e) => {
-            warn!(error = %e, "upstream models fetch failed; falling back to default_model");
-            vec![default_model.to_string()]
-        }
-    }
+    fetch_model_cards_for(http, base_url, auth_headers, default_model)
+        .await
+        .into_iter()
+        .map(|c| c.id)
+        .collect()
 }
 
 /// Hard ceiling on the upstream `/v1/models` fetch from inside
@@ -951,6 +1000,7 @@ pub async fn models_list(State(llm_state): State<ArcLlmState>) -> Result<Respons
     let llm = &llm_state.client;
     let cfg = llm.cfg();
     let families = crate::llm::provider::ReasoningFamilySet::for_provider(cfg.provider);
+    let upstream_key = crate::llm::capabilities::upstream_key(&cfg.base_url);
     let models = fetch_upstream_model_list(llm).await;
     let body = json!({
         "object": "list",
@@ -962,9 +1012,12 @@ pub async fn models_list(State(llm_state): State<ArcLlmState>) -> Result<Respons
                 // present only when the model sits inside a known
                 // family (built-in or operator map), so clients can
                 // filter the Think selector without probing.
-                if let Some(levels) =
-                    crate::llm::provider::reasoning_capability_hint(&id, cfg, families)
-                {
+                if let Some(levels) = crate::llm::provider::reasoning_capability_hint(
+                    &id,
+                    cfg,
+                    families,
+                    &upstream_key,
+                ) {
                     entry["reasoning"] = json!({ "levels": levels });
                 }
                 entry

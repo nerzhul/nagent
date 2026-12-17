@@ -31,7 +31,6 @@ import {
   expandReasoningByDefault,
   setExpandReasoningByDefault,
 } from "/static/chat/reasoning-prefs.js";
-import { registerReasoningCaps } from "/static/chat/reasoning-caps.js";
 import {
   syncModelButton,
   getModelCombo,
@@ -57,6 +56,7 @@ import {
   applyMarkdown,
   applyMarkdownBlock,
   renderModelNotFoundIfApplicable,
+  renderTemperatureLockedIfApplicable,
   maybeFetchLinkPreview,
   ensureReplayButton,
   renderHistory,
@@ -137,6 +137,7 @@ Object.assign(chatRuntime.deps, {
   applyMarkdown,
   applyMarkdownBlock,
   renderModelNotFoundIfApplicable,
+  renderTemperatureLockedIfApplicable,
   maybeFetchLinkPreview,
   ensureReplayButton,
   appendToolBubble,
@@ -257,9 +258,6 @@ function loadModels() {
         models: (Array.isArray(nagentFeatures.llm_models) ? nagentFeatures.llm_models : [])
           .map((id) => ({ id, full_id: `internal/${id}` })),
       }];
-
-  registerReasoningCaps(groups);
-  document.dispatchEvent(new CustomEvent("nagent:reasoning-caps-updated"));
 
   if (modelSelect) {
     modelSelect.innerHTML = "";

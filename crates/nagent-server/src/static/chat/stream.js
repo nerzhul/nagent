@@ -30,6 +30,7 @@ import { getPlanMode } from "/static/chat/plan-mode.js";
 import { currentSandboxIdForSend } from "/static/sandboxes-view.js";
 import { consumeOnSend } from "/static/composer-attachments.js";
 import { clearContextUsage, setContextUsage } from "/static/chat/context-pill.js";
+import { getReasoningLevelFor } from "/static/chat/reasoning-prefs.js";
 
 const appendBubble = (...a) => chatRuntime.deps.appendBubble(...a);
 const appendError = (...a) => chatRuntime.deps.appendError(...a);
@@ -39,6 +40,7 @@ const streamElFor = (...a) => chatRuntime.deps.streamElFor(...a);
 const scheduleMarkdownRender = (...a) => chatRuntime.deps.scheduleMarkdownRender(...a);
 const applyMarkdownBlock = (...a) => chatRuntime.deps.applyMarkdownBlock(...a);
 const renderModelNotFoundIfApplicable = (...a) => chatRuntime.deps.renderModelNotFoundIfApplicable(...a);
+const renderTemperatureLockedIfApplicable = (...a) => chatRuntime.deps.renderTemperatureLockedIfApplicable(...a);
 const maybeFetchLinkPreview = (...a) => chatRuntime.deps.maybeFetchLinkPreview(...a);
 const appendToolBubble = (...a) => chatRuntime.deps.appendToolBubble(...a);
 const resolveToolBubble = (...a) => chatRuntime.deps.resolveToolBubble(...a);
@@ -81,7 +83,6 @@ const inputEl = () => $("chat-input");
 const modelEl = () => $("chat-model");
 const systemEl = () => $("chat-system");
 const tempEl = () => $("chat-temperature");
-const reasoningEl = () => $("chat-reasoning");
 
 let lastAudioStatus = { text: "idle", cls: "idle" };
 let lastStreamState = null; 
@@ -189,7 +190,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
     const temperature = parseFloat(tempEl().value);
     if (Number.isFinite(temperature)) body.temperature = temperature;
     if (model) body.model = model;
-    const reasoningLevel = reasoningEl()?.value || "auto";
+    const reasoningLevel = getReasoningLevelFor(model || "");
     if (reasoningLevel !== "auto") body.reasoning = { level: reasoningLevel };
     if (getPlanMode()) body.plan_mode = true;
 
@@ -433,7 +434,8 @@ export async function streamReply(sessionId, userText, opts = {}) {
       }
       if (tts) tts.stopAll();
     } else {
-      const handled = await renderModelNotFoundIfApplicable(assistantEl, e);
+      const handled = await renderModelNotFoundIfApplicable(assistantEl, e)
+        || await renderTemperatureLockedIfApplicable(assistantEl, e);
       if (!handled) {
         turnFailed = true;
         const errText = `[error] ${e?.message || e}`;

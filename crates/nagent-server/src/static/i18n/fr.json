@@ -109,5 +109,18 @@
   "settings.privacy.title": "Confidentialité & contexte",
   "settings.privacy.help": "Contrôle les informations contextuelles que l'assistant peut inclure dans ses réponses. Les changements sont enregistrés à la saisie.",
   "settings.privacy.replyLanguage": "Langue des réponses",
-  "settings.privacy.uiLanguage": "Langue de l'interface"
+  "settings.privacy.uiLanguage": "Langue de l'interface",
+  "chat.model.filterPlaceholder": "Filtrer les modèles…",
+  "chat.model.previewBadge": "Aperçu",
+  "chat.model.moreModels": "Plus de modèles…",
+  "chat.model.managedBy": "Géré par {provider}",
+  "chat.model.reasoningMenuAria": "Niveau de raisonnement pour {model}",
+  "chat.reasoning.off": "Off",
+  "chat.reasoning.auto": "Auto",
+  "chat.reasoning.low": "Faible",
+  "chat.reasoning.medium": "Moyen",
+  "chat.reasoning.high": "Élevé",
+  "chat.reasoning.defaultBadge": "défaut",
+  "chat.temperatureLocked.heading": "Ce modèle gère sa température via le raisonnement.",
+  "chat.temperatureLocked.defaultDetail": "la température est contrôlée par l'effort de raisonnement pour ce modèle"
 }

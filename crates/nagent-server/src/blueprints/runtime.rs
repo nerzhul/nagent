@@ -818,22 +818,8 @@ impl Runtime for ServerRuntime {
         }
         crate::llm::provider::adapt_request_body(&mut body, &cfg);
 
-        let url = crate::llm::anthropic::request_url(&cfg);
-        let mut headers_out = reqwest::header::HeaderMap::new();
-        headers_out.insert(
-            reqwest::header::CONTENT_TYPE,
-            reqwest::header::HeaderValue::from_static("application/json"),
-        );
-        for (name, value) in crate::llm::anthropic::auth_headers(&cfg) {
-            headers_out.insert(name, value);
-        }
-        let resp = llm
-            .client
-            .http
-            .post(&url)
-            .headers(headers_out)
+        let resp = crate::llm::send::chat_request(&llm.client.http, &cfg, &body)
             .timeout(cfg.request_timeout)
-            .json(&body)
             .send()
             .await
             .map_err(|e| RuntimeError::Failed(format!("upstream llm call: {e}")))?;
@@ -864,6 +850,7 @@ impl Runtime for ServerRuntime {
             .map_err(|e| RuntimeError::Failed(format!("upstream llm json: {e}")))?;
         let content = parsed
             .pointer("/choices/0/message/content")
+            .or_else(|| parsed.pointer("/content/0/text"))
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();

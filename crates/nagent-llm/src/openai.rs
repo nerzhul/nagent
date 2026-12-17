@@ -72,6 +72,56 @@ pub(crate) fn adapt_generation_knobs(body: &mut Value, cfg: &LlmConfig) {
     }
 }
 
+/// The generic OpenAI-compatible context-window probe, owned by this
+/// module: llama.cpp's llama-server (the canonical self-hosted
+/// OpenAI-compatible upstream) exposes `GET {base}/slots`, and the
+/// largest `n_ctx` across slots is the window the server can actually
+/// hold. Non-llama servers answer 404 or a different shape, which
+/// degrades to `None` — the caller then falls back to the configured
+/// window or treats the window as unknown. `model` is unused: slots
+/// describe the server, not one model.
+pub(crate) async fn probe_context_window(
+    _model: &str,
+    cfg: &LlmConfig,
+    http: &reqwest::Client,
+) -> Option<u64> {
+    probe_slots_window(cfg, http).await
+}
+
+/// The llama.cpp `/slots` probe, shared with the Ollama module (whose
+/// native `/api/show` probe falls back to it for Ollama-compatible
+/// servers that only expose slots).
+pub(crate) async fn probe_slots_window(cfg: &LlmConfig, http: &reqwest::Client) -> Option<u64> {
+    let base = cfg.base_url.trim_end_matches('/');
+    let url = if base.ends_with("/v1") {
+        format!("{}/slots", base.trim_end_matches("/v1"))
+    } else {
+        format!("{base}/slots")
+    };
+    let resp = http
+        .get(&url)
+        .timeout(crate::context_window::PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    max_n_ctx(&body)
+}
+
+/// Largest `n_ctx` across llama-server slots. `0` means "not allocated
+/// yet" in llama-server, so those are skipped.
+fn max_n_ctx(body: &Value) -> Option<u64> {
+    let slots = body.as_array()?;
+    slots
+        .iter()
+        .filter_map(|s| s.get("n_ctx").and_then(Value::as_u64))
+        .filter(|v| *v > 0)
+        .max()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +275,21 @@ mod tests {
         let mut b = body_with_reasoning("gpt-4o", json!("high"));
         adapt_request_body(&mut b, &cfg);
         assert!(b.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn reads_max_n_ctx_across_slots() {
+        let body = json!([
+            {"id": 0, "n_ctx": 4096u64},
+            {"id": 1, "n_ctx": 32768u64},
+            {"id": 2, "n_ctx": 0u64},
+        ]);
+        assert_eq!(max_n_ctx(&body), Some(32_768));
+    }
+
+    #[test]
+    fn non_llama_slots_shapes_yield_none() {
+        assert_eq!(max_n_ctx(&json!({"error": "not found"})), None);
+        assert_eq!(max_n_ctx(&json!([])), None);
     }
 }

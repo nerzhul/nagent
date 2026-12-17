@@ -26,6 +26,9 @@
 //!   TOML/env *loading* side and re-exports these types.
 //! - [`provider`] — the shared helpers + the exhaustive per-provider
 //!   dispatch for request-body adaptation (`adapt_request_body`).
+//! - [`capabilities`] — discovered per-model cards (`/v1/models`)
+//!   plus the in-memory TTL registry the wire rules and the UI
+//!   resolve discovered-first.
 //! - [`openai`], [`ollama`], [`mistral`] — the per-provider wire
 //!   rules the dispatch delegates to (generic OpenAI-compatible,
 //!   Ollama-native `options.*`, Mistral strictness).
@@ -48,6 +51,7 @@
 //! DB-backed provider catalog) and `resolve` (the vault/state glue).
 
 pub mod anthropic;
+pub mod capabilities;
 pub mod client;
 pub mod config;
 pub mod context_budget;

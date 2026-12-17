@@ -2740,11 +2740,12 @@ async fn reasoning_pill_auto_expands_while_live_and_collapses_on_settle() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reasoning_selector_feeds_the_request_body() {
-    // the composer carries the Off/Auto/Low/
-    // Medium/High selector and `chat/stream.js` sends the choice as
-    // `reasoning.level` on every turn; the preference module owns the
-    // localStorage keys.
+async fn reasoning_submenu_feeds_the_request_body() {
+    // Plan 1797532119304 §4.8 (operator decision): the composer's
+    // separate `#chat-reasoning` select is gone — the per-model
+    // reasoning submenu inside the model dropdown owns the level
+    // choice, `chat/stream.js` reads the per-model preference and
+    // sends it as `reasoning.level` on every turn.
     let base = serve_once().await;
     let composer = reqwest::get(format!("{base}/static/chat-composer-view.js"))
         .await
@@ -2753,9 +2754,21 @@ async fn reasoning_selector_feeds_the_request_body() {
         .await
         .unwrap();
     assert!(
-        composer.contains("chat-reasoning") && composer.contains("getReasoningLevel"),
-        "chat-composer-view.js lost the reasoning selector or its \
-         preference-backed initial value"
+        !composer.contains("chat-reasoning"),
+        "chat-composer-view.js grew the `#chat-reasoning` select back — \
+         the reasoning level is owned by the model dropdown's per-model \
+         submenu (plan §4.8), not by a separate composer control"
+    );
+    let combo = reqwest::get(format!("{base}/static/chat-model-combo.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        combo.contains("setReasoningLevelFor") && combo.contains("chat-model-levels"),
+        "chat-model-combo.js lost the per-model reasoning submenu — the \
+         level choice must stay reachable from the model dropdown"
     );
     let stream = reqwest::get(format!("{base}/static/chat/stream.js"))
         .await
@@ -2764,8 +2777,8 @@ async fn reasoning_selector_feeds_the_request_body() {
         .await
         .unwrap();
     assert!(
-        stream.contains("body.reasoning"),
-        "chat/stream.js no longer sends the selected reasoning level as \
+        stream.contains("body.reasoning") && stream.contains("getReasoningLevelFor"),
+        "chat/stream.js no longer sends the per-model reasoning level as \
          `reasoning.level` — the provider knob would silently stop working"
     );
     let prefs = reqwest::get(format!("{base}/static/chat/reasoning-prefs.js"))
@@ -2776,8 +2789,42 @@ async fn reasoning_selector_feeds_the_request_body() {
         .unwrap();
     assert!(
         prefs.contains("nagent.chat.reasoningLevel")
-            && prefs.contains("nagent.chat.reasoningExpand"),
-        "chat/reasoning-prefs.js lost the preference keys"
+            && prefs.contains("nagent.chat.reasoningExpand")
+            && prefs.contains("setReasoningLevelFor"),
+        "chat/reasoning-prefs.js lost the preference keys or the \
+         per-model level setter"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn temperature_locked_error_surfaces_a_typed_card() {
+    // Plan 1797532119304 §4.4: the Mistral 3051 (temperature locked by
+    // reasoning_effort) 400 is typed server-side as
+    // `temperature_controlled_by_reasoning`; the chat UI must key off
+    // that type and render the actionable card instead of raw JSON.
+    let base = serve_once().await;
+    let render = reqwest::get(format!("{base}/static/chat/render.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        render.contains("temperature_controlled_by_reasoning")
+            && render.contains("renderTemperatureLockedIfApplicable"),
+        "chat/render.js lost the temperature-locked error card — a 3051 \
+         upstream reply would surface as raw JSON again"
+    );
+    let stream = reqwest::get(format!("{base}/static/chat/stream.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        stream.contains("renderTemperatureLockedIfApplicable"),
+        "chat/stream.js no longer routes the typed temperature-locked \
+         error to its card handler"
     );
 }
 

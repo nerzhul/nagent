@@ -113,6 +113,19 @@ pub(super) async fn open_round_zero(
             });
         }
 
+        // Mistral 3051: the model locks its temperature to
+        // reasoning_effort. The wire rules already drop `temperature`
+        // for locked models; this is the safety net when a lock was
+        // missed, surfaced as a structured error with hints (plan
+        // `1797532119304` §4.4).
+        if let Some(upstream_message) =
+            crate::llm::client::detect_temperature_locked(status, &resp_text)
+        {
+            return Err(LlmError::TemperatureControlledByReasoning {
+                upstream_message: Some(upstream_message),
+            });
+        }
+
         return Err(LlmError::Upstream {
             status,
             body: resp_text,

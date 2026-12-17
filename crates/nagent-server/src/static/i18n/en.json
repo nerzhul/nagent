@@ -109,5 +109,18 @@
   "settings.privacy.title": "Privacy & context",
   "settings.privacy.help": "Controls which contextual information the assistant may include in its replies. Changes are saved on input.",
   "settings.privacy.replyLanguage": "Reply language",
-  "settings.privacy.uiLanguage": "Interface language"
+  "settings.privacy.uiLanguage": "Interface language",
+  "chat.model.filterPlaceholder": "Filter models…",
+  "chat.model.previewBadge": "Preview",
+  "chat.model.moreModels": "More models…",
+  "chat.model.managedBy": "Managed by {provider}",
+  "chat.model.reasoningMenuAria": "Reasoning level for {model}",
+  "chat.reasoning.off": "Off",
+  "chat.reasoning.auto": "Auto",
+  "chat.reasoning.low": "Low",
+  "chat.reasoning.medium": "Medium",
+  "chat.reasoning.high": "High",
+  "chat.reasoning.defaultBadge": "default",
+  "chat.temperatureLocked.heading": "This model manages its temperature through reasoning.",
+  "chat.temperatureLocked.defaultDetail": "temperature is controlled by reasoning effort for this model"
 }

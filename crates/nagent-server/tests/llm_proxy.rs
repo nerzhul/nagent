@@ -2563,3 +2563,187 @@ async fn emits_context_usage_event_with_upstream_reported_usage() {
     );
     assert!(frame.contains("\"estimated\":false"), "{frame}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn temperature_lock_follows_the_discovered_model_card() {
+    // End-to-end proof of the discovered-first temperature lock
+    // (plan 1797532119304 §4.5): the upstream's own model cards
+    // declare reasoning support, and the wire rule follows the cards
+    // in both directions — a non-family model with `reasoning: true`
+    // gets its temperature dropped, a family model (`mistral-5`)
+    // whose card declares `reasoning: false` keeps it.
+    let on_body = Arc::new(tokio::sync::Mutex::new(None::<Value>));
+    let events = vec![
+        r#"{"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}"#,
+        r#"{"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+    ];
+    let app = Router::new()
+        .route(
+            "/v1/models",
+            get(|| async {
+                (
+                    StatusCode::OK,
+                    [(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("application/json"),
+                    )],
+                    r#"{"object":"list","data":[
+                        {"id":"acme-thinker","object":"model","capabilities":{"reasoning":true,"function_calling":true},"max_context_length":131072},
+                        {"id":"mistral-5","object":"model","capabilities":{"reasoning":false}}
+                    ]}"#,
+                )
+            }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post({
+                let on_body = Arc::clone(&on_body);
+                let body = sse_body(&events);
+                move |req_body: axum::body::Bytes| {
+                    let on_body = Arc::clone(&on_body);
+                    let body = body.clone();
+                    async move {
+                        *on_body.lock().await =
+                            Some(serde_json::from_slice(&req_body).unwrap_or(Value::Null));
+                        (
+                            StatusCode::OK,
+                            [(
+                                header::CONTENT_TYPE,
+                                HeaderValue::from_static("text/event-stream"),
+                            )],
+                            body,
+                        )
+                    }
+                }
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let cfg = provider_test_cfg(upstream_url, LlmProvider::Mistral);
+    let chat_url = start_test_server_with_llm_cfg(cfg).await;
+
+    // Populate the registry through the server's own models endpoint —
+    // the same fetch path /api/features uses on every page load.
+    let models = reqwest::get(format!("{chat_url}/v1/models"))
+        .await
+        .expect("get models");
+    assert_eq!(models.status(), StatusCode::OK);
+
+    async fn post_chat(
+        chat_url: &str,
+        on_body: &Arc<tokio::sync::Mutex<Option<Value>>>,
+        model: &str,
+    ) -> Value {
+        let resp = reqwest::Client::new()
+            .post(format!("{chat_url}/v1/chat/completions"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(format!(
+                r#"{{"model":"{model}","stream":true,"temperature":0.7,"messages":[{{"role":"user","content":"hi"}}]}}"#
+            ))
+            .send()
+            .await
+            .expect("post chat");
+        assert_eq!(resp.status(), StatusCode::OK);
+        on_body.lock().await.take().expect("captured body")
+    }
+
+    let sent = post_chat(&chat_url, &on_body, "acme-thinker").await;
+    assert!(
+        sent.get("temperature").is_none(),
+        "a discovered reasoning card locks the temperature even outside the builtin families, got: {sent}"
+    );
+
+    let sent = post_chat(&chat_url, &on_body, "mistral-5").await;
+    assert_eq!(
+        sent["temperature"],
+        Value::from(0.7),
+        "a card declaring reasoning:false un-locks a family model, got: {sent}"
+    );
+
+    // The discovered tier drives the reasoning knob on the wire too:
+    // the level the UI hint offers must actually reach the upstream.
+    let resp = reqwest::Client::new()
+        .post(format!("{chat_url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(
+            r#"{"model":"acme-thinker","stream":true,"reasoning":{"level":"high"},"messages":[{"role":"user","content":"hi"}]}"#,
+        )
+        .send()
+        .await
+        .expect("post chat");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let sent = on_body.lock().await.take().expect("captured body");
+    assert_eq!(
+        sent["reasoning_effort"],
+        Value::from("high"),
+        "a discovered reasoning card maps the level onto the wire, got: {sent}"
+    );
+    assert!(sent.get("reasoning").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn temperature_locked_400_on_round_zero_surfaces_typed_error() {
+    // Safety-net scenario (plan 1797532119304 §4.4): the wire rules
+    // did NOT lock this model (no family, no discovered card), the
+    // client sent a temperature, and the upstream still answered
+    // Mistral 3051. Round 0 must turn the raw 400 into the structured
+    // temperature_controlled_by_reasoning error with hints.
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            (
+                StatusCode::BAD_REQUEST,
+                [(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                )],
+                r#"{"object":"error","message":"temperature is controlled by reasoning_effort for this model; omit it or use 1.0","type":"invalid_request_error","code":"3051"}"#,
+            )
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let cfg = provider_test_cfg(upstream_url, LlmProvider::Mistral);
+    let url = start_test_server_with_llm_cfg(cfg).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(
+            r#"{"model":"acme-unlocked","stream":true,"temperature":0.7,"messages":[{"role":"user","content":"hi"}]}"#,
+        )
+        .send()
+        .await
+        .expect("post chat");
+
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        resp.headers()
+            .get("x-error-type")
+            .and_then(|v| v.to_str().ok()),
+        Some("temperature_controlled_by_reasoning")
+    );
+    let body: Value = resp.json().await.expect("json body");
+    assert_eq!(body["error"]["type"], "temperature_controlled_by_reasoning");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("reasoning_effort")),
+        "the upstream message crosses: {body}"
+    );
+    let hints = body["error"]["hints"].as_array().expect("hints array");
+    assert!(!hints.is_empty(), "the user needs actionable hints");
+    let encoded = body.to_string();
+    assert!(
+        !encoded.contains("\"code\"") && !encoded.contains("invalid_request_error"),
+        "only the extracted message may cross, not the upstream envelope: {encoded}"
+    );
+}

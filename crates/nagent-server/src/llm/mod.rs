@@ -37,11 +37,12 @@
 //! re-exported below so every `crate::llm::*` path keeps resolving.
 //! What stays server-side is what touches `AppState` / the DB / the
 //! agent registry: `proxy`, `tool_loop`, `permission`, `debug_log`,
-//! `discovered_tools`, `compaction`, `tool_output`, `providers` (the
+//! `discovered_tools`, `compaction`, `tool_output`, `send` (the shared
+//! upstream-POST assembler), `providers` (the
 //! DB-backed provider catalog routes) and `resolve` (the vault/state
 //! resolution glue), plus `prompt`'s five coupled builders.
 
-pub use nagent_llm::{anthropic, client, context_window, privacy, provider};
+pub use nagent_llm::{anthropic, capabilities, client, context_window, privacy, provider};
 /// Persisted compaction summaries (migration 0042) + the L7 server-side conversation rebuild the
 /// summaries feed.
 pub mod compaction;
@@ -70,6 +71,7 @@ pub mod proxy;
 /// config fallback). Server-side by design for the same reason as
 /// [`providers`].
 pub mod resolve;
+pub mod send;
 /// Per-request subtask LLM runner for the `task_spawn` agent's nested
 /// loop.
 pub mod subtask;

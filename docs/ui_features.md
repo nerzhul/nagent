@@ -302,8 +302,9 @@ or `AudioCapture` — only the DOM anchor changes.
     1797985400000 ergonomics follow-up), falling back to the Sandboxes
     tab when no worktree could be resolved (checkpoints and sync stay
     in the Sandboxes tab). Decorative lookups fail hidden.
-  The composer row keeps only per-send controls (model, Think,
-  attach, location, mic, send).
+  The composer row keeps only per-send controls (model, attach,
+  location, mic, send) — the reasoning level moved into the model
+  picker's per-model submenu (plan `1797532119304` §4.8).
 
 ### 1.5 Blueprints tab (node-graph editor)
 
@@ -610,6 +611,16 @@ width instead of losing a fixed 260px rail on every screen.
 
 ### 4.2 Header / model picker
 
+- **Model picker** (`chat-model-combo.js`, plan `1797532119304` §7):
+  provider subsections kept; each row shows the display name from the
+  upstream model card when published (else the id), a « Preview »
+  badge when the card's `released_at` is younger than the 90-day
+  recency window (plan §4.7), and — on reasoning-capable rows only —
+  the reasoning-level chevron/submenu described in §1.4. A « More
+  models… » row opens Settings → LLM; the footer reads « Managed by
+  <provider> » for the selected model's group. Labels go through the
+  `i18n/` dictionaries. The hidden `#chat-model` `<select>` remains
+  the system of record (value holder + `change` dispatch).
 - **Context pill** (`#chat-context-pill`, fed by the `context_usage`
   SSE frame): `ctx 12.4k / 32k · 38%` with a fill bar — neutral below
   `context_warn_pct`, amber at/above it, red at 95%+. When the frame
@@ -1155,11 +1166,18 @@ falling back to defaults.
   in the user message (transparency); the block is never persisted.
   Verified by `scripts/verify-chat-mentions.ts` (parser parity with
   the Rust unit tests) and `tests/mentions_e2e.rs`.
-- `#chat-reasoning` (Think select): Off / Auto / Low / Medium / High
-  reasoning effort for the turn, persisted per browser
-  (`nagent.chat.reasoningLevel`, `chat/reasoning-prefs.js`); every
-  turn sends the choice as `reasoning.level` unless Auto, and the
-  proxy maps it onto the provider's own knob (see §4.6.6).
+- **Reasoning level** (plan `1797532119304` §7/§4.8): no separate
+  composer select anymore — each reasoning-capable row of the model
+  picker carries a chevron that opens a per-model level submenu
+  (Off / Auto / Low / Medium / High, filtered to the levels the
+  capability hint knows for that model; the `[llm].reasoning_default`
+  level carries a « default » badge). The choice is persisted per
+  model (`nagent.chat.reasoningLevel.<fullId>`, legacy global key
+  `nagent.chat.reasoningLevel` still read as the fallback,
+  `chat/reasoning-prefs.js`); every turn sends the selected model's
+  level as `reasoning.level` unless Auto, and the proxy maps it onto
+  the provider's own knob (see §4.6.6). Models with no known
+  reasoning support get no chevron.
 - **Session mode (Plan/Apply)** — lives in the **chat header** (icon
   dropdown next to the sandbox / worktree icons, see §1.4b), not in
   the composer row: the composer stays about sending. **Every session

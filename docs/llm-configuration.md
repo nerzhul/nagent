@@ -124,20 +124,34 @@ adjudication — applies the chosen provider's rules.
   *as* `max_tokens` on non-Ollama providers when `max_tokens` itself
   is unset, so one knob covers both families — the generic
   `max_tokens` wins when both are set.
-- `provider = "mistral"` and model ids matching `mistral-5*` /
-  `mistral5*` (the Mistral 5 family, incl. Mistral 5 Nano) → the
-  client-supplied `temperature` is **dropped** from the forwarded
-  body: those models control sampling through `reasoning_effort` and
+- `provider = "mistral"` → the client-supplied `temperature` is
+  **dropped** from the forwarded body for temperature-locked models:
+  reasoning models control sampling through `reasoning_effort` and
   answer any other value with 400 code 3051 ("temperature is
   controlled by reasoning_effort for this model; omit it or use
-  1.0"). The rule is owned by the Mistral provider dispatch
+  1.0"). Resolved **discovered-first** (plan `1797532119304` §4.5):
+  a fresh model card's `capabilities.reasoning` declares the lock
+  (and a card declaring `reasoning: false` un-locks even a
+  family-matching id — the upstream's own card is authoritative);
+  without a fresh card the built-in `mistral-5*` / `mistral5*`
+  families decide, which covers gateways that return bare ids. The
+  rule is owned by the Mistral provider module
   (`nagent-llm/src/mistral.rs`): a Mistral-compatible gateway serving
   the same ids must declare `provider = "mistral"` to get the drop.
-- `provider = "mistral"` and model ids matching `mistral-5*` /
-  `mistral5*` are also a **reasoning family**: a client-supplied
-  `reasoning.level` is mapped onto `reasoning_effort` for them
-  instead of failing open (the upstream documents the knob — see the
-  3051 error above).
+- `provider = "mistral"` reasoning support is likewise
+  **discovered-first**: a fresh card's `capabilities.reasoning`
+  maps a client-supplied `reasoning.level` onto `reasoning_effort`;
+  without a card the built-in `mistral-5*` / `mistral5*` family
+  applies (ratified behavior change, plan §4.2).
+
+When a request still reaches the upstream with an explicit
+`temperature` on a locked model (e.g. a caller that injects it after
+the adapter ran), the upstream's 400 code 3051 is detected
+(`client::detect_temperature_locked`) and surfaced as a typed
+`temperature_controlled_by_reasoning` error — HTTP 400 with
+`error.type`, the upstream's own message and actionable hints —
+which the chat UI renders as a dedicated card instead of raw JSON
+(plan `1797532119304` §4.4).
 
 Every upstream request (chat completions, `/v1/models`, tool-loop
 rounds) also carries a `User-Agent: nagent/<version>` header, which
@@ -488,26 +502,38 @@ be determined.
 
 ### Where the window size comes from
 
-`resolve_context_window` probes in this order and caches the answer for
-5 minutes per model. Every probe has a 3 s timeout and degrades to
+`resolve_context_window` resolves in this order and caches the answer
+for 5 minutes per model. Every probe has a 3 s timeout and degrades to
 "unknown" on failure.
 
-1. `[llm.model_context_lengths]` — exact model id, then prefix match
+1. **Discovered capabilities** (plan `1797532119304` §6/§8) — a fresh
+   model card from the upstream's `GET /v1/models` listing, held in the
+   in-memory registry (`nagent-llm::capabilities`, 24 h TTL, keyed by
+   normalized `base_url`). Mistral cards publish `max_context_length`
+   exactly; every successful listing fetch (page load, `/v1/models`,
+   settings test) refreshes the registry. A fresh card wins over the
+   config map below — the upstream's own card is authoritative.
+2. `[llm.model_context_lengths]` — exact model id, then prefix match
    (so `"qwen3.5:35b" = 32768` also covers `internal/qwen3.5:35b`).
-2. Ollama-native → `POST {base_url}/api/show`, reading the
-   `*.context_length` entry of `model_info`.
-3. llama.cpp / llama-server → `GET {base_url}/slots`, taking the
-   largest `n_ctx` (non-llama servers answer 404 → unknown).
+3. **The provider's own probe**, owned by its module
+   (`nagent-llm/src/{ollama,openai,mistral,anthropic}.rs`, dispatched
+   exhaustively): Ollama → `POST {base_url}/api/show` reading the
+   `*.context_length` entry of `model_info`, falling back to llama.cpp
+   `GET {base_url}/slots` (largest `n_ctx`); OpenAiCompatible → the
+   `/slots` probe; Mistral → the `/v1/models` cards (which also record
+   the listing into the registry); Anthropic → none (its listing
+   publishes no window).
 4. `[llm].ollama_num_ctx`, when the operator pinned it — **Ollama
    providers only** (consolidated plan §1.3 P0-1): the knob is only
    forwarded as `options.num_ctx` on the Ollama dialect, so it never
    backs the window of another provider. On a non-Ollama provider the
-   window stays "unknown" unless the config map or a probe resolved
-   it, and the compaction gate stays silent rather than compacting
-   against a limit the upstream does not have.
+   window stays "unknown" unless the config map, a discovered card or
+   a probe resolved it, and the compaction gate stays silent rather
+   than compacting against a limit the upstream does not have.
 
-Mistral and Anthropic have no probe: set the map explicitly if you want
-the indicator and compaction there.
+The registry is in-memory only (plan §4.6 v1, operator-chosen): after
+a restart the first listing fetch re-populates it, and until then the
+resolution falls back to the tiers below exactly as before.
 
 ### The header indicator
 
@@ -636,7 +662,11 @@ built-in families — qwen3/qwen4, deepseek-r1, o1/o3/o4 and gpt-5 on
 the OpenAI-compatible path (Ollama included), mistral-5/mistral5 on
 the Mistral path, and the Claude 3-7 / 4.x / fable families on
 Anthropic — so local builds and vLLM-served models work without a
-code change:
+code change. Both tiers sit **below** the discovered tier (plan
+`1797532119304` §6): a fresh upstream model card's
+`capabilities.reasoning` overrides them in both directions, and the
+families/operator map are the fallback for upstreams that publish
+bare ids:
 
 ```toml
 [[llm.reasoning_models]]
@@ -656,8 +686,8 @@ Strata has no dedicated provider variant — wire it as
 `provider = "openai-compatible"` (P1-1, consolidated plan §1.1):
 
 - **Capability map.** List the model ids your Strata deployment serves
-  under `[llm].reasoning_models` so the Think selector filters levels
-  per model and the `num_ctx` nudge (§ *Upstream-side knob:
+  under `[llm].reasoning_models` so the model picker's reasoning
+  submenu filters levels per model and the `num_ctx` nudge (§ *Upstream-side knob:
   `ollama_num_ctx`*) recognises them as thinking models:
 
   ```toml

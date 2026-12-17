@@ -10,8 +10,15 @@ export function getReasoningLevel() {
   return REASONING_LEVELS.includes(v) ? v : "auto";
 }
 
-export function setReasoningLevel(level) {
-  if (REASONING_LEVELS.includes(level)) lsSet(REASONING_LEVEL_KEY, level);
+export function getReasoningLevelFor(fullId) {
+  if (!fullId) return getReasoningLevel();
+  const v = lsGet(`${REASONING_LEVEL_KEY}.${fullId}`);
+  return REASONING_LEVELS.includes(v) ? v : getReasoningLevel();
+}
+
+export function setReasoningLevelFor(fullId, level) {
+  if (!fullId || !REASONING_LEVELS.includes(level)) return;
+  lsSet(`${REASONING_LEVEL_KEY}.${fullId}`, level);
 }
 
 export function expandReasoningByDefault() {

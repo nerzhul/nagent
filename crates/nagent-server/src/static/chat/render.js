@@ -46,6 +46,7 @@ import {
   renderMathInDom,
 } from "/static/vue-components.js";
 import { ensureHighlight } from "/static/vendor-lazy.js";
+import { t } from "/static/i18n.js";
 
 const replayMessage = (...a) => chatRuntime.deps.replayMessage(...a);
 const activeSessionId = () => chatRuntime.deps.activeSessionId();
@@ -549,6 +550,41 @@ export async function renderModelNotFoundIfApplicable(assistantEl, err) {
     wrap.appendChild(hint);
   }
 
+  assistantEl.appendChild(wrap);
+  return true;
+}
+
+export async function renderTemperatureLockedIfApplicable(assistantEl, err) {
+  const body = extractErrorBodyJson(err);
+  if (!body) return false;
+  const errorObj = body.error;
+  if (!errorObj || errorObj.type !== "temperature_controlled_by_reasoning") return false;
+  const upstreamMessage = errorObj.message || t("chat.temperatureLocked.defaultDetail");
+  const hints = Array.isArray(errorObj.hints) ? errorObj.hints : [];
+
+  assistantEl.classList.remove("chat-message--streaming");
+  assistantEl.innerHTML = "";
+
+  const wrap = document.createElement("div");
+  wrap.className = "chat-temperature-locked";
+  const heading = document.createElement("p");
+  heading.className = "chat-temperature-locked-heading";
+  heading.textContent = t("chat.temperatureLocked.heading");
+  wrap.appendChild(heading);
+  const detail = document.createElement("p");
+  detail.className = "chat-temperature-locked-detail";
+  detail.textContent = upstreamMessage;
+  wrap.appendChild(detail);
+  if (hints.length > 0) {
+    const list = document.createElement("ul");
+    list.className = "chat-temperature-locked-hints";
+    for (const hint of hints) {
+      const item = document.createElement("li");
+      item.textContent = hint;
+      list.appendChild(item);
+    }
+    wrap.appendChild(list);
+  }
   assistantEl.appendChild(wrap);
   return true;
 }

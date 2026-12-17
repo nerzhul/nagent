@@ -1496,24 +1496,6 @@ select, input[type="checkbox"] {
   font-family: inherit;
 }
 
-.chat-reasoning-warn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1rem;
-  height: 1rem;
-  margin-left: 0.25rem;
-  border-radius: 50%;
-  background: var(--warn);
-  color: var(--bg);
-  font-size: 0.7rem;
-  font-weight: 700;
-  line-height: 1;
-  cursor: help;
-}
-
-
-
 .chat-model-dropdown {
   position: absolute;
   bottom: calc(100% + 0.4rem);
@@ -1575,9 +1557,110 @@ select, input[type="checkbox"] {
   padding: 0.3rem 0.6rem;
   font-size: 0.85rem;
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.chat-model-option-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+.chat-model-badge {
+  flex: 0 0 auto;
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+  background: var(--warn);
+  color: var(--bg);
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.chat-model-option-level {
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  color: var(--fg-mute);
+}
+
+.chat-model-option-chevron {
+  flex: 0 0 auto;
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--fg-mute);
+  cursor: pointer;
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0 0.15rem;
+}
+
+.chat-model-option-chevron:hover {
+  color: var(--accent, var(--accent-soft));
+}
+
+.chat-model-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding: 0.15rem 0.6rem 0.35rem 1.2rem;
+}
+
+.chat-model-level {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  padding: 0.15rem 0.55rem;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75rem;
+}
+
+.chat-model-level:hover {
+  border-color: var(--accent, var(--accent-soft));
+}
+
+.chat-model-level--active {
+  background: var(--accent, var(--accent-soft));
+  border-color: var(--accent, var(--accent-soft));
+  color: var(--bg);
+}
+
+.chat-model-level-default {
+  margin-left: 0.3rem;
+  font-size: 0.65rem;
+  opacity: 0.75;
+}
+
+.chat-model-more {
+  appearance: none;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+}
+
+.chat-model-more:hover {
+  background: var(--bg);
+}
+
+.chat-model-footer {
+  padding: 0.3rem 0.6rem 0.45rem;
+  font-size: 0.7rem;
+  color: var(--fg-mute);
+  border-top: 1px solid var(--border);
 }
 
 .chat-model-option:hover {
@@ -2522,6 +2605,31 @@ select, input[type="checkbox"] {
 .chat-model-not-found-hint {
   margin: 0;
   font-size: 0.8em;
+  color: var(--muted);
+}
+
+.chat-temperature-locked {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.6rem 0.8rem;
+}
+.chat-temperature-locked-heading {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text);
+}
+.chat-temperature-locked-detail {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--muted);
+  font-family: var(--mono);
+  word-break: break-all;
+}
+.chat-temperature-locked-hints {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 0.85em;
   color: var(--muted);
 }
 
@@ -6289,10 +6397,6 @@ kbd {
 
 #chat-form > .chat-model {
   margin-left: auto;
-}
-
-#chat-form > #chat-model-wrap + #chat-reasoning-wrap {
-  margin-left: 0.15rem;
 }
 
 #chat-form > #chat-location-pill {

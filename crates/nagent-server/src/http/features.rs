@@ -74,6 +74,73 @@ pub struct ModelEntry {
     /// composer selector then shows every level and no warn badge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningHint>,
+    /// Discovered capabilities from the model's fresh upstream card
+    /// (plan `1797532119304` §6/§7), or `None` when the upstream
+    /// published no card fields for this model — the UI then falls
+    /// back to the generic row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<ModelCapabilitiesHint>,
+}
+
+/// The `capabilities` object of a [`ModelEntry`]: the raw facts the
+/// upstream's own model card declares. The wire rules derive the
+/// policies (temperature lock, reasoning levels) from these server-
+/// side; the UI reads them to adapt the model row (display name,
+/// reasoning chevron, preview badge, context window) in P6.
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelCapabilitiesHint {
+    /// Where the facts come from — `"discovered"` for now (a fresh
+    /// `/v1/models` card); operator and built-in tiers would add
+    /// their own spellings later.
+    pub source: &'static str,
+    /// Display name from the card (`name`), when published — the UI
+    /// falls back to the id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_context_length: Option<u64>,
+    pub function_calling: bool,
+    pub vision: bool,
+    /// « Preview » badge derivation (plan `1797532119304` §4.7):
+    /// the card's `released_at` is younger than the recency window.
+    pub preview: bool,
+}
+
+impl ModelCapabilitiesHint {
+    /// Build the view from a discovered card, or `None` when the
+    /// card carries no discovered field (bare-id listings and the
+    /// lenient fallback card stay un-annotated). `now_unix` feeds
+    /// the preview recency derivation.
+    fn from_card(card: &crate::llm::capabilities::ModelCard, now_unix: u64) -> Option<Self> {
+        let discovered = card.reasoning.is_some()
+            || card.max_context_length.is_some()
+            || card.function_calling
+            || card.vision
+            || card.name.is_some()
+            || !card.aliases.is_empty()
+            || card.released_at.is_some();
+        discovered.then_some(Self {
+            source: "discovered",
+            name: card.name.clone(),
+            reasoning: card.reasoning,
+            max_context_length: card.max_context_length,
+            function_calling: card.function_calling,
+            vision: card.vision,
+            preview: card.is_preview(now_unix),
+        })
+    }
+}
+
+/// Unix seconds now — feeds the preview recency derivation. `0` on a
+/// clock before the epoch (cannot happen in practice) makes every
+/// dated card look ancient rather than panicking.
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// The `reasoning` object of a [`ModelEntry`]: the wire-spelled
@@ -412,9 +479,14 @@ async fn build_model_groups(
         }
     }
     if internal_enabled {
-        let internal_models = crate::llm::proxy::fetch_upstream_model_list(&llm_state.client).await;
-        let internal_models = filter_visible(internal_models, &internal_visible);
+        let internal_cards = crate::llm::proxy::fetch_upstream_model_cards(&llm_state.client).await;
+        let internal_models = filter_visible(
+            internal_cards.iter().map(|c| c.id.clone()).collect(),
+            &internal_visible,
+        );
         let families = crate::llm::provider::ReasoningFamilySet::for_provider(cfg.provider);
+        let upstream_key = crate::llm::capabilities::upstream_key(&cfg.base_url);
+        let now_unix = now_unix_secs();
         groups.push(ModelGroup {
             provider: INTERNAL_PROVIDER_ID.to_string(),
             scope: "internal",
@@ -423,13 +495,22 @@ async fn build_model_groups(
             models: internal_models
                 .into_iter()
                 .map(|id| {
-                    let reasoning =
-                        crate::llm::provider::reasoning_capability_hint(&id, cfg, families)
-                            .map(|levels| ReasoningHint { levels });
+                    let reasoning = crate::llm::provider::reasoning_capability_hint(
+                        &id,
+                        cfg,
+                        families,
+                        &upstream_key,
+                    )
+                    .map(|levels| ReasoningHint { levels });
+                    let capabilities = internal_cards
+                        .iter()
+                        .find(|c| c.matches(&id))
+                        .and_then(|c| ModelCapabilitiesHint::from_card(c, now_unix));
                     ModelEntry {
                         full_id: format!("{INTERNAL_PROVIDER_ID}/{id}"),
                         id,
                         reasoning,
+                        capabilities,
                     }
                 })
                 .collect(),
@@ -474,21 +555,27 @@ async fn build_model_groups(
                 .into_iter()
                 .collect::<Vec<_>>(),
         };
-        let models = crate::llm::proxy::fetch_models_for(
+        let cards = crate::llm::proxy::fetch_model_cards_for(
             &llm_state.client.http,
             &row.base_url,
             &auth,
             &row.default_model,
         )
         .await;
-        let models = filter_visible(models, &row.visible_models);
+        let models = filter_visible(
+            cards.iter().map(|c| c.id.clone()).collect(),
+            &row.visible_models,
+        );
         let provider_name = row.name.clone();
         // the capability map is global
         // (`[llm].reasoning_models`), but the family set follows the
         // user provider's kind — Anthropic models get the Claude
         // families, Mistral models the Mistral families, everything
-        // else the OpenAI-compatible set.
+        // else the OpenAI-compatible set. The discovered tier is
+        // namespaced by the user provider's own upstream key.
         let families = crate::llm::provider::ReasoningFamilySet::for_kind(&row.kind);
+        let upstream_key = crate::llm::capabilities::upstream_key(&row.base_url);
+        let now_unix = now_unix_secs();
         groups.push(ModelGroup {
             provider: provider_name.clone(),
             scope: "user",
@@ -497,13 +584,22 @@ async fn build_model_groups(
             models: models
                 .into_iter()
                 .map(|id| {
-                    let reasoning =
-                        crate::llm::provider::reasoning_capability_hint(&id, cfg, families)
-                            .map(|levels| ReasoningHint { levels });
+                    let reasoning = crate::llm::provider::reasoning_capability_hint(
+                        &id,
+                        cfg,
+                        families,
+                        &upstream_key,
+                    )
+                    .map(|levels| ReasoningHint { levels });
+                    let capabilities = cards
+                        .iter()
+                        .find(|c| c.matches(&id))
+                        .and_then(|c| ModelCapabilitiesHint::from_card(c, now_unix));
                     ModelEntry {
                         full_id: format!("{provider_name}/{id}"),
                         id,
                         reasoning,
+                        capabilities,
                     }
                 })
                 .collect(),

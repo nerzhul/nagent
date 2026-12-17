@@ -106,6 +106,16 @@ pub enum LlmError {
         /// body: it can echo prompt content (AGENTS.md §6).
         upstream_message: Option<String>,
     },
+    /// Mistral error 3051: the model controls its sampling through
+    /// `reasoning_effort` and rejected an explicit `temperature`.
+    /// Surfaced as a structured, actionable error (plan
+    /// `1797532119304` §4.4) — the chat UI renders the hints instead
+    /// of a raw 400, the same treatment `ModelNotFound` gets.
+    #[error("temperature is controlled by reasoning_effort for this model")]
+    TemperatureControlledByReasoning {
+        /// The upstream's own message, already truncated.
+        upstream_message: Option<String>,
+    },
     #[error("agents disabled on this server")]
     AgentsDisabled,
     #[error("agent `{0}` not found")]
@@ -190,6 +200,36 @@ impl IntoResponse for LlmError {
                 resp.headers_mut()
                     .entry(HeaderName::from_static("x-error-type"))
                     .or_insert(HeaderValue::from_static("context_length_exceeded"));
+                resp
+            }
+            LlmError::TemperatureControlledByReasoning { upstream_message } => {
+                // Same envelope as `ModelNotFound` / `ContextLengthExceeded`:
+                // the chat UI keys off `error.type` and renders the
+                // hints instead of a wall of raw upstream JSON.
+                let payload = serde_json::json!({
+                    "error": {
+                        "type": "temperature_controlled_by_reasoning",
+                        "message": upstream_message.unwrap_or_else(|| {
+                            "this model controls its temperature through reasoning_effort".to_string()
+                        }),
+                        "hints": [
+                            "Omit the temperature parameter for this model.",
+                            "Pick a reasoning level instead (the chevron on the model's row in the picker) — it drives sampling for reasoning models.",
+                        ],
+                    }
+                });
+                let body = payload.to_string();
+                let mut resp = Response::builder()
+                    .status(StatusCode::BAD_REQUEST)
+                    .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+                    .header(header::CACHE_CONTROL, "no-store")
+                    .body(axum::body::Body::from(body))
+                    .expect("static response builder is valid");
+                resp.headers_mut()
+                    .entry(HeaderName::from_static("x-error-type"))
+                    .or_insert(HeaderValue::from_static(
+                        "temperature_controlled_by_reasoning",
+                    ));
                 resp
             }
             LlmError::AgentsDisabled => (StatusCode::NOT_FOUND, "agents disabled").into_response(),
@@ -331,6 +371,53 @@ pub fn detect_context_exceeded(status: StatusCode, body: &str) -> Option<String>
         || (kind == "invalid_request_error"
             && (lower.contains("maximum context length") || lower.contains("prompt is too long")))
         || CONTEXT_HINTS.iter().any(|h| lower.contains(h));
+    if !matched {
+        return None;
+    }
+    Some(truncate_chars(message, CONTEXT_MESSAGE_MAX_CHARS))
+}
+
+/// Detect a Mistral "temperature is controlled by reasoning_effort"
+/// rejection (error code 3051) and pull the upstream message out of
+/// the body. The proxy already prevents the error by dropping
+/// `temperature` for locked models ([`crate::mistral`]); this
+/// detector is the safety net for when a lock is missed — a stale
+/// card, a gateway that declares another provider, a hand-crafted
+/// body — so the chat UI can surface an actionable error instead of
+/// a raw 400 (plan `1797532119304` §4.4).
+///
+/// Two envelope shapes are accepted, because Mistral-style upstreams
+/// are not consistent about nesting:
+///
+/// 1. `{"error":{"message":…,"code":"3051"}}` (OpenAI-style nesting);
+/// 2. `{"message":…,"code":"3051"}` (Mistral's top-level envelope).
+///
+/// Matched by `code == "3051"` (string or number) or, as the durable
+/// fallback, a message naming `reasoning_effort` control — the
+/// wording is the stable part across releases. Pure (no I/O) so it
+/// can be unit-tested against canned bodies.
+pub fn detect_temperature_locked(status: StatusCode, body: &str) -> Option<String> {
+    if status != StatusCode::BAD_REQUEST {
+        return None;
+    }
+    let parsed: Value = serde_json::from_str(body).ok()?;
+    let err = parsed.get("error").unwrap_or(&parsed);
+    let (message, code) = match err {
+        Value::Object(_) => (
+            err.get("message").and_then(|v| v.as_str()),
+            err.get("code").and_then(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .or_else(|| v.as_i64().map(|n| n.to_string()))
+            }),
+        ),
+        _ => return None,
+    };
+    let message = message?;
+    let matched = code.as_deref() == Some("3051")
+        || message
+            .to_ascii_lowercase()
+            .contains("controlled by reasoning_effort");
     if !matched {
         return None;
     }
@@ -567,5 +654,53 @@ mod tests {
         let mut h = axum::http::HeaderMap::new();
         h.insert(CHAT_SESSION_HEADER, HeaderValue::from_static("not-a-uuid"));
         assert_eq!(parse_chat_session_header(&h), None);
+    }
+}
+
+#[cfg(test)]
+mod tests_detect_temperature_locked {
+    use super::*;
+
+    fn detect(body: &str) -> Option<String> {
+        detect_temperature_locked(StatusCode::BAD_REQUEST, body)
+    }
+
+    #[test]
+    fn detects_mistral_top_level_envelope() {
+        let body = r#"{"object":"error","message":"temperature is controlled by reasoning_effort for this model; omit it or use 1.0","type":"invalid_request_error","code":"3051"}"#;
+        let msg = detect(body).expect("must match");
+        assert!(msg.contains("reasoning_effort"), "{msg}");
+    }
+
+    #[test]
+    fn detects_nested_envelope_with_numeric_code() {
+        let body = r#"{"error":{"message":"temperature is controlled by reasoning_effort for this model","code":3051}}"#;
+        assert!(detect(body).is_some());
+    }
+
+    #[test]
+    fn detects_by_wording_without_code() {
+        let body = r#"{"error":{"message":"Temperature is controlled by reasoning_effort for this model"}}"#;
+        assert!(detect(body).is_some());
+    }
+
+    #[test]
+    fn rejects_unrelated_400s() {
+        assert!(
+            detect(r#"{"error":{"message":"model 'x' not found","code":"model_not_found"}}"#)
+                .is_none()
+        );
+        assert!(
+            detect(r#"{"error":{"message":"maximum context length is 8192 tokens"}}"#).is_none()
+        );
+        assert!(detect("not json").is_none());
+        assert!(detect(r#"{"error":"a plain string error"}"#).is_none());
+    }
+
+    #[test]
+    fn rejects_non_400_statuses() {
+        let body = r#"{"message":"temperature is controlled by reasoning_effort","code":"3051"}"#;
+        assert!(detect_temperature_locked(StatusCode::NOT_FOUND, body).is_none());
+        assert!(detect_temperature_locked(StatusCode::INTERNAL_SERVER_ERROR, body).is_none());
     }
 }

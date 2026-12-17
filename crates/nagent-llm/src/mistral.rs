@@ -6,12 +6,17 @@
 //!
 //! - **Temperature lock.** Reasoning models (the Mistral 5 family)
 //!   reject any explicit `temperature` — error 3051, "temperature is
-//!   controlled by reasoning_effort for this model". The drop is
-//!   scoped to the Mistral provider dispatch: a gateway serving
-//!   Mistral ids must declare `provider = "mistral"` to get the rule.
-//! - **Reasoning families.** The same Mistral 5 family maps the
-//!   client-facing `reasoning.level` onto `reasoning_effort`, so a
-//!   level request reaches the upstream instead of failing open.
+//!   controlled by reasoning_effort for this model". Resolved
+//!   discovered-first: a fresh model card's `capabilities.reasoning`
+//!   declares the lock, the built-in families are the fallback for
+//!   upstreams that publish bare ids. The drop is scoped to the
+//!   Mistral provider dispatch: a gateway serving Mistral ids must
+//!   declare `provider = "mistral"` to get the rule.
+//! - **Reasoning families.** A fresh card's `capabilities.reasoning`
+//!   maps the client-facing `reasoning.level` onto `reasoning_effort`
+//!   (discovered-first, like the temperature lock); without a card the
+//!   built-in Mistral 5 family below applies, so a level request
+//!   reaches the upstream instead of failing open.
 //! - **Generation knobs.** The generic strict-API hygiene (options
 //!   strip, `max_tokens`, `stream_options` gated on `stream: true`)
 //!   is reused from [`crate::openai`].
@@ -19,8 +24,10 @@
 //! Message strictness (assistant `content`/`tool_calls` pairing,
 //! orphan tool rows) stays in the shared [`crate::provider::sanitize_messages`]
 //! that the dispatch applies before this module runs; error-code
-//! knowledge (3051, 3230) is documented on the detectors in
-//! [`crate::client`].
+//! knowledge lives in [`crate::client`]: 3051 has the
+//! [`crate::client::detect_temperature_locked`] safety net (plan
+//! §4.4), and 3230 is prevented by the sanitizer's tool-call pairing
+//! repair.
 
 use serde_json::Value;
 
@@ -38,19 +45,38 @@ pub(crate) const TEMPERATURE_LOCKED_FAMILIES: &[&str] = &["mistral-5*", "mistral
 /// exactly a model whose temperature is locked.
 pub(crate) const REASONING_FAMILIES: &[&str] = &["mistral-5*", "mistral5*"];
 
-/// Is `model` in a temperature-locked family?
+/// Is `model` in a temperature-locked family? The built-in fallback
+/// used when no fresh discovered card declares the model's reasoning
+/// support.
 pub(crate) fn temperature_locked_model(model: &str) -> bool {
     TEMPERATURE_LOCKED_FAMILIES
         .iter()
         .any(|pattern| crate::provider::model_matches_pattern(model, pattern))
 }
 
-/// The Mistral adaptation: drop `temperature` for locked families,
+/// Is `model` temperature-locked? Discovered-first (plan
+/// `1797532119304` §4.5): a fresh card's `capabilities.reasoning`
+/// declares the lock — on Mistral a reasoning model is exactly a
+/// model whose temperature is controlled by `reasoning_effort`
+/// (error 3051) — and a card that declares `reasoning: false`
+/// un-locks even a family-matching id, because the upstream's own
+/// card is authoritative. Without a fresh card (or a card that
+/// publishes no `reasoning` field), the built-in families decide,
+/// which covers gateways that return bare ids.
+pub(crate) fn temperature_locked(model: &str, cfg: &LlmConfig) -> bool {
+    let key = crate::capabilities::upstream_key(&cfg.base_url);
+    match crate::capabilities::lookup_discovered(&key, model).and_then(|c| c.reasoning) {
+        Some(declared) => declared,
+        None => temperature_locked_model(model),
+    }
+}
+
+/// The Mistral adaptation: drop `temperature` for locked models,
 /// apply the shared generation knobs, then map `reasoning.level` onto
 /// `reasoning_effort` for the Mistral reasoning families.
 pub(crate) fn adapt_body(body: &mut Value, cfg: &LlmConfig) {
     let model = body_model(body);
-    if temperature_locked_model(&model)
+    if temperature_locked(&model, cfg)
         && let Some(obj) = body.as_object_mut()
     {
         obj.remove("temperature");
@@ -62,9 +88,42 @@ pub(crate) fn adapt_body(body: &mut Value, cfg: &LlmConfig) {
     inject_reasoning_effort(body, &model, level, cfg, REASONING_FAMILIES);
 }
 
+/// The Mistral context-window probe, owned by this module like every
+/// other Mistral wire rule: `GET {base}/models` publishes each model's
+/// `max_context_length` on its card, so the window is read instead of
+/// guessed. The request carries the configured API key (the listing
+/// endpoint requires auth on api.mistral.ai); the key never enters a
+/// log or error string (AGENTS.md §6). The full listing is recorded
+/// into the capabilities registry so the wire rules, the reasoning
+/// hints and the UI all benefit from the probe. `None` when the
+/// listing is unreachable or the model's card publishes no window.
+pub(crate) async fn probe_context_window(
+    model: &str,
+    cfg: &LlmConfig,
+    http: &reqwest::Client,
+) -> Option<u64> {
+    let url = crate::provider::upstream_url(&cfg.base_url, "models");
+    let mut req = http.get(&url).timeout(crate::context_window::PROBE_TIMEOUT);
+    if let Some((name, value)) = crate::client::bearer_header(cfg.api_key.as_deref()) {
+        req = req.header(name, value);
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    let cards = crate::capabilities::parse_model_cards(&body);
+    crate::capabilities::record_cards(&crate::capabilities::upstream_key(&cfg.base_url), &cards);
+    cards
+        .iter()
+        .find(|c| c.matches(model))
+        .and_then(|c| c.max_context_length)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capabilities::ModelCard;
     use crate::config::LlmProvider;
     use crate::provider::adapt_request_body;
     use serde_json::json;
@@ -147,6 +206,96 @@ mod tests {
         adapt_request_body(&mut b, &cfg);
         assert!(b.get("reasoning_effort").is_none());
         assert!(b.get("reasoning").is_none());
+    }
+
+    #[test]
+    fn discovered_card_overrides_the_family_fallback() {
+        // A fresh card is authoritative both ways (plan §4.5):
+        // `reasoning: true` locks a non-family id, `reasoning: false`
+        // un-locks a family-matching id.
+        let mut cfg = cfg();
+        cfg.base_url = "http://mistral-test-discovered-lock".to_string();
+        let key = crate::capabilities::upstream_key(&cfg.base_url);
+        crate::capabilities::record_cards(
+            &key,
+            &[
+                ModelCard {
+                    reasoning: Some(true),
+                    ..ModelCard::bare("mistral-small-latest")
+                },
+                ModelCard {
+                    reasoning: Some(false),
+                    ..ModelCard::bare("mistral-5")
+                },
+            ],
+        );
+
+        let mut b = body("mistral-small-latest");
+        adapt_request_body(&mut b, &cfg);
+        assert!(
+            b.get("temperature").is_none(),
+            "a discovered reasoning model is temperature-locked"
+        );
+
+        let mut b = body("mistral-5");
+        adapt_request_body(&mut b, &cfg);
+        assert_eq!(
+            b["temperature"],
+            json!(0.7),
+            "a card declaring reasoning:false un-locks a family id"
+        );
+    }
+
+    #[test]
+    fn card_without_reasoning_field_falls_back_to_families() {
+        let mut cfg = cfg();
+        cfg.base_url = "http://mistral-test-discovered-fallback".to_string();
+        let key = crate::capabilities::upstream_key(&cfg.base_url);
+        crate::capabilities::record_cards(&key, &[ModelCard::bare("mistral-5")]);
+
+        let mut b = body("mistral-5");
+        adapt_request_body(&mut b, &cfg);
+        assert!(
+            b.get("temperature").is_none(),
+            "a bare card leaves the family fallback in charge"
+        );
+    }
+
+    #[test]
+    fn discovered_reasoning_reaches_the_wire() {
+        // The wire mapping is discovered-first too (plan §6): the
+        // level the UI hint offers must actually reach the upstream.
+        let mut cfg = cfg();
+        cfg.base_url = "http://mistral-test-discovered-wire".to_string();
+        let key = crate::capabilities::upstream_key(&cfg.base_url);
+        crate::capabilities::record_cards(
+            &key,
+            &[
+                ModelCard {
+                    reasoning: Some(true),
+                    ..ModelCard::bare("acme-thinker")
+                },
+                ModelCard {
+                    reasoning: Some(false),
+                    ..ModelCard::bare("mistral-5")
+                },
+            ],
+        );
+
+        let mut b = body_with_reasoning("acme-thinker", json!("high"));
+        adapt_request_body(&mut b, &cfg);
+        assert_eq!(
+            b["reasoning_effort"],
+            json!("high"),
+            "a discovered reasoning model honours the level on the wire"
+        );
+
+        let mut b = body_with_reasoning("mistral-5", json!("high"));
+        adapt_request_body(&mut b, &cfg);
+        assert!(
+            b.get("reasoning_effort").is_none(),
+            "a card declaring reasoning:false drops the knob even for a family id"
+        );
     }
 
     #[test]

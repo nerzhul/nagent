@@ -37,8 +37,6 @@ const SUBTASK_ROUND_TIMEOUT: Duration = Duration::from_secs(120);
 /// strings).
 pub struct UpstreamRunner {
     http: reqwest::Client,
-    url: String,
-    headers: reqwest::header::HeaderMap,
     model: String,
     llm_cfg: Arc<LlmConfig>,
 }
@@ -46,26 +44,17 @@ pub struct UpstreamRunner {
 impl std::fmt::Debug for UpstreamRunner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("UpstreamRunner")
-            .field("url", &self.url)
             .field("model", &self.model)
-            // `headers` and `llm_cfg` are deliberately NOT printed:
-            // they carry the upstream auth / API key (AGENTS.md §6).
+            // `llm_cfg` is deliberately NOT printed: it carries the
+            // upstream auth / API key (AGENTS.md §6).
             .finish_non_exhaustive()
     }
 }
 
 impl UpstreamRunner {
-    pub fn new(
-        http: reqwest::Client,
-        url: String,
-        headers: reqwest::header::HeaderMap,
-        model: String,
-        llm_cfg: Arc<LlmConfig>,
-    ) -> Self {
+    pub fn new(http: reqwest::Client, model: String, llm_cfg: Arc<LlmConfig>) -> Self {
         Self {
             http,
-            url,
-            headers,
             model,
             llm_cfg,
         }
@@ -88,17 +77,7 @@ impl nagent_agents::agents::SubtaskLlmSource for UpstreamRunner {
             request["tools"] = json!(tools);
         }
         adapt_request_body(&mut request, &self.llm_cfg);
-        let wire_body = match crate::llm::anthropic::wire_format(&self.llm_cfg) {
-            crate::llm::anthropic::WireFormat::Anthropic => {
-                crate::llm::anthropic::to_anthropic_body(&request, &self.llm_cfg)
-            }
-            crate::llm::anthropic::WireFormat::OpenAi => request,
-        };
-        let resp = self
-            .http
-            .post(&self.url)
-            .headers(self.headers.clone())
-            .body(wire_body.to_string())
+        let resp = crate::llm::send::chat_request(&self.http, &self.llm_cfg, &request)
             .timeout(SUBTASK_ROUND_TIMEOUT)
             .send()
             .await

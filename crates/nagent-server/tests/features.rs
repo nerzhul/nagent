@@ -791,3 +791,187 @@ async fn features_llm_models_falls_back_when_upstream_unreachable() {
         "default provider must surface as ollama when [llm].provider is unset"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn features_model_capabilities_are_discovered_from_cards() {
+    use axum::Router;
+    use axum::routing::get;
+
+    // Rich Mistral-style cards: one reasoning model outside every
+    // builtin family, one family model whose card declares
+    // reasoning:false, one bare id. Proves the discovered tier
+    // overrides the family lists in both directions and that the
+    // capabilities object reaches the UI (plan 1797532119304 §6/§7).
+    let app_upstream = Router::new().route(
+        "/v1/models",
+        get(|| async {
+            (
+                StatusCode::OK,
+                [(
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderValue::from_static("application/json"),
+                )],
+                r#"{"object":"list","data":[
+                    {"id":"mistral-medium-3","object":"model","capabilities":{"reasoning":true,"function_calling":true},"max_context_length":131072},
+                    {"id":"mistral-5","object":"model","capabilities":{"reasoning":false}},
+                    {"id":"mistral-small-latest","object":"model"}
+                ]}"#,
+            )
+        }),
+    );
+    let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_url = format!("http://{}", upstream_listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(upstream_listener, app_upstream).await;
+    });
+
+    let auth_cfg = AuthConfig {
+        enabled: true,
+        backends: vec![AuthBackendKind::Local],
+        public_url: "https://example.com".into(),
+        session_ttl_days: 7,
+        csrf_header: "x-csrf-token".into(),
+        db: AuthDbConfig {
+            backend: "sqlite".into(),
+            url: format!(
+                "sqlite://file:features_caps_{}?mode=memory&cache=shared",
+                Uuid::new_v4()
+            ),
+            max_connections: 1,
+            auto_migrate: true,
+        },
+        ..AuthConfig::default()
+    };
+    let auth_store = connect_db(&auth_cfg).await;
+    auth_store.migrate().await.expect("migrations must apply");
+
+    let llm_cfg = LlmConfig {
+        enabled: true,
+        base_url: upstream_url.clone(),
+        default_model: "mistral-small-latest".into(),
+        visible_models: "\"all\"".into(),
+        api_key: None,
+        inbound_auth_key: None,
+        auth_mode: nagent_server::config::LlmAuthMode::Forward,
+        request_timeout: Duration::from_secs(120),
+        cors_allow_origins: vec![],
+        system_prompt: None,
+        allow_user_location: true,
+        allow_user_timezone: true,
+        allow_user_reply_language: true,
+        allow_user_memory: true,
+        allow_user_shortcut_language: true,
+        allow_user_skills: true,
+        allow_permanent_tool_permissions: true,
+        llm_max_tool_rounds: 4,
+        llm_max_auto_continues: 0,
+        ollama_num_predict: None,
+        ollama_num_ctx: None,
+        provider: LlmProvider::Mistral,
+        max_tokens: None,
+        tool_debug_log_path: None,
+        tool_debug_max_field_bytes: 4096,
+        context_usage_in_ui: true,
+        auto_compact: true,
+        auto_compact_threshold_pct: 95,
+        compact_summary_max_tokens: 2048,
+        model_context_lengths: std::collections::BTreeMap::new(),
+        context_keep_last_messages: 8,
+        max_context_retries: 2,
+        max_compactions_per_turn: 3,
+        tool_prompt_summarize: true,
+        tool_prompt_max_chars: 8000,
+        context_warn_pct: 80,
+
+        reasoning_models: Vec::new(),
+        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
+    };
+    let llm_client = nagent_server::llm::LlmClient::new(Arc::new(llm_cfg.clone()))
+        .expect("LlmClient::new must succeed");
+
+    let mut builder = app_state();
+    Arc::make_mut(&mut builder.config).auth = auth_cfg;
+    Arc::make_mut(&mut builder.config).llm = llm_cfg;
+    builder = builder.with_auth(auth_store.clone());
+    builder = builder.with_llm(llm_client);
+    builder = builder.with_chat_sessions(nagent_server::chat::sessions::ChatSessions::new(
+        auth_store.admin().chat_sessions.clone(),
+    ));
+    let state = builder.build();
+
+    let app = build_router(state);
+    let cookie = login_cookie(&auth_store, "carol@test.invalid").await;
+
+    let resp = app
+        .oneshot(
+            HttpRequest::builder()
+                .uri("/api/features")
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body_bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+
+    let group = body["llm_model_groups"][0]["models"]
+        .as_array()
+        .expect("internal group models");
+    let entry = |id: &str| -> &serde_json::Value {
+        group
+            .iter()
+            .find(|m| m["id"].as_str() == Some(id))
+            .unwrap_or_else(|| panic!("model {id} must be listed"))
+    };
+
+    // Discovered reasoning:true on a non-family model → full hint +
+    // capabilities object, though no builtin family covers it.
+    let medium = entry("mistral-medium-3");
+    assert_eq!(
+        medium["reasoning"]["levels"],
+        serde_json::json!(["low", "medium", "high"]),
+        "a discovered reasoning card hints the standard levels"
+    );
+    assert_eq!(
+        medium["capabilities"]["source"].as_str(),
+        Some("discovered")
+    );
+    assert_eq!(medium["capabilities"]["reasoning"].as_bool(), Some(true));
+    assert_eq!(
+        medium["capabilities"]["max_context_length"].as_u64(),
+        Some(131_072)
+    );
+    assert_eq!(
+        medium["capabilities"]["function_calling"].as_bool(),
+        Some(true)
+    );
+
+    // Discovered reasoning:false on a family model → the card wins
+    // over the builtin mistral-5 family: no hint.
+    let five = entry("mistral-5");
+    assert!(
+        five.get("reasoning").is_none(),
+        "a card declaring reasoning:false overrides the family hint"
+    );
+    assert_eq!(five["capabilities"]["reasoning"].as_bool(), Some(false));
+
+    // Bare id → no discovered fields → no capabilities object.
+    let small = entry("mistral-small-latest");
+    assert!(small.get("reasoning").is_none());
+    assert!(
+        small.get("capabilities").is_none(),
+        "a bare-id card carries no discovered capabilities"
+    );
+
+    // The fetch also recorded the cards into the registry, so the
+    // wire rules resolve discovered-first from here on.
+    let key = nagent_server::llm::capabilities::upstream_key(&upstream_url);
+    let card = nagent_server::llm::capabilities::lookup_discovered(&key, "mistral-medium-3")
+        .expect("the features fetch must record the listing");
+    assert_eq!(card.reasoning, Some(true));
+    assert_eq!(card.max_context_length, Some(131_072));
+}

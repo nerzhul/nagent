@@ -105,11 +105,6 @@ impl LlmAdjudicator {
         if !cfg.enabled {
             return None;
         }
-        let url = crate::llm::anthropic::request_url(&cfg);
-        let mut headers = reqwest::header::HeaderMap::new();
-        for (name, value) in crate::llm::anthropic::auth_headers(&cfg) {
-            headers.insert(name, value);
-        }
         let mut request = json!({
             "model": cfg.default_model,
             "messages": [
@@ -128,19 +123,7 @@ impl LlmAdjudicator {
         if let Some(obj) = request.as_object_mut() {
             obj.insert("max_tokens".into(), json!(ADJUDICATION_MAX_TOKENS));
         }
-        let wire_body = match crate::llm::anthropic::wire_format(&cfg) {
-            crate::llm::anthropic::WireFormat::Anthropic => {
-                crate::llm::anthropic::to_anthropic_body(&request, &cfg)
-            }
-            crate::llm::anthropic::WireFormat::OpenAi => request,
-        };
-        let resp = self
-            .llm
-            .client
-            .http
-            .post(&url)
-            .headers(headers)
-            .body(wire_body.to_string())
+        let resp = crate::llm::send::chat_request(&self.llm.client.http, &cfg, &request)
             .timeout(std::time::Duration::from_secs(ADJUDICATION_TIMEOUT_SECS))
             .send()
             .await

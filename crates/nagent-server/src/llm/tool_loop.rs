@@ -315,8 +315,6 @@ fn inject_todo_block_after_head(body: &mut Value, block: &str) {
 /// `None` on any failure — the caller then falls back to shrink-drop.
 async fn summarize_history(
     http: &reqwest::Client,
-    headers: &reqwest::header::HeaderMap,
-    url: &str,
     body: &Value,
     cfg: &LlmConfig,
     messages: &[Value],
@@ -351,16 +349,7 @@ async fn summarize_history(
             serde_json::json!(cfg.compact_summary_max_tokens),
         );
     }
-    let wire_body = match crate::llm::anthropic::wire_format(cfg) {
-        crate::llm::anthropic::WireFormat::Anthropic => {
-            crate::llm::anthropic::to_anthropic_body(&request, cfg)
-        }
-        crate::llm::anthropic::WireFormat::OpenAi => request,
-    };
-    let resp = http
-        .post(url)
-        .headers(headers.clone())
-        .body(wire_body.to_string())
+    let resp = crate::llm::send::chat_request(http, cfg, &request)
         .timeout(Duration::from_secs(120))
         .send()
         .await
@@ -776,13 +765,10 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
 
                 // anthropic providers need the
                 // OpenAI-shaped body translated to `/v1/messages` on every
-                // round the loop opens itself.
-                let wire_body = match crate::llm::anthropic::wire_format(&llm_cfg) {
-                    crate::llm::anthropic::WireFormat::Anthropic => {
-                        crate::llm::anthropic::to_anthropic_body(&body, &llm_cfg)
-                    }
-                    crate::llm::anthropic::WireFormat::OpenAi => body.clone(),
-                };
+                // round the loop opens itself. The round keeps its
+                // request-scoped url/headers; only the translation is
+                // shared.
+                let wire_body = crate::llm::send::translate(&llm_cfg, &body);
                 let upstream = match http
                     .post(&url)
                     .headers(headers.clone())
@@ -847,15 +833,8 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                             if llm_cfg.auto_compact
                                 && compactions_this_turn < llm_cfg.max_compactions_per_turn
                                 && let Some(to_summarize) = messages_to_summarize(&messages, budget)
-                                && let Some(summary) = summarize_history(
-                                    &http,
-                                    &headers,
-                                    &url,
-                                    &body,
-                                    &llm_cfg,
-                                    &to_summarize,
-                                )
-                                .await
+                                && let Some(summary) =
+                                    summarize_history(&http, &body, &llm_cfg, &to_summarize).await
                                 && let Some(rewritten) = compacted_messages(
                                     &messages,
                                     budget,
@@ -1113,7 +1092,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             let before_units = split_units(&messages).1.len();
             if let Some(to_summarize) = messages_to_summarize(&messages, budget)
                 && let Some(summary) =
-                    summarize_history(&http, &headers, &url, &body, &llm_cfg, &to_summarize).await
+                    summarize_history(&http, &body, &llm_cfg, &to_summarize).await
                 && let Some(rewritten) = compacted_messages(
                     &messages,
                     budget,
@@ -2529,19 +2508,15 @@ fn suggest_similar_tool_names(agents: &AgentRegistry, name: &str) -> Vec<String>
 /// showed a message starting mid-sentence.
 /// Bundled inputs for [`pre_send_shrink`] (the pre-send context
 /// gate). Grouped into one struct because the gate needs the
-/// summarizer plumbing (http / headers / url) plus the persistence
-/// handles (P0-1) on top of the original config + todo-store args —
-/// a positional list of twelve parameters would be mis-orderable.
+/// summarizer plumbing (http) plus the persistence handles (P0-1) on
+/// top of the original config + todo-store args — a positional list
+/// of twelve parameters would be mis-orderable.
 pub(crate) struct PreSendGateCtx<'a> {
     /// Resolved `[llm]` config (thresholds, keep-last, summary cap).
     pub cfg: &'a LlmConfig,
     /// Shared upstream HTTP client (the summarizer is a non-streaming
     /// chat completion on the same upstream).
     pub http: &'a reqwest::Client,
-    /// Upstream auth headers forwarded on the summarize call.
-    pub headers: &'a reqwest::header::HeaderMap,
-    /// Upstream `/v1/chat/completions` URL.
-    pub url: &'a str,
     /// Process-shared todo store for the re-injection block.
     pub todo_store: Option<&'a Arc<TodoStore>>,
     /// Calling user.
@@ -2608,15 +2583,7 @@ pub(crate) async fn pre_send_shrink(
     // instead of vanishing, and the summary persists so the next
     // turn's rebuild starts from it.
     if let Some(to_summarize) = messages_to_summarize(&messages, budget)
-        && let Some(summary) = summarize_history(
-            gate.http,
-            gate.headers,
-            gate.url,
-            body,
-            gate.cfg,
-            &to_summarize,
-        )
-        .await
+        && let Some(summary) = summarize_history(gate.http, body, gate.cfg, &to_summarize).await
         && let Some(rewritten) = compacted_messages(
             &messages,
             budget,

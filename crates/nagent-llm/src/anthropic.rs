@@ -74,6 +74,21 @@ pub fn auth_headers(cfg: &LlmConfig) -> Vec<(HeaderName, HeaderValue)> {
     }
 }
 
+/// The Anthropic context-window probe: Anthropic's `GET /v1/models`
+/// listing publishes no context-window field, so there is nothing to
+/// probe — the window stays unknown unless the operator pins it in
+/// `[llm].model_context_lengths`. Kept as a module-owned stub so the
+/// dispatch in [`crate::context_window`] stays exhaustive over
+/// [`LlmProvider`]: adding a provider variant without wiring its probe
+/// is a compile error, exactly like [`crate::provider::adapt_request_body`].
+pub(crate) async fn probe_context_window(
+    _model: &str,
+    _cfg: &LlmConfig,
+    _http: &reqwest::Client,
+) -> Option<u64> {
+    None
+}
+
 /// Extended-thinking budget presets for the three UI effort levels.
 /// Anthropic requires
 /// `max_tokens > budget_tokens`; [`to_anthropic_body`] raises the
