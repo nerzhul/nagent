@@ -1,8 +1,8 @@
 //! End-to-end tests for the spec-first loop:
 //! the governed [`SpecWriteService`] (stage machine, section merge,
 //! approved-section lock) over a REAL chat worktree, the HTTP surface
-//! (`GET /api/specs`, `GET/DELETE /api/specs/:id`,
-//! `GET /api/specs/:id/document`, `POST /api/specs/:id/decide`), the
+//! (`GET /api/specs`, `GET/DELETE /api/specs/{id}`,
+//! `GET /api/specs/{id}/document`, `POST /api/specs/{id}/decide`), the
 //! human-gate transitions, the cross-user 404 posture and the
 //! worktree-gone / session-gone 409s.
 //!

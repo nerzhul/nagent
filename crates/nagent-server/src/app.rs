@@ -402,7 +402,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         if let Some(store) = auth_store.as_ref() {
             crate::mcp::DbMcpServerSource::install(store.clone());
         }
-        // OAuth dance for per-user servers (`/api/auth/mcp/:name/start`
+        // OAuth dance for per-user servers (`/api/auth/mcp/{name}/start`
         // + `/callback`): needs the auth DB + the vault key, same
         // prerequisites as the X / Shortcut OAuth flows.
         let public_url_ok = {

@@ -2,7 +2,7 @@
 //! chat UI's link preview. AGENTS.md §9: no HTTP route dispatches to an
 //! agent by name; this handler invokes one fixed agent
 //! (`link_preview`) in-process. The generic
-//! `POST /v1/agents/:name/invoke` route was deleted in every build
+//! `POST /v1/agents/{name}/invoke` route was deleted in every build
 //! (AGENTS.md §9). Mounted on the auth-protected subtree, so `RequireAuth`
 //! applies; the handler re-checks CSRF like every other non-GET.
 

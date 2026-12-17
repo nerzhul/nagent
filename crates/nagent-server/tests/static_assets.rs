@@ -663,7 +663,7 @@ async fn chat_js_restores_tool_entries_after_reload() {
     );
     assert!(
         sync.contains("mergeServerToolEvents"),
-        "chat/server-sync.js no longer merges `GET /v1/chat/session/:sid/tool-events` into the reloaded history. Tool results disappear from the restored conversation."
+        "chat/server-sync.js no longer merges `GET /v1/chat/session/{{sid}}/tool-events` into the reloaded history. Tool results disappear from the restored conversation."
     );
     assert!(
         sync.contains("target.tool_results[ev.tool_call_id] ="),

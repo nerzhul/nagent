@@ -1,6 +1,6 @@
 //! Chat-session worktrees: the
 //! service layer shared by the HTTP routes
-//! (`/api/sandboxes/:id/chat-worktrees*`) and the `local_git_worktree`
+//! (`/api/sandboxes/{id}/chat-worktrees*`) and the `local_git_worktree`
 //! agent tool.
 //!
 //! Layout: `<sandbox_root>/worktrees/<session_id>` on local branch

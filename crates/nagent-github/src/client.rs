@@ -1038,7 +1038,7 @@ pub fn valid_repo_full_name(raw: &str) -> Option<(&str, &str)> {
 
 /// Validate a single GitHub owner (user login or org) name — the
 /// same rules as one half of `owner/repo`. Used by the
-/// `owners/:owner/repos` dashboard endpoint before any network
+/// `owners/{owner}/repos` dashboard endpoint before any network
 /// call.
 pub fn valid_owner_name(s: &str) -> bool {
     valid_github_name(s)

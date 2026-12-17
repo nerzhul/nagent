@@ -48,7 +48,7 @@ pub struct SandboxesState {
     /// Canonicalised `base_dir` — every sandbox root must live under it.
     pub base_dir: PathBuf,
     /// Vault encryption key, needed by the UI clone route
-    /// (`POST /api/sandboxes/:id/clone`) to read
+    /// (`POST /api/sandboxes/{id}/clone`) to read
     /// the caller's GitHub account token. `None` in app states built
     /// without the credentials framework — the clone route then
     /// refuses with a clear error.

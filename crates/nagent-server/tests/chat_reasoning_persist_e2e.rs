@@ -2,7 +2,7 @@
 //! reload: a mock upstream streams `delta.reasoning` frames through a
 //! bound chat session, and the assistant row the server persisted
 //! afterwards carries the full trace in `chat_messages.reasoning`, so
-//! a page reload (which re-reads `GET /v1/chat/session/:sid/messages`)
+//! a page reload (which re-reads `GET /v1/chat/session/{sid}/messages`)
 //! still renders the reasoning pill.
 //!
 //! Harness mirrors `chat_sessions_cross_user_e2e.rs` (auth-enabled

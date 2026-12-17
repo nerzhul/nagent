@@ -3,8 +3,8 @@
 //! - `GET /api/monitors` — every monitor of the caller, joined with its
 //!   task name
 //! - `POST /api/monitors` — create `{name, kind, repo, interval_secs, task, enabled?}`
-//! - `PUT /api/monitors/:id` — partial update
-//! - `DELETE /api/monitors/:id` — remove it
+//! - `PUT /api/monitors/{id}` — partial update
+//! - `DELETE /api/monitors/{id}` — remove it
 //!
 //! All routes sit on the auth-protected subtree (RequireAuth + CSRF);
 //! mutating handlers re-check CSRF. A monitor binds to a TASK (never a
@@ -388,7 +388,7 @@ pub fn build_monitors_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(list_monitors_handler).post(create_monitor_handler),
         )
         .route(
-            "/api/monitors/:id",
+            "/api/monitors/{id}",
             axum::routing::put(update_monitor_handler).delete(delete_monitor_handler),
         )
 }

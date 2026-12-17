@@ -6,7 +6,7 @@
 //! what the task's Run button runs (shared [`resolve_task_run`]).
 //!
 //! - [`routes`]: `GET /api/schedules`, `GET/PUT/DELETE
-//!   /api/tasks/:name/schedule`, `POST /api/tasks/:name/schedule/run-now`,
+//!   /api/tasks/{name}/schedule`, `POST /api/tasks/{name}/schedule/run-now`,
 //!   mounted on the auth-protected subtree next to the blueprints routes.
 //! - [`supervisor`]: the boot supervisor — one loop that ticks every
 //!   `[scheduler].tick_secs`, claims due schedules (`next_run_at <= now`,

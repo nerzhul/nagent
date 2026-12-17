@@ -1,6 +1,6 @@
 //! End-to-end tests for the Sandboxes-tab GitHub clone routes (plan
-//! 1796827409303): `POST /api/sandboxes/:id/clone`,
-//! `GET /api/sandboxes/:id/repos`, `DELETE /api/sandboxes/:id/repos/:dest`.
+//! 1796827409303): `POST /api/sandboxes/{id}/clone`,
+//! `GET /api/sandboxes/{id}/repos`, `DELETE /api/sandboxes/{id}/repos/{dest}`.
 //!
 //! The GitHub API probe goes to a loopback fixture (per
 //! `Authorization: Bearer <token>`). The git clone itself is pointed

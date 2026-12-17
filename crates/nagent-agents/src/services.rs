@@ -61,7 +61,7 @@ pub use nagent_support::{LANGUAGE_OPTIONS, SelectOption, language_label};
 #[derive(Debug, Clone)]
 pub struct FieldDef {
     /// Stable key used as the JSON property name in
-    /// `PUT /api/integrations/:id/credentials` and in
+    /// `PUT /api/integrations/{id}/credentials` and in
     /// `ctx.secret("svc", field_key)`.
     pub key: &'static str,
     /// Human-readable label rendered above the input.
@@ -83,7 +83,7 @@ pub struct FieldDef {
     /// `Text` field is harmless.
     pub options: &'static [SelectOption],
     /// Whether the server should echo the saved plaintext back on
-    /// `GET /api/integrations/:id` so the edit form can pre-fill
+    /// `GET /api/integrations/{id}` so the edit form can pre-fill
     /// the field. Defaults to `true` for non-`Password` kinds via
     /// the constants below; set to `false` for fields whose value
     /// is credential-adjacent and should never be displayed again
@@ -111,7 +111,7 @@ pub const ECHO_ON_EDIT_PASSWORD: bool = false;
 #[derive(Debug, Clone)]
 pub struct ServiceDef {
     /// Stable identifier (`"email_imap"`, `"github"`, …). Used as the
-    /// URL segment under `/api/integrations/:id` and as the
+    /// URL segment under `/api/integrations/{id}` and as the
     /// `service` argument of `ctx.secret(...)`.
     pub id: &'static str,
     /// Display name shown in the UI (`"Email (IMAP)"`).

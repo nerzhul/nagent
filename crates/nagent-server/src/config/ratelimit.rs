@@ -15,7 +15,7 @@ pub struct RateLimitConfig {
     /// to `/v1/chat/completions` and `/v1/models`.
     pub llm_per_min: u32,
     /// Maximum inbound webhook deliveries per source IP per minute.
-    /// Applied to `POST /api/webhooks/:source`.
+    /// Applied to `POST /api/webhooks/{source}`.
     pub webhooks_per_min: u32,
 }
 

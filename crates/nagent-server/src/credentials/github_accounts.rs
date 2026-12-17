@@ -17,7 +17,7 @@
 //!   `github.accounts` (duplicate name = update; cap
 //!   `[agents.github].max_accounts`). Audit kind
 //!   `github_account_add_<outcome>` / `github_account_update_<outcome>`.
-//! - `DELETE …/accounts/:name` — remove one entry. Refuses
+//! - `DELETE …/accounts/{name}` — remove one entry. Refuses
 //!   `"default"` (backed by `personal_access_token`) and refuses
 //!   the current `default_account` (repoint first). Audit kind
 //!   `github_account_delete_<outcome>`.
@@ -472,7 +472,7 @@ pub async fn add_account(
         .into_response())
 }
 
-/// `DELETE /api/integrations/github/accounts/:name` — remove one
+/// `DELETE /api/integrations/github/accounts/{name}` — remove one
 /// named account. CSRF-protected. Refuses `"default"` and the
 /// current `default_account`.
 pub async fn delete_account(
@@ -669,7 +669,7 @@ pub fn build_github_accounts_router(
             axum::routing::get(list_accounts).post(add_account),
         )
         .route(
-            "/api/integrations/github/accounts/:name",
+            "/api/integrations/github/accounts/{name}",
             axum::routing::delete(delete_account),
         )
         .route(

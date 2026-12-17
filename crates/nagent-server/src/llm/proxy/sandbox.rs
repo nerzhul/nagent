@@ -69,7 +69,7 @@ pub(super) async fn resolve_sandbox(
     // sandbox" race): an explicit pin wins; an explicit `null` means
     // this request runs without a sandbox; an ABSENT key falls back
     // to the session's persisted binding — the attach PATCH
-    // (`PATCH /v1/chat/session/:sid`) is the durable intent, while
+    // (`PATCH /v1/chat/session/{sid}`) is the durable intent, while
     // the client's per-request state is ephemeral (a stale tab, or a
     // send racing the attach PATCH, must not silently drop the
     // sandbox). The fallback only fires when every subsystem it needs

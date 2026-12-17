@@ -5,9 +5,9 @@
 //!
 //! - `GET    /v1/mcp/servers`               — list the caller's servers
 //! - `POST   /v1/mcp/servers`               — register one (409 on duplicate name)
-//! - `PUT    /v1/mcp/servers/:name`         — replace one (404 when absent)
-//! - `DELETE /v1/mcp/servers/:name`         — delete one (204; also drops the vault token)
-//! - `POST   /v1/mcp/servers/:name/probe`   — `initialize` + `tools/list` against the
+//! - `PUT    /v1/mcp/servers/{name}`         — replace one (404 when absent)
+//! - `DELETE /v1/mcp/servers/{name}`         — delete one (204; also drops the vault token)
+//! - `POST   /v1/mcp/servers/{name}/probe`   — `initialize` + `tools/list` against the
 //!   saved (or body-supplied) endpoint and returns the discovered tools; writes one
 //!   `mcp_probe_<outcome>` audit row
 //!
@@ -392,7 +392,7 @@ pub async fn create_server(
         ));
     }
     // `auth = "oauth"` needs no token up front — the browser round-trip
-    // at `/api/auth/mcp/:name/start` populates the vault.
+    // at `/api/auth/mcp/{name}/start` populates the vault.
     let auth = state
         .auth
         .as_ref()
@@ -477,7 +477,7 @@ fn row_tool_allowlist(row: &nagent_db::McpServerRow) -> Vec<String> {
     serde_json::from_str(&row.tool_allowlist).unwrap_or_default()
 }
 
-/// `PUT /v1/mcp/servers/:name` — replace one server (rename allowed).
+/// `PUT /v1/mcp/servers/{name}` — replace one server (rename allowed).
 /// CSRF-protected. `404` when absent or foreign-owned, `409` on name
 /// collision.
 pub async fn update_server(
@@ -592,7 +592,7 @@ pub async fn update_server(
     Ok(Json(payload).into_response())
 }
 
-/// `DELETE /v1/mcp/servers/:name` — delete one server + its vault
+/// `DELETE /v1/mcp/servers/{name}` — delete one server + its vault
 /// token + its `mcp_<name>_*` agents. CSRF-protected. `204` on
 /// success, `404` when absent or foreign-owned.
 pub async fn delete_server(
@@ -634,7 +634,7 @@ pub struct ProbeBody {
     pub token: Option<String>,
 }
 
-/// `POST /v1/mcp/servers/:name/probe` — run `initialize` +
+/// `POST /v1/mcp/servers/{name}/probe` — run `initialize` +
 /// `tools/list` against the endpoint and return the discovered tools.
 /// Read-only (nothing is persisted); audit row `mcp_probe_ok` /
 /// `mcp_probe_fail`. CSRF-protected.
@@ -753,8 +753,8 @@ pub fn build_mcp_router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/v1/mcp/servers", get(list_servers).post(create_server))
         .route(
-            "/v1/mcp/servers/:name",
+            "/v1/mcp/servers/{name}",
             axum::routing::put(update_server).delete(delete_server),
         )
-        .route("/v1/mcp/servers/:name/probe", post(probe_server))
+        .route("/v1/mcp/servers/{name}/probe", post(probe_server))
 }

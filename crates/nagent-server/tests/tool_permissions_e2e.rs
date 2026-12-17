@@ -1,6 +1,6 @@
 //! End-to-end test for the per-user permanent tool permissions
 //! routes: `GET /api/tool-permissions` and
-//! `DELETE /api/tool-permissions/:tool_name` — auth gating, list,
+//! `DELETE /api/tool-permissions/{tool_name}` — auth gating, list,
 //! revoke, 404 on unknown / cross-user names, slug validation, and
 //! the `LLM_ALLOW_PERMANENT_TOOL_PERMISSIONS=false` kill-switch.
 

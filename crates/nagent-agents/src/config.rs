@@ -20,7 +20,7 @@ pub use crate::agents::config_doc::{
 /// The bearer token itself lives in the credentials vault under
 /// service `mcp_<name>`, field `access_token` — never in the
 /// `mcp_servers` row. `Oauth` uses the same `access_token` field
-/// (populated by the `/api/auth/mcp/:name/callback` round-trip) plus
+/// (populated by the `/api/auth/mcp/{name}/callback` round-trip) plus
 /// `refresh_token` / `oauth_token_endpoint` for silent refresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpAuthKind {

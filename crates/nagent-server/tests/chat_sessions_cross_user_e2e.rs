@@ -842,7 +842,7 @@ async fn session_list_search_is_case_insensitive_and_escapes_like() {
     assert!(body.contains("Alpha project") && body.contains("axb literal"));
 }
 
-/// X1: `GET /v1/chat/session/:sid/messages?q=` searches message
+/// X1: `GET /v1/chat/session/{sid}/messages?q=` searches message
 /// content, case-insensitively, newest first; foreign sessions get
 /// today's 403 shape.
 #[tokio::test]

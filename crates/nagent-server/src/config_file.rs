@@ -694,7 +694,7 @@ pub struct TomlSandboxesConfig {
     /// `allowed_commands`. Env `SANDBOXES_VERIFY_COMMAND`.
     pub verify_command: Option<String>,
     /// `[sandboxes.git]` — knobs for the Sandboxes-tab GitHub clone
-    /// (`POST /api/sandboxes/:id/clone`).
+    /// (`POST /api/sandboxes/{id}/clone`).
     pub git: Option<TomlSandboxesGitConfig>,
 }
 

@@ -1,5 +1,5 @@
 //! `webhooks` — `[webhooks]` section: the inbound webhook receiver
-//! `POST /api/webhooks/:source` (migration 0024).
+//! `POST /api/webhooks/{source}` (migration 0024).
 //!
 //! The endpoint is public (no session auth — the provider signature is
 //! the credential), so it carries its own guardrails: HMAC verification
@@ -25,7 +25,7 @@ use crate::config::{ConfigError, env_opt, resolve_opt_string, resolve_primitive}
 
 #[derive(Clone)]
 pub struct WebhooksConfig {
-    /// Master switch for `POST /api/webhooks/:source`.
+    /// Master switch for `POST /api/webhooks/{source}`.
     pub enabled: bool,
     /// Hard cap on the raw request body (GitHub's own cap is 25 MiB;
     /// 1 MiB is ample for the event payloads we parse).

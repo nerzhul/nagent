@@ -1,4 +1,4 @@
-//! Routes for the inbound webhook receiver(migration 0024): `POST /api/webhooks/:source`.
+//! Routes for the inbound webhook receiver(migration 0024): `POST /api/webhooks/{source}`.
 //!
 //! Mounted in the **public** subtree (the HMAC signature is the
 //! credential, not a nagent session) with two layers of its own:
@@ -52,7 +52,7 @@ pub fn build_webhooks_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .map(|w| w.cfg.max_body_bytes)
         .unwrap_or(1024 * 1024);
     Router::new()
-        .route("/api/webhooks/:source", post(webhook_handler))
+        .route("/api/webhooks/{source}", post(webhook_handler))
         // Inner layer first: the body cap must wrap the handler. The
         // rate-limit middleware is applied last so it runs first and
         // rejects cheaply before the body is read.

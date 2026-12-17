@@ -1,4 +1,4 @@
-//! `webhooks` — inbound webhook receiver `POST /api/webhooks/:source`
+//! `webhooks` — inbound webhook receiver `POST /api/webhooks/{source}`
 //!
 //! The endpoint is public — the provider's HMAC signature is the
 //! credential, not a nagent session — so it lives in the public

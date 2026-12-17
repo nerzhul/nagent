@@ -1,4 +1,4 @@
-//! `GET /v1/chat/session/:sid/todos` — the session `todo_write`
+//! `GET /v1/chat/session/{sid}/todos` — the session `todo_write`
 //! checklist snapshot that hydrates the chat todo strip and the
 //! inline checklist cards.
 //!

@@ -8,9 +8,9 @@
 //!   + body: the user owns them), ordered by `position`
 //! - `POST   /api/skills`        — create one (409 on duplicate name,
 //!   400 on slug / cap violations); appended at the end (`position`)
-//! - `PUT    /api/skills/:name`  — replace one (rename allowed; 404
+//! - `PUT    /api/skills/{name}`  — replace one (rename allowed; 404
 //!   when absent or foreign-owned, 409 on name collision)
-//! - `DELETE /api/skills/:name`  — delete one (204 / 404)
+//! - `DELETE /api/skills/{name}`  — delete one (204 / 404)
 //!
 //! Cross-user access is invisible (`404`), never a leak — same
 //! contract as `memories` / `mcp_servers`. No audit rows on this HTTP
@@ -145,7 +145,7 @@ pub async fn create_skill(
     Ok((StatusCode::CREATED, Json(row_to_json(&row))).into_response())
 }
 
-/// `PUT /api/skills/:name` — replace one (rename allowed).
+/// `PUT /api/skills/{name}` — replace one (rename allowed).
 /// CSRF-protected. `404` when absent or foreign-owned, `409` on name
 /// collision.
 pub async fn update_skill(
@@ -183,7 +183,7 @@ pub async fn update_skill(
     Ok(Json(row_to_json(&row)).into_response())
 }
 
-/// `DELETE /api/skills/:name` — delete one. CSRF-protected. `204` on
+/// `DELETE /api/skills/{name}` — delete one. CSRF-protected. `204` on
 /// success, `404` when absent or foreign-owned.
 pub async fn delete_skill(
     State(state): State<Arc<AppState>>,
@@ -216,7 +216,7 @@ pub fn build_skills_router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/skills", get(list_skills).post(create_skill))
         .route(
-            "/api/skills/:name",
+            "/api/skills/{name}",
             axum::routing::put(update_skill).delete(delete_skill),
         )
 }

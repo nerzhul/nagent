@@ -1,12 +1,12 @@
 //! HTTP surface of the blueprint subsystem:
 //!
-//! - `GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/:name`,
-//!   `POST /api/blueprints/:name/duplicate`
+//! - `GET/POST /api/blueprints`, `GET/PUT/DELETE /api/blueprints/{name}`,
+//!   `POST /api/blueprints/{name}/duplicate`
 //! - `GET /api/blueprints/meta/node-types` — editor palette descriptors
-//! - `POST /api/blueprints/:name/run` — SSE run stream
-//! - `GET /api/blueprints/:name/runs`, `GET/DELETE …/runs/:run_id`
-//! - `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:name`,
-//!   `GET /api/tasks/:name/blueprint`, `POST /api/tasks/:name/run` (SSE,
+//! - `POST /api/blueprints/{name}/run` — SSE run stream
+//! - `GET /api/blueprints/{name}/runs`, `GET/DELETE …/runs/{run_id}`
+//! - `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/{name}`,
+//!   `GET /api/tasks/{name}/blueprint`, `POST /api/tasks/{name}/run` (SSE,
 //!   runs the blueprint with the task's stored input params)
 //! - `GET /api/tasks/runs?limit=N` — recent runs across all blueprints,
 //!   joined with blueprint/task names for the tasks view's run list
@@ -1116,7 +1116,7 @@ async fn deliver_chat_report(rep: ChatReport<'_>) {
 /// and streams the events back to the browser. With `async_mode`
 /// the caller gets a `202` + JSON run
 /// handle instead, on a background slot, and polls
-/// `GET /api/runs/:id/events`.
+/// `GET /api/runs/{id}/events`.
 #[allow(clippy::too_many_arguments)]
 async fn spawn_run(
     store: &nagent_db::Db,
@@ -1326,7 +1326,7 @@ pub struct RunDiffQuery {
     pub format: Option<String>,
 }
 
-/// `GET /api/blueprints/:name/runs/:run_id/diff?repo=<dest>&base=<ref>&format=json|patch`
+/// `GET /api/blueprints/{name}/runs/{run_id}/diff?repo=<dest>&base=<ref>&format=json|patch`
 /// — read-only diff of the repo the run worked in. The run's sandbox comes from
 /// `blueprint_runs.sandbox_id` (migration 0027); cross-user → 404.
 pub async fn run_diff_handler(
@@ -1449,7 +1449,7 @@ pub struct RunCiQuery {
     pub refresh: Option<bool>,
 }
 
-/// `GET /api/blueprints/:name/runs/:run_id/ci?repo=<dest>&sha=<sha>&refresh=`
+/// `GET /api/blueprints/{name}/runs/{run_id}/ci?repo=<dest>&sha=<sha>&refresh=`
 /// — read-only CI summary of the run's head sha: aggregated conclusion + workflow-run jobs with
 /// capped, scrubbed log excerpts. Pure pass-through to GitHub at
 /// request time; no CI state is stored server-side. Cross-user → 404.
@@ -2254,7 +2254,7 @@ pub(crate) fn record_audit(store: &nagent_db::Db, user_id: uuid::Uuid, kind: &st
     });
 }
 
-// `/api/runs/:run_id/*` lets an external agent drive a run without
+// `/api/runs/{run_id}/*` lets an external agent drive a run without
 // knowing the blueprint name: poll events, fetch artifacts, decide
 // parked approvals. All routes sit on the auth-protected subtree
 // (RequireAuth + CSRF on mutations) and are `for_user`-scoped;
@@ -2287,7 +2287,7 @@ async fn run_by_id(
         .ok_or(AuthError::NotFound)
 }
 
-/// `GET /api/runs/:run_id` — the run row plus events/artifacts/
+/// `GET /api/runs/{run_id}` — the run row plus events/artifacts/
 /// pending-approvals counts (the poll envelope).
 pub async fn global_get_run_handler(
     State(state): State<Arc<AppState>>,
@@ -2338,7 +2338,7 @@ pub async fn global_get_run_handler(
     Ok(Json(json!({ "data": body })).into_response())
 }
 
-/// `GET /api/runs/:run_id/events?after=<seq>&limit=<n>` — the poll
+/// `GET /api/runs/{run_id}/events?after=<seq>&limit=<n>` — the poll
 /// contract: persisted events with `seq > after`, ascending, capped
 /// (default 200, max 1000).
 pub async fn global_list_events_handler(
@@ -2371,7 +2371,7 @@ pub async fn global_list_events_handler(
     Ok(Json(json!({ "data": data, "count": count })).into_response())
 }
 
-/// `GET /api/runs/:run_id/artifacts` — artifact metadata list (no bodies).
+/// `GET /api/runs/{run_id}/artifacts` — artifact metadata list (no bodies).
 pub async fn global_list_artifacts_handler(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
@@ -2407,7 +2407,7 @@ pub struct ArtifactPath {
     pub name: String,
 }
 
-/// `GET /api/runs/:run_id/artifacts/:name` — download one artifact
+/// `GET /api/runs/{run_id}/artifacts/{name}` — download one artifact
 /// with its stored content type. Bodies are capped at write time
 /// (`max_artifact_bytes`); the read re-caps defensively.
 pub async fn global_get_artifact_handler(
@@ -2438,7 +2438,7 @@ pub async fn global_get_artifact_handler(
         .map_err(|e| AuthError::Internal(format!("artifact response: {e}")))
 }
 
-/// `GET /api/runs/:run_id/approvals` — parked approvals of this run.
+/// `GET /api/runs/{run_id}/approvals` — parked approvals of this run.
 pub async fn global_list_approvals_handler(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
@@ -2467,7 +2467,7 @@ pub struct RunApprovalPath {
     pub approval_id: String,
 }
 
-/// `POST /api/runs/:run_id/approvals/:approval_id` — decide a parked
+/// `POST /api/runs/{run_id}/approvals/{approval_id}` — decide a parked
 /// approval without knowing the blueprint name (alias of the
 /// per-blueprint decide handler).
 pub async fn global_decide_approval_handler(
@@ -2541,7 +2541,7 @@ pub async fn list_templates_handler(
     Ok(Json(json!({ "data": data, "count": data.len() })).into_response())
 }
 
-/// `POST /api/blueprints/templates/:name/install` — materialize a
+/// `POST /api/blueprints/templates/{name}/install` — materialize a
 /// shipped template as the caller's own blueprint + task rows. The
 /// digest model is resolved to `[llm].default_model` (install refuses
 /// with a clear message when it is unset, since an `llm.prompt` node
@@ -2611,7 +2611,7 @@ pub async fn install_template_handler(
         .map_err(AuthError::from)?;
 
     // The task starts with empty params — the user sets the weather
-    // location (and any other `input.*` field) via PUT /api/tasks/:name.
+    // location (and any other `input.*` field) via PUT /api/tasks/{name}.
     let created_task = store
         .for_user(user.id)
         .tasks()
@@ -2646,37 +2646,40 @@ pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/api/blueprints/templates", get(list_templates_handler))
         .route(
-            "/api/blueprints/templates/:name/install",
+            "/api/blueprints/templates/{name}/install",
             post(install_template_handler),
         )
         .route("/api/blueprints/meta/node-types", get(node_types_handler))
         .route(
-            "/api/blueprints/:name",
+            "/api/blueprints/{name}",
             get(get_blueprint_handler)
                 .put(update_blueprint_handler)
                 .delete(delete_blueprint_handler),
         )
         .route(
-            "/api/blueprints/:name/duplicate",
+            "/api/blueprints/{name}/duplicate",
             post(duplicate_blueprint_handler),
         )
-        .route("/api/blueprints/:name/run", post(run_blueprint_handler))
-        .route("/api/blueprints/:name/runs", get(list_runs_handler))
+        .route("/api/blueprints/{name}/run", post(run_blueprint_handler))
+        .route("/api/blueprints/{name}/runs", get(list_runs_handler))
         .route(
-            "/api/blueprints/:name/runs/:run_id",
+            "/api/blueprints/{name}/runs/{run_id}",
             get(get_run_handler).delete(delete_run_handler),
         )
         .route(
-            "/api/blueprints/:name/runs/:run_id/diff",
+            "/api/blueprints/{name}/runs/{run_id}/diff",
             get(run_diff_handler),
         )
-        .route("/api/blueprints/:name/runs/:run_id/ci", get(run_ci_handler))
         .route(
-            "/api/blueprints/:name/runs/:run_id/approvals",
+            "/api/blueprints/{name}/runs/{run_id}/ci",
+            get(run_ci_handler),
+        )
+        .route(
+            "/api/blueprints/{name}/runs/{run_id}/approvals",
             get(list_run_approvals_handler),
         )
         .route(
-            "/api/blueprints/:name/runs/:run_id/approvals/:approval_id",
+            "/api/blueprints/{name}/runs/{run_id}/approvals/{approval_id}",
             post(decide_approval_handler),
         )
         .route("/api/tasks/runs", get(list_recent_runs_handler))
@@ -2685,27 +2688,27 @@ pub fn build_blueprints_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(list_tasks_handler).post(create_task_handler),
         )
         .route(
-            "/api/tasks/:name",
+            "/api/tasks/{name}",
             put(update_task_handler).delete(delete_task_handler),
         )
-        .route("/api/tasks/:name/blueprint", get(task_blueprint_handler))
-        .route("/api/tasks/:name/run", post(run_task_handler))
-        .route("/api/runs/:run_id", get(global_get_run_handler))
-        .route("/api/runs/:run_id/events", get(global_list_events_handler))
+        .route("/api/tasks/{name}/blueprint", get(task_blueprint_handler))
+        .route("/api/tasks/{name}/run", post(run_task_handler))
+        .route("/api/runs/{run_id}", get(global_get_run_handler))
+        .route("/api/runs/{run_id}/events", get(global_list_events_handler))
         .route(
-            "/api/runs/:run_id/artifacts",
+            "/api/runs/{run_id}/artifacts",
             get(global_list_artifacts_handler),
         )
         .route(
-            "/api/runs/:run_id/artifacts/:name",
+            "/api/runs/{run_id}/artifacts/{name}",
             get(global_get_artifact_handler),
         )
         .route(
-            "/api/runs/:run_id/approvals",
+            "/api/runs/{run_id}/approvals",
             get(global_list_approvals_handler),
         )
         .route(
-            "/api/runs/:run_id/approvals/:approval_id",
+            "/api/runs/{run_id}/approvals/{approval_id}",
             post(global_decide_approval_handler),
         )
 }

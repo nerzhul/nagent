@@ -19,11 +19,13 @@
 //! channel, and the sending end of the worker job channel.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
-use axum::extract::{ConnectInfo, Query, State, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, FromRequestParts, Query, State, WebSocketUpgrade};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use futures_util::{SinkExt, StreamExt};
@@ -41,6 +43,33 @@ use crate::stt::session::{OutboundMessage, register, unregister};
 use crate::stt::validation::FrameError;
 use crate::stt::ws_concurrency::AdmitDecision;
 
+/// Peer socket address when the router was served through
+/// `into_make_service_with_connect_info`, `None` otherwise (in-process
+/// harnesses).
+///
+/// axum 0.8 narrowed `Option<T>` extractors to types implementing
+/// `OptionalFromRequestParts`, which `ConnectInfo` does not — so the
+/// optional peer address is read from the request extensions directly
+/// instead of `Option<ConnectInfo<SocketAddr>>`.
+#[derive(Debug)]
+pub struct OptionalPeer(Option<SocketAddr>);
+
+impl<S> FromRequestParts<S> for OptionalPeer
+where
+    S: Send + Sync,
+{
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(OptionalPeer(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ci| ci.0),
+        ))
+    }
+}
+
 /// Handle a WebSocket upgrade request.
 ///
 /// Auth order: `Origin` check (when the header is present) → JWT
@@ -53,7 +82,7 @@ pub async fn ws_upgrade(
     Query(query): Query<HashMap<String, String>>,
     State(state): State<Arc<VoiceState>>,
     headers: HeaderMap,
-    peer: Option<ConnectInfo<SocketAddr>>,
+    peer: OptionalPeer,
 ) -> impl IntoResponse {
     if !state.auth.origin_allowed(&headers) {
         warn!(
@@ -82,7 +111,7 @@ pub async fn ws_upgrade(
         return unauthorized();
     }
 
-    let peer_ip = peer.map(|ConnectInfo(addr)| addr.ip());
+    let peer_ip = peer.0.map(|addr| addr.ip());
     let Some(stt) = state.stt.clone().map(Arc::new) else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -196,7 +225,8 @@ pub async fn ws_connection(
     };
     match encode_frame(&Payload::Backend(info)) {
         Ok(bytes) => {
-            if ws_tx.send(Message::Binary(bytes)).await.is_err() {
+            // axum 0.8 made `Message::Binary` carry `Bytes`, not `Vec<u8>`.
+            if ws_tx.send(Message::Binary(bytes.into())).await.is_err() {
                 warn!(%session_id, "failed to send BackendInfo, closing");
                 unregister(&stt.sessions, session_id);
                 return;
@@ -226,7 +256,7 @@ pub async fn ws_connection(
                                 message: format!("{e}"),
                             });
                             if let Ok(bytes) = encode_frame(&err_payload) {
-                                let _ = ws_tx.send(Message::Binary(bytes)).await;
+                                let _ = ws_tx.send(Message::Binary(bytes.into())).await;
                             }
                             let close = CloseFrame {
                                 code: axum::extract::ws::close_code::POLICY,
@@ -257,7 +287,7 @@ pub async fn ws_connection(
                                 message: format!("{e}"),
                             });
                             if let Ok(bytes) = encode_frame(&err_payload)
-                                && ws_tx.send(Message::Binary(bytes)).await.is_err() {
+                                && ws_tx.send(Message::Binary(bytes.into())).await.is_err() {
                                     warn!(
                                         event = "ws.frame.send_failed",
                                         session_id = %session_id,
@@ -294,7 +324,7 @@ pub async fn ws_connection(
                     Some(OutboundMessage::Payload(p)) => {
                         match encode_frame(&p) {
                             Ok(bytes) => {
-                                if ws_tx.send(Message::Binary(bytes)).await.is_err() {
+                                if ws_tx.send(Message::Binary(bytes.into())).await.is_err() {
                                     warn!(%session_id, "ws send failed");
                                     break;
                                 }

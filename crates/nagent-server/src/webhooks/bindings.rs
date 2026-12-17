@@ -351,7 +351,7 @@ pub fn build_bindings_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(list_bindings_handler).post(create_binding_handler),
         )
         .route(
-            "/api/webhook-bindings/:id",
+            "/api/webhook-bindings/{id}",
             axum::routing::put(update_binding_handler).delete(delete_binding_handler),
         )
 }

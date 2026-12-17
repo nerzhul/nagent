@@ -2,12 +2,12 @@
 //!
 //! - `GET /api/schedules` — every schedule of the caller, joined with
 //!   its task name
-//! - `GET /api/tasks/:name/schedule` — the schedule bound to one task
+//! - `GET /api/tasks/{name}/schedule` — the schedule bound to one task
 //!   (404 when none)
-//! - `PUT /api/tasks/:name/schedule` — create-or-replace the schedule
+//! - `PUT /api/tasks/{name}/schedule` — create-or-replace the schedule
 //!   (upsert: `UNIQUE(user_id, task_id)` means one schedule per task)
-//! - `DELETE /api/tasks/:name/schedule` — remove it
-//! - `POST /api/tasks/:name/schedule/run-now` — trigger one headless
+//! - `DELETE /api/tasks/{name}/schedule` — remove it
+//! - `POST /api/tasks/{name}/schedule/run-now` — trigger one headless
 //!   run immediately (202 + run id); does NOT move `next_run_at`
 //!
 //! All routes sit on the auth-protected subtree (they inherit
@@ -416,10 +416,10 @@ pub fn build_scheduler_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/schedules", get(list_schedules_handler))
         .route(
-            "/api/tasks/:name/schedule",
+            "/api/tasks/{name}/schedule",
             get(get_schedule_handler)
                 .put(put_schedule_handler)
                 .delete(delete_schedule_handler),
         )
-        .route("/api/tasks/:name/schedule/run-now", post(run_now_handler))
+        .route("/api/tasks/{name}/schedule/run-now", post(run_now_handler))
 }

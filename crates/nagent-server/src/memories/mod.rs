@@ -4,7 +4,7 @@
 //! - [`adapter`] — `UserDbMemorySource`, the server-side impl of
 //!   `nagent_agents::agents::MemorySource` that owns the AES-256-GCM
 //!   encryption key and threads it into the chat path.
-//! - [`routes`] — `GET /api/memories` + `DELETE /api/memories/:id`,
+//! - [`routes`] — `GET /api/memories` + `DELETE /api/memories/{id}`,
 //!   mounted on the auth-protected subtree.
 
 pub mod adapter;

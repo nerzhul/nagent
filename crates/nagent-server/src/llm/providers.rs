@@ -8,8 +8,8 @@
 //!   provider first, then the caller's own providers
 //! - `POST   /api/llm/providers`         — register one (409 on duplicate
 //!   name, 400 on the reserved name `internal`)
-//! - `PATCH  /api/llm/providers/:name`   — update one (404 when absent)
-//! - `DELETE /api/llm/providers/:name`   — delete one (204; also drops
+//! - `PATCH  /api/llm/providers/{name}`   — update one (404 when absent)
+//! - `DELETE /api/llm/providers/{name}`   — delete one (204; also drops
 //!   the vault API key)
 //!
 //! The API key is accepted in the request body on create / update and
@@ -565,7 +565,7 @@ pub async fn list_internal_models(
     Ok(Json(json!({ "models": models })))
 }
 
-/// `GET /api/llm/providers/:name/models` — upstream model ids of a
+/// `GET /api/llm/providers/{name}/models` — upstream model ids of a
 /// saved user provider, decrypted server-side from the vault (the
 /// settings edit dialog calls this so "List models" works without
 /// re-entering the key, which is never sent to the browser). An
@@ -764,9 +764,12 @@ pub fn build_llm_providers_router() -> Router<Arc<AppState>> {
             "/api/llm/providers/internal/models",
             get(list_internal_models),
         )
-        .route("/api/llm/providers/:name/models", get(list_provider_models))
         .route(
-            "/api/llm/providers/:name",
+            "/api/llm/providers/{name}/models",
+            get(list_provider_models),
+        )
+        .route(
+            "/api/llm/providers/{name}",
             patch(update_provider).delete(delete_provider),
         )
 }

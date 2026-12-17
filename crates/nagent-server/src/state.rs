@@ -125,7 +125,7 @@ pub struct LlmState {
     pub tool_debug_log: Option<Arc<crate::llm::debug_log::ToolDebugLog>>,
     /// Session ids for which the next chat turn must compact its
     /// history once, regardless of the `auto_compact_threshold_pct`
-    /// ratio. Filled by `POST /v1/chat/session/:sid/compact` (the
+    /// ratio. Filled by `POST /v1/chat/session/{sid}/compact` (the
     /// context pill's one-click action at `context_warn_pct`) and
     /// drained by the tool loop's proactive-compaction check.
     pub compact_requests: CompactRequests,
@@ -323,7 +323,7 @@ pub struct ChatMessagesState {
     /// exactly as the live stream showed it.
     pub blocks: nagent_db::chat_message_blocks::ChatMessageBlocks,
     /// In-memory per-session `todo_write` checklist (consolidated
-    /// plan P1-8, phase 4): `GET /v1/chat/session/:sid/todos` reads
+    /// plan P1-8, phase 4): `GET /v1/chat/session/{sid}/todos` reads
     /// it for the chat todo strip and the inline checklist cards.
     pub todo_store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
 }
@@ -364,7 +364,7 @@ pub struct AppState {
     /// Cron scheduler over tasks.
     /// `None` when `[scheduler].enabled = false` or blueprints are off.
     pub scheduler: Option<crate::scheduler::SchedulerState>,
-    /// Inbound webhook receiver `POST /api/webhooks/:source` (plan
+    /// Inbound webhook receiver `POST /api/webhooks/{source}` (plan
     /// 1796658886857 Axis 3 §3.4 item 1, migration 0024). `None` when
     /// `[webhooks].enabled = false` or there is no auth DB (the repo →
     /// owner mapping reads the per-user vault).

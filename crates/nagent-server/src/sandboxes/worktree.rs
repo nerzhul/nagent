@@ -323,7 +323,7 @@ pub async fn remove_worktree_at(repo_dir: &Path, wt: &Path) -> Result<(), String
     Ok(())
 }
 
-/// One run worktree as rendered by `GET /api/sandboxes/:id/worktrees`.
+/// One run worktree as rendered by `GET /api/sandboxes/{id}/worktrees`.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorktreeInfo {
     pub run_id: String,
@@ -337,7 +337,7 @@ pub struct WorktreeInfo {
 }
 
 /// One chat-session worktree as rendered by
-/// `GET /api/sandboxes/:id/chat-worktrees`. `dest` names the repo clone the worktree was created
+/// `GET /api/sandboxes/{id}/chat-worktrees`. `dest` names the repo clone the worktree was created
 /// from; `session_id` is the directory name under `worktrees/`.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatWorktreeInfo {

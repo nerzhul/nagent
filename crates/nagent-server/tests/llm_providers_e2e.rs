@@ -1,6 +1,6 @@
 //! End-to-end test for the per-user LLM provider registry (plan
 //! 1796220971384 phase 1): `GET/POST /api/llm/providers`,
-//! `PATCH/DELETE /api/llm/providers/:name` — auth gating, CRUD,
+//! `PATCH/DELETE /api/llm/providers/{name}` — auth gating, CRUD,
 //! duplicate-name 409, the reserved `internal` id, `visible_models`
 //! validation, the vault API-key lifecycle (`has_api_key` only —
 //! never the plaintext, AGENTS.md §6), rename moving the vault key,

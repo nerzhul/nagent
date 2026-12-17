@@ -1,6 +1,6 @@
 //! End-to-end tests for the read-only diff endpoints (plan
-//! 1797854580000 phase 1): `GET /api/sandboxes/:id/repos/:dest/diff`
-//! and `GET /api/blueprints/:name/runs/:run_id/diff` — JSON shape,
+//! 1797854580000 phase 1): `GET /api/sandboxes/{id}/repos/{dest}/diff`
+//! and `GET /api/blueprints/{name}/runs/{run_id}/diff` — JSON shape,
 //! patch download, base validation, per-repo selection when a sandbox
 //! holds several git clones, run without sandbox → 400, and cross-user
 //! isolation (404, never a leak). The git fixtures are real local

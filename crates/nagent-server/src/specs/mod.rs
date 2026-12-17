@@ -17,9 +17,9 @@
 //! the stage machine, approved sections locked, never commits or
 //! pushes.
 //!
-//! - [`routes`]: `GET /api/specs`, `GET /api/specs/:id`,
-//!   `GET /api/specs/:id/document`, `POST /api/specs/:id/decide`,
-//!   `DELETE /api/specs/:id` — the auth-protected subtree.
+//! - [`routes`]: `GET /api/specs`, `GET /api/specs/{id}`,
+//!   `GET /api/specs/{id}/document`, `POST /api/specs/{id}/decide`,
+//!   `DELETE /api/specs/{id}` — the auth-protected subtree.
 //! - [`source`]: the [`SpecSource`](nagent_agents::agents::SpecSource)
 //!   implementation the `spec_write` chat tool dispatches through.
 

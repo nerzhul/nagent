@@ -4,7 +4,7 @@
 //!
 //! - `GET /v1/agents` — list every registered agent (browser UI hint,
 //!   used by `Integrations` to discover tool availability).
-//! - `GET /v1/agents/:name/schema` — one agent's `parameters` JSON
+//! - `GET /v1/agents/{name}/schema` — one agent's `parameters` JSON
 //!   schema, so the browser can name the exact argument keys a remote
 //!   MCP tool declares instead of hardcoding them.
 //!
@@ -36,7 +36,7 @@ pub async fn agents_list(State(agents): State<AgentRegistryNewtype>) -> Result<R
     Ok(json_response(body))
 }
 
-/// `GET /v1/agents/:name/schema` — the `parameters` JSON schema of one
+/// `GET /v1/agents/{name}/schema` — the `parameters` JSON schema of one
 /// registered agent.
 ///
 /// The PR dashboard builds its "Create Stories" prompt client-side,

@@ -10,7 +10,7 @@
 //! (`blueprint_runs.source = 'poll'`) when the cursor advances. The
 //! first check seeds the cursor without triggering.
 //!
-//! - [`routes`]: `GET/POST /api/monitors`, `PUT/DELETE /api/monitors/:id`,
+//! - [`routes`]: `GET/POST /api/monitors`, `PUT/DELETE /api/monitors/{id}`,
 //!   mounted on the auth-protected subtree next to the scheduler routes.
 //! - [`supervisor`]: the boot supervisor.
 

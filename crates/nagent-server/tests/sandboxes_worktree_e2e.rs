@@ -1,7 +1,7 @@
 //! End-to-end tests for per-run worktree isolation: a run with an attached sandbox executes in
 //! `<root>/runs/<run_id>` on a local `nagent/run-<id>` branch; the run
 //! JSON carries `worktree` + `isolated`; the run diff reads the
-//! worktree; `GET/DELETE /api/sandboxes/:id/worktrees[/:run_id]` list
+//! worktree; `GET/DELETE /api/sandboxes/{id}/worktrees[/{run_id}]` list
 //! and clear worktrees (cross-user → 404). The git fixtures are real
 //! local repos created with the git CLI under
 //! `<base>/<user>/<sandbox>/git`; no network, no credential

@@ -2,19 +2,19 @@
 //!
 //! - `GET    /api/sandboxes`                — list the caller's sandboxes (+ size)
 //! - `POST   /api/sandboxes {name}`          — create (201)
-//! - `GET    /api/sandboxes/:id`             — one sandbox (+ size)
-//! - `PATCH  /api/sandboxes/:id {name?}`     — rename
-//! - `DELETE /api/sandboxes/:id`             — hard delete (confined)
-//! - `GET/POST/DELETE /api/sandboxes/:id/chat-worktrees[/:session_id]`
+//! - `GET    /api/sandboxes/{id}`             — one sandbox (+ size)
+//! - `PATCH  /api/sandboxes/{id} {name?}`     — rename
+//! - `DELETE /api/sandboxes/{id}`             — hard delete (confined)
+//! - `GET/POST/DELETE /api/sandboxes/{id}/chat-worktrees[/{session_id}]`
 //!   — chat-session worktree lifecycle
-//! - `GET /api/sandboxes/:id/chat-worktrees/:session_id/diff` —
+//! - `GET /api/sandboxes/{id}/chat-worktrees/{session_id}/diff` —
 //!   read-only diff of a chat-session worktree against its creation
 //!   commit (JSON hunks or `application/x-patch`)
-//! - `POST /api/sandboxes/:id/chat-worktrees/:session_id/sync` —
+//! - `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/sync` —
 //!   fetch + rebase a chat-session worktree onto the fresh upstream;
 //!   a conflict leaves the rebase stopped for the chat session to fix
-//! - `GET    /v1/chat/session/:sid`          — `{id, sandbox_id}` of the session
-//! - `PATCH  /v1/chat/session/:sid {sandbox}` — attach/detach a sandbox to the session
+//! - `GET    /v1/chat/session/{sid}`          — `{id, sandbox_id}` of the session
+//! - `PATCH  /v1/chat/session/{sid} {sandbox}` — attach/detach a sandbox to the session
 //!
 //! All routes sit in the auth-protected subtree (mounted only inside
 //! the `auth.enabled` block, like blueprints), so `RequireAuth` +
@@ -273,7 +273,7 @@ pub struct SessionSandboxInfo {
     pub sandbox_id: Option<Uuid>,
 }
 
-/// `GET /v1/chat/session/:sid` — the session's id + attached sandbox
+/// `GET /v1/chat/session/{sid}` — the session's id + attached sandbox
 /// (404 when the session is not bound to the caller).
 pub async fn get_session_handler(
     State(state): State<Arc<AppState>>,
@@ -300,7 +300,7 @@ pub struct SetSessionSandboxBody {
     pub sandbox: Option<String>,
 }
 
-/// `PATCH /v1/chat/session/:sid {sandbox}` — attach/detach a sandbox.
+/// `PATCH /v1/chat/session/{sid} {sandbox}` — attach/detach a sandbox.
 /// The id is validated for ownership: a foreign/unknown id → 400.
 pub async fn set_session_handler(
     State(state): State<Arc<AppState>>,
@@ -569,7 +569,7 @@ pub async fn clone_handler(
     }
 }
 
-/// `GET /api/sandboxes/:id/repos` — the git repos under `<root>/git`
+/// `GET /api/sandboxes/{id}/repos` — the git repos under `<root>/git`
 /// with their current branch, remote, short commit and size.
 pub async fn list_repos_handler(
     State(state): State<Arc<AppState>>,
@@ -595,7 +595,7 @@ pub struct RepoPath {
     pub dest: String,
 }
 
-/// `DELETE /api/sandboxes/:id/repos/:dest` — hard-delete one cloned
+/// `DELETE /api/sandboxes/{id}/repos/{dest}` — hard-delete one cloned
 /// repo (confined under `<root>/git/`, symlink refused).
 pub async fn delete_repo_handler(
     State(state): State<Arc<AppState>>,
@@ -662,7 +662,7 @@ pub fn diff_outcome_response(outcome: super::diff::DiffOutcome) -> Result<Respon
     }
 }
 
-/// `GET /api/sandboxes/:id/repos/:dest/diff?base=<ref>&format=json|patch`
+/// `GET /api/sandboxes/{id}/repos/{dest}/diff?base=<ref>&format=json|patch`
 /// — read-only diff of one cloned repo in the sandbox (plan
 /// 1797854580000 phase 1). Ownership-checked, confined under the
 /// sandbox root; `base` defaults to the clone-time commit, else HEAD.
@@ -707,7 +707,7 @@ pub struct CiQuery {
     pub refresh: Option<bool>,
 }
 
-/// `GET /api/sandboxes/:id/repos/:dest/ci?sha=<sha>&refresh=` —
+/// `GET /api/sandboxes/{id}/repos/{dest}/ci?sha=<sha>&refresh=` —
 /// read-only CI summary of one cloned repo: aggregated conclusion + workflow-run jobs with capped,
 /// scrubbed log excerpts. Pure pass-through to GitHub at request
 /// time; no CI state is stored server-side. `sha` defaults to the
@@ -742,7 +742,7 @@ pub async fn repo_ci_handler(
     Ok(Json(out).into_response())
 }
 
-/// `POST /api/sandboxes/:id/repos/:dest/pull {branch?}` — reset one
+/// `POST /api/sandboxes/{id}/repos/{dest}/pull {branch?}` — reset one
 /// cloned repo to a clean state of its remote branch: fetch,
 /// checkout (create if absent), `reset --hard`, `clean -fd`. Drops
 /// local modifications and untracked files, which is why the UI
@@ -816,7 +816,7 @@ async fn git_dir_of(root: &std::path::Path) -> Result<std::path::PathBuf, AuthEr
     Ok(git_canon)
 }
 
-/// `GET /api/sandboxes/:id/worktrees` — the per-run worktrees under
+/// `GET /api/sandboxes/{id}/worktrees` — the per-run worktrees under
 /// `<root>/runs/`: run id,
 /// relative path, branch, head, capped size (`null` when the walk hit
 /// its entry cap), dirty flag. Capped list, token-free local git.
@@ -846,7 +846,7 @@ pub struct WorktreePath {
     pub run_id: String,
 }
 
-/// `DELETE /api/sandboxes/:id/worktrees/:run_id` — clear one run
+/// `DELETE /api/sandboxes/{id}/worktrees/{run_id}` — clear one run
 /// worktree: local
 /// `git worktree remove --force` + `worktree prune`, confinement
 /// under `<root>/runs/`, CSRF on the mutation, per-user scoping. The
@@ -914,7 +914,7 @@ fn chat_worktree_err(e: &super::chat_worktree::ChatWorktreeError) -> AuthError {
     }
 }
 
-/// `POST /api/sandboxes/:id/chat-worktrees` — create the chat-session
+/// `POST /api/sandboxes/{id}/chat-worktrees` — create the chat-session
 /// worktree: `<root>/worktrees/
 /// <session_id>` on branch `nagent/chat-<session_id>`, from the clone
 /// `dest`. The session must belong to the caller and be attached to
@@ -962,7 +962,7 @@ pub async fn create_chat_worktree_handler(
     }
 }
 
-/// `GET /api/sandboxes/:id/chat-worktrees` — the chat-session
+/// `GET /api/sandboxes/{id}/chat-worktrees` — the chat-session
 /// worktrees of the sandbox: session
 /// id, repo `dest`, relative path, branch, head, capped size, dirty,
 /// plus the session `title` (empty when the session has none).
@@ -1013,7 +1013,7 @@ pub struct ChatWorktreePath {
     pub session_id: String,
 }
 
-/// `GET /api/sandboxes/:id/chat-worktrees/:session_id/diff` — the
+/// `GET /api/sandboxes/{id}/chat-worktrees/{session_id}/diff` — the
 /// diff of a chat-session worktree (what the session changed there,
 /// committed + uncommitted, against the creation commit). Read-only
 /// git verbs only; JSON hunks or `application/x-patch` download.
@@ -1048,7 +1048,7 @@ pub struct SyncBody {
     pub account: Option<String>,
 }
 
-/// `POST /api/sandboxes/:id/chat-worktrees/:session_id/sync` — fetch
+/// `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/sync` — fetch
 /// the clone's origin and rebase the chat worktree's branch onto the
 /// fresh upstream (the remote branch of the clone's current branch
 /// when the fetch yields one, else the clone HEAD). A rebase conflict
@@ -1099,7 +1099,7 @@ pub async fn chat_worktree_sync_handler(
     Ok(Json(out).into_response())
 }
 
-/// `GET /api/sandboxes/:id/chat-worktrees/:session_id/checkpoints` —
+/// `GET /api/sandboxes/{id}/chat-worktrees/{session_id}/checkpoints` —
 /// the checkpoint commits of the chat worktree, newest first (plan
 /// 1797985400000 H3). Read-only local git.
 pub async fn chat_worktree_checkpoints_handler(
@@ -1128,7 +1128,7 @@ pub struct RestoreCheckpointBody {
     pub sha: String,
 }
 
-/// `POST /api/sandboxes/:id/chat-worktrees/:session_id/checkpoints/restore`
+/// `POST /api/sandboxes/{id}/chat-worktrees/{session_id}/checkpoints/restore`
 /// — reset the chat worktree to one of its checkpoints (plan
 /// 1797985400000 H3). Destructive (commits after the checkpoint are
 /// discarded) — CSRF + write capability; the UI confirms first.
@@ -1159,7 +1159,7 @@ pub async fn chat_worktree_restore_handler(
     Ok(Json(json!({ "ok": true })).into_response())
 }
 
-/// `DELETE /api/sandboxes/:id/chat-worktrees/:session_id` — remove
+/// `DELETE /api/sandboxes/{id}/chat-worktrees/{session_id}` — remove
 /// one chat-session worktree: local
 /// `git worktree remove --force` + `worktree prune`, confinement
 /// under `<root>/worktrees/`, CSRF on the mutation, and the
@@ -1190,7 +1190,7 @@ pub async fn delete_chat_worktree_handler(
     }
 }
 
-/// `GET /api/sandboxes/:id/project-map?repo=<dest>` (or `?path=<rel>`
+/// `GET /api/sandboxes/{id}/project-map?repo=<dest>` (or `?path=<rel>`
 /// for a non-git subdir) — the cached project map of one project root
 /// in the sandbox: detected ecosystem
 /// and suggested commands (`not_allowed` flags included), computed
@@ -1238,7 +1238,7 @@ pub async fn project_map_handler(
     Ok(Json(json!({ "map": map, "cached": cached })).into_response())
 }
 
-/// `GET /api/sandboxes/:id/project-maps` — the project maps of every
+/// `GET /api/sandboxes/{id}/project-maps` — the project maps of every
 /// clone in the sandbox (compute-on-miss per repo, capped at 25), each
 /// labeled with its `repo` dest.
 pub async fn project_maps_handler(
@@ -1265,59 +1265,62 @@ pub fn build_sandboxes_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/sandboxes", get(list_handler).post(create_handler))
         .route(
-            "/api/sandboxes/:id",
+            "/api/sandboxes/{id}",
             get(get_handler)
                 .patch(rename_handler)
                 .delete(delete_handler),
         )
-        .route("/api/sandboxes/:id/clone", post(clone_handler))
-        .route("/api/sandboxes/:id/repos", get(list_repos_handler))
+        .route("/api/sandboxes/{id}/clone", post(clone_handler))
+        .route("/api/sandboxes/{id}/repos", get(list_repos_handler))
         .route(
-            "/api/sandboxes/:id/repos/:dest/diff",
+            "/api/sandboxes/{id}/repos/{dest}/diff",
             get(repo_diff_handler),
         )
-        .route("/api/sandboxes/:id/repos/:dest/ci", get(repo_ci_handler))
+        .route("/api/sandboxes/{id}/repos/{dest}/ci", get(repo_ci_handler))
         .route(
-            "/api/sandboxes/:id/repos/:dest/pull",
+            "/api/sandboxes/{id}/repos/{dest}/pull",
             post(repo_pull_handler),
         )
         .route(
-            "/api/sandboxes/:id/repos/:dest",
+            "/api/sandboxes/{id}/repos/{dest}",
             delete(delete_repo_handler),
         )
-        .route("/api/sandboxes/:id/project-map", get(project_map_handler))
-        .route("/api/sandboxes/:id/project-maps", get(project_maps_handler))
-        .route("/api/sandboxes/:id/worktrees", get(list_worktrees_handler))
+        .route("/api/sandboxes/{id}/project-map", get(project_map_handler))
         .route(
-            "/api/sandboxes/:id/worktrees/:run_id",
+            "/api/sandboxes/{id}/project-maps",
+            get(project_maps_handler),
+        )
+        .route("/api/sandboxes/{id}/worktrees", get(list_worktrees_handler))
+        .route(
+            "/api/sandboxes/{id}/worktrees/{run_id}",
             delete(delete_worktree_handler),
         )
         .route(
-            "/api/sandboxes/:id/chat-worktrees",
+            "/api/sandboxes/{id}/chat-worktrees",
             get(list_chat_worktrees_handler).post(create_chat_worktree_handler),
         )
         .route(
-            "/api/sandboxes/:id/chat-worktrees/:session_id",
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}",
             delete(delete_chat_worktree_handler),
         )
         .route(
-            "/api/sandboxes/:id/chat-worktrees/:session_id/diff",
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/diff",
             get(chat_worktree_diff_handler),
         )
         .route(
-            "/api/sandboxes/:id/chat-worktrees/:session_id/sync",
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/sync",
             post(chat_worktree_sync_handler),
         )
         .route(
-            "/api/sandboxes/:id/chat-worktrees/:session_id/checkpoints",
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/checkpoints",
             get(chat_worktree_checkpoints_handler),
         )
         .route(
-            "/api/sandboxes/:id/chat-worktrees/:session_id/checkpoints/restore",
+            "/api/sandboxes/{id}/chat-worktrees/{session_id}/checkpoints/restore",
             post(chat_worktree_restore_handler),
         )
         .route(
-            "/v1/chat/session/:sid",
+            "/v1/chat/session/{sid}",
             get(get_session_handler).patch(set_session_handler),
         )
         .with_state(state)

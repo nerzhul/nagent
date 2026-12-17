@@ -1,6 +1,6 @@
 //! End-to-end tests for the blueprints + tasks HTTP surface (plan
 //! 1796228370881): `GET/POST /api/blueprints`,
-//! `GET/PUT/DELETE /api/blueprints/:name`, `…/duplicate`,
+//! `GET/PUT/DELETE /api/blueprints/{name}`, `…/duplicate`,
 //! `…/meta/node-types`, `POST …/run` (SSE), `…/runs*`, and
 //! `/api/tasks*` — auth gating, CRUD, duplicate-name 409, graph
 //! validation 400, cross-user isolation, and a full run of a
@@ -1203,7 +1203,7 @@ async fn recent_runs_endpoint_lists_runs_across_blueprints_with_names() {
     assert_eq!(status, StatusCode::OK, "{raw}");
     assert!(raw.contains("event: run_finished"), "{raw}");
 
-    // The aggregated endpoint must not be swallowed by /api/tasks/:name.
+    // The aggregated endpoint must not be swallowed by /api/tasks/{name}.
     let (status, body) = call(&h, "GET", "/api/tasks/runs", None, Some(&h.bearer)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["count"], 2, "{body}");

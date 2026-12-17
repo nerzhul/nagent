@@ -8,7 +8,7 @@
 //!   the encrypted bytes are not returned over HTTP — the SPA
 //!   never holds plaintext memory rows outside the auto-injection
 //!   prompt block.
-//! - `DELETE /api/memories/:id` — forget one memory by id.
+//! - `DELETE /api/memories/{id}` — forget one memory by id.
 //!   `ScopedMemories::forget` is filtered on `user_id`, so a
 //!   cross-user attempt returns `404` (no row exists from the
 //!   caller's perspective).
@@ -82,7 +82,7 @@ pub struct MemoryIdPath {
     pub id: String,
 }
 
-/// `DELETE /api/memories/:id` — forget one memory. Cross-user
+/// `DELETE /api/memories/{id}` — forget one memory. Cross-user
 /// attempts return `404` (the row is invisible to the caller)
 /// instead of leaking the existence of another user's row.
 ///
@@ -100,7 +100,7 @@ pub async fn delete_memory_handler(
         AuthError::BadRequest(format!("`id` must be a UUID; received {:?}", path.id))
     })?;
     let auth = state.auth.as_ref().ok_or(AuthError::Internal(
-        "/api/memories/:id DELETE mounted without an auth backend".into(),
+        "/api/memories/{id} DELETE mounted without an auth backend".into(),
     ))?;
     let affected = auth
         .store
@@ -123,5 +123,5 @@ pub async fn delete_memory_handler(
 pub fn build_memories_router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/memories", get(list_memories_handler))
-        .route("/api/memories/:id", delete(delete_memory_handler))
+        .route("/api/memories/{id}", delete(delete_memory_handler))
 }

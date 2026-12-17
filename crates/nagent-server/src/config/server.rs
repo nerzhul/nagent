@@ -95,7 +95,7 @@ pub struct Config {
     /// master switch + interval + the LLM-adjudication privacy switch;
     /// controls whether the consolidation supervisor is spawned.
     pub consolidation: ConsolidationConfig,
-    /// Inbound webhook receiver `POST /api/webhooks/:source` (plan
+    /// Inbound webhook receiver `POST /api/webhooks/{source}` (plan
     /// 1796658886857 Axis 3 §3.4 item 1, migration 0024). Master switch,
     /// body cap and the per-source HMAC secrets. The route is mounted
     /// only when `webhooks.enabled` AND the auth DB is reachable (the

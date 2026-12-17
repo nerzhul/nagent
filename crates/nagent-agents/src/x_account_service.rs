@@ -42,7 +42,7 @@ use crate::services::{
 /// `/api/auth/login/x/callback` (or refreshed in place by the agent
 /// on 401). The chat UI masks `access_token` + `refresh_token` and
 /// surfaces the other four fields plaintext in
-/// `GET /api/integrations/:id`.
+/// `GET /api/integrations/{id}`.
 pub const X_ACCOUNT_SERVICE: ServiceDef = ServiceDef {
     id: "x_account",
     display_name: "X (Twitter)",

@@ -1,4 +1,4 @@
-//! End-to-end tests for chat-session worktrees: `POST/GET/DELETE /api/sandboxes/:id/chat-worktrees[/:session_id]`
+//! End-to-end tests for chat-session worktrees: `POST/GET/DELETE /api/sandboxes/{id}/chat-worktrees[/{session_id}]`
 //! create / list / remove the per-session worktree
 //! (`<root>/worktrees/<session_id>` on `nagent/chat-<session>`), the
 //! `local_git_worktree` service path (create/list/remove through the
@@ -227,7 +227,7 @@ async fn create_sandbox(h: &Harness, name: &str) -> (Uuid, PathBuf) {
 }
 
 /// Bind a chat session to `user` and attach `sandbox_id` (the DB
-/// layer is the same one `PATCH /v1/chat/session/:sid` drives).
+/// layer is the same one `PATCH /v1/chat/session/{sid}` drives).
 async fn bind_chat_session(h: &Harness, user: Uuid, sandbox_id: Option<Uuid>) -> Uuid {
     let sid = Uuid::new_v4();
     let scoped = h.store.for_user(user).chat_sessions();

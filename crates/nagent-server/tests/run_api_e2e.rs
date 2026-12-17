@@ -1,7 +1,7 @@
 //! End-to-end tests for the async headless run API (plan
 //! 1797854400000, H6): `async_mode` / `?async=1` on the run POSTs
 //! (202 + JSON handle), the persisted event log polled via
-//! `GET /api/runs/:id/events`, artifacts, the approvals alias routes,
+//! `GET /api/runs/{id}/events`, artifacts, the approvals alias routes,
 //! cross-user 404, and the delete cascade. The SSE default path is
 //! asserted byte-compatible (event names + `[DONE]`).
 

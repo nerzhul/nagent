@@ -251,7 +251,7 @@ async fn http_list_integrations_empty_registry_returns_empty_data() {
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
 
-/// `GET /api/integrations/:id` must surface the saved plaintext
+/// `GET /api/integrations/{id}` must surface the saved plaintext
 /// for **non-Password** fields so the form can pre-fill them on
 /// edit, and must keep `Password` fields as a `filled` boolean
 /// only — the secret is never echoed in the response JSON. The
@@ -514,7 +514,7 @@ async fn http_get_integration_echoes_plaintext_only_for_non_password_fields() {
     );
 }
 
-/// Regression: `GET /api/integrations/:id` must honour the
+/// Regression: `GET /api/integrations/{id}` must honour the
 /// per-field `echo_on_edit` flag. A `Text` field opted out via
 /// `echo_on_edit = false` (currently CalDAV's `username`) must NOT
 /// appear in the response — neither via the per-field `value`
@@ -715,7 +715,7 @@ async fn http_get_integration_respects_echo_on_edit_opt_out() {
     );
 }
 
-/// A partial `PUT /api/integrations/:id/credentials` (a field the
+/// A partial `PUT /api/integrations/{id}/credentials` (a field the
 /// form did not submit — e.g. a Password that is never echoed to the
 /// browser) must KEEP the existing ciphertext row instead of wiping
 /// it: the DB upsert is a full replace of the service's rows, so the

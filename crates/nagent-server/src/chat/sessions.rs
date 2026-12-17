@@ -262,7 +262,7 @@ pub struct RenameSessionBody {
     pub title: String,
 }
 
-/// Body of `PATCH /v1/chat/session/:sid/archive` (X1).
+/// Body of `PATCH /v1/chat/session/{sid}/archive` (X1).
 #[derive(Debug, serde::Deserialize)]
 pub struct ArchiveSessionBody {
     /// `true` archives the session, `false` un-archives it.
@@ -274,7 +274,7 @@ pub struct SidPath {
     pub sid: String,
 }
 
-/// `PATCH /v1/chat/session/:sid/title {title}` — rename a session
+/// `PATCH /v1/chat/session/{sid}/title {title}` — rename a session
 /// (migration 0028; the title lives server-side now that the browser
 /// no longer stores session metadata). CSRF on the mutation;
 /// `(user, session)` binding verified through the scoped repo, so a
@@ -310,7 +310,7 @@ pub async fn rename_handler(
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
-/// `PATCH /v1/chat/session/:sid/archive {archived}` — archive or
+/// `PATCH /v1/chat/session/{sid}/archive {archived}` — archive or
 /// un-archive a session (migration 0040, X1). Archiving is a sidebar
 /// grouping only: messages, worktree binding and the
 /// `(user, session)` binding all stay intact, so an archived session
@@ -340,7 +340,7 @@ pub async fn archive_handler(
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
-/// `DELETE /v1/chat/session/:sid` — delete a session and its
+/// `DELETE /v1/chat/session/{sid}` — delete a session and its
 /// messages (cascade, migration 0012). CSRF on the mutation; scoped
 /// repo makes a foreign session an indistinguishable 404.
 pub async fn delete_handler(
@@ -385,7 +385,7 @@ pub async fn delete_handler(
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
-/// `POST /v1/chat/session/:sid/compact` — flag the session so its
+/// `POST /v1/chat/session/{sid}/compact` — flag the session so its
 /// next chat turn compacts the history once, regardless of
 /// `auto_compact_threshold_pct`. This is the context pill's one-click
 /// action when `context_usage` reports `suggest_compact`. CSRF on

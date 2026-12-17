@@ -7,12 +7,12 @@
 //! - `GET    /api/reminders`          — list the caller's reminders
 //!   (pending + fired; `?include_cancelled=true` for the audit view),
 //!   oldest fire time first
-//! - `POST   /api/reminders/:id/cancel` — cancel one pending reminder
+//! - `POST   /api/reminders/{id}/cancel` — cancel one pending reminder
 //!   (200 `{"ok":true,"cancelled":bool}`; `false` covers unknown /
 //!   foreign / already-fired — indistinguishable on purpose)
 //! - `GET    /api/timers`             — list the caller's live
 //!   in-memory timers
-//! - `POST   /api/timers/:id/cancel`  — cancel one timer (same shape)
+//! - `POST   /api/timers/{id}/cancel`  — cancel one timer (same shape)
 //! - `GET    /api/events`             — the server→browser WebSocket
 //!   (`ServerEvent` frames; server-push only, client frames ignored)
 //!
@@ -59,9 +59,9 @@ use crate::reminders::hub::{EventHub, ServerEvent};
 pub fn build_reminders_router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/reminders", get(list_reminders))
-        .route("/api/reminders/:id/cancel", post(cancel_reminder))
+        .route("/api/reminders/{id}/cancel", post(cancel_reminder))
         .route("/api/timers", get(list_timers))
-        .route("/api/timers/:id/cancel", post(cancel_timer))
+        .route("/api/timers/{id}/cancel", post(cancel_timer))
         .route("/api/events", get(ws_events))
 }
 
@@ -117,7 +117,7 @@ pub async fn list_reminders(
     Ok(Json(json!({ "data": data })).into_response())
 }
 
-/// `POST /api/reminders/:id/cancel` — cancel one pending reminder.
+/// `POST /api/reminders/{id}/cancel` — cancel one pending reminder.
 /// `cancelled: false` covers unknown / foreign / already-fired /
 /// already-cancelled (all indistinguishable, by design).
 pub async fn cancel_reminder(
@@ -151,7 +151,7 @@ pub async fn list_timers(
     Ok(Json(json!({ "data": data })).into_response())
 }
 
-/// `POST /api/timers/:id/cancel` — cancel one timer (same
+/// `POST /api/timers/{id}/cancel` — cancel one timer (same
 /// indistinguishable-false posture as reminders).
 pub async fn cancel_timer(
     State(reminders): State<RemindersState>,
@@ -260,5 +260,7 @@ async fn connection(
 /// surfaced to the caller, which ends the connection task.
 async fn send_event(socket: &mut WebSocket, event: &ServerEvent) -> Result<(), axum::Error> {
     let text = serde_json::to_string(event).map_err(axum::Error::new)?;
-    socket.send(Message::Text(text)).await
+    // axum 0.8 (via tokio-tungstenite 0.29) made `Message::Text` carry
+    // `Utf8Bytes` instead of `String`; `From<String>` converts losslessly.
+    socket.send(Message::Text(text.into())).await
 }

@@ -2,7 +2,7 @@
 //!
 //! One sub-module:
 //! - [`routes`] — `GET /api/tool-permissions` +
-//!   `DELETE /api/tool-permissions/:tool_name`, mounted on the
+//!   `DELETE /api/tool-permissions/{tool_name}`, mounted on the
 //!   auth-protected subtree. Powers the Settings → Tools tab where
 //!   the user audits and revokes the tools they permanently allowed
 //!   from the approval card ("Toujours autoriser").

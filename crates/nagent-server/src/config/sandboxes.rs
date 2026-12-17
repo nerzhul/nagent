@@ -77,7 +77,7 @@ pub const DEFAULT_SANDBOX_GIT_WRITE_VERBS: &[&str] = &[
 /// Default per-user total disk quota across all sandboxes: 50 GiB.
 pub const DEFAULT_MAX_TOTAL_BYTES_PER_USER: u64 = 50 * 1024 * 1024 * 1024;
 
-/// Hosts the Sandboxes-tab clone (`POST /api/sandboxes/:id/clone`)
+/// Hosts the Sandboxes-tab clone (`POST /api/sandboxes/{id}/clone`)
 /// may fetch from. The clone URL is always
 /// rebuilt server-side as `https://<host>/<owner>/<repo>.git`, so
 /// this list is the only way to steer the clone source.

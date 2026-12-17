@@ -47,9 +47,9 @@ impl From<DbDocumentError> for DocumentRouteError {
 
 /// Build a tiny router that mounts only `POST /v1/chat/session`
 /// (the SEV 2 server-bound chat session id mint endpoint) plus
-/// the A3 `/v1/chat/session/:sid/messages*` family (edit,
+/// the A3 `/v1/chat/session/{sid}/messages*` family (edit,
 /// regenerate, list, append) and the X1 session archive endpoint
-/// (`PATCH /v1/chat/session/:sid/archive`). This is split out from
+/// (`PATCH /v1/chat/session/{sid}/archive`). This is split out from
 /// [`build_documents_router`] so it can be mounted independently
 /// of `[documents].enabled`: the browser mints a session id on
 /// every page load to harden the `X-Chat-Session-Id` header
@@ -83,15 +83,15 @@ pub fn build_chat_session_router(
             axum::routing::get(crate::chat::sessions::list_handler),
         )
         .route(
-            "/v1/chat/session/:sid/title",
+            "/v1/chat/session/{sid}/title",
             axum::routing::patch(crate::chat::sessions::rename_handler),
         )
         .route(
-            "/v1/chat/session/:sid/archive",
+            "/v1/chat/session/{sid}/archive",
             axum::routing::patch(crate::chat::sessions::archive_handler),
         )
         .route(
-            "/v1/chat/session/:sid",
+            "/v1/chat/session/{sid}",
             axum::routing::delete(crate::chat::sessions::delete_handler),
         )
         .with_state(chat_sessions);
@@ -105,29 +105,29 @@ pub fn build_chat_session_router(
     };
     let messages_router = axum::Router::new()
         .route(
-            "/v1/chat/session/:sid/messages",
+            "/v1/chat/session/{sid}/messages",
             axum::routing::get(crate::chat::messages::list_handler)
                 .post(crate::chat::messages::append_handler),
         )
         .route(
-            "/v1/chat/session/:sid/messages/:mid",
+            "/v1/chat/session/{sid}/messages/{mid}",
             axum::routing::patch(crate::chat::messages::edit_handler)
                 .delete(crate::chat::messages::delete_handler),
         )
         .route(
-            "/v1/chat/session/:sid/regenerate",
+            "/v1/chat/session/{sid}/regenerate",
             axum::routing::post(crate::chat::messages::regenerate_handler),
         )
         .route(
-            "/v1/chat/session/:sid/fork",
+            "/v1/chat/session/{sid}/fork",
             axum::routing::post(crate::chat::messages::fork_handler),
         )
         .route(
-            "/v1/chat/session/:sid/tool-events",
+            "/v1/chat/session/{sid}/tool-events",
             axum::routing::get(crate::chat::messages::tool_events_handler),
         )
         .route(
-            "/v1/chat/session/:sid/todos",
+            "/v1/chat/session/{sid}/todos",
             axum::routing::get(crate::chat::messages::todos_handler),
         )
         .with_state(chat_messages);
@@ -135,7 +135,7 @@ pub fn build_chat_session_router(
     // when the LLM subsystem is up (the flag lives on `LlmState`).
     let compact_router = match state.llm.as_ref().map(|l| l.compact_requests.clone()) {
         Some(set) => axum::Router::new().route(
-            "/v1/chat/session/:sid/compact",
+            "/v1/chat/session/{sid}/compact",
             axum::routing::post(move |s, u, h, p| {
                 crate::chat::sessions::compact_handler(s, u, h, p, set.clone())
             }),
@@ -169,7 +169,7 @@ pub fn build_documents_router(state: Arc<crate::AppState>) -> axum::Router<Arc<c
         .route("/v1/documents", axum::routing::post(upload_handler))
         .route("/v1/documents", axum::routing::get(list_handler))
         .route(
-            "/v1/documents/:id",
+            "/v1/documents/{id}",
             axum::routing::get(download_handler).delete(delete_handler),
         )
         .with_state(DocumentHandlerState {

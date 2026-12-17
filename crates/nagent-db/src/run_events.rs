@@ -1,7 +1,7 @@
 //! Per-user persisted run event log + artifacts(migration 0031).
 //!
 //! Runs used to be SSE-only; headless callers now poll
-//! `GET /api/runs/:id/events?after=<seq>`. `run_events` keeps every
+//! `GET /api/runs/{id}/events?after=<seq>`. `run_events` keeps every
 //! `RunEvent` as JSON with a per-run monotonic `seq`; `run_artifacts`
 //! keeps named run outputs. Both tables carry `user_id` so every read
 //! is `for_user`-scoped. Event/artifact bodies inherit the existing
@@ -45,7 +45,7 @@ impl RunEvents {
     }
 
     /// Events of one run with `seq > after`, ascending, capped at
-    /// `limit` — the poll contract of `GET /api/runs/:id/events`.
+    /// `limit` — the poll contract of `GET /api/runs/{id}/events`.
     pub async fn list_after(
         &self,
         user_id: Uuid,

@@ -4,13 +4,13 @@
 //!
 //! | Method | Path                                                | Action                                |
 //! |-------:|-----------------------------------------------------|---------------------------------------|
-//! | GET    | `/v1/chat/session/:sid/messages`                    | List messages, oldest first           |
-//! | POST   | `/v1/chat/session/:sid/messages`                    | Append `{role, content, model?}`      |
-//! | PATCH  | `/v1/chat/session/:sid/messages/:mid`               | Edit content, requires `version`      |
-//! | DELETE | `/v1/chat/session/:sid/messages/:mid`               | Delete one message                    |
-//! | GET    | `/v1/chat/session/:sid/todos`                       | Session `todo_write` checklist (P1-8) |
-//! | POST   | `/v1/chat/session/:sid/regenerate`                  | Delete the last assistant message     |
-//! | POST   | `/v1/chat/session/:sid/fork`                        | Fork the session (plan C5) — mint +  |
+//! | GET    | `/v1/chat/session/{sid}/messages`                   | List messages, oldest first           |
+//! | POST   | `/v1/chat/session/{sid}/messages`                   | Append `{role, content, model?}`      |
+//! | PATCH  | `/v1/chat/session/{sid}/messages/{mid}`             | Edit content, requires `version`      |
+//! | DELETE | `/v1/chat/session/{sid}/messages/{mid}`             | Delete one message                    |
+//! | GET    | `/v1/chat/session/{sid}/todos`                      | Session `todo_write` checklist (P1-8) |
+//! | POST   | `/v1/chat/session/{sid}/regenerate`                 | Delete the last assistant message     |
+//! | POST   | `/v1/chat/session/{sid}/fork`                       | Fork the session (plan C5) — mint +   |
 //! |        |                                                     | bind a new id, copy the prefix        |
 //!
 //! The streaming path (`/v1/chat/completions`) is unchanged: the
@@ -219,7 +219,7 @@ impl ChatMessages {
     }
 }
 
-/// Response shape for `POST /v1/chat/session/:sid/messages` /
+/// Response shape for `POST /v1/chat/session/{sid}/messages` /
 /// `GET` (single message) / `PATCH`. Mirrors
 /// [`MessageRecord`]; the explicit `Serialize` impl keeps the
 /// wire shape stable even if the DB row type grows a new field.
@@ -290,7 +290,7 @@ impl From<nagent_db::chat_message_blocks::BlockRecord> for BlockResponse {
     }
 }
 
-/// Request body for `POST /v1/chat/session/:sid/messages`. The
+/// Request body for `POST /v1/chat/session/{sid}/messages`. The
 /// `id` is server-minted (the client never gets to pick); the
 /// `model` is optional and ignored for `role = "user"`. The
 /// `reasoning` field carries the model's chain-of-thought trace
@@ -312,7 +312,7 @@ pub struct AppendRequest {
     pub id: Option<Uuid>,
 }
 
-/// Request body for `PATCH /v1/chat/session/:sid/messages/:mid`.
+/// Request body for `PATCH /v1/chat/session/{sid}/messages/{mid}`.
 /// The `version` is the optimistic-concurrency token the client
 /// read from a prior `GET` or `POST` response.
 #[derive(Debug, Deserialize)]
@@ -321,7 +321,7 @@ pub struct EditRequest {
     pub version: i32,
 }
 
-/// Query parameters of `GET /v1/chat/session/:sid/messages` (X1).
+/// Query parameters of `GET /v1/chat/session/{sid}/messages` (X1).
 #[derive(Debug, Deserialize)]
 pub struct ListMessagesQuery {
     /// Case-insensitive content filter (`LIKE %q%`, `%` / `_` escaped
@@ -381,7 +381,7 @@ pub async fn list_handler(
     Ok(Json(serde_json::json!({ "data": out })).into_response())
 }
 
-/// `GET /v1/chat/session/:sid/todos` — the session's current
+/// `GET /v1/chat/session/{sid}/todos` — the session's current
 /// `todo_write` checklist: the in-memory store snapshot that hydrates the chat todo
 /// strip and the inline checklist cards. An empty store (server
 /// restart, no list yet) yields empty `items` — never an error.
@@ -414,7 +414,7 @@ pub async fn todos_handler(
     .into_response())
 }
 
-/// `GET /v1/chat/session/:sid/tool-events` — the persisted tool-call
+/// `GET /v1/chat/session/{sid}/tool-events` — the persisted tool-call
 /// trace for the session (migration `0032`), oldest first. `content_full`
 /// is the raw payload shown to the human; `content_llm` is what entered
 /// the model's context. Same `(user, session)` binding check as
@@ -602,7 +602,7 @@ pub async fn regenerate_handler(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Request body for `POST /v1/chat/session/:sid/fork`. All
+/// Request body for `POST /v1/chat/session/{sid}/fork`. All
 /// fields optional — an empty body `{}` forks the whole session.
 #[derive(Debug, Deserialize)]
 pub struct ForkRequest {
@@ -611,7 +611,7 @@ pub struct ForkRequest {
     pub up_to_message_id: Option<Uuid>,
 }
 
-/// Response shape of `POST /v1/chat/session/:sid/fork`.
+/// Response shape of `POST /v1/chat/session/{sid}/fork`.
 #[derive(Debug, Clone, Serialize)]
 pub struct ForkResponse {
     /// The freshly-minted + bound session id the caller should

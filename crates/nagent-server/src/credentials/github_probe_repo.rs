@@ -221,7 +221,7 @@ async fn vault_accounts(
 /// Persist one `github` vault field, carrying every other field's
 /// ciphertext over verbatim (the DB upsert replaces all rows of
 /// the service, so a partial write must re-supply them — same
-/// rule as `PUT /api/integrations/:id/credentials`).
+/// rule as `PUT /api/integrations/{id}/credentials`).
 // See `vault_field` for why the `Response` error variant is not boxed.
 #[allow(clippy::result_large_err)]
 async fn write_vault_field(

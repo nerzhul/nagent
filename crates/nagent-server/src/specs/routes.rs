@@ -2,13 +2,13 @@
 //!
 //! - `GET /api/specs?session_id=` — the caller's specs (optionally one
 //!   session's), newest activity first
-//! - `GET /api/specs/:id` — one spec's lifecycle row
-//! - `GET /api/specs/:id/document` — the worktree file, read
+//! - `GET /api/specs/{id}` — one spec's lifecycle row
+//! - `GET /api/specs/{id}/document` — the worktree file, read
 //!   server-side through the session's own worktree binding (capped;
 //!   `409` when the session or worktree is gone — the row outlives it)
-//! - `POST /api/specs/:id/decide` — the HUMAN gate: `{decision:
+//! - `POST /api/specs/{id}/decide` — the HUMAN gate: `{decision:
 //!   "approve" | "reject"}`; CAS stage transition + audit + push
-//! - `DELETE /api/specs/:id` — drop the lifecycle row (the worktree
+//! - `DELETE /api/specs/{id}` — drop the lifecycle row (the worktree
 //!   file stays — it is repo content)
 //!
 //! All routes sit on the auth-protected subtree (CSRF on mutations).
@@ -288,9 +288,9 @@ pub fn build_specs_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/specs", get(list_specs_handler))
         .route(
-            "/api/specs/:id",
+            "/api/specs/{id}",
             get(get_spec_handler).delete(delete_spec_handler),
         )
-        .route("/api/specs/:id/document", get(get_spec_document_handler))
-        .route("/api/specs/:id/decide", post(decide_spec_handler))
+        .route("/api/specs/{id}/document", get(get_spec_document_handler))
+        .route("/api/specs/{id}/decide", post(decide_spec_handler))
 }

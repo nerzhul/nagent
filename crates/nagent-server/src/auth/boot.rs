@@ -132,7 +132,7 @@ pub async fn auto_bootstrap(cfg: &Arc<Config>) -> Result<Option<nagent_db::Db>, 
 /// Best-effort `mkdir -p` for the parent of a sqlite file:// URL.
 /// No-op for `file::memory:` / `:memory:` / postgres URLs.
 fn ensure_sqlite_parent_dir(url: &str) -> Result<(), anyhow::Error> {
-    // sqlx accepts forms like `sqlite::memory:`, `sqlite://:memory:`,
+    // sqlx accepts forms like `sqlite::memory:`, `sqlite://{memory}:`,
     // `sqlite://./data/auth.db?mode=rwc`, etc. We extract the path
     // part between the scheme and either `?` or end-of-string.
     let path_part = if let Some(rest) = url.strip_prefix("sqlite://") {

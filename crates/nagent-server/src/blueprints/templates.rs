@@ -3,7 +3,7 @@
 //!
 //! Blueprints are per-user DB rows, so "shipped" means the binary
 //! carries the reference graph and `POST
-//! /api/blueprints/templates/:name/install` materializes blueprint +
+//! /api/blueprints/templates/{name}/install` materializes blueprint +
 //! task rows for the caller. The digest node's `model` carries
 //! [`MODEL_PLACEHOLDER`] until install time, when it is replaced with
 //! the instance's `[llm].default_model` — a shipped template cannot

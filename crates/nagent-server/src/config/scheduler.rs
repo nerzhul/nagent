@@ -2,7 +2,7 @@
 //! per-user cron schedules over tasks(migration 0023).
 //!
 //! `enabled` is the master switch. When `false`, the `/api/schedules*`
-//! and `/api/tasks/:name/schedule*` routes are not mounted,
+//! and `/api/tasks/{name}/schedule*` routes are not mounted,
 //! `AppState.scheduler` is `None` and no supervisor task is spawned.
 //! The config is always parsed (no cargo feature gate on the env /
 //! TOML plumbing) so a build always surfaces configuration mistakes

@@ -1,4 +1,4 @@
-//! `GET /api/integrations/shortcut/stories` + `GET /api/integrations/shortcut/stories/:id`
+//! `GET /api/integrations/shortcut/stories` + `GET /api/integrations/shortcut/stories/{id}`
 //! — the **pure-API** backing endpoints for the "Stories" dashboard tab.
 //!
 //! Unlike the `shortcut_*` chat tools, these endpoints never go
@@ -20,7 +20,7 @@
 //!   saved `username`, the configured `[agents.shortcut].backlog_query`
 //!   is the base. `limit` defaults to 30 and is clamped to
 //!   `[1, max_items]`.
-//! - `GET /api/integrations/shortcut/stories/:id` —
+//! - `GET /api/integrations/shortcut/stories/{id}` —
 //!   `GET /stories/{id}` + `/comments`, with the **full**
 //!   description (no LLM body cap) projected for the detail view.
 //! - `GET /api/integrations/shortcut/teams` — `GET /groups`
@@ -711,7 +711,7 @@ pub async fn list_workflows(
     }
 }
 
-/// `GET /api/integrations/shortcut/stories/:id`
+/// `GET /api/integrations/shortcut/stories/{id}`
 pub async fn get_story(
     State(state): State<ShortcutApiState>,
     axum::Extension(user): axum::Extension<AuthUser>,
@@ -791,7 +791,7 @@ pub fn build_shortcut_api_router(
             axum::routing::get(list_stories),
         )
         .route(
-            "/api/integrations/shortcut/stories/:id",
+            "/api/integrations/shortcut/stories/{id}",
             axum::routing::get(get_story),
         )
         .with_state(api_state)

@@ -1,7 +1,7 @@
 //! End-to-end tests for the cached project-map routes (plan
 //! 1797854520000 phase 2 H2, migration 0033):
-//! `GET /api/sandboxes/:id/project-map?repo=<dest>` (+ `?path=<rel>`)
-//! and `GET /api/sandboxes/:id/project-maps`. The fixtures are plain
+//! `GET /api/sandboxes/{id}/project-map?repo=<dest>` (+ `?path=<rel>`)
+//! and `GET /api/sandboxes/{id}/project-maps`. The fixtures are plain
 //! directories under `<root>/git/<dest>` with a `.git` dir + manifests
 //! (no network, no git CLI, no credential — AGENTS.md §6). Cross-user
 //! access is an indistinguishable 404; sandbox deletion sweeps the

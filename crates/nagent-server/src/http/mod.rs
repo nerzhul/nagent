@@ -119,10 +119,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/healthz", get(misc::healthz))
         .route("/metrics", get(misc::metrics_handler))
         .route("/api/version", get(misc::version_handler))
-        .route("/static/*path", get(misc::static_path_handler));
+        .route("/static/{*path}", get(misc::static_path_handler));
 
     // inbound webhook receiver
-    // `POST /api/webhooks/:source`. Public on purpose — the provider's
+    // `POST /api/webhooks/{source}`. Public on purpose — the provider's
     // HMAC signature is the credential — with its own body cap and
     // per-IP rate limit inside the sub-router. Mounted only when the
     // webhooks state exists (enabled + auth DB, since the repo →
@@ -288,7 +288,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         );
         // named GitHub accounts CRUD
         // (`GET/POST /api/integrations/github/accounts`,
-        // `DELETE …/accounts/:name`) — the `github.accounts`
+        // `DELETE …/accounts/{name}`) — the `github.accounts`
         // multi-token vault blob is managed only through these
         // endpoints, never echoed back (AGENTS.md §6).
         feature_gated_router!(
@@ -435,7 +435,7 @@ fn mount_features(state: Arc<AppState>) -> Router<Arc<AppState>> {
     features::build_features_router(state)
 }
 
-/// Agents routes — `GET /v1/agents` and `GET /v1/agents/:name/schema`
+/// Agents routes — `GET /v1/agents` and `GET /v1/agents/{name}/schema`
 /// (read-only catalog; no invoke route in any build, AGENTS.md §9).
 ///
 /// Gated independently from the LLM proxy so disabling the LLM proxy
@@ -447,7 +447,7 @@ fn mount_agents(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let agents_app = Router::new()
         .route("/v1/agents", get(crate::llm::agents_list))
         .route(
-            "/v1/agents/:name/schema",
+            "/v1/agents/{name}/schema",
             get(crate::agents::routes::agent_schema),
         );
     v1_envelope(&state, agents_app)
@@ -527,7 +527,7 @@ fn mount_chat_sessions(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Memory audit / forget routes — `GET /api/memories` and
-/// `DELETE /api/memories/:id`. Mounted
+/// `DELETE /api/memories/{id}`. Mounted
 /// under the auth-protected subtree (`RequireAuth` + CSRF
 /// middleware) so the SPA can list + forget without a separate
 /// envelope. The router is a no-op when `auth.enabled = false`
@@ -538,7 +538,7 @@ fn mount_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Per-user skills CRUD — `GET/POST /api/skills`,
-/// `PUT/DELETE /api/skills/:name` (migration 0026). Same mounting contract as `mount_memories`:
+/// `PUT/DELETE /api/skills/{name}` (migration 0026). Same mounting contract as `mount_memories`:
 /// only fires inside the `auth.enabled` block, so the protected
 /// subtree's `RequireAuth` + CSRF middleware applies automatically.
 fn mount_skills(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -546,7 +546,7 @@ fn mount_skills(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Permanent tool permissions — `GET /api/tool-permissions` and
-/// `DELETE /api/tool-permissions/:tool_name`.
+/// `DELETE /api/tool-permissions/{tool_name}`.
 /// Same mounting contract as `mount_memories`: only fires inside the
 /// `auth.enabled` block, so the protected subtree's `RequireAuth` +
 /// CSRF middleware applies automatically. Mounts nothing when the
@@ -569,7 +569,7 @@ fn mount_blueprints(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Cron scheduler over tasks — `/api/schedules`,
-/// `/api/tasks/:name/schedule*`. Same
+/// `/api/tasks/{name}/schedule*`. Same
 /// mounting contract as `mount_blueprints`: only fires inside the
 /// `auth.enabled` block, so the protected subtree's `RequireAuth` +
 /// CSRF middleware applies automatically. Mounts nothing when
@@ -616,7 +616,7 @@ fn mount_specs(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Per-user dev sandboxes — `/api/sandboxes*` plus the
-/// `/v1/chat/session/:sid` sandbox attach routes(migration 0025). Same mounting contract as `mount_blueprints`: only
+/// `/v1/chat/session/{sid}` sandbox attach routes(migration 0025). Same mounting contract as `mount_blueprints`: only
 /// fires inside the `auth.enabled` block, so the protected subtree's
 /// `RequireAuth` + CSRF middleware applies automatically. Mounts
 /// nothing when `[sandboxes].enabled = false` (no `SandboxesState`).
@@ -625,7 +625,7 @@ fn mount_sandboxes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Per-user LLM provider registry — `GET/POST /api/llm/providers`,
-/// `PATCH/DELETE /api/llm/providers/:name`. Same mounting contract as `mount_blueprints`: only fires inside
+/// `PATCH/DELETE /api/llm/providers/{name}`. Same mounting contract as `mount_blueprints`: only fires inside
 /// the `auth.enabled` block, so the protected subtree's `RequireAuth`
 /// + CSRF middleware applies automatically.
 fn mount_llm_providers() -> Router<Arc<AppState>> {

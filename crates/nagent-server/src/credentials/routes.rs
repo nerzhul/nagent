@@ -10,14 +10,14 @@
 //! Endpoints:
 //! - `GET    /api/integrations`              — list every service
 //!   with `configured` per service for the caller.
-//! - `GET    /api/integrations/:id`           — same, single service.
-//! - `PUT    /api/integrations/:id/credentials` — upsert of the
+//! - `GET    /api/integrations/{id}`           — same, single service.
+//! - `PUT    /api/integrations/{id}/credentials` — upsert of the
 //!   submitted fields. Declared fields **absent** from the body keep
 //!   their existing ciphertext rows (the DB upsert is a full replace,
 //!   so the handler re-supplies them), and an empty `fields` map is a
 //!   no-op — this is what lets the edit form save without re-typing a
 //!   Password (never echoed to the browser). CSRF-protected.
-//! - `DELETE /api/integrations/:id/credentials` — clear all fields.
+//! - `DELETE /api/integrations/{id}/credentials` — clear all fields.
 //!   CSRF-protected.
 
 use std::sync::Arc;
@@ -88,9 +88,12 @@ pub fn build_protected_credentials_router(
     };
     axum::Router::new()
         .route("/api/integrations", axum::routing::get(list_integrations))
-        .route("/api/integrations/:id", axum::routing::get(get_integration))
         .route(
-            "/api/integrations/:id/credentials",
+            "/api/integrations/{id}",
+            axum::routing::get(get_integration),
+        )
+        .route(
+            "/api/integrations/{id}/credentials",
             axum::routing::put(put_credentials).delete(delete_credentials),
         )
         .with_state(cred_state)
@@ -216,7 +219,7 @@ pub async fn list_integrations(
     Ok(Json(serde_json::json!({ "data": data })).into_response())
 }
 
-/// `GET /api/integrations/:id` — single service summary. 404 on
+/// `GET /api/integrations/{id}` — single service summary. 404 on
 /// unknown id.
 pub async fn get_integration(
     State(state): State<CredentialState>,
@@ -248,7 +251,7 @@ pub struct PutCredentialsBody {
     pub fields: std::collections::HashMap<String, String>,
 }
 
-/// `PUT /api/integrations/:id/credentials` — atomic replace of all
+/// `PUT /api/integrations/{id}/credentials` — atomic replace of all
 /// fields. CSRF-protected (the middleware enforces it for PUT).
 pub async fn put_credentials(
     State(state): State<CredentialState>,
@@ -311,7 +314,7 @@ pub async fn put_credentials(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// `DELETE /api/integrations/:id/credentials` — clear every
+/// `DELETE /api/integrations/{id}/credentials` — clear every
 /// configured field for the service. CSRF-protected.
 pub async fn delete_credentials(
     State(state): State<CredentialState>,

@@ -390,7 +390,7 @@ async fn session_binding_attaches_the_sandbox_without_a_body_pin() {
     let client = reqwest::Client::new();
 
     // Mint a chat session and attach a sandbox through the durable
-    // route (`PATCH /v1/chat/session/:sid`).
+    // route (`PATCH /v1/chat/session/{sid}`).
     let resp = client
         .post(format!("{}/v1/chat/session", h.url))
         .header(header::AUTHORIZATION, &h.bearer)

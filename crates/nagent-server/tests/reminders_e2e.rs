@@ -1,7 +1,7 @@
 //! End-to-end test for the L1 reminders / timers routes (migration
 //! `0041`): `GET /api/reminders`,
-//! `POST /api/reminders/:id/cancel`, `GET /api/timers`,
-//! `POST /api/timers/:id/cancel` — auth gating, CSRF enforcement on
+//! `POST /api/reminders/{id}/cancel`, `GET /api/timers`,
+//! `POST /api/timers/{id}/cancel` — auth gating, CSRF enforcement on
 //! the mutating verbs (cookie-authenticated; the bearer path is
 //! CSRF-exempt by design), the indistinguishable-cancel contract, and
 //! cross-user isolation (a foreign row is never leaked, never

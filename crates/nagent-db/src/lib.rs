@@ -564,7 +564,7 @@ impl UserDb {
     }
 
     /// Scoped persisted run events + artifacts (migration 0031): every per-row method filters by `user_id`
-    /// automatically, so the `/api/runs/:id/*` routes cannot read
+    /// automatically, so the `/api/runs/{id}/*` routes cannot read
     /// another user's run log.
     pub fn run_events(&self) -> run_events::ScopedRunEvents {
         run_events::RunEvents::new(&self.inner.pool).for_user(self.user_id)

@@ -1,5 +1,5 @@
 //! End-to-end tests for `POST /api/chat/link-preview` — the dedicated
-//! replacement for the removed generic `POST /v1/agents/:name/invoke`
+//! replacement for the removed generic `POST /v1/agents/{name}/invoke`
 //! route (AGENTS.md §9): auth gating, input validation, 404 when no
 //! agent registry is wired, and a happy path against a loopback
 //! fixture server.

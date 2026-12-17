@@ -6,7 +6,7 @@
 //!    and an empty list (when disabled).
 //! 2. Agents are exercised in-process (`agent.invoke(&ctx, args)`)
 //!    against loopback fixture servers — AGENTS.md §9 removed the
-//!    `POST /v1/agents/:name/invoke` route from every build, so the
+//!    `POST /v1/agents/{name}/invoke` route from every build, so the
 //!    argument-validation contract is asserted on `AgentError`
 //!    directly, not on an HTTP status.
 //! 3. `POST /v1/chat/completions` injects the agent's `tools`
@@ -1001,7 +1001,7 @@ async fn unit_convert_agent_rejects_cross_category() {
 #[cfg(feature = "wikipedia-agent")]
 async fn spawn_wikipedia_summary_fixture(body: serde_json::Value) -> String {
     let app = Router::new().route(
-        "/api/rest_v1/page/summary/:title",
+        "/api/rest_v1/page/summary/{title}",
         get(move || {
             let canned = body.clone();
             async move {
@@ -1124,7 +1124,7 @@ async fn wikipedia_agent_sends_descriptive_user_agent() {
         std::sync::Arc::new(std::sync::Mutex::new(None));
     let captured_clone = captured.clone();
     let app = Router::new().route(
-        "/api/rest_v1/page/summary/:title",
+        "/api/rest_v1/page/summary/{title}",
         get(move |req: Request| {
             let captured = captured_clone.clone();
             async move {
@@ -1194,7 +1194,7 @@ async fn wikipedia_agent_rejects_missing_title() {
 #[cfg(feature = "dictionary-agent")]
 async fn spawn_dictionary_entries_fixture(body: serde_json::Value) -> String {
     let app = Router::new().route(
-        "/api/v2/entries/en/:word",
+        "/api/v2/entries/en/{word}",
         get(move || {
             let canned = body.clone();
             async move {

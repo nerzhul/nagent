@@ -1,6 +1,6 @@
 //! Inbound webhook delivery log(migration 0024).
 //!
-//! `POST /api/webhooks/:source` is enqueue-only in v1: the handler
+//! `POST /api/webhooks/{source}` is enqueue-only in v1: the handler
 //! verifies the provider signature, dedupes on `(source, delivery_id)`
 //! via [`WebhookEvents::insert_if_absent`], maps the payload's repo to
 //! the owning user and persists one row with `status = 'pending'` —

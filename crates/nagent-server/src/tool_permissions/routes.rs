@@ -6,7 +6,7 @@
 //! - `GET /api/tool-permissions` — list the authenticated user's
 //!   permanently-allowed tools (tool name + grant date), newest
 //!   first. Powers the Settings → Tools tab.
-//! - `DELETE /api/tool-permissions/:tool_name` — revoke one grant.
+//! - `DELETE /api/tool-permissions/{tool_name}` — revoke one grant.
 //!   `ScopedToolPermissions::revoke` is filtered on `user_id`, so a
 //!   cross-user attempt returns `404` (no row exists from the
 //!   caller's perspective).
@@ -70,7 +70,7 @@ pub async fn list_tool_permissions_handler(
     Ok(Json(json!({ "data": data, "count": rows.len() })).into_response())
 }
 
-/// `DELETE /api/tool-permissions/:tool_name` — revoke one permanent
+/// `DELETE /api/tool-permissions/{tool_name}` — revoke one permanent
 /// grant. Cross-user attempts return `404` (the row is invisible to
 /// the caller) instead of leaking the existence of another user's
 /// row.
@@ -92,7 +92,7 @@ pub async fn revoke_tool_permission_handler(
         )));
     }
     let auth = state.auth.as_ref().ok_or(AuthError::Internal(
-        "/api/tool-permissions/:tool_name DELETE mounted without an auth backend".into(),
+        "/api/tool-permissions/{tool_name} DELETE mounted without an auth backend".into(),
     ))?;
     let affected = auth
         .store
@@ -127,7 +127,7 @@ pub fn build_tool_permissions_router(state: Arc<AppState>) -> Router<Arc<AppStat
     Router::new()
         .route("/api/tool-permissions", get(list_tool_permissions_handler))
         .route(
-            "/api/tool-permissions/:tool_name",
+            "/api/tool-permissions/{tool_name}",
             delete(revoke_tool_permission_handler),
         )
 }

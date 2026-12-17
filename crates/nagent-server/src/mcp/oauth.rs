@@ -3,7 +3,7 @@
 //! MCP servers that require auth advertise it through RFC 9728
 //! Protected Resource Metadata. The flow, all server-side:
 //!
-//! 1. `GET /api/auth/mcp/:name/start` (RequireAuth) — fetch the
+//! 1. `GET /api/auth/mcp/{name}/start` (RequireAuth) — fetch the
 //!    resource's `/.well-known/oauth-protected-resource` to find its
 //!    authorization server, fetch the AS metadata
 //!    (`/.well-known/oauth-authorization-server`), register a client
@@ -557,7 +557,7 @@ fn redirect_to_app(query: &str) -> Response {
         .expect("static redirect builder")
 }
 
-/// `GET /api/auth/mcp/:name/start` — discovery + DCR + 302 to the AS.
+/// `GET /api/auth/mcp/{name}/start` — discovery + DCR + 302 to the AS.
 pub async fn start_handler(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,

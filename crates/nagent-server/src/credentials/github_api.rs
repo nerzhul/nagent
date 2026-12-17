@@ -1,4 +1,4 @@
-//! `GET /api/integrations/github/prs` + `GET /api/integrations/github/prs/:owner/:repo/:number`
+//! `GET /api/integrations/github/prs` + `GET /api/integrations/github/prs/{owner}/{repo}/{number}`
 //! — the **pure-API** backing endpoints for the "PRs" dashboard tab
 //!
 //! Unlike the `github_*` chat tools, these endpoints never go
@@ -26,16 +26,16 @@
 //!   rows flagged `merged` as defense against a stale cached page.
 //!   A repo that answers 404/403 lands in `repo_errors` instead of
 //!   failing the whole list.
-//! - `GET /api/integrations/github/prs/:owner/:repo/:number` —
+//! - `GET /api/integrations/github/prs/{owner}/{repo}/{number}` —
 //!   single PR detail (diff stats + capped body) for the repo /
 //!   number pair; the repo must be configured.
-//! - `GET /api/integrations/github/prs/:owner/:repo/:number/ci?refresh=`
+//! - `GET /api/integrations/github/prs/{owner}/{repo}/{number}/ci?refresh=`
 //!   — per-PR CI status (`{state, detail, url}`) for the progressive
 //!   per-row enrichment of the dashboard's "CI status" checkbox:
 //!   reads the cached PR detail for the head SHA, then the per-SHA
 //!   check-runs (both cached), so the UI can enrich each row as the
 //!   answers arrive without reloading the list.
-//! - `GET /api/integrations/github/prs/:owner/:repo/:number/shortcut?refresh=`
+//! - `GET /api/integrations/github/prs/{owner}/{repo}/{number}/shortcut?refresh=`
 //!   — Shortcut story links of one PR: candidate story ids are
 //!   extracted from the PR title (`sc-123` / `ch123`), the head
 //!   branch name, and the comments of the Shortcut GitHub app
@@ -52,7 +52,7 @@
 //!   `GET /user/repos?visibility=all&affiliation=owner,collaborator,organization_member`),
 //!   which is what surfaces orgs with a private membership or
 //!   outside-collaborator private repos.
-//! - `GET /api/integrations/github/owners/:owner/repos` — one owner's
+//! - `GET /api/integrations/github/owners/{owner}/repos` — one owner's
 //!   repos (`pushed` desc, up to 10 pages of 100) from that same
 //!   paginated `/user/repos?visibility=all` list, filtered by
 //!   `owner.login`. Archived repos are excluded unless
@@ -694,7 +694,7 @@ pub async fn list_prs(
     }
 }
 
-/// `GET /api/integrations/github/prs/:owner/:repo/:number`
+/// `GET /api/integrations/github/prs/{owner}/{repo}/{number}`
 ///
 /// The repo is resolved to the account that can read it (persisted
 /// `repo_accounts` map, else live probing across accounts — plan
@@ -793,7 +793,7 @@ fn merge_story_candidates(
     map.into_iter().collect()
 }
 
-/// `GET /api/integrations/github/prs/:owner/:repo/:number/ci?refresh=`
+/// `GET /api/integrations/github/prs/{owner}/{repo}/{number}/ci?refresh=`
 ///
 /// Per-PR CI status for the dashboard's progressive per-row
 /// enrichment: composes the cached PR detail (head SHA) with the
@@ -852,7 +852,7 @@ pub async fn get_pr_ci(
     }
 }
 
-/// `GET /api/integrations/github/prs/:owner/:repo/:number/shortcut?refresh=`
+/// `GET /api/integrations/github/prs/{owner}/{repo}/{number}/shortcut?refresh=`
 ///
 /// Shortcut story links of one PR. Candidate story ids come from the
 /// PR title (`sc-123` / `ch123`), the head branch name, and the
@@ -1179,7 +1179,7 @@ pub async fn list_owners(
     }
 }
 
-/// `GET /api/integrations/github/owners/:owner/repos` — one
+/// `GET /api/integrations/github/owners/{owner}/repos` — one
 /// owner's repos for the picker checkbox list.
 pub async fn list_owner_repos(
     State(state): State<GithubApiState>,
@@ -1408,15 +1408,15 @@ pub fn build_github_api_router(state: Arc<crate::AppState>) -> axum::Router<Arc<
     axum::Router::new()
         .route("/api/integrations/github/prs", axum::routing::get(list_prs))
         .route(
-            "/api/integrations/github/prs/:owner/:repo/:number",
+            "/api/integrations/github/prs/{owner}/{repo}/{number}",
             axum::routing::get(get_pr),
         )
         .route(
-            "/api/integrations/github/prs/:owner/:repo/:number/ci",
+            "/api/integrations/github/prs/{owner}/{repo}/{number}/ci",
             axum::routing::get(get_pr_ci),
         )
         .route(
-            "/api/integrations/github/prs/:owner/:repo/:number/shortcut",
+            "/api/integrations/github/prs/{owner}/{repo}/{number}/shortcut",
             axum::routing::get(get_pr_shortcut),
         )
         .route(
@@ -1424,7 +1424,7 @@ pub fn build_github_api_router(state: Arc<crate::AppState>) -> axum::Router<Arc<
             axum::routing::get(list_owners),
         )
         .route(
-            "/api/integrations/github/owners/:owner/repos",
+            "/api/integrations/github/owners/{owner}/repos",
             axum::routing::get(list_owner_repos),
         )
         .with_state(api_state)

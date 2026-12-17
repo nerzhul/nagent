@@ -142,7 +142,7 @@ pub fn build_protected_auth_router(state: Arc<AppState>) -> Router<Arc<AppState>
     if state.mcp.as_ref().and_then(|m| m.oauth.as_ref()).is_some() {
         protected = protected
             .route(
-                "/api/auth/mcp/:name/start",
+                "/api/auth/mcp/{name}/start",
                 get(crate::mcp::oauth::start_handler),
             )
             .route(
