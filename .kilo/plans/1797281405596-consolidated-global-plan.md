@@ -22,6 +22,10 @@ Still 2026-12-16: P1-2 landed (HL3 run observability + HL5 checkpoint
 UI) — the P1-2 row is deleted and §2.3 reduced to HL4; and PM3 (memory
 consolidation core) landed — §3.5's PM3 is reduced to its remaining
 PM2-digest-reflection fragment and the P2-9 row to X11 + that fragment.
+Also 2026-12-17: the P2-5 quick wins landed (dead-code removal,
+katex/highlight lazy-load, descriptor-policy stage 1) and the db-marker
+question (§7-3) is resolved keep-status-quo — §4.3 / P2-5 now holds
+only the `requires_confirmation` descriptor stage 2.
 
 **Prioritization directive (operator, 2026-12-14):** the plan is
 ordered around the two product pillars — **(A) the AI dev harness** on
@@ -332,17 +336,27 @@ contract and `tests/static_assets.rs` are untouched.
 
 ### 4.3 Maintainability bundle (medium)
 
-Quick wins (not yet done): dead-code removal (27
-`#[allow(dead_code)]` sites — per-item verification; some are
-feature-matrix artifacts); katex/highlight lazy-load (needs the
-render-path re-wire — `vue-components.js:108` already degrades
-gracefully without `renderMathInElement`); descriptor-driven
-confirmation policy (split: `untrusted_output` first, then
-`requires_confirmation`; M–L).
+Landed 2026-12-17 (P2-5 quick wins; §4.3 reduced to the remaining
+fragment per the backlog convention): the
+dead-code removal (28 `#[allow(dead_code)]` sites → 2, both carrying
+explicit justification comments; the two session-scoped in-memory
+stores — `PermissionStore` / `DiscoveredTools` — now clear through
+the chat-session delete cascade instead of retaining dead entries),
+the katex/highlight lazy-load (`static/vendor-lazy.js` fetches each
+vendor on the first rendered content that needs it — math
+delimiters / code blocks — and the render paths re-decorate once the
+load settles; the eager `<script>`/`<link>` tags are gone from
+`index.html`), and descriptor policy stage 1 (`untrusted_output` is
+declared on the `agent_descriptor!` registration — `untrusted: false`
+arm — the trait impl reads `Self::DESCRIPTOR.untrusted_output`, and
+`descriptor_table_tests` locks declaration vs enforcement for every
+table agent; the manually-pushed agents keep their hand-written
+impls).
 
-Open: `db-sqlite`/`db-postgres` markers (§7-3 — the flags are empty;
-sqlx links both drivers unconditionally; delete vs make-real is the
-operator's call).
+Remaining: descriptor policy stage 2 — `requires_confirmation`
+descriptor-driven (declarative baseline on the descriptor; the
+argument-aware gates — `web_fetch`, `local_exec`, the GitHub account
+pickers — keep their trait refinement on top; S–M after stage 1).
 
 ### 4.4 Big bets (quarter-scale, deferred until the run model proves
 itself — §7-4)
@@ -366,7 +380,7 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
 | **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
-| **P2-5** | Maintainability quick wins: dead-code / katex-lazy / descriptor-policy / db-markers (§4.3) | §4 | Fewer files per knob; reviewable security policy | S–M |
+| **P2-5** | Descriptor policy stage 2: `requires_confirmation` descriptor-driven (§4.3 — dead-code / katex-lazy / db-markers landed 2026-12-17) | §4 | Reviewable security policy, continued | S–M |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
 | **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
 | **P2-8** | HL11 factory board: graph + kanban over factory tasks — lanes, DAG deps, derived status, gates + autonomy badges (§2.8) | A | Operator console for pillar A; subsumes the HL5 run list | M |
@@ -453,7 +467,18 @@ nextest.
 1. TS migration timing relative to new panels (X2/X6); Vite+SFC
    revisit trigger (> 40 components / unreadable `h()` templates).
 2. PWA (L5) and vendor-out-of-embed need sign-off.
-3. `db-sqlite`/`db-postgres` markers: real cfg-gated drivers or delete.
+3. `db-sqlite`/`db-postgres` markers — RESOLVED 2026-12-17: keep
+    the status quo (operator). The markers cfg-gate the
+    `pool.rs`/`lib.rs`/`tests.rs` surface and stay honest empty
+    flags; forwarding them to the sqlx driver features would break
+    every single-driver build until the 35 per-domain repositories
+    are cfg-gated too (ungated `Sqlite`/`Postgres` variant enums +
+    driver submodules, ~90 `AnyPool` match sites — verified: 570+
+    compile errors on `--no-default-features --features db-sqlite`).
+    That is a data-access refactor, not a quick win, and no consumer
+    builds a single driver today (`nagent-server` always uses the
+    default features). Revisit only if a slim-build requirement
+    appears.
 4. Trust-zone split: after the run model proves itself (§2.3).
 5. Cross-user/shared blueprints and schedules: out of v1 (confirm).
 6. `auto_create_draft_pr` — RESOLVED 2026-12-16: the per-task toggle
