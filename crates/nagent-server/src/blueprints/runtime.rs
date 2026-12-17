@@ -855,13 +855,21 @@ impl Runtime for ServerRuntime {
         }
         let parsed: Value = serde_json::from_str(&text)
             .map_err(|e| RuntimeError::Failed(format!("upstream llm json: {e}")))?;
-        let content = parsed
-            .pointer("/choices/0/message/content")
-            .or_else(|| parsed.pointer("/content/0/text"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
         let usage = parsed.pointer("/usage").cloned().unwrap_or(Value::Null);
+        // Empty or unrecognized content must fail loudly: reasoning
+        // models answering with structured content parts were silently
+        // read as an empty answer, and the run view then dumped the raw
+        // inputs as if they were the model's output.
+        let content = match crate::llm::response::response_assistant_text(&parsed) {
+            Some(text) if !text.trim().is_empty() => text,
+            _ => {
+                return Err(RuntimeError::Failed(format!(
+                    "the model returned no usable answer — {}; check the node's max_tokens \
+                     and reasoning level, or the provider's response format",
+                    crate::llm::response::describe_response_shape(&parsed)
+                )));
+            }
+        };
         Ok(NodeOutput {
             text: content,
             meta: json!({ "provider": resolved.provider_id, "model": model, "usage": usage }),

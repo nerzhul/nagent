@@ -228,6 +228,14 @@ story content cannot impersonate instructions. A missing or failed
 upstream renders as an empty string and records a warning in the node's
 meta.
 
+An `llm.prompt` node fails loudly when the model returns no usable
+answer (empty content or an unrecognized response shape): the error
+describes the response shape — content type, message keys, finish
+reason, usage — instead of silently yielding an empty output, and
+`on_error` applies as usual. Structured content part arrays are read
+through the shared normalizer (`nagent-llm::response`): text parts are
+concatenated, reasoning parts skipped.
+
 ## Running a blueprint
 
 Runs launch from the editor's **▶ Run** only. Run mode first shows one

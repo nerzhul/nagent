@@ -114,10 +114,8 @@ impl TaskSpawnAgent {
     ) -> Result<(String, u32), AgentError> {
         for round in 1..=MAX_SUBTASK_ROUNDS {
             let assistant = runner.complete(messages, tools).await?;
-            let content = assistant
-                .get("content")
-                .and_then(Value::as_str)
-                .unwrap_or("")
+            let content = crate::llm::response::message_text(&assistant)
+                .unwrap_or_default()
                 .trim()
                 .to_string();
             let tool_calls = assistant

@@ -270,10 +270,14 @@ const runModule = (function () {
       const o = outputs[node.id];
       if (o && o.text) parts.push({ node, text: o.text, format: (node.config && node.config.format) || "markdown" });
     }
-    if (parts.length === 0) {
+    if (parts.length === 0 && outs.length === 0) {
       for (const [id, o] of Object.entries(outputs)) {
         if (o && o.text) parts.push({ node: { id, name: id, config: { format: "markdown" } }, text: o.text, format: "markdown" });
       }
+    }
+    let warningsText = result.warnings && result.warnings.length ? result.warnings.join("; ") : "";
+    if (parts.length === 0 && outs.length > 0) {
+      warningsText = (warningsText ? `${warningsText}; ` : "") + "The output node(s) produced no text — check the run steps for node errors.";
     }
     lastOutputText = parts.map((p) => p.text).join("\n\n---\n\n");
     const viewParts = parts.map((p) => ({
@@ -282,14 +286,11 @@ const runModule = (function () {
       text: p.text,
       html: p.format === "markdown" ? renderMarkdown(p.text) : null,
     }));
-    runView.showResult(
-      viewParts,
-      result.warnings && result.warnings.length ? result.warnings.join("; ") : "",
-    );
+    runView.showResult(viewParts, warningsText);
     setStep("__run__", "run", "done", "finished");
     mirrorTaskRun("result", {
       text: lastOutputText,
-      warnings: result.warnings && result.warnings.length ? result.warnings.join("; ") : "",
+      warnings: warningsText,
     });
   }
 

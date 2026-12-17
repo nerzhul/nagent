@@ -358,15 +358,14 @@ async fn summarize_history(
         return None;
     }
     let parsed: Value = resp.json().await.ok()?;
-    let text = parsed
-        .get("choices")?
-        .as_array()?
-        .first()?
-        .get("message")?
-        .get("content")?
-        .as_str()?
-        .trim()
-        .to_string();
+    let Some(text) = crate::llm::response::response_assistant_text(&parsed) else {
+        tracing::warn!(
+            shape = %crate::llm::response::describe_response_shape(&parsed),
+            "compaction summarizer: unrecognized upstream response shape"
+        );
+        return None;
+    };
+    let text = text.trim().to_string();
     if text.is_empty() { None } else { Some(text) }
 }
 

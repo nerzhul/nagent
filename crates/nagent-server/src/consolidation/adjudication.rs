@@ -133,10 +133,13 @@ impl LlmAdjudicator {
             return None;
         }
         let parsed: Value = resp.json().await.ok()?;
-        let content = parsed
-            .pointer("/choices/0/message/content")
-            .or_else(|| parsed.pointer("/content/0/text"))
-            .and_then(Value::as_str)?;
+        let Some(content) = crate::llm::response::response_assistant_text(&parsed) else {
+            tracing::warn!(
+                shape = %crate::llm::response::describe_response_shape(&parsed),
+                "consolidation adjudication: unrecognized upstream response shape"
+            );
+            return None;
+        };
         let content = content.trim();
         if content.is_empty() {
             None

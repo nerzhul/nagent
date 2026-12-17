@@ -42,7 +42,9 @@
 //! DB-backed provider catalog routes) and `resolve` (the vault/state
 //! resolution glue), plus `prompt`'s five coupled builders.
 
-pub use nagent_llm::{anthropic, capabilities, client, context_window, privacy, provider};
+pub use nagent_llm::{
+    anthropic, capabilities, client, context_window, privacy, provider, response,
+};
 /// Persisted compaction summaries (migration 0042) + the L7 server-side conversation rebuild the
 /// summaries feed.
 pub mod compaction;

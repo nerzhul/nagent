@@ -3420,3 +3420,26 @@ async fn settings_llm_offers_the_subtask_model_preference() {
         "preferences.js must round-trip the subtask_model preference to the server"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_result_never_dumps_raw_inputs_when_output_nodes_exist() {
+    // An empty output node used to trigger a fallback that listed every
+    // node's raw output with its name as the label — the user read the
+    // input dumps as the model's answer. The raw dump is now only for
+    // blueprints that declare no output.text node at all.
+    let base = serve_once().await;
+    let run = reqwest::get(format!("{base}/static/blueprint-run.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        run.contains("parts.length === 0 && outs.length === 0"),
+        "blueprint-run.js must only fall back to the raw per-node dump when the blueprint declares no output.text node"
+    );
+    assert!(
+        run.contains("The output node(s) produced no text"),
+        "blueprint-run.js must surface an explicit note when output nodes exist but produced no text"
+    );
+}

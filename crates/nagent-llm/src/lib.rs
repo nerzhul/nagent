@@ -26,6 +26,10 @@
 //!   TOML/env *loading* side and re-exports these types.
 //! - [`provider`] — the shared helpers + the exhaustive per-provider
 //!   dispatch for request-body adaptation (`adapt_request_body`).
+//! - [`response`] — response-side normalization for non-streaming
+//!   completions: the single place that extracts the visible assistant
+//!   text across content shapes (string, typed parts arrays, Anthropic
+//!   top-level content), plus the shape diagnostics loud failures report.
 //! - [`capabilities`] — discovered per-model cards (`/v1/models`)
 //!   plus the in-memory TTL registry the wire rules and the UI
 //!   resolve discovered-first.
@@ -62,6 +66,7 @@ pub mod openai;
 pub mod privacy;
 pub mod prompt;
 pub mod provider;
+pub mod response;
 pub mod sse;
 
 pub use config::{

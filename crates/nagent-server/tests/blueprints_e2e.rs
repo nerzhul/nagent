@@ -970,14 +970,19 @@ async fn run_with_failing_llm_node_persists_failed() {
 /// A capturing OpenAI-compatible upstream for blueprint LLM nodes:
 /// records the last request body and answers a minimal non-streaming
 /// chat completion.
-async fn spawn_llm_upstream() -> (String, Arc<tokio::sync::Mutex<Option<serde_json::Value>>>) {
+async fn spawn_llm_upstream(
+    response: serde_json::Value,
+) -> (String, Arc<tokio::sync::Mutex<Option<serde_json::Value>>>) {
     let on_body = Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
+    let response = std::sync::Arc::new(response);
     let app = axum::Router::new().route(
         "/v1/chat/completions",
         axum::routing::post({
             let on_body = Arc::clone(&on_body);
+            let response = std::sync::Arc::clone(&response);
             move |req_body: axum::body::Bytes| {
                 let on_body = Arc::clone(&on_body);
+                let response = std::sync::Arc::clone(&response);
                 async move {
                     *on_body.lock().await =
                         Some(serde_json::from_slice(&req_body).unwrap_or(serde_json::Value::Null));
@@ -987,8 +992,7 @@ async fn spawn_llm_upstream() -> (String, Arc<tokio::sync::Mutex<Option<serde_js
                             axum::http::header::CONTENT_TYPE,
                             axum::http::HeaderValue::from_static("application/json"),
                         )],
-                        serde_json::json!({ "choices": [{ "message": { "content": "hi" } }] })
-                            .to_string(),
+                        response.to_string(),
                     )
                 }
             }
@@ -1006,7 +1010,9 @@ async fn spawn_llm_upstream() -> (String, Arc<tokio::sync::Mutex<Option<serde_js
 
 #[tokio::test]
 async fn llm_node_reasoning_level_reaches_the_upstream() {
-    let (upstream_url, on_body) = spawn_llm_upstream().await;
+    let (upstream_url, on_body) =
+        spawn_llm_upstream(serde_json::json!({ "choices": [{ "message": { "content": "hi" } }] }))
+            .await;
     let (h, _store, _user) = boot_ex_llm("bp_reasoning", None, Some(upstream_url)).await;
 
     let mut graph = llm_graph();
@@ -1048,6 +1054,93 @@ async fn llm_node_reasoning_level_reaches_the_upstream() {
         captured.get("reasoning").is_none(),
         "the adapter consumes reasoning.level before the request leaves"
     );
+}
+
+#[tokio::test]
+async fn llm_node_reads_structured_content_parts() {
+    let (upstream_url, _on_body) = spawn_llm_upstream(serde_json::json!({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": [
+                    { "type": "reasoning", "text": "let me think…" },
+                    { "type": "text", "text": "Structured brief" }
+                ]
+            },
+            "finish_reason": "stop"
+        }],
+        "usage": { "prompt_tokens": 10, "completion_tokens": 20 }
+    }))
+    .await;
+    let (h, _store, _user) = boot_ex_llm("bp_parts", None, Some(upstream_url)).await;
+
+    let mut graph = llm_graph();
+    graph["nodes"][1]["config"]["model"] = serde_json::json!("internal/qwen3:32b");
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("parts", graph)),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, raw) = call_raw(
+        &h,
+        "POST",
+        "/api/blueprints/parts/run",
+        Some(serde_json::json!({})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(raw.contains("event: run_finished"), "{raw}");
+    assert!(raw.contains("Structured brief"), "{raw}");
+    assert!(!raw.contains("let me think"), "{raw}");
+}
+
+#[tokio::test]
+async fn llm_node_empty_answer_fails_loud_with_shape_diagnostics() {
+    let (upstream_url, _on_body) = spawn_llm_upstream(serde_json::json!({
+        "choices": [{
+            "message": { "role": "assistant", "content": "" },
+            "finish_reason": "stop"
+        }],
+        "usage": {
+            "prompt_tokens": 2397,
+            "completion_tokens": 2010,
+            "completion_tokens_details": { "reasoning_tokens": 1591 }
+        }
+    }))
+    .await;
+    let (h, _store, _user) = boot_ex_llm("bp_empty", None, Some(upstream_url)).await;
+
+    let mut graph = llm_graph();
+    graph["nodes"][1]["config"]["model"] = serde_json::json!("internal/qwen3:32b");
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("empty", graph)),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, raw) = call_raw(
+        &h,
+        "POST",
+        "/api/blueprints/empty/run",
+        Some(serde_json::json!({})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(raw.contains("event: run_failed"), "{raw}");
+    assert!(raw.contains("no usable answer"), "{raw}");
+    assert!(raw.contains("finish_reason=stop"), "{raw}");
+    assert!(raw.contains("reasoning=1591"), "{raw}");
 }
 
 #[tokio::test]
