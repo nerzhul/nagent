@@ -205,12 +205,23 @@ impl ImapClient {
                 AgentError::AgentFailed(format!("IMAP set_write_timeout to {host_owned}: {e}"))
             })?;
 
+            // rustls deprecated the ring provider in 0.23.48 ("no support
+            // for post-quantum algorithms") and `ClientConfig::builder()`
+            // in 0.23.49. This workspace is ring-only (webauthn-rs,
+            // hyper-rustls `ring`; aws-lc-rs deliberately absent), so the
+            // allow keeps the pre-bump backend; revisit if a PQ-capable
+            // provider lands graph-wide.
+            #[allow(deprecated)]
             let tls_config = Arc::new(
-                ClientConfig::builder()
-                    .with_root_certificates(rustls::RootCertStore::from_iter(
-                        webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
-                    ))
-                    .with_no_client_auth(),
+                ClientConfig::builder_with_provider(Arc::new(
+                    rustls::crypto::ring::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .map_err(|e| AgentError::AgentFailed(format!("IMAP TLS protocol versions: {e}")))?
+                .with_root_certificates(rustls::RootCertStore::from_iter(
+                    webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+                ))
+                .with_no_client_auth(),
             );
 
             let client = match tls_mode {

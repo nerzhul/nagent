@@ -163,7 +163,7 @@ impl SmtpClient {
             Option<SmtpTransport<SmtpStreamInner>>,
         ) = match tls_mode {
             SmtpTlsMode::Implicit => {
-                let tls_stream = tls_connector()
+                let tls_stream = tls_connector()?
                     .connect(
                         ServerName::try_from(host_owned.clone()).map_err(|e| {
                             AgentError::AgentFailed(format!("SMTP TLS server name: {e}"))
@@ -214,7 +214,7 @@ impl SmtpClient {
                         ));
                     }
                 };
-                let tls_stream = tls_connector()
+                let tls_stream = tls_connector()?
                     .connect(
                         ServerName::try_from(host_owned.clone()).map_err(|e| {
                             AgentError::AgentFailed(format!("SMTP TLS server name: {e}"))
@@ -350,13 +350,22 @@ impl tokio::io::AsyncWrite for SmtpStreamInner {
 /// connection. The `imap` crate pulls the same bundle for
 /// its TLS connector, so the operator only pays for one
 /// CA load.
-fn tls_connector() -> TlsConnector {
-    let config = ClientConfig::builder()
-        .with_root_certificates(rustls::RootCertStore::from_iter(
-            webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
-        ))
-        .with_no_client_auth();
-    TlsConnector::from(Arc::new(config))
+fn tls_connector() -> Result<TlsConnector, AgentError> {
+    // rustls deprecated the ring provider in 0.23.48 ("no support for
+    // post-quantum algorithms") and `ClientConfig::builder()` in 0.23.49.
+    // This workspace is ring-only (webauthn-rs, hyper-rustls `ring`;
+    // aws-lc-rs deliberately absent), so the allow keeps the pre-bump
+    // backend; revisit if a PQ-capable provider lands graph-wide.
+    #[allow(deprecated)]
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| AgentError::AgentFailed(format!("SMTP TLS protocol versions: {e}")))?
+            .with_root_certificates(rustls::RootCertStore::from_iter(
+                webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+            ))
+            .with_no_client_auth();
+    Ok(TlsConnector::from(Arc::new(config)))
 }
 
 // High-level send / probe helpers. The `SmtpTransport`
