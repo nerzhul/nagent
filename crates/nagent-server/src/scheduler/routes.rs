@@ -2,6 +2,9 @@
 //!
 //! - `GET /api/schedules` — every schedule of the caller, joined with
 //!   its task name
+//! - `GET /api/schedules/digests` — every schedule joined with the
+//!   digest of its task blueprint's latest run (the read model behind
+//!   the Scheduled menu view)
 //! - `GET /api/tasks/{name}/schedule` — the schedule bound to one task
 //!   (404 when none)
 //! - `PUT /api/tasks/{name}/schedule` — create-or-replace the schedule
@@ -34,7 +37,9 @@ use crate::AppState;
 use crate::auth::error::AuthError;
 use crate::auth::middleware::check_csrf;
 use crate::auth::session::AuthUser;
-use crate::blueprints::routes::{parse_and_validate_graph, record_audit};
+use crate::blueprints::routes::{
+    MAX_REPORT_CHAT_BYTES, parse_and_validate_graph, record_audit, run_digest_text,
+};
 use crate::scheduler::SchedulerState;
 use crate::scheduler::supervisor::launch_task_run;
 
@@ -195,6 +200,76 @@ pub async fn list_schedules_handler(
             schedule_to_json(s, name)
         })
         .collect();
+    let count = data.len();
+    Ok(Json(json!({ "data": data, "count": count })).into_response())
+}
+
+/// `GET /api/schedules/digests`: every schedule of the caller joined
+/// with the digest of its task blueprint's latest run (any source) —
+/// the read model behind the Scheduled menu view. The digest text is
+/// the same [`run_digest_text`] `deliver_chat_report` posts to chat,
+/// so the view and the chat report cannot drift. Schedules whose task
+/// or blueprint is gone are skipped; a blueprint that never ran yields
+/// an empty digest and a null `run_id`.
+pub async fn list_schedule_digests_handler(
+    State(state): State<Arc<AppState>>,
+    AxumExtension(user): AxumExtension<AuthUser>,
+) -> Result<Response, AuthError> {
+    let store = auth_store(&state)?;
+    let scoped = store.for_user(user.id);
+    let schedules = scoped.schedules().list().await.map_err(AuthError::from)?;
+    let tasks = scoped.tasks().list().await.map_err(AuthError::from)?;
+    let blueprints = scoped.blueprints().list().await.map_err(AuthError::from)?;
+    let mut data = Vec::with_capacity(schedules.len());
+    for s in &schedules {
+        let Some(task) = tasks.iter().find(|t| t.id == s.task_id) else {
+            continue;
+        };
+        let Some(bp) = blueprints.iter().find(|b| b.id == task.blueprint_id) else {
+            continue;
+        };
+        let graph = serde_json::from_str::<nagent_blueprints::Graph>(&bp.graph).ok();
+        let latest = scoped
+            .blueprints()
+            .list_runs(bp.id, 1)
+            .await
+            .map_err(AuthError::from)?
+            .into_iter()
+            .next();
+        let (run_id, status, finished_at, digest) = match (&latest, &graph) {
+            (Some(run), Some(g)) => {
+                let mut digest =
+                    run_digest_text(g, &run.status, run.result.as_deref(), run.error.as_deref());
+                if digest.len() > MAX_REPORT_CHAT_BYTES {
+                    let mut cut = MAX_REPORT_CHAT_BYTES;
+                    while !digest.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    digest.truncate(cut);
+                    digest.push_str("\n\n… (truncated)");
+                }
+                (
+                    Some(run.id.to_string()),
+                    Some(run.status.clone()),
+                    run.finished_at.map(|t| t.to_rfc3339()),
+                    digest,
+                )
+            }
+            _ => (None, None, None, String::new()),
+        };
+        data.push(json!({
+            "task": task.name,
+            "blueprint": bp.name,
+            "cron": s.cron,
+            "enabled": s.enabled,
+            "next_run_at": s.next_run_at.to_rfc3339(),
+            "last_run_at": s.last_run_at.map(|t| t.to_rfc3339()),
+            "run_id": run_id,
+            "status": status,
+            "finished_at": finished_at,
+            "digest": digest,
+        }));
+    }
     let count = data.len();
     Ok(Json(json!({ "data": data, "count": count })).into_response())
 }
@@ -415,6 +490,7 @@ pub fn build_scheduler_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let _ = state;
     Router::new()
         .route("/api/schedules", get(list_schedules_handler))
+        .route("/api/schedules/digests", get(list_schedule_digests_handler))
         .route(
             "/api/tasks/{name}/schedule",
             get(get_schedule_handler)

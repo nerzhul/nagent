@@ -17,7 +17,7 @@ visitors never see the chat/voice controls at all — see §8.
 
 ## 1. Top-level structure
 
-### 1.1 Modes (Welcome / Transcript / Discussion / Tasks / Blueprints / Settings / Stories / PRs / Sandboxes)
+### 1.1 Modes (Welcome / Transcript / Discussion / Scheduled / Stories / PRs / Tasks / Blueprints / Sandboxes / Settings)
 
 - A `role="tablist"` toggle in the sidebar switches between the views
   (`#mode-welcome-btn`, `#mode-transcript-btn`, `#mode-discussion-btn`, …).
@@ -205,6 +205,49 @@ or `AudioCapture` — only the DOM anchor changes.
   task list shows a `sandbox: <name>` badge for attached tasks. At
   run time the sandbox is resolved with precedence task > chat
   session > none.
+
+### 1.4a Scheduled tab (latest digest of each scheduled task)
+
+- A mode, **Scheduled** (`#mode-scheduled-btn` / `#view-scheduled`,
+  i18n `mode.scheduled` — « Planifiées » in French), sits between
+  Discussion and Stories in `#mode-toggle` (Sandboxes sits after
+  Blueprints). It is **hidden unless the caller
+  has at least one schedule**: `static/scheduled-view.js` fetches
+  `GET /api/schedules/digests` on shell mount and calls
+  `mode.setScheduledEnabled(count > 0)`, the same visibility gate
+  Stories/PRs/Sandboxes use.
+- The button carries a caret (`#scheduled-caret`) that expands a
+  sidebar list of the scheduled task names (`#sidebar-scheduled` /
+  `#scheduled-tasks`, reusing the chat-session list styles and the
+  `.sidebar-chats` indent/border treatment), mirroring the Discussion →
+  chats pattern. The list is **closed by default** and purely manual:
+  nothing opens or closes it automatically, and it never closes the
+  chat list; the toggle is persisted in `localStorage` under
+  `nagent.sidebar.scheduledOpen`. A task name is highlighted only
+  while the Scheduled mode is active, so the menu never looks like two
+  modes at once; symmetrically, the active chat session is highlighted
+  only in Discussion mode (see §4.1). Clicking a name selects the task
+  (persisted in `localStorage` under `nagent.scheduled.task`) and
+  opens the mode.
+- The view itself only reads digests: a picker row of the scheduled
+  tasks (with a « paused » hint for disabled schedules) and, for the
+  selected task, its cron / next run, a status pill and the **latest
+  digest** — the `output.*` nodes' text of the task blueprint's most
+  recent run (any source), rendered as markdown, plus an "Open run"
+  button that opens the existing run drawer
+  (`blueprintRun.viewRun(blueprint, run_id)`).
+- Backend: `GET /api/schedules/digests` (`scheduler/routes.rs`)
+  joins every schedule with its task, blueprint and latest run; the
+  digest text comes from `run_digest_text` (`blueprints/routes.rs`),
+  the same extraction `deliver_chat_report` posts to chat, capped at
+  `MAX_REPORT_CHAT_BYTES` — the view and the chat report cannot
+  drift. Schedules whose task or blueprint is gone are skipped; a
+  blueprint that never ran yields an empty digest and a null `run_id`.
+- Refresh triggers: shell mount, entering the mode (`modechange`),
+  schedule edits from the Tasks tab (`nagent:schedules-changed`
+  dispatched by `tasks-view.js` on schedule save/delete/run-now), the
+  server-push `schedule_report` event (`nagent:schedule-report`
+  dispatched by `chat/activity.js`), and the manual Refresh button.
 
 ### 1.4b Sandboxes tab (per-user dev sandboxes)
 
@@ -584,6 +627,9 @@ width instead of losing a fixed 260px rail on every screen.
   hidden only when the sidebar is collapsed to its 56px icon rail.
   Clicking a session (or New chat) from another mode navigates to
   Discussion first (`ensureDiscussionMode` in `chat/sessions.js`).
+  The active session is highlighted only while the Discussion mode is
+  active (`currentMode` gate in `app-sidebar.js` + the `index.html`
+  bindings) — symmetric to the Scheduled list highlight.
 - `#chat-new-session` button to start a fresh conversation.
 - `#chat-sessions` renders the in-memory session list sorted by
   `updatedAt` desc; each item supports **delete** (trash icon revealed on

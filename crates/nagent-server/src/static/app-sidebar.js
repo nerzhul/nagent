@@ -5,6 +5,11 @@ import { getActiveId, loadSessions, sortedSessions, getSessionListSnapshot, sess
 import { setThemeMode } from "/static/theme.js";
 import { mode } from "/static/mode.js";
 
+const currentMode = ref(mode.current());
+document.addEventListener("modechange", (e) => {
+  currentMode.value = (e.detail && e.detail.mode) || mode.current();
+});
+
 let currentLoadBadges = null;
 const refreshBadges = () => currentLoadBadges?.();
 window.addEventListener("hashchange", refreshBadges);
@@ -292,6 +297,7 @@ const AppSidebar = {
       toggle,
       chatsOpen,
       toggleChats,
+      currentMode,
       sessions,
       sessionSearch,
       activeSessions,

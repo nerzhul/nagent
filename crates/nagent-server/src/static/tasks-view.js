@@ -239,6 +239,7 @@ const TasksView = {
         closeSchedule();
         await loadAll(true);
         setStatus(`Schedule saved for /${name}.`, "ok");
+        document.dispatchEvent(new CustomEvent("nagent:schedules-changed"));
       } catch (err) {
         schedError.value = err.data?.error || err.message;
       }
@@ -255,6 +256,7 @@ const TasksView = {
         closeSchedule();
         await loadAll(true);
         setStatus(`Schedule removed from /${name}.`, "ok");
+        document.dispatchEvent(new CustomEvent("nagent:schedules-changed"));
       } catch (err) {
         schedError.value = err.data?.error || err.message;
       }
@@ -266,6 +268,7 @@ const TasksView = {
       try {
         const body = await api.post(`${LIST_PATH}/${encodeURIComponent(schedTask.value.name)}/schedule/run-now`, {});
         setStatus(`Run started for /${schedTask.value.name} (id ${body?.run_id || "?"}).`, "ok");
+        document.dispatchEvent(new CustomEvent("nagent:schedules-changed"));
         setTimeout(() => loadRuns(), 1500);
       } catch (err) {
         schedError.value = err.status === 429

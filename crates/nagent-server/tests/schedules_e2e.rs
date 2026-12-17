@@ -923,3 +923,63 @@ async fn scheduled_report_broadcasts_schedule_report_event() {
     assert_eq!(msg.model.as_deref(), Some("blueprint:brief"));
     assert!(msg.content.contains("Scheduled run `brief`"));
 }
+
+#[tokio::test]
+async fn schedule_digests_expose_the_latest_run_digest() {
+    let h = boot("bp_digests").await;
+    make_task(&h, "brief", "daily").await;
+    let (status, body) = put_schedule(&h, "daily", "0 7 * * *").await;
+    assert!(status.is_success(), "put schedule: {body}");
+
+    // No run yet: the schedule is listed with an empty digest.
+    let (status, body) = call(&h, "GET", "/api/schedules/digests", None, Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["count"], serde_json::json!(1));
+    assert_eq!(body["data"][0]["task"], serde_json::json!("daily"));
+    assert_eq!(body["data"][0]["blueprint"], serde_json::json!("brief"));
+    assert!(body["data"][0]["run_id"].is_null(), "{body}");
+    assert_eq!(body["data"][0]["digest"], serde_json::json!(""));
+
+    // A finished run of the blueprint feeds the digest (any source).
+    let scoped = h.store.for_user(h.user_id);
+    let bp = scoped
+        .blueprints()
+        .get("brief")
+        .await
+        .expect("get blueprint")
+        .expect("blueprint row");
+    let run = scoped
+        .blueprints()
+        .start_run(nagent_db::NewBlueprintRun {
+            blueprint_id: bp.id,
+            inputs: "{}".into(),
+            source: "manual".into(),
+            schedule_id: None,
+            webhook_event_id: None,
+            sandbox_id: None,
+        })
+        .await
+        .expect("start run");
+    let result = serde_json::json!({
+        "outputs": { "o1": { "text": "the daily digest", "meta": {} } },
+        "warnings": []
+    })
+    .to_string();
+    scoped
+        .blueprints()
+        .finish_run(run.id, "ok", Some(&result), None)
+        .await
+        .expect("finish run");
+
+    let (status, body) = call(&h, "GET", "/api/schedules/digests", None, Some(&h.bearer)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["data"][0]["run_id"],
+        serde_json::json!(run.id.to_string())
+    );
+    assert_eq!(body["data"][0]["status"], serde_json::json!("ok"));
+    assert_eq!(
+        body["data"][0]["digest"],
+        serde_json::json!("the daily digest")
+    );
+}

@@ -3443,3 +3443,102 @@ async fn run_result_never_dumps_raw_inputs_when_output_nodes_exist() {
         "blueprint-run.js must surface an explicit note when output nodes exist but produced no text"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scheduled_menu_lists_digests_only_when_schedules_exist() {
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("id=\"mode-scheduled-btn\""),
+        "index.html must carry the Scheduled mode button"
+    );
+    assert!(
+        html.contains("data-mode=\"scheduled\"") && html.contains("id=\"view-scheduled\""),
+        "index.html must wire the Scheduled mode to its view"
+    );
+    assert!(
+        html.contains("id=\"sidebar-scheduled\"") && html.contains("id=\"scheduled-tasks\""),
+        "index.html must carry the sidebar list container for scheduled tasks"
+    );
+    let pos = |needle: &str| html.find(needle).expect("menu entry present");
+    assert!(
+        pos("data-mode=\"scheduled\"") < pos("data-mode=\"stories\""),
+        "the Scheduled entry must sit before Stories in the menu"
+    );
+    assert!(
+        pos("data-mode=\"blueprints\"") < pos("data-mode=\"sandboxes\""),
+        "Sandboxes must sit after Blueprints in the menu"
+    );
+    let mode_js = reqwest::get(format!("{base}/static/mode.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        mode_js.contains("\"scheduled\"") && mode_js.contains("setScheduledEnabled"),
+        "mode.js must register the scheduled mode and its visibility gate"
+    );
+    let view = reqwest::get(format!("{base}/static/scheduled-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        view.contains("/api/schedules/digests"),
+        "scheduled-view.js must read the digests endpoint"
+    );
+    assert!(
+        view.contains("setScheduledEnabled"),
+        "scheduled-view.js must hide the menu entry when no schedule exists"
+    );
+    assert!(
+        view.contains("mode.current() === \"scheduled\""),
+        "scheduled-view.js must only highlight a task while the Scheduled mode is active"
+    );
+    assert!(
+        !view.contains("closeChats") && !view.contains("nagentSidebar"),
+        "scheduled-view.js must never close the chat list (user-vetoed accordion)"
+    );
+    let css = reqwest::get(format!("{base}/static/style.css"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        css.contains(".sidebar-scheduled[hidden]"),
+        "style.css must let the hidden attribute win over the sidebar list's display rule"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_highlight_only_in_discussion_mode() {
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("currentMode === 'discussion'"),
+        "index.html must only highlight the active chat while the Discussion mode is active"
+    );
+    let sidebar = reqwest::get(format!("{base}/static/app-sidebar.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        sidebar.contains("modechange") && sidebar.contains("currentMode"),
+        "app-sidebar.js must track the active mode for the chat highlight"
+    );
+}

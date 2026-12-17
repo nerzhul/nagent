@@ -825,6 +825,7 @@ select, input[type="checkbox"] {
 #view-transcript[hidden],
 #view-discussion[hidden],
 #view-tasks[hidden],
+#view-scheduled[hidden],
 #view-blueprints[hidden],
 #view-settings[hidden],
 #view-stories[hidden],
@@ -3968,14 +3969,16 @@ select, input[type="checkbox"] {
   #app-sidebar .subtitle { display: none; }
   #mode-toggle { flex-direction: row; flex: 1 1 auto; }
   #mode-toggle > button { flex: 1 1 0; width: auto; border-radius: 6px; }
-  .sidebar-chats {
+  .sidebar-chats,
+  .sidebar-scheduled {
     flex: 0 0 100%;
     max-height: 30vh;
     overflow-y: auto;
     margin: 0.25rem 0 0.5rem;
     padding: 0.15rem 0 0.15rem 0.7rem;
   }
-  #app-sidebar.sidebar-collapsed .sidebar-chats { display: flex; }
+  #app-sidebar.sidebar-collapsed .sidebar-chats,
+  #app-sidebar.sidebar-collapsed .sidebar-scheduled { display: flex; }
   .sidebar-foot {
     margin: 0;
     padding: 0 0.6rem;
@@ -10207,4 +10210,65 @@ select {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.sidebar-scheduled {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 0.35rem 0.75rem;
+  padding: 0.15rem 0 0.15rem 0.7rem;
+  border-left: 1px solid var(--border);
+}
+
+#app-sidebar.sidebar-collapsed .sidebar-scheduled {
+  display: none;
+}
+
+.scheduled-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.scheduled-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scheduled-chip--active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.scheduled-digest {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.scheduled-digest-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.scheduled-digest-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.scheduled-digest-actions {
+  margin-top: 12px;
+  display: flex;
+  gap: 8px;
+}
+
+.sidebar-scheduled[hidden],
+#app-sidebar .sidebar-scheduled[hidden] {
+  display: none;
 }

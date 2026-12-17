@@ -103,6 +103,7 @@ function handleScheduleReport(evt) {
     });
   }
   document.dispatchEvent(new CustomEvent("nagent:activity-changed"));
+  document.dispatchEvent(new CustomEvent("nagent:schedule-report", { detail: evt }));
 }
 
 function handleSpecStage(evt) {

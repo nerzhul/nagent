@@ -972,18 +972,20 @@ pub(crate) async fn execute_run(
 /// Cap on the chat message body posted by [`deliver_chat_report`].
 /// The run result is already capped by `max_run_result_bytes`; this is
 /// a second, smaller cap so a digest stays readable in the chat UI.
-const MAX_REPORT_CHAT_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_REPORT_CHAT_BYTES: usize = 16 * 1024;
 
 /// Build the chat message body for a finished scheduled run: a header
 /// naming the task + run, then the `output.*` node texts (or the error
 /// on failure), truncated on a char boundary.
-fn report_body(
+/// The digest text of a run: the `output.*` nodes' texts in graph
+/// order, joined the way the run view joins them. Shared by
+/// [`report_body`] (chat delivery) and the schedules digests endpoint
+/// so the two surfaces cannot drift. Uncapped — callers cap.
+pub(crate) fn run_digest_text(
     graph: &Graph,
     status: &str,
     result_json: Option<&str>,
     error: Option<&str>,
-    task_name: &str,
-    run_id: uuid::Uuid,
 ) -> String {
     let mut body = String::new();
     if status == "ok" {
@@ -1011,9 +1013,21 @@ fn report_body(
         }
     } else {
         // Run errors are agent/LLM messages already redacted upstream
-        // (AGENTS.md §6); cap anyway.
+        // (AGENTS.md §6); callers cap.
         body = format!("run failed: {}", error.unwrap_or("unknown error"));
     }
+    body
+}
+
+fn report_body(
+    graph: &Graph,
+    status: &str,
+    result_json: Option<&str>,
+    error: Option<&str>,
+    task_name: &str,
+    run_id: uuid::Uuid,
+) -> String {
+    let body = run_digest_text(graph, status, result_json, error);
     let mut out = format!("**Scheduled run `{task_name}`** (run `{run_id}`)\n\n{body}");
     if out.len() > MAX_REPORT_CHAT_BYTES {
         let mut cut = MAX_REPORT_CHAT_BYTES;
