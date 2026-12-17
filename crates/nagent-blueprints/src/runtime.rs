@@ -24,6 +24,9 @@ pub struct LlmRequest {
     pub user: String,
     pub temperature: Option<f64>,
     pub max_tokens: Option<u32>,
+    /// Client-facing reasoning level; `auto` and unknown values are
+    /// dropped by the wire adapter (fail-open, like the chat client).
+    pub reasoning_level: Option<String>,
 }
 
 #[derive(Debug, Clone)]

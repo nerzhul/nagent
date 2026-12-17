@@ -816,6 +816,13 @@ impl Runtime for ServerRuntime {
         if let Some(m) = req.max_tokens {
             body["max_tokens"] = json!(m);
         }
+        // Set before the adapter on purpose: the adapter consumes
+        // `reasoning.level` (maps it onto the provider's knob, drops
+        // `auto`/unknown levels fail-open) — same contract as the chat
+        // client's request body.
+        if let Some(level) = &req.reasoning_level {
+            body["reasoning"] = json!({ "level": level });
+        }
         crate::llm::provider::adapt_request_body(&mut body, &cfg);
 
         let resp = crate::llm::send::chat_request(&llm.client.http, &cfg, &body)

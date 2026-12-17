@@ -2797,6 +2797,52 @@ async fn reasoning_submenu_feeds_the_request_body() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn blueprint_model_combo_shares_the_reasoning_submenu() {
+    // Operator directive 2026-12-17: ONE model selector component for
+    // chat and blueprints — the chat implementation is the reference.
+    // The blueprint inspector wires the same ModelCombo with the
+    // reasoning level as a controlled prop (node cfg `reasoning_level`)
+    // instead of the chat's per-model localStorage preference.
+    let base = serve_once().await;
+    let view = reqwest::get(format!("{base}/static/blueprint-editor-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        view.contains("reasoning-levels") && view.contains("reasoning-change"),
+        "blueprint-editor-view.js must wire the shared ModelCombo's \
+         controlled reasoning mode (reasoning-levels prop + \
+         reasoning-change emit) — the blueprint selector diverging from \
+         the chat selector is the bug this guard prevents"
+    );
+    let editor = reqwest::get(format!("{base}/static/blueprint-editor.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        editor.contains("reasoning_level"),
+        "blueprint-editor.js must carry the node's reasoning_level cfg \
+         into the model field — the level has to persist with the node"
+    );
+    let combo = reqwest::get(format!("{base}/static/chat-model-combo.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        combo.contains("reasoningLevels") && combo.contains("reasoning-change"),
+        "chat-model-combo.js must keep the controlled reasoning mode \
+         (reasoningLevels prop + reasoning-change emit) alongside the \
+         chat's preference-backed mode"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn temperature_locked_error_surfaces_a_typed_card() {
     // Plan 1797532119304 §4.4: the Mistral 3051 (temperature locked by
     // reasoning_effort) 400 is typed server-side as

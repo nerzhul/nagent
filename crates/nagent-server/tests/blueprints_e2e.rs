@@ -51,6 +51,14 @@ async fn boot_ex(
     tag: &str,
     extra: Option<(nagent_server::agents::AgentRegistry, Vec<String>)>,
 ) -> (Harness, nagent_db::Db, Uuid) {
+    boot_ex_llm(tag, extra, None).await
+}
+
+async fn boot_ex_llm(
+    tag: &str,
+    extra: Option<(nagent_server::agents::AgentRegistry, Vec<String>)>,
+    llm_base_url: Option<String>,
+) -> (Harness, nagent_db::Db, Uuid) {
     let store = temp_store(tag).await;
     let user_id = store
         .admin()
@@ -87,6 +95,16 @@ async fn boot_ex(
         max_connections: 1,
         auto_migrate: true,
     };
+    let llm_client_cfg = llm_base_url.map(|base_url| {
+        let mut cfg = builder.config.llm.clone();
+        cfg.enabled = true;
+        cfg.provider = nagent_server::config::LlmProvider::OpenAiCompatible;
+        cfg.base_url = base_url;
+        cfg
+    });
+    if let Some(cfg) = &llm_client_cfg {
+        Arc::make_mut(&mut builder.config).llm = cfg.clone();
+    }
     let key = Arc::new(
         nagent_server::credentials::CredentialsKey::from_hex(
             "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
@@ -99,10 +117,17 @@ async fn boot_ex(
         None,
         None,
     ));
-    let state = builder
+    let builder = builder
         .with_auth(store.clone())
-        .with_credential_resolver(resolver, key)
-        .build();
+        .with_credential_resolver(resolver, key);
+    let state = match llm_client_cfg {
+        Some(cfg) => {
+            let client = nagent_server::llm::LlmClient::new(Arc::new(cfg))
+                .expect("LlmClient::new for test config");
+            builder.with_llm(client).build()
+        }
+        None => builder.build(),
+    };
     assert!(
         state.blueprints.is_some(),
         "blueprints state must be wired when auth + key are present"
@@ -940,6 +965,89 @@ async fn run_with_failing_llm_node_persists_failed() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["data"][0]["status"], "failed");
     assert!(body["data"][0]["error"].is_string());
+}
+
+/// A capturing OpenAI-compatible upstream for blueprint LLM nodes:
+/// records the last request body and answers a minimal non-streaming
+/// chat completion.
+async fn spawn_llm_upstream() -> (String, Arc<tokio::sync::Mutex<Option<serde_json::Value>>>) {
+    let on_body = Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post({
+            let on_body = Arc::clone(&on_body);
+            move |req_body: axum::body::Bytes| {
+                let on_body = Arc::clone(&on_body);
+                async move {
+                    *on_body.lock().await =
+                        Some(serde_json::from_slice(&req_body).unwrap_or(serde_json::Value::Null));
+                    (
+                        StatusCode::OK,
+                        [(
+                            axum::http::header::CONTENT_TYPE,
+                            axum::http::HeaderValue::from_static("application/json"),
+                        )],
+                        serde_json::json!({ "choices": [{ "message": { "content": "hi" } }] })
+                            .to_string(),
+                    )
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind upstream");
+    let addr = listener.local_addr().expect("upstream addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve upstream");
+    });
+    (format!("http://{addr}/v1"), on_body)
+}
+
+#[tokio::test]
+async fn llm_node_reasoning_level_reaches_the_upstream() {
+    let (upstream_url, on_body) = spawn_llm_upstream().await;
+    let (h, _store, _user) = boot_ex_llm("bp_reasoning", None, Some(upstream_url)).await;
+
+    let mut graph = llm_graph();
+    graph["nodes"][1]["config"]["model"] = serde_json::json!("internal/qwen3:32b");
+    graph["nodes"][1]["config"]["reasoning_level"] = serde_json::json!("high");
+    let (status, _) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("reasoning", graph)),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, raw) = call_raw(
+        &h,
+        "POST",
+        "/api/blueprints/reasoning/run",
+        Some(serde_json::json!({})),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(raw.contains("event: run_finished"), "{raw}");
+
+    let captured = on_body
+        .lock()
+        .await
+        .clone()
+        .expect("upstream saw a request");
+    assert_eq!(captured["model"], serde_json::json!("qwen3:32b"));
+    assert_eq!(
+        captured["reasoning_effort"],
+        serde_json::json!("high"),
+        "the node's reasoning level must reach the wire as reasoning_effort"
+    );
+    assert!(
+        captured.get("reasoning").is_none(),
+        "the adapter consumes reasoning.level before the request leaves"
+    );
 }
 
 #[tokio::test]

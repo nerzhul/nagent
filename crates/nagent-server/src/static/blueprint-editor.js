@@ -665,6 +665,7 @@ export const blueprintEditor = (function () {
         type: "model",
         label: "Model (provider/model)",
         value: cfg.model || (options[0] && options[0].value) || "",
+        reasoningLevel: cfg.reasoning_level || "auto",
         options,
         groups,
       });

@@ -264,6 +264,10 @@ impl Engine {
                         .get("max_tokens")
                         .and_then(Value::as_u64)
                         .and_then(|v| u32::try_from(v).ok()),
+                    reasoning_level: cfg
+                        .get("reasoning_level")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
                 };
                 let out = runtime.run_llm(req, ctx).await?;
                 Ok((

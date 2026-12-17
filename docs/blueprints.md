@@ -42,7 +42,7 @@ editor palette is built from it).
 | `input.github_notifications` | input | none | yes | `unread_only?` (default true), `limit?` (1–100, default 20), `account?` — the user's GitHub notification feed (review requests, mentions, CI) |
 | `input.reminders` | input | none | yes | `within_hours?` (default 48) — upcoming + overdue pending reminders from the reminders store |
 | `input.weather` | input | none | yes | `location` (required — city, `lat,lon`, postal code or IATA), `days?` (1–14, default 1) — needs `WEATHER_API_KEY` |
-| `llm.prompt` | llm | `input` (primary; any named port works) | yes | `model` — a `provider/model` full id (bare id = `internal`), resolved like the chat proxy; `system?`, `template` with `{{port}}` placeholders, `temperature?`, `max_tokens?`, `on_error`: `stop` (default) \| `skip` |
+| `llm.prompt` | llm | `input` (primary; any named port works) | yes | `model` — a `provider/model` full id (bare id = `internal`), resolved like the chat proxy; `system?`, `template` with `{{port}}` placeholders, `temperature?`, `max_tokens?`, `reasoning_level?` (`off` \| `low` \| `medium` \| `high`; absent/`auto` = provider default — set from the same model combobox as the chat, chevron on the model row), `on_error`: `stop` (default) \| `skip` |
 | `tool.<agent>` | tool | `input` (primary; any named port works) | yes | v2: one allowlisted chat agent per node — see below |
 | `output.text` | output | `in` | no | `format`: `text` (default) \| `markdown` |
 
@@ -405,7 +405,12 @@ the first shipped template, `daily-brief`:
   `llm.prompt` node's model combobox is fed by `/api/features`'
   `llm_model_groups`, which lists the internal models (when
   `[llm].enabled`) **and** the caller's enabled per-user providers
-  with their `provider/model` full ids. The inspector warns under the
+  with their `provider/model` full ids. The combobox is the same
+  `ModelCombo` component as the chat's model picker (operator
+  directive 2026-12-17: one selector, no divergent copies) — including
+  the per-model reasoning chevron, which here writes the node's
+  `reasoning_level` cfg instead of the chat's per-model preference.
+  The inspector warns under the
   field only when a bare id is offered by none of the listed providers
   and no internal group exists.
 - **Install** — `POST /api/blueprints/templates/daily-brief/install`

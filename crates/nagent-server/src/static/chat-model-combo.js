@@ -7,8 +7,8 @@ import { resolveReasoningOptions } from "/static/chat/reasoning-caps.js";
 import { nagentFeatures } from "/static/chat/features.js";
 
 export const ModelCombo = {
-  props: ["select", "groups", "value", "idPrefix", "chatChrome"],
-  emits: ["change"],
+  props: ["select", "groups", "value", "idPrefix", "chatChrome", "reasoningLevels"],
+  emits: ["change", "reasoning-change"],
   template: `
     <button type="button" ref="btn" :id="prefix + '-btn'" class="chat-model-btn"
             aria-haspopup="listbox" :aria-expanded="open ? 'true' : 'false'"
@@ -29,13 +29,13 @@ export const ModelCombo = {
                 @click="pick(m.fullId)">
               <span class="chat-model-option-name">{{ displayName(m) }}</span>
               <span v-if="m.preview" class="chat-model-badge">{{ tr('chat.model.previewBadge') }}</span>
-              <span v-if="chatChrome && levelLabel(m)" class="chat-model-option-level">{{ levelLabel(m) }}</span>
-              <button v-if="chatChrome && hasReasoning(m)" type="button" class="chat-model-option-chevron"
+              <span v-if="levelLabel(m)" class="chat-model-option-level">{{ levelLabel(m) }}</span>
+              <button v-if="hasReasoning(m)" type="button" class="chat-model-option-chevron"
                       :aria-label="tr('chat.model.reasoningMenuAria', { model: displayName(m) })"
                       :aria-expanded="levelsOpen === m.fullId ? 'true' : 'false'"
                       @click.stop="toggleLevels(m.fullId)">›</button>
             </li>
-            <li v-if="chatChrome && levelsOpen === m.fullId" class="chat-model-levels">
+            <li v-if="levelsOpen === m.fullId" class="chat-model-levels">
               <button v-for="lvl in levelOptions(m)" :key="lvl" type="button"
                       class="chat-model-level"
                       :class="{ 'chat-model-level--active': currentLevel(m) === lvl }"
@@ -154,6 +154,7 @@ export const ModelCombo = {
       return m.reasoningLevels !== null || m.reasoning;
     }
     function currentLevel(m) {
+      if (props.reasoningLevels) return props.reasoningLevels[m.fullId] || "auto";
       void levelsVersion.value;
       return getReasoningLevelFor(m.fullId);
     }
@@ -174,8 +175,12 @@ export const ModelCombo = {
       levelsOpen.value = levelsOpen.value === fullId ? "" : fullId;
     }
     function pickLevel(fullId, lvl) {
-      setReasoningLevelFor(fullId, lvl);
-      levelsVersion.value += 1;
+      if (props.reasoningLevels) {
+        emit("reasoning-change", fullId, lvl);
+      } else {
+        setReasoningLevelFor(fullId, lvl);
+        levelsVersion.value += 1;
+      }
       pick(fullId);
     }
     function openMoreModels() {

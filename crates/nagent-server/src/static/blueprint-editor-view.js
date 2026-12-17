@@ -54,6 +54,15 @@ const BpInspector = {
       f.value = v;
       inspectorState.model?.onField?.(f.key, v);
     }
+    function onReasoningPick(f, fullId, lvl) {
+      f.reasoningLevel = lvl;
+      inspectorState.model?.onField?.("reasoning_level", lvl === "auto" ? undefined : lvl);
+    }
+    function reasoningMap(f) {
+      const map = {};
+      if (f.value) map[f.value] = f.reasoningLevel || "auto";
+      return map;
+    }
     const hasModelCombo = computed(() => !!ModelCombo);
     const modelWarning = (f) => {
       const v = String(f.value || "");
@@ -63,7 +72,7 @@ const BpInspector = {
       if (groups.some((g) => (g.models || []).some((m) => m.id === v))) return "";
       return "None of your providers listed here offers `" + v + "` — a bare model id is resolved against your enabled per-user providers; pick `provider/model` from the list, or add a provider that serves it.";
     };
-    return { inspectorState, onInput, onChange, onModelPick, hasModelCombo, modelWarning };
+    return { inspectorState, onInput, onChange, onModelPick, onReasoningPick, reasoningMap, hasModelCombo, modelWarning };
   },
   template: `
     <div class="bp-inspector-inner">
@@ -74,7 +83,10 @@ const BpInspector = {
           <span>{{ f.label }}</span>
           <textarea v-if="f.type === 'textarea'" :id="f.id || null" :rows="f.rows || 4" :spellcheck="f.spellcheck ?? true" :value="f.value" @input="onInput(f, $event)"></textarea>
           <template v-else-if="f.type === 'model'">
-            <ModelCombo v-if="hasModelCombo" id-prefix="bp-model" :groups="f.groups" :value="f.value" @change="onModelPick(f, $event)" />
+            <ModelCombo v-if="hasModelCombo" id-prefix="bp-model" :groups="f.groups" :value="f.value"
+                        :reasoning-levels="reasoningMap(f)"
+                        @change="onModelPick(f, $event)"
+                        @reasoning-change="(id, lvl) => onReasoningPick(f, id, lvl)" />
             <select v-else data-combo-skip :value="f.value" @change="onChange(f, $event)">
               <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
             </select>
