@@ -27,9 +27,9 @@ use async_trait::async_trait;
 use axum::Router;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::routing::post;
+use nagent_agents::AgentConfigs;
 use nagent_agents::agents::{Agent, AgentError, AgentRegistry, ConfirmationDecision, UserContext};
 use nagent_agents::egress::EgressPool;
-use nagent_agents::{AgentConfigs, ServiceRegistry};
 use nagent_server::AppState;
 use nagent_server::config::{
     AgentConfig, LlmAuthMode, LlmConfig, LlmProvider, RateLimitConfig, TrustedProxiesConfig,
@@ -649,11 +649,4 @@ async fn approve_sentinel_runs_tool_and_is_not_refused_again() {
         asst_rows, 1,
         "the assistant tool_call row must not be duplicated: {msgs2:?}"
     );
-}
-
-// Quiet "unused" lints for items only referenced via `cfg` test
-// gates — the build pulls the test module unconditionally.
-#[allow(dead_code)]
-fn _unused(_ctx: &UserContext, _r: &AgentRegistry) {
-    let _ = UserContext::for_tests(Uuid::new_v4(), ServiceRegistry::empty().into_arc());
 }

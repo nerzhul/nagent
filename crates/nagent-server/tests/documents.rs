@@ -18,12 +18,6 @@ use serde_json::json;
 use uuid::Uuid;
 
 async fn fresh_store() -> (DocumentStore, nagent_db::Db) {
-    fresh_store_with_keys(None).await
-}
-
-#[allow(dead_code)]
-async fn fresh_store_with_keys(key: Option<Arc<CredentialsKey>>) -> (DocumentStore, nagent_db::Db) {
-    let _ = key;
     let cfg = AuthConfig {
         enabled: true,
         backends: vec![],
@@ -1022,9 +1016,6 @@ async fn read_document_real_pdf_with_malformed_cmap_extracts_cleanly() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-#[allow(dead_code)]
-fn _ensure_arc_arc(_x: Arc<()>) {}
-
 // ---- Plan 1791384190579: per-page encrypted store tests ----
 //
 // The `read_document_pdf_*` tests above exercise the legacy
@@ -1039,7 +1030,7 @@ fn _ensure_arc_arc(_x: Arc<()>) {}
 async fn read_document_pdf_returns_real_page_count() {
     let pdf_bytes = build_minimal_pdf("page-count-test");
     let key = Arc::new(CredentialsKey::from_bytes([0x55; 32]));
-    let (doc_store, _auth) = fresh_store_with_keys(Some(key.clone())).await;
+    let (doc_store, _auth) = fresh_store().await;
     let session_id = Uuid::new_v4();
     let doc_id = Uuid::new_v4();
     upload_pdf(
@@ -1083,7 +1074,7 @@ async fn read_document_pdf_returns_real_page_count() {
 async fn read_document_pdf_page_range_returns_only_target_pages() {
     let pdf_bytes = build_minimal_pdf("range-mode-page-body");
     let key = Arc::new(CredentialsKey::from_bytes([0x42; 32]));
-    let (doc_store, _auth) = fresh_store_with_keys(Some(key.clone())).await;
+    let (doc_store, _auth) = fresh_store().await;
     let session_id = Uuid::new_v4();
     let doc_id = Uuid::new_v4();
     let (pages_root, _page_count) = upload_pdf(
@@ -1145,7 +1136,7 @@ async fn read_document_pdf_page_range_returns_only_target_pages() {
 async fn read_document_pdf_page_range_exceeds_cap_is_rejected() {
     let pdf_bytes = build_minimal_pdf("range-cap-test");
     let key = Arc::new(CredentialsKey::from_bytes([0x33; 32]));
-    let (doc_store, _auth) = fresh_store_with_keys(Some(key.clone())).await;
+    let (doc_store, _auth) = fresh_store().await;
     let session_id = Uuid::new_v4();
     let doc_id = Uuid::new_v4();
     let (pages_root, _) = upload_pdf(
@@ -1201,7 +1192,7 @@ async fn read_document_pdf_page_range_exceeds_cap_is_rejected() {
 async fn read_document_pdf_pages_encrypted_at_rest() {
     let pdf_bytes = build_minimal_pdf("encrypted at rest");
     let key = Arc::new(CredentialsKey::from_bytes([0x99; 32]));
-    let (doc_store, _auth) = fresh_store_with_keys(Some(key.clone())).await;
+    let (doc_store, _auth) = fresh_store().await;
     let session_id = Uuid::new_v4();
     let doc_id = Uuid::new_v4();
     let (pages_root, page_count) = upload_pdf(
@@ -1244,7 +1235,7 @@ async fn read_document_without_credentials_key_returns_agent_failed() {
     // crashing or decrypting with a wrong key.
     let pdf_bytes = build_minimal_pdf("needs-key");
     let upload_key = Arc::new(CredentialsKey::from_bytes([0xAA; 32]));
-    let (doc_store, _auth) = fresh_store_with_keys(Some(upload_key.clone())).await;
+    let (doc_store, _auth) = fresh_store().await;
     let session_id = Uuid::new_v4();
     let doc_id = Uuid::new_v4();
     let (pages_root, _) = upload_pdf(
@@ -1294,7 +1285,7 @@ async fn read_document_overview_reports_unreadable_pages() {
     // containing 1 `page-0001.bin` blob that decrypts to the
     // `UNREADABLE_PAGE_MARKER` constant.
     let key = Arc::new(CredentialsKey::from_bytes([0xCC; 32]));
-    let (doc_store, _auth) = fresh_store_with_keys(Some(key.clone())).await;
+    let (doc_store, _auth) = fresh_store().await;
     let session_id = Uuid::new_v4();
     let doc_id = Uuid::new_v4();
 

@@ -53,10 +53,14 @@ impl WriteFileAgent {
     }
 }
 
+// `local_write_file` output policy: the result envelope carries
+// metadata only (path, sizes) — never the written content — so it is
+// not untrusted input.
 crate::agents::agent_descriptor!(
     WriteFileAgent,
     "local_write_file",
     "local-write-agent",
+    untrusted: false,
     |cfgs, _pool| {
         // Plan 1796759253278: the local_* tools also register
         // when [sandboxes] is enabled with empty allowed_roots —
@@ -129,10 +133,8 @@ impl Agent for WriteFileAgent {
         ]
     }
 
-    /// The result envelope carries metadata only (path, sizes) —
-    /// never the written content — so it is not untrusted input.
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {

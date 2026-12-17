@@ -351,14 +351,13 @@ pub async fn delete_handler(
     axum::extract::Path(path): axum::extract::Path<SidPath>,
 ) -> Result<axum::response::Response, RouteError> {
     crate::auth::middleware::check_csrf(&headers, &user).map_err(|_| RouteError::Forbidden)?;
+    let sid = uuid::Uuid::parse_str(&path.sid).ok();
     // Plan 1797899000000 W1 phase 1 item 4: deleting a session also
     // removes its chat worktree. The disk cleanup runs first (it
     // reads the `worktree` + `sandbox_id` rows, which the DELETE
     // below is about to drop) and is fully scoped by `user_id`, so a
     // foreign session id cleans nothing and deletes nothing.
-    if let Some(sid) = uuid::Uuid::parse_str(&path.sid).ok()
-        && let Some(sb) = state.sandboxes.as_ref()
-    {
+    if let (Some(sid), Some(sb)) = (sid, state.sandboxes.as_ref()) {
         crate::sandboxes::chat_worktree::cleanup_session_worktree(
             &sb.store,
             Some(sb),
@@ -374,6 +373,15 @@ pub async fn delete_handler(
             axum::Json(serde_json::json!({ "error": "chat session not found" })),
         )
             .into_response());
+    }
+    // In-memory cascade (P2-5): drop the session's pending approvals,
+    // session overrides and discovered-tool set so the two in-memory
+    // stores do not retain entries for deleted sessions. Only runs
+    // after the scoped DELETE succeeded, so a foreign session id
+    // clears nothing.
+    if let Some(sid) = sid {
+        state.permission_store.clear_session(sid);
+        state.discovered_tools.clear_session(sid);
     }
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }

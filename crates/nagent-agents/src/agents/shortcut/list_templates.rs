@@ -28,10 +28,14 @@ impl Default for ListTemplatesAgent {
     }
 }
 
+// `shortcut_list_templates` output policy: the templates come from
+// the caller's own saved config, not from a remote document, so the
+// output is trusted.
 crate::agents::agent_descriptor!(
     ListTemplatesAgent,
     "shortcut_list_templates",
     "shortcut-agent",
+    untrusted: false,
     |_cfgs, _pool| { Ok(Box::new(ListTemplatesAgent::new())) }
 );
 
@@ -74,9 +78,7 @@ impl Agent for ListTemplatesAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // The templates come from the caller's own saved config,
-        // not from a remote document, so the output is trusted.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     async fn invoke(&self, ctx: &UserContext, _args: Value) -> Result<String, AgentError> {

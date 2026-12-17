@@ -290,6 +290,15 @@ pub struct ChatSessionsState {
     /// cascade then skips the chat-worktree cleanup (there is none to
     /// clean).
     pub sandboxes: Option<crate::sandboxes::SandboxesState>,
+    /// In-memory session-scoped LLM stores (pending approvals +
+    /// per-session tool overrides, and the discovered-tool sets).
+    /// The session-delete cascade clears both so a deleted session
+    /// leaves no entry behind (P2-5 dead-code follow-through: these
+    /// handles are the production consumer of the two
+    /// `clear_session` methods). Shared with `AppState` — same
+    /// instance, cloned handle.
+    pub permission_store: PermissionStore,
+    pub discovered_tools: DiscoveredTools,
 }
 
 /// Per-session chat message store sub-state (plan

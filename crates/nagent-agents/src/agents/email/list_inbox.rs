@@ -8,7 +8,6 @@
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::EmailAgentConfig;
 use crate::agents::email::{EmailImap, ImapConnectConfig, ImapTlsMode};
@@ -286,15 +285,12 @@ fn missing_field(field: &str) -> AgentError {
     ))
 }
 
-// Allow the test helper to reach `Uuid` for cross-user mocks.
-#[allow(dead_code)]
-fn _uuid_marker(_: Uuid) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ServiceRegistry;
     use std::sync::Arc;
+    use uuid::Uuid;
 
     #[test]
     fn requires_confirmation_is_strict_even_in_same_turn() {

@@ -1,10 +1,12 @@
 //! Smoke tests for the embedded static frontend assets.
 //!
 //! The chat UI pulls in a few vendored JavaScript libraries (`marked`,
-//! DOMPurify) for markdown rendering. These tests guard the
-//! compile-time `rust-embed` wiring so a future refactor that drops
-//! one of the files (or breaks the `<script>` tags in `index.html`)
-//! surfaces as a CI failure rather than a silent UI regression.
+//! DOMPurify) eagerly for markdown rendering, plus two heavier vendors
+//! (KaTeX, highlight.js) that `vendor-lazy.js` loads on demand. These
+//! tests guard the compile-time `rust-embed` wiring so a future
+//! refactor that drops one of the files (or breaks the `<script>` tags
+//! in `index.html` / the lazy-loader wiring) surfaces as a CI failure
+//! rather than a silent UI regression.
 //!
 //! The tests do not exercise any JavaScript — they only confirm that
 //! the right bytes are reachable at the right paths with the right
@@ -70,7 +72,7 @@ async fn ui_relabels_system_prompt_to_additional_instructions() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn index_html_references_markdown_vendors() {
+async fn markdown_vendor_loading_contract() {
     let base = serve_once().await;
     let html = reqwest::get(format!("{base}/"))
         .await
@@ -90,31 +92,63 @@ async fn index_html_references_markdown_vendors() {
         html.contains("/static/vendor/sanitize/purify.min.js"),
         "index.html does not include the DOMPurify vendor script tag"
     );
-    // KaTeX is loaded both as a stylesheet (must precede any math
-    // render) and as two scripts: the core library plus the
-    // `renderMathInElement` helper from `contrib/auto-render`.
-    assert!(
-        html.contains("/static/vendor/katex/katex.min.css"),
-        "index.html does not include the KaTeX stylesheet link"
-    );
-    assert!(
-        html.contains("/static/vendor/katex/katex.min.js"),
-        "index.html does not include the KaTeX core script tag"
-    );
-    assert!(
-        html.contains("/static/vendor/katex/contrib/auto-render.min.js"),
-        "index.html does not include the KaTeX auto-render script tag"
-    );
-    // highlight.js (C8): stylesheet + core bundle for code-block
-    // syntax highlighting in assistant bubbles.
-    assert!(
-        html.contains("/static/vendor/highlight/github-dark.min.css"),
-        "index.html does not include the highlight.js theme stylesheet link"
-    );
-    assert!(
-        html.contains("/static/vendor/highlight/highlight.min.js"),
-        "index.html does not include the highlight.js core script tag"
-    );
+    // KaTeX + highlight.js are lazy-loaded through `vendor-lazy.js`
+    // (P2-5): the render paths degrade gracefully without them (raw
+    // code / raw math), and each ~600 KB vendor pair is only fetched
+    // when rendered content actually contains code / math. An eager
+    // `<script>` / `<link>` tag in index.html would regress the
+    // contract — every page load would pay the full download.
+    let lazy_assets = [
+        "/static/vendor/katex/katex.min.css",
+        "/static/vendor/katex/katex.min.js",
+        "/static/vendor/katex/contrib/auto-render.min.js",
+        "/static/vendor/highlight/github-dark.min.css",
+        "/static/vendor/highlight/highlight.min.js",
+    ];
+    for eager in &lazy_assets {
+        assert!(
+            !html.contains(eager),
+            "index.html eagerly references {eager} — KaTeX and \
+             highlight.js must stay lazy-loaded through \
+             /static/vendor-lazy.js (P2-5)"
+        );
+    }
+    // The lazy loader must stay wired to all five vendor assets: a
+    // dropped path silently degrades math / code rendering to raw
+    // text with no eager-load fallback left.
+    let lazy = reqwest::get(format!("{base}/static/vendor-lazy.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for asset in &lazy_assets {
+        assert!(
+            lazy.contains(asset),
+            "vendor-lazy.js does not reference {asset} — the lazy \
+             loader is broken for this asset"
+        );
+    }
+    // The three render-path modules must import the loader; without
+    // the import nothing ever triggers the lazy fetch.
+    for module in [
+        "/static/chat/render.js",
+        "/static/vue-components.js",
+        "/static/skills.js",
+    ] {
+        let src = reqwest::get(format!("{base}{module}"))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            src.contains("/static/vendor-lazy.js"),
+            "{module} no longer imports /static/vendor-lazy.js — the \
+             lazy vendor fetch would never be triggered from this \
+             render path"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1180,7 +1214,7 @@ async fn css_pins_inline_voice_graph_to_natural_height() {
     );
 }
 
-#[allow(dead_code)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn html_mounts_two_distinct_voice_graph_instances() {
     // The voice oscilloscope is documented as a "reusable widget, not a
     // single shared DOM node" (docs/ui_features.md §1.3): Transcript

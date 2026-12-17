@@ -27,7 +27,6 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use uuid::Uuid;
 
 use crate::auth::error::{AuthError, require_auth_store};
 use crate::auth::middleware::check_csrf;
@@ -331,9 +330,4 @@ pub async fn delete_credentials(
         .delete_service(&id)
         .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
-}
-
-#[allow(dead_code)]
-fn _resolve_user_id(user: &AuthUser) -> Uuid {
-    user.id
 }

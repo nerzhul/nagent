@@ -216,7 +216,3 @@ fn shortcut_oauth_env_overrides_toml() {
 }
 
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-// Keep the Arc import used even if the build_state test shrinks.
-#[allow(dead_code)]
-fn _assert_arc(_: Arc<ShortcutOAuthConfig>) {}

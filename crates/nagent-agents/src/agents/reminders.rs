@@ -173,10 +173,14 @@ impl ReminderSetAgent {
     }
 }
 
+// `reminder_set` output policy: the agent echoes the user's own
+// reminder text; no remote-content prompt-injection surface. The
+// list / cancel / timer agents echo the same session-local records.
 crate::agents::agent_descriptor!(
     ReminderSetAgent,
     "reminder_set",
     "reminders-agent",
+    untrusted: false,
     |_cfgs, _pool| { Ok(Box::new(ReminderSetAgent::new())) }
 );
 
@@ -217,9 +221,7 @@ impl Agent for ReminderSetAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // The agent echoes the user's own reminder text; no
-        // remote-content prompt-injection surface.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
@@ -267,6 +269,7 @@ crate::agents::agent_descriptor!(
     ReminderListAgent,
     "reminder_list",
     "reminders-agent",
+    untrusted: false,
     |_cfgs, _pool| { Ok(Box::new(ReminderListAgent::new())) }
 );
 
@@ -296,7 +299,7 @@ impl Agent for ReminderListAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
@@ -349,6 +352,7 @@ crate::agents::agent_descriptor!(
     ReminderCancelAgent,
     "reminder_cancel",
     "reminders-agent",
+    untrusted: false,
     |_cfgs, _pool| { Ok(Box::new(ReminderCancelAgent::new())) }
 );
 
@@ -379,7 +383,7 @@ impl Agent for ReminderCancelAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
@@ -429,6 +433,7 @@ crate::agents::agent_descriptor!(
     TimerSetAgent,
     "timer_set",
     "reminders-agent",
+    untrusted: false,
     |_cfgs, _pool| { Ok(Box::new(TimerSetAgent::new())) }
 );
 
@@ -466,7 +471,7 @@ impl Agent for TimerSetAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
@@ -513,6 +518,7 @@ crate::agents::agent_descriptor!(
     TimerListAgent,
     "timer_list",
     "reminders-agent",
+    untrusted: false,
     |_cfgs, _pool| { Ok(Box::new(TimerListAgent::new())) }
 );
 
@@ -536,7 +542,7 @@ impl Agent for TimerListAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
@@ -585,6 +591,7 @@ crate::agents::agent_descriptor!(
     TimerCancelAgent,
     "timer_cancel",
     "reminders-agent",
+    untrusted: false,
     |_cfgs, _pool| { Ok(Box::new(TimerCancelAgent::new())) }
 );
 
@@ -614,7 +621,7 @@ impl Agent for TimerCancelAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {

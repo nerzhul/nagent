@@ -28,9 +28,9 @@ use async_trait::async_trait;
 use axum::Router;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::routing::post;
+use nagent_agents::AgentConfigs;
 use nagent_agents::agents::{Agent, AgentError, AgentRegistry, ConfirmationDecision, UserContext};
 use nagent_agents::egress::EgressPool;
-use nagent_agents::{AgentConfigs, ServiceRegistry};
 use nagent_server::AppState;
 use nagent_server::config::{
     AgentConfig, LlmAuthMode, LlmConfig, LlmProvider, RateLimitConfig, TrustedProxiesConfig,
@@ -41,7 +41,6 @@ use nagent_server::testing::app_state;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
-use uuid::Uuid;
 
 /// Shared in-flight counter: proves two dispatches overlapped.
 #[derive(Default)]
@@ -597,11 +596,4 @@ async fn panicking_sibling_degrades_to_tool_error() {
     assert!(body.contains("recovered"), "the turn must complete: {body}");
     let calls = captured.lock().await;
     assert_eq!(calls.len(), 2, "round 0 + the continuation: {calls:?}");
-}
-
-// Quiet "unused" lints for items only referenced via `cfg` test
-// gates — the build pulls the test module unconditionally.
-#[allow(dead_code)]
-fn _unused(_ctx: &UserContext, _r: &AgentRegistry) {
-    let _ = UserContext::for_tests(Uuid::new_v4(), ServiceRegistry::empty().into_arc());
 }

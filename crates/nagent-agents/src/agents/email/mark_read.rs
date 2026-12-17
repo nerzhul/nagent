@@ -42,10 +42,13 @@ impl MarkReadAgent {
     }
 }
 
+// `email_mark_read` output policy: the "ok" response is a small
+// struct that does not surface user PII.
 crate::agents::agent_descriptor!(
     MarkReadAgent,
     "email_mark_read",
     "email-agent",
+    untrusted: false,
     |cfgs, _pool| {
         Ok(Box::new(MarkReadAgent::new(
             std::sync::Arc::new(cfgs.email.clone()),
@@ -122,9 +125,7 @@ impl Agent for MarkReadAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // The "ok" response is a small struct that does not
-        // surface user PII.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {

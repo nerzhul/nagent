@@ -51,10 +51,15 @@ const SECTIONS: [&str; 3] = ["spec", "plan", "tasks"];
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpecWriteAgent;
 
+// `spec_write` output policy: the envelope carries the spec id,
+// title, stage and the server-built path — plus an echo of the
+// model's own section body. No remote content, no secrets: same
+// posture as `todo_write`.
 crate::agents::agent_descriptor!(
     SpecWriteAgent,
     "spec_write",
     "spec-write-agent",
+    untrusted: false,
     |cfgs, _pool| {
         // Same fail-closed posture as `local_git_worktree`: spec
         // documents live inside the session's chat worktree, so the
@@ -163,12 +168,8 @@ impl Agent for SpecWriteAgent {
         ]
     }
 
-    /// The envelope carries the spec id, title, stage and the
-    /// server-built path — plus an echo of the model's own section
-    /// body. No remote content, no secrets: same posture as
-    /// `todo_write`.
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {

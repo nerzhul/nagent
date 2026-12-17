@@ -20,11 +20,11 @@
 
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::Response;
 use serde_json::json;
 
-use crate::agents::{AgentRegistry, AgentRegistryNewtype};
+use crate::agents::AgentRegistryNewtype;
 use crate::llm::client::LlmError;
 
 /// `GET /v1/agents` — list every agent registered on this server.
@@ -66,9 +66,3 @@ fn json_response(body: String) -> Response {
         .body(Body::from(body))
         .expect("static response builder is valid")
 }
-
-#[allow(dead_code)]
-fn _phantom(_: &AgentRegistry) {}
-
-#[allow(dead_code)]
-fn _phantom_header(_: HeaderValue) {}

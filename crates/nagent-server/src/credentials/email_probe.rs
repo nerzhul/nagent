@@ -478,9 +478,6 @@ fn write_probe_audit_with_kind<C: ProbeConfig>(
     }
 }
 
-#[allow(dead_code)]
-fn _ensure_helper_used() {}
-
 /// Build the email probe router subtree. Mirrors
 /// `build_caldav_probe_router` so the two probe integrations
 /// share the same shape (one subtree, feature-gated mount,

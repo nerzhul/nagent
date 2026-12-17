@@ -35,7 +35,6 @@ use axum::Json;
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use base64::Engine;
 use nagent_support::ttl_map::TtlMap;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
@@ -151,11 +150,6 @@ pub fn build_state(
         webauthn: Arc::new(webauthn),
         ceremonies: Arc::new(TtlMap::new(CEREMONY_TTL, MAX_CEREMONY_ENTRIES)),
     })
-}
-
-#[allow(dead_code)]
-fn encode_base64url(bytes: &[u8]) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
 #[derive(Debug, Serialize)]

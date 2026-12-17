@@ -54,7 +54,8 @@ impl SendAgent {
     }
 }
 
-crate::agents::agent_descriptor!(SendAgent, "email_send", "email-agent", |cfgs, _pool| {
+// `email_send` output policy: the "ok" envelope does not surface PII.
+crate::agents::agent_descriptor!(SendAgent, "email_send", "email-agent", untrusted: false, |cfgs, _pool| {
     // SMTP-side agent: thread the SMTP allow-list.
     // The split from the IMAP list keeps an operator
     // who only allows read access from a personal
@@ -173,8 +174,7 @@ impl Agent for SendAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // The "ok" envelope does not surface PII.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {

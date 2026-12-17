@@ -10,6 +10,7 @@ import {
 } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { safeHostOf } from "/static/chat/text.js";
 import { settledReasoningLabel } from "/static/chat/reasoning.js";
+import { ensureKatex } from "/static/vendor-lazy.js";
 
 export const Modal = {
   props: {
@@ -104,8 +105,22 @@ const KATEX_RENDER_OPTIONS = {
   throwOnError: false,
 };
 
+const MATH_HINT = /\$\$|\\[\(\[]|\$[^\s$](?:[^$]*?[^\s$])?\$/;
+
+const mathScheduledRoots = new WeakSet();
+
 export function renderMathInDom(root) {
-  if (typeof window.renderMathInElement !== "function" || !root) return;
+  if (!root) return;
+  if (typeof window.renderMathInElement !== "function") {
+    if (!mathScheduledRoots.has(root)) {
+      const text = typeof root.textContent === "string" ? root.textContent : "";
+      if (MATH_HINT.test(text)) {
+        mathScheduledRoots.add(root);
+        ensureKatex(() => renderMathInDom(root));
+      }
+    }
+    return;
+  }
   try {
     window.renderMathInElement(root, KATEX_RENDER_OPTIONS);
   } catch (e) {

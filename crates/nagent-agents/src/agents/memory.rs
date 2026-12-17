@@ -67,10 +67,15 @@ impl MemoryStoreAgent {
     }
 }
 
+// Memory-agent output policy: these agents read and write the
+// calling user's own facts, and the LLM is already reading the same
+// set in the auto-injected system block — there is no remote-content
+// prompt-injection surface in the tool results.
 crate::agents::agent_descriptor!(
     MemoryStoreAgent,
     "memory_store",
     "memory-agent",
+    untrusted: false,
     |cfgs, _pool| { Ok(Box::new(MemoryStoreAgent::from_config(cfgs.memory.clone()))) }
 );
 
@@ -78,6 +83,7 @@ crate::agents::agent_descriptor!(
     MemoryRecallAgent,
     "memory_recall",
     "memory-agent",
+    untrusted: false,
     |cfgs, _pool| {
         Ok(Box::new(MemoryRecallAgent::from_config(
             cfgs.memory.clone(),
@@ -89,6 +95,7 @@ crate::agents::agent_descriptor!(
     MemoryListAgent,
     "memory_list",
     "memory-agent",
+    untrusted: false,
     |cfgs, _pool| { Ok(Box::new(MemoryListAgent::from_config(cfgs.memory.clone(),))) }
 );
 
@@ -96,6 +103,7 @@ crate::agents::agent_descriptor!(
     MemoryForgetAgent,
     "memory_forget",
     "memory-agent",
+    untrusted: false,
     |cfgs, _pool| {
         Ok(Box::new(MemoryForgetAgent::from_config(
             cfgs.memory.clone(),
@@ -163,9 +171,7 @@ impl Agent for MemoryStoreAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // The agent writes its own user's facts; there is no
-        // remote-content prompt-injection surface.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
@@ -290,11 +296,7 @@ impl Agent for MemoryRecallAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // The agent surfaces the user's own facts. Even though
-        // those facts are plaintext, the LLM is already reading
-        // the same set in the auto-injected system block — no
-        // additional prompt-injection vector from the tool result.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
@@ -410,9 +412,7 @@ impl Agent for MemoryListAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // Same posture as `memory_recall`: the LLM is seeing its own
-        // user's taxonomy, not remote content.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
@@ -515,7 +515,7 @@ impl Agent for MemoryForgetAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {

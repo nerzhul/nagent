@@ -545,19 +545,6 @@ impl PermissionStore {
         state.pending.remove(tool_call_id)
     }
 
-    /// Peek at the args (without taking the entry) so the approval
-    /// path can rebuild the prompt after a server restart that wiped
-    /// the store. Currently only used in tests; the live path uses
-    /// [`take_pending`] so the entry is consumed atomically with the
-    /// decision.
-    #[allow(dead_code)]
-    pub fn peek_pending(&self, session_id: Uuid, tool_call_id: &str) -> Option<PendingApproval> {
-        let guard = self.inner.lock().expect("permission store poisoned");
-        guard
-            .get(&session_id)
-            .and_then(|s| s.pending.get(tool_call_id).cloned())
-    }
-
     pub fn add_override(&self, session_id: Uuid, tool_name: String) {
         let mut guard = self.inner.lock().expect("permission store poisoned");
         let state = guard.entry(session_id).or_default();
@@ -573,7 +560,9 @@ impl PermissionStore {
             .unwrap_or(false)
     }
 
-    #[allow(dead_code)]
+    /// Drop every pending approval + session override for a session.
+    /// Called by the chat-session delete cascade so a deleted
+    /// session leaves no entry behind in the in-memory store.
     pub fn clear_session(&self, session_id: Uuid) {
         let mut guard = self.inner.lock().expect("permission store poisoned");
         guard.remove(&session_id);
@@ -658,16 +647,13 @@ fn ensure_servable_tail(new_messages: &mut Vec<serde_json::Value>) {
     }
 }
 
-/// Lightweight wrapper that drives a permission-decision prefix when
-/// the latest user message carries one. Returns a fresh body with the
-/// sentinel stripped (and a synthetic `tool` entry appended for the
-/// APPROVE / DENY cases) when a prefix was matched; `None` when the
-/// latest user message is a normal message.
-///
-/// Kept for unit-test coverage; the production path is
-/// [`run_permission_intercept`] which is async (it invokes the
-/// agent on APPROVE before returning).
-#[allow(dead_code)]
+/// Lightweight sync mirror of the decision-sentinel shaping done by
+/// [`run_permission_intercept`]: parses the prefix, strips the
+/// sentinel from the body, and splices a placeholder tool result.
+/// Test-only — the production path is the async intercept, which
+/// invokes the agent on APPROVE and splices through
+/// [`splice_tool_result`] instead of appending placeholders.
+#[cfg(test)]
 pub(crate) fn shape_permission_body(
     body: &serde_json::Value,
     pending_lookup: impl Fn(&str) -> Option<PendingApproval>,

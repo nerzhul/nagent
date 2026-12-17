@@ -1,5 +1,6 @@
-import { reactive, ref, computed } from "/static/vendor/vue/vue.esm-browser.prod.js";
+import { reactive, ref, computed, watch } from "/static/vendor/vue/vue.esm-browser.prod.js";
 import { mountApp, useApi, isAuthenticated } from "/static/vue-support.js";
+import { ensureHighlight } from "/static/vendor-lazy.js";
 
 function escapeHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -16,6 +17,7 @@ const SkillsSettings = {
     const status = ref("");
     const statusError = ref(false);
     const highlightEl = ref(null);
+    const hljsReady = ref(typeof window.hljs !== "undefined");
     const form = reactive({
       name: "",
       description: "",
@@ -25,14 +27,27 @@ const SkillsSettings = {
 
     const highlightedBody = computed(() => {
       const src = form.body + "\n";
-      const hljs = window.hljs;
-      if (hljs && typeof hljs.getLanguage === "function" && hljs.getLanguage("markdown")) {
-        try {
-          return hljs.highlight(src, { language: "markdown" }).value;
-        } catch (_e) {}
+      if (hljsReady.value) {
+        const hljs = window.hljs;
+        if (hljs && typeof hljs.getLanguage === "function" && hljs.getLanguage("markdown")) {
+          try {
+            return hljs.highlight(src, { language: "markdown" }).value;
+          } catch (_e) {}
+        }
       }
       return escapeHtml(src);
     });
+
+    watch(
+      () => form.body,
+      (body) => {
+        if (body && !hljsReady.value) {
+          ensureHighlight(() => {
+            hljsReady.value = true;
+          });
+        }
+      }
+    );
 
     function onScroll(e) {
       const pre = highlightEl.value;

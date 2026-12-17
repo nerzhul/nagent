@@ -173,7 +173,7 @@ The subsystems it stitches together:
 | Specs | `specs/` + `nagent-db/src/specs.rs` | Spec-first loop (plan 1797495944528, HL6 / P1-6, migration `0048`): intake produces a spec document in the chat session's worktree (`.nagent/specs/<id>.md`, versioned with the repo), then plan → tasks, each transition a **human gate**. The `specs` row carries the lifecycle only (stage machine `spec_draft → spec_review → … → tasked`, CAS transitions, approved sections locked); the model writes through the governed `spec_write` chat tool (the `SpecSource` capability, a `PLAN_MODE_TOOLS` member next to `todo_write`); the human decides through `POST /api/specs/:id/decide` (audit + best-effort `SpecStage` push → the chat notification + Plan-mode re-assert). No auto-approval path exists. `AppState.specs` is `None` (routes unmounted, tool source unwired) when `[specs].enabled = false` or sandboxes are off. See `docs/specs.md`. |
 | Dev sandboxes | `sandboxes/` + `nagent-db/src/sandboxes.rs` | Per-user filesystem dev sandboxes (plan 1796759253278, migration `0025`: `sandboxes` table, `chat_sessions.sandbox_id`, `tasks.sandbox_id`, `user_preferences.sandbox_{write,exec}`). CRUD routes + ownership-checked resolve; the LLM proxy reads `body.sandbox`, strips it before forwarding, and threads the resolved root + effective capabilities + quota source into the per-round `UserContext` (`sandbox_root` / `sandbox_write` / `sandbox_exec` / `sandbox_quota`), which the `local_*` agents extend their `FsSandbox` with. Task runs resolve `tasks.sandbox_id` in `resolve_task_run` (precedence task > chat session > none) and set the same fields on the per-run `UserContext` in `blueprints/runtime.rs::user_ctx`. `AppState.sandboxes` is `None` when `[sandboxes].enabled = false`. The state also carries the vault `credentials_key` + a shared `GithubClient` used by the UI clone route (`POST /api/sandboxes/:id/clone`, plan 1796827409303): the caller's GitHub token is resolved server-side from the vault and injected into the `git clone` child through a temp `GIT_ASKPASS` — never in argv, env, logs or responses (AGENTS.md §6); the clone lands under `<root>/git/<dest>`, `GET …/repos` lists the clones with their current branch, `GET …/repos/:dest/ci` serves a read-only CI summary (pass-through, phase 4), `GET …/repos/:dest/diff?base=&format=` serves a capped read-only `git diff` (JSON hunks or `application/x-patch` download; read-only verbs only, scrubbed env, plan 1797854580000 phase 1 — also exposed per run as `GET /api/blueprints/:name/runs/:run_id/diff?repo=` via `blueprint_runs.sandbox_id`, migration `0027`), `POST …/repos/:dest/pull` resets a clone to a clean state of its remote branch (fetch → `checkout --force` → `reset --hard` → `clean -fd`, reusing the clone's askpass/env/scrub posture; destructive, UI-confirmed, `sandboxes/pull.rs`), and runs execute in a per-run worktree under `<root>/runs/<run_id>` (migration `0029`, list/clear via `GET …/worktrees` + `DELETE …/worktrees/:run_id`, phases 3), `GET …/project-map` / `GET …/project-maps` serve cached per-clone project maps (migration `0033`, `nagent-db/src/project_maps.rs`, plan 1797854520000 phase 2 H2; compact maps injected into run LLM prompts in `blueprints/runtime.rs::run_llm`, swept on sandbox delete), and `DELETE …/repos/:dest` removes one. Chat sessions may own a worktree under `<root>/worktrees/<session_id>` (migration `0035`, `chat_sessions.worktree`, plan 1797899000000 W1): the `local_git_worktree` tool (create/list/remove, session id resolved server-side) and the Sandboxes tab drive it through `sandboxes/chat_worktree.rs`, the session-delete handler cascade-removes it, and the ephemeral sandbox hint announces it when present. See `docs/integrations/sandboxes.md`. |
 | Voice token | `http/voice_token.rs` | `GET /api/voice/token` mints the browser JWT for the external voice service (§1.4). `voice_embedded` is always `false` in `/api/features`; `stt` / `tts` report whether `[voice.external]` is configured. |
-| Static frontend | `static/`, `http/static_assets.rs` | Vendored UI served by the static handler. Release builds embed it into the binary (rust-embed); debug builds read `src/static/` from disk per request, so a front-only edit needs no recompile — just reload the page. The Discussion chat is a pure-Vue screen (plan 1796392906641, 6c-2): `chat.js` is a thin coordinator wiring `chatRuntime.deps`, `chat-messages-view.js` mounts `#chat-messages` as a keyed `v-for` over the reactive `store.chat.messages` slice (streaming reply = imperative island in `store.chat.streaming`), and the clusters live under `static/chat/` (`messages.js` store↔in-memory-cache bridge, `render.js` markdown + bubble actions, `stream.js` SSE loop, `tools.js` tool entries / approval cards / widgets, `sessions.js` sidebar, `location.js` settings-tab context UI; server-side sync per plan 1796922474025 lives in `chat/server-sync.js` — sessions list/mint/rename/delete and message history all come from the `/v1/chat/session*` routes). The served frontend carries no `window.__nagent*` bridge: every view/controller is an ES module exporting its API, consumed through static imports (plan 1797412900000). `static/wired.js` provides the WeakSet-based per-element wire-once guard that replaced the `__nagent*Wired` element expandos; `router.js` exposes an `onRoute()` subscription so `mode.js` can drive view state without an import cycle; scripts inside the `app-shell-template` run when the template is cloned at mount, and shell re-clones (logout → login) re-wire through each module's `app-shell-mounted` listener. |
+| Static frontend | `static/`, `http/static_assets.rs` | Vendored UI served by the static handler. Release builds embed it into the binary (rust-embed); debug builds read `src/static/` from disk per request, so a front-only edit needs no recompile — just reload the page. The Discussion chat is a pure-Vue screen (plan 1796392906641, 6c-2): `chat.js` is a thin coordinator wiring `chatRuntime.deps`, `chat-messages-view.js` mounts `#chat-messages` as a keyed `v-for` over the reactive `store.chat.messages` slice (streaming reply = imperative island in `store.chat.streaming`), and the clusters live under `static/chat/` (`messages.js` store↔in-memory-cache bridge, `render.js` markdown + bubble actions, `stream.js` SSE loop, `tools.js` tool entries / approval cards / widgets, `sessions.js` sidebar, `location.js` settings-tab context UI; server-side sync per plan 1796922474025 lives in `chat/server-sync.js` — sessions list/mint/rename/delete and message history all come from the `/v1/chat/session*` routes). The served frontend carries no `window.__nagent*` bridge: every view/controller is an ES module exporting its API, consumed through static imports (plan 1797412900000). The heavy render vendors (KaTeX, highlight.js) are lazy-loaded by `static/vendor-lazy.js` on the first rendered content that needs them — math delimiters / code blocks — and the render paths degrade gracefully (raw text) until the load settles (P2-5 §4.3); `static/wired.js` provides the WeakSet-based per-element wire-once guard that replaced the `__nagent*Wired` element expandos; `router.js` exposes an `onRoute()` subscription so `mode.js` can drive view state without an import cycle; scripts inside the `app-shell-template` run when the template is cloned at mount, and shell re-clones (logout → login) re-wire through each module's `app-shell-mounted` listener. |
 
 ### 1.4 Voice service (STT + TTS, external process)
 
@@ -250,7 +250,10 @@ full contract between an agent and the rest of the system:
 - `requires_confirmation` enforces per-call policy without the
   tool loop having to know about any agent by name (see §3.3).
 - `untrusted_output` decides whether the LLM tool loop wraps the
-  result in an untrusted-input fence (see §3.5).
+  result in an untrusted-input fence (see §3.5). Descriptor-registered
+  agents declare the policy on their `agent_descriptor!` invocation
+  and implement the method as `Self::DESCRIPTOR.untrusted_output`
+  (see §2.3).
 
 ### 2.2 `UserContext`
 
@@ -321,6 +324,23 @@ The crate boundary is enforced by the capability traits:
 Each per-agent cargo feature gates the corresponding `push_agent`
 call so a slim build drops the heavy machinery — "one feature per
 agent".
+
+Every registered agent owns an `AgentDescriptor` const
+(`Type::DESCRIPTOR`, defined by the `agent_descriptor!` macro next
+to its `impl Agent` block); `AGENT_DESCRIPTORS` is the static
+`cfg`-gated table `from_config` walks. The descriptor carries the
+identity (`id`, `feature`), the `build` closure, and the agent's
+**declared fencing policy** (`untrusted_output: bool`, consolidated
+plan §4.3 P2-5 stage 1). The policy is declared at the registration
+site — `agent_descriptor!(Type, id, "feature", untrusted: false, …)`
+— and the agent's `Agent::untrusted_output` implementation reads
+`Self::DESCRIPTOR.untrusted_output` instead of hardcoding a literal,
+so the registration site stays the single reviewable policy surface;
+`descriptor_table_tests` asserts the declaration and the enforcement
+never drift for any table agent. Agents pushed outside the table
+(`push_agent_boxed`: `read_document`, `todo_write`, `task_spawn`,
+the MCP tools) keep a hand-written impl — there is no descriptor to
+read.
 
 ### 2.4 Built-in agents
 
@@ -638,8 +658,10 @@ executed server-side implicitly.
 | `local_exec` | `local-exec-agent` (in `all-agents`) | Run one allowlisted command (argv array, no shell) with cwd inside the `allowed_roots` sandbox;  `git` read-only verbs plus `fetch`/`pull`; scrubbed child env; per-call timeout + output caps; redacted command rendering (AGENTS.md §6). With an active dev sandbox: cwd confined to the sandbox root only, allowlist from `[sandboxes].allowed_commands`, git write verbs from `[sandboxes].git_write_verbs`, clone/fetch/pull restricted to credential-free https/http URLs, exec capability required. Confirm-per-call. Plan 1796022909851 gap G1 + plan 1796759253278. |
 | `config_doc` | `web-agent` (same as `web_fetch`) | Returns the LLM-facing description of the per-user service catalogue. |
 
-Each agent declares its `untrusted_output` impl at the type level:
-pure-local agents return `false`, every other agent returns `true`.
+Each agent declares its `untrusted_output` policy at the type level
+through its `agent_descriptor!` registration (§2.3): pure-local
+agents declare `untrusted: false` on the descriptor, every other
+agent keeps the default `true`.
 
 The CalDAV plugin (plan 1790963194218 + the B2 follow-up) ships five
 LLM tools: the v1 read/add trio plus `caldav_update_event` and

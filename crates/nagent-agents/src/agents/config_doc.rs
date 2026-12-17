@@ -10,9 +10,6 @@
 //! the server's `config::agents.rs` adds the matching TOML mirror +
 //! `from_env_with_toml` parser.
 
-// Re-exported at crate root.
-#![allow(dead_code)]
-
 use crate::agents::web_fetch::BROWSER_USER_AGENT;
 
 /// Knobs for the `web_fetch` agent.

@@ -62,7 +62,9 @@ impl DiscoveredTools {
             .unwrap_or_default()
     }
 
-    #[allow(dead_code)]
+    /// Drop the discovered-tool set for a session. Called by the
+    /// chat-session delete cascade so a deleted session leaves no
+    /// entry behind in the in-memory store.
     pub fn clear_session(&self, session_id: Uuid) {
         let mut guard = self.inner.lock().expect("discovered_tools poisoned");
         guard.remove(&session_id);

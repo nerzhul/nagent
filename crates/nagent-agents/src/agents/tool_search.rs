@@ -100,10 +100,15 @@ impl ToolSearchAgent {
     }
 }
 
+// `search_tools` output policy: the result is server-generated (a
+// BM25 walk over the agent registry) — nothing fetched from a remote
+// endpoint, nothing a remote document could poison. The
+// untrusted-input fence would be noise here.
 crate::agents::agent_descriptor!(
     ToolSearchAgent,
     "search_tools",
     "tool-search-agent",
+    untrusted: false,
     |cfgs, _pool| {
         Ok(Box::new(ToolSearchAgent::from_config(
             cfgs.tool_search.clone(),
@@ -153,11 +158,7 @@ impl Agent for ToolSearchAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // The result is server-generated (a BM25 walk over the
-        // agent registry) — nothing fetched from a remote
-        // endpoint, nothing a remote document could poison. The
-        // untrusted-input fence would be noise here.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {

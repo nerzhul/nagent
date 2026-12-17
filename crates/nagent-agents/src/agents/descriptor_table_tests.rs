@@ -88,6 +88,23 @@ fn every_descriptor_builds_an_agent_with_matching_id() {
             d.id,
             agent.name()
         );
+        // P2-5 stage 1: the descriptor's declared fencing policy
+        // and the built agent's `untrusted_output()` must never
+        // drift. Migrated agents implement the method as
+        // `Self::DESCRIPTOR.untrusted_output` (compile-enforced);
+        // this assertion also catches a hand-written override that
+        // contradicts the `untrusted:` declaration on a default-arm
+        // descriptor.
+        assert_eq!(
+            agent.untrusted_output(),
+            d.untrusted_output,
+            "descriptor {} declares untrusted_output={} but the built \
+             agent returns {} — the declaration site and the enforcement \
+             point must agree",
+            d.id,
+            d.untrusted_output,
+            agent.untrusted_output()
+        );
     }
 }
 

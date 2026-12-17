@@ -54,10 +54,14 @@ impl EditFileAgent {
     }
 }
 
+// `local_edit_file` output policy: the result envelope carries
+// metadata only (path, sizes, replacement count) — never file
+// contents — so it is not untrusted input.
 crate::agents::agent_descriptor!(
     EditFileAgent,
     "local_edit_file",
     "local-write-agent",
+    untrusted: false,
     |cfgs, _pool| {
         // Plan 1796759253278: the local_* tools also register
         // when [sandboxes] is enabled with empty allowed_roots —
@@ -126,11 +130,8 @@ impl Agent for EditFileAgent {
         ]
     }
 
-    /// The result envelope carries metadata only (path, sizes,
-    /// replacement count) — never file contents — so it is not
-    /// untrusted input.
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {

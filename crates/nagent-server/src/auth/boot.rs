@@ -20,11 +20,9 @@
 //! `count_users_by_provider("local") >= 1`).
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use rand::RngCore;
 
-use crate::auth::error::AuthError;
 use crate::auth::password;
 use crate::config::Config;
 
@@ -273,9 +271,6 @@ pub fn random_password_for_test(len: usize) -> String {
 pub fn format_bootstrap_err(e: &anyhow::Error) -> String {
     format!("auth bootstrap failed: {e}")
 }
-
-#[allow(dead_code)]
-fn _silence_unused(_: AuthError, _: Duration) {}
 
 /// Redact a DB connection URL for safe logging. SQLite URLs are
 /// plain file paths (or `:memory:`); we print them as-is so the

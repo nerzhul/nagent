@@ -40,10 +40,14 @@ impl DeleteFileAgent {
     }
 }
 
+// `local_delete_file` output policy: the result envelope carries
+// metadata only (path, former size) — never file contents — so it is
+// not untrusted input.
 crate::agents::agent_descriptor!(
     DeleteFileAgent,
     "local_delete_file",
     "local-write-agent",
+    untrusted: false,
     |cfgs, _pool| {
         if cfgs.local_fs.allowed_roots.is_empty() && !cfgs.sandboxes.sandbox_enabled {
             return Err(
@@ -104,10 +108,8 @@ impl Agent for DeleteFileAgent {
         ]
     }
 
-    /// The result envelope carries metadata only (path, former
-    /// size) — never file contents — so it is not untrusted input.
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, ctx: &UserContext, args: &Value) -> ConfirmationDecision {

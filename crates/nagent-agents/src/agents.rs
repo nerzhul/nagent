@@ -902,7 +902,14 @@ pub trait Agent: Send + Sync {
     /// returned JSON should be wrapped in an untrusted-input fence
     /// before being sent back to the model. Agents that produce
     /// structured, deterministic output (date math, unit conversion)
-    /// override to `false`.
+    /// declare `untrusted: false` on their [`agent_descriptor`]
+    /// registration and implement this method as
+    /// `Self::DESCRIPTOR.untrusted_output` — the descriptor const
+    /// is the single declaration site (consolidated plan §4.3 P2-5
+    /// stage 1), and `descriptor_table_tests` locks the two together
+    /// for every registered agent. Agents pushed outside the
+    /// descriptor table (`push_agent_boxed`) keep a hand-written
+    /// override.
     fn untrusted_output(&self) -> bool {
         true
     }
@@ -1848,7 +1855,10 @@ pub struct AgentSummary {
 //    to the sub-modules section below,
 // 4. in the agent's own file, call [`agent_descriptor`] with the
 //    agent type, its id, its cargo feature and its build closure —
-//    this defines `Type::DESCRIPTOR`,
+//    this defines `Type::DESCRIPTOR`. Non-fenced (deterministic)
+//    output declares `untrusted: false` on the same invocation;
+//    the agent's `untrusted_output` impl then reads
+//    `Self::DESCRIPTOR.untrusted_output` instead of a literal.
 // 5. add one `Type::DESCRIPTOR` line (with its `#[cfg(feature)]`)
 //    to [`AGENT_DESCRIPTORS`] below,
 // 6. add the new agent's feature to the crate's `[features]` section
@@ -1874,11 +1884,26 @@ pub type AgentBuildFn =
 /// `impl Agent` block: the agent owns its id, cargo feature and
 /// build closure, and [`AGENT_DESCRIPTORS`] only references
 /// `Type::DESCRIPTOR`.
+///
+/// The fencing policy is declared on the same invocation:
+/// `agent_descriptor!(Type, id, "feature", untrusted: false, …)`
+/// records `untrusted_output: false` on the descriptor. The agent's
+/// `Agent::untrusted_output` implementation then reads the const
+/// (`fn untrusted_output(&self) -> bool { Self::DESCRIPTOR.untrusted_output }`)
+/// instead of hardcoding a literal, so the registration site stays
+/// the single reviewable policy surface. Omitting the `untrusted:`
+/// clause declares the trait default (`true` — output fenced).
 macro_rules! agent_descriptor {
     ($agent:ident, $id:literal, $feature:literal, |$cfgs:ident, $pool:ident| $body:block) => {
-        agent_descriptor! { $agent, DESCRIPTOR, $id, $feature, |$cfgs, $pool| $body }
+        agent_descriptor! { $agent, DESCRIPTOR, $id, $feature, true, |$cfgs, $pool| $body }
+    };
+    ($agent:ident, $id:literal, $feature:literal, untrusted: $untrusted:literal, |$cfgs:ident, $pool:ident| $body:block) => {
+        agent_descriptor! { $agent, DESCRIPTOR, $id, $feature, $untrusted, |$cfgs, $pool| $body }
     };
     ($agent:ident, $desc:ident, $id:literal, $feature:literal, |$cfgs:ident, $pool:ident| $body:block) => {
+        agent_descriptor! { $agent, $desc, $id, $feature, true, |$cfgs, $pool| $body }
+    };
+    ($agent:ident, $desc:ident, $id:literal, $feature:literal, $untrusted:literal, |$cfgs:ident, $pool:ident| $body:block) => {
         impl $agent {
             pub const $desc: $crate::agents::AgentDescriptor = {
                 fn build(
@@ -1893,6 +1918,7 @@ macro_rules! agent_descriptor {
                 $crate::agents::AgentDescriptor {
                     id: $id,
                     feature: $feature,
+                    untrusted_output: $untrusted,
                     build,
                 }
             };
@@ -1914,6 +1940,18 @@ pub struct AgentDescriptor {
     /// Surfaced for the `get_log` debug helper; not enforced
     /// at runtime because the table itself is `cfg`-gated.
     pub feature: &'static str,
+    /// Declared fencing policy (consolidated plan §4.3 P2-5,
+    /// stage 1): whether this agent's output is wrapped in the
+    /// untrusted-input fence before it goes back to the model.
+    /// This is the single declaration site — the agent's
+    /// `Agent::untrusted_output` implementation reads this const
+    /// (`Self::DESCRIPTOR.untrusted_output`), and
+    /// `descriptor_table_tests` asserts the two never drift for
+    /// any registered agent. Agents pushed outside the table
+    /// (`push_agent_boxed`: read_document, todo_write, task_spawn,
+    /// MCP tools) declare the policy in their own impl block —
+    /// there is no descriptor to read.
+    pub untrusted_output: bool,
     /// Build a boxed instance from the global agent configs and
     /// the shared [`EgressPool`]. Returning `Err` is for agents
     /// whose config is invalid (a missing API key, an unparseable

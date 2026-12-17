@@ -45,6 +45,7 @@ import {
   decorateSafeLinks,
   renderMathInDom,
 } from "/static/vue-components.js";
+import { ensureHighlight } from "/static/vendor-lazy.js";
 
 const replayMessage = (...a) => chatRuntime.deps.replayMessage(...a);
 const activeSessionId = () => chatRuntime.deps.activeSessionId();
@@ -55,14 +56,17 @@ const renderSessionList = (...a) => chatRuntime.deps.renderSessionList(...a);
 
 const modelEl = () => $("chat-model");
 
-const HLJS_AVAILABLE = typeof window.hljs?.highlightElement === "function";
+const codeScheduledRoots = new WeakSet();
+
+function hljsReady() {
+  return typeof window.hljs?.highlightElement === "function";
+}
 
 function decorateCodeBlocks(root) {
   if (!root || typeof root.querySelectorAll !== "function") return;
   for (const pre of root.querySelectorAll("pre")) {
-    if (pre.querySelector(":scope > .code-copy-btn")) continue;
     const code = pre.querySelector(":scope > code");
-    if (code && HLJS_AVAILABLE) {
+    if (code && hljsReady()) {
       const langMatch = /(?:^|\\s)language-([a-z0-9+#-]+)/i.exec(code.className || "");
       const lang = langMatch ? langMatch[1].toLowerCase() : null;
       try {
@@ -77,6 +81,7 @@ function decorateCodeBlocks(root) {
         console.warn("hljs highlight failed:", e);
       }
     }
+    if (pre.querySelector(":scope > .code-copy-btn")) continue;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "code-copy-btn";
@@ -123,6 +128,10 @@ function decorateCodeBlocks(root) {
       }, 1400);
     });
     pre.appendChild(btn);
+  }
+  if (!hljsReady() && root.querySelector("pre > code") && !codeScheduledRoots.has(root)) {
+    codeScheduledRoots.add(root);
+    ensureHighlight(() => decorateCodeBlocks(root));
   }
 }
 

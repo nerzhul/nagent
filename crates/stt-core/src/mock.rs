@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use uuid::Uuid;
 
 use crate::backend::{BackendError, BackendInfo, WhisperBackend};
 use crate::job::{InferRequest, InferResponse};
@@ -67,10 +66,3 @@ pub fn into_arc(b: MockBackend) -> Arc<dyn WhisperBackend> {
 }
 
 pub use into_arc as into_shared;
-
-// Silence "unused" warnings when only some fields are referenced.
-#[allow(dead_code)]
-fn _assert_send_sync() {
-    fn assert<T: Send + Sync>() {}
-    assert::<Uuid>();
-}

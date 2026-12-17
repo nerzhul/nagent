@@ -26,10 +26,14 @@ use crate::agents::{Agent, AgentError, UserContext};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GitWorktreeAgent;
 
+// `local_git_worktree` output policy: the envelope carries metadata
+// only (paths, branch, sizes) — never file contents — so it is not
+// untrusted input.
 crate::agents::agent_descriptor!(
     GitWorktreeAgent,
     "local_git_worktree",
     "local-write-agent",
+    untrusted: false,
     |cfgs, _pool| {
         // Same fail-closed posture as the other `local-write-agent`
         // tools: refused when `[agents.local_fs].allowed_roots` is
@@ -96,10 +100,8 @@ impl Agent for GitWorktreeAgent {
         ]
     }
 
-    /// The envelope carries metadata only (paths, branch, sizes) —
-    /// never file contents — so it is not untrusted input.
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     async fn invoke(&self, ctx: &UserContext, args: Value) -> Result<String, AgentError> {

@@ -27,9 +27,7 @@ async fn connect_db(cfg: &nagent_server::config::AuthConfig) -> nagent_db::Db {
 }
 
 use nagent_server::AppState;
-use nagent_server::config::{
-    AuthBackendKind, AuthConfig, AuthDbConfig, LlmAuthMode, LlmConfig, LlmProvider,
-};
+use nagent_server::config::{AuthBackendKind, AuthConfig, AuthDbConfig};
 use nagent_server::http::build_router;
 use nagent_server::testing::app_state;
 use tower::ServiceExt;
@@ -270,53 +268,4 @@ async fn logout_requires_auth() {
         StatusCode::UNAUTHORIZED,
         "POST /api/auth/logout must 401 when anonymous"
     );
-}
-
-/// Suppress unused warnings on the imports that the test
-/// scaffolding needs even when individual cases don't reach
-/// every helper.
-#[allow(dead_code)]
-fn _suppress_unused_warnings() {
-    let _: () = ();
-    let _ = LlmConfig {
-        enabled: false,
-        base_url: String::new(),
-        default_model: String::new(),
-        visible_models: "\"all\"".into(),
-        api_key: None,
-        inbound_auth_key: None,
-        auth_mode: LlmAuthMode::default(),
-        request_timeout: std::time::Duration::from_secs(0),
-        cors_allow_origins: Vec::new(),
-        system_prompt: None,
-        allow_user_location: false,
-        allow_user_timezone: true,
-        allow_user_reply_language: true,
-        allow_user_memory: false,
-        allow_user_shortcut_language: true,
-        allow_user_skills: true,
-        allow_permanent_tool_permissions: true,
-        llm_max_tool_rounds: 4,
-        llm_max_auto_continues: 0,
-        ollama_num_predict: None,
-        ollama_num_ctx: None,
-        provider: LlmProvider::Ollama,
-        max_tokens: None,
-        tool_debug_log_path: None,
-        tool_debug_max_field_bytes: 4096,
-        context_usage_in_ui: true,
-        auto_compact: true,
-        auto_compact_threshold_pct: 95,
-        compact_summary_max_tokens: 2048,
-        model_context_lengths: std::collections::BTreeMap::new(),
-        context_keep_last_messages: 8,
-        max_context_retries: 2,
-        max_compactions_per_turn: 3,
-        tool_prompt_summarize: true,
-        tool_prompt_max_chars: 8000,
-        context_warn_pct: 80,
-
-        reasoning_models: Vec::new(),
-        reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
-    };
 }

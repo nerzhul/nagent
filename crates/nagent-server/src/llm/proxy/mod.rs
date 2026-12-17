@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use tracing::{debug, info, warn};
 
-use crate::agents::{AgentRegistry, AgentRegistryNewtype, ResolverSecretSource, SubtaskLlmSource};
-use crate::config::{LlmConfig, LlmProvider, ReasoningDefaultLevel};
+use crate::agents::{AgentRegistryNewtype, ResolverSecretSource, SubtaskLlmSource};
+use crate::config::{LlmProvider, ReasoningDefaultLevel};
 use crate::llm::client::{LlmError, parse_chat_session_header};
 use crate::llm::debug_log::{ToolDebugLog, obj as dbg_obj, tool_names};
 use crate::llm::discovered_tools::DiscoveredTools;
@@ -995,6 +995,3 @@ pub async fn models_list(State(llm_state): State<ArcLlmState>) -> Result<Respons
 pub async fn agents_list(State(agents): State<AgentRegistryNewtype>) -> Result<Response, LlmError> {
     crate::agents::routes::agents_list(State(agents)).await
 }
-
-#[allow(dead_code)]
-fn _phantom(_: &LlmConfig, _: &AgentRegistry) {}

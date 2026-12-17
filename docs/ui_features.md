@@ -1454,7 +1454,13 @@ unknown event name.
      so the model can emit LaTeX without escaping each backslash.
   4. KaTeX `auto-render` is invoked on the rendered DOM with
      `window.renderMathInElement(root, KATEX_RENDER_OPTIONS)` so
-     `\frac{5000W}{500W}` becomes a stacked fraction.
+     `\frac{5000W}{500W}` becomes a stacked fraction. KaTeX (core +
+     `contrib/auto-render` + CSS) is **lazy-loaded**: `renderMathInDom`
+     (`vue-components.js`) only triggers `ensureKatex()` from
+     `vendor-lazy.js` when the rendered text actually contains math
+     delimiters, and re-renders the root once the load settles. Until
+     then math shows as raw text (graceful degradation — the same
+     fallback a network failure produces).
   5. `decorateSafeLinks` post-processes `<a>` tags so external links
      get `rel="noopener noreferrer"` and `target="_blank"`.
   6. `decorateCodeBlocks` (C8) runs `highlight.js` (vendored
@@ -1463,9 +1469,16 @@ unknown event name.
      falls back to `hljs.highlightAuto`; each `<pre>` also gets a
      hover-revealed `.code-copy-btn` (top-right) that copies the raw
      code text to the clipboard with a 1.4 s check-mark flash.
+     highlight.js is lazy-loaded through the same `vendor-lazy.js`
+     loader (`ensureHighlight()`, triggered by the first rendered code
+     block or by the skills-editor body); each root re-decorates once
+     after the load settles, so code blocks show unhighlighted (copy
+     button included) until then.
 - During the stream the markdown is re-rendered on each accumulated
   delta so links, math, highlighting and code-copy buttons stay
-  current; the final render happens once on the full reply.
+  current; the final render happens once on the full reply. A lazy
+  vendor load landing mid-stream is picked up by the next delta (and
+  by the one-shot re-decoration/re-render each scheduled root keeps).
 
 #### 4.6.5 Finalised state — TTS replay button
 

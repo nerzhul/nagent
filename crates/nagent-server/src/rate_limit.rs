@@ -33,7 +33,7 @@
 //! eviction sweep, which is fine because it touches at most a handful
 //! of buckets at a time.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -237,9 +237,6 @@ impl RateLimitPolicy {
 pub fn ip_from_socket(addr: std::net::SocketAddr) -> IpAddr {
     addr.ip()
 }
-
-#[allow(dead_code)]
-const LOOPBACK_V4_EXAMPLE: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 1);
 
 #[cfg(test)]
 mod tests {

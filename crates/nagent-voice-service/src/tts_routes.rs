@@ -19,7 +19,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::state::TtsState;
-use nagent_tts::{TtsEngine, TtsError, VoiceMeta};
+use nagent_tts::{TtsError, VoiceMeta};
 
 /// Request body for `POST /v1/audio/speech`. Mirrors the fields the
 /// browser sends; everything except `input` is optional.
@@ -180,9 +180,3 @@ pub async fn audio_voices(State(tts_state): State<TtsState>) -> Response {
     };
     (StatusCode::OK, Json(body)).into_response()
 }
-
-// Reference the engine type so doc-comments referencing
-// `TtsEngine::synth_wav` (which now lives in `engine.rs`) still
-// resolve for downstream doc generation.
-#[allow(dead_code)]
-fn _engine_doc_link(_: &TtsEngine) {}

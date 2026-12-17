@@ -331,39 +331,6 @@ impl Agent for WebFetchAgent {
     }
 }
 
-impl WebFetchAgent {
-    /// Issue one streaming HTTP GET capped at `budget` bytes.
-    ///
-    /// Thin wrapper around [`EgressClient::get_stream`] kept for the
-    /// tests that exercise the retry loop directly.
-    #[allow(dead_code)]
-    async fn fetch_once(
-        &self,
-        url: &str,
-        _host_fallback: &str,
-        budget: usize,
-        timeout: Duration,
-    ) -> Result<(u16, String, String, bytes::Bytes), AgentError> {
-        match self
-            .egress
-            .get_stream(url, Some(budget), Some(timeout))
-            .await
-        {
-            Ok(fetched) => Ok(fetched),
-            Err(EgressError::ResponseExceeded { budget }) => {
-                Err(AgentError::ResponseExceeded { budget })
-            }
-            Err(EgressError::Upstream { status, body }) => {
-                Err(AgentError::Upstream { status, body })
-            }
-            Err(EgressError::Transport(msg)) => Err(AgentError::AgentFailed(format!(
-                "connect/read failed: {msg}"
-            ))),
-            Err(other) => Err(AgentError::AgentFailed(other.to_string())),
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 struct ParsedArgs {
     url: String,

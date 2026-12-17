@@ -123,10 +123,15 @@ impl ProjectMemoryStoreAgent {
     }
 }
 
+// Project-memory output policy: these agents write and read the
+// calling user's own project notes — the LLM is already reading the
+// top of the same set in the auto-injected block — so there is no
+// remote-content prompt-injection surface in the tool results.
 crate::agents::agent_descriptor!(
     ProjectMemoryStoreAgent,
     "project_memory_store",
     "project-memory-agent",
+    untrusted: false,
     |_cfgs, _pool| { Ok(Box::new(ProjectMemoryStoreAgent::new())) }
 );
 
@@ -176,9 +181,7 @@ impl Agent for ProjectMemoryStoreAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // The agent writes the calling user's own project notes; there
-        // is no remote-content prompt-injection surface on the write.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
@@ -252,6 +255,7 @@ crate::agents::agent_descriptor!(
     ProjectRecallAgent,
     "project_recall",
     "project-memory-agent",
+    untrusted: false,
     |_cfgs, _pool| { Ok(Box::new(ProjectRecallAgent::new())) }
 );
 
@@ -298,11 +302,7 @@ impl Agent for ProjectRecallAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // The entries are the user's own project notes (learned in
-        // earlier sessions and redaction-scanned on write); the LLM is
-        // already reading the top of the same set in the auto-injected
-        // block.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {
@@ -377,6 +377,7 @@ crate::agents::agent_descriptor!(
     ProjectMemoryForgetAgent,
     "project_memory_forget",
     "project-memory-agent",
+    untrusted: false,
     |_cfgs, _pool| { Ok(Box::new(ProjectMemoryForgetAgent::new())) }
 );
 
@@ -408,7 +409,7 @@ impl Agent for ProjectMemoryForgetAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 
     fn requires_confirmation(&self, _ctx: &UserContext, _args: &Value) -> ConfirmationDecision {

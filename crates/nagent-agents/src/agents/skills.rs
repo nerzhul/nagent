@@ -73,10 +73,16 @@ impl LoadSkillAgent {
     }
 }
 
+// `load_skill` output policy: the body is user-authored — the same
+// trust level as the user's own chat messages and the "Additional
+// instructions" textarea — so it is not fenced. If a future phase
+// imports skills from a URL / MCP server, that path MUST fence the
+// content (untrusted) and require confirmation.
 crate::agents::agent_descriptor!(
     LoadSkillAgent,
     "load_skill",
     "skills-agent",
+    untrusted: false,
     |cfgs, _pool| {
         if !cfgs.skills.enabled {
             return Err("skills subsystem disabled (SKILLS_ENABLED=false)".into());
@@ -159,13 +165,7 @@ impl Agent for LoadSkillAgent {
     }
 
     fn untrusted_output(&self) -> bool {
-        // The body is user-authored — the same trust level as the
-        // user's own chat messages and the "Additional
-        // instructions" textarea — so it is not fenced. If a future
-        // phase imports skills from a URL / MCP server, that path
-        // MUST fence the content (untrusted) and require
-        // confirmation.
-        false
+        Self::DESCRIPTOR.untrusted_output
     }
 }
 

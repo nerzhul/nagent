@@ -352,12 +352,19 @@ impl AppStateBuilder {
                 &self.config.agents.github,
             )
         });
+        // Shared in-memory LLM stores: the same instances back both
+        // the AppState fields and the ChatSessionsState delete
+        // cascade (mirrors the app.rs construction).
+        let permission_store = crate::llm::permission::PermissionStore::new();
+        let discovered_tools = crate::llm::discovered_tools::DiscoveredTools::new();
         let chat_sessions = self
             .chat_sessions
             .clone()
             .map(|sessions| ChatSessionsState {
                 sessions,
                 sandboxes: sandboxes.clone(),
+                permission_store: permission_store.clone(),
+                discovered_tools: discovered_tools.clone(),
             });
         // Plan 1791464974103: the chat-messages handle is paired
         // with the chat-sessions handle (so the per-row routes
@@ -398,8 +405,8 @@ impl AppStateBuilder {
             documents,
             chat_sessions,
             chat_messages,
-            permission_store: crate::llm::permission::PermissionStore::new(),
-            discovered_tools: crate::llm::discovered_tools::DiscoveredTools::new(),
+            permission_store,
+            discovered_tools,
             scheduler: self.auth_store.clone().and_then(|store| {
                 crate::scheduler::build_scheduler_state(
                     &self.config.scheduler,

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth::error::AuthError;
-use crate::auth::session::{self, AuthUser};
+use crate::auth::session::AuthUser;
 use nagent_db::NewAuthEvent;
 
 /// Mirrors `crate::auth::config::AuthOidcConfig` so the OIDC handlers
@@ -139,9 +139,4 @@ pub async fn build_state(
             ),
         }),
     })
-}
-
-#[allow(dead_code)]
-fn _silence_session_import() {
-    let _ = session::new_csrf_token;
 }

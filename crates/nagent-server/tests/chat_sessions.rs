@@ -10,8 +10,6 @@
 //! Mirrors the in-memory sqlite harness used by `tests/documents.rs`
 //! so the migrations + sqlx pool lifecycle run the same way.
 
-use std::sync::Arc;
-
 async fn connect_db(cfg: &nagent_server::config::AuthConfig) -> nagent_db::Db {
     let opts: nagent_db::DbOptions = cfg.into();
     nagent_db::Db::connect(&opts).await.expect("store connects")
@@ -153,9 +151,3 @@ async fn touch_and_verify_refreshes_last_seen_at() {
         cs.touch_and_verify(session_id, user_id).await.unwrap();
     }
 }
-
-// Allow `Arc<…>` plumbing if a future test reaches into the
-// shared state (e.g. multi-handle sharing). Kept here so the
-// import is referenced in the test harness even when not used.
-#[allow(dead_code)]
-fn _arc_smoke(_x: Arc<()>) {}

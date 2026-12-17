@@ -325,9 +325,18 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         )
     });
 
+    // The two in-memory session-scoped LLM stores are built here (not
+    // at the AppState literal below) so the chat-session delete
+    // cascade can clear them through the ChatSessionsState handle —
+    // same instances, cloned into both places.
+    let permission_store = crate::llm::permission::PermissionStore::new();
+    let discovered_tools = DiscoveredTools::new();
+
     let chat_sessions_state = auth_store.clone().map(|s| ChatSessionsState {
         sessions: crate::chat::sessions::ChatSessions::new(s.admin().chat_sessions),
         sandboxes: sandboxes_state.clone(),
+        permission_store: permission_store.clone(),
+        discovered_tools: discovered_tools.clone(),
     });
     // The chat-messages handle is paired with the chat-sessions
     // handle so the per-row routes can re-verify the
@@ -755,8 +764,8 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         chat_messages: chat_messages_state,
         #[cfg(feature = "mcp-agent")]
         mcp: mcp_state,
-        permission_store: crate::llm::permission::PermissionStore::new(),
-        discovered_tools: DiscoveredTools::new(),
+        permission_store,
+        discovered_tools,
         blueprints: blueprints_state,
         scheduler: scheduler_state,
         webhooks: webhooks_state,
