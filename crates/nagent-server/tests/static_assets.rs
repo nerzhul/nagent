@@ -3542,3 +3542,34 @@ async fn chat_highlight_only_in_discussion_mode() {
         "app-sidebar.js must track the active mode for the chat highlight"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_send_button_cancels_native_form_submit() {
+    // Clicking `#chat-send` (type="submit") relies on the `submit`
+    // listener attached by chat-composer-view.js, whose onSubmit calls
+    // `preventDefault()`; without that listener the browser performs a
+    // native form submission and reloads the page. The listener used to
+    // be gated on the shared wired.js WeakSet keyed by `#chat-form`,
+    // which chat.js also marks — and chat.js is evaluated first (other
+    // modules import it before chat-composer-view.js's script tag), so
+    // the submit listener was skipped and the Send button reloaded the
+    // page while Enter (which dispatches `nagent:composer-send`
+    // directly) kept working. The composer must keep its own per-element
+    // guard and must not share the wired.js set on `#chat-form`.
+    let base = serve_once().await;
+    let composer = reqwest::get(format!("{base}/static/chat-composer-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        composer.contains("addEventListener(\"submit\", onSubmit)")
+            && composer.contains("e.preventDefault()"),
+        "chat-composer-view.js must attach the submit listener whose onSubmit preventDefault()s the native form submission — without it the Send button reloads the page"
+    );
+    assert!(
+        !composer.contains("/static/wired.js"),
+        "chat-composer-view.js must not import the shared wired.js guard — gating the submit listener on the set keyed by #chat-form lets chat.js (evaluated first) mark the form and starve the listener again"
+    );
+}
