@@ -123,11 +123,16 @@ See `docs/webhooks.md` « Draining into runs » and `docs/monitors.md`.
 
 ### 2.7 Harness autonomy additions (HL6–HL10) — proposed 2026-12 architecture review
 
-- **HL6 — spec-first loop** (M–L). Intake produces a spec document in
-  the attached sandbox (`.nagent/specs/<id>.md`, versioned with the
-  repo), then plan → tasks; each transition is a human gate and the
-  chat auto-switches to Plan mode (H4) at each step. Depends on HL1 +
-  W1 worktrees.
+- **HL6 — spec-first loop** (M–L). **Landed 2026-12-17** (dedicated
+  plan `1797495944528-hl6-spec-first-loop.md` deleted after
+  implementation — the living reference is `docs/specs.md`): intake
+  produces a spec document in the attached sandbox
+  (`.nagent/specs/<id>.md`, versioned with the repo), then plan →
+  tasks; each transition is a human gate and the chat auto-switches to
+  Plan mode (H4) at each step. The session worktree is bootstrapped on
+  the first write (Plan mode cannot run the Act-mode
+  `local_git_worktree`), and the Plan-mode block routes feature work
+  through the loop.
 - **HL7 — self-review before draft PR** (M). An automatic review pass
   over the run's diff: doc-sync check (AGENTS.md §5), tests + lint via
   the H7 `verify_command`, findings appended to the PR draft
@@ -356,7 +361,6 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
 | **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
-| **P1-6** | HL6 spec-first loop (§2.7) | A | Structured intake → approved spec → plan → tasks, each gate human | M–L |
 | **P1-7** | Server-side tool-arg validation against `parameters_schema` before dispatch (§1.3) | §1 | Anti-hallucinated args; generalizes the MCP `sanitize_args` pattern to every agent | S–M |
 | **P2-1** | Chat UX depth bundle: X2, X8, X9, A3, A6, C2, C4 (§3.1) | B | Depth in the main panels, S each | S×7 |
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
@@ -378,8 +382,9 @@ session and wall-clock turns avoided ÷ effort. P0 = start now.
 P0-1 (the dev loop: intake → draft PR behind human checkpoints + the
 HL2 scoped-grant machinery) and P1-2 (HL3 run observability + HL5
 checkpoint UI) landed 2026-12-16, and P1-4 (webhook→runs drain +
-polling monitors + settings-export completeness, §2.6) landed
-2026-12-17 — the focus order starts at P1-5.
+polling monitors + settings-export completeness, §2.6) and P1-6 (HL6
+spec-first loop, §2.7) landed 2026-12-17 — the focus order starts at
+P1-5.
 
 The frontend TS migration (P2-4 / P3-4, §4.2) stays where it is: its
 reliability payoff is concentrated in **phase 0** (the `ui:check` CI
@@ -515,6 +520,7 @@ git history:
 | `1797412900000` nagent-bridge-removal | §4.3 / P2-5 | deleted 2026-12-16 — implemented; the inventory + cluster sequence are recoverable from the git history |
 | `1797437121000` factory-board-run-graph | §2.8 (HL11) / P2-8 | dedicated plan — open (proposed 2026-12-16, operator ranking pending) |
 | `1797490828000` autonomy-triggers | §2.6 / P1-4 | deleted 2026-12-17 — implemented (webhook→runs drain + `webhook_bindings`, polling monitors, settings-export completeness); recoverable from git history |
+| `1797495944528` hl6-spec-first-loop | §2.7 / P1-6 | deleted 2026-12-17 — implemented (spec-first loop with human gates, worktree bootstrap, Plan-mode routing); see `docs/specs.md` |
 | (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
 
 **H-numbering crosswalk** (the collision between the two older plans):
