@@ -549,6 +549,10 @@ pub(crate) struct ToolLoopCtx {
     /// closed (never expected on this path — the proxy always builds
     /// one after provider resolution).
     pub subtask_llm: Option<Arc<dyn nagent_agents::agents::SubtaskLlmSource>>,
+    /// Per-spawn subtask model resolver (selection ladder + operator
+    /// allowlist), attached to every per-round `UserContext` next to
+    /// the parent runner.
+    pub subtask_resolver: Option<Arc<dyn nagent_agents::agents::SubtaskLlmResolver>>,
     /// Process-shared in-memory todo store. Read after every compaction funnel to
     /// re-inject the session's current checklist (the model's
     /// bounded "where was I" signal); the `todo_write` agent holds
@@ -634,6 +638,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         reminder_source,
         timer_source,
         subtask_llm,
+        subtask_resolver,
         todo_store,
         permission_store,
         tool_perms,
@@ -1579,6 +1584,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             // subtask LLM runner so a dispatched `task_spawn` can run
             // its nested loop against the caller's resolved upstream.
             ctx.set_subtask_llm(subtask_llm.clone());
+            ctx.set_subtask_resolver(subtask_resolver.clone());
             // attach the active dev sandbox (if
             // any) so the `local_*` tools confine to it and apply
             // the write/exec capability + quota gates.

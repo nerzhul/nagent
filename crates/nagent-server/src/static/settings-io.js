@@ -217,6 +217,7 @@ async function handleImportFile(fileInput, statusEl) {
     p.additional_instructions,
     p.temperature,
     p.memory_enabled,
+    p.subtask_model ?? null,
   );
   let blueprintOk = 0;
   let blueprintFail = 0;

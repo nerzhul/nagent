@@ -328,6 +328,13 @@ pub struct UserPreferences {
     /// Per-user dev-sandbox exec capability. Same tri-state as
     /// `sandbox_write`, driven by `[sandboxes].exec_enabled`.
     pub sandbox_exec: Option<bool>,
+    /// Default model for `task_spawn` subtasks (`None` = no user
+    /// preference: the ladder falls through to the operator
+    /// `[llm].subtask_model` default, then the parent turn's model).
+    /// A `provider/model` full id, or a bare model id meaning the
+    /// `internal` provider. Validated at spawn time against the
+    /// instance allowlist and the resolvable upstream.
+    pub subtask_model: Option<String>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -349,6 +356,8 @@ pub struct UserPreferencesUpdate {
     /// `true` default decides).
     pub sandbox_write: Option<bool>,
     pub sandbox_exec: Option<bool>,
+    /// per-user default subtask model (`None` = no preference).
+    pub subtask_model: Option<String>,
 }
 
 /// Subset of the `uploaded_documents` row the agent needs. Keeps

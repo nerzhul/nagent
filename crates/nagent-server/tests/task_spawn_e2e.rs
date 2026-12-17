@@ -53,13 +53,18 @@ const REPORT: &str = "SUBTASK-REPORT-OK: no TODO comments found.";
 ///   finishes in one round;
 /// - streaming call #1 (turn 2, after the intercept spliced the
 ///   report into the history): the parent's continuation.
-async fn spawn_upstream() -> (String, Arc<Mutex<Vec<Value>>>) {
+///
+/// `tool_arguments` is the exact arguments object the turn-1 tool
+/// call carries (the existing test passes just `task`; the model
+/// selection test adds `model`).
+async fn spawn_upstream(tool_arguments: Value) -> (String, Arc<Mutex<Vec<Value>>>) {
     let captured: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
     let captured_inner = Arc::clone(&captured);
     let app = Router::new().route(
         "/v1/chat/completions",
         post(move |_headers: axum::http::HeaderMap, body: axum::body::Bytes| {
             let captured = Arc::clone(&captured_inner);
+            let tool_arguments = tool_arguments.clone();
             async move {
                 let parsed: Value =
                     serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
@@ -98,13 +103,31 @@ async fn spawn_upstream() -> (String, Arc<Mutex<Vec<Value>>>) {
                     .count();
                 let sse = if n == 1 {
                     // Turn 1 round 0: the model delegates.
-                    concat!(
-                        "event: message\n",
-                        "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_ts1\",\"type\":\"function\",\"function\":{\"name\":\"task_spawn\",\"arguments\":\"{\\\"task\\\":\\\"Investigate whether the repository contains TODO comments.\\\"}\"}}]},\"finish_reason\":null}]}\n\n",
-                        "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
-                        "data: [DONE]\n\n",
-                    )
-                    .to_string()
+                    let call = json!({
+                        "id": "1",
+                        "object": "chat.completion.chunk",
+                        "choices": [{
+                            "index": 0,
+                            "delta": {
+                                "tool_calls": [{
+                                    "index": 0,
+                                    "id": "call_ts1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "task_spawn",
+                                        "arguments": tool_arguments.to_string(),
+                                    }
+                                }]
+                            },
+                            "finish_reason": null,
+                        }]
+                    });
+                    let done = json!({
+                        "id": "1",
+                        "object": "chat.completion.chunk",
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]
+                    });
+                    format!("event: message\ndata: {call}\n\ndata: {done}\n\ndata: [DONE]\n\n")
                 } else {
                     // Turn 2 round 0 (post-approval): the parent
                     // continues from the fenced report.
@@ -178,6 +201,8 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
             tool_prompt_summarize: true,
             tool_prompt_max_chars: 8000,
             context_warn_pct: 80,
+            subtask_model: None,
+            subtask_models_allowlist: Vec::new(),
             reasoning_models: Vec::new(),
             reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
         },
@@ -199,19 +224,35 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
     }
 }
 
+/// `build_registry` installs the process-wide IMAP/SMTP impl slots
+/// whose setters panic on a second call, so the registry is built
+/// once per test binary and shared (the tests/agents.rs pattern).
+/// The sandbox root is leaked for the process lifetime: the shared
+/// registry outlives any single test's tempdir guard.
+fn shared_registry() -> nagent_server::agents::AgentRegistry {
+    static REGISTRY: std::sync::OnceLock<nagent_server::agents::AgentRegistry> =
+        std::sync::OnceLock::new();
+    REGISTRY
+        .get_or_init(|| {
+            let root = tempfile::tempdir().expect("sandbox root");
+            let root_path = root.path().to_path_buf();
+            std::mem::forget(root);
+            let mut agents_cfg = AgentConfig::default();
+            agents_cfg.local_fs.allowed_roots = vec![root_path];
+            nagent_server::agents::build_registry(&agents_cfg, None, None, None, None)
+        })
+        .clone()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn task_spawn_parks_then_folds_a_fenced_report_back() {
-    let (upstream_url, captured) = spawn_upstream().await;
+    let (upstream_url, captured) = spawn_upstream(json!({ "task": TASK })).await;
     // The `local_*` read tools only register when the sandbox has a
-    // non-empty `allowed_roots` (fail-closed build closure) — give
-    // the registry one so the subtask's read-only surface is the real
-    // one. The guard keeps the directory alive for the test.
-    let sandbox_root = tempfile::tempdir().expect("sandbox root");
-    let mut cfg = make_server_cfg(upstream_url);
-    cfg.agents.local_fs.allowed_roots = vec![sandbox_root.path().to_path_buf()];
-    let cfg = Arc::new(cfg);
-    let registry =
-        nagent_server::agents::build_registry(&cfg.agents.clone(), None, None, None, None);
+    // non-empty `allowed_roots` (fail-closed build closure) — the
+    // shared registry carries one so the subtask's read-only surface
+    // is the real one.
+    let cfg = Arc::new(make_server_cfg(upstream_url));
+    let registry = shared_registry();
     assert!(
         registry.get("task_spawn").is_some(),
         "build_registry must register task_spawn"
@@ -377,5 +418,130 @@ async fn task_spawn_parks_then_folds_a_fenced_report_back() {
                     .is_some_and(|c| c.contains("untrusted_input") && c.contains(REPORT))
         }),
         "the fenced report must be the spliced tool result: {t2msgs:?}"
+    );
+}
+
+/// The `model` tool argument selects the subtask's model through the
+/// per-spawn resolver ladder: the nested loop runs on the REQUESTED
+/// model (not the parent's), the approval reason names it, and the
+/// fenced report records the effective full id. Auth stays off, so
+/// the per-user preference tier is empty and the mock upstream serves
+/// no `/v1/models` — the catalog check degrades to skip, exactly like
+/// an unreachable upstream would.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn task_spawn_model_arg_runs_the_nested_loop_on_the_requested_model() {
+    let (upstream_url, captured) =
+        spawn_upstream(json!({ "task": TASK, "model": "internal/other-model" })).await;
+    let cfg = Arc::new(make_server_cfg(upstream_url));
+    let registry = shared_registry();
+    let llm_client = LlmClient::new(Arc::new(cfg.llm.clone())).expect("LlmClient::new");
+    let mut builder = app_state();
+    Arc::make_mut(&mut builder.config).llm = cfg.llm.clone();
+    let state = builder.with_llm(llm_client).with_agents(registry).build();
+
+    let app = build_router(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let url = format!("http://{addr}");
+    let sid = Uuid::new_v4();
+    let client = reqwest::Client::new();
+
+    // Turn 1: the model delegates with an explicit subtask model; the
+    // spawn parks and the approval reason names the requested model.
+    let resp1 = client
+        .post(format!("{url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-chat-session-id", sid.to_string())
+        .body(
+            json!({
+                "model": "llama3.1",
+                "stream": true,
+                "messages": [{"role": "user", "content": "check for TODOs"}],
+            })
+            .to_string(),
+        )
+        .send()
+        .await
+        .expect("post turn 1");
+    assert_eq!(resp1.status(), StatusCode::OK);
+    let body1 = resp1.text().await.expect("turn 1 body");
+    assert!(
+        body1.contains("needs_approval") && body1.contains("round_paused"),
+        "the spawn must halt the round on the approval gate: {body1}"
+    );
+    assert!(
+        body1.contains("Requested subtask model: `internal/other-model`."),
+        "the approval reason names the requested model: {body1}"
+    );
+
+    // Turn 2: approve; the nested loop runs on the REQUESTED model.
+    let resp2 = client
+        .post(format!("{url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-chat-session-id", sid.to_string())
+        .body(
+            json!({
+                "model": "llama3.1",
+                "stream": true,
+                "messages": [
+                    {"role": "user", "content": "check for TODOs"},
+                    {"role": "assistant", "content": "",
+                     "tool_calls": [{"id": "call_ts1", "type": "function",
+                                     "function": {"name": "task_spawn",
+                                                  "arguments": format!("{{\"task\":\"{TASK}\",\"model\":\"internal/other-model\"}}")}}]},
+                    {"role": "tool", "tool_call_id": "call_ts1", "name": "task_spawn",
+                     "content": "turn is paused waiting for user approval"},
+                    {"role": "user", "content": "[APPROVE:call_ts1]"},
+                ],
+            })
+            .to_string(),
+        )
+        .send()
+        .await
+        .expect("post turn 2");
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let body2 = resp2.text().await.expect("turn 2 body");
+    assert!(
+        body2.contains("PARENT-CONTINUED"),
+        "the parent turn must continue after the approved spawn: {body2}"
+    );
+
+    let captured = captured.lock().await;
+    let nested = captured
+        .iter()
+        .find(|v| v.get("stream").and_then(Value::as_bool) == Some(false))
+        .expect("the nested completion must be non-streaming");
+    assert_eq!(
+        nested["model"], "other-model",
+        "the nested loop runs on the requested model (the internal provider prefix is stripped on the wire): {nested:?}"
+    );
+    let msgs = nested["messages"].as_array().expect("nested messages");
+    assert_eq!(
+        msgs.len(),
+        2,
+        "the subtask history stays isolated: {msgs:?}"
+    );
+
+    // The fenced report spliced into turn 2's history records the
+    // effective model full id.
+    let turn2_round = captured
+        .iter()
+        .filter(|v| v.get("stream").and_then(Value::as_bool) == Some(true))
+        .nth(1)
+        .expect("turn 2 round");
+    let t2msgs = turn2_round["messages"].as_array().expect("turn 2 messages");
+    assert!(
+        t2msgs.iter().any(|m| {
+            m["role"] == "tool"
+                && m["content"].as_str().is_some_and(|c| {
+                    c.contains("untrusted_input")
+                        && c.contains("model=\"internal/other-model\"")
+                        && c.contains(REPORT)
+                })
+        }),
+        "the fenced report records the effective model: {t2msgs:?}"
     );
 }

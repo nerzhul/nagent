@@ -456,6 +456,8 @@ async fn features_llm_models_reflects_upstream_list() {
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+        subtask_model: None,
+        subtask_models_allowlist: Vec::new(),
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
@@ -592,6 +594,8 @@ async fn features_llm_reasoning_hints_and_defaults() {
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+        subtask_model: None,
+        subtask_models_allowlist: Vec::new(),
 
         reasoning_models: vec![nagent_server::config::ReasoningModelCapability {
             patterns: vec!["local-thinker*".into()],
@@ -739,6 +743,8 @@ async fn features_llm_models_falls_back_when_upstream_unreachable() {
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+        subtask_model: None,
+        subtask_models_allowlist: Vec::new(),
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
@@ -882,6 +888,8 @@ async fn features_model_capabilities_are_discovered_from_cards() {
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+        subtask_model: None,
+        subtask_models_allowlist: Vec::new(),
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),

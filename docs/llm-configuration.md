@@ -644,9 +644,31 @@ truncated to 300 characters.
 | `[llm].tool_prompt_summarize` | `LLM_TOOL_PROMPT_SUMMARIZE` | `true` | bool |
 | `[llm].tool_prompt_max_chars` | `LLM_TOOL_PROMPT_MAX_CHARS` | `8000` | 256–1048576 |
 | `[llm].context_warn_pct` | `LLM_CONTEXT_WARN_PCT` | `80` | 1–100 |
+| `[llm].subtask_model` | `LLM_SUBTASK_MODEL` | _(unset)_ | `provider/model` full id or bare model id (internal) |
+| `[llm].subtask_models_allowlist` | `LLM_SUBTASK_MODELS_ALLOWLIST` (comma-separated) | empty | glob patterns on the full id |
 | `[llm.model_context_lengths]` | `LLM_MODEL_CONTEXT_LENGTHS` (JSON object) | empty | — |
 | `[llm].reasoning_models` | `LLM_REASONING_MODELS` (JSON array) | empty | — |
 | `[llm].reasoning_default` | `LLM_REASONING_DEFAULT` | `auto` | auto/off/low/medium/high |
+
+### Subtask model selection (`task_spawn`)
+
+A `task_spawn` delegation resolves its model per spawn through a
+four-tier ladder: the tool call's optional `model` argument (a
+`provider/model` full id from the caller's catalog) → the user's
+**Subtask model** preference (Settings → LLM, stored in
+`user_preferences.subtask_model`) → this operator default
+(`[llm].subtask_model`) → the parent turn's model. The tool argument
+is validated against the caller's model catalog (an unknown id is
+rejected with the list of valid ids; an unreachable upstream skips
+the check rather than rejecting a valid model), and both choice
+tiers are railed by `[llm].subtask_models_allowlist` — glob patterns
+matched against the `provider/model` full id (case-insensitive, `*`
+wildcard, prefix match without `*`). The operator default itself is
+exempt from the allowlist. The approval card names the requested
+model and the fenced report records the effective one. Resolution
+goes through the same per-request provider resolution as chat, so a
+user can only ever pick models from their own catalog, with their
+own vault keys.
 
 For local models served by an external harness, fill
 `[llm.model_context_lengths]` with their exact window (e.g.

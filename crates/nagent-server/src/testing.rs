@@ -534,6 +534,8 @@ fn default_test_config() -> Config {
             tool_prompt_summarize: true,
             tool_prompt_max_chars: 8000,
             context_warn_pct: 80,
+            subtask_model: None,
+            subtask_models_allowlist: Vec::new(),
 
             reasoning_models: Vec::new(),
             reasoning_default: crate::config::ReasoningDefaultLevel::default(),

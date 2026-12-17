@@ -464,6 +464,15 @@ pub struct TomlLlmConfig {
     /// suggests a compaction. Mirrors `LLM_CONTEXT_WARN_PCT`.
     /// Defaults to `80`.
     pub context_warn_pct: Option<u32>,
+    /// Default model for `task_spawn` subtasks when neither the tool
+    /// argument nor the user's Settings preference picks one.
+    /// Mirrors `LLM_SUBTASK_MODEL`. Unset = inherit the parent turn's
+    /// model.
+    pub subtask_model: Option<String>,
+    /// Glob patterns railing the models a subtask may run on, matched
+    /// against the `provider/model` full id. Mirrors
+    /// `LLM_SUBTASK_MODELS_ALLOWLIST`. Empty = no rail.
+    pub subtask_models_allowlist: Option<Vec<String>>,
 }
 
 /// Agent master switches + per-tool sub-tables.
@@ -1821,6 +1830,11 @@ fn merge_toml_llm(
             tool_prompt_summarize: l.tool_prompt_summarize.or(e.tool_prompt_summarize),
             tool_prompt_max_chars: l.tool_prompt_max_chars.or(e.tool_prompt_max_chars),
             context_warn_pct: l.context_warn_pct.or(e.context_warn_pct),
+            subtask_model: l.subtask_model.clone().or_else(|| e.subtask_model.clone()),
+            subtask_models_allowlist: l
+                .subtask_models_allowlist
+                .clone()
+                .or_else(|| e.subtask_models_allowlist.clone()),
         }),
     }
 }

@@ -71,6 +71,7 @@ pub async fn get_preferences_handler(
         "additional_instructions": prefs.additional_instructions,
         "temperature": prefs.temperature,
         "memory_enabled": prefs.memory_enabled,
+        "subtask_model": prefs.subtask_model,
         "updated_at": prefs.updated_at.to_rfc3339(),
     }))
     .into_response())
@@ -117,6 +118,13 @@ pub struct PutPreferencesBody {
     pub sandbox_write: Option<bool>,
     #[serde(default)]
     pub sandbox_exec: Option<bool>,
+    /// Default model for `task_spawn` subtasks. `null`/missing/`""`
+    /// stores NULL = "no preference" (the ladder falls through to the
+    /// operator default, then the parent turn's model). Stored as-is:
+    /// this endpoint holds no LLM state, so validation happens at
+    /// spawn time (instance allowlist + resolvable upstream).
+    #[serde(default)]
+    pub subtask_model: Option<String>,
 }
 
 /// `PUT /api/me/preferences` — atomic replace of the per-user
@@ -178,6 +186,14 @@ pub async fn put_preferences_handler(
     // rewrite user input; surfacing it via the proxy's response
     // (out of scope) is the right fix.
     let temperature = body.temperature;
+    let subtask_model = body.subtask_model.and_then(|s| {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    });
     let store = require_auth_store_from_auth(&state)?;
     let prefs = store
         .for_user(user.id)
@@ -191,6 +207,7 @@ pub async fn put_preferences_handler(
             memory_enabled,
             sandbox_write: body.sandbox_write,
             sandbox_exec: body.sandbox_exec,
+            subtask_model,
         })
         .await?;
     Ok(Json(json!({
@@ -202,6 +219,7 @@ pub async fn put_preferences_handler(
         "memory_enabled": prefs.memory_enabled,
         "sandbox_write": prefs.sandbox_write,
         "sandbox_exec": prefs.sandbox_exec,
+        "subtask_model": prefs.subtask_model,
         "updated_at": prefs.updated_at.to_rfc3339(),
     }))
     .into_response())
@@ -433,6 +451,7 @@ pub async fn export_settings_handler(
             "additional_instructions": prefs.additional_instructions,
             "temperature": prefs.temperature,
             "memory_enabled": prefs.memory_enabled,
+            "subtask_model": prefs.subtask_model,
             "updated_at": prefs.updated_at.to_rfc3339(),
         },
         "integrations": integrations,

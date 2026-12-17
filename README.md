@@ -214,6 +214,8 @@ service under `VOICE_*`.
 | `MISTRAL_API_KEY`            | _(unset)_                                     | LLM proxy      | Mistral API key; required when `LLM_PROVIDER=mistral` (startup fails closed without it). Falls back to `LLM_UPSTREAM_API_KEY`.                                                |
 | `ANTHROPIC_API_KEY`          | _(unset)_                                     | LLM proxy      | Anthropic API key; required when `LLM_PROVIDER=anthropic` (startup fails closed without it). Falls back to `LLM_UPSTREAM_API_KEY`. The proxy translates the OpenAI wire protocol to `/v1/messages`. |
 | `LLM_MAX_TOKENS`             | _(unset)_                                     | LLM proxy      | Generic per-response generation cap (tokens) forwarded as top-level `max_tokens` on non-Ollama providers. `ollama_num_predict` is honoured as `max_tokens` when this is unset. |
+| `LLM_SUBTASK_MODEL`          | _(unset)_                                     | LLM proxy      | Default model for `task_spawn` subtasks when neither the tool argument nor the user's Settings preference picks one (`provider/model` full id, or bare id = internal provider). |
+| `LLM_SUBTASK_MODELS_ALLOWLIST` | _(unset)_                                   | LLM proxy      | Comma-separated glob rail on the models a subtask may run on (matched against the `provider/model` full id); gates the tool argument and the user preference, not the operator default. |
 | `OLLAMA_BASE_URL`            | `http://localhost:11434`                      | LLM proxy      | Legacy alias for `LLM_BASE_URL`, honoured only when `provider = "ollama"` (the default).                       |
 | `OLLAMA_MODEL`               | `llama3.1`                                    | LLM proxy      | Legacy alias for `LLM_MODEL`, honoured only when `provider = "ollama"`.                                        |
 | `OLLAMA_API_KEY`             | _(unset)_                                     | LLM proxy      | Legacy alias for the outbound bearer, honoured only when `provider = "ollama"`.                                |
@@ -1040,6 +1042,8 @@ LLM-specific knobs are:
 | `LLM_UPSTREAM_API_KEY`       | _(unset)_                | Generic outbound bearer token on upstream requests, any provider    |
 | `MISTRAL_API_KEY`            | _(unset)_                | Required when `LLM_PROVIDER=mistral` (fail-closed at boot); falls back to `LLM_UPSTREAM_API_KEY` |
 | `LLM_MAX_TOKENS`             | _(unset)_                | Per-response token cap sent as top-level `max_tokens` on non-Ollama providers |
+| `LLM_SUBTASK_MODEL`          | _(unset)_                | Default model for `task_spawn` subtasks (ladder: tool argument > user Settings preference > this default > parent model) |
+| `LLM_SUBTASK_MODELS_ALLOWLIST` | _(unset)_              | Comma-separated glob rail on subtask models (full-id match); gates the tool argument + user preference |
 | `OLLAMA_BASE_URL`            | `http://localhost:11434` | Legacy alias for `LLM_BASE_URL`, only when `provider = "ollama"`      |
 | `OLLAMA_MODEL`               | `llama3.1`               | Legacy alias for `LLM_MODEL`, only when `provider = "ollama"`         |
 | `OLLAMA_API_KEY`             | _(unset)_                | Legacy outbound bearer, only when `provider = "ollama"`. Unrelated to `LLM_API_KEY` below. |

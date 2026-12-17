@@ -563,6 +563,22 @@ pub struct LlmConfig {
     /// `LLM_CONTEXT_WARN_PCT`, TOML key `[llm].context_warn_pct`.
     /// Defaults to `80`, clamped to `1..=100`.
     pub context_warn_pct: u32,
+    /// Default model for `task_spawn` subtasks when neither the tool
+    /// argument nor the user's Settings preference picks one. A
+    /// `provider/model` full id or a bare model id (the `internal`
+    /// provider). Env var `LLM_SUBTASK_MODEL`, TOML key
+    /// `[llm].subtask_model`. `None` (the default) means subtasks
+    /// inherit the parent turn's model.
+    pub subtask_model: Option<String>,
+    /// Hard rail on the models a subtask may run on: glob patterns
+    /// matched against the `provider/model` full id (case-insensitive,
+    /// `*` wildcard, prefix match without `*`). Gates the tool
+    /// argument and the per-user preference; the operator's own
+    /// `subtask_model` default is exempt. Env var
+    /// `LLM_SUBTASK_MODELS_ALLOWLIST` (comma-separated), TOML key
+    /// `[llm].subtask_models_allowlist`. Empty (the default) means no
+    /// rail.
+    pub subtask_models_allowlist: Vec<String>,
 }
 
 impl Default for LlmConfig {
@@ -606,6 +622,8 @@ impl Default for LlmConfig {
             tool_prompt_summarize: true,
             tool_prompt_max_chars: 8000,
             context_warn_pct: 80,
+            subtask_model: None,
+            subtask_models_allowlist: Vec::new(),
         }
     }
 }

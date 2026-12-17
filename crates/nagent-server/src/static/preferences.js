@@ -12,6 +12,8 @@ export const REPLY_LANGUAGE_LS_KEY = "nagent.chat.replyLanguage";
 
 export const MEMORY_ENABLED_LS_KEY = "nagent.chat.memoryEnabled";
 
+export const SUBTASK_MODEL_LS_KEY = "nagent.chat.subtaskModel";
+
 const DEFAULT_SYSTEM = "";
 const DEFAULT_TEMPERATURE = 0.8;
 
@@ -22,6 +24,7 @@ let _cachedPrefs = {
   additional_instructions: null,
   temperature: null,
   memory_enabled: null,
+  subtask_model: null,
 };
 
 function _readLocal() {
@@ -36,6 +39,7 @@ function _readLocal() {
       additional_instructions: null,
       temperature: null,
       memory_enabled: false,
+      subtask_model: null,
     };
   }
   let location = false;
@@ -44,6 +48,7 @@ function _readLocal() {
   let additional_instructions = null;
   let temperature = null;
   let memory_enabled = false;
+  let subtask_model = null;
   try { location = ls.getItem(LOCATION_ENABLED_KEY) === "true"; } catch (_) {}
   try { timezone = ls.getItem(TIMEZONE_ENABLED_KEY) === "true"; } catch (_) {}
   try {
@@ -65,16 +70,20 @@ function _readLocal() {
     }
   } catch (_) {}
   try { memory_enabled = ls.getItem(MEMORY_ENABLED_LS_KEY) === "true"; } catch (_) {}
+  try {
+    const v = ls.getItem(SUBTASK_MODEL_LS_KEY);
+    if (v != null && v.trim() !== "") subtask_model = v;
+  } catch (_) {}
   return {
     location, timezone, reply_language, additional_instructions, temperature,
-    memory_enabled,
+    memory_enabled, subtask_model,
   };
 }
 
 function _writeLocal(
   location, timezone, reply_language,
   additional_instructions, temperature,
-  memory_enabled,
+  memory_enabled, subtask_model,
 ) {
   const ls = (typeof globalThis !== "undefined" && globalThis.localStorage)
     ? globalThis.localStorage
@@ -110,6 +119,13 @@ function _writeLocal(
     if (memory_enabled) ls.setItem(MEMORY_ENABLED_LS_KEY, "true");
     else ls.removeItem(MEMORY_ENABLED_LS_KEY);
   } catch (_) {   }
+  try {
+    if (subtask_model != null && subtask_model !== "") {
+      ls.setItem(SUBTASK_MODEL_LS_KEY, subtask_model);
+    } else {
+      ls.removeItem(SUBTASK_MODEL_LS_KEY);
+    }
+  } catch (_) {   }
 }
 
 export async function loadFromServer() {
@@ -139,15 +155,19 @@ export async function loadFromServer() {
       : null;
 
     const memory_enabled = !!body?.memory_enabled;
+    const subtask_model = (typeof body?.subtask_model === "string"
+      && body.subtask_model.trim() !== "")
+      ? body.subtask_model.trim()
+      : null;
     _cachedPrefs = {
       location, timezone, reply_language,
       additional_instructions, temperature,
-      memory_enabled,
+      memory_enabled, subtask_model,
     };
     _writeLocal(
       location, timezone, reply_language,
       additional_instructions, temperature,
-      memory_enabled,
+      memory_enabled, subtask_model,
     );
     return _cachedPrefs;
   } catch (e) {
@@ -159,7 +179,7 @@ export async function loadFromServer() {
 export function saveToServer(
   location, timezone, reply_language,
   additional_instructions, temperature,
-  memory_enabled,
+  memory_enabled, subtask_model,
 ) {
   const normalisedLang = (typeof reply_language === "string"
     && reply_language.trim() !== "")
@@ -173,6 +193,10 @@ export function saveToServer(
     && Number.isFinite(temperature))
     ? temperature
     : null;
+  const normalisedSubtaskModel = (typeof subtask_model === "string"
+    && subtask_model.trim() !== "")
+    ? subtask_model.trim()
+    : null;
   _cachedPrefs = {
     location,
     timezone,
@@ -180,11 +204,12 @@ export function saveToServer(
     additional_instructions: normalisedInstructions,
     temperature: normalisedTemp,
     memory_enabled: !!memory_enabled,
+    subtask_model: normalisedSubtaskModel,
   };
   _writeLocal(
     location, timezone, normalisedLang,
     normalisedInstructions, normalisedTemp,
-    !!memory_enabled,
+    !!memory_enabled, normalisedSubtaskModel,
   );
 
   (async () => {
@@ -197,6 +222,7 @@ export function saveToServer(
         additional_instructions: normalisedInstructions,
         temperature: normalisedTemp,
         memory_enabled: !!memory_enabled,
+        subtask_model: normalisedSubtaskModel,
       });
     } catch (e) {
       if (e.status !== 401 && e.status !== 404) {
@@ -212,7 +238,8 @@ export function currentFlags() {
       && _cachedPrefs.reply_language !== undefined
       && _cachedPrefs.additional_instructions !== undefined
       && _cachedPrefs.temperature !== undefined
-      && _cachedPrefs.memory_enabled !== undefined) {
+      && _cachedPrefs.memory_enabled !== undefined
+      && _cachedPrefs.subtask_model !== undefined) {
     return { ..._cachedPrefs };
   }
 
@@ -250,6 +277,10 @@ export function getTemperature() {
 
 export function getMemoryEnabled() {
   return !!currentFlags().memory_enabled;
+}
+
+export function getSubtaskModel() {
+  return currentFlags().subtask_model || "";
 }
 
 export function defaults() {

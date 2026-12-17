@@ -3381,3 +3381,42 @@ async fn run_drawer_ci_button_requires_a_ci_available_run() {
         "blueprint-run.js must feed the server's ci_available flag into the view"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_llm_offers_the_subtask_model_preference() {
+    // The per-user subtask model preference (tier 2 of the task_spawn
+    // model ladder) is edited in Settings → LLM from the same model
+    // catalog the chat picker uses, and persists through the
+    // server-side preferences row.
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("v-model=\"subtaskModel\""),
+        "index.html must carry the Subtask model select in Settings → LLM"
+    );
+    let settings = reqwest::get(format!("{base}/static/settings-llm.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        settings.contains("subtaskModel") && settings.contains("llm_model_groups"),
+        "settings-llm.js must bind the subtask model select to the shared model catalog"
+    );
+    let prefs = reqwest::get(format!("{base}/static/preferences.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        prefs.contains("subtask_model"),
+        "preferences.js must round-trip the subtask_model preference to the server"
+    );
+}

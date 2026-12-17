@@ -6,6 +6,7 @@ import { nagentFeatures, subscribeFeatures } from "/static/chat/features.js";
 import {
   currentFlags,
   defaults as preferenceDefaults,
+  getSubtaskModel,
   getSystem,
   getTemperature,
   loadFromServer,
@@ -16,6 +17,7 @@ const llmDefaults = reactive({
   system: getSystem() || "",
   temperature:
     getTemperature() != null ? String(getTemperature()) : String(preferenceDefaults().temperature),
+  subtaskModel: getSubtaskModel(),
 });
 
 export const llmDefaultsApi = {
@@ -44,14 +46,36 @@ function persistLlmDefaults() {
     llmDefaults.system.trim() || null,
     raw !== "" && Number.isFinite(n) ? n : null,
     f.memory_enabled,
+    llmDefaults.subtaskModel.trim() || null,
   );
 }
 
 const LlmDefaultsForm = {
   components: { Field },
   setup() {
+    const subtaskGroups = ref(
+      Array.isArray(nagentFeatures?.llm_model_groups) ? nagentFeatures.llm_model_groups : [],
+    );
+    let unsubscribe = null;
+    const refreshGroups = () => {
+      subtaskGroups.value = Array.isArray(nagentFeatures?.llm_model_groups)
+        ? nagentFeatures.llm_model_groups
+        : [];
+    };
+    onMounted(() => {
+      refreshGroups();
+      unsubscribe = subscribeFeatures(refreshGroups);
+    });
+    onBeforeUnmount(() => {
+      if (unsubscribe) unsubscribe();
+    });
     loadFromServer().then((p) => {
-      if (p) llmDefaultsApi.hydrate(p.additional_instructions, p.temperature);
+      if (p) {
+        llmDefaultsApi.hydrate(p.additional_instructions, p.temperature);
+        if (p.subtask_model && !llmDefaults.subtaskModel) {
+          llmDefaults.subtaskModel = p.subtask_model;
+        }
+      }
     });
     function onInput() {
       persistLlmDefaults();
@@ -59,6 +83,7 @@ const LlmDefaultsForm = {
     function onReset() {
       llmDefaults.system = preferenceDefaults().system;
       llmDefaults.temperature = String(preferenceDefaults().temperature);
+      llmDefaults.subtaskModel = "";
       const f = currentFlags();
       saveToServer(
         f.location,
@@ -67,6 +92,7 @@ const LlmDefaultsForm = {
         null,
         preferenceDefaults().temperature,
         f.memory_enabled,
+        null,
       );
     }
     return {
@@ -78,6 +104,11 @@ const LlmDefaultsForm = {
         get: () => llmDefaults.temperature,
         set: (v) => { llmDefaults.temperature = v; },
       }),
+      subtaskModel: computed({
+        get: () => llmDefaults.subtaskModel,
+        set: (v) => { llmDefaults.subtaskModel = v; },
+      }),
+      subtaskGroups,
       onInput,
       onReset,
     };

@@ -517,6 +517,20 @@ pub async fn chat_completions(
     let subtask_llm: Option<std::sync::Arc<dyn SubtaskLlmSource>> = Some(std::sync::Arc::new(
         crate::llm::subtask::UpstreamRunner::new(http.clone(), model.clone(), llm_cfg.clone()),
     ));
+    // The per-spawn subtask model resolver: the selection ladder
+    // (tool argument > per-user Settings preference > operator
+    // default > this request's model) behind the operator allowlist,
+    // resolved at spawn time against the caller's own catalog.
+    let subtask_resolver: Option<std::sync::Arc<dyn nagent_agents::agents::SubtaskLlmResolver>> =
+        subtask_llm.clone().map(|parent| {
+            std::sync::Arc::new(crate::llm::subtask::ServerSubtaskResolver::new(
+                http.clone(),
+                app.clone(),
+                Some(user_id),
+                parent,
+                format!("{}/{}", resolved.provider_id, model),
+            )) as std::sync::Arc<dyn nagent_agents::agents::SubtaskLlmResolver>
+        });
     let (mut body_for_loop, perm_pre_frames) = match run_permission_intercept(
         &forward_body,
         agents.as_ref(),
@@ -536,6 +550,9 @@ pub async fn chat_completions(
         // so a parked `task_spawn`
         // approval can run its nested loop.
         subtask_llm.clone(),
+        // so a parked `task_spawn`
+        // approval resolves its model through the same ladder.
+        subtask_resolver.clone(),
     )
     .await
     {
@@ -700,6 +717,9 @@ pub async fn chat_completions(
             // the `task_spawn`
             // nested-loop runner (built above, per request).
             subtask_llm,
+            // the per-spawn subtask
+            // model resolver (built above, per request).
+            subtask_resolver,
             // the shared todo store for the
             // post-compaction re-injection.
             todo_store: llm_state.todo_store.clone(),

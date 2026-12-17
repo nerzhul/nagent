@@ -450,6 +450,25 @@ pub async fn features_handler(
     Json(Features::from_state_as_user(&state, auth_user.as_ref().map(|axum::Extension(u)| u)).await)
 }
 
+/// Outbound auth headers for one provider's `/v1/models` probe:
+/// Anthropic-key shape for `anthropic` rows, bearer otherwise.
+fn provider_auth_headers(
+    cfg: &crate::config::LlmConfig,
+    kind: &str,
+    api_key: Option<&str>,
+) -> Vec<(axum::http::HeaderName, axum::http::HeaderValue)> {
+    match kind {
+        "anthropic" => {
+            let mut tmp = cfg.clone();
+            tmp.api_key = api_key.map(str::to_string);
+            crate::llm::anthropic::auth_headers(&tmp)
+        }
+        _ => crate::llm::client::bearer_header(api_key)
+            .into_iter()
+            .collect(),
+    }
+}
+
 /// Build the per-provider model groups.
 /// `internal` first, then each of the caller's enabled user providers;
 /// each group's models are filtered by the provider's `visible_models`
@@ -545,16 +564,7 @@ async fn build_model_groups(
                 }),
             None => None,
         };
-        let auth = match row.kind.as_str() {
-            "anthropic" => {
-                let mut tmp = llm_state.client.cfg().clone();
-                tmp.api_key = api_key.clone();
-                crate::llm::anthropic::auth_headers(&tmp)
-            }
-            _ => crate::llm::client::bearer_header(api_key.as_deref())
-                .into_iter()
-                .collect::<Vec<_>>(),
-        };
+        let auth = provider_auth_headers(cfg, &row.kind, api_key.as_deref());
         let cards = crate::llm::proxy::fetch_model_cards_for(
             &llm_state.client.http,
             &row.base_url,
@@ -606,6 +616,86 @@ async fn build_model_groups(
         });
     }
     groups
+}
+
+/// Best-effort catalog of the `provider/model` full ids the caller
+/// could pick, for server-side validation of the `task_spawn` `model`
+/// argument. `None` when any upstream listing failed — the caller
+/// then skips catalog validation rather than rejecting a valid model
+/// because an upstream was unreachable. Unlike [`build_model_groups`]
+/// this uses strict fetches and ignores the `visible_models` display
+/// filter (display-only doctrine: hidden models stay callable).
+pub async fn catalog_full_ids(
+    state: &Arc<AppState>,
+    user_id: Option<uuid::Uuid>,
+) -> Option<Vec<String>> {
+    use crate::llm::providers::INTERNAL_PROVIDER_ID;
+
+    let llm_state = state.llm.as_ref()?;
+    let cfg = llm_state.client.cfg();
+    let mut out = Vec::new();
+
+    // Internal provider, respecting the per-user runtime override.
+    let mut internal_enabled = cfg.enabled;
+    if let Some(auth) = state.auth.as_ref() {
+        let uid = user_id.unwrap_or_else(uuid::Uuid::nil);
+        if let Ok(Some(ov)) = auth.store.for_user(uid).llm_internal_override().get().await {
+            internal_enabled = ov.enabled;
+        }
+    }
+    if internal_enabled {
+        let auth = llm_state
+            .client
+            .auth_header()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let cards = crate::llm::proxy::fetch_model_cards_for_strict(
+            &llm_state.client.http,
+            &cfg.base_url,
+            &auth,
+        )
+        .await
+        .ok()?;
+        out.extend(
+            cards
+                .iter()
+                .map(|c| format!("{INTERNAL_PROVIDER_ID}/{}", c.id)),
+        );
+    }
+
+    let (Some(auth), Some(uid)) = (state.auth.as_ref(), user_id) else {
+        return Some(out);
+    };
+    let rows = auth.store.for_user(uid).llm_providers().list().await.ok()?;
+    for row in rows.into_iter().filter(|r| r.enabled) {
+        let api_key = match auth.credentials_key.as_ref() {
+            Some(key) => auth
+                .store
+                .for_user(uid)
+                .credentials()
+                .fetch(&crate::llm::providers::vault_service(&row.name), "api_key")
+                .await
+                .ok()
+                .flatten()
+                .and_then(|cred| {
+                    let sealed = crate::credentials::crypto::EncryptedSecret::from(&cred);
+                    crate::credentials::crypto::decrypt(key.as_ref(), &sealed)
+                        .ok()
+                        .map(|s| secrecy::ExposeSecret::expose_secret(&s).to_string())
+                }),
+            None => None,
+        };
+        let auth_headers = provider_auth_headers(cfg, &row.kind, api_key.as_deref());
+        let cards = crate::llm::proxy::fetch_model_cards_for_strict(
+            &llm_state.client.http,
+            &row.base_url,
+            &auth_headers,
+        )
+        .await
+        .ok()?;
+        out.extend(cards.iter().map(|c| format!("{}/{}", row.name, c.id)));
+    }
+    Some(out)
 }
 
 /// Build the `/api/features` router. Mounted under the protected

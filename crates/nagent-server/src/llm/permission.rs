@@ -842,6 +842,10 @@ pub(crate) async fn run_permission_intercept(
     // a parked `task_spawn` approval can run its nested loop against
     // the same resolved upstream as the in-loop dispatch.
     subtask_llm: Option<std::sync::Arc<dyn nagent_agents::agents::SubtaskLlmSource>>,
+    // the per-spawn subtask model
+    // resolver, so a parked `task_spawn` approval resolves its model
+    // through the same ladder as the in-loop dispatch.
+    subtask_resolver: Option<std::sync::Arc<dyn nagent_agents::agents::SubtaskLlmResolver>>,
 ) -> Option<(serde_json::Value, Vec<bytes::Bytes>)> {
     let messages = body.get("messages")?.as_array()?;
     let last_user_idx = messages
@@ -950,6 +954,7 @@ pub(crate) async fn run_permission_intercept(
             // so a parked `task_spawn` approval can run its nested
             // loop (otherwise the approved spawn fails closed).
             ctx.set_subtask_llm(subtask_llm.clone());
+            ctx.set_subtask_resolver(subtask_resolver.clone());
             ctx.record_invocation(&pending.tool_name);
             let dispatch_started = std::time::Instant::now();
             let (ok, payload) = match agent.invoke(&ctx, pending.args.clone()).await {

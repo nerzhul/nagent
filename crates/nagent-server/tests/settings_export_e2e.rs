@@ -147,6 +147,7 @@ async fn boot() -> Harness {
             memory_enabled: true,
             sandbox_write: None,
             sandbox_exec: None,
+            subtask_model: Some("internal/qwen3:32b".into()),
         })
         .await
         .expect("seed preferences");
@@ -271,6 +272,7 @@ async fn export_with_correct_password_returns_preferences_integrations_blueprint
         .expect("temperature is a number");
     assert!((temp - 0.3).abs() < 1e-6, "temperature drifted: {temp}");
     assert_eq!(prefs["memory_enabled"], true);
+    assert_eq!(prefs["subtask_model"], "internal/qwen3:32b");
 
     // The vault fields are decrypted — including the password field,
     // which the GET /api/integrations routes never echo. This is the

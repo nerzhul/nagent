@@ -100,6 +100,7 @@ export function handleTimezoneToggleChange() {
     flags.additional_instructions,
     flags.temperature,
     flags.memory_enabled,
+    flags.subtask_model,
   );
 }
 
@@ -112,6 +113,7 @@ export function handleMemoryToggleChange() {
     flags.additional_instructions,
     flags.temperature,
     !!memoryToggleEl()?.checked,
+    flags.subtask_model,
   );
   refreshMemoryList();
 }

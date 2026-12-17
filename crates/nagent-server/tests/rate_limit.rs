@@ -74,6 +74,8 @@ async fn start_test_server_with(
         tool_prompt_summarize: true,
         tool_prompt_max_chars: 8000,
         context_warn_pct: 80,
+        subtask_model: None,
+        subtask_models_allowlist: Vec::new(),
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),

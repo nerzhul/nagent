@@ -1003,8 +1003,20 @@ Each section, in vertical rhythm with the rest of the UI
     via the `temperature` field on `PutPreferencesBody`. Empty
     input collapses to wire-level `null` so the LLM proxy falls
     back to the upstream model default sampling.
+  - **Subtask model** select (Settings → LLM, `v-model="subtaskModel"`
+    in `static/settings-llm.js`). Lists the caller's model catalog
+    (`llm_model_groups`) plus an "Inherit" entry; persisted to
+    `user_preferences.subtask_model` via the `subtask_model` field
+    on `PutPreferencesBody` (localStorage mirror
+    `nagent.chat.subtaskModel`). Drives tier 2 of the `task_spawn`
+    model ladder (tool argument > this preference >
+    `[llm].subtask_model` > parent model); validated at spawn time
+    against the instance allowlist and the resolvable upstream —
+    the preferences endpoint stores the string as-is because it
+    holds no LLM state.
   - `#settings-llm-reset` — "Reset to defaults" button. Restores
-    the two LLM inputs to their UI baseline and writes `null` on
+    the LLM inputs (system, temperature, subtask model) to their
+    UI baseline and writes `null` on
     the wire for `additional_instructions` so the server keeps
     SQL `NULL`.
   - **Export / Import settings** (`#settings-export-btn` /

@@ -98,7 +98,7 @@ pub(crate) fn body_model(body: &Value) -> String {
 /// Case-insensitive glob match: `*` is the only wildcard (ordered
 /// segment match); a pattern without `*` matches by prefix — the
 /// historical gate semantics.
-pub(crate) fn model_matches_pattern(model: &str, pattern: &str) -> bool {
+pub fn model_matches_pattern(model: &str, pattern: &str) -> bool {
     let m = model.to_ascii_lowercase();
     let p = pattern.to_ascii_lowercase();
     if !p.contains('*') {

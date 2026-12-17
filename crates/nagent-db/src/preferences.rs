@@ -106,7 +106,7 @@ pub(crate) mod sqlite {
             let row = sqlx::query(
                 "SELECT share_location_enabled, share_timezone_enabled, reply_language, \
                         additional_instructions, temperature, memory_enabled, \
-                        sandbox_write, sandbox_exec, updated_at \
+                        sandbox_write, sandbox_exec, subtask_model, updated_at \
                  FROM user_preferences WHERE user_id = ?",
             )
             .bind(user_id.to_string())
@@ -122,6 +122,7 @@ pub(crate) mod sqlite {
                     memory_enabled: false,
                     sandbox_write: None,
                     sandbox_exec: None,
+                    subtask_model: None,
                     updated_at: Utc::now(),
                 });
             };
@@ -135,6 +136,7 @@ pub(crate) mod sqlite {
                 memory_enabled: row_to_bool(&r, "memory_enabled")?,
                 sandbox_write: opt_row_to_bool(&r, "sandbox_write")?,
                 sandbox_exec: opt_row_to_bool(&r, "sandbox_exec")?,
+                subtask_model: r.try_get::<Option<String>, _>("subtask_model")?,
                 updated_at: parse_rfc3339(&r.try_get::<String, _>("updated_at")?),
             })
         }
@@ -149,8 +151,8 @@ pub(crate) mod sqlite {
                 "INSERT INTO user_preferences \
                     (user_id, share_location_enabled, share_timezone_enabled, \
                      reply_language, additional_instructions, temperature, \
-                     memory_enabled, sandbox_write, sandbox_exec, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) \
+                     memory_enabled, sandbox_write, sandbox_exec, subtask_model, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) \
                  ON CONFLICT(user_id) DO UPDATE SET \
                      share_location_enabled = excluded.share_location_enabled, \
                      share_timezone_enabled = excluded.share_timezone_enabled, \
@@ -160,6 +162,7 @@ pub(crate) mod sqlite {
                      memory_enabled = excluded.memory_enabled, \
                      sandbox_write = excluded.sandbox_write, \
                      sandbox_exec = excluded.sandbox_exec, \
+                     subtask_model = excluded.subtask_model, \
                      updated_at = CURRENT_TIMESTAMP",
             )
             .bind(&user_id_str)
@@ -179,6 +182,7 @@ pub(crate) mod sqlite {
             .bind(if update.memory_enabled { 1_i64 } else { 0_i64 })
             .bind(update.sandbox_write.map(|b| if b { 1_i64 } else { 0_i64 }))
             .bind(update.sandbox_exec.map(|b| if b { 1_i64 } else { 0_i64 }))
+            .bind(update.subtask_model.clone())
             .execute(&self.pool)
             .await?;
             self.get(user_id).await
@@ -225,7 +229,7 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT share_location_enabled, share_timezone_enabled, reply_language, \
                         additional_instructions, temperature, memory_enabled, \
-                        sandbox_write, sandbox_exec, updated_at \
+                        sandbox_write, sandbox_exec, subtask_model, updated_at \
                  FROM user_preferences WHERE user_id = $1",
             )
             .bind(user_id)
@@ -241,6 +245,7 @@ pub(crate) mod postgres {
                     memory_enabled: false,
                     sandbox_write: None,
                     sandbox_exec: None,
+                    subtask_model: None,
                     updated_at: Utc::now(),
                 });
             };
@@ -254,6 +259,7 @@ pub(crate) mod postgres {
                 memory_enabled: row_to_bool(&r, "memory_enabled")?,
                 sandbox_write: r.try_get::<Option<bool>, _>("sandbox_write")?,
                 sandbox_exec: r.try_get::<Option<bool>, _>("sandbox_exec")?,
+                subtask_model: r.try_get::<Option<String>, _>("subtask_model")?,
                 updated_at: parse_rfc3339(&r.try_get::<String, _>("updated_at")?),
             })
         }
@@ -267,8 +273,8 @@ pub(crate) mod postgres {
                 "INSERT INTO user_preferences \
                     (user_id, share_location_enabled, share_timezone_enabled, \
                      reply_language, additional_instructions, temperature, \
-                     memory_enabled, sandbox_write, sandbox_exec, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP) \
+                     memory_enabled, sandbox_write, sandbox_exec, subtask_model, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP) \
                  ON CONFLICT (user_id) DO UPDATE SET \
                      share_location_enabled = EXCLUDED.share_location_enabled, \
                      share_timezone_enabled = EXCLUDED.share_timezone_enabled, \
@@ -278,6 +284,7 @@ pub(crate) mod postgres {
                      memory_enabled = EXCLUDED.memory_enabled, \
                      sandbox_write = EXCLUDED.sandbox_write, \
                      sandbox_exec = EXCLUDED.sandbox_exec, \
+                     subtask_model = EXCLUDED.subtask_model, \
                      updated_at = CURRENT_TIMESTAMP",
             )
             .bind(user_id)
@@ -289,6 +296,7 @@ pub(crate) mod postgres {
             .bind(update.memory_enabled)
             .bind(update.sandbox_write)
             .bind(update.sandbox_exec)
+            .bind(update.subtask_model.clone())
             .execute(&self.pool)
             .await?;
             self.get(user_id).await

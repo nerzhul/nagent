@@ -32,6 +32,7 @@ const PrivacySettings = {
         f.additional_instructions,
         f.temperature,
         f.memory_enabled,
+        f.subtask_model,
       );
       prefs.value = toView(f);
     }

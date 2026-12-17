@@ -318,6 +318,20 @@ pub fn llm_config_from_env_with_toml(
         }
         _ => toml.reasoning_default.unwrap_or_default(),
     };
+    // Subtask model selection knobs. `subtask_model` is the operator
+    // default (tier 3 of the ladder — below the tool argument and the
+    // per-user Settings preference, above inheriting the parent
+    // model); `subtask_models_allowlist` is the hard rail on the two
+    // choice tiers above it.
+    let subtask_model = resolve_opt_string(
+        env_opt("LLM_SUBTASK_MODEL").as_deref(),
+        toml.subtask_model.as_deref(),
+    );
+    let subtask_models_allowlist = resolve_csv(
+        env_opt("LLM_SUBTASK_MODELS_ALLOWLIST").as_deref(),
+        toml.subtask_models_allowlist,
+        defaults.subtask_models_allowlist,
+    );
 
     Ok(LlmConfig {
         enabled,
@@ -358,6 +372,8 @@ pub fn llm_config_from_env_with_toml(
         tool_prompt_summarize,
         tool_prompt_max_chars,
         context_warn_pct,
+        subtask_model,
+        subtask_models_allowlist,
     })
 }
 
@@ -974,5 +990,30 @@ mod tests {
         .unwrap();
         let cfg = llm_config_from_env_with_toml(Some(&toml)).expect("config must load");
         assert_eq!(cfg.tool_debug_max_field_bytes, 1_048_576);
+    }
+
+    #[test]
+    fn llm_subtask_model_knobs_resolve_from_toml_and_default_unset() {
+        // TOML-only path (env unset in CI): the operator default and
+        // the allowlist rail resolve from the `[llm]` table; with no
+        // `[llm]` section both stay unset (subtasks inherit the
+        // parent turn's model, no rail).
+        let toml: crate::config::file::TomlLlmConfig = toml::from_str(
+            r#"
+                subtask_model = "internal/qwen3:32b"
+                subtask_models_allowlist = ["internal/qwen*", "perso/*"]
+            "#,
+        )
+        .unwrap();
+        let cfg = llm_config_from_env_with_toml(Some(&toml)).expect("config must load");
+        assert_eq!(cfg.subtask_model.as_deref(), Some("internal/qwen3:32b"));
+        assert_eq!(
+            cfg.subtask_models_allowlist,
+            vec!["internal/qwen*".to_string(), "perso/*".to_string()]
+        );
+
+        let cfg = llm_config_from_env_with_toml(None).expect("config must load");
+        assert!(cfg.subtask_model.is_none());
+        assert!(cfg.subtask_models_allowlist.is_empty());
     }
 }

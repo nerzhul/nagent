@@ -1487,6 +1487,16 @@
              type="number" input-id="chat-temperature" min="0" max="2" step="0.1"
              v-model="temperature" @input="onInput"></field>
 
+      <label class="tasks-field settings-row">
+        <span>Subtask model — runs task_spawn delegations (default: operator default, then the chat model)</span>
+        <select v-model="subtaskModel" @change="onInput" data-combo-skip>
+          <option value="">Inherit — operator default, then the chat model</option>
+          <optgroup v-for="g in subtaskGroups" :key="g.provider" :label="g.label">
+            <option v-for="m in g.models" :key="m.full_id" :value="m.full_id">{{ m.full_id }}</option>
+          </optgroup>
+        </select>
+      </label>
+
       <button id="settings-llm-reset" type="button" class="ghost" @click="onReset">
         Reset to defaults
       </button>

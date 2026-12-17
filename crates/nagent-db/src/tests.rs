@@ -3130,6 +3130,7 @@ mod sandboxes {
                 memory_enabled: false,
                 sandbox_write: Some(true),
                 sandbox_exec: Some(false),
+                subtask_model: None,
             })
             .await
             .unwrap();
@@ -3139,6 +3140,56 @@ mod sandboxes {
         let p = prefs.get().await.unwrap();
         assert_eq!(p.sandbox_write, Some(true));
         assert_eq!(p.sandbox_exec, Some(false));
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn preferences_subtask_model_round_trip() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let prefs = db.for_user(alice).preferences();
+
+        // Default: no preference (NULL) — the ladder falls through to
+        // the operator default, then the parent turn's model.
+        let p = prefs.get().await.unwrap();
+        assert_eq!(p.subtask_model, None);
+
+        let p = prefs
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: false,
+                share_timezone_enabled: false,
+                reply_language: None,
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                sandbox_write: None,
+                sandbox_exec: None,
+                subtask_model: Some("internal/qwen3:32b".into()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(p.subtask_model.as_deref(), Some("internal/qwen3:32b"));
+
+        // Re-read through a fresh scoped handle: the column persists.
+        let p = db.for_user(alice).preferences().get().await.unwrap();
+        assert_eq!(p.subtask_model.as_deref(), Some("internal/qwen3:32b"));
+
+        // Clearing back to NULL restores the "no preference" state.
+        let p = prefs
+            .upsert(crate::types::UserPreferencesUpdate {
+                share_location_enabled: false,
+                share_timezone_enabled: false,
+                reply_language: None,
+                additional_instructions: None,
+                temperature: None,
+                memory_enabled: false,
+                sandbox_write: None,
+                sandbox_exec: None,
+                subtask_model: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(p.subtask_model, None);
     }
 }
 

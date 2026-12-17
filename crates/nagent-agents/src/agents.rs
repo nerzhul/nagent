@@ -1044,6 +1044,12 @@ pub struct UserContext {
     /// turn — the `task_spawn` agent then fails closed with a clear
     /// error.
     subtask_llm: Option<Arc<dyn SubtaskLlmSource>>,
+    /// Per-request subtask model resolver, attached by the tool loop
+    /// and the approval intercept next to [`UserContext::subtask_llm`].
+    /// `None` outside a chat turn — a `task_spawn` call carrying a
+    /// `model` argument then fails closed, and a call without one
+    /// falls back to the parent runner above.
+    subtask_resolver: Option<Arc<dyn SubtaskLlmResolver>>,
 }
 
 /// Per-user disk-quota check for writes inside a dev sandbox (plan
@@ -1139,6 +1145,29 @@ pub trait SubtaskLlmSource: Send + Sync {
     async fn complete(&self, messages: &[Value], tools: &[Value]) -> Result<Value, AgentError>;
 }
 
+/// One resolved subtask runner: the completion source plus the
+/// effective `provider/model` full id it will run on (surfaced on the
+/// approval card and in the fenced report).
+pub struct SubtaskRunner {
+    pub source: Arc<dyn SubtaskLlmSource>,
+    pub model: String,
+}
+
+/// Per-spawn subtask model selection, attached to the [`UserContext`]
+/// by the server (which owns the provider catalog, the per-user
+/// preferences and the operator config — the agents crate has no LLM
+/// plumbing). The implementation applies the selection ladder
+/// (tool argument > per-user preference > operator default > parent
+/// turn's model) and the operator allowlist; `Err` fails the spawn
+/// closed with a tool error.
+#[async_trait]
+pub trait SubtaskLlmResolver: Send + Sync {
+    /// Resolve the runner for one spawn. `model_hint` is the optional
+    /// `model` tool argument (a `provider/model` full id or a bare
+    /// model id meaning the `internal` provider).
+    async fn resolve(&self, model_hint: Option<&str>) -> Result<SubtaskRunner, AgentError>;
+}
+
 impl std::fmt::Debug for UserContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("UserContext")
@@ -1178,6 +1207,13 @@ impl std::fmt::Debug for UserContext {
                 "subtask_llm",
                 &self.subtask_llm.as_ref().map(|_| "<subtask llm source>"),
             )
+            .field(
+                "subtask_resolver",
+                &self
+                    .subtask_resolver
+                    .as_ref()
+                    .map(|_| "<subtask llm resolver>"),
+            )
             .field("invoked_this_turn", &self.invoked_this_turn)
             .finish()
     }
@@ -1214,6 +1250,7 @@ impl UserContext {
             reminders: None,
             timers: None,
             subtask_llm: None,
+            subtask_resolver: None,
         }
     }
 
@@ -1245,6 +1282,7 @@ impl UserContext {
             reminders: None,
             timers: None,
             subtask_llm: None,
+            subtask_resolver: None,
         }
     }
 
@@ -1280,6 +1318,7 @@ impl UserContext {
             reminders: None,
             timers: None,
             subtask_llm: None,
+            subtask_resolver: None,
         }
     }
 
@@ -1321,6 +1360,7 @@ impl UserContext {
             reminders: None,
             timers: None,
             subtask_llm: None,
+            subtask_resolver: None,
         }
     }
 
@@ -1447,6 +1487,18 @@ impl UserContext {
     /// same pattern as [`UserContext::set_skills`]).
     pub fn set_subtask_llm(&mut self, source: Option<Arc<dyn SubtaskLlmSource>>) {
         self.subtask_llm = source;
+    }
+
+    /// Borrow the wired [`SubtaskLlmResolver`]. `None` outside a chat
+    /// turn — see [`UserContext::subtask_resolver`].
+    pub fn subtask_resolver(&self) -> Option<&dyn SubtaskLlmResolver> {
+        self.subtask_resolver.as_deref()
+    }
+
+    /// Attach the per-request subtask model resolver (server-side
+    /// call, same pattern as [`UserContext::set_subtask_llm`]).
+    pub fn set_subtask_resolver(&mut self, resolver: Option<Arc<dyn SubtaskLlmResolver>>) {
+        self.subtask_resolver = resolver;
     }
 
     /// The calling user's UUID. Agents can use it for audit rows
