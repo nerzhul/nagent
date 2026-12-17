@@ -144,6 +144,23 @@ const TasksView = {
     const schedError = ref("");
     const schedForm = reactive({ cron: "", enabled: true, autonomy: "l2", report: "chat_session" });
 
+    // Webhook bindings + polling monitors (plan 1797490828000, P1-4).
+    // A binding maps (repo, event) → this task; a monitor polls a repo
+    // and runs this task when the cursor advances. Both are managed from
+    // a sandbox opened on the task row, like the schedule.
+    const bindings = ref([]);
+    const monitors = ref([]);
+    const webhookOpen = ref(false);
+    const webhookTask = ref(null);
+    const webhookError = ref("");
+    const webhookForm = reactive({ repo: "", event: "pull_request", enabled: true });
+    const monitorOpen = ref(false);
+    const monitorTask = ref(null);
+    const monitorError = ref("");
+    const monitorForm = reactive({ name: "", repo: "", kind: "github_prs", interval_secs: 300, enabled: true });
+    const WEBHOOK_EVENTS = ["pull_request", "issues", "issue_comment", "push", "check_run", "check_suite", "workflow_run", "*"];
+    const MONITOR_KINDS = ["github_prs"];
+
     function setStatus(message, state) {
       statusText.value = message || "";
       statusState.value = state || "";
@@ -157,14 +174,18 @@ const TasksView = {
       if (!tabVisible.value && !force) return;
       setStatus("Loading…", "loading");
       try {
-        const [tasksBody, bpBody, schedBody] = await Promise.all([
+        const [tasksBody, bpBody, schedBody, bindingsBody, monitorsBody] = await Promise.all([
           api.get(LIST_PATH),
           api.get(BLUEPRINTS_PATH).catch(() => ({ data: [] })),
           api.get("/api/schedules").catch(() => ({ data: [] })),
+          api.get("/api/webhook-bindings").catch(() => ({ data: [] })),
+          api.get("/api/monitors").catch(() => ({ data: [] })),
         ]);
         tasks.value = (tasksBody && tasksBody.data) || [];
         blueprints.value = (bpBody && bpBody.data) || [];
         schedules.value = (schedBody && schedBody.data) || [];
+        bindings.value = (bindingsBody && bindingsBody.data) || [];
+        monitors.value = (monitorsBody && monitorsBody.data) || [];
         setStatus("", "");
         loadRuns();
         loadSandboxes();
@@ -262,6 +283,119 @@ const TasksView = {
         schedError.value = err.status === 429
           ? "Background run slots are busy — retry in a few seconds."
           : err.data?.error || err.message;
+      }
+    }
+
+    function bindingsFor(t) {
+      if (!t) return [];
+      return bindings.value.filter((b) => b.task === t.name);
+    }
+    function monitorsFor(t) {
+      if (!t) return [];
+      return monitors.value.filter((m) => m.task === t.name);
+    }
+
+    async function openWebhook(t) {
+      webhookTask.value = t;
+      webhookError.value = "";
+      webhookForm.repo = "";
+      webhookForm.event = "pull_request";
+      webhookForm.enabled = true;
+      webhookOpen.value = true;
+    }
+    function closeWebhook() {
+      webhookOpen.value = false;
+      webhookTask.value = null;
+      webhookError.value = "";
+    }
+    async function saveWebhook() {
+      if (!webhookTask.value) return;
+      webhookError.value = "";
+      const repo = (webhookForm.repo || "").trim();
+      const event = (webhookForm.event || "").trim();
+      if (!repo || !event) {
+        webhookError.value = "Enter a repo (owner/repo or *) and an event.";
+        return;
+      }
+      try {
+        await api.post("/api/webhook-bindings", {
+          repo,
+          event,
+          task: webhookTask.value.name,
+          enabled: !!webhookForm.enabled,
+        });
+        await loadAll(true);
+        setStatus(`Webhook binding added for /${webhookTask.value.name}.`, "ok");
+        webhookForm.repo = "";
+      } catch (err) {
+        webhookError.value = err.data?.error || err.message;
+      }
+    }
+    async function deleteBinding(b) {
+      const ok = await window.nagentConfirm(
+        `Remove the webhook binding ${b.repo} / ${b.event}? Future deliveries for it are ignored.`,
+        { confirmLabel: "Remove" },
+      );
+      if (!ok) return;
+      try {
+        await api.del(`/api/webhook-bindings/${encodeURIComponent(b.id)}`);
+        await loadAll(true);
+        setStatus("Webhook binding removed.", "ok");
+      } catch (err) {
+        setStatus(err.data?.error || err.message, "error");
+      }
+    }
+
+    async function openMonitor(t) {
+      monitorTask.value = t;
+      monitorError.value = "";
+      monitorForm.name = "";
+      monitorForm.repo = "";
+      monitorForm.kind = "github_prs";
+      monitorForm.interval_secs = 300;
+      monitorForm.enabled = true;
+      monitorOpen.value = true;
+    }
+    function closeMonitor() {
+      monitorOpen.value = false;
+      monitorTask.value = null;
+      monitorError.value = "";
+    }
+    async function saveMonitor() {
+      if (!monitorTask.value) return;
+      monitorError.value = "";
+      const name = (monitorForm.name || "").trim();
+      const repo = (monitorForm.repo || "").trim();
+      if (!name || !repo) {
+        monitorError.value = "Enter a name and a repo (owner/repo).";
+        return;
+      }
+      try {
+        await api.post("/api/monitors", {
+          name,
+          repo,
+          kind: monitorForm.kind,
+          interval_secs: Number(monitorForm.interval_secs) || 300,
+          task: monitorTask.value.name,
+          enabled: !!monitorForm.enabled,
+        });
+        await loadAll(true);
+        setStatus(`Monitor "${name}" added for /${monitorTask.value.name}.`, "ok");
+        monitorForm.name = "";
+        monitorForm.repo = "";
+      } catch (err) {
+        monitorError.value = err.data?.error || err.message;
+      }
+    }
+    async function deleteMonitor(m) {
+      const ok = await window.nagentConfirm(`Remove the monitor "${m.name}"?`, { confirmLabel: "Remove" });
+      if (!ok) return;
+      try {
+        await api.del(`/api/monitors/${encodeURIComponent(m.id)}`);
+        await loadAll(true);
+        setStatus("Monitor removed.", "ok");
+      } catch (err) {
+        setStatus(err.data?.error || err.message, "error");
       }
     }
 
@@ -644,6 +778,8 @@ const TasksView = {
       if (ev.key === "Escape") {
         if (sandboxOpen.value) closeSandbox();
         else if (schedOpen.value) closeSchedule();
+        else if (webhookOpen.value) closeWebhook();
+        else if (monitorOpen.value) closeMonitor();
       }
     });
 
@@ -700,6 +836,11 @@ const TasksView = {
       remindersEnabled, activityRows, activityBusy, loadReminders, cancelActivity,
       schedOpen, schedTask, schedExisting, schedError, schedForm, schedFor,
       openSchedule, closeSchedule, saveSchedule, deleteSchedule, runScheduleNow,
+      bindings, monitors, bindingsFor, monitorsFor, WEBHOOK_EVENTS, MONITOR_KINDS,
+      webhookOpen, webhookTask, webhookError, webhookForm,
+      openWebhook, closeWebhook, saveWebhook, deleteBinding,
+      monitorOpen, monitorTask, monitorError, monitorForm,
+      openMonitor, closeMonitor, saveMonitor, deleteMonitor,
       loadAll, loadRuns, isInvalid, descFor, runTask, editBlueprint, openSandbox, closeSandbox,
       onBlueprintChange, saveTask, deleteTask, toggleRun, deleteRun, openActiveInEditor, dismissActiveRun, fmtRunDate,
     };

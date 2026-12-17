@@ -892,12 +892,18 @@
               <span class="tasks-item-desc">{{ descFor(t) }}</span>
               <span v-if="sandboxNameFor(t)" class="tasks-src-badge" title="Dev sandbox attached to this task — the run's local_* tools are confined to it">sandbox: {{ sandboxNameFor(t) }}</span>
               <span v-if="schedFor(t)" class="tasks-item-sched">scheduled <code>{{ schedFor(t).cron }}</code><template v-if="!schedFor(t).enabled"> · paused</template> · next {{ fmtRunDate(schedFor(t).next_run_at) }}</span>
+              <span v-if="bindingsFor(t).length" class="tasks-item-sched">{{ bindingsFor(t).length }} webhook binding{{ bindingsFor(t).length > 1 ? "s" : "" }}</span>
+              <span v-if="monitorsFor(t).length" class="tasks-item-sched">{{ monitorsFor(t).length }} monitor{{ monitorsFor(t).length > 1 ? "s" : "" }}</span>
             </div>
             <div class="tasks-item-actions">
               <button type="button" class="primary tasks-run" title="Run now with this task's saved inputs"
                       data-i18n="tasks.run" @click="runTask(t)">Run</button>
               <button type="button" class="ghost" :title="schedFor(t) ? 'Edit the cron schedule of this task' : 'Schedule this task on a cron'"
                       @click="openSchedule(t)">{{ schedFor(t) ? "Schedule" : "+ Schedule" }}</button>
+              <button type="button" class="ghost" title="Run this task when a matching webhook delivery arrives (event-driven review)"
+                      @click="openWebhook(t)">Webhook</button>
+              <button type="button" class="ghost" title="Poll a repo and run this task when something new appears"
+                      @click="openMonitor(t)">Monitor</button>
               <button type="button" class="ghost" @click="editBlueprint(t)">Edit blueprint</button>
               <button type="button" class="ghost" @click="openSandbox(t)">Edit</button>
               <button type="button" class="ghost danger" @click="deleteTask(t)">Delete</button>
@@ -971,7 +977,7 @@
             <div class="tasks-item-main">
               <code class="tasks-item-name">{{ r.task ? "/" + r.task : r.blueprint }}</code>
               <span class="tasks-item-desc">{{ r.blueprint }} — <status-pill :state="r.status" ></status-pill> — {{ fmtRunDate(r.started_at) }}<template v-if="r.error"> — {{ r.error }}</template></span>
-              <span v-if="r.source && r.source !== 'manual'" class="tasks-src-badge" :title="r.source === 'schedule' ? 'Started by a cron schedule' : 'Started by a webhook'">{{ r.source }}</span>
+              <span v-if="r.source && r.source !== 'manual'" class="tasks-src-badge" :title="r.source === 'schedule' ? 'Started by a cron schedule' : (r.source === 'poll' ? 'Started by a polling monitor' : 'Started by a webhook delivery')">{{ r.source }}</span>
             </div>
             <div class="tasks-item-actions">
               <button type="button" class="primary" @click="toggleRun(r)">{{ expandedRunId === r.id ? "Hide" : "View" }}</button>
@@ -1071,6 +1077,92 @@
                     title="Start one headless run immediately; the cron cadence is unchanged"
                     @click="runScheduleNow">Run now</button>
             <button v-if="schedExisting" id="tasks-sched-delete" type="button" class="ghost danger" @click="deleteSchedule">Remove</button>
+          </div>
+        </section>
+
+        <div id="tasks-webhook-backdrop" class="scrim" :hidden="!webhookOpen" @click="closeWebhook"></div>
+        <section id="tasks-webhook-sandbox" class="tasks-sandbox" :hidden="!webhookOpen" aria-label="Task webhook bindings">
+          <header class="tasks-sandbox-header">
+            <h3>Webhook /{{ webhookTask ? webhookTask.name : "" }}</h3>
+            <button id="tasks-webhook-close" type="button" class="ghost" @click="closeWebhook">Close</button>
+          </header>
+          <p class="tasks-sub">Run this task when a matching webhook delivery arrives. Bind a repo (<code>owner/repo</code> or <code>*</code>) and an event; the drain launches one headless run per delivery.</p>
+          <ul v-if="bindingsFor(webhookTask).length" class="tasks-list">
+            <li v-for="b in bindingsFor(webhookTask)" :key="b.id" class="tasks-list-item">
+              <code>{{ b.repo }}</code> · <span>{{ b.event }}</span>
+              <span v-if="!b.enabled" class="tasks-src-badge">paused</span>
+              <button type="button" class="ghost danger" @click="deleteBinding(b)">Remove</button>
+            </li>
+          </ul>
+          <p v-else class="tasks-sub">No binding yet — add one below.</p>
+          <div class="tasks-sandbox-grid">
+            <label class="tasks-field">
+              <span>Repo <em>— owner/repo, or * for any of your dashboard repos</em></span>
+              <input id="tasks-webhook-f-repo" type="text" v-model="webhookForm.repo" placeholder="owner/repo"
+                     autocomplete="off" spellcheck="false" maxlength="256">
+            </label>
+            <label class="tasks-field">
+              <span>Event</span>
+              <select id="tasks-webhook-f-event" v-model="webhookForm.event" data-combo-skip>
+                <option v-for="e in WEBHOOK_EVENTS" :key="e" :value="e">{{ e }}</option>
+              </select>
+            </label>
+            <label class="tasks-field tasks-field-inline">
+              <input id="tasks-webhook-f-enabled" type="checkbox" v-model="webhookForm.enabled">
+              <span>Enabled</span>
+            </label>
+          </div>
+          <p id="tasks-webhook-error" class="tasks-error" role="alert" :hidden="!webhookError">{{ webhookError }}</p>
+          <div class="tasks-sandbox-actions">
+            <button id="tasks-webhook-add" type="button" class="primary" @click="saveWebhook">Add binding</button>
+          </div>
+        </section>
+
+        <div id="tasks-monitor-backdrop" class="scrim" :hidden="!monitorOpen" @click="closeMonitor"></div>
+        <section id="tasks-monitor-sandbox" class="tasks-sandbox" :hidden="!monitorOpen" aria-label="Task polling monitors">
+          <header class="tasks-sandbox-header">
+            <h3>Monitor /{{ monitorTask ? monitorTask.name : "" }}</h3>
+            <button id="tasks-monitor-close" type="button" class="ghost" @click="closeMonitor">Close</button>
+          </header>
+          <p class="tasks-sub">Poll a repo on an interval and run this task when something new appears (the first check seeds the cursor without triggering). Polling goes through the GitHub cache, so idle checks are nearly free.</p>
+          <ul v-if="monitorsFor(monitorTask).length" class="tasks-list">
+            <li v-for="m in monitorsFor(monitorTask)" :key="m.id" class="tasks-list-item">
+              <code>{{ m.name }}</code> · <span>{{ m.repo }}</span> · <span>every {{ m.interval_secs }}s</span>
+              <span v-if="!m.enabled" class="tasks-src-badge">paused</span>
+              <button type="button" class="ghost danger" @click="deleteMonitor(m)">Remove</button>
+            </li>
+          </ul>
+          <p v-else class="tasks-sub">No monitor yet — add one below.</p>
+          <div class="tasks-sandbox-grid">
+            <label class="tasks-field">
+              <span>Name</span>
+              <input id="tasks-monitor-f-name" type="text" v-model="monitorForm.name" placeholder="new-prs"
+                     autocomplete="off" spellcheck="false" maxlength="64">
+            </label>
+            <label class="tasks-field">
+              <span>Repo <em>— owner/repo</em></span>
+              <input id="tasks-monitor-f-repo" type="text" v-model="monitorForm.repo" placeholder="owner/repo"
+                     autocomplete="off" spellcheck="false" maxlength="256">
+            </label>
+            <label class="tasks-field">
+              <span>Kind</span>
+              <select id="tasks-monitor-f-kind" v-model="monitorForm.kind" data-combo-skip>
+                <option v-for="k in MONITOR_KINDS" :key="k" :value="k">{{ k }}</option>
+              </select>
+            </label>
+            <label class="tasks-field">
+              <span>Interval (seconds)</span>
+              <input id="tasks-monitor-f-interval" type="number" v-model="monitorForm.interval_secs"
+                     min="60" step="60" placeholder="300">
+            </label>
+            <label class="tasks-field tasks-field-inline">
+              <input id="tasks-monitor-f-enabled" type="checkbox" v-model="monitorForm.enabled">
+              <span>Enabled</span>
+            </label>
+          </div>
+          <p id="tasks-monitor-error" class="tasks-error" role="alert" :hidden="!monitorError">{{ monitorError }}</p>
+          <div class="tasks-sandbox-actions">
+            <button id="tasks-monitor-add" type="button" class="primary" @click="saveMonitor">Add monitor</button>
           </div>
         </section>
       </div>

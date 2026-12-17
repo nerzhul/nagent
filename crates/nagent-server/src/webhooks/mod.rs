@@ -29,6 +29,9 @@
 //! user-agent / resolved user only — never the signature, the secret,
 //! or the payload (AGENTS.md §6).
 
+pub mod bindings;
+pub mod drain;
+pub mod excerpt;
 pub mod routes;
 pub mod verify;
 

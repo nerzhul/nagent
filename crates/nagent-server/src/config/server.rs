@@ -15,6 +15,7 @@ use crate::config::env_opt;
 use crate::config::file::{TomlConfig, merge_toml_configs};
 use crate::config::limits::LimitsConfig;
 use crate::config::llm::{LlmConfig, llm_config_from_env_with_toml};
+use crate::config::monitors::MonitorsConfig;
 use crate::config::ratelimit::RateLimitConfig;
 use crate::config::reminders::RemindersConfig;
 use crate::config::sandboxes::SandboxesConfig;
@@ -80,6 +81,11 @@ pub struct Config {
     /// are mounted and the boot supervisor is spawned. Requires
     /// `blueprints` to be on (schedules run tasks).
     pub scheduler: SchedulerConfig,
+    /// Polling monitors over tasks (plan 1797490828000, P1-4). Master
+    /// switch + supervisor knobs; controls whether the monitor routes
+    /// are mounted and the boot supervisor is spawned. Requires
+    /// `blueprints` to be on (monitors run tasks).
+    pub monitors: MonitorsConfig,
     /// PM3 memory consolidation job (consolidated plan §2.2). Opt-in
     /// master switch + interval + the LLM-adjudication privacy switch;
     /// controls whether the consolidation supervisor is spawned.
@@ -175,6 +181,7 @@ impl Config {
             BlueprintsConfig::from_env_with_toml(toml.and_then(|t| t.blueprints.as_ref()))?;
         let scheduler =
             SchedulerConfig::from_env_with_toml(toml.and_then(|t| t.scheduler.as_ref()))?;
+        let monitors = MonitorsConfig::from_env_with_toml(toml.and_then(|t| t.monitors.as_ref()))?;
         let consolidation =
             ConsolidationConfig::from_env_with_toml(toml.and_then(|t| t.consolidation.as_ref()))?;
         let webhooks = WebhooksConfig::from_env_with_toml(toml.and_then(|t| t.webhooks.as_ref()))?;
@@ -216,6 +223,7 @@ impl Config {
             documents,
             blueprints,
             scheduler,
+            monitors,
             consolidation,
             webhooks,
             allowed_origins,

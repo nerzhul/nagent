@@ -32,6 +32,7 @@ pub mod consolidation;
 pub mod documents;
 pub mod limits;
 pub mod llm;
+pub mod monitors;
 pub mod ratelimit;
 pub mod reminders;
 pub mod sandboxes;
@@ -72,6 +73,7 @@ pub use limits::LimitsConfig;
 pub use llm::{
     LlmAuthMode, LlmConfig, LlmProvider, ReasoningDefaultLevel, ReasoningModelCapability,
 };
+pub use monitors::MonitorsConfig;
 pub use ratelimit::RateLimitConfig;
 pub use reminders::RemindersConfig;
 pub use sandboxes::SandboxesConfig;

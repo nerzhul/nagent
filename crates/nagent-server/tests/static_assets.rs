@@ -3121,3 +3121,51 @@ async fn composer_queues_messages_instead_of_dropping_them() {
         "style.css lost the queue band rules; the band renders as an unstyled list"
     );
 }
+
+/// The Tasks view carries the webhook-binding and polling-monitor
+/// sandboxes (plan 1797490828000, P1-4): the per-task buttons, the two
+/// sandbox sections and the run-source badge copy. A refactor that drops
+/// any of them leaves the autonomy triggers unreachable from the UI.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tasks_view_carries_webhook_and_monitor_sandboxes() {
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("@click=\"openWebhook(t)\"") && html.contains("@click=\"openMonitor(t)\""),
+        "index.html lost the per-task Webhook / Monitor buttons; the autonomy triggers are unreachable from the UI"
+    );
+    assert!(
+        html.contains("id=\"tasks-webhook-sandbox\"")
+            && html.contains("id=\"tasks-monitor-sandbox\""),
+        "index.html lost the webhook-binding / monitor sandbox sections"
+    );
+    assert!(
+        html.contains("Started by a polling monitor"),
+        "index.html run-source badge no longer explains the `poll` source"
+    );
+
+    let js = reqwest::get(format!("{base}/static/tasks-view.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for needle in [
+        "async function saveWebhook()",
+        "async function deleteBinding(",
+        "async function saveMonitor()",
+        "async function deleteMonitor(",
+        "/api/webhook-bindings",
+        "/api/monitors",
+    ] {
+        assert!(
+            js.contains(needle),
+            "tasks-view.js lost `{needle}`; the webhook/monitor sandbox no longer drives its API"
+        );
+    }
+}

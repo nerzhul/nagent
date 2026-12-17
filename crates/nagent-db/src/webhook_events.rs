@@ -49,6 +49,11 @@ fn row_to_webhook_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<WebhookEventRo
             .unwrap_or_else(Utc::now),
         processed_at: parse_ts_opt(row.try_get::<Option<String>, _>("processed_at")?),
         error: row.try_get("error")?,
+        event_summary: row.try_get("event_summary")?,
+        run_id: row
+            .try_get::<Option<String>, _>("run_id")?
+            .map(|s| Uuid::parse_str(&s))
+            .transpose()?,
     })
 }
 
@@ -70,6 +75,11 @@ fn row_to_webhook_pg(row: &sqlx::postgres::PgRow) -> Result<WebhookEventRow, Err
             .unwrap_or_else(Utc::now),
         processed_at: parse_ts_opt(row.try_get::<Option<String>, _>("processed_at")?),
         error: row.try_get("error")?,
+        event_summary: row.try_get("event_summary")?,
+        run_id: row
+            .try_get::<Option<String>, _>("run_id")?
+            .map(|s| Uuid::parse_str(&s))
+            .transpose()?,
     })
 }
 
@@ -123,7 +133,7 @@ impl WebhookEvents {
     }
 
     /// Pending deliveries, oldest first — the drain cursor of the
-    /// future webhook worker (admin context, like the scheduler's
+    /// webhook drain supervisor (admin context, like the scheduler's
     /// `Schedules::due`).
     pub async fn pending(&self, limit: i64) -> Result<Vec<WebhookEventRow>, Error> {
         match self {
@@ -131,9 +141,82 @@ impl WebhookEvents {
             WebhookEvents::Postgres(p) => p.pending(limit).await,
         }
     }
+
+    /// Atomically claim one pending row for draining: `pending` →
+    /// `processing`. Returns `Ok(true)` when this caller won the claim
+    /// (the row transitioned), `Ok(false)` when another worker already
+    /// claimed it. The drain claims BEFORE spawning the run so a crash
+    /// mid-run never re-triggers the event (same contract as the
+    /// scheduler's `Schedules::claim`).
+    pub async fn claim(&self, id: Uuid) -> Result<bool, Error> {
+        match self {
+            WebhookEvents::Sqlite(s) => s.claim(id).await,
+            WebhookEvents::Postgres(p) => p.claim(id).await,
+        }
+    }
+
+    /// Record the run the drain launched: `processing` → `processed`,
+    /// stamp `processed_at`, link `run_id`.
+    pub async fn mark_processed(&self, id: Uuid, run_id: Uuid) -> Result<u64, Error> {
+        match self {
+            WebhookEvents::Sqlite(s) => s.mark_processed(id, run_id).await,
+            WebhookEvents::Postgres(p) => p.mark_processed(id, run_id).await,
+        }
+    }
+
+    /// Fail the event with a bounded reason (task deleted, graph no
+    /// longer headless-runnable, launch error, stale, …): `processing`
+    /// or `pending` → `failed`.
+    pub async fn mark_failed(&self, id: Uuid, error: &str) -> Result<u64, Error> {
+        match self {
+            WebhookEvents::Sqlite(s) => s.mark_failed(id, error).await,
+            WebhookEvents::Postgres(p) => p.mark_failed(id, error).await,
+        }
+    }
+
+    /// Park the event as `ignored` (no binding match, or no resolved
+    /// owner) — not an error, the event is simply not actionable.
+    pub async fn mark_ignored(&self, id: Uuid) -> Result<u64, Error> {
+        match self {
+            WebhookEvents::Sqlite(s) => s.mark_ignored(id).await,
+            WebhookEvents::Postgres(p) => p.mark_ignored(id).await,
+        }
+    }
+
+    /// Fail-closed crash recovery: every `processing` row older than
+    /// `secs` seconds moves to `failed`. A run that died mid-claim is
+    /// never re-run (at-least-once duplicate runs are worse than a lost
+    /// one); the row stays visible in the queue for the operator.
+    /// Returns the number of rows swept.
+    pub async fn sweep_stale_processing(&self, secs: i64) -> Result<u64, Error> {
+        match self {
+            WebhookEvents::Sqlite(s) => s.sweep_stale_processing(secs).await,
+            WebhookEvents::Postgres(p) => p.sweep_stale_processing(secs).await,
+        }
+    }
+
+    /// Cost guard: every `pending` row older than `hours` hours moves
+    /// to `failed` (`stale event`) — a delivery accepted with `202` must
+    /// not trickle into LLM runs for days. Returns the number swept.
+    pub async fn sweep_old_pending(&self, hours: i64) -> Result<u64, Error> {
+        match self {
+            WebhookEvents::Sqlite(s) => s.sweep_old_pending(hours).await,
+            WebhookEvents::Postgres(p) => p.sweep_old_pending(hours).await,
+        }
+    }
+
+    /// The event a run was triggered by (migration 0046): the reverse
+    /// of `mark_processed`, for the run view / audit link.
+    pub async fn get_by_run(&self, run_id: Uuid) -> Result<Option<WebhookEventRow>, Error> {
+        match self {
+            WebhookEvents::Sqlite(s) => s.get_by_run(run_id).await,
+            WebhookEvents::Postgres(p) => p.get_by_run(run_id).await,
+        }
+    }
 }
 
 pub(crate) mod sqlite {
+    use chrono::{Duration, Utc};
     use sqlx::SqlitePool;
     use uuid::Uuid;
 
@@ -154,12 +237,13 @@ pub(crate) mod sqlite {
 
         pub async fn insert_if_absent(&self, ev: NewWebhookEvent) -> Result<bool, Error> {
             let res = sqlx::query(
-                "INSERT OR IGNORE INTO webhook_events (id, source, delivery_id, payload_sha256) VALUES (?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO webhook_events (id, source, delivery_id, payload_sha256, event_summary) VALUES (?, ?, ?, ?, ?)",
             )
             .bind(ev.id.to_string())
             .bind(&ev.source)
             .bind(&ev.delivery_id)
             .bind(&ev.payload_sha256)
+            .bind(&ev.event_summary)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() == 1)
@@ -192,7 +276,7 @@ pub(crate) mod sqlite {
             delivery_id: &str,
         ) -> Result<Option<WebhookEventRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error FROM webhook_events WHERE source = ? AND delivery_id = ?",
+                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error, event_summary, run_id FROM webhook_events WHERE source = ? AND delivery_id = ?",
             )
             .bind(source)
             .bind(delivery_id)
@@ -203,17 +287,96 @@ pub(crate) mod sqlite {
 
         pub async fn pending(&self, limit: i64) -> Result<Vec<WebhookEventRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error FROM webhook_events WHERE status = 'pending' ORDER BY received_at ASC, id ASC LIMIT ?",
+                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error, event_summary, run_id FROM webhook_events WHERE status = 'pending' ORDER BY received_at ASC, id ASC LIMIT ?",
             )
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_webhook_sqlite).collect()
         }
+
+        pub async fn claim(&self, id: Uuid) -> Result<bool, Error> {
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'processing' WHERE id = ? AND status = 'pending'",
+            )
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected() == 1)
+        }
+
+        pub async fn mark_processed(&self, id: Uuid, run_id: Uuid) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'processed', processed_at = CURRENT_TIMESTAMP, run_id = ? WHERE id = ?",
+            )
+            .bind(run_id.to_string())
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn mark_failed(&self, id: Uuid, error: &str) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error = ? WHERE id = ? AND status IN ('pending', 'processing')",
+            )
+            .bind(error)
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn mark_ignored(&self, id: Uuid) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'ignored', processed_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('pending', 'processing')",
+            )
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn sweep_stale_processing(&self, secs: i64) -> Result<u64, Error> {
+            let cutoff = (Utc::now() - Duration::seconds(secs))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string();
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error = 'drain crashed' WHERE status = 'processing' AND received_at < ?",
+            )
+            .bind(cutoff)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn sweep_old_pending(&self, hours: i64) -> Result<u64, Error> {
+            let cutoff = (Utc::now() - Duration::hours(hours))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string();
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error = 'stale event' WHERE status = 'pending' AND received_at < ?",
+            )
+            .bind(cutoff)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn get_by_run(&self, run_id: Uuid) -> Result<Option<WebhookEventRow>, Error> {
+            let row = sqlx::query(
+                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error, event_summary, run_id FROM webhook_events WHERE run_id = ?",
+            )
+            .bind(run_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+            row.as_ref().map(row_to_webhook_sqlite).transpose()
+        }
     }
 }
 
 pub(crate) mod postgres {
+    use chrono::{Duration, Utc};
     use sqlx::PgPool;
     use uuid::Uuid;
 
@@ -234,12 +397,13 @@ pub(crate) mod postgres {
 
         pub async fn insert_if_absent(&self, ev: NewWebhookEvent) -> Result<bool, Error> {
             let res = sqlx::query(
-                "INSERT INTO webhook_events (id, source, delivery_id, payload_sha256) VALUES ($1, $2, $3, $4) ON CONFLICT (source, delivery_id) DO NOTHING",
+                "INSERT INTO webhook_events (id, source, delivery_id, payload_sha256, event_summary) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (source, delivery_id) DO NOTHING",
             )
             .bind(ev.id.to_string())
             .bind(&ev.source)
             .bind(&ev.delivery_id)
             .bind(&ev.payload_sha256)
+            .bind(&ev.event_summary)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() == 1)
@@ -272,7 +436,7 @@ pub(crate) mod postgres {
             delivery_id: &str,
         ) -> Result<Option<WebhookEventRow>, Error> {
             let row = sqlx::query(
-                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error FROM webhook_events WHERE source = $1 AND delivery_id = $2",
+                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error, event_summary, run_id FROM webhook_events WHERE source = $1 AND delivery_id = $2",
             )
             .bind(source)
             .bind(delivery_id)
@@ -283,12 +447,90 @@ pub(crate) mod postgres {
 
         pub async fn pending(&self, limit: i64) -> Result<Vec<WebhookEventRow>, Error> {
             let rows = sqlx::query(
-                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error FROM webhook_events WHERE status = 'pending' ORDER BY received_at ASC, id ASC LIMIT $1",
+                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error, event_summary, run_id FROM webhook_events WHERE status = 'pending' ORDER BY received_at ASC, id ASC LIMIT $1",
             )
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_webhook_pg).collect()
+        }
+
+        pub async fn claim(&self, id: Uuid) -> Result<bool, Error> {
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'processing' WHERE id = $1 AND status = 'pending'",
+            )
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected() == 1)
+        }
+
+        pub async fn mark_processed(&self, id: Uuid, run_id: Uuid) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'processed', processed_at = CURRENT_TIMESTAMP, run_id = $1 WHERE id = $2",
+            )
+            .bind(run_id.to_string())
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn mark_failed(&self, id: Uuid, error: &str) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error = $1 WHERE id = $2 AND status IN ('pending', 'processing')",
+            )
+            .bind(error)
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn mark_ignored(&self, id: Uuid) -> Result<u64, Error> {
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'ignored', processed_at = CURRENT_TIMESTAMP WHERE id = $1 AND status IN ('pending', 'processing')",
+            )
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn sweep_stale_processing(&self, secs: i64) -> Result<u64, Error> {
+            let cutoff = (Utc::now() - Duration::seconds(secs))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string();
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error = 'drain crashed' WHERE status = 'processing' AND received_at < $1",
+            )
+            .bind(cutoff)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn sweep_old_pending(&self, hours: i64) -> Result<u64, Error> {
+            let cutoff = (Utc::now() - Duration::hours(hours))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string();
+            let res = sqlx::query(
+                "UPDATE webhook_events SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error = 'stale event' WHERE status = 'pending' AND received_at < $1",
+            )
+            .bind(cutoff)
+            .execute(&self.pool)
+            .await?;
+            Ok(res.rows_affected())
+        }
+
+        pub async fn get_by_run(&self, run_id: Uuid) -> Result<Option<WebhookEventRow>, Error> {
+            let row = sqlx::query(
+                "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error, event_summary, run_id FROM webhook_events WHERE run_id = $1",
+            )
+            .bind(run_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+            row.as_ref().map(row_to_webhook_pg).transpose()
         }
     }
 }

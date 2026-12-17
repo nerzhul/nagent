@@ -666,6 +666,9 @@ pub(crate) async fn execute_run(
     mut inputs: HashMap<String, String>,
     source: &str,
     schedule_id: Option<uuid::Uuid>,
+    // The triggering `webhook_events` row (plan 1797490828000, P1-4)
+    // when `source = "webhook"`; `None` for every other source.
+    webhook_event_id: Option<uuid::Uuid>,
     // The task that launched this run (P0-1 / HL2), when any: its id
     // and `require_green_ci` gate the scoped-grant auto-approvals of
     // the run. `None` = a manual or non-task run.
@@ -691,6 +694,7 @@ pub(crate) async fn execute_run(
             inputs: inputs_json,
             source: source.to_string(),
             schedule_id,
+            webhook_event_id,
             sandbox_id: sandbox.as_ref().map(|s| s.id),
         })
         .await
@@ -1143,7 +1147,7 @@ async fn spawn_run(
         }
     };
     let handle = execute_run(
-        store, user.id, bp, row, graph, inputs, "manual", None, task, permit, sandbox,
+        store, user.id, bp, row, graph, inputs, "manual", None, None, task, permit, sandbox,
     )
     .await?;
     if async_mode {
@@ -1212,6 +1216,7 @@ fn run_to_json(r: &nagent_db::BlueprintRunRow) -> Value {
         "error": r.error,
         "source": r.source,
         "schedule_id": r.schedule_id.map(|u| u.to_string()),
+        "webhook_event_id": r.webhook_event_id.map(|u| u.to_string()),
         "sandbox_id": r.sandbox_id.map(|u| u.to_string()),
         // Plan 1797854580000 phase 3: per-run worktree (relative to
         // the sandbox root) and the isolation flag.
@@ -1986,6 +1991,103 @@ pub(crate) async fn resolve_task_run(
         inputs,
         sandbox,
     })
+}
+
+/// Launch a webhook-triggered run (plan 1797490828000, P1-4): resolve
+/// the bound task's run exactly like a scheduled one, then inject the
+/// event's facts into the graph before starting it with
+/// `source = "webhook"`, linked to the triggering `webhook_events` row.
+///
+/// The injection is what makes a shipped `pr-review`-style blueprint
+/// work bound to `pull_request` events as-is: every `input.github_pr`
+/// node takes the event's `repo` + PR `number` (so it fetches the exact
+/// PR, not its hardcoded `number`/`latest`), and every
+/// `input.webhook_event` node receives the bounded excerpt as untrusted
+/// text (the engine's render fences it like any other `input.*` output).
+pub(crate) async fn launch_webhook_run(
+    store: &nagent_db::Db,
+    user_id: uuid::Uuid,
+    bp: &BlueprintsState,
+    task: &nagent_db::TaskRow,
+    event: &nagent_db::WebhookEventRow,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Result<RunHandle, AuthError> {
+    let resolved = resolve_task_run(store, user_id, bp, task, None).await?;
+    let graph = inject_webhook_facts(resolved.graph, event);
+    execute_run(
+        store,
+        user_id,
+        bp,
+        &resolved.blueprint,
+        graph,
+        resolved.inputs,
+        "webhook",
+        None,
+        Some(event.id),
+        Some(task),
+        permit,
+        resolved.sandbox,
+    )
+    .await
+}
+
+/// Override `input.github_pr` repo/number and feed the `input.webhook_event`
+/// excerpt from the triggering event. Values that do not fit are skipped
+/// (the node keeps its stored config); the excerpt is always provided
+/// (`{}` when the event carries none) so the node is fail-soft.
+fn inject_webhook_facts(mut graph: Graph, event: &nagent_db::WebhookEventRow) -> Graph {
+    let excerpt = event.event_summary.as_deref().unwrap_or("{}");
+    let pr_number = crate::webhooks::excerpt::excerpt_pr_number(event.event_summary.as_deref());
+    let repo = event.repo.as_deref();
+    for node in graph.nodes.iter_mut() {
+        if !node.config.is_object() {
+            node.config = json!({});
+        }
+        match node.type_.as_str() {
+            "input.webhook_event" => {
+                node.config["webhook_event"] = json!(excerpt);
+            }
+            "input.github_pr" => {
+                if let Some(repo) = repo {
+                    node.config["repo"] = json!(repo);
+                }
+                if let Some(n) = pr_number {
+                    node.config["number"] = json!(n);
+                }
+            }
+            _ => {}
+        }
+    }
+    graph
+}
+
+/// Launch a monitor-triggered run (plan 1797490828000, P1-4): resolve
+/// the bound task's run exactly like a scheduled one and start it with
+/// `source = "poll"`. No event injection — a monitor run executes the
+/// task's stored params as-is.
+pub(crate) async fn launch_monitor_run(
+    store: &nagent_db::Db,
+    user_id: uuid::Uuid,
+    bp: &BlueprintsState,
+    task: &nagent_db::TaskRow,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Result<RunHandle, AuthError> {
+    let resolved = resolve_task_run(store, user_id, bp, task, None).await?;
+    execute_run(
+        store,
+        user_id,
+        bp,
+        &resolved.blueprint,
+        resolved.graph,
+        resolved.inputs,
+        "poll",
+        None,
+        None,
+        Some(task),
+        permit,
+        resolved.sandbox,
+    )
+    .await
 }
 
 /// Run the task's blueprint with the task's stored `params` merged in

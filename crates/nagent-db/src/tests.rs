@@ -2509,6 +2509,7 @@ mod blueprints {
                 inputs: "{}".to_string(),
                 source: "manual".to_string(),
                 schedule_id: None,
+                webhook_event_id: None,
                 sandbox_id: None,
             })
             .await
@@ -2542,6 +2543,7 @@ mod blueprints {
                     inputs: "{}".to_string(),
                     source: "manual".to_string(),
                     schedule_id: None,
+                    webhook_event_id: None,
                     sandbox_id: None,
                 })
                 .await
@@ -3546,5 +3548,289 @@ mod reminders {
             1,
             "alice's row survives bob's probe"
         );
+    }
+}
+
+/// Autonomy-trigger repositories (plan 1797490828000, P1-4):
+/// `webhook_bindings`, `monitors` and the `webhook_events` drain
+/// lifecycle. These guard the SQL the drain/monitors supervisors run on
+/// both engines — binding wildcard specificity, monitor due/claim/
+/// cursor, event excerpt/claim/fail.
+mod autonomy {
+    use super::*;
+    use crate::types::{NewBlueprint, NewMonitor, NewTask, NewWebhookBinding, NewWebhookEvent};
+
+    async fn mkuser(db: &crate::Db, email: &str) -> Uuid {
+        db.admin()
+            .users
+            .create(email, "U", "local", Some(b"h"))
+            .await
+            .unwrap()
+    }
+
+    async fn seed_task(db: &crate::Db, user: Uuid, name: &str) -> Uuid {
+        let bp = db
+            .for_user(user)
+            .blueprints()
+            .create(NewBlueprint {
+                name: format!("{name}-bp"),
+                description: "d".to_string(),
+                graph: r#"{"version":1,"nodes":[],"edges":[]}"#.to_string(),
+                skills: None,
+            })
+            .await
+            .unwrap();
+        db.for_user(user)
+            .tasks()
+            .create(NewTask {
+                name: name.to_string(),
+                blueprint_id: bp.id,
+                params: "{}".to_string(),
+                sandbox_id: None,
+                require_green_ci: false,
+            })
+            .await
+            .unwrap()
+            .id
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn webhook_bindings_crud_find_match_and_scoping() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let task = seed_task(&db, alice, "review").await;
+        let scoped = db.for_user(alice).webhook_bindings();
+
+        let mk = |repo: &str, event: &str| NewWebhookBinding {
+            source: "github".to_string(),
+            repo: repo.to_string(),
+            event: event.to_string(),
+            task_id: task,
+            enabled: true,
+        };
+        let exact = scoped.create(mk("o/r", "pull_request")).await.unwrap();
+        let wild_repo = scoped.create(mk("*", "pull_request")).await.unwrap();
+        let full_wild = scoped.create(mk("*", "*")).await.unwrap();
+        assert_eq!(scoped.list().await.unwrap().len(), 3);
+        assert_eq!(scoped.count().await.unwrap(), 3);
+
+        let admin = db.admin().webhook_bindings.clone();
+        // exact (o/r, pull_request) beats both wildcards
+        assert_eq!(
+            admin
+                .find_match(alice, "github", "o/r", "pull_request")
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            exact.id
+        );
+        // (o/r, issues): only the full wildcard matches
+        assert_eq!(
+            admin
+                .find_match(alice, "github", "o/r", "issues")
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            full_wild.id
+        );
+        // (x/y, pull_request): the repo wildcard beats the full wildcard
+        assert_eq!(
+            admin
+                .find_match(alice, "github", "x/y", "pull_request")
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            wild_repo.id
+        );
+        // (x/y, zzz): full wildcard only
+        assert_eq!(
+            admin
+                .find_match(alice, "github", "x/y", "zzz")
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            full_wild.id
+        );
+        // no match at all
+        let none = db
+            .admin()
+            .webhook_bindings
+            .find_match(alice, "gitlab", "o/r", "pull_request")
+            .await
+            .unwrap();
+        assert!(none.is_none(), "a different source must not match");
+
+        // UNIQUE (user, source, repo, event)
+        let dup = scoped.create(mk("o/r", "pull_request")).await;
+        assert!(
+            matches!(dup, Err(crate::Error::Conflict(_))),
+            "duplicate (repo, event) must be Conflict, got {dup:?}"
+        );
+
+        // per-user scoping
+        let bob = mkuser(&db, "bob@example.com").await;
+        assert!(
+            db.for_user(bob)
+                .webhook_bindings()
+                .list()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            db.for_user(bob)
+                .webhook_bindings()
+                .get_by_id(exact.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // delete
+        assert_eq!(scoped.delete(exact.id).await.unwrap(), 1);
+        assert!(scoped.get_by_id(exact.id).await.unwrap().is_none());
+        assert_eq!(scoped.delete(exact.id).await.unwrap(), 0);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn monitors_crud_due_claim_record_and_scoping() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let task = seed_task(&db, alice, "review").await;
+        let scoped = db.for_user(alice).monitors();
+
+        let mk = |name: &str, next: chrono::DateTime<chrono::Utc>| NewMonitor {
+            name: name.to_string(),
+            kind: "github_prs".to_string(),
+            repo: "o/r".to_string(),
+            interval_secs: 300,
+            task_id: task,
+            enabled: true,
+            next_check_at: next,
+        };
+        let past = chrono::Utc::now() - chrono::Duration::minutes(1);
+        let m = scoped.create(mk("prs", past)).await.unwrap();
+        assert_eq!(scoped.list().await.unwrap().len(), 1);
+        assert_eq!(scoped.count().await.unwrap(), 1);
+        assert_eq!(scoped.get_by_name("prs").await.unwrap().unwrap().id, m.id);
+        // the cursor starts empty
+        assert_eq!(scoped.get_by_id(m.id).await.unwrap().unwrap().cursor, "{}");
+
+        // UNIQUE (user, name)
+        let dup = scoped.create(mk("prs", chrono::Utc::now())).await;
+        assert!(
+            matches!(dup, Err(crate::Error::Conflict(_))),
+            "duplicate name must be Conflict, got {dup:?}"
+        );
+
+        let admin = db.admin().monitors.clone();
+        // due picks the past-due monitor
+        let due = admin.due(chrono::Utc::now(), 10).await.unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].id, m.id);
+
+        // claim advances next_check_at to the future → no longer due
+        let future = chrono::Utc::now() + chrono::Duration::minutes(5);
+        assert_eq!(admin.claim(m.id, future).await.unwrap(), 1);
+        assert!(admin.due(chrono::Utc::now(), 10).await.unwrap().is_empty());
+
+        // record_check seeds the cursor + stamps last_checked_at (no run)
+        admin
+            .record_check(m.id, Some(r#"{"max_number":42}"#), None)
+            .await
+            .unwrap();
+        let row = scoped.get_by_id(m.id).await.unwrap().unwrap();
+        assert_eq!(row.cursor, r#"{"max_number":42}"#);
+        assert!(row.last_checked_at.is_some());
+        assert!(row.last_run_id.is_none());
+
+        // record_check with None cursor keeps the stored one
+        admin.record_check(m.id, None, None).await.unwrap();
+        assert_eq!(
+            scoped.get_by_id(m.id).await.unwrap().unwrap().cursor,
+            r#"{"max_number":42}"#
+        );
+
+        // per-user scoping
+        let bob = mkuser(&db, "bob@example.com").await;
+        assert!(db.for_user(bob).monitors().list().await.unwrap().is_empty());
+        assert!(
+            db.for_user(bob)
+                .monitors()
+                .get_by_id(m.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn webhook_events_excerpt_dedupe_claim_and_fail() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let admin = db.admin().webhook_events.clone();
+
+        let id = Uuid::new_v4();
+        let inserted = admin
+            .insert_if_absent(NewWebhookEvent {
+                id,
+                source: "github".to_string(),
+                delivery_id: "d1".to_string(),
+                payload_sha256: "abc".to_string(),
+                event_summary: Some(r#"{"action":"opened","number":7}"#.to_string()),
+            })
+            .await
+            .unwrap();
+        assert!(inserted);
+        // dedupe on (source, delivery_id)
+        let dup = admin
+            .insert_if_absent(NewWebhookEvent {
+                id: Uuid::new_v4(),
+                source: "github".to_string(),
+                delivery_id: "d1".to_string(),
+                payload_sha256: "abc".to_string(),
+                event_summary: None,
+            })
+            .await
+            .unwrap();
+        assert!(!dup, "a replayed delivery id must not insert");
+
+        admin
+            .attach("github", "d1", Some("pull_request"), Some("o/r"), alice)
+            .await
+            .unwrap();
+        let row = admin.get("github", "d1").await.unwrap().unwrap();
+        assert_eq!(
+            row.event_summary.as_deref(),
+            Some(r#"{"action":"opened","number":7}"#)
+        );
+        assert_eq!(row.status, "pending");
+        assert_eq!(row.user_id, Some(alice));
+        assert_eq!(row.repo.as_deref(), Some("o/r"));
+
+        // pending lists it
+        assert_eq!(admin.pending(10).await.unwrap().len(), 1);
+
+        // claim: pending → processing, atomically only one wins
+        assert!(admin.claim(id).await.unwrap());
+        assert!(
+            !admin.claim(id).await.unwrap(),
+            "the second claim must lose"
+        );
+
+        // mark_failed: processing → failed with a bounded reason
+        assert_eq!(admin.mark_failed(id, "boom").await.unwrap(), 1);
+        let after = admin.get("github", "d1").await.unwrap().unwrap();
+        assert_eq!(after.status, "failed");
+        assert_eq!(after.error.as_deref(), Some("boom"));
+        // a failed row is no longer pending
+        assert!(admin.pending(10).await.unwrap().is_empty());
     }
 }

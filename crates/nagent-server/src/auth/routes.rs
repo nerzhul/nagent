@@ -340,6 +340,12 @@ pub async fn export_settings_handler(
         })
         .collect();
     let task_rows = store.for_user(user.id).tasks().list().await?;
+    let task_name = |id: uuid::Uuid| {
+        task_rows
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.name.clone())
+    };
     let tasks: Vec<serde_json::Value> = task_rows
         .iter()
         .map(|t| {
@@ -350,6 +356,65 @@ pub async fn export_settings_handler(
             json!({
                 "name": t.name,
                 "blueprint": bp_name,
+                // The task's stored params are part of every scheduled /
+                // monitored / bound run (`resolve_task_run` merges them),
+                // so exporting them is what makes a migrated automation
+                // run as configured instead of with default node config.
+                "params": t.params,
+                "require_green_ci": t.require_green_ci,
+            })
+        })
+        .collect();
+
+    // Autonomy objects (plan 1797490828000, P1-4): schedules, webhook
+    // bindings and monitors reference tasks by name. They carry no
+    // secrets — policy fields and identifiers only — so they ride the
+    // same password-gated export as everything else. `sandbox_id` is
+    // intentionally NOT exported (instance-specific path); the target
+    // instance must re-attach sandboxes.
+    let schedules: Vec<serde_json::Value> = store
+        .for_user(user.id)
+        .schedules()
+        .list()
+        .await?
+        .iter()
+        .map(|s| {
+            json!({
+                "task": task_name(s.task_id),
+                "cron": s.cron,
+                "enabled": s.enabled,
+                "autonomy": s.autonomy,
+                "report": s.report,
+            })
+        })
+        .collect();
+    let webhook_bindings: Vec<serde_json::Value> = store
+        .for_user(user.id)
+        .webhook_bindings()
+        .list()
+        .await?
+        .iter()
+        .map(|b| {
+            json!({
+                "repo": b.repo,
+                "event": b.event,
+                "task": task_name(b.task_id),
+            })
+        })
+        .collect();
+    let monitors: Vec<serde_json::Value> = store
+        .for_user(user.id)
+        .monitors()
+        .list()
+        .await?
+        .iter()
+        .map(|m| {
+            json!({
+                "name": m.name,
+                "kind": m.kind,
+                "repo": m.repo,
+                "interval_secs": m.interval_secs,
+                "task": task_name(m.task_id),
             })
         })
         .collect();
@@ -373,6 +438,9 @@ pub async fn export_settings_handler(
         "integrations": integrations,
         "blueprints": blueprints,
         "tasks": tasks,
+        "schedules": schedules,
+        "webhook_bindings": webhook_bindings,
+        "monitors": monitors,
     }))
     .into_response())
 }

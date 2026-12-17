@@ -450,11 +450,16 @@ pub struct BlueprintRunRow {
     pub result: Option<String>,
     pub error: Option<String>,
     /// What started the run: `"manual"` (browser SSE) | `"schedule"` |
-    /// `"webhook"` (migration 0023).
+    /// `"webhook"` | `"poll"` (migration 0023, `poll` added by the P1-4
+    /// monitors).
     pub source: String,
     /// Set when `source = "schedule"`; NULLed when the schedule is
     /// deleted (the run history outlives the schedule).
     pub schedule_id: Option<Uuid>,
+    /// Set when `source = "webhook"` (migration 0046): the triggering
+    /// `webhook_events` row. NULLed when the event is deleted (the run
+    /// history outlives the event).
+    pub webhook_event_id: Option<Uuid>,
     /// Sandbox the run executes in (migration 0027); `None` for runs
     /// with no sandbox attached.
     pub sandbox_id: Option<Uuid>,
@@ -472,6 +477,9 @@ pub struct NewBlueprintRun {
     pub inputs: String,
     pub source: String,
     pub schedule_id: Option<Uuid>,
+    /// Triggering `webhook_events` row (migration 0046); `None` for
+    /// every source other than `"webhook"`.
+    pub webhook_event_id: Option<Uuid>,
     /// Sandbox the run executes in (migration 0027); `None` for bare
     /// runs with no sandbox attached.
     pub sandbox_id: Option<Uuid>,
@@ -823,13 +831,16 @@ pub struct NewProjectMap {
 /// New row for the `webhook_events` table — one inbound provider
 /// delivery (plan 1796658886857 Axis 3 §3.4 item 1, migration 0024).
 /// The raw payload and the signature are never persisted (AGENTS.md
-/// §6); only the payload hash is stored.
+/// §6); only the payload hash is stored. `event_summary` is the bounded,
+/// whitelisted JSON excerpt of the structured event facts (migration
+/// 0046) — never free text, never a secret.
 #[derive(Debug, Clone)]
 pub struct NewWebhookEvent {
     pub id: Uuid,
     pub source: String,
     pub delivery_id: String,
     pub payload_sha256: String,
+    pub event_summary: Option<String>,
 }
 
 /// One row of the `webhook_events` table (migration 0024).
@@ -842,9 +853,78 @@ pub struct WebhookEventRow {
     pub repo: Option<String>,
     pub payload_sha256: String,
     pub user_id: Option<Uuid>,
-    /// `"pending"` | `"processed"` | `"failed"` | `"ignored"`.
+    /// `"pending"` | `"processing"` | `"processed"` | `"failed"` |
+    /// `"ignored"` (migration 0046 adds `"processing"` + `"ignored"`).
     pub status: String,
     pub received_at: DateTime<Utc>,
     pub processed_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
+    /// Bounded JSON excerpt of the structured event facts (migration
+    /// 0046); `None` = no excerpt.
+    pub event_summary: Option<String>,
+    /// The run the drain launched for this event (migration 0046);
+    /// `None` until drained.
+    pub run_id: Option<Uuid>,
+}
+
+/// One row of the `webhook_bindings` table (migration 0046): the task
+/// a matching inbound delivery launches. A binding names a TASK (never
+/// a bare blueprint), so the task's stored `params` are part of the run
+/// — same shape as [`ScheduleRow`]. `repo` is `owner/repo` or the `*`
+/// wildcard; `event` is an event name or `*`.
+#[derive(Debug, Clone)]
+pub struct WebhookBindingRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub source: String,
+    pub repo: String,
+    pub event: String,
+    pub task_id: Uuid,
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewWebhookBinding {
+    pub source: String,
+    pub repo: String,
+    pub event: String,
+    pub task_id: Uuid,
+    pub enabled: bool,
+}
+
+/// One row of the `monitors` table (migration 0047): a change-based
+/// sibling of [`ScheduleRow`]. `cursor` is the persisted JSON state the
+/// supervisor compares against each poll (v1: `{"max_number": N}` for
+/// `github_prs`); `next_check_at` is the supervisor's due-cursor in the
+/// same UTC `YYYY-MM-DD HH:MM:SS` shape as `schedules.next_run_at`.
+#[derive(Debug, Clone)]
+pub struct MonitorRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub name: String,
+    /// `"github_prs"` in v1.
+    pub kind: String,
+    pub repo: String,
+    pub interval_secs: i64,
+    pub cursor: String,
+    pub enabled: bool,
+    pub task_id: Uuid,
+    pub next_check_at: DateTime<Utc>,
+    pub last_checked_at: Option<DateTime<Utc>>,
+    pub last_run_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewMonitor {
+    pub name: String,
+    pub kind: String,
+    pub repo: String,
+    pub interval_secs: i64,
+    pub task_id: Uuid,
+    pub enabled: bool,
+    pub next_check_at: DateTime<Utc>,
 }

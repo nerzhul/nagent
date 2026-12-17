@@ -541,9 +541,10 @@ async fn node_types_meta_lists_v1_plus_l2_types() {
         .iter()
         .map(|d| d["type"].as_str().unwrap())
         .collect();
-    // The five v1 descriptor types plus the five L2 daily-brief
-    // `input.*` providers (plan `1797365547598`, consolidated §2.6
-    // item 4). Sorted by type_id (the handler iterates a BTreeMap).
+    // The five v1 descriptor types, the five L2 daily-brief `input.*`
+    // providers (plan `1797365547598`, consolidated §2.6 item 4) and
+    // the webhook-event input (plan 1797490828000, P1-4). Sorted by
+    // type_id (the handler iterates a BTreeMap).
     assert_eq!(
         types,
         vec![
@@ -555,6 +556,7 @@ async fn node_types_meta_lists_v1_plus_l2_types() {
             "input.shortcut_story",
             "input.text",
             "input.weather",
+            "input.webhook_event",
             "llm.prompt",
             "output.text"
         ]
@@ -1412,7 +1414,12 @@ async fn shipped_reference_blueprints_validate() {
         )),
     )
     .await;
-    for file in ["pr-review.json", "issue-to-pr.json", "daily-digest.json"] {
+    for file in [
+        "pr-review.json",
+        "pr-review-on-event.json",
+        "issue-to-pr.json",
+        "daily-digest.json",
+    ] {
         let path = format!(
             "{}/../../docs/examples/blueprints/{file}",
             env!("CARGO_MANIFEST_DIR")

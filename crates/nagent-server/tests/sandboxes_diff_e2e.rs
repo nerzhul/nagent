@@ -282,6 +282,7 @@ async fn create_run(h: &Harness, sandbox_id: Option<Uuid>) -> (String, Uuid) {
             inputs: "{}".into(),
             source: "e2e".into(),
             schedule_id: None,
+            webhook_event_id: None,
             sandbox_id,
         })
         .await

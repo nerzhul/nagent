@@ -7325,6 +7325,22 @@ kbd {
   flex-direction: column;
   gap: 0.55rem;
 }
+.tasks-list-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+}
+.tasks-list-item code {
+  font-weight: 600;
+}
+.tasks-list-item button {
+  margin-left: auto;
+}
 .tasks-empty {
   border: 1px dashed var(--chat-input-border, var(--border));
   border-radius: 0.6rem;

@@ -153,6 +153,10 @@ pub struct TomlConfig {
     /// [`TomlSchedulerConfig`] and [`crate::config::SchedulerConfig`].
     #[serde(default)]
     pub scheduler: Option<TomlSchedulerConfig>,
+    /// Polling monitor knobs (plan 1797490828000, P1-4). See
+    /// [`TomlMonitorsConfig`] and [`crate::config::MonitorsConfig`].
+    #[serde(default)]
+    pub monitors: Option<TomlMonitorsConfig>,
     /// PM3 memory consolidation knobs (consolidated plan §2.2). See
     /// [`TomlConsolidationConfig`] and
     /// [`crate::config::ConsolidationConfig`].
@@ -1326,6 +1330,13 @@ pub struct TomlWebhooksConfig {
     pub enabled: Option<bool>,
     pub max_body_bytes: Option<usize>,
     pub github_secret: Option<String>,
+    pub drain_enabled: Option<bool>,
+    pub drain_tick_secs: Option<u64>,
+    pub drain_batch: Option<i64>,
+    pub drain_run_slots: Option<usize>,
+    pub drain_stale_secs: Option<i64>,
+    pub drain_max_age_hours: Option<i64>,
+    pub max_bindings_per_user: Option<i64>,
 }
 
 fn merge_toml_webhooks(
@@ -1340,6 +1351,45 @@ fn merge_toml_webhooks(
             enabled: l.enabled.or(e.enabled),
             max_body_bytes: l.max_body_bytes.or(e.max_body_bytes),
             github_secret: l.github_secret.clone().or(e.github_secret.clone()),
+            drain_enabled: l.drain_enabled.or(e.drain_enabled),
+            drain_tick_secs: l.drain_tick_secs.or(e.drain_tick_secs),
+            drain_batch: l.drain_batch.or(e.drain_batch),
+            drain_run_slots: l.drain_run_slots.or(e.drain_run_slots),
+            drain_stale_secs: l.drain_stale_secs.or(e.drain_stale_secs),
+            drain_max_age_hours: l.drain_max_age_hours.or(e.drain_max_age_hours),
+            max_bindings_per_user: l.max_bindings_per_user.or(e.max_bindings_per_user),
+        }),
+    }
+}
+
+/// `[monitors]` TOML section (plan 1797490828000, P1-4). See
+/// [`crate::config::MonitorsConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlMonitorsConfig {
+    pub enabled: Option<bool>,
+    pub tick_secs: Option<u64>,
+    pub min_interval_secs: Option<i64>,
+    pub max_per_user: Option<i64>,
+    pub max_due_per_tick: Option<i64>,
+    pub run_slots: Option<usize>,
+}
+
+fn merge_toml_monitors(
+    earlier: Option<&TomlMonitorsConfig>,
+    later: Option<&TomlMonitorsConfig>,
+) -> Option<TomlMonitorsConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlMonitorsConfig {
+            enabled: l.enabled.or(e.enabled),
+            tick_secs: l.tick_secs.or(e.tick_secs),
+            min_interval_secs: l.min_interval_secs.or(e.min_interval_secs),
+            max_per_user: l.max_per_user.or(e.max_per_user),
+            max_due_per_tick: l.max_due_per_tick.or(e.max_due_per_tick),
+            run_slots: l.run_slots.or(e.run_slots),
         }),
     }
 }
@@ -1407,6 +1457,7 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         documents: merge_toml_documents(earlier.documents.as_ref(), later.documents.as_ref()),
         blueprints: merge_toml_blueprints(earlier.blueprints.as_ref(), later.blueprints.as_ref()),
         scheduler: merge_toml_scheduler(earlier.scheduler.as_ref(), later.scheduler.as_ref()),
+        monitors: merge_toml_monitors(earlier.monitors.as_ref(), later.monitors.as_ref()),
         consolidation: merge_toml_consolidation(
             earlier.consolidation.as_ref(),
             later.consolidation.as_ref(),

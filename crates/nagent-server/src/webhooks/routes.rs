@@ -39,7 +39,7 @@ use crate::credentials::{CredentialsKey, read_decrypted_field};
 use crate::rate_limit::{RateLimitError, resolve_client_ip};
 use crate::state::AppState;
 use crate::webhooks::WebhooksState;
-use crate::webhooks::verify::verify_github_signature;
+use crate::webhooks::{excerpt, verify::verify_github_signature};
 
 /// Resolved client IP, inserted into the request extensions by the
 /// rate-limit middleware so the handler can audit it.
@@ -246,6 +246,11 @@ async fn webhook_handler(
         }
     };
     let payload_sha256 = hex::encode(Sha256::digest(&body));
+    // Bounded, whitelisted excerpt of the structured event facts (plan
+    // 1797490828000, P1-4). Computed AFTER signature verification and
+    // dedupe, so unverified data never reaches the DB; the raw payload
+    // itself is still never stored (AGENTS.md §6).
+    let event_summary = excerpt::extract_excerpt(&event, &payload);
     let admin = wh.store.admin();
     let inserted = admin
         .webhook_events
@@ -254,6 +259,7 @@ async fn webhook_handler(
             source: source.clone(),
             delivery_id: delivery.clone(),
             payload_sha256,
+            event_summary,
         })
         .await;
     match inserted {

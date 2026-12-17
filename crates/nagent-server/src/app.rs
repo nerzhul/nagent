@@ -702,6 +702,35 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::webhooks::build_webhooks_state(&cfg.webhooks, store, &cfg.rate_limit)
     });
 
+    // ---- Webhook→runs drain (plan 1797490828000, P1-4) ----------------
+    //
+    // Built after blueprints (a binding runs a task). The drain
+    // supervisor claims pending `webhook_events` rows and launches their
+    // headless runs; same pattern as the scheduler supervisor.
+    let webhook_drain_state = auth_store.clone().and_then(|store| {
+        crate::webhooks::drain::build_drain_state(&cfg.webhooks, blueprints_state.clone(), store)
+    });
+    if let Some(s) = webhook_drain_state.clone() {
+        crate::webhooks::drain::start_drain_supervisor(s);
+    }
+
+    // ---- Polling monitors supervisor (plan 1797490828000, P1-4) -------
+    //
+    // Built after blueprints + the credentials key (a monitor polls
+    // GitHub with the user's vault token). Same supervisor pattern.
+    let monitors_state = auth_store.clone().and_then(|store| {
+        crate::monitors::build_monitors_state(
+            &cfg.monitors,
+            blueprints_state.clone(),
+            store,
+            auth.as_ref().and_then(|a| a.credentials_key.clone()),
+            cfg.agents.github.clone(),
+        )
+    });
+    if let Some(ms) = monitors_state.clone() {
+        crate::monitors::start_supervisor(ms);
+    }
+
     Ok(Arc::new(AppState {
         llm,
         agents,
@@ -716,6 +745,8 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         blueprints: blueprints_state,
         scheduler: scheduler_state,
         webhooks: webhooks_state,
+        webhook_drain: webhook_drain_state,
+        monitors: monitors_state,
         sandboxes: sandboxes_state,
         reminders: reminders_state,
         config: cfg,

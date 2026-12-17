@@ -356,6 +356,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(mount_tool_permissions(state.clone()))
             .merge(mount_blueprints(state.clone()))
             .merge(mount_scheduler(state.clone()))
+            .merge(mount_webhook_bindings(state.clone()))
+            .merge(mount_monitors(state.clone()))
             .merge(mount_sandboxes(state.clone()))
             .merge(mount_llm_providers())
             .layer(auth_layer);
@@ -578,6 +580,29 @@ fn mount_scheduler(state: Arc<AppState>) -> Router<Arc<AppState>> {
         return Router::new();
     }
     crate::scheduler::routes::build_scheduler_router(state)
+}
+
+/// Webhook bindings — `/api/webhook-bindings*` (plan 1797490828000,
+/// P1-4). Same mounting contract as `mount_scheduler`: only fires inside
+/// the `auth.enabled` block. Mounts nothing when the drain is off
+/// (no `DrainState`: `[webhooks].drain_enabled = false` or blueprints
+/// off) — bindings are only actionable while the drain runs.
+fn mount_webhook_bindings(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    if state.webhook_drain.is_none() {
+        return Router::new();
+    }
+    crate::webhooks::bindings::build_bindings_router(state)
+}
+
+/// Polling monitors — `/api/monitors*` (plan 1797490828000, P1-4). Same
+/// mounting contract as `mount_scheduler`: only fires inside the
+/// `auth.enabled` block. Mounts nothing when `[monitors].enabled =
+/// false` or blueprints are off (no `MonitorsState`).
+fn mount_monitors(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    if state.monitors.is_none() {
+        return Router::new();
+    }
+    crate::monitors::routes::build_monitors_router(state)
 }
 
 /// Per-user dev sandboxes — `/api/sandboxes*` plus the

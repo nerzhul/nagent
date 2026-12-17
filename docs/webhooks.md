@@ -104,11 +104,81 @@ env vars always win over TOML:
 | `github_secret` | `WEBHOOKS_GITHUB_SECRET` | _(empty)_ | HMAC secret; empty = GitHub source answers 503 |
 | `[server.rate_limits].webhooks_per_min` | `WEBHOOKS_RATE_PER_MIN` | `60` | per-IP webhook bucket |
 
+## Draining into runs (plan 1797490828000, P1-4)
+
+The receiver was enqueue-only; the `webhooks::drain` supervisor (migration
+`0046`) turns those rows into headless runs. One row per verified
+delivery becomes one run when a **binding** matches.
+
+### Event excerpt
+
+The row stores no payload, so at enqueue time (after signature
+verification and dedupe) the receiver extracts a bounded, whitelisted
+JSON **excerpt** of the event's structured facts into
+`webhook_events.event_summary`. It carries only identifiers — never free
+text (bodies, commit messages, comment contents), never a secret. Every
+string is control-char-stripped and length-capped; logins are validated
+against the GitHub charset, shas against hex; a value that does not fit
+is dropped, and the whole excerpt is dropped above 2 KiB. The blueprint
+re-fetches authoritative content through its own API tool nodes.
+
+| Event | Excerpt fields |
+| --- | --- |
+| `pull_request` | `action`, `number`, `draft`, `merged`, `head_sha`, `head_ref`, `base_ref`, `sender` |
+| `issues` | `action`, `number`, `state`, `sender` |
+| `issue_comment` | `action`, `number`, `comment_id` |
+| `push` | `ref`, `before`, `after`, `sender` |
+| `check_run` | `action`, `name`, `status`, `conclusion`, `head_sha`, `sender` |
+| `check_suite` | `action`, `status`, `conclusion`, `head_sha`, `sender` |
+| `workflow_run` | `action`, `name`, `status`, `conclusion`, `head_sha`, `sender` |
+| anything else | *(no excerpt — the event still drains)* |
+
+### Bindings
+
+A `webhook_bindings` row maps `(source, repo, event)` to ONE task
+(`UNIQUE(user_id, source, repo, event)`). `repo` is `owner/repo` or `*`
+(any repo attributed to the user); `event` is an event name or `*`.
+Manage them at `GET/POST /api/webhook-bindings`,
+`PUT/DELETE /api/webhook-bindings/:id`, or the **Webhook** button on a
+task row. Validation mirrors the scheduler: the task must belong to the
+caller, its blueprint must be runnable headless, and `repo` must be `*`
+or in the caller's `github.dashboard_repos`.
+
+### The drain
+
+`[webhooks].drain_tick_secs` (default 15) a tick:
+
+1. sweeps `processing` rows older than `drain_stale_secs` → `failed`
+   (`drain crashed`) and `pending` rows older than `drain_max_age_hours`
+   → `failed` (`stale event`) — a day-old backlog must not trickle into
+   LLM runs;
+2. claims up to `drain_batch` `pending` rows (`pending` → `processing`,
+   atomically, before spawning — a crash never re-triggers an event);
+3. per event: no owner / no binding → `ignored`; binding found → resolve
+   the task, take a `drain_run_slots` permit (exhaustion leaves the row
+   `pending` — backpressure), launch the run with `source = "webhook"`,
+   link `webhook_events.run_id` and `blueprint_runs.webhook_event_id`,
+   mark `processed`.
+
+The run resolves the bound task's params like a scheduled run, then
+overrides every `input.github_pr` node's `repo`/`number` from the event
+and feeds the excerpt to every `input.webhook_event` node (fenced as
+untrusted). `docs/examples/blueprints/pr-review-on-event.json` is a
+ready-made event-driven review.
+
+Status lifecycle: `pending → processing → processed | failed`;
+`pending → ignored`. Audit rows (`auth_events`): `webhook_drain_ok`,
+`webhook_drain_failed`, `webhook_no_binding`, `webhook_binding_*`,
+`monitor_run_*` — names/statuses/run ids only.
+
 ## v1 limits (non-goals)
 
-Enqueue-only: no run is triggered from a delivery yet (the
-`webhook_events.status = 'pending'` rows are the queue; draining them
-into `blueprint_runs.source = 'webhook'` runs is the next step).
 GitHub is the only source. The secret is operator-level (one GitHub
-App), not per-user. No payload retention beyond the hash. No
-server→browser push (the server has no WebSocket — consumers poll).
+App), not per-user. No payload retention beyond the hash + the bounded
+event excerpt. No server→browser push (the server has no WebSocket —
+consumers poll). The drain launches one run per matched delivery with no
+coalescing of a burst (bounded instead by `drain_batch`,
+`drain_run_slots` and `drain_max_age_hours`); a `failed` row stays
+`failed` for the operator (no dead-letter replay). A repo covered by
+both a webhook binding and a polling monitor can trigger two runs — pick
+one path per repo (see `docs/monitors.md`).

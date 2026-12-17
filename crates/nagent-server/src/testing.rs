@@ -414,6 +414,22 @@ impl AppStateBuilder {
                     &self.config.rate_limit,
                 )
             }),
+            webhook_drain: self.auth_store.clone().and_then(|store| {
+                crate::webhooks::drain::build_drain_state(
+                    &self.config.webhooks,
+                    blueprints.clone(),
+                    store,
+                )
+            }),
+            monitors: self.auth_store.clone().and_then(|store| {
+                crate::monitors::build_monitors_state(
+                    &self.config.monitors,
+                    blueprints.clone(),
+                    store,
+                    self.credentials_key.clone(),
+                    self.config.agents.github.clone(),
+                )
+            }),
             blueprints,
             sandboxes,
             reminders,
@@ -513,6 +529,7 @@ fn default_test_config() -> Config {
         documents: DocumentsConfig::default(),
         blueprints: crate::config::BlueprintsConfig::default(),
         scheduler: crate::config::SchedulerConfig::default(),
+        monitors: crate::config::MonitorsConfig::default(),
         consolidation: crate::config::ConsolidationConfig::default(),
         webhooks: crate::config::WebhooksConfig::default(),
         allowed_origins,

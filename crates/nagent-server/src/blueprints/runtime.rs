@@ -603,6 +603,16 @@ impl Runtime for ServerRuntime {
                 hint: "Fetch a Shortcut story (detail/comments) or search stories".into(),
                 schema: None,
             },
+            NodeDescriptor {
+                type_id: "input.webhook_event".into(),
+                category: NodeCategory::Input,
+                input_ports: vec![],
+                input_port_types: vec![],
+                output_ports: vec![],
+                has_output: true,
+                hint: "The bounded webhook-event excerpt that triggered this run (empty on manual/schedule runs)".into(),
+                schema: None,
+            },
         ];
         // L2 daily-brief data sources (plan `1797365547598`,
         // consolidated §2.6 item 4): dedicated `input.*` providers so
@@ -672,6 +682,22 @@ impl Runtime for ServerRuntime {
         match provider {
             "github_pr" => fetch_github_pr(self, ctx, &node.config).await,
             "shortcut_story" => fetch_shortcut_story(self, ctx, &node.config).await,
+            // The bounded webhook-event excerpt the drain injected into
+            // the node config (plan 1797490828000, P1-4). `{}` on a
+            // manual/schedule run of the same blueprint — fail-soft. The
+            // engine's render fences this `input.*` output as untrusted.
+            "webhook_event" => {
+                let text = node
+                    .config
+                    .get("webhook_event")
+                    .and_then(Value::as_str)
+                    .unwrap_or("{}")
+                    .to_string();
+                Ok(NodeOutput {
+                    text,
+                    meta: json!({ "source": "webhook_event" }),
+                })
+            }
             // L2 daily-brief data sources (plan `1797365547598`).
             "email_inbox" => super::inputs::email_inbox(self, ctx, &node.config).await,
             "caldav_today" => super::inputs::caldav_today(self, ctx, &node.config).await,

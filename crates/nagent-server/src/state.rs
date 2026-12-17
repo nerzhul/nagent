@@ -361,6 +361,16 @@ pub struct AppState {
     /// `[webhooks].enabled = false` or there is no auth DB (the repo →
     /// owner mapping reads the per-user vault).
     pub webhooks: Option<crate::webhooks::WebhooksState>,
+    /// Webhook→runs drain supervisor (plan 1797490828000, P1-4,
+    /// migration 0046). `None` when `[webhooks].drain_enabled = false`
+    /// or blueprints are off — the `/api/webhook-bindings` routes stay
+    /// unmounted and pending deliveries are never drained.
+    pub webhook_drain: Option<crate::webhooks::drain::DrainState>,
+    /// Polling monitors supervisor (plan 1797490828000, P1-4, migration
+    /// 0047). `None` when `[monitors].enabled = false`, blueprints are
+    /// off, or there is no credentials key — the `/api/monitors*` routes
+    /// stay unmounted and no supervisor runs.
+    pub monitors: Option<crate::monitors::MonitorsState>,
     /// Per-user dev sandboxes (plan 1796759253278, migration 0025).
     /// `None` when `[sandboxes].enabled = false` or there is no auth
     /// DB — the `/api/sandboxes*` routes stay unmounted.
@@ -420,6 +430,14 @@ impl std::fmt::Debug for AppState {
             .field(
                 "webhooks",
                 &self.webhooks.as_ref().map(|_| "<WebhooksState>"),
+            )
+            .field(
+                "webhook_drain",
+                &self.webhook_drain.as_ref().map(|_| "<DrainState>"),
+            )
+            .field(
+                "monitors",
+                &self.monitors.as_ref().map(|_| "<MonitorsState>"),
             )
             .field(
                 "sandboxes",
@@ -508,6 +526,24 @@ impl FromRef<Arc<AppState>> for crate::webhooks::WebhooksState {
             .webhooks
             .clone()
             .expect("webhook handler reached without a WebhooksState on AppState")
+    }
+}
+
+impl FromRef<Arc<AppState>> for crate::webhooks::drain::DrainState {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        state
+            .webhook_drain
+            .clone()
+            .expect("drain handler reached without a DrainState on AppState")
+    }
+}
+
+impl FromRef<Arc<AppState>> for crate::monitors::MonitorsState {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        state
+            .monitors
+            .clone()
+            .expect("monitors handler reached without a MonitorsState on AppState")
     }
 }
 

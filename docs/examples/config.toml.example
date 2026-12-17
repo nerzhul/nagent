@@ -537,10 +537,24 @@
 # interval_hours = 24                    # hours between passes (decay + adjudication over every user's memories)
 # llm_adjudication = true                # run the LLM dedup/contradiction step; false = decay only (no memory content leaves the process)
 # max_memories_per_user = 200            # cap on memories scanned per user per pass (bounds one pass's decrypt + LLM work)
-# [webhooks]                             # inbound webhook receiver (see docs/webhooks.md); requires [auth]
+# [webhooks]                             # inbound webhook receiver + drain (see docs/webhooks.md); requires [auth]
 # enabled = true                         # runtime gate: route not mounted when false
 # max_body_bytes = 1048576               # raw-body cap (413 above it)
 # github_secret = "…"                    # HMAC secret of the GitHub webhook (X-Hub-Signature-256); never logged
+# drain_enabled = true                   # webhook→runs drain + /api/webhook-bindings routes (requires [blueprints]); false = pending rows accumulate, never drained
+# drain_tick_secs = 15                   # drain supervisor tick period
+# drain_batch = 10                       # max pending events claimed per drain tick
+# drain_run_slots = 1                    # concurrent drain run slots (separate from interactive / scheduler / monitor slots); exhaustion leaves events pending
+# drain_stale_secs = 300                 # a `processing` event older than this is failed `drain crashed` (fail-closed, never re-run)
+# drain_max_age_hours = 24               # a `pending` event older than this is failed `stale event` (cost guard: each drained event is one LLM run)
+# max_bindings_per_user = 20             # per-user webhook binding cap
+# [monitors]                             # polling monitors over tasks (see docs/monitors.md); requires [blueprints] + [auth.credentials].key
+# enabled = true                         # runtime gate: no /api/monitors* routes, no supervisor
+# tick_secs = 30                         # supervisor tick period
+# min_interval_secs = 60                 # minimum gap between two polls of one monitor (enforced at write time)
+# max_per_user = 10                      # per-user monitor cap
+# max_due_per_tick = 5                   # max monitors claimed per supervisor tick
+# run_slots = 1                          # per-user concurrent background run slots (separate from the others)
 # [auth.credentials]
 # key = "0123…64 hex chars, generate with `openssl rand -hex 32`…"
 

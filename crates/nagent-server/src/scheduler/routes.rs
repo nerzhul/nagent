@@ -130,7 +130,10 @@ fn validate_cron(cfg: &crate::config::SchedulerConfig, raw: &str) -> Result<Cron
 /// in `[blueprints].tool_agents` (or not registered under the
 /// current cargo features) has no node descriptor — reject it here
 /// with a targeted message instead of the generic unknown-type list.
-fn validate_headless_graph(
+///
+/// `pub(crate)` so the webhook-binding and monitor surfaces (plan
+/// 1797490828000, P1-4) reuse the exact same headless gate.
+pub(crate) fn validate_headless_graph(
     bp: &crate::blueprints::BlueprintsState,
     graph_raw: &str,
 ) -> Result<(), AuthError> {

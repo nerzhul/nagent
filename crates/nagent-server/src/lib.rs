@@ -75,6 +75,7 @@ pub mod llm;
 #[cfg(feature = "mcp-agent")]
 pub mod mcp;
 pub mod memories;
+pub mod monitors;
 pub mod oauth;
 pub mod observability;
 pub mod probe;

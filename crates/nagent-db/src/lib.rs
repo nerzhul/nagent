@@ -80,7 +80,10 @@ pub mod tasks;
 pub mod tool_permissions;
 pub mod types;
 pub mod users;
+pub mod webhook_bindings;
 pub mod webhook_events;
+
+pub mod monitors;
 
 #[cfg(any(test, feature = "db-sqlite", feature = "db-postgres"))]
 mod tests;
@@ -95,14 +98,14 @@ pub use pool::{DbEngine, DbOptions};
 pub use error::Error;
 pub use types::{
     AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow, GithubCacheRow,
-    LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus,
+    LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus, MonitorRow,
     NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
-    NewMemoryRequest, NewPasskeyRecord, NewPendingApproval, NewProjectMemory, NewRunArtifact,
-    NewRunEvent, NewSchedule, NewSkill, NewTask, NewWebhookEvent, PasskeyRecord,
-    PendingApprovalRow, ProjectMemoryRow, RecentRunRow, RunArtifactRow, RunEventRow,
-    SESSION_HASH_BYTES, SESSION_TOKEN_BYTES, ScheduleRow, SessionRecord, SessionSource,
-    SessionTokenHash, SkillRow, TaskRow, ToolPermissionRow, UserCredentialRow, UserPreferences,
-    WebhookEventRow,
+    NewMemoryRequest, NewMonitor, NewPasskeyRecord, NewPendingApproval, NewProjectMemory,
+    NewRunArtifact, NewRunEvent, NewSchedule, NewSkill, NewTask, NewWebhookBinding,
+    NewWebhookEvent, PasskeyRecord, PendingApprovalRow, ProjectMemoryRow, RecentRunRow,
+    RunArtifactRow, RunEventRow, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES, ScheduleRow,
+    SessionRecord, SessionSource, SessionTokenHash, SkillRow, TaskRow, ToolPermissionRow,
+    UserCredentialRow, UserPreferences, WebhookBindingRow, WebhookEventRow,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -201,6 +204,8 @@ impl Db {
             mcp_servers: mcp_servers::McpServers::new(&self.pool),
             llm_providers: llm_providers::LlmProviders::new(&self.pool),
             webhook_events: webhook_events::WebhookEvents::new(&self.pool),
+            webhook_bindings: webhook_bindings::WebhookBindings::new(&self.pool),
+            monitors: monitors::Monitors::new(&self.pool),
         }
     }
 
@@ -545,6 +550,21 @@ impl UserDb {
         schedules::Schedules::new(&self.inner.pool).for_user(self.user_id)
     }
 
+    /// Scoped webhook bindings (plan 1797490828000, migration 0046):
+    /// bindings reference tasks; all per-row methods filter by
+    /// `user_id` automatically, so a route handler cannot read or
+    /// mutate another user's bindings.
+    pub fn webhook_bindings(&self) -> webhook_bindings::ScopedWebhookBindings {
+        webhook_bindings::WebhookBindings::new(&self.inner.pool).for_user(self.user_id)
+    }
+
+    /// Scoped polling monitors (plan 1797490828000, migration 0047):
+    /// monitors reference tasks; all per-row methods filter by
+    /// `user_id` automatically.
+    pub fn monitors(&self) -> monitors::ScopedMonitors {
+        monitors::Monitors::new(&self.inner.pool).for_user(self.user_id)
+    }
+
     /// Scoped pending headless approvals (migration 0023): every
     /// per-row method filters by `user_id` automatically.
     pub fn pending_approvals(&self) -> pending_approvals::ScopedPendingApprovals {
@@ -629,6 +649,8 @@ pub struct AdminDb {
     pub mcp_servers: mcp_servers::McpServers,
     pub llm_providers: llm_providers::LlmProviders,
     pub webhook_events: webhook_events::WebhookEvents,
+    pub webhook_bindings: webhook_bindings::WebhookBindings,
+    pub monitors: monitors::Monitors,
 }
 
 impl AdminDb {
@@ -662,6 +684,8 @@ impl AdminDb {
             mcp_servers: mcp_servers::McpServers::new(pool),
             llm_providers: llm_providers::LlmProviders::new(pool),
             webhook_events: webhook_events::WebhookEvents::new(pool),
+            webhook_bindings: webhook_bindings::WebhookBindings::new(pool),
+            monitors: monitors::Monitors::new(pool),
         }
     }
 }
