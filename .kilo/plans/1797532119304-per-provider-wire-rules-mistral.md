@@ -1,19 +1,46 @@
 # Plan — per-provider wire rules: a `mistral.rs` module that owns its rules (abstraction over `provider.rs`)
 
-> Status: **P0–P4 landed 2026-12-17** (uncommitted working tree).
-> P5 (capability registry) and P6 (model-selector UI redesign) remain
-> open, as does the single send-helper consolidation inside P3 (the
-> compaction and adjudication bypasses now route through
-> `adapt_request_body`; a shared url/headers/translation send helper
-> is still to be built). Open decisions §4 resolved as recommended:
-> (1) temperature lock scoped to the Mistral dispatch — gateways
-> serving `mistral-5*` ids must declare `provider = "mistral"`;
-> (2) Mistral 5 added to the reasoning families (`reasoning.level`
-> now maps to `reasoning_effort`); (3) module-per-provider +
-> exhaustive `match` dispatch (no trait); (4)(5)(6)(7)(8) still open
-> for P5/P6. Verified: `cargo fmt`, clippy zero warnings,
-> `nagent-llm` 171 tests, `llm_proxy` 36, `blueprints_e2e` 25,
-> `features` 9, `chat_compaction_e2e` 2, `nagent-server --lib` 620.
+> Status: **P0–P6 landed 2026-12-17** (P1–P4 committed as `2ea126c` +
+> `ceed996`; P5, P6, §4.4 and the P3 send-helper consolidation in the
+> uncommitted working tree, awaiting operator review — no commit
+> without the operator's word). All §4 open decisions resolved:
+> (1) temperature lock scoped to the Mistral dispatch; (2) Mistral 5
+> reasoning families; (3) module-per-provider + exhaustive `match`
+> dispatch; (4) error 3051 surfaced as the typed
+> `temperature_controlled_by_reasoning` error + UI card; (5)
+> temperature lock derived discovered-first from the card's
+> `capabilities.reasoning`, families as fallback; (6) **in-memory TTL
+> registry (operator choice, deviating from the table
+> recommendation)** — keyed by normalized `base_url` so config changes
+> move namespace naturally and no dangling data survives; 24 h TTL,
+> re-populated by every listing fetch; (7) preview badge derived from
+> the card's `released_at` recency (90-day window); (8) reasoning
+> **submenu only** — the composer's `#chat-reasoning` select is
+> deleted, no fallback select (operator choice, deviating from the
+> submenu-first-with-fallback recommendation). P6 landed as: per-model
+> reasoning submenu in the model dropdown (chevron on capable rows
+> only, levels filtered by the capability hint, « default » badge on
+> `[llm].reasoning_default`), per-model prefs
+> (`nagent.chat.reasoningLevel.<fullId>`, legacy global key read as
+> fallback), display names + preview badge from the discovered cards,
+> « More models… » → Settings → LLM, « Managed by <provider> »
+> footer, i18n labels (en/fr). The P3 send-helper landed as
+> `nagent-server/src/llm/send.rs` (`translate` + `chat_request`),
+> migrated onto adjudication, blueprint `llm` nodes, the compaction
+> summarizer, the subtask runner and the tool-loop rounds; the proxy
+> round 0 keeps its client-header forwarding. Operator review during
+> P5: the context-window probes moved out of `context_window.rs` into
+> the provider modules (`probe_context_window` on each of
+> `ollama`/`openai`/`mistral`/`anthropic`, dispatched exhaustively) —
+> same ownership rule as the wire rules. Verified: fmt, clippy zero
+> warnings, `nagent-llm` 188 tests, `llm_proxy` 38, `features` 10,
+> `static_assets` 66 (incl. the submenu + typed-error guards),
+> `blueprints_e2e` 25, `chat_compaction_e2e` 2,
+> `chat_context_rebuild_e2e` 7, `chat_reasoning_persist_e2e` 2,
+> `llm_providers_e2e` 6, `nagent-server --lib` 620.
+>
+> Previous status: **P0–P4 landed 2026-12-17** (uncommitted working
+> tree at the time).
 >
 > Original proposal: proposed 2026-12-17 against HEAD `4d72a80`, on top of the
 > uncommitted working-tree fixes (temperature lock for the Mistral 5
