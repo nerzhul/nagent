@@ -2519,3 +2519,47 @@ async fn anthropic_reasoning_level_becomes_a_thinking_block_upstream() {
         "the client-facing field must not reach the Anthropic wire, got: {body}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn emits_context_usage_event_with_upstream_reported_usage() {
+    // Mistral-style round: content chunks, a finish chunk, then the
+    // usage chunk with empty choices that `stream_options.include_usage`
+    // asks hosted APIs to emit before [DONE].
+    let events = vec![
+        r#"{"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}"#,
+        r#"{"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+        r#"{"id":"1","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":123,"completion_tokens":7,"total_tokens":130}}"#,
+    ];
+    let (upstream, _on_request, on_body) = spawn_capturing_upstream(sse_body(&events)).await;
+    let cfg = provider_test_cfg(upstream, LlmProvider::Mistral);
+    let chat_url = start_test_server_with_llm_cfg(cfg).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{chat_url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(
+            r#"{"model":"mistral-small-latest","stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+        )
+        .send()
+        .await
+        .expect("post chat");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.text().await.expect("body");
+
+    let sent = on_body.lock().await.take().expect("captured body");
+    assert_eq!(
+        sent["stream_options"]["include_usage"],
+        Value::from(true),
+        "the Mistral wire must ask for usage on a streaming request, got: {sent}"
+    );
+
+    let frame = body
+        .split("\n\n")
+        .find(|f| f.starts_with("event: context_usage"))
+        .unwrap_or_else(|| panic!("no context_usage frame in: {body}"));
+    assert!(
+        frame.contains("\"prompt_tokens\":123"),
+        "the upstream count must win over the estimate: {frame}"
+    );
+    assert!(frame.contains("\"estimated\":false"), "{frame}");
+}

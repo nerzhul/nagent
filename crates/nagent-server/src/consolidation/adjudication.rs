@@ -107,18 +107,27 @@ impl LlmAdjudicator {
         }
         let url = crate::llm::anthropic::request_url(&cfg);
         let mut headers = reqwest::header::HeaderMap::new();
-        if let Some((name, value)) = crate::llm::client::bearer_header(cfg.api_key.as_deref()) {
+        for (name, value) in crate::llm::anthropic::auth_headers(&cfg) {
             headers.insert(name, value);
         }
-        let request = json!({
+        let mut request = json!({
             "model": cfg.default_model,
             "messages": [
                 { "role": "system", "content": ADJUDICATION_SYSTEM_PROMPT },
                 { "role": "user", "content": user_prompt },
             ],
-            "max_tokens": ADJUDICATION_MAX_TOKENS,
             "stream": false,
         });
+        // Route through the single adapter so the adjudication call
+        // gets the same provider rules as every other send (message
+        // sanitizing, temperature lock, stream_options gating).
+        crate::llm::provider::adapt_request_body(&mut request, &cfg);
+        // Inserted after the adapter on purpose: it would overwrite
+        // `max_tokens` with `[llm].max_tokens`, and the adjudication
+        // budget must win.
+        if let Some(obj) = request.as_object_mut() {
+            obj.insert("max_tokens".into(), json!(ADJUDICATION_MAX_TOKENS));
+        }
         let wire_body = match crate::llm::anthropic::wire_format(&cfg) {
             crate::llm::anthropic::WireFormat::Anthropic => {
                 crate::llm::anthropic::to_anthropic_body(&request, &cfg)

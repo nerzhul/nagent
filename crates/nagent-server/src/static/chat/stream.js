@@ -129,55 +129,10 @@ export async function streamReply(sessionId, userText, opts = {}) {
 
   beginStream(sessionId, model);
   const assistantEl = await streamElFor();
-  if (!assistantEl) return;
-  assistantEl.classList.add("chat-message--streaming");
-  const blocks = ensureTurnBlocks(assistantEl);
-  const loader = document.createElement("span");
-  loader.className = "chat-loader";
-  loader.setAttribute("role", "status");
-  loader.setAttribute("aria-label", "Loading response");
-  loader.innerHTML = '<span class="dot"></span>'
-    + '<span class="dot"></span>'
-    + '<span class="dot"></span>';
-  blocks.appendChild(loader);
-
-  const controller = new AbortController();
-  chatRuntime.inflight = { controller, assistantEl, model, sessionId };
-  setStreamingUi(true);
-  setStreamState({ text: "Loading model…", cls: "loading" });
-  getAudioCapture()?.stop();
-
-  const ttsSettings = getTtsSettings();
-  const tts = ttsSettings.enabled ? getOrCreateTtsPlayer() : null;
-  if (tts && ttsSettings.stopOnSend) tts.stopAll();
-
-  const messages = [
-    ...(systemEl().value.trim()
-      ? [{ role: "system", content: systemEl().value.trim() }]
-      : []),
-    ...toWireMessages(earlier),
-    { role: "user", content: userText != null ? userText : last.content },
-  ];
-
-  const locBlock = maybeBuildLocationBlock();
-  if (locBlock) messages.unshift(locBlock);
-
-  const tzBlock = maybeBuildTimezoneBlock();
-  if (tzBlock) messages.unshift(tzBlock);
-
-  if (opts.attachmentsHint) {
-    messages.unshift({ role: "system", content: opts.attachmentsHint });
+  if (!assistantEl) {
+    setStreaming(null);
+    return;
   }
-  const body = { messages, stream: true };
-  const temperature = parseFloat(tempEl().value);
-  if (Number.isFinite(temperature)) body.temperature = temperature;
-  if (model) body.model = model;
-  const reasoningLevel = reasoningEl()?.value || "auto";
-  if (reasoningLevel !== "auto") body.reasoning = { level: reasoningLevel };
-  if (getPlanMode()) body.plan_mode = true;
-
-  const sandboxId = await currentSandboxIdForSend();
-  if (sandboxId) body.sandbox = sandboxId;
 
   let accumulated = "";
   let accumulatedReasoning = "";
@@ -189,7 +144,58 @@ export async function streamReply(sessionId, userText, opts = {}) {
   const streamStartedAt = Date.now();
   let finalSource = "";
   let streamingStarted = false;
+  let tts = null;
+  let turnFailed = false;
   try {
+    assistantEl.classList.add("chat-message--streaming");
+    const blocks = ensureTurnBlocks(assistantEl);
+    const loader = document.createElement("span");
+    loader.className = "chat-loader";
+    loader.setAttribute("role", "status");
+    loader.setAttribute("aria-label", "Loading response");
+    loader.innerHTML = '<span class="dot"></span>'
+      + '<span class="dot"></span>'
+      + '<span class="dot"></span>';
+    blocks.appendChild(loader);
+
+    const controller = new AbortController();
+    chatRuntime.inflight = { controller, assistantEl, model, sessionId };
+    setStreamingUi(true);
+    setStreamState({ text: "Loading model…", cls: "loading" });
+    getAudioCapture()?.stop();
+
+    const ttsSettings = getTtsSettings();
+    tts = ttsSettings.enabled ? getOrCreateTtsPlayer() : null;
+    if (tts && ttsSettings.stopOnSend) tts.stopAll();
+
+    const messages = [
+      ...(systemEl().value.trim()
+        ? [{ role: "system", content: systemEl().value.trim() }]
+        : []),
+      ...toWireMessages(earlier),
+      { role: "user", content: userText != null ? userText : last.content },
+    ];
+
+    const locBlock = maybeBuildLocationBlock();
+    if (locBlock) messages.unshift(locBlock);
+
+    const tzBlock = maybeBuildTimezoneBlock();
+    if (tzBlock) messages.unshift(tzBlock);
+
+    if (opts.attachmentsHint) {
+      messages.unshift({ role: "system", content: opts.attachmentsHint });
+    }
+    const body = { messages, stream: true };
+    const temperature = parseFloat(tempEl().value);
+    if (Number.isFinite(temperature)) body.temperature = temperature;
+    if (model) body.model = model;
+    const reasoningLevel = reasoningEl()?.value || "auto";
+    if (reasoningLevel !== "auto") body.reasoning = { level: reasoningLevel };
+    if (getPlanMode()) body.plan_mode = true;
+
+    const sandboxId = await currentSandboxIdForSend();
+    if (sandboxId) body.sandbox = sandboxId;
+
     const resp = await fetch("/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -429,6 +435,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
     } else {
       const handled = await renderModelNotFoundIfApplicable(assistantEl, e);
       if (!handled) {
+        turnFailed = true;
         const errText = `[error] ${e?.message || e}`;
         assistantEl.textContent = errText;
         finalSource = errText;
@@ -484,7 +491,7 @@ export async function streamReply(sessionId, userText, opts = {}) {
     setStreamState(null);
     setStreamingUi(false);
 
-    if (targetSessionId === activeSessionId()) {
+    if (targetSessionId === activeSessionId() && !turnFailed) {
       await reloadActiveSessionIntoStore(targetSessionId);
     } else {
       setStreaming(null);

@@ -104,7 +104,15 @@ sees the key).
 ### Request-body adaptation per provider
 
 The proxy speaks the same OpenAI-compatible wire protocol to every
-provider, but the generation-cap knob differs:
+provider, but the generation-cap knob differs. The rules are owned
+per provider module in `nagent-llm` (`openai.rs` for the generic
+OpenAI-compatible wire, `ollama.rs` for the Ollama-native `options.*`
+knobs, `mistral.rs` for the Mistral strictness below, `anthropic.rs`
+for the `/v1/messages` translation); `provider.rs::adapt_request_body`
+is the single entry point and dispatches on `provider` with an
+exhaustive `match`, so every send path — chat rounds, tool loop,
+subtasks, compaction, blueprint `llm.prompt` nodes, consolidation
+adjudication — applies the chosen provider's rules.
 
 - `provider = "ollama"` → `ollama_num_predict` / `ollama_num_ctx`
   are merged into the Ollama-native `options` object of the
@@ -116,6 +124,20 @@ provider, but the generation-cap knob differs:
   *as* `max_tokens` on non-Ollama providers when `max_tokens` itself
   is unset, so one knob covers both families — the generic
   `max_tokens` wins when both are set.
+- `provider = "mistral"` and model ids matching `mistral-5*` /
+  `mistral5*` (the Mistral 5 family, incl. Mistral 5 Nano) → the
+  client-supplied `temperature` is **dropped** from the forwarded
+  body: those models control sampling through `reasoning_effort` and
+  answer any other value with 400 code 3051 ("temperature is
+  controlled by reasoning_effort for this model; omit it or use
+  1.0"). The rule is owned by the Mistral provider dispatch
+  (`nagent-llm/src/mistral.rs`): a Mistral-compatible gateway serving
+  the same ids must declare `provider = "mistral"` to get the drop.
+- `provider = "mistral"` and model ids matching `mistral-5*` /
+  `mistral5*` are also a **reasoning family**: a client-supplied
+  `reasoning.level` is mapped onto `reasoning_effort` for them
+  instead of failing open (the upstream documents the knob — see the
+  3051 error above).
 
 Every upstream request (chat completions, `/v1/models`, tool-loop
 rounds) also carries a `User-Agent: nagent/<version>` header, which
@@ -510,7 +532,11 @@ number is prefixed with `~`. `context_usage_in_ui = false`, env
 
 Non-Ollama providers get `"stream_options": {"include_usage": true}`
 injected into their request so the upstream emits the `usage` object at
-all; an explicit value from the caller wins. Ollama and llama-server
+all; an explicit value from the caller wins. The injection only happens
+when the request has `"stream": true` — `stream_options` is invalid on a
+non-streaming request and strict hosted APIs answer 400 on it, so on
+`stream: false` bodies (blueprint `llm.prompt` nodes, subtasks, compaction
+summaries) the key is removed instead. Ollama and llama-server
 always report `prompt_eval_count` / `eval_count` on their final chunk,
 so they need nothing extra.
 
@@ -607,9 +633,10 @@ patterns (`*` is the only wildcard; a pattern without `*` matches by
 prefix) with the reasoning levels they honour (`low`, `medium`,
 `high`; omit the key for all three). It is additive on top of the
 built-in families — qwen3/qwen4, deepseek-r1, o1/o3/o4 and gpt-5 on
-the OpenAI-compatible path (Ollama included), and the Claude 3-7 /
-4.x / fable families on Anthropic — so local builds and vLLM-served
-models work without a code change:
+the OpenAI-compatible path (Ollama included), mistral-5/mistral5 on
+the Mistral path, and the Claude 3-7 / 4.x / fable families on
+Anthropic — so local builds and vLLM-served models work without a
+code change:
 
 ```toml
 [[llm.reasoning_models]]

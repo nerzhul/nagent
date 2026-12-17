@@ -414,7 +414,7 @@ async fn build_model_groups(
     if internal_enabled {
         let internal_models = crate::llm::proxy::fetch_upstream_model_list(&llm_state.client).await;
         let internal_models = filter_visible(internal_models, &internal_visible);
-        let anthropic = matches!(cfg.provider, crate::config::LlmProvider::Anthropic);
+        let families = crate::llm::provider::ReasoningFamilySet::for_provider(cfg.provider);
         groups.push(ModelGroup {
             provider: INTERNAL_PROVIDER_ID.to_string(),
             scope: "internal",
@@ -424,7 +424,7 @@ async fn build_model_groups(
                 .into_iter()
                 .map(|id| {
                     let reasoning =
-                        crate::llm::provider::reasoning_capability_hint(&id, cfg, anthropic)
+                        crate::llm::provider::reasoning_capability_hint(&id, cfg, families)
                             .map(|levels| ReasoningHint { levels });
                     ModelEntry {
                         full_id: format!("{INTERNAL_PROVIDER_ID}/{id}"),
@@ -486,8 +486,9 @@ async fn build_model_groups(
         // the capability map is global
         // (`[llm].reasoning_models`), but the family set follows the
         // user provider's kind — Anthropic models get the Claude
-        // families, everything else the OpenAI-compatible set.
-        let anthropic = row.kind == "anthropic";
+        // families, Mistral models the Mistral families, everything
+        // else the OpenAI-compatible set.
+        let families = crate::llm::provider::ReasoningFamilySet::for_kind(&row.kind);
         groups.push(ModelGroup {
             provider: provider_name.clone(),
             scope: "user",
@@ -497,7 +498,7 @@ async fn build_model_groups(
                 .into_iter()
                 .map(|id| {
                     let reasoning =
-                        crate::llm::provider::reasoning_capability_hint(&id, cfg, anthropic)
+                        crate::llm::provider::reasoning_capability_hint(&id, cfg, families)
                             .map(|levels| ReasoningHint { levels });
                     ModelEntry {
                         full_id: format!("{provider_name}/{id}"),

@@ -24,9 +24,11 @@
 //!   (`LlmConfig`, `LlmProvider`, `LlmAuthMode`, the reasoning
 //!   capability map): pure data + defaults. The server keeps the
 //!   TOML/env *loading* side and re-exports these types.
-//! - [`provider`] — per-provider request-body adaptation
-//!   (`options.*` on Ollama vs. top-level `max_tokens` elsewhere) +
-//!   the reasoning-level gating.
+//! - [`provider`] — the shared helpers + the exhaustive per-provider
+//!   dispatch for request-body adaptation (`adapt_request_body`).
+//! - [`openai`], [`ollama`], [`mistral`] — the per-provider wire
+//!   rules the dispatch delegates to (generic OpenAI-compatible,
+//!   Ollama-native `options.*`, Mistral strictness).
 //! - [`anthropic`] — the Anthropic `/v1/messages` wire translation.
 //! - [`client`] — `LlmClient` (the cheaply-cloneable upstream handle)
 //!   + the shared `LlmError` + the upstream-response detectors.
@@ -50,6 +52,9 @@ pub mod client;
 pub mod config;
 pub mod context_budget;
 pub mod context_window;
+pub mod mistral;
+pub mod ollama;
+pub mod openai;
 pub mod privacy;
 pub mod prompt;
 pub mod provider;

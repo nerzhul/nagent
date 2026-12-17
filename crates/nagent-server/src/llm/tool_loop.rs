@@ -330,7 +330,6 @@ async fn summarize_history(
     let mut request = serde_json::json!({
         "model": body.get("model").cloned().unwrap_or(Value::Null),
         "messages": wire_messages,
-        "max_tokens": cfg.compact_summary_max_tokens,
         "stream": false,
     });
     // The summarizer needs no tools, and offering them would let the
@@ -338,6 +337,19 @@ async fn summarize_history(
     if let Some(obj) = request.as_object_mut() {
         obj.remove("tools");
         obj.remove("tool_choice");
+    }
+    // Route through the single adapter so the compaction call gets
+    // the same provider rules as every other send (message
+    // sanitizing, temperature lock, stream_options gating).
+    adapt_request_body(&mut request, cfg);
+    // Inserted after the adapter on purpose: it would overwrite
+    // `max_tokens` with `[llm].max_tokens`, and the compaction
+    // budget must win.
+    if let Some(obj) = request.as_object_mut() {
+        obj.insert(
+            "max_tokens".into(),
+            serde_json::json!(cfg.compact_summary_max_tokens),
+        );
     }
     let wire_body = match crate::llm::anthropic::wire_format(cfg) {
         crate::llm::anthropic::WireFormat::Anthropic => {

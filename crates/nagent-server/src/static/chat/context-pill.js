@@ -45,8 +45,10 @@ export function setContextUsage(usage) {
   if (!el || !usage) return;
   const promptTokens = Number(usage.prompt_tokens);
   if (!Number.isFinite(promptTokens)) return;
-  const window = Number.isFinite(Number(usage.window)) ? Number(usage.window) : null;
-  const pct = Number.isFinite(Number(usage.pct)) ? Number(usage.pct) : null;
+  const window = typeof usage.window === "number" && Number.isFinite(usage.window) && usage.window > 0
+    ? usage.window
+    : null;
+  const pct = typeof usage.pct === "number" && Number.isFinite(usage.pct) ? usage.pct : null;
   const estimated = Boolean(usage.estimated);
   const suggest = Boolean(usage.suggest_compact);
 

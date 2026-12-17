@@ -22,7 +22,7 @@ use std::time::Duration;
 use tracing::{debug, info, warn};
 
 use crate::agents::{AgentRegistryNewtype, ResolverSecretSource, SubtaskLlmSource};
-use crate::config::{LlmProvider, ReasoningDefaultLevel};
+use crate::config::ReasoningDefaultLevel;
 use crate::llm::client::{LlmError, parse_chat_session_header};
 use crate::llm::debug_log::{ToolDebugLog, obj as dbg_obj, tool_names};
 use crate::llm::discovered_tools::DiscoveredTools;
@@ -950,7 +950,7 @@ pub(crate) const UPSTREAM_MODELS_TIMEOUT: Duration = Duration::from_secs(3);
 pub async fn models_list(State(llm_state): State<ArcLlmState>) -> Result<Response, LlmError> {
     let llm = &llm_state.client;
     let cfg = llm.cfg();
-    let anthropic = matches!(cfg.provider, LlmProvider::Anthropic);
+    let families = crate::llm::provider::ReasoningFamilySet::for_provider(cfg.provider);
     let models = fetch_upstream_model_list(llm).await;
     let body = json!({
         "object": "list",
@@ -963,7 +963,7 @@ pub async fn models_list(State(llm_state): State<ArcLlmState>) -> Result<Respons
                 // family (built-in or operator map), so clients can
                 // filter the Think selector without probing.
                 if let Some(levels) =
-                    crate::llm::provider::reasoning_capability_hint(&id, cfg, anthropic)
+                    crate::llm::provider::reasoning_capability_hint(&id, cfg, families)
                 {
                     entry["reasoning"] = json!({ "levels": levels });
                 }

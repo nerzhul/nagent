@@ -13,7 +13,10 @@
 //! 3. llama.cpp / llama-server → `GET {base}/slots`, taking the largest
 //!    `n_ctx` across slots (non-llama servers answer 404 or a different
 //!    shape → treated as "unknown");
-//! 4. `[llm].ollama_num_ctx`, when the operator pinned it — **Ollama
+//! 4. Mistral → `GET {base}/models`, reading the model card's
+//!    `max_context_length` (exact id, then `aliases` match) — the hosted
+//!    API publishes the window per model;
+//! 5. `[llm].ollama_num_ctx`, when the operator pinned it — **Ollama
 //!    providers only** (P0-1): the knob is only
 //!    forwarded on the Ollama dialect, so it must not back the window
 //!    of any other provider.
@@ -112,8 +115,47 @@ async fn probe_upstream(model: &str, cfg: &LlmConfig, http: &reqwest::Client) ->
             .await
             .or(probe_llama_slots(cfg, http).await),
         LlmProvider::OpenAiCompatible => probe_llama_slots(cfg, http).await,
-        LlmProvider::Mistral | LlmProvider::Anthropic => None,
+        LlmProvider::Mistral => probe_mistral_models(model, cfg, http).await,
+        LlmProvider::Anthropic => None,
     }
+}
+
+/// Mistral publishes each model's window on its listing endpoint
+/// (`BaseModelCard.max_context_length`), so the probe reads the card
+/// instead of guessing. The request carries the configured API key
+/// (the listing endpoint requires auth on api.mistral.ai); the key
+/// never enters a log or error string (AGENTS.md §6).
+async fn probe_mistral_models(model: &str, cfg: &LlmConfig, http: &reqwest::Client) -> Option<u64> {
+    let url = crate::provider::upstream_url(&cfg.base_url, "models");
+    let mut req = http.get(&url).timeout(PROBE_TIMEOUT);
+    if let Some((name, value)) = crate::client::bearer_header(cfg.api_key.as_deref()) {
+        req = req.header(name, value);
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    let cards = body.get("data")?.as_array()?;
+    cards
+        .iter()
+        .find(|card| model_card_matches(card, model))
+        .and_then(max_context_length_from_card)
+}
+
+fn model_card_matches(card: &Value, model: &str) -> bool {
+    if card.get("id").and_then(Value::as_str) == Some(model) {
+        return true;
+    }
+    card.get("aliases")
+        .and_then(Value::as_array)
+        .is_some_and(|aliases| aliases.iter().any(|a| a.as_str() == Some(model)))
+}
+
+fn max_context_length_from_card(card: &Value) -> Option<u64> {
+    card.get("max_context_length")
+        .and_then(Value::as_u64)
+        .filter(|v| *v > 0)
 }
 
 async fn probe_ollama_show(model: &str, cfg: &LlmConfig, http: &reqwest::Client) -> Option<u64> {
@@ -269,6 +311,38 @@ mod tests {
     fn non_llama_slots_shapes_yield_none() {
         assert_eq!(max_n_ctx(&serde_json::json!({"error": "not found"})), None);
         assert_eq!(max_n_ctx(&serde_json::json!([])), None);
+    }
+
+    #[test]
+    fn reads_mistral_card_max_context_length() {
+        let card = serde_json::json!({
+            "id": "mistral-5",
+            "object": "model",
+            "max_context_length": 262144u64,
+            "capabilities": {"reasoning": true},
+        });
+        assert!(model_card_matches(&card, "mistral-5"));
+        assert_eq!(max_context_length_from_card(&card), Some(262_144));
+    }
+
+    #[test]
+    fn mistral_card_matches_via_aliases() {
+        let card = serde_json::json!({
+            "id": "mistral-5-2512",
+            "aliases": ["mistral-5", "mistral-large-latest"],
+            "max_context_length": 131072u64,
+        });
+        assert!(model_card_matches(&card, "mistral-5"));
+        assert!(!model_card_matches(&card, "mistral-small-latest"));
+        assert_eq!(max_context_length_from_card(&card), Some(131_072));
+    }
+
+    #[test]
+    fn mistral_card_without_window_yields_none() {
+        let card = serde_json::json!({"id": "mistral-5", "max_context_length": 0u64});
+        assert_eq!(max_context_length_from_card(&card), None);
+        let missing = serde_json::json!({"id": "mistral-5"});
+        assert_eq!(max_context_length_from_card(&missing), None);
     }
 
     #[test]

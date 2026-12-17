@@ -844,10 +844,20 @@ impl Runtime for ServerRuntime {
             .map_err(|e| RuntimeError::Failed(format!("upstream llm body: {e}")))?;
         if !status.is_success() {
             // The upstream's own reply text is safe to surface; the
-            // request (and its key) is not (AGENTS.md §6).
+            // request (and its key) is not (AGENTS.md §6). Prefer the
+            // structured error `message` over the raw JSON body so a
+            // strict upstream's 400 reads as one line in the run view.
+            let detail = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| {
+                    v.pointer("/message")
+                        .or_else(|| v.pointer("/error/message"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| truncate_str(&text, 500).to_string());
             return Err(RuntimeError::Failed(format!(
-                "upstream llm error (HTTP {status}): {}",
-                truncate_str(&text, 500)
+                "upstream llm error (HTTP {status}): {detail}"
             )));
         }
         let parsed: Value = serde_json::from_str(&text)
