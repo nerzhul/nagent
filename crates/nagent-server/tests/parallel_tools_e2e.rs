@@ -206,6 +206,7 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
         blueprints: nagent_server::config::BlueprintsConfig::default(),
         scheduler: nagent_server::config::SchedulerConfig::default(),
         monitors: nagent_server::config::MonitorsConfig::default(),
+        specs: nagent_server::config::SpecsConfig::default(),
         consolidation: nagent_server::config::ConsolidationConfig::default(),
         webhooks: nagent_server::config::WebhooksConfig::default(),
         allowed_origins: nagent_server::config::AllowedOriginsConfig::default(),

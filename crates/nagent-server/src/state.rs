@@ -371,6 +371,11 @@ pub struct AppState {
     /// off, or there is no credentials key — the `/api/monitors*` routes
     /// stay unmounted and no supervisor runs.
     pub monitors: Option<crate::monitors::MonitorsState>,
+    /// Spec-first loop (plan 1797495944528, HL6, migration 0048).
+    /// `None` when `[specs].enabled = false` or the sandboxes
+    /// subsystem is off — the `/api/specs*` routes stay unmounted and
+    /// the `spec_write` tool source stays unwired.
+    pub specs: Option<crate::specs::SpecsState>,
     /// Per-user dev sandboxes (plan 1796759253278, migration 0025).
     /// `None` when `[sandboxes].enabled = false` or there is no auth
     /// DB — the `/api/sandboxes*` routes stay unmounted.
@@ -439,6 +444,7 @@ impl std::fmt::Debug for AppState {
                 "monitors",
                 &self.monitors.as_ref().map(|_| "<MonitorsState>"),
             )
+            .field("specs", &self.specs.as_ref().map(|_| "<SpecsState>"))
             .field(
                 "sandboxes",
                 &self.sandboxes.as_ref().map(|_| "<sandboxes state>"),

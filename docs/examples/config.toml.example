@@ -555,6 +555,10 @@
 # max_per_user = 10                      # per-user monitor cap
 # max_due_per_tick = 5                   # max monitors claimed per supervisor tick
 # run_slots = 1                          # per-user concurrent background run slots (separate from the others)
+# [specs]                                # spec-first loop (see docs/specs.md); requires [sandboxes]
+# enabled = true                         # runtime gate: no /api/specs* routes, no `spec_write` tool source
+# max_body_bytes = 65536                 # hard cap on one section body written by `spec_write`
+# max_specs_per_user = 50                # per-user spec cap
 # [auth.credentials]
 # key = "0123…64 hex chars, generate with `openssl rand -hex 32`…"
 

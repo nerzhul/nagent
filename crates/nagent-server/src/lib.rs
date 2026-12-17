@@ -85,6 +85,7 @@ pub mod reminders;
 pub mod sandboxes;
 pub mod scheduler;
 pub mod skills;
+pub mod specs;
 pub mod state;
 #[cfg(feature = "test-util")]
 pub mod testing;

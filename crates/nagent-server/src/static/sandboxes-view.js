@@ -1371,8 +1371,13 @@ async function loadSessionSandbox() {
   cachedSessionId = sid;
   try {
     const info = await apiFetch(`/v1/chat/session/${encodeURIComponent(sid)}`, "GET");
+    // A fresher attach is in flight (the user just picked a sandbox):
+    // the GET can still answer with the stale binding — keep the
+    // client selection instead of clobbering it.
+    if (pendingPersistCount > 0 || persistingSid === sid) return;
     selectedId = (info && info.sandbox_id) || "";
   } catch (_e) {
+    if (pendingPersistCount > 0 || persistingSid === sid) return;
     selectedId = "";
   }
   renderPill();
@@ -1439,19 +1444,43 @@ async function openChatWorktreeDiff() {
   }
 }
 
-async function persistSessionSandbox(idOrNull) {
-  const sid = await getServerSessionId();
-  if (!sid) return;
-  await apiFetch(`/v1/chat/session/${encodeURIComponent(sid)}`, "PATCH", {
-    sandbox: idOrNull || null,
-  });
-  cachedSessionId = sid;
+// The attach PATCH is serialized and flagged: a send that races it
+// would otherwise observe the stale server binding and clobber the
+// fresh client selection (`loadSessionSandbox` overwriting
+// `selectedId`), silently running the first turn outside the sandbox.
+let persistChain = Promise.resolve();
+let pendingPersistCount = 0;
+let persistingSid = null;
+
+function persistSessionSandbox(idOrNull) {
+  pendingPersistCount += 1;
+  const run = async () => {
+    const sid = await getServerSessionId();
+    if (!sid) return;
+    persistingSid = sid;
+    try {
+      await apiFetch(`/v1/chat/session/${encodeURIComponent(sid)}`, "PATCH", {
+        sandbox: idOrNull || null,
+      });
+      cachedSessionId = sid;
+    } finally {
+      if (persistingSid === sid) persistingSid = null;
+    }
+  };
+  const next = persistChain.then(run, run);
+  persistChain = next.catch(() => {});
+  return next;
 }
 
 export async function currentSandboxIdForSend() {
   if (!enabled) return null;
   const sid = await getServerSessionId();
   if (!sid) return null;
+  if (pendingPersistCount > 0) {
+    try {
+      await persistChain;
+    } catch (_e) {}
+  }
   if (cachedSessionId !== sid) await loadSessionSandbox();
   return selectedId || null;
 }

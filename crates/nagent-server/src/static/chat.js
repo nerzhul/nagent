@@ -225,24 +225,31 @@ function loadModels() {
   const chatHeaderEl = document.querySelector(".chat-header");
   const voiceGraphEl = document.querySelector(".voice-graph");
   const inDiscussionView = chatHeaderEl !== null;
+  // The composer DOM may be absent in this document (the features
+  // fetch-fallback path, a torn-down view) — guard every element like
+  // `applyFeatureGates` does so this listener degrades gracefully
+  // instead of throwing.
+  const noticeEl = disabledNoticeEl();
+  const form = formEl();
+  const modelSelect = modelEl();
   const llmOn = chatAvailable();
   if (!llmOn) {
-    disabledNoticeEl().hidden = false;
-    formEl().hidden = true;
+    if (noticeEl) noticeEl.hidden = false;
+    if (form) form.hidden = true;
     if (inDiscussionView) {
       chatHeaderEl.hidden = true;
-      voiceGraphEl.hidden = true;
+      if (voiceGraphEl) voiceGraphEl.hidden = true;
     }
     store.chat.statusText = "disabled";
     store.chat.statusClass = "status idle";
     modelsLoaded = true;
     return;
   }
-  disabledNoticeEl().hidden = true;
-  formEl().hidden = false;
+  if (noticeEl) noticeEl.hidden = true;
+  if (form) form.hidden = false;
   if (inDiscussionView) {
     chatHeaderEl.hidden = false;
-    voiceGraphEl.hidden = false;
+    if (voiceGraphEl) voiceGraphEl.hidden = false;
   }
   chatRuntime.deps.renderStatus?.();
 
@@ -264,50 +271,52 @@ function loadModels() {
   registerReasoningCaps(groups);
   document.dispatchEvent(new CustomEvent("nagent:reasoning-caps-updated"));
 
-  modelEl().innerHTML = "";
-  const flat = [];
-  if (groups.every((g) => !Array.isArray(g.models) || g.models.length === 0)) {
-    const opt = document.createElement("option");
-    opt.value = "";
-    opt.textContent = "(no models)";
-    modelEl().appendChild(opt);
-    getModelCombo()?.setGroups([]);
-    modelsLoaded = true;
-    syncModelButton();
-    return;
-  }
-  for (const g of groups) {
-    for (const m of g.models || []) {
-      const fullId = m.full_id || m.id || "";
+  if (modelSelect) {
+    modelSelect.innerHTML = "";
+    const flat = [];
+    if (groups.every((g) => !Array.isArray(g.models) || g.models.length === 0)) {
       const opt = document.createElement("option");
-      opt.value = fullId;
-      opt.textContent = m.id || "(unnamed)";
-      modelEl().appendChild(opt);
-      flat.push(fullId);
+      opt.value = "";
+      opt.textContent = "(no models)";
+      modelSelect.appendChild(opt);
+      getModelCombo()?.setGroups([]);
+      modelsLoaded = true;
+      syncModelButton();
+      return;
     }
+    for (const g of groups) {
+      for (const m of g.models || []) {
+        const fullId = m.full_id || m.id || "";
+        const opt = document.createElement("option");
+        opt.value = fullId;
+        opt.textContent = m.id || "(unnamed)";
+        modelSelect.appendChild(opt);
+        flat.push(fullId);
+      }
+    }
+    const saved = loadSelectedModel();
+    if (saved && flat.includes(saved)) {
+      modelSelect.value = saved;
+    }
+    getModelCombo()?.setGroups(groups);
+    getModelCombo()?.sync();
+    syncModelButton();
+    if (!_modelChangeWired && modelSelect.addEventListener) {
+      _modelChangeWired = true;
+      modelSelect.addEventListener("change", () => {
+        saveSelectedModel(modelSelect.value);
+        document.dispatchEvent(new CustomEvent("nagent:model-selected", {
+          detail: { value: modelSelect.value },
+        }));
+      });
+    }
+    // The saved-model pick above sets the value without a change event;
+    // announce it so the composer's Think selector resolves its options
+    // against the model that is actually selected.
+    document.dispatchEvent(new CustomEvent("nagent:model-selected", {
+      detail: { value: modelSelect.value },
+    }));
   }
-  const saved = loadSelectedModel();
-  if (saved && flat.includes(saved)) {
-    modelEl().value = saved;
-  }
-  getModelCombo()?.setGroups(groups);
-  getModelCombo()?.sync();
-  syncModelButton();
-  if (!_modelChangeWired && modelEl().addEventListener) {
-    _modelChangeWired = true;
-    modelEl().addEventListener("change", () => {
-      saveSelectedModel(modelEl().value);
-      document.dispatchEvent(new CustomEvent("nagent:model-selected", {
-        detail: { value: modelEl().value },
-      }));
-    });
-  }
-  // The saved-model pick above sets the value without a change event;
-  // announce it so the composer's Think selector resolves its options
-  // against the model that is actually selected.
-  document.dispatchEvent(new CustomEvent("nagent:model-selected", {
-    detail: { value: modelEl().value },
-  }));
   modelsLoaded = true;
 }
 

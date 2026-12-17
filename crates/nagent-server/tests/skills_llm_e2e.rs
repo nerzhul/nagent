@@ -236,7 +236,7 @@ async fn post_chat(h: &Harness, user_message: &str) -> serde_json::Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn proxy_injects_skills_block_bm25_ranked_at_index_1() {
+async fn proxy_injects_skills_block_bm25_ranked_in_head_system_region() {
     let h = boot("skills_inj", true, true).await;
     seed_skills(&h).await;
 
@@ -246,11 +246,24 @@ async fn proxy_injects_skills_block_bm25_ranked_at_index_1() {
         messages.len() >= 2,
         "the skills block must add a system message, got {messages:?}"
     );
-    let block = messages[1]["content"].as_str().expect("string content");
-    assert_eq!(messages[1]["role"], "system");
+    // Ephemeral system blocks stack in the contiguous HEAD system
+    // region: the L7 rebuild (`rebuild_conversation_in_body`) keeps
+    // `take_while(role = system)` from the front of the array and
+    // replays the persisted conversation after it, so a block outside
+    // the head region would be dropped on session-bound turns.
+    let head_len = messages
+        .iter()
+        .take_while(|m| m["role"] == "system")
+        .count();
+    assert_eq!(
+        head_len, 1,
+        "the head system region holds only the skills block: {messages:?}"
+    );
+    let block = messages[0]["content"].as_str().expect("string content");
+    assert_eq!(messages[0]["role"], "system");
     assert!(
         block.starts_with(nagent_server::llm::prompt::USER_SKILLS_MARKER),
-        "messages[1] must be the skills block, got: {block}"
+        "messages[0] must be the skills block, got: {block}"
     );
     assert!(
         block.contains("pr-review"),

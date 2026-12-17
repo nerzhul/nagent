@@ -2,6 +2,7 @@ import { feature, featuresReady, subscribeFeatures } from "/static/chat/features
 import { pushViewMessage, mintMessageId, activeSessionId } from "/static/chat/messages.js";
 import { lsGetBool, lsSet } from "/static/chat/prefs.js";
 import { TTS_LS_ENABLED } from "/static/chat/tts.js";
+import { getPlanMode, setPlanMode } from "/static/chat/plan-mode.js";
 import { toast } from "/static/toast.js";
 import { chat } from "/static/chat.js";
 
@@ -104,10 +105,36 @@ function handleScheduleReport(evt) {
   document.dispatchEvent(new CustomEvent("nagent:activity-changed"));
 }
 
+// Spec-first loop (plan 1797495944528, HL6): a stage changed on one of
+// the user's specs. Notify, re-assert Plan mode while a gate is open on
+// the ACTIVE session (the read-only guardrail — the decision stays
+// human), and let the specs popover refresh via the DOM event.
+function handleSpecStage(evt) {
+  const stage = String(evt.stage || "");
+  const title = String(evt.title || "spec");
+  const isGate = stage.endsWith("_review");
+  const text = isGate
+    ? `📋 spec gate — “${title}” awaits your decision`
+    : `📋 spec “${title}” → ${stage.replace(/_/g, " ")}`;
+  notifyUser(text);
+  if (isGate) {
+    const active = chat.currentSessionId() || activeSessionId();
+    if (evt.session_id && evt.session_id === active && !getPlanMode()) {
+      setPlanMode(true);
+    }
+  }
+  document.dispatchEvent(new CustomEvent("nagent:spec-stage", { detail: evt }));
+  document.dispatchEvent(new CustomEvent("nagent:activity-changed"));
+}
+
 function handleEvent(evt) {
   if (!evt) return;
   if (evt.type === "schedule_report") {
     handleScheduleReport(evt);
+    return;
+  }
+  if (evt.type === "spec_stage") {
+    handleSpecStage(evt);
     return;
   }
   if (evt.type !== "reminder_due" && evt.type !== "timer_due") return;

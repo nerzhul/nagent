@@ -69,6 +69,18 @@ pub enum ServerEvent {
         session_id: Uuid,
         body: String,
     },
+    /// A spec-first-loop stage changed (plan 1797495944528, HL6): the
+    /// chat renders / resolves the gate card for `spec_id`, fires a
+    /// browser notification, and auto-switches the targeted session to
+    /// Plan mode while a gate is open (`*_review` stages). Best-effort
+    /// like [`ServerEvent::ScheduleReport`] — the durable record is the
+    /// `specs` row.
+    SpecStage {
+        spec_id: Uuid,
+        session_id: Uuid,
+        stage: String,
+        title: String,
+    },
 }
 
 /// Per-user fan-out hub. Clone the `Arc` freely — every subsystem

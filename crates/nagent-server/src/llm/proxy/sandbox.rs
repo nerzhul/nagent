@@ -64,7 +64,47 @@ pub(super) async fn resolve_sandbox(
     // id → 400, no path leaked). When a sandbox resolves, an
     // ephemeral system hint tells the LLM the `local_*` tools default
     // to the sandbox root when `root` is omitted.
+    //
+    // Effective-id resolution (fix for the "first turn outside the
+    // sandbox" race): an explicit pin wins; an explicit `null` means
+    // this request runs without a sandbox; an ABSENT key falls back
+    // to the session's persisted binding — the attach PATCH
+    // (`PATCH /v1/chat/session/:sid`) is the durable intent, while
+    // the client's per-request state is ephemeral (a stale tab, or a
+    // send racing the attach PATCH, must not silently drop the
+    // sandbox). The fallback only fires when every subsystem it needs
+    // is wired, so a request from a build/config without sandboxes
+    // behaves exactly as before.
     let sandbox_value = body.as_object_mut().and_then(|obj| obj.remove("sandbox"));
+    let pinned_invalid = sandbox_value
+        .as_ref()
+        .map(|v| !v.is_null() && v.as_str().is_none())
+        .unwrap_or(false);
+    if pinned_invalid {
+        return Err(LlmError::BadRequest(
+            "`sandbox` must be a sandbox id string or null".into(),
+        ));
+    }
+    let mut effective_sandbox: Option<String> = sandbox_value
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    if effective_sandbox.is_none()
+        && app.sandboxes.is_some()
+        && auth_state.0.is_some()
+        && auth_user.is_some()
+        && let Some(chat_sid) = chat_session_id
+        && let Some(auth) = auth_state.0.as_ref()
+        && let Some(axum::Extension(user)) = auth_user
+        && let Ok(Some(binding)) = auth
+            .store
+            .for_user(user.id)
+            .chat_sessions()
+            .get_sandbox(&chat_sid.to_string())
+            .await
+    {
+        effective_sandbox = Some(binding.to_string());
+    }
     let mut sandbox_attach: Option<SandboxAttachment> = None;
     // H7 (consolidated plan §2.1 / P0-2): the `[sandboxes]` verify
     // command run after a write round in a sandbox session. Captured
@@ -88,9 +128,7 @@ pub(super) async fn resolve_sandbox(
     // `project_memory_*` / `project_recall` agents file under the right
     // project. `None` when no sandbox is attached or memory is off.
     let mut project_key: Option<String> = None;
-    if let Some(sv) = sandbox_value
-        && !sv.is_null()
-    {
+    if let Some(id_str) = effective_sandbox {
         let Some(axum::Extension(user)) = auth_user else {
             return Err(LlmError::BadRequest(
                 "`sandbox` requires an authenticated session".into(),
@@ -106,10 +144,7 @@ pub(super) async fn resolve_sandbox(
                 "`sandbox` requires auth.enabled".into(),
             ));
         };
-        let id_str = sv.as_str().ok_or_else(|| {
-            LlmError::BadRequest("`sandbox` must be a sandbox id string or null".into())
-        })?;
-        let sid = uuid::Uuid::parse_str(id_str)
+        let sid = uuid::Uuid::parse_str(&id_str)
             .map_err(|_| LlmError::BadRequest("`sandbox` is not a valid sandbox id".into()))?;
         match crate::sandboxes::resolve_for_chat(sb_state, user.id, sid).await {
             Ok(Some(root)) => {

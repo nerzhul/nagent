@@ -81,12 +81,15 @@ pub const SANDBOX_PINNED_LOCAL_TOOLS: &[&str] = &[
 
 /// Plan-mode read-only tool set (plan 1797985400000 H4): when the
 /// session is in Plan mode the tool surface is restricted to exactly
-/// these — reading the codebase, fetching the web, recalling memory.
-/// Everything else (writes, deletes, sends, calendar/email mutations,
-/// skill saves, worktree creation) is Act-mode only. The tool loop
-/// filters the request's `tools` array and gates dispatch on this set;
-/// the prompt block in `inject_plan_mode_block` tells the model the
-/// same contract so it plans instead of attempting mutations.
+/// these — reading the codebase, fetching the web, recalling memory,
+/// plus the two governed session-state writes (`todo_write`, and the
+/// spec-first-loop `spec_write` of plan 1797495944528, whose path,
+/// sections and stage machine are all server-enforced). Everything
+/// else (writes, deletes, sends, calendar/email mutations, skill
+/// saves, worktree creation) is Act-mode only. The tool loop filters
+/// the request's `tools` array and gates dispatch on this set; the
+/// prompt block in `inject_plan_mode_block` tells the model the same
+/// contract so it plans instead of attempting mutations.
 pub const PLAN_MODE_TOOLS: &[&str] = &[
     "local_list_files",
     "local_read_file",
@@ -100,6 +103,16 @@ pub const PLAN_MODE_TOOLS: &[&str] = &[
     // session checklist is a session-state write, not a world
     // mutation — and phasing a plan is exactly what Plan mode is for.
     "todo_write",
+    // Plan 1797495944528 (HL6): `spec_write` is the governed write of
+    // the spec-first loop — the server builds the path (inside the
+    // session's OWN worktree, `.nagent/specs/<id>.md` only), validates
+    // the section against the human-gated stage machine and locks
+    // approved sections. It is a session-artifact state write, not a
+    // general file write; every general write stays Act-mode only.
+    // Deliberately absent from `SUBTASK_READ_ONLY_TOOLS` for the same
+    // reason as `todo_write`: a subtask must not mutate the parent's
+    // spec (the source is keyed by the inherited session id).
+    "spec_write",
 ];
 
 /// Subtask read-only tool set (consolidated plan §3.5 X10 / §2.1 H6:
@@ -415,6 +428,24 @@ pub fn inject_default_system_prompt(forward_body: &mut Value, prompt: Option<&st
 /// [`USER_REPLY_LANGUAGE_MARKER`] so the defensive kill-switch can
 /// recognise it on a strict prefix match — the caller is responsible
 /// for that invariant (the builder enforces it).
+/// The index at which an ephemeral system block inserts: right after
+/// the contiguous head system region (the admin prompt when set, plus
+/// every block injected before this one).
+///
+/// A fixed index 1 assumes the admin prompt occupies index 0 — without
+/// it the block lands after the first user message, outside the head
+/// region the L7 rebuild (`rebuild_conversation_in_body`) preserves,
+/// and the rebuild then drops the block on every session-bound turn.
+/// Stacking at the head-region end keeps every ephemeral block alive
+/// across the rebuild and preserves the documented order (the admin
+/// prompt stays first, blocks stack in injection order).
+fn head_system_insert_index(messages: &[Value]) -> usize {
+    messages
+        .iter()
+        .take_while(|m| m.get("role").and_then(|r| r.as_str()) == Some("system"))
+        .count()
+}
+
 pub fn inject_reply_language_block(forward_body: &mut Value, block: &str) {
     let Some(obj) = forward_body.as_object_mut() else {
         return;
@@ -422,11 +453,9 @@ pub fn inject_reply_language_block(forward_body: &mut Value, block: &str) {
     let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) else {
         return;
     };
-    // Insert at index 1 so the admin's prompt stays at index 0. If
-    // the admin prompt is absent (a stack-injected block from a
-    // future operator override), the reply-language block still
-    // lands before every user turn, which is what matters.
-    let insert_at = if messages.is_empty() { 0 } else { 1 };
+    // Stack after the contiguous head system region (the admin prompt
+    // stays first when set) — see `head_system_insert_index`.
+    let insert_at = head_system_insert_index(messages);
     messages.insert(insert_at, json!({ "role": "system", "content": block }));
 }
 
@@ -437,7 +466,7 @@ pub fn inject_shortcut_language_block(forward_body: &mut Value, block: &str) {
     let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) else {
         return;
     };
-    let insert_at = if messages.is_empty() { 0 } else { 1 };
+    let insert_at = head_system_insert_index(messages);
     messages.insert(insert_at, json!({ "role": "system", "content": block }));
 }
 
@@ -492,7 +521,7 @@ pub fn inject_sandbox_hint(forward_body: &mut Value, block: &str) {
     let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) else {
         return;
     };
-    let insert_at = if messages.is_empty() { 0 } else { 1 };
+    let insert_at = head_system_insert_index(messages);
     messages.insert(insert_at, json!({ "role": "system", "content": block }));
 }
 
@@ -513,18 +542,44 @@ pub fn chat_worktree_hint_line(rel: &str, branch: &str) -> String {
 /// injected per request, never persisted (same rules as the sandbox
 /// hint). The server-side filter in `tool_loop` enforces the same set
 /// regardless of what the model reads here.
-pub fn inject_plan_mode_block(forward_body: &mut Value, tools: &[&str]) {
+///
+/// `spec_first` routes feature work through the spec-first loop
+/// (plan 1797495944528, HL6): the caller sets it only when the
+/// `spec_write` tool is actually registered AND its source is wired —
+/// mentioning the loop without the tool would push the model at an
+/// undeclared call. Without it the block keeps the plain inline-plan
+/// contract.
+pub fn inject_plan_mode_block(forward_body: &mut Value, tools: &[&str], spec_first: bool) {
     let names = tools.join(", ");
-    inject_sandbox_hint(
-        forward_body,
-        &format!(
+    let block = if spec_first {
+        // Plan 1797495944528 (HL6): route feature work through the
+        // spec-first loop instead of an inline plan — the loop is the
+        // planning surface, and the gates stay human.
+        format!(
+            "Plan mode is active for this session: the tool surface is restricted to \
+             read-only tools ({names}). Do not attempt writes, deletes, sends or any \
+             mutation — the user switches the session to Act mode to apply the plan.\n\
+             \n\
+             The planning surface for feature work is the spec-first loop: when the user \
+             describes a feature, enhancement, bug fix or any non-trivial change, draft \
+             it with `spec_write` — the `spec` section first, and `request_review` once \
+             the section is ready so the human decides gate by gate (spec → plan → \
+             tasks). After each gate opens, write the next section (`plan`, then \
+             `tasks`) into the same document with `spec_write`; never produce the plan \
+             or the task list as plain chat text. For a small, clearly scoped fix a \
+             concise inline plan in your reply is enough — including the verification \
+             steps (commands to run, tests to add or update) that Act mode will execute."
+        )
+    } else {
+        format!(
             "Plan mode is active for this session: the tool surface is restricted to \
              read-only tools ({names}). Do not attempt writes, deletes, sends or any \
              mutation — instead produce a concrete implementation plan, including the \
              verification steps (commands to run, tests to add or update) that Act mode \
              will execute. The user switches the session to Act mode to apply the plan."
-        ),
-    );
+        )
+    };
+    inject_sandbox_hint(forward_body, &block);
 }
 
 /// Insert the per-user memory system block at index 1 (right
@@ -546,16 +601,16 @@ pub fn inject_memories_block(forward_body: &mut Value, block: &str) {
     let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) else {
         return;
     };
-    // Insert at index 1 (admin prompt) when the admin prompt is
-    // there, index 0 otherwise. Mirrors `inject_reply_language_block`
-    // so the two blocks always stack in the same order.
-    let insert_at = if messages.is_empty() { 0 } else { 1 };
+    // Stack after the contiguous head system region, mirroring
+    // `inject_reply_language_block` so the blocks keep stacking in
+    // injection order — see `head_system_insert_index`.
+    let insert_at = head_system_insert_index(messages);
     messages.insert(insert_at, json!({ "role": "system", "content": block }));
 }
 
-/// Insert the per-user skills system block at index 1 (right after
-/// the admin prompt), mirroring [`inject_memories_block`]. No-op
-/// without a `messages` array.
+/// Insert the per-user skills system block in the head system region
+/// (right after the admin prompt when set), mirroring
+/// [`inject_memories_block`]. No-op without a `messages` array.
 pub fn inject_skills_block(forward_body: &mut Value, block: &str) {
     let Some(obj) = forward_body.as_object_mut() else {
         return;
@@ -563,7 +618,7 @@ pub fn inject_skills_block(forward_body: &mut Value, block: &str) {
     let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) else {
         return;
     };
-    let insert_at = if messages.is_empty() { 0 } else { 1 };
+    let insert_at = head_system_insert_index(messages);
     messages.insert(insert_at, json!({ "role": "system", "content": block }));
 }
 
@@ -600,6 +655,58 @@ mod tests {
         assert_eq!(messages[0]["content"], "server prompt");
         assert_eq!(messages[1]["role"], "user");
         assert_eq!(messages[2]["role"], "assistant");
+    }
+
+    /// Ephemeral system blocks stack in the contiguous HEAD system
+    /// region — the region the L7 rebuild preserves. Without the admin
+    /// prompt at index 0 a fixed index-1 insert would land a block
+    /// after the first user message, and the rebuild would drop it on
+    /// every session-bound turn.
+    #[test]
+    fn ephemeral_blocks_stack_in_the_head_system_region() {
+        // No admin prompt: the block still lands in the head region.
+        let mut body = json!({ "messages": [msg("user", "hi")] });
+        inject_sandbox_hint(&mut body, "hint one");
+        let messages = body["messages"].as_array().expect("array");
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[0]["content"], "hint one");
+        // A second block stacks after the first, still in the head.
+        inject_sandbox_hint(&mut body, "hint two");
+        let messages = body["messages"].as_array().expect("array");
+        assert_eq!(messages[0]["content"], "hint one");
+        assert_eq!(messages[1]["content"], "hint two");
+        assert_eq!(messages[2]["role"], "user");
+        // With an admin prompt at index 0, blocks stack after it.
+        let mut body = json!({ "messages": [msg("user", "hi")] });
+        inject_default_system_prompt(&mut body, Some("admin"));
+        inject_sandbox_hint(&mut body, "hint");
+        let messages = body["messages"].as_array().expect("array");
+        assert_eq!(messages[0]["content"], "admin");
+        assert_eq!(messages[1]["content"], "hint");
+        assert_eq!(messages[2]["role"], "user");
+    }
+
+    #[test]
+    fn plan_mode_block_routes_feature_work_through_the_spec_first_loop() {
+        let tools = ["local_read_file", "spec_write"];
+        let mut body = json!({ "messages": [msg("user", "add CSV export")] });
+        inject_plan_mode_block(&mut body, &tools, true);
+        let block = body["messages"][0]["content"].as_str().expect("string");
+        assert!(block.starts_with("Plan mode is active for this session"));
+        assert!(block.contains("spec-first loop"));
+        assert!(block.contains("`spec_write`"));
+        assert!(block.contains("never produce the plan or the task list as plain chat text"));
+
+        // Without the loop available the block keeps the plain
+        // inline-plan contract and never mentions the tool (the proxy
+        // only names registered tools in the surface list).
+        let mut body = json!({ "messages": [msg("user", "add CSV export")] });
+        inject_plan_mode_block(&mut body, &["local_read_file"], false);
+        let block = body["messages"][0]["content"].as_str().expect("string");
+        assert!(block.starts_with("Plan mode is active for this session"));
+        assert!(block.contains("produce a concrete implementation plan"));
+        assert!(!block.contains("spec_write"));
+        assert!(!block.contains("spec-first loop"));
     }
 
     #[test]

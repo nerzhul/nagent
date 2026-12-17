@@ -77,6 +77,11 @@ skills-agent = ["nagent-agents/skills-agent"]
 # `read-document-agent` precedent — the agent needs the shared store,
 # so it is not in the descriptor table).
 todo-write-agent = ["nagent-agents/todo-write-agent"]
+# `spec_write` chat tool (plan 1797495944528, HL6): forwards the
+# agent feature; the server-side `SpecSource` wiring (the `specs/`
+# module) is always compiled and runtime-gated by `[specs].enabled`
+# (the todo-write-agent store posture).
+spec-write-agent = ["nagent-agents/spec-write-agent"]
 # Convenience meta-feature: every agent compiled in. Cargo's
 # feature forwarding only enables the agents in the agents crate
 # (`AgentDescriptor` table); the matching server-side gates
@@ -107,6 +112,7 @@ all-agents = [
     "mcp-agent",
     "skills-agent",
     "todo-write-agent",
+    "spec-write-agent",
 ]
 # Integration-test AppState builder (crate::testing).
 test-util = []

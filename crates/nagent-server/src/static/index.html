@@ -429,6 +429,33 @@
     </div>
       </span>
 
+      <span class="chat-specs-anchor">
+      <button id="chat-specs-btn" type="button" class="chat-icon-btn"
+              aria-label="Specs" title="Specs — the session's spec-first loop (spec → plan → tasks, human-gated)"
+              aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-specs-pop"
+              hidden>
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M6 2h9l5 5v15H6V2zm8 1.5V8h4.5L14 3.5zM8 11h8v1.6H8V11zm0 3.4h8V16H8v-1.6zm0 3.4h5.5v1.6H8v-1.6z"/>
+        </svg>
+        <span id="chat-specs-btn-badge" class="chat-specs-btn-badge" hidden></span>
+      </button>
+    <div id="chat-specs-pop" class="chat-specs-pop" hidden>
+      <div class="chat-specs-pop-head">
+        <span class="chat-specs-pop-title" id="chat-specs-pop-title">Specs</span>
+        <span class="chat-specs-pop-stage" id="chat-specs-pop-stage"></span>
+      </div>
+      <ul id="chat-specs-pop-list" class="chat-specs-pop-list"></ul>
+      <div id="chat-specs-pop-doc" class="chat-specs-pop-doc" hidden>
+        <div class="chat-specs-doc-head">
+          <button id="chat-specs-doc-back" type="button" class="chat-specs-back">← Back to specs</button>
+          <span id="chat-specs-doc-title" class="chat-specs-doc-title"></span>
+        </div>
+        <div id="chat-specs-doc-body" class="chat-specs-doc-body"></div>
+        <div id="chat-specs-doc-gate" class="chat-specs-gate" hidden></div>
+      </div>
+    </div>
+      </span>
+
       <button id="chat-activity-btn" type="button" class="chat-icon-btn"
               aria-label="Activity" title="Activity — reminders and timers"
               aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-activity-panel"
@@ -2220,6 +2247,7 @@
   <script type="module" src="/static/welcome.js"></script>
   <script type="module" src="/static/chat-composer-view.js"></script>
   <script type="module" src="/static/chat/todo-strip.js"></script>
+  <script type="module" src="/static/chat/specs.js"></script>
   <script type="module" src="/static/chat-model-combo.js"></script>
   <script type="module" src="/static/settings-mcp.js"></script>
   <script type="module" src="/static/skills.js"></script>

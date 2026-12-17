@@ -68,6 +68,15 @@ fn every_descriptor_builds_an_agent_with_matching_id() {
     {
         cfgs.stock.api_key = "descriptor-table-test-key".to_string();
     }
+    // The `spec_write` descriptor refuses to build when `[sandboxes]`
+    // is off (spec documents live in the chat worktrees — plan
+    // 1797495944528, HL6) — enable the sandboxes config so the
+    // id-match check below runs. The refuse-on-sandboxes-off posture
+    // itself is covered by the agent's own fail-closed tests.
+    #[cfg(feature = "spec-write-agent")]
+    {
+        cfgs.sandboxes.sandbox_enabled = true;
+    }
     let pool = EgressPool::new();
     for d in AGENT_DESCRIPTORS {
         let agent = (d.build)(&cfgs, &pool)

@@ -731,6 +731,21 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         crate::monitors::start_supervisor(ms);
     }
 
+    // ---- Spec-first loop (plan 1797495944528, HL6) --------------------
+    //
+    // Requires the sandboxes subsystem (the spec documents live in the
+    // chat sessions' worktrees). Shares the reminders push hub for the
+    // `SpecStage` gate events; no supervisor of its own — the loop is
+    // driven by the chat tool + the human gate decisions.
+    let specs_state = auth_store.clone().and_then(|store| {
+        crate::specs::build_specs_state(
+            &cfg.specs,
+            store,
+            sandboxes_state.clone(),
+            reminders_state.as_ref().map(|r| r.hub.clone()),
+        )
+    });
+
     Ok(Arc::new(AppState {
         llm,
         agents,
@@ -747,6 +762,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         webhooks: webhooks_state,
         webhook_drain: webhook_drain_state,
         monitors: monitors_state,
+        specs: specs_state,
         sandboxes: sandboxes_state,
         reminders: reminders_state,
         config: cfg,

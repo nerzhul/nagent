@@ -425,6 +425,7 @@ mod tests {
             blueprints: crate::config::BlueprintsConfig::default(),
             scheduler: crate::config::SchedulerConfig::default(),
             monitors: crate::config::MonitorsConfig::default(),
+            specs: crate::config::SpecsConfig::default(),
             consolidation: crate::config::ConsolidationConfig::default(),
             webhooks: crate::config::WebhooksConfig::default(),
             allowed_origins: crate::config::AllowedOriginsConfig::default(),

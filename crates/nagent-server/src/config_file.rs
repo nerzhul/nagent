@@ -157,6 +157,10 @@ pub struct TomlConfig {
     /// [`TomlMonitorsConfig`] and [`crate::config::MonitorsConfig`].
     #[serde(default)]
     pub monitors: Option<TomlMonitorsConfig>,
+    /// Spec-first-loop knobs (plan 1797495944528, HL6). See
+    /// [`TomlSpecsConfig`] and [`crate::config::SpecsConfig`].
+    #[serde(default)]
+    pub specs: Option<TomlSpecsConfig>,
     /// PM3 memory consolidation knobs (consolidated plan §2.2). See
     /// [`TomlConsolidationConfig`] and
     /// [`crate::config::ConsolidationConfig`].
@@ -1394,6 +1398,32 @@ fn merge_toml_monitors(
     }
 }
 
+/// `[specs]` TOML section (plan 1797495944528, HL6). See
+/// [`crate::config::SpecsConfig`].
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlSpecsConfig {
+    pub enabled: Option<bool>,
+    pub max_body_bytes: Option<usize>,
+    pub max_specs_per_user: Option<i64>,
+}
+
+fn merge_toml_specs(
+    earlier: Option<&TomlSpecsConfig>,
+    later: Option<&TomlSpecsConfig>,
+) -> Option<TomlSpecsConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlSpecsConfig {
+            enabled: l.enabled.or(e.enabled),
+            max_body_bytes: l.max_body_bytes.or(e.max_body_bytes),
+            max_specs_per_user: l.max_specs_per_user.or(e.max_specs_per_user),
+        }),
+    }
+}
+
 fn merge_toml_blueprints(
     earlier: Option<&TomlBlueprintsConfig>,
     later: Option<&TomlBlueprintsConfig>,
@@ -1458,6 +1488,7 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
         blueprints: merge_toml_blueprints(earlier.blueprints.as_ref(), later.blueprints.as_ref()),
         scheduler: merge_toml_scheduler(earlier.scheduler.as_ref(), later.scheduler.as_ref()),
         monitors: merge_toml_monitors(earlier.monitors.as_ref(), later.monitors.as_ref()),
+        specs: merge_toml_specs(earlier.specs.as_ref(), later.specs.as_ref()),
         consolidation: merge_toml_consolidation(
             earlier.consolidation.as_ref(),
             later.consolidation.as_ref(),

@@ -206,6 +206,9 @@ async fn boot() -> Harness {
     let state = builder
         .with_auth(store.clone())
         .with_llm(llm_client)
+        .with_chat_sessions(nagent_server::chat::sessions::ChatSessions::new(
+            store.admin().chat_sessions.clone(),
+        ))
         .build();
 
     let app = build_router(state);
@@ -373,4 +376,63 @@ async fn diff_mention_without_sandbox_is_an_error_note() {
         .expect("the mentions block is injected");
     assert!(block.contains("<mention kind=\"diff\">"));
     assert!(block.contains("error=\""));
+}
+
+/// The session's persisted sandbox binding is the durable intent: a
+/// chat turn WITHOUT a `body.sandbox` pin but WITH the
+/// `X-Chat-Session-Id` header still attaches the bound sandbox. This
+/// is the fix for the "first turn runs outside the sandbox" race — the
+/// client's per-request state is ephemeral (a stale tab, or a send
+/// racing the attach PATCH), and the proxy must not silently drop the
+/// sandbox the session is bound to.
+#[tokio::test]
+async fn session_binding_attaches_the_sandbox_without_a_body_pin() {
+    let h = boot().await;
+    let client = reqwest::Client::new();
+
+    // Mint a chat session and attach a sandbox through the durable
+    // route (`PATCH /v1/chat/session/:sid`).
+    let resp = client
+        .post(format!("{}/v1/chat/session", h.url))
+        .header(header::AUTHORIZATION, &h.bearer)
+        .send()
+        .await
+        .expect("mint chat session");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let minted: Value = resp.json().await.expect("mint body");
+    let sid = Uuid::parse_str(minted["id"].as_str().expect("minted id")).expect("minted uuid");
+
+    let (sb_id, root) = create_sandbox(&h, "binding").await;
+    let resp = client
+        .patch(format!("{}/v1/chat/session/{sid}", h.url))
+        .header(header::AUTHORIZATION, &h.bearer)
+        .json(&json!({ "sandbox": sb_id.to_string() }))
+        .send()
+        .await
+        .expect("attach sandbox");
+    assert_eq!(resp.status(), StatusCode::OK, "attach must succeed");
+
+    // A turn without `body.sandbox` but with the session header: the
+    // fallback attaches the bound sandbox.
+    let before = h.captured.lock().unwrap().len();
+    let resp = client
+        .post(format!("{}/v1/chat/completions", h.url))
+        .header(header::AUTHORIZATION, &h.bearer)
+        .header("X-Chat-Session-Id", sid.to_string())
+        .json(&json!({
+            "messages": [{ "role": "user", "content": "hello" }],
+            "stream": true,
+        }))
+        .send()
+        .await
+        .expect("chat turn");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(h.captured.lock().unwrap().len() > before);
+
+    let root_str = root.to_string_lossy().into_owned();
+    let blocks = system_blocks(&h);
+    assert!(
+        blocks.iter().any(|b| b.contains(&root_str)),
+        "the session binding must attach the sandbox hint without a body pin; blocks: {blocks:?}"
+    );
 }

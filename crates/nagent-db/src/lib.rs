@@ -76,6 +76,7 @@ pub mod sandboxes;
 pub mod schedules;
 pub mod sessions;
 pub mod skills;
+pub mod specs;
 pub mod tasks;
 pub mod tool_permissions;
 pub mod types;
@@ -101,10 +102,10 @@ pub use types::{
     LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus, MonitorRow,
     NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
     NewMemoryRequest, NewMonitor, NewPasskeyRecord, NewPendingApproval, NewProjectMemory,
-    NewRunArtifact, NewRunEvent, NewSchedule, NewSkill, NewTask, NewWebhookBinding,
+    NewRunArtifact, NewRunEvent, NewSchedule, NewSkill, NewSpec, NewTask, NewWebhookBinding,
     NewWebhookEvent, PasskeyRecord, PendingApprovalRow, ProjectMemoryRow, RecentRunRow,
     RunArtifactRow, RunEventRow, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES, ScheduleRow,
-    SessionRecord, SessionSource, SessionTokenHash, SkillRow, TaskRow, ToolPermissionRow,
+    SessionRecord, SessionSource, SessionTokenHash, SkillRow, SpecRow, TaskRow, ToolPermissionRow,
     UserCredentialRow, UserPreferences, WebhookBindingRow, WebhookEventRow,
 };
 
@@ -206,6 +207,7 @@ impl Db {
             webhook_events: webhook_events::WebhookEvents::new(&self.pool),
             webhook_bindings: webhook_bindings::WebhookBindings::new(&self.pool),
             monitors: monitors::Monitors::new(&self.pool),
+            specs: specs::Specs::new(&self.pool),
         }
     }
 
@@ -565,6 +567,13 @@ impl UserDb {
         monitors::Monitors::new(&self.inner.pool).for_user(self.user_id)
     }
 
+    /// Scoped spec-first-loop rows (plan 1797495944528, HL6, migration
+    /// 0048): the stage machine lives here; every method filters by
+    /// `user_id` automatically.
+    pub fn specs(&self) -> specs::ScopedSpecs {
+        specs::Specs::new(&self.inner.pool).for_user(self.user_id)
+    }
+
     /// Scoped pending headless approvals (migration 0023): every
     /// per-row method filters by `user_id` automatically.
     pub fn pending_approvals(&self) -> pending_approvals::ScopedPendingApprovals {
@@ -651,6 +660,10 @@ pub struct AdminDb {
     pub webhook_events: webhook_events::WebhookEvents,
     pub webhook_bindings: webhook_bindings::WebhookBindings,
     pub monitors: monitors::Monitors,
+    /// Spec-first-loop lifecycle rows (plan 1797495944528, HL6,
+    /// migration 0048). Content lives in the session worktree; the row
+    /// carries the stage machine only.
+    pub specs: specs::Specs,
 }
 
 impl AdminDb {
@@ -686,6 +699,7 @@ impl AdminDb {
             webhook_events: webhook_events::WebhookEvents::new(pool),
             webhook_bindings: webhook_bindings::WebhookBindings::new(pool),
             monitors: monitors::Monitors::new(pool),
+            specs: specs::Specs::new(pool),
         }
     }
 }

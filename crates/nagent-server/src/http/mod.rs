@@ -358,6 +358,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(mount_scheduler(state.clone()))
             .merge(mount_webhook_bindings(state.clone()))
             .merge(mount_monitors(state.clone()))
+            .merge(mount_specs(state.clone()))
             .merge(mount_sandboxes(state.clone()))
             .merge(mount_llm_providers())
             .layer(auth_layer);
@@ -603,6 +604,17 @@ fn mount_monitors(state: Arc<AppState>) -> Router<Arc<AppState>> {
         return Router::new();
     }
     crate::monitors::routes::build_monitors_router(state)
+}
+
+/// Specs — `/api/specs*` (plan 1797495944528, HL6). Same mounting
+/// contract as `mount_monitors`: only fires inside the `auth.enabled`
+/// block. Mounts nothing when `[specs].enabled = false` or the
+/// sandboxes subsystem is off (no `SpecsState`).
+fn mount_specs(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    if state.specs.is_none() {
+        return Router::new();
+    }
+    crate::specs::routes::build_specs_router(state)
 }
 
 /// Per-user dev sandboxes — `/api/sandboxes*` plus the

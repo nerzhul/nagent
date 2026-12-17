@@ -1023,6 +1023,12 @@ pub struct UserContext {
     /// auth DB — the `local_git_worktree` tool then fails closed with
     /// a clear error.
     chat_worktrees: Option<Arc<dyn ChatWorktreeSource>>,
+    /// Spec-first-loop document source (plan 1797495944528, HL6),
+    /// attached by the tool loop the same way as `chat_worktrees`.
+    /// `None` when `[specs]` is off or the sandboxes/auth subsystems
+    /// are off — the `spec_write` tool then fails closed with a clear
+    /// error.
+    specs: Option<Arc<dyn SpecSource>>,
     /// Persistent reminder store (consolidated plan §3.1 L1),
     /// attached by the tool loop the same way as `memories`. `None`
     /// when `[reminders].enabled = false` or no auth DB is wired —
@@ -1082,6 +1088,37 @@ pub trait ChatWorktreeSource: Send + Sync {
     async fn remove(&self, user_id: Uuid, session_id: Uuid) -> Result<Value, AgentError>;
 }
 
+/// Spec-first-loop document writes (plan 1797495944528, HL6).
+/// Implemented server-side over the `specs` table + the session's
+/// worktree — the agents crate only sees this trait, keeping the crate
+/// boundary clean (same pattern as [`ChatWorktreeSource`]). Every
+/// method is scoped to `(user_id, session_id)` and the document path
+/// is built server-side (`.nagent/specs/<id>.md` inside the session's
+/// OWN worktree): the LLM never sends a path, a sandbox id or a stage,
+/// and the stage machine (including the approved-section lock) is
+/// enforced server-side.
+#[async_trait]
+pub trait SpecSource: Send + Sync {
+    /// Write one section (`spec` | `plan` | `tasks`) of a spec
+    /// document, creating the spec when `spec_id` is `None` (then
+    /// `title` + `intake` are required), and opening the matching
+    /// human review gate when `request_review` is set and the
+    /// section's draft stage is open. Returns the envelope
+    /// `{ok, spec_id, title, stage, path, review_opened}`.
+    #[allow(clippy::too_many_arguments)]
+    async fn write(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+        spec_id: Option<Uuid>,
+        title: &str,
+        intake: Option<&str>,
+        section: &str,
+        body: &str,
+        request_review: bool,
+    ) -> Result<Value, AgentError>;
+}
+
 /// One non-streaming completion round for a nested subtask loop
 /// (consolidated plan §3.5 X10 / §2.1 H6 — the `task_spawn` agent).
 /// Implemented server-side over the CALLER's resolved upstream (same
@@ -1131,6 +1168,7 @@ impl std::fmt::Debug for UserContext {
                     .as_ref()
                     .map(|_| "<chat worktree source>"),
             )
+            .field("specs", &self.specs.as_ref().map(|_| "<spec source>"))
             .field(
                 "reminders",
                 &self.reminders.as_ref().map(|_| "<reminder source>"),
@@ -1172,6 +1210,7 @@ impl UserContext {
             sandbox_exec: true,
             sandbox_quota: None,
             chat_worktrees: None,
+            specs: None,
             reminders: None,
             timers: None,
             subtask_llm: None,
@@ -1202,6 +1241,7 @@ impl UserContext {
             sandbox_exec: true,
             sandbox_quota: None,
             chat_worktrees: None,
+            specs: None,
             reminders: None,
             timers: None,
             subtask_llm: None,
@@ -1236,6 +1276,7 @@ impl UserContext {
             sandbox_exec: true,
             sandbox_quota: None,
             chat_worktrees: None,
+            specs: None,
             reminders: None,
             timers: None,
             subtask_llm: None,
@@ -1276,6 +1317,7 @@ impl UserContext {
             sandbox_exec: true,
             sandbox_quota: None,
             chat_worktrees: None,
+            specs: None,
             reminders: None,
             timers: None,
             subtask_llm: None,
@@ -1357,6 +1399,19 @@ impl UserContext {
     /// same pattern as [`UserContext::set_sandbox`]).
     pub fn set_chat_worktrees(&mut self, source: Option<Arc<dyn ChatWorktreeSource>>) {
         self.chat_worktrees = source;
+    }
+
+    /// Borrow the wired spec-first-loop source (plan 1797495944528,
+    /// HL6). `None` when `[specs]` is off or the sandboxes/auth
+    /// subsystems are off — the `spec_write` tool fails closed.
+    pub fn specs(&self) -> Option<&dyn SpecSource> {
+        self.specs.as_deref()
+    }
+
+    /// Attach the spec-first-loop source (server-side call, same
+    /// pattern as [`UserContext::set_chat_worktrees`]).
+    pub fn set_specs(&mut self, source: Option<Arc<dyn SpecSource>>) {
+        self.specs = source;
     }
 
     /// Borrow the wired persistent-reminder store (consolidated plan
@@ -2174,6 +2229,12 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     // session.
     #[cfg(feature = "local-write-agent")]
     chat_worktree::GitWorktreeAgent::DESCRIPTOR,
+    // Plan 1797495944528 (HL6): `spec_write` — the governed
+    // spec-first-loop write over the server-side `SpecSource`; it
+    // joins Plan mode's toolset next to `todo_write` and fails closed
+    // when the source is not wired or no chat session is bound.
+    #[cfg(feature = "spec-write-agent")]
+    spec_write::SpecWriteAgent::DESCRIPTOR,
     // Plan 1796022909851 gap G1: `local_exec` — run ONE allowlisted
     // command (argv array, no shell) inside the same `allowed_roots`
     // sandbox. Gated on the `local-exec-agent` feature (part of
@@ -2292,6 +2353,12 @@ pub mod read_document;
 pub mod reminders;
 #[cfg(feature = "skills-agent")]
 pub mod skills;
+/// Spec-first-loop document write (plan 1797495944528, HL6) over the
+/// server-side [`SpecSource`] capability trait. Gated on
+/// `spec-write-agent`; the runtime fail-closed gates are the attached
+/// source + the session's own chat worktree.
+#[cfg(feature = "spec-write-agent")]
+pub mod spec_write;
 #[cfg(feature = "stock-agent")]
 pub mod stock_agent;
 /// Legacy Stooq backend for `get_stock_quote` (consolidated plan

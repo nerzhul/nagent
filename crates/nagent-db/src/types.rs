@@ -928,3 +928,40 @@ pub struct NewMonitor {
     pub enabled: bool,
     pub next_check_at: DateTime<Utc>,
 }
+
+/// One row of the `specs` table (migration 0048, plan 1797495944528
+/// HL6): the lifecycle record of a spec-first-loop document. The
+/// document content lives only in the session worktree
+/// (`.nagent/specs/<id>.md`) — the row never carries section content.
+/// `stage` is the human-gated state machine
+/// `spec_draft → spec_review → plan_draft → plan_review →
+/// tasks_draft → tasks_review → tasked` (a reject from any `*_review`
+/// returns to the matching `*_draft`).
+#[derive(Debug, Clone)]
+pub struct SpecRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub session_id: Option<Uuid>,
+    pub sandbox_id: Option<Uuid>,
+    pub title: String,
+    /// The bounded original ask (16 KiB enforced server-side).
+    pub intake: String,
+    pub stage: String,
+    /// `.nagent/specs/<id>.md`, worktree-relative; server-built.
+    pub spec_path: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewSpec {
+    /// Caller-generated: the document path (`.nagent/specs/<id>.md`)
+    /// must be known before the row exists.
+    pub id: Uuid,
+    pub session_id: Option<Uuid>,
+    pub sandbox_id: Option<Uuid>,
+    pub title: String,
+    pub intake: String,
+    pub stage: String,
+    pub spec_path: String,
+}

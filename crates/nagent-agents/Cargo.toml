@@ -54,6 +54,11 @@ reminders-agent = []
 # builds one per process and injects it (the `read_document`
 # precedent).
 todo-write-agent = []
+# `spec_write` chat tool (plan 1797495944528, HL6 — spec-first loop).
+# No extra deps: the document source is reached through the
+# `SpecSource` capability on `UserContext` (server-side wiring); the
+# agent only validates arguments.
+spec-write-agent = []
 # `load_skill` / `save_skill` chat tools (plan 1796053196518 phase
 # 2). The agents only need `serde_json`; the per-user store is
 # reached via the `SkillSource` capability on `UserContext`.
@@ -100,6 +105,7 @@ all-agents = [
     "project-memory-agent",
     "reminders-agent",
     "todo-write-agent",
+    "spec-write-agent",
     "skills-agent",
     "tool-search-agent",
     "github-agent",

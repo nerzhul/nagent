@@ -21,6 +21,7 @@ use crate::config::reminders::RemindersConfig;
 use crate::config::sandboxes::SandboxesConfig;
 use crate::config::scheduler::SchedulerConfig;
 use crate::config::shortcut_oauth::ShortcutOAuthConfig;
+use crate::config::specs::SpecsConfig;
 use crate::config::trusted_proxies::TrustedProxiesConfig;
 use crate::config::voice_external::VoiceConfig;
 use crate::config::webhooks::WebhooksConfig;
@@ -86,6 +87,10 @@ pub struct Config {
     /// are mounted and the boot supervisor is spawned. Requires
     /// `blueprints` to be on (monitors run tasks).
     pub monitors: MonitorsConfig,
+    /// Spec-first loop (plan 1797495944528, HL6). Master switch +
+    /// write caps; controls whether the `/api/specs*` routes and the
+    /// `spec_write` chat tool source are wired.
+    pub specs: SpecsConfig,
     /// PM3 memory consolidation job (consolidated plan §2.2). Opt-in
     /// master switch + interval + the LLM-adjudication privacy switch;
     /// controls whether the consolidation supervisor is spawned.
@@ -182,6 +187,7 @@ impl Config {
         let scheduler =
             SchedulerConfig::from_env_with_toml(toml.and_then(|t| t.scheduler.as_ref()))?;
         let monitors = MonitorsConfig::from_env_with_toml(toml.and_then(|t| t.monitors.as_ref()))?;
+        let specs = SpecsConfig::from_env_with_toml(toml.and_then(|t| t.specs.as_ref()))?;
         let consolidation =
             ConsolidationConfig::from_env_with_toml(toml.and_then(|t| t.consolidation.as_ref()))?;
         let webhooks = WebhooksConfig::from_env_with_toml(toml.and_then(|t| t.webhooks.as_ref()))?;
@@ -224,6 +230,7 @@ impl Config {
             blueprints,
             scheduler,
             monitors,
+            specs,
             consolidation,
             webhooks,
             allowed_origins,

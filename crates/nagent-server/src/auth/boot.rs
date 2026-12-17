@@ -357,6 +357,7 @@ mod tests {
             blueprints: Default::default(),
             scheduler: Default::default(),
             monitors: Default::default(),
+            specs: Default::default(),
             consolidation: Default::default(),
             webhooks: Default::default(),
             voice: Default::default(),

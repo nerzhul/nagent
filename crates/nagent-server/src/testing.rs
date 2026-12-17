@@ -430,6 +430,14 @@ impl AppStateBuilder {
                     self.config.agents.github.clone(),
                 )
             }),
+            specs: self.auth_store.clone().and_then(|store| {
+                crate::specs::build_specs_state(
+                    &self.config.specs,
+                    store,
+                    sandboxes.clone(),
+                    reminders.as_ref().map(|r| r.hub.clone()),
+                )
+            }),
             blueprints,
             sandboxes,
             reminders,
@@ -530,6 +538,7 @@ fn default_test_config() -> Config {
         blueprints: crate::config::BlueprintsConfig::default(),
         scheduler: crate::config::SchedulerConfig::default(),
         monitors: crate::config::MonitorsConfig::default(),
+        specs: crate::config::SpecsConfig::default(),
         consolidation: crate::config::ConsolidationConfig::default(),
         webhooks: crate::config::WebhooksConfig::default(),
         allowed_origins,

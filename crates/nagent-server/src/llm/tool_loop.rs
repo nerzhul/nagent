@@ -576,6 +576,10 @@ pub(crate) struct ToolLoopCtx {
     /// tool (plan 1797899000000 W1 phase 2). `None` when `[sandboxes]`
     /// is off or no auth DB is wired — the tool then fails closed.
     pub chat_worktrees: Option<Arc<dyn nagent_agents::agents::ChatWorktreeSource>>,
+    /// Spec-first-loop document source for the `spec_write` tool
+    /// (plan 1797495944528, HL6). `None` when `[specs]` is off or the
+    /// sandboxes/auth subsystems are off — the tool fails closed.
+    pub specs: Option<Arc<dyn nagent_agents::agents::SpecSource>>,
     /// Plan/Act mode (plan 1797985400000 H4): when true the tool
     /// surface is filtered to `PLAN_MODE_TOOLS` on every round and
     /// dispatch rejects anything outside that set with a tool error.
@@ -642,6 +646,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         sandbox,
         verify_command,
         chat_worktrees,
+        specs,
         plan_mode,
         checkpoint_root,
         tool_debug_log,
@@ -1600,6 +1605,10 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             // can create / list / remove the session's worktree
             // through the server-side service.
             ctx.set_chat_worktrees(chat_worktrees.clone());
+            // Plan 1797495944528 (HL6): attach the spec-first-loop
+            // source (if wired) so `spec_write` writes the session's
+            // spec document through the server-side service.
+            ctx.set_specs(specs.clone());
             ctx
         };
         // Phase A output: one classified entry per call up to (and

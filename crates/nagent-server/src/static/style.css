@@ -1801,7 +1801,8 @@ select, input[type="checkbox"] {
   position: relative;
 }
 
-.chat-todo-btn-badge {
+.chat-todo-btn-badge,
+.chat-specs-btn-badge {
   position: absolute;
   top: -5px;
   right: -7px;
@@ -1818,7 +1819,8 @@ select, input[type="checkbox"] {
   pointer-events: none;
 }
 
-.chat-todo-btn-badge[hidden] {
+.chat-todo-btn-badge[hidden],
+.chat-specs-btn-badge[hidden] {
   display: none;
 }
 
@@ -1862,12 +1864,14 @@ select, input[type="checkbox"] {
   line-height: 1.35;
 }
 
-.chat-todo-anchor {
+.chat-todo-anchor,
+.chat-specs-anchor {
   position: relative;
   display: inline-flex;
 }
 
-.chat-todo-pop {
+.chat-todo-pop,
+.chat-specs-pop {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
@@ -1879,6 +1883,145 @@ select, input[type="checkbox"] {
   border-radius: 12px;
   background: var(--bg-elev);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.chat-specs-pop-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.chat-specs-pop-title {
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.chat-specs-pop-stage {
+  margin-left: auto;
+  font-size: 0.72rem;
+  opacity: 0.8;
+}
+
+.chat-specs-pop-stage.is-gate {
+  color: var(--accent, #4f8cff);
+  font-weight: 600;
+  opacity: 1;
+}
+
+.chat-specs-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.chat-specs-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.4rem;
+  border-radius: 8px;
+  font-size: 0.82rem;
+}
+
+.chat-specs-item:hover {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.chat-specs-item.is-empty {
+  opacity: 0.7;
+  font-style: italic;
+}
+
+.chat-specs-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-specs-stage {
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  opacity: 0.85;
+}
+
+.chat-specs-stage.is-gate {
+  border-color: var(--accent, #4f8cff);
+  color: var(--accent, #4f8cff);
+  font-weight: 600;
+  opacity: 1;
+}
+
+.chat-specs-pop-doc {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.chat-specs-doc-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.chat-specs-back {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 0.78rem;
+  color: var(--accent, #4f8cff);
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.chat-specs-doc-title {
+  font-weight: 600;
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-specs-doc-body {
+  max-height: 18rem;
+  overflow-y: auto;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.7rem;
+}
+
+.chat-specs-doc-error,
+.chat-specs-doc-loading {
+  opacity: 0.75;
+  font-style: italic;
+  margin: 0;
+}
+
+.chat-specs-gate {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
 }
 
 .chat-todo-pop-head {

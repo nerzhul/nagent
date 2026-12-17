@@ -3834,3 +3834,128 @@ mod autonomy {
         assert!(admin.pending(10).await.unwrap().is_empty());
     }
 }
+
+/// Specs repository (plan 1797495944528, HL6, migration 0048): CRUD,
+/// per-user scoping and the compare-and-set stage transitions the
+/// human gates and the `spec_write` tool run through.
+mod specs_repo {
+    use super::*;
+    use crate::types::NewSpec;
+
+    async fn mkuser(db: &crate::Db, email: &str) -> Uuid {
+        db.admin()
+            .users
+            .create(email, "U", "local", Some(b"h"))
+            .await
+            .unwrap()
+    }
+
+    fn new_spec(title: &str) -> NewSpec {
+        NewSpec {
+            id: Uuid::new_v4(),
+            session_id: None,
+            sandbox_id: None,
+            title: title.to_string(),
+            intake: "add CSV export".to_string(),
+            stage: "spec_draft".to_string(),
+            spec_path: ".nagent/specs/x.md".to_string(),
+        }
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn crud_scoping_and_cas_transitions() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let bob = mkuser(&db, "bob@example.com").await;
+        let scoped = db.for_user(alice).specs();
+
+        let row = scoped.create(new_spec("CSV export")).await.unwrap();
+        assert_eq!(row.stage, "spec_draft");
+        assert_eq!(scoped.count().await.unwrap(), 1);
+        assert_eq!(
+            scoped.get_by_id(row.id).await.unwrap().unwrap().title,
+            "CSV export"
+        );
+        assert_eq!(scoped.list().await.unwrap().len(), 1);
+
+        // CAS: applies only from the expected stage.
+        assert!(
+            scoped
+                .transition(row.id, &["spec_draft"], "spec_review")
+                .await
+                .unwrap()
+        );
+        // …and not again from a stale `from`.
+        assert!(
+            !scoped
+                .transition(row.id, &["spec_draft"], "plan_draft")
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            scoped.get_by_id(row.id).await.unwrap().unwrap().stage,
+            "spec_review"
+        );
+        // Empty `from` fails closed.
+        assert!(!scoped.transition(row.id, &[], "tasked").await.unwrap());
+
+        // Per-user scoping: bob sees nothing, and his delete cannot
+        // touch alice's row.
+        let bob_scoped = db.for_user(bob).specs();
+        assert!(bob_scoped.list().await.unwrap().is_empty());
+        assert!(bob_scoped.get_by_id(row.id).await.unwrap().is_none());
+        assert_eq!(bob_scoped.delete(row.id).await.unwrap(), 0);
+        assert_eq!(scoped.delete(row.id).await.unwrap(), 1);
+        assert!(scoped.get_by_id(row.id).await.unwrap().is_none());
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn list_for_session_filters() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let session_a = Uuid::new_v4();
+        // The `session_id` FK is enforced — bind a real session first.
+        db.for_user(alice)
+            .chat_sessions()
+            .bind(session_a)
+            .await
+            .unwrap();
+        let scoped = db.for_user(alice).specs();
+
+        let mut first = new_spec("a");
+        first.session_id = Some(session_a);
+        scoped.create(first).await.unwrap();
+        scoped.create(new_spec("b")).await.unwrap();
+
+        assert_eq!(scoped.list_for_session(session_a).await.unwrap().len(), 1);
+        assert_eq!(scoped.list().await.unwrap().len(), 2);
+
+        // Deleting the session keeps the spec row (SET NULL) — the
+        // lifecycle record + gate audit outlive the worktree.
+        assert_eq!(
+            db.for_user(alice)
+                .chat_sessions()
+                .delete(&session_a.to_string())
+                .await
+                .unwrap(),
+            1
+        );
+        let after = scoped
+            .get_by_id(
+                scoped
+                    .list()
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .find(|s| s.title == "a")
+                    .unwrap()
+                    .id,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(after.session_id.is_none());
+    }
+}

@@ -188,7 +188,29 @@ pub async fn chat_completions(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     if plan_mode {
-        inject_plan_mode_block(&mut forward_body, crate::llm::prompt::PLAN_MODE_TOOLS);
+        // Plan 1797495944528 (HL6): the read-only surface named in the
+        // block is the INTERSECTION of the static plan-mode set and the
+        // registered agents (an unregistered `spec_write` must not be
+        // dangled to the model), and the spec-first routing only fires
+        // when the loop is actually available — tool registered AND
+        // its source wired.
+        let registered: Vec<String> = agents
+            .0
+            .as_ref()
+            .map(|arc| {
+                arc.iter()
+                    .into_iter()
+                    .map(|a| a.name().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let surface: Vec<&str> = crate::llm::prompt::PLAN_MODE_TOOLS
+            .iter()
+            .copied()
+            .filter(|t| registered.iter().any(|r| r.as_str() == *t))
+            .collect();
+        let spec_first = app.specs.is_some() && registered.iter().any(|r| r == "spec_write");
+        inject_plan_mode_block(&mut forward_body, &surface, spec_first);
     }
 
     // Prepend the admin-configured system prompt (env `LLM_SYSTEM_PROMPT`
@@ -405,6 +427,16 @@ pub async fn chat_completions(
             )),
             _ => None,
         };
+    // Plan 1797495944528 (HL6): the spec-first-loop source for the
+    // `spec_write` tool. Wired when `[specs]` is on (the state already
+    // carries the store + sandboxes + hub); the service resolves the
+    // session's worktree from the session binding, so the LLM never
+    // sends a path, a sandbox id or a stage.
+    let spec_source: Option<std::sync::Arc<dyn nagent_agents::agents::SpecSource>> =
+        app.specs.as_ref().map(|sp| {
+            std::sync::Arc::new(crate::specs::source::SpecWriteService::new(sp.clone()))
+                as std::sync::Arc<dyn nagent_agents::agents::SpecSource>
+        });
     // Wire the per-user credential resolver into the tool loop
     // so agents that read `ctx.secret(...)` (currently
     // `caldav_list_events` / `caldav_get_event` /
@@ -695,6 +727,9 @@ pub async fn chat_completions(
             // Plan 1797899000000 W1 phase 2: chat-session worktree
             // lifecycle for the `local_git_worktree` tool.
             chat_worktrees,
+            // Plan 1797495944528 (HL6): spec-first-loop source for
+            // the `spec_write` tool.
+            specs: spec_source,
             // Plan/Act mode (plan 1797985400000 H4).
             plan_mode,
             // Plan 1797985400000 H3: chat worktree root to checkpoint.

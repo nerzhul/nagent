@@ -3169,3 +3169,57 @@ async fn tasks_view_carries_webhook_and_monitor_sandboxes() {
         );
     }
 }
+
+/// The chat carries the spec-first-loop UI (plan 1797495944528, HL6):
+/// the header button + popover, the `spec_stage` push branch (gate
+/// notification + Plan-mode re-assert) and the specs module driving
+/// `/api/specs*` with the human gate actions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_carries_the_spec_first_loop_ui() {
+    let base = serve_once().await;
+    let html = reqwest::get(format!("{base}/"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("id=\"chat-specs-btn\"") && html.contains("id=\"chat-specs-pop\""),
+        "index.html lost the specs header button / popover; the spec-first loop is unreachable from the chat"
+    );
+    assert!(
+        html.contains("/static/chat/specs.js"),
+        "index.html no longer loads the specs module"
+    );
+
+    let js = reqwest::get(format!("{base}/static/chat/specs.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for needle in [
+        "/api/specs?session_id=",
+        "/decide",
+        "/document",
+        "async function approveAndContinue(",
+        "Approve & start implementation",
+        "setPlanMode(true)",
+    ] {
+        assert!(
+            js.contains(needle),
+            "chat/specs.js lost `{needle}`; the spec gate no longer drives the loop"
+        );
+    }
+
+    let activity = reqwest::get(format!("{base}/static/chat/activity.js"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        activity.contains("spec_stage") && activity.contains("handleSpecStage"),
+        "chat/activity.js lost the `spec_stage` push branch; gates no longer notify or re-assert Plan mode"
+    );
+}
