@@ -211,12 +211,6 @@ in-session search merges into X1 phase 3.)
 
 ### 3.5 Proactive assistant + trust additions — proposed 2026-12 architecture review
 
-- **L3 — mail/calendar triage as drafts only** (M):
-  `email_draft_reply` returns a draft, never sends (`email_send` stays
-  pinned always-ask); `caldav_suggest_slots` proposes, writes only on
-  confirm. Proactive without autonomous side effects. Detailed plan:
-  `.kilo/plans/1797600000000-p2-7-mail-calendar-triage-drafts.md`
-  (2026-12-18).
 - **PM3 fragment — reflect over PM2 session digests** (P2-9): PM2
   landed 2026-12-18 and session digests exist; the reflection /
   adjudication pass over them is still deferred (personal-only
@@ -309,7 +303,6 @@ item IDs stay stable for cross-references; the operative order is
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
 | **P2-5** | Descriptor policy stage 2: `requires_confirmation` descriptor-driven (§4.3) | §4 | Reviewable security policy, continued | S–M |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
-| **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) — detailed plan: `.kilo/plans/1797600000000-p2-7-mail-calendar-triage-drafts.md` (2026-12-18) | B | Proactive triage without autonomous sends | M |
 | **P2-8** | HL11 factory board: graph + kanban over factory tasks — lanes, DAG deps, derived status, gates + autonomy badges (§2.8) | A | Operator console for pillar A; subsumes the HL5 run list | M |
 | **P2-9** | X11 user profile + the PM3 digest-reflection fragment (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
 | **P2-10** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
@@ -443,7 +436,7 @@ git history:
 | `1797532119304` per-provider-wire-rules-mistral | §1 backend layer (per-provider wire modules, discovered capabilities registry, model picker reasoning submenus) | landed (`2ea126c`, `ceed996`, `38b5f59`, `06fc54c` + P5/P6); file pruned to pointer index; resolves §7-8, informs §7-9 |
 | `1797581935009` p1-7-tool-arg-validation | §5 P1-7 (server-side tool-arg validation before dispatch) | landed `34a9a95` — file pruned to pointer index; code + `docs/architecture/tool-loading.md` are the record |
 | `1797586592010` pm2-digests-x5-memory-browser | §2.2 / P2-3 (removed — landed) | deleted 2026-12-18 — implemented (phases 1–5, `1b13fcf`); recoverable from the git history |
-| `1797600000000` p2-7-mail-calendar-triage-drafts | §3.5 L3 / P2-7 | dedicated plan — open (proposed 2026-12-18) |
+| `1797600000000` p2-7-mail-calendar-triage-drafts | §3.5 L3 / P2-7 (removed — landed) | deleted 2026-12-18 — implemented (`7d3a0db`); recoverable from the git history |
 
 **H-numbering crosswalk** (the collision between the two older plans):
 
