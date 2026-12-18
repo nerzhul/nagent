@@ -232,7 +232,7 @@ pub(crate) mod postgres {
                         sandbox_write, sandbox_exec, subtask_model, updated_at \
                  FROM user_preferences WHERE user_id = $1",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             let Some(r) = row else {
@@ -257,8 +257,8 @@ pub(crate) mod postgres {
                     .try_get::<Option<String>, _>("additional_instructions")?,
                 temperature: r.try_get::<Option<f32>, _>("temperature")?,
                 memory_enabled: row_to_bool(&r, "memory_enabled")?,
-                sandbox_write: r.try_get::<Option<bool>, _>("sandbox_write")?,
-                sandbox_exec: r.try_get::<Option<bool>, _>("sandbox_exec")?,
+                sandbox_write: opt_row_to_bool(&r, "sandbox_write")?,
+                sandbox_exec: opt_row_to_bool(&r, "sandbox_exec")?,
                 subtask_model: r.try_get::<Option<String>, _>("subtask_model")?,
                 updated_at: parse_rfc3339(&r.try_get::<String, _>("updated_at")?),
             })
@@ -274,7 +274,7 @@ pub(crate) mod postgres {
                     (user_id, share_location_enabled, share_timezone_enabled, \
                      reply_language, additional_instructions, temperature, \
                      memory_enabled, sandbox_write, sandbox_exec, subtask_model, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
                  ON CONFLICT (user_id) DO UPDATE SET \
                      share_location_enabled = EXCLUDED.share_location_enabled, \
                      share_timezone_enabled = EXCLUDED.share_timezone_enabled, \
@@ -285,18 +285,19 @@ pub(crate) mod postgres {
                      sandbox_write = EXCLUDED.sandbox_write, \
                      sandbox_exec = EXCLUDED.sandbox_exec, \
                      subtask_model = EXCLUDED.subtask_model, \
-                     updated_at = CURRENT_TIMESTAMP",
+                     updated_at = EXCLUDED.updated_at",
             )
-            .bind(user_id)
-            .bind(update.share_location_enabled)
-            .bind(update.share_timezone_enabled)
+            .bind(user_id.to_string())
+            .bind(if update.share_location_enabled { 1i64 } else { 0i64 })
+            .bind(if update.share_timezone_enabled { 1i64 } else { 0i64 })
             .bind(update.reply_language.clone())
             .bind(update.additional_instructions.clone())
             .bind(update.temperature)
-            .bind(update.memory_enabled)
-            .bind(update.sandbox_write)
-            .bind(update.sandbox_exec)
+            .bind(if update.memory_enabled { 1i64 } else { 0i64 })
+            .bind(update.sandbox_write.map(|b| if b { 1i64 } else { 0i64 }))
+            .bind(update.sandbox_exec.map(|b| if b { 1i64 } else { 0i64 }))
             .bind(update.subtask_model.clone())
+            .bind(Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await?;
             self.get(user_id).await
@@ -304,8 +305,12 @@ pub(crate) mod postgres {
     }
 
     fn row_to_bool(row: &sqlx::postgres::PgRow, col: &str) -> Result<bool, Error> {
-        let n: i64 = row.try_get(col)?;
+        let n: i32 = row.try_get(col)?;
         Ok(n != 0)
+    }
+
+    fn opt_row_to_bool(row: &sqlx::postgres::PgRow, col: &str) -> Result<Option<bool>, Error> {
+        Ok(row.try_get::<Option<i32>, _>(col)?.map(|n| n != 0))
     }
 
     fn parse_rfc3339(s: &str) -> DateTime<Utc> {

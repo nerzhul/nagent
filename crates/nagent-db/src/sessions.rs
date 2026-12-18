@@ -312,7 +312,7 @@ pub(crate) mod postgres {
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(&token_hash[..])
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(&csrf)
             .bind(now.to_rfc3339())
             .bind(expires_at.to_rfc3339())
@@ -400,7 +400,7 @@ pub(crate) mod postgres {
 
         pub async fn delete_for_user(&self, user_id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-                .bind(user_id)
+                .bind(user_id.to_string())
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())
@@ -408,7 +408,7 @@ pub(crate) mod postgres {
 
         pub async fn count_for_user(&self, user_id: Uuid) -> Result<u64, Error> {
             let row = sqlx::query("SELECT COUNT(*)::bigint AS n FROM sessions WHERE user_id = $1")
-                .bind(user_id)
+                .bind(user_id.to_string())
                 .fetch_one(&self.pool)
                 .await?;
             let n: i64 = row.try_get("n")?;

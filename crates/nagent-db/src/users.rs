@@ -299,7 +299,7 @@ pub(crate) mod postgres {
                         created_at::text AS created_at \
                  FROM users WHERE id = $1 AND disabled_at IS NULL",
             )
-            .bind(id)
+            .bind(id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             Ok(row.map(row_to_user))
@@ -330,7 +330,7 @@ pub(crate) mod postgres {
                 "INSERT INTO users (id, email, display_name, provider, password_hash) \
                  VALUES ($1, $2, $3, $4, $5)",
             )
-            .bind(id)
+            .bind(id.to_string())
             .bind(&normalised)
             .bind(display_name)
             .bind(provider)
@@ -353,7 +353,7 @@ pub(crate) mod postgres {
         ) -> Result<u64, Error> {
             let res = sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
                 .bind(password_hash)
-                .bind(user_id)
+                .bind(user_id.to_string())
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())
@@ -361,7 +361,7 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM users WHERE id = $1")
-                .bind(user_id)
+                .bind(user_id.to_string())
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())

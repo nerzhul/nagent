@@ -236,8 +236,8 @@ pub(crate) mod postgres {
                 "INSERT INTO passkeys (id, user_id, credential_id, public_key, counter, transports, aaguid, created_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
-            .bind(record.id)
-            .bind(record.user_id)
+            .bind(record.id.to_string())
+            .bind(record.user_id.to_string())
             .bind(&record.credential_id)
             .bind(&record.public_key)
             .bind(record.counter as i64)
@@ -283,7 +283,7 @@ pub(crate) mod postgres {
             sqlx::query("UPDATE passkeys SET counter = $1, last_used_at = $2 WHERE id = $3")
                 .bind(new_counter as i64)
                 .bind(Utc::now().to_rfc3339())
-                .bind(passkey_id)
+                .bind(passkey_id.to_string())
                 .execute(&self.pool)
                 .await?;
             Ok(())
@@ -294,7 +294,7 @@ pub(crate) mod postgres {
                 "SELECT id, user_id::text AS user_id, credential_id, public_key, counter, transports \
                  FROM passkeys WHERE user_id = $1 ORDER BY created_at ASC",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter()
@@ -315,7 +315,7 @@ pub(crate) mod postgres {
 
         pub async fn delete_for_user(&self, user_id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM passkeys WHERE user_id = $1")
-                .bind(user_id)
+                .bind(user_id.to_string())
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())

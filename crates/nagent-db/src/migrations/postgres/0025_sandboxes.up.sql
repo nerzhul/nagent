@@ -41,5 +41,5 @@ ALTER TABLE tasks ADD COLUMN sandbox_id TEXT NULL REFERENCES sandboxes(id) ON DE
 -- Per-user capability knobs, consulted only when the operator has
 -- NOT locked them in `[sandboxes].write_enabled` / `exec_enabled`
 -- (global lock wins when set). NULL = user has no opinion.
-ALTER TABLE user_preferences ADD COLUMN sandbox_write BOOLEAN NULL;
-ALTER TABLE user_preferences ADD COLUMN sandbox_exec BOOLEAN NULL;
+ALTER TABLE user_preferences ADD COLUMN sandbox_write INTEGER NULL;
+ALTER TABLE user_preferences ADD COLUMN sandbox_exec INTEGER NULL;
