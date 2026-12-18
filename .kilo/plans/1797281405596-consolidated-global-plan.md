@@ -6,37 +6,18 @@ in §8. Deduplication ran on 2026-12-14 per operator instruction:
 fully absorbed plans were deleted, the others reduced to annexes
 (dispositions in §8); originals remain recoverable from the git
 history. Backlog-only convention applies — landed items are deleted
-from the plans entirely. Landed-item pruning ran again on
-2026-12-16: bridge removal (`1797412900000`) deleted — implemented;
-§4.3 / P2-5 reduced to the remaining quick wins (S–M). Same day,
-typed ports landed (`204eede` + `9ea4349`): the §2.5 plan
-(`1797432465368`) is deleted, §2.5 itself removed (canonical record:
-`docs/blueprints.md` « Typed ports »), and the §2.4 skill-ref landed —
-section numbering below is kept stable for cross-references (§2.4 /
-§2.5 are intentional gaps). The dev loop (P0-1: HL1 + HL2 scoped
-grants + the `[blueprints]` skill ref) landed 2026-12-16 as well: the
-P0-1 row is deleted, §2.3 reduced to HL3–HL5, and the per-task
-`auto_create_draft_pr` toggle is rejected by the operator (PR creation
-stays a human-gated blueprint output node; §7-6 records the decision).
-Still 2026-12-16: P1-2 landed (HL3 run observability + HL5 checkpoint
-UI) — the P1-2 row is deleted and §2.3 reduced to HL4; and PM3 (memory
-consolidation core) landed — §3.5's PM3 is reduced to its remaining
-PM2-digest-reflection fragment and the P2-9 row to X11 + that fragment.
-Also 2026-12-17: the P2-5 quick wins landed (dead-code removal,
-katex/highlight lazy-load, descriptor-policy stage 1) and the db-marker
-question (§7-3) is resolved keep-status-quo — §4.3 / P2-5 now holds
-only the `requires_confirmation` descriptor stage 2.
+from the plans entirely.
 
-Review pass 2026-12-17 (§9): all seven `.kilo/plans` files re-read
-against the code. The per-provider wire-rules plan (`1797532119304`)
-landed (`38b5f59` + `06fc54c`) and joins the §8 crosswalk; §7-8 and
-§7-9 are resolved (§9.3). Per operator directive the §5 backlog is
-re-weighted for the operator persona — **an autonomous dev harness
-guided daily by a senior software engineer + SRE assistant**:
-machine-checked quality gates, blast-radius control and
-observability/auditability of autonomous runs first; consumer-assistant
-breadth last. Item IDs stay stable for cross-references; the operative
-order is §9.2.
+Section numbering below is kept stable for cross-references (§2.4 /
+§2.5 / §2.6 are intentional gaps).
+
+Review pass 2026-12-17 (§9): all plans re-read against the code. Per
+operator directive the §5 backlog is re-weighted for the operator
+persona — **an autonomous dev harness guided daily by a senior
+software engineer + SRE assistant**: machine-checked quality gates,
+blast-radius control and observability/auditability of autonomous runs
+first; consumer-assistant breadth last. Item IDs stay stable for
+cross-references; the operative order is §9.2.
 
 **Prioritization directive (operator, 2026-12-14):** the plan is
 ordered around the two product pillars — **(A) the AI dev harness** on
@@ -103,56 +84,19 @@ worktree conflicts).
 
 ### 2.3 Harness product loop (roadmap §5; IDs renamed HL to avoid the H-collision — see §8 crosswalk)
 
-HL1 (intake → draft-PR loop: PR creation is the human-gated
-`github_create_pr` output node of the graph, `draft: true` hardcoded —
-the per-task `auto_create_draft_pr` toggle **rejected by the operator
-2026-12-16**, autonomy over the step comes later through the HL2
-scoped-grant machinery, never a task flag), HL2 (headless safety
-rails + the HL2 scoped-grant machinery — dormant in v1: no product
-surface creates scoped grants yet; the schedule autonomy levels (l3)
-and the factory board HL11 wire into), HL3 (run observability: run ids
-in the lifecycle logs, `/metrics`, the per-run CI link surfaced in the
-run view) and HL5 (checkpoint UI: run list, test output, one-click
-approve, diff preview in the run view) **all landed 2026-12-16** — the
-canonical record is `docs/blueprints.md` + `docs/architecture.md`.
 What remains of the loop:
 
 - **HL4 — eval suite through the product API** (M–L):
   `harness/bench/*.json` fixtures + metrics; fixtures carry no real
   data. Scope (product API only vs in-repo bench tasks): §7-7.
 
-### 2.6 Autonomy extension (roadmap §3.3)
+### 2.7 Harness autonomy additions (HL7–HL10) — proposed 2026-12 architecture review
 
-**Landed 2026-12-17** (dedicated plan `1797490828000-autonomy-triggers.md`
-deleted after implementation — recoverable from git history): the
-webhook→runs drain + `webhook_bindings`, the polling monitors
-(`github_prs` kind) and the settings-export completeness all shipped.
-See `docs/webhooks.md` « Draining into runs » and `docs/monitors.md`.
-
-1. Drain `webhook_events` into runs (event-driven review; the receiver
-   only enqueues today).
-2. Polling monitors with persisted cursors (nearly free thanks to the
-   GitHub L2 ETag cache).
-3. Schedules into the settings export (today only
-   preferences/integrations/blueprints/tasks are covered).
-
-### 2.7 Harness autonomy additions (HL6–HL10) — proposed 2026-12 architecture review
-
-- **HL6 — spec-first loop** (M–L). **Landed 2026-12-17** (dedicated
-  plan `1797495944528-hl6-spec-first-loop.md` deleted after
-  implementation — the living reference is `docs/specs.md`): intake
-  produces a spec document in the attached sandbox
-  (`.nagent/specs/<id>.md`, versioned with the repo), then plan →
-  tasks; each transition is a human gate and the chat auto-switches to
-  Plan mode (H4) at each step. The session worktree is bootstrapped on
-  the first write (Plan mode cannot run the Act-mode
-  `local_git_worktree`), and the Plan-mode block routes feature work
-  through the loop.
 - **HL7 — self-review before draft PR** (M). An automatic review pass
   over the run's diff: doc-sync check (AGENTS.md §5), tests + lint via
   the H7 `verify_command`, findings appended to the PR draft
   description; the PR stays draft and human-approved (HL1).
-- **HL8 — post-merge watcher** (S–M). Drain the merge webhook (§2.6),
+- **HL8 — post-merge watcher** (S–M). Drain the merge webhook,
   watch the head CI (pure pass-through, like the run CI summary); on
   failure open an issue "revert?" — never an automatic revert.
 - **HL9 — parallel attempts** (M). N worktrees per session
@@ -283,12 +227,8 @@ in-session search merges into X1 phase 3.)
   `email_draft_reply` returns a draft, never sends (`email_send` stays
   pinned always-ask); `caldav_suggest_slots` proposes, writes only on
   confirm. Proactive without autonomous side effects.
-- **PM3 fragment — reflect over PM2 session digests**: the
-  consolidation core (semantic dedup, LLM contradiction adjudication,
-  confidence decay) **landed 2026-12-16** as the opt-in
-  `[consolidation]` job (fail-closed; `docs/architecture.md`); this
-  digest-reflection piece remains, blocked on PM2 (§2.2, not
-  implemented — there are no digests to reflect over yet).
+- **PM3 fragment — reflect over PM2 session digests**: blocked on
+  PM2 (§2.2 — there are no digests to reflect over yet).
 - **X11 — user profile** (S–M): an editable persona (language,
   verbosity, style, working hours) injected into the system prompt and
   feeding the A3 presets.
@@ -347,23 +287,6 @@ contract and `tests/static_assets.rs` are untouched.
 
 ### 4.3 Maintainability bundle (medium)
 
-Landed 2026-12-17 (P2-5 quick wins; §4.3 reduced to the remaining
-fragment per the backlog convention): the
-dead-code removal (28 `#[allow(dead_code)]` sites → 2, both carrying
-explicit justification comments; the two session-scoped in-memory
-stores — `PermissionStore` / `DiscoveredTools` — now clear through
-the chat-session delete cascade instead of retaining dead entries),
-the katex/highlight lazy-load (`static/vendor-lazy.js` fetches each
-vendor on the first rendered content that needs it — math
-delimiters / code blocks — and the render paths re-decorate once the
-load settles; the eager `<script>`/`<link>` tags are gone from
-`index.html`), and descriptor policy stage 1 (`untrusted_output` is
-declared on the `agent_descriptor!` registration — `untrusted: false`
-arm — the trait impl reads `Self::DESCRIPTOR.untrusted_output`, and
-`descriptor_table_tests` locks declaration vs enforcement for every
-table agent; the manually-pushed agents keep their hand-written
-impls).
-
 Remaining: descriptor policy stage 2 — `requires_confirmation`
 descriptor-driven (declarative baseline on the descriptor; the
 argument-aware gates — `web_fetch`, `local_exec`, the GitHub account
@@ -389,16 +312,15 @@ item IDs stay stable for cross-references; the operative order is
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
 | **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
-| **P1-7** | Server-side tool-arg validation against `parameters_schema` before dispatch (§1.3) | §1 | Anti-hallucinated args; generalizes the MCP `sanitize_args` pattern to every agent | S–M |
 | **P2-1** | Chat UX depth bundle: X2, X8, X9, A3, A6, C2, C4 (§3.1) | B | Depth in the main panels, S each | S×7 |
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
 | **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
-| **P2-5** | Descriptor policy stage 2: `requires_confirmation` descriptor-driven (§4.3 — dead-code / katex-lazy / db-markers landed 2026-12-17) | §4 | Reviewable security policy, continued | S–M |
+| **P2-5** | Descriptor policy stage 2: `requires_confirmation` descriptor-driven (§4.3) | §4 | Reviewable security policy, continued | S–M |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
 | **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
 | **P2-8** | HL11 factory board: graph + kanban over factory tasks — lanes, DAG deps, derived status, gates + autonomy badges (§2.8) | A | Operator console for pillar A; subsumes the HL5 run list | M |
-| **P2-9** | X11 user profile + the PM3 digest-reflection fragment (§3.5; the PM3 consolidation core landed 2026-12-16) | B | Long-horizon memory that stays coherent + personalization | S–M |
+| **P2-9** | X11 user profile + the PM3 digest-reflection fragment (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
 | **P2-10** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
 | **P3-1** | HL4 eval suite through the product API | A | Measure the harness end-to-end | M–L |
 | **P3-2** | H6 heavy bets: browser automation / semantic index (§2.1) | A | Flagged — operator picks (§7) | L |
@@ -407,25 +329,14 @@ item IDs stay stable for cross-references; the operative order is
 
 ### 5.1 Focus order
 
-P0-1 (the dev loop: intake → draft PR behind human checkpoints + the
-HL2 scoped-grant machinery) and P1-2 (HL3 run observability + HL5
-checkpoint UI) landed 2026-12-16, and P1-4 (webhook→runs drain +
-polling monitors + settings-export completeness, §2.6) and P1-6 (HL6
-spec-first loop, §2.7) landed 2026-12-17 — the focus order starts at
-P1-5.
+The operative sequence is §9.2: P2-6 (HL7+HL8), then X12 (audit
+center), then P1-5 reframed (provider cascade/failover first).
 
-The frontend TS migration (P2-4 / P3-4, §4.2) stays where it is: its
-reliability payoff is concentrated in **phase 0** (the `ui:check` CI
-gate) + **phase 3** (the wire-contract `types.ts`), *not* in converting
-all 89 legacy JS files, so it is not worth promoting ahead of the
-pillars. See the chiffrage in the operator thread.
-
-P1-5 (privacy tiers) is the trust foundation for the P2 autonomy
-items (L3): schedule it inside P1, not after. **2026-12-17 review
-(§9.2) supersedes this focus order**: the operative sequence starts
-at P1-7 (tool-arg validation), then P2-6 (HL7+HL8), then X12 (audit
-center, split out of P2-10), then P1-5 reframed (provider
-cascade/failover first).
+The frontend TS migration (P2-4 / P3-4, §4.2) stays narrowed to
+**phase 0** (the `ui:check` CI gate) + **phase 3** (the wire-contract
+`types.ts`), *not* in converting all 89 legacy JS files, so it is not
+worth promoting ahead of the pillars. See the chiffrage in the
+operator thread.
 
 Out of scope by operator decision (2026-12-21): repo DX — Makefile
 dev-loop targets, CI gates (beyond the ones above), devcontainer,
@@ -571,7 +482,8 @@ git history:
 | `1797437121000` factory-board-run-graph | §2.8 (HL11) / P2-8 | dedicated plan — open (proposed 2026-12-16, operator ranking pending) |
 | `1797490828000` autonomy-triggers | §2.6 / P1-4 | deleted 2026-12-17 — implemented (webhook→runs drain + `webhook_bindings`, polling monitors, settings-export completeness); recoverable from git history |
 | `1797495944528` hl6-spec-first-loop | §2.7 / P1-6 | deleted 2026-12-17 — implemented (spec-first loop with human gates, worktree bootstrap, Plan-mode routing); see `docs/specs.md` |
-| `1797532119304` per-provider-wire-rules-mistral | §1 backend layer (per-provider wire modules, discovered capabilities registry, model picker reasoning submenus) | landed 2026-12-17 (`38b5f59` + `06fc54c`); file kept as the phase record; resolves §7-8, informs §7-9 |
+| `1797532119304` per-provider-wire-rules-mistral | §1 backend layer (per-provider wire modules, discovered capabilities registry, model picker reasoning submenus) | landed (`2ea126c`, `ceed996`, `38b5f59`, `06fc54c` + P5/P6); file pruned to pointer index; resolves §7-8, informs §7-9 |
+| `1797581935009` p1-7-tool-arg-validation | §5 P1-7 (server-side tool-arg validation before dispatch) | landed `34a9a95` — file pruned to pointer index; code + `docs/architecture/tool-loading.md` are the record |
 | (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
 
 **H-numbering crosswalk** (the collision between the two older plans):
@@ -589,11 +501,11 @@ items as H1–H7 to keep the two families unambiguous.
 
 ## 9. Review 2026-12-17 — all-plans pass + persona re-weighting
 
-### 9.1 Per-plan review (all seven `.kilo/plans` files re-read against the code)
+### 9.1 Per-plan review (all eight `.kilo/plans` files re-read against the code)
 
 | Plan | Status verified against the code | Finding / action |
 | --- | --- | --- |
-| `1797281405596` consolidated global (this file) | living record | crosswalk missed `1797532119304`; §7-8/§7-9 now resolved; backlog re-weighted (§9.2) |
+| `1797281405596` consolidated global (this file) | living record | crosswalk complete; §7-8/§7-9 resolved; backlog re-weighted (§9.2) |
 | `1797532119304` per-provider wire rules | **landed** 2026-12-17 (`38b5f59` + `06fc54c`): per-provider wire modules, discovered capabilities registry (in-memory TTL), typed 3051 error, model picker reasoning submenus | added to §8; resolves §7-8, informs §7-9 |
 | `1797412478194` privacy tiers + provider cascade | open; greenfield verified (no `data_class` / `privacy_mode` anywhere in `crates/`) | P1-5; reframed in §9.2 (cascade/failover first) |
 | `1797437121000` factory board (HL11) | open, not implemented | §9.2: defer-or-slim recommendation for a solo operator |
@@ -601,10 +513,9 @@ items as H1–H7 to keep the two families unambiguous.
 | `1796633920624` frontend Vue/TS | annex, consistent with §4.2 | §9.2: narrow to phase 0 + phase 3 |
 | `1797361165554` H2 at-mention | pruned record, consistent with §2.1 | no action |
 
-Also verified still open: **P1-7** tool-arg validation (`parameters_schema`
-is only surfaced to tool search today, never enforced before dispatch);
-**HL2 scoped grants** exist as DB types + blueprint routes but no product
-surface creates them yet (status line in §2.3 stays accurate).
+Also verified still open: **HL2 scoped grants** exist as DB types +
+blueprint routes but no product surface creates them yet (status line
+in §2.3 stays accurate).
 
 ### 9.2 Persona re-weighting (operator directive 2026-12-17)
 
@@ -619,47 +530,44 @@ multi-operator orchestration consoles.
 Revised operative order (IDs stable — the §5 table keeps the
 2026-12-14 ranking for the record; this list is the working order):
 
-1. **P1-7 — server-side tool-arg validation** against
-   `parameters_schema` before dispatch. Anti-hallucinated args is
-   blast-radius control on every autonomous run; verified still open.
-2. **P2-6 — HL7 self-review before draft PR + HL8 post-merge
+1. **P2-6 — HL7 self-review before draft PR + HL8 post-merge
    watcher.** The daily senior-reviewer workflow, machine-checked
    (doc-sync, tests, lint via `verify_command`); never auto-revert.
-3. **X12 — unified audit center** (split out of P2-10). "Why did the
+2. **X12 — unified audit center** (split out of P2-10). "Why did the
    agent do that" over runs, approvals, `auth_events`,
    `webhook_events`; read-only observability (AGENTS.md §9). Pure SRE
    value.
-4. **P1-5 — privacy tiers, reframed.** For a single-operator instance
+3. **P1-5 — privacy tiers, reframed.** For a single-operator instance
    the strict default matters less than the plan assumed; the
    SRE-valued part is the **provider cascade (health checks +
    failover)**. Recommendation: split the dedicated plan — cascade /
    failover first, `data_class` tagging + `privacy_mode` after;
    default stays `Open` (§7-18 unchanged, operator ratifies).
-5. **P2-1 — chat UX depth, bundle split.** Promote **X9**
+4. **P2-1 — chat UX depth, bundle split.** Promote **X9**
    (per-session model/temp override + latency/token meter — dev-harness
    observability) and **X2** (read-only agent catalog, cheap); demote
    A3 presets / A6 pins / C2 voice grammar / C4 push-to-talk to
    opportunistic.
-6. **P2-3 — PM2 digests + memory browser.** Cross-session handoff for
+5. **P2-3 — PM2 digests + memory browser.** Cross-session handoff for
    long-running harness work; keep mid.
-7. **P2-4 — frontend TS, narrowed.** Recommendation: **phase 0 (CI
+6. **P2-4 — frontend TS, narrowed.** Recommendation: **phase 0 (CI
    gate) + phase 3 (wire-contract `types.ts`) only**. Typed contracts
    are what keep the daily AI assistant from re-introducing UI
    divergences (cf. the chat/blueprint model-selector drift fixed
    2026-12-17); mass conversion of the 89 legacy JS files stays
    not-worth-it (§5.1 chiffrage unchanged).
-8. **P2-2 — Kokoro TTS.** Keep; benchmark gate + supply-chain pinning
+7. **P2-2 — Kokoro TTS.** Keep; benchmark gate + supply-chain pinning
    unchanged. Mid rank: daily voice user, but a quality jump is not a
    reliability item.
-9. **P2-8 — HL11 factory board: defer or slim.** For a solo operator
+8. **P2-8 — HL11 factory board: defer or slim.** For a solo operator
    the landed HL5 run view + gates already cover the daily loop; the
    graph/kanban/zoom console is multi-operator orchestration UI. If
    picked up, slim to derived-status cards over the existing run list
    first (lanes/DAG/zoom later, if ever).
-10. **P2-5 descriptor stage 2, P2-9 (X11 + PM3 fragment), P2-10
+9. **P2-5 descriptor stage 2, P2-9 (X11 + PM3 fragment), P2-10
     remainder (HL9 parallel attempts, HL10 ecosystem runbooks)** —
     unchanged, mid.
-11. **P3-\* — unchanged except P3-3 breadth**: recommend dropping
+10. **P3-\* — unchanged except P3-3 breadth**: recommend dropping
     maps / Home Assistant / translate from the roadmap (no dev-harness
     value for this persona); keep vision-first (screenshot/diagram
     understanding is dev-relevant) and X6 documents; N8 mobile / PWA
