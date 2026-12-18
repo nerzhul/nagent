@@ -71,6 +71,8 @@ pub async fn get_preferences_handler(
         "additional_instructions": prefs.additional_instructions,
         "temperature": prefs.temperature,
         "memory_enabled": prefs.memory_enabled,
+        "sandbox_write": prefs.sandbox_write,
+        "sandbox_exec": prefs.sandbox_exec,
         "subtask_model": prefs.subtask_model,
         "updated_at": prefs.updated_at.to_rfc3339(),
     }))
@@ -451,6 +453,8 @@ pub async fn export_settings_handler(
             "additional_instructions": prefs.additional_instructions,
             "temperature": prefs.temperature,
             "memory_enabled": prefs.memory_enabled,
+            "sandbox_write": prefs.sandbox_write,
+            "sandbox_exec": prefs.sandbox_exec,
             "subtask_model": prefs.subtask_model,
             "updated_at": prefs.updated_at.to_rfc3339(),
         },

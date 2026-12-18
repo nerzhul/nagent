@@ -21,11 +21,12 @@ const llmDefaults = reactive({
 });
 
 export const llmDefaultsApi = {
-  set(system, temperature) {
+  set(system, temperature, subtaskModel) {
     if (typeof system === "string") llmDefaults.system = system;
     if (typeof temperature === "string" || typeof temperature === "number") {
       llmDefaults.temperature = String(temperature);
     }
+    if (typeof subtaskModel === "string") llmDefaults.subtaskModel = subtaskModel;
   },
   hydrate(system, temperature) {
     if (system && !llmDefaults.system) llmDefaults.system = system;

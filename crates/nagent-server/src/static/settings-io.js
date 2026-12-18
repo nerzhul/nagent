@@ -78,10 +78,16 @@ function downloadPayload(payload, statusEl) {
     `nagent-settings-${stamp}.json`,
   );
   const integrationCount = Object.keys(payload.integrations || {}).length;
+  const autonomyCount = (payload.schedules?.length || 0)
+    + (payload.webhook_bindings?.length || 0)
+    + (payload.monitors?.length || 0);
+  const autonomyNote = autonomyCount > 0
+    ? `, ${payload.schedules?.length || 0} schedule(s), ${payload.webhook_bindings?.length || 0} webhook binding(s), ${payload.monitors?.length || 0} monitor(s)`
+    : "";
   setStatus(
     statusEl,
     `Exported ${Object.keys(payload.localStorage).length} local key(s), preferences, `
-      + `${integrationCount} integration(s), ${payload.blueprints.length} blueprint(s) and ${payload.tasks.length} task(s). `
+      + `${integrationCount} integration(s), ${payload.blueprints.length} blueprint(s), ${payload.tasks.length} task(s)${autonomyNote}. `
       + `The file contains your integration credentials in clear text — keep it safe.`,
   );
 }
@@ -98,6 +104,9 @@ async function handleExportLocalOnly(statusEl) {
       additional_instructions: flags.additional_instructions,
       temperature: flags.temperature,
       memory_enabled: !!flags.memory_enabled,
+      subtask_model: flags.subtask_model,
+      sandbox_write: flags.sandbox_write,
+      sandbox_exec: flags.sandbox_exec,
     },
     integrations: {},
     localStorage: globalThis.localStorage,
@@ -117,7 +126,7 @@ function handleExport(statusEl) {
 function applyPreferencesToDom(p) {
   const sysValue = p.additional_instructions || "";
   const tempValue = p.temperature != null ? String(p.temperature) : "0.8";
-  llmDefaultsApi.set(sysValue, tempValue);
+  llmDefaultsApi.set(sysValue, tempValue, p.subtask_model || "");
   const lang = document.getElementById("chat-reply-language");
   if (lang) {
     const v = p.reply_language || "";
@@ -155,7 +164,12 @@ async function importOneBlueprint(bp) {
 }
 
 async function importOneTask(t) {
-  const body = JSON.stringify({ name: t.name, blueprint: t.blueprint, params: t.params || {} });
+  const body = JSON.stringify({
+    name: t.name,
+    blueprint: t.blueprint,
+    params: t.params || {},
+    require_green_ci: t.require_green_ci === true,
+  });
   let resp = await fetch("/api/tasks", {
     method: "POST",
     credentials: "same-origin",
@@ -181,6 +195,53 @@ async function importOneIntegration(serviceId, fields) {
     body: JSON.stringify({ fields }),
   });
   return resp.ok || resp.status === 204;
+}
+
+async function importOneSchedule(s) {
+  const resp = await fetch(`/api/tasks/${encodeURIComponent(s.task)}/schedule`, {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...csrf() },
+    body: JSON.stringify({
+      cron: s.cron,
+      enabled: s.enabled,
+      autonomy: s.autonomy,
+      report: s.report,
+    }),
+  });
+  return resp.ok;
+}
+
+async function importOneWebhookBinding(b) {
+  const resp = await fetch("/api/webhook-bindings", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...csrf() },
+    body: JSON.stringify({
+      repo: b.repo,
+      event: b.event,
+      task: b.task,
+      enabled: b.enabled,
+    }),
+  });
+  return resp.ok;
+}
+
+async function importOneMonitor(m) {
+  const resp = await fetch("/api/monitors", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...csrf() },
+    body: JSON.stringify({
+      name: m.name,
+      kind: m.kind,
+      repo: m.repo,
+      interval_secs: m.interval_secs,
+      task: m.task,
+      enabled: m.enabled,
+    }),
+  });
+  return resp.ok;
 }
 
 async function handleImportFile(fileInput, statusEl) {
@@ -218,6 +279,8 @@ async function handleImportFile(fileInput, statusEl) {
     p.temperature,
     p.memory_enabled,
     p.subtask_model ?? null,
+    p.sandbox_write ?? null,
+    p.sandbox_exec ?? null,
   );
   let blueprintOk = 0;
   let blueprintFail = 0;
@@ -249,16 +312,52 @@ async function handleImportFile(fileInput, statusEl) {
       integrationFail += 1;
     }
   }
+  let scheduleOk = 0;
+  let scheduleFail = 0;
+  for (const s of parsed.schedules) {
+    try {
+      if (await importOneSchedule(s)) scheduleOk += 1;
+      else scheduleFail += 1;
+    } catch (_e) {
+      scheduleFail += 1;
+    }
+  }
+  let bindingOk = 0;
+  let bindingFail = 0;
+  for (const b of parsed.webhook_bindings) {
+    try {
+      if (await importOneWebhookBinding(b)) bindingOk += 1;
+      else bindingFail += 1;
+    } catch (_e) {
+      bindingFail += 1;
+    }
+  }
+  let monitorOk = 0;
+  let monitorFail = 0;
+  for (const m of parsed.monitors) {
+    try {
+      if (await importOneMonitor(m)) monitorOk += 1;
+      else monitorFail += 1;
+    } catch (_e) {
+      monitorFail += 1;
+    }
+  }
   applyPreferencesToDom(p);
   chat.refreshSettingsUi();
   const failNote = [
     integrationFail ? `${integrationFail} integration(s) refused` : "",
     blueprintFail ? `${blueprintFail} blueprint(s) refused` : "",
     taskFail ? `${taskFail} task(s) refused` : "",
+    scheduleFail ? `${scheduleFail} schedule(s) refused` : "",
+    bindingFail ? `${bindingFail} webhook binding(s) refused` : "",
+    monitorFail ? `${monitorFail} monitor(s) refused` : "",
   ].filter(Boolean).join(", ");
+  const autonomyNote = (scheduleOk > 0 || bindingOk > 0 || monitorOk > 0)
+    ? `, ${scheduleOk} schedule(s), ${bindingOk} webhook binding(s), ${monitorOk} monitor(s)`
+    : "";
   setStatus(
     statusEl,
-    `Imported ${summary.lsCount} local key(s), preferences, ${integrationOk} integration(s), ${blueprintOk} blueprint(s), ${taskOk} task(s)${failNote ? ` (${failNote})` : ""}.`,
+    `Imported ${summary.lsCount} local key(s), preferences, ${integrationOk} integration(s), ${blueprintOk} blueprint(s), ${taskOk} task(s)${autonomyNote}${failNote ? ` (${failNote})` : ""}.`,
   );
 }
 
@@ -304,6 +403,9 @@ function wireSettingsIo() {
         localStorage: globalThis.localStorage,
         blueprints: server.blueprints,
         tasks: server.tasks,
+        schedules: server.schedules,
+        webhook_bindings: server.webhook_bindings,
+        monitors: server.monitors,
       });
       dlg?.done();
       downloadPayload(payload, statusEl());

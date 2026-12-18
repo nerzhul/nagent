@@ -145,8 +145,8 @@ async fn boot() -> Harness {
             additional_instructions: None,
             temperature: Some(0.3),
             memory_enabled: true,
-            sandbox_write: None,
-            sandbox_exec: None,
+            sandbox_write: Some(true),
+            sandbox_exec: Some(false),
             subtask_model: Some("internal/qwen3:32b".into()),
         })
         .await
@@ -272,6 +272,8 @@ async fn export_with_correct_password_returns_preferences_integrations_blueprint
         .expect("temperature is a number");
     assert!((temp - 0.3).abs() < 1e-6, "temperature drifted: {temp}");
     assert_eq!(prefs["memory_enabled"], true);
+    assert_eq!(prefs["sandbox_write"], true);
+    assert_eq!(prefs["sandbox_exec"], false);
     assert_eq!(prefs["subtask_model"], "internal/qwen3:32b");
 
     // The vault fields are decrypted — including the password field,

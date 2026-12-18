@@ -14,6 +14,10 @@ export const MEMORY_ENABLED_LS_KEY = "nagent.chat.memoryEnabled";
 
 export const SUBTASK_MODEL_LS_KEY = "nagent.chat.subtaskModel";
 
+export const SANDBOX_WRITE_LS_KEY = "nagent.chat.sandboxWrite";
+
+export const SANDBOX_EXEC_LS_KEY = "nagent.chat.sandboxExec";
+
 const DEFAULT_SYSTEM = "";
 const DEFAULT_TEMPERATURE = 0.8;
 
@@ -25,6 +29,8 @@ let _cachedPrefs = {
   temperature: null,
   memory_enabled: null,
   subtask_model: null,
+  sandbox_write: null,
+  sandbox_exec: null,
 };
 
 function _readLocal() {
@@ -40,6 +46,8 @@ function _readLocal() {
       temperature: null,
       memory_enabled: false,
       subtask_model: null,
+      sandbox_write: null,
+      sandbox_exec: null,
     };
   }
   let location = false;
@@ -49,6 +57,8 @@ function _readLocal() {
   let temperature = null;
   let memory_enabled = false;
   let subtask_model = null;
+  let sandbox_write = null;
+  let sandbox_exec = null;
   try { location = ls.getItem(LOCATION_ENABLED_KEY) === "true"; } catch (_) {}
   try { timezone = ls.getItem(TIMEZONE_ENABLED_KEY) === "true"; } catch (_) {}
   try {
@@ -74,9 +84,19 @@ function _readLocal() {
     const v = ls.getItem(SUBTASK_MODEL_LS_KEY);
     if (v != null && v.trim() !== "") subtask_model = v;
   } catch (_) {}
+  try {
+    const v = ls.getItem(SANDBOX_WRITE_LS_KEY);
+    if (v === "true") sandbox_write = true;
+    else if (v === "false") sandbox_write = false;
+  } catch (_) {}
+  try {
+    const v = ls.getItem(SANDBOX_EXEC_LS_KEY);
+    if (v === "true") sandbox_exec = true;
+    else if (v === "false") sandbox_exec = false;
+  } catch (_) {}
   return {
     location, timezone, reply_language, additional_instructions, temperature,
-    memory_enabled, subtask_model,
+    memory_enabled, subtask_model, sandbox_write, sandbox_exec,
   };
 }
 
@@ -84,6 +104,7 @@ function _writeLocal(
   location, timezone, reply_language,
   additional_instructions, temperature,
   memory_enabled, subtask_model,
+  sandbox_write, sandbox_exec,
 ) {
   const ls = (typeof globalThis !== "undefined" && globalThis.localStorage)
     ? globalThis.localStorage
@@ -126,6 +147,16 @@ function _writeLocal(
       ls.removeItem(SUBTASK_MODEL_LS_KEY);
     }
   } catch (_) {   }
+  try {
+    if (sandbox_write === true) ls.setItem(SANDBOX_WRITE_LS_KEY, "true");
+    else if (sandbox_write === false) ls.setItem(SANDBOX_WRITE_LS_KEY, "false");
+    else ls.removeItem(SANDBOX_WRITE_LS_KEY);
+  } catch (_) {   }
+  try {
+    if (sandbox_exec === true) ls.setItem(SANDBOX_EXEC_LS_KEY, "true");
+    else if (sandbox_exec === false) ls.setItem(SANDBOX_EXEC_LS_KEY, "false");
+    else ls.removeItem(SANDBOX_EXEC_LS_KEY);
+  } catch (_) {   }
 }
 
 export async function loadFromServer() {
@@ -159,15 +190,23 @@ export async function loadFromServer() {
       && body.subtask_model.trim() !== "")
       ? body.subtask_model.trim()
       : null;
+    const sandbox_write = (typeof body?.sandbox_write === "boolean")
+      ? body.sandbox_write
+      : null;
+    const sandbox_exec = (typeof body?.sandbox_exec === "boolean")
+      ? body.sandbox_exec
+      : null;
     _cachedPrefs = {
       location, timezone, reply_language,
       additional_instructions, temperature,
       memory_enabled, subtask_model,
+      sandbox_write, sandbox_exec,
     };
     _writeLocal(
       location, timezone, reply_language,
       additional_instructions, temperature,
       memory_enabled, subtask_model,
+      sandbox_write, sandbox_exec,
     );
     return _cachedPrefs;
   } catch (e) {
@@ -180,6 +219,7 @@ export function saveToServer(
   location, timezone, reply_language,
   additional_instructions, temperature,
   memory_enabled, subtask_model,
+  sandbox_write, sandbox_exec,
 ) {
   const normalisedLang = (typeof reply_language === "string"
     && reply_language.trim() !== "")
@@ -197,6 +237,12 @@ export function saveToServer(
     && subtask_model.trim() !== "")
     ? subtask_model.trim()
     : null;
+  const effectiveSandboxWrite = (typeof sandbox_write === "boolean")
+    ? sandbox_write
+    : _cachedPrefs.sandbox_write;
+  const effectiveSandboxExec = (typeof sandbox_exec === "boolean")
+    ? sandbox_exec
+    : _cachedPrefs.sandbox_exec;
   _cachedPrefs = {
     location,
     timezone,
@@ -205,11 +251,14 @@ export function saveToServer(
     temperature: normalisedTemp,
     memory_enabled: !!memory_enabled,
     subtask_model: normalisedSubtaskModel,
+    sandbox_write: effectiveSandboxWrite,
+    sandbox_exec: effectiveSandboxExec,
   };
   _writeLocal(
     location, timezone, normalisedLang,
     normalisedInstructions, normalisedTemp,
     !!memory_enabled, normalisedSubtaskModel,
+    effectiveSandboxWrite, effectiveSandboxExec,
   );
 
   (async () => {
@@ -223,6 +272,8 @@ export function saveToServer(
         temperature: normalisedTemp,
         memory_enabled: !!memory_enabled,
         subtask_model: normalisedSubtaskModel,
+        sandbox_write: effectiveSandboxWrite,
+        sandbox_exec: effectiveSandboxExec,
       });
     } catch (e) {
       if (e.status !== 401 && e.status !== 404) {
@@ -239,7 +290,9 @@ export function currentFlags() {
       && _cachedPrefs.additional_instructions !== undefined
       && _cachedPrefs.temperature !== undefined
       && _cachedPrefs.memory_enabled !== undefined
-      && _cachedPrefs.subtask_model !== undefined) {
+      && _cachedPrefs.subtask_model !== undefined
+      && _cachedPrefs.sandbox_write !== undefined
+      && _cachedPrefs.sandbox_exec !== undefined) {
     return { ..._cachedPrefs };
   }
 
@@ -281,6 +334,14 @@ export function getMemoryEnabled() {
 
 export function getSubtaskModel() {
   return currentFlags().subtask_model || "";
+}
+
+export function getSandboxWrite() {
+  return currentFlags().sandbox_write;
+}
+
+export function getSandboxExec() {
+  return currentFlags().sandbox_exec;
 }
 
 export function defaults() {
