@@ -73,6 +73,29 @@ fn path_key(canon: &Path) -> String {
     format!("path:{}", canon.display())
 }
 
+/// Safe display label of a `project_key` for UI surfaces (plan
+/// 1797586592010 §5.4): `path:` keys show the directory basename,
+/// `git:` keys show `owner/repo`, anything else passes through. The
+/// FULL key stays confined to owner-scoped API responses — it never
+/// appears in logs, audit rows, or prompt labels.
+pub fn project_display_label(project_key: &str) -> String {
+    if let Some(rest) = project_key.strip_prefix("path:") {
+        return Path::new(rest)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| rest.to_string());
+    }
+    if let Some(rest) = project_key.strip_prefix("git:") {
+        let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.len() >= 2 {
+            return format!("{}/{}", parts[parts.len() - 2], parts[parts.len() - 1]);
+        }
+        return rest.to_string();
+    }
+    project_key.to_string()
+}
+
 /// Normalize a git remote URL into `git:<host>/<owner>/<repo>`.
 ///
 /// Tolerant read-mode (an origin may have been set by hand): accepts

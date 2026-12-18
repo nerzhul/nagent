@@ -351,6 +351,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(shortcut_probe_workflows_routes)
             .merge(shortcut_api_routes)
             .merge(mount_memories(state.clone()))
+            .merge(mount_project_memories(state.clone()))
             .merge(mount_skills(state.clone()))
             .merge(mount_link_preview(state.clone()))
             .merge(mount_tool_permissions(state.clone()))
@@ -535,6 +536,16 @@ fn mount_chat_sessions(state: Arc<AppState>) -> Router<Arc<AppState>> {
 /// state.config.auth.enabled { ... }` block.
 fn mount_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
     crate::memories::routes::build_memories_router(state)
+}
+
+/// Per-project learned-memory browser (X5, plan 1797586592010
+/// §5.4): `GET /api/project-memories*` (list / search / summaries /
+/// export) + `GET/PATCH/DELETE /api/project-memories/{id}`. Same
+/// mounting contract as `mount_memories`: only fires inside the
+/// `auth.enabled` block, so the protected subtree's `RequireAuth` +
+/// CSRF middleware applies automatically.
+fn mount_project_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    crate::project_memories::routes::build_project_memories_router(state)
 }
 
 /// Per-user skills CRUD — `GET/POST /api/skills`,

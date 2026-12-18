@@ -81,6 +81,13 @@ pub struct LlmState {
     /// agents can run and the `<project_memory>` block can be
     /// injected.
     pub project_memory_source: Option<Arc<dyn nagent_agents::agents::ProjectMemorySource>>,
+    /// PM2 session-digest writer port (plan 1797586592010 §5.1).
+    /// `None` under the same kill-switch gating as
+    /// `project_memory_source` — the compaction funnels then skip the
+    /// automatic digest (fail-open, the turn is never failed by a
+    /// digest write). The tool loop threads it into the compaction
+    /// hook context.
+    pub session_digest_writer: Option<Arc<dyn crate::session_digests::SessionDigestWriter>>,
     /// Per-user skills source. `None`
     /// when the subsystem is killed (`SKILLS_ENABLED=false` /
     /// `LLM_ALLOW_USER_SKILLS=false` / no auth DB). The proxy reads it
@@ -150,6 +157,13 @@ impl std::fmt::Debug for LlmState {
                     .project_memory_source
                     .as_ref()
                     .map(|_| "<project memory source>"),
+            )
+            .field(
+                "session_digest_writer",
+                &self
+                    .session_digest_writer
+                    .as_ref()
+                    .map(|_| "<session digest writer>"),
             )
             .field(
                 "skill_source",
@@ -299,6 +313,13 @@ pub struct ChatSessionsState {
     /// instance, cloned handle.
     pub permission_store: PermissionStore,
     pub discovered_tools: DiscoveredTools,
+    /// PM2 session-digest service (plan 1797586592010 §5.1): the
+    /// archive ensure-digest hook and the manual
+    /// `POST /v1/chat/session/{sid}/digest` route. `None` when the
+    /// subsystem is killed (`LLM_ALLOW_USER_MEMORY=false`) or there is
+    /// no credentials key / DB — the routes then degrade per the plan
+    /// (archive skips the digest, the manual route answers 503).
+    pub session_digests: Option<Arc<crate::session_digests::SessionDigestService>>,
 }
 
 /// Per-session chat message store sub-state (plan
@@ -391,6 +412,13 @@ pub struct AppState {
     /// and `/api/events` routes stay unmounted, no supervisor runs and
     /// the `reminder_*` / `timer_*` agents fail closed.
     pub reminders: Option<crate::reminders::RemindersState>,
+    /// X5 Settings → Memory browser (plan 1797586592010 §5.4): the
+    /// DB + vault key behind the personal / project memory HTTP
+    /// surfaces. `None` when there is no auth DB — the browser routes
+    /// stay unmounted. A `None` KEY inside the state disables the
+    /// plaintext detail / edit / export surfaces with 503 while the
+    /// metadata list keeps working (plan §3.2).
+    pub memory_browser: Option<crate::memory_browser::MemoryBrowserState>,
     pub config: Arc<Config>,
 }
 

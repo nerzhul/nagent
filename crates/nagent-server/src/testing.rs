@@ -104,6 +104,16 @@ pub struct AppStateBuilder {
     /// they handed to `agents::build_registry` (the agent and the
     /// tool loop's compaction re-injection must share one store).
     pub todo_store: Option<Arc<nagent_agents::agents::todo_store::TodoStore>>,
+    /// PM2 session-digest service (plan 1797586592010). `None` by
+    /// default; digest e2e tests wire one via
+    /// [`Self::with_session_digest_service`].
+    pub session_digest_service: Option<Arc<crate::session_digests::SessionDigestService>>,
+    /// PM2 injection source for the e2e handoff tests: the production
+    /// post-boot patch in `app.rs` wires `LlmState.project_memory_source`
+    /// / `LlmState.session_digest_writer`; the builder leaves them
+    /// `None` unless a test sets them via the setters below.
+    pub project_memory_source: Option<Arc<dyn nagent_agents::agents::ProjectMemorySource>>,
+    pub session_digest_writer: Option<Arc<dyn crate::session_digests::SessionDigestWriter>>,
 }
 
 impl std::fmt::Debug for AppStateBuilder {
@@ -167,6 +177,9 @@ impl AppStateBuilder {
             skill_source: None,
             tools_router: None,
             todo_store: None,
+            session_digest_service: None,
+            project_memory_source: None,
+            session_digest_writer: None,
         }
     }
 
@@ -253,6 +266,32 @@ impl AppStateBuilder {
         self
     }
 
+    /// Wire the PM2 session-digest service into the chat-session
+    /// state (plan 1797586592010). E2E tests that exercise the
+    /// `POST …/digest` route or the archive ensure-digest hook set
+    /// this explicitly; the default stays `None`.
+    pub fn with_session_digest_service(
+        mut self,
+        service: Arc<crate::session_digests::SessionDigestService>,
+    ) -> Self {
+        self.session_digest_service = Some(service);
+        self
+    }
+
+    /// Wire the PM2 injection source + digest writer into `LlmState`
+    /// (the production post-boot patch in `app.rs` does the same).
+    /// E2E tests that exercise the `<project_memory>` /
+    /// `<project_session_digest>` injection set these explicitly.
+    pub fn with_project_injection(
+        mut self,
+        source: Arc<dyn nagent_agents::agents::ProjectMemorySource>,
+        writer: Arc<dyn crate::session_digests::SessionDigestWriter>,
+    ) -> Self {
+        self.project_memory_source = Some(source);
+        self.session_digest_writer = Some(writer);
+        self
+    }
+
     pub fn with_services(mut self, services: Arc<ServiceRegistry>) -> Self {
         self.services = Some(services);
         self
@@ -309,7 +348,13 @@ impl AppStateBuilder {
                 rate_limiter: llm_limiter.clone(),
                 cfg: self.config.llm.clone(),
                 memory_source: None,
-                project_memory_source: None,
+                // PM2 digest writer: `None` in tests unless a digest
+                // e2e wires one explicitly.
+                session_digest_writer: self.session_digest_writer.clone(),
+                // the injection source
+                // stays `None` in tests unless a handoff e2e wires one
+                // (the production post-boot patch does it in app.rs).
+                project_memory_source: self.project_memory_source.clone(),
                 skill_source: self.skill_source,
                 // the `@doc` mention source
                 // stays `None` in tests unless a document-backed e2e
@@ -375,6 +420,10 @@ impl AppStateBuilder {
                 sandboxes: sandboxes.clone(),
                 permission_store: permission_store.clone(),
                 discovered_tools: discovered_tools.clone(),
+                // PM2 digest service: the test builder keeps it
+                // `None` — e2e tests that exercise the digest routes
+                // wire it explicitly (see the digest e2e suite).
+                session_digests: self.session_digest_service.clone(),
             });
         // the chat-messages handle is paired
         // with the chat-sessions handle (so the per-row routes
@@ -458,6 +507,13 @@ impl AppStateBuilder {
             blueprints,
             sandboxes,
             reminders,
+            // X5 memory browser: same DB + key wiring as app.rs.
+            memory_browser: self.auth_store.clone().map(|store| {
+                crate::memory_browser::MemoryBrowserState {
+                    db: store,
+                    key: self.credentials_key.clone(),
+                }
+            }),
             config: self.config,
             #[cfg(feature = "mcp-agent")]
             mcp: self.mcp,

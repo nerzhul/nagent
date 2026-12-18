@@ -245,29 +245,81 @@ pub(super) async fn resolve_sandbox(
                     .await;
                     if let Some(key) = key {
                         project_key = Some(key.clone());
-                        match pm_src
-                            .recall(
+                        // Facts block: the injectable recall excludes
+                        // `digest` rows (plan 1797586592010 §3.3) —
+                        // digests have their own fenced block below.
+                        let facts_block = match pm_src
+                            .recall_injectable(
                                 user.id,
                                 &key,
-                                None,
-                                None,
                                 crate::llm::prompt::PROJECT_MEMORY_INJECT_TOP_K,
                             )
                             .await
                         {
-                            Ok(rows) => {
-                                if let Some(block) =
-                                    crate::llm::prompt::build_project_memory_block(&rows, &key)
-                                {
-                                    inject_sandbox_hint(body, &block);
-                                }
-                            }
+                            Ok(rows) => crate::llm::prompt::build_project_memory_block(&rows, &key),
                             Err(e) => {
                                 warn!(
                                     user_id = %user.id,
                                     error = %e,
                                     "failed to recall project memories for injection; skipping"
                                 );
+                                None
+                            }
+                        };
+                        if let Some(block) = &facts_block {
+                            inject_sandbox_hint(body, block);
+                        }
+                        // Cross-session handoff (plan §3.3): a NEW
+                        // EMPTY session attached to a project receives
+                        // at most ONE latest digest whose source
+                        // session differs from this one — existing
+                        // non-empty sessions never re-receive old
+                        // digests. The digest and facts blocks share
+                        // ONE bounded budget (~4 KiB); the digest gets
+                        // the remainder.
+                        if let Some(sid) = chat_session_id {
+                            // A store error is treated as NON-empty —
+                            // the digest injection skips rather than
+                            // guess.
+                            let session_empty = match auth
+                                .store
+                                .for_user(user.id)
+                                .chat_messages()
+                                .last_ordinal(sid)
+                                .await
+                            {
+                                Ok(last) => last.is_none(),
+                                Err(_) => false,
+                            };
+                            if session_empty {
+                                let facts_len = facts_block.as_ref().map_or(0, String::len);
+                                let digest_budget =
+                                    crate::llm::prompt::PROJECT_MEMORY_SHARED_BUDGET_CHARS
+                                        .saturating_sub(facts_len);
+                                match pm_src
+                                    .latest_digest(user.id, &key, Some(sid.to_string().as_str()))
+                                    .await
+                                {
+                                    Ok(Some(digest)) => {
+                                        if let Some(block) =
+                                            crate::llm::prompt::build_session_digest_block(
+                                                &digest,
+                                                &key,
+                                                digest_budget,
+                                            )
+                                        {
+                                            inject_sandbox_hint(body, &block);
+                                        }
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => {
+                                        warn!(
+                                            user_id = %user.id,
+                                            error = %e,
+                                            "failed to look up the session digest for handoff; skipping"
+                                        );
+                                    }
+                                }
                             }
                         }
                     }

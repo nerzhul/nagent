@@ -211,6 +211,14 @@ const AppSidebar = {
       );
     }
 
+    function onSummarize(s) {
+      document.dispatchEvent(
+        new CustomEvent("nagent:session-summarize", {
+          detail: { id: s.id, title: s.title || "" },
+        }),
+      );
+    }
+
     function badgeLabel(kind) {
       const n = store.ui.badges[kind] || 0;
       return n > 99 ? "99+" : String(n);
@@ -308,6 +316,7 @@ const AppSidebar = {
       onSwitch,
       onDelete,
       onArchive,
+      onSummarize,
       authVisible,
       authText,
       authTitle,

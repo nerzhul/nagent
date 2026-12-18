@@ -620,6 +620,12 @@ pub async fn chat_completions(
             chat_messages: chat_messages.as_ref(),
             chat_tool_events: chat_tool_events.as_ref(),
             chat_compactions: chat_compactions.as_ref(),
+            // PM2 digest hook pieces (plan 1797586592010 §5.2): the
+            // resolved project key, the writer port, and the auth DB
+            // (for the per-user `memory_enabled` opt-in re-check).
+            project_key: project_key.as_deref(),
+            session_digest_writer: llm_state.session_digest_writer.as_ref(),
+            digest_db: auth_state.0.as_ref().map(|a| &a.store),
         },
     )
     .await
@@ -707,6 +713,9 @@ pub async fn chat_completions(
             // source + the resolved `project_key`.
             project_memory_source,
             project_key,
+            // PM2 session-digest writer port
+            // (plan 1797586592010 §5.1).
+            session_digest_writer: llm_state.session_digest_writer.clone(),
             // per-user skills source.
             skill_source: llm_state.skill_source.clone(),
             // reminder / timer agent

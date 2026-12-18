@@ -424,8 +424,9 @@ or `AudioCapture` — only the DOM anchor changes.
 
 - Every view has a shareable hash route: `#/welcome`, `#/transcript`,
   `#/discussion`, `#/tasks`, `#/blueprints`, `#/settings` and
-  `#/settings/<section>` (`privacy` / `llm` / `integrations` / `mcp` /
-  `tools`), plus the conditional `#/stories` and `#/prs`.
+  `#/settings/<section>` (`privacy` / `memory` / `llm` /
+  `integrations` / `mcp` / `skills` / `tools` / `notifications`),
+  plus the conditional `#/stories` and `#/prs`.
   `#/discussion/<session-id>` deep-links a chat session: on load and on
   every session switch the hash is mirrored with the active session id
   (`router.replace`, no `hashchange` loop), and a hash carrying a known
@@ -1035,6 +1036,41 @@ Each section, in vertical rhythm with the rest of the UI
     `#chat-location-toggle` (include my location in LLM context),
     `#chat-location-refresh` / `#chat-location-forget`,
     `#chat-location-status` (compact "captured Xs ago" status line).
+  - `#chat-memory-toggle` — opt-in for the long-term memory
+    subsystem (per-user encrypted triple store + per-project learned
+    memory). `#chat-memory-browser-link` opens the full browser
+    (Settings → Memory); the small list that used to live here was
+    removed so the browser is the only memory-list owner (plan
+    `1797586592010`, X5).
+- **Memory** (`#settings-memory`, plan `1797586592010` X5 browser):
+  two tabs — **Personal** (`#memory-panel-personal`) and
+  **Projects** (`#memory-panel-projects`) — over the encrypted
+  memory stores:
+  - metadata-only list with deterministic pagination + a bounded
+    search box per tab (the server decrypts a capped candidate set
+    for BM25; the list never carries plaintext);
+  - the Projects tab adds a project selector
+    (`#memory-project-select`, from `GET /api/project-memories/projects`),
+    a kind filter (incl. `digest`), an automatic/manual origin badge,
+    a source-session link (or an unavailable marker), **Regenerate**
+    (digest detail → `POST /v1/chat/session/:sid/digest`), **Start
+    handoff session** (mints an empty session, attaches the source
+    sandbox, switches to it — the new session receives the latest
+    other-session digest on its first turn) and **Export Markdown**
+    (`GET /api/project-memories/export`, credential entries replaced
+    with `<redacted>`);
+  - opening a row reveals its plaintext through the explicit
+    detail endpoint (credential-like content refuses with a safe
+    error); the detail panel offers edit (optimistic
+    `expected_revision` — a stale edit surfaces a reload message),
+    confirmed Forget, and the digest actions above;
+  - logic lives in `static/settings-memory.js` + the pure,
+    Deno-tested `static/settings-memory-core.js`
+    (`scripts/verify-memory-browser.ts`); memory text renders via
+    `textContent` only (no `innerHTML`).
+  Session rows also gained a **Summarize session** action (the
+  document icon next to Archive/Delete) that calls the same digest
+  route.
 - **LLM** (`#settings-llm`):
   - `#chat-system` textarea — free-form additional instructions
     appended to the server's default system prompt (env

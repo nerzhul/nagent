@@ -626,6 +626,30 @@ pub trait ProjectMemorySource: Send + Sync {
         limit: usize,
     ) -> Result<Vec<DecryptedProjectMemory>, AgentError>;
 
+    /// The auto-injected-block recall (plan 1797586592010 §3.3):
+    /// identical ordering + freshness bump to [`Self::recall`], but
+    /// `kind = "digest"` rows are excluded — digests have their own
+    /// fenced `<project_session_digest>` block and must not crowd
+    /// out facts / gotchas inside the `<project_memory>` block.
+    async fn recall_injectable(
+        &self,
+        user_id: Uuid,
+        project_key: &str,
+        limit: usize,
+    ) -> Result<Vec<DecryptedProjectMemory>, AgentError>;
+
+    /// The latest digest of `project_key` whose `source_session_id`
+    /// differs from `exclude_session_id` — the cross-session handoff
+    /// lookup (plan §3.3). Ordering is the digest revision (not
+    /// confidence), so decay never hides the latest handoff.
+    /// `Ok(None)` when the project has no other-session digest.
+    async fn latest_digest(
+        &self,
+        user_id: Uuid,
+        project_key: &str,
+        exclude_session_id: Option<&str>,
+    ) -> Result<Option<DecryptedProjectMemory>, AgentError>;
+
     /// Forget one project memory by id. Cross-user attempts return
     /// `AgentError::AgentFailed` so the LLM cannot tell "exists but
     /// other user" from "does not exist".

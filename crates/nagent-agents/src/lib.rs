@@ -44,6 +44,11 @@ pub mod email_imap_service;
 pub mod email_smtp_service;
 #[cfg(feature = "github-agent")]
 pub mod github_service;
+/// The high-confidence credential marker scan (AGENTS.md §6) shared
+/// by the project-memory agents and the server-side memory surfaces
+/// (PM2 digest writer, X5 browser detail/edit/export). Ungated on
+/// purpose: it is a pure privacy guard, not an agent capability.
+pub mod secret_scan;
 pub mod services;
 // Ungated on purpose: `SHORTCUT_SERVICE` is the per-user credentials
 // catalogue entry for the Shortcut integration (API token / OAuth

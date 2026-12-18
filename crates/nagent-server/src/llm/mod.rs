@@ -77,6 +77,10 @@ pub mod send;
 /// Per-request subtask LLM runner for the `task_spawn` agent's nested
 /// loop.
 pub mod subtask;
+/// The shared non-streaming summarizer (compaction + PM2 session
+/// digest prompts), extracted from [`tool_loop`] so every producer
+/// shares one upstream call shape.
+pub mod summarize;
 pub mod tool_loop;
 /// Tool-result summarization for the model side of the prompt: the full
 /// payload streams to the UI, only a summary enters the history when

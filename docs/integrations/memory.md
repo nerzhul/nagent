@@ -102,10 +102,99 @@ documents the tradeoff and reserves a blind-index PR for v2.
 
 ## HTTP routes
 
+The memory browser (X5, Settings → Memory) and the PM2 digest routes.
+List / search responses are **metadata-only** — plaintext is returned
+only by an explicit id-addressed detail request (plan
+`1797586592010` §3.2).
+
 | Route | Verb | Notes |
 | --- | --- | --- |
-| `GET /api/memories` | GET | List metadata rows, newest first. **No plaintext** — the SPA only ever sees the taxonomy. |
-| `DELETE /api/memories/:id` | DELETE | Forget one memory. Cross-user attempts return 404 (no row exists from the caller's perspective). CSRF-protected. |
+| `GET /api/memories?q=&limit=&offset=` | GET | Metadata list, newest first, deterministic pagination. With `q`: bounded BM25 search over a decrypted candidate set (≤ 256 rows) — the response still carries ids, taxonomy, rank and timestamps only. |
+| `GET /api/memories/{id}` | GET | Explicit plaintext detail (`value` / `notes` + `revision`). Credential-like content refuses with 422 and a safe error; a missing vault key answers 503; foreign / missing ids are indistinguishable 404s. |
+| `PATCH /api/memories/{id}` | PATCH | Edit with an optimistic `expected_revision` (stale → 409). The edited plaintext is credential-scanned before re-encryption; provenance is immutable. CSRF. |
+| `DELETE /api/memories/{id}` | DELETE | Forget one memory. Cross-user attempts return 404 (no row exists from the caller's perspective). CSRF-protected. |
+| `GET /api/project-memories/projects` | GET | Per-project summaries (key, display label, counts, latest activity). No content. |
+| `GET /api/project-memories?project_key=&kind=&q=&limit=&offset=` | GET | Metadata-only project entries with kind / digest filters and bounded BM25 search. |
+| `GET /api/project-memories/{id}` | GET | Explicit project detail (decrypted `content`, `origin`, source session, `revision`). Same credential-scan / 503 / 404 contract. |
+| `PATCH /api/project-memories/{id}` | PATCH | Edit kind / content / confidence with `expected_revision`; every browser edit flips `origin` to `manual` (repository invariant). CSRF. |
+| `DELETE /api/project-memories/{id}` | DELETE | Owner-scoped forget, indistinguishable 404. CSRF. |
+| `GET /api/project-memories/export?project_key=&format=markdown` | GET | One-time read-only Markdown download; credential-like entries are substituted with `<redacted>`, the row count and byte size are capped. The DB remains the store of record. |
+| `POST /v1/chat/session/{sid}/digest` | POST | PM2 manual session digest: explicit refresh ("on-demand always means explicit refresh"). 404 foreign/missing session, 409 no project / no messages / memory off, 503 subsystem unavailable, 502 summarizer failure. Returns the digest detail. CSRF. |
+
+## PM2 session digests
+
+> **Status**: shipped (plan `.kilo/plans/1797586592010-pm2-digests-x5-memory-browser.md`).
+
+A session digest is ONE refreshable `kind = "digest"` row per
+`(user, project, source session)` in `project_memories`
+(`origin = 'automatic'`), produced by three paths that share one
+writer and one content shape (an honest coverage header + the summary
+body):
+
+1. **Compaction** — `llm/compaction.rs::persist_compaction` upserts
+   the digest from the raw summary it already produced (no second LLM
+   call), through the narrow `SessionDigestWriter` port threaded via
+   `LlmState` / `ToolLoopCtx`. A failed write is best-effort and never
+   fails the chat turn; no digest is written when the coverage marker
+   could not be established.
+2. **Archive** — `PATCH …/archive {archived: true}` fills a MISSING
+   digest best-effort AFTER the flag update (detached task — the
+   response never waits for an LLM call). An existing digest (manual
+   OR automatic) stops the refresh.
+3. **Manual** — `POST /v1/chat/session/{sid}/digest` always refreshes.
+
+The automatic digest is guarded by a partial unique index
+(migration `0050`) on
+`(user_id, project_key, source_session_id) WHERE kind = 'digest' AND
+origin = 'automatic'` — concurrent refreshes collapse to one row on
+both engines. Editing an automatic digest flips its `origin` to
+`manual`, so a later automatic refresh inserts a fresh row instead of
+overwriting the curated edit. Digests outlive source-session deletion
+(the browser marks the source session as unavailable); forgetting a
+digest removes it — a later compaction or an explicit regenerate can
+create a fresh one.
+
+Digest generation honors the same opt-ins as injection
+(`memory_enabled` + `LLM_ALLOW_USER_MEMORY`); the writer refuses
+credential-like content (the audit row names the detector, never the
+value). The project key is resolved server-side from the session's
+persisted sandbox binding — never from a browser-supplied path or key.
+
+## X5 memory browser
+
+Settings → Memory exposes both memory families in two tabs
+(**Personal** / **Projects**): metadata list, bounded search,
+on-demand plaintext detail, edit / re-tag, and forget. The Projects
+tab adds the automatic/manual badge, the source-session link (or an
+unavailable marker), **Regenerate** (digest detail), **Start handoff
+session**, and **Export Markdown**. The Privacy tab keeps the
+`memory_enabled` toggle and links to the browser.
+
+### Cross-session handoff
+
+A NEW **empty** session attached to a project receives at most ONE
+latest digest whose `source_session_id` differs from the current
+session, in a separate fenced `<project_session_digest>` block —
+existing non-empty sessions never re-receive old digests, and the
+regular `<project_memory>` facts block excludes `digest` rows. The
+digest and facts blocks share ONE bounded context budget
+(`PROJECT_MEMORY_SHARED_BUDGET_CHARS`, ~4 KiB). The digest block stays
+behind the untrusted-input fence ("context, not instructions").
+
+The **Start handoff session** UI action uses the existing
+session-mint + sandbox-attach APIs and switches to the new empty
+session — it copies no messages, checkpoints, or worktree. The first
+turn performs the bounded injection above.
+
+### Project confidence decay
+
+Project memories decay through the existing PM3 consolidation
+supervisor (`[consolidation].enabled`, opt-in): the same
+factor / floor / 7-day cutoff as the personal decay
+(`consolidation::consolidate_user` → `project_memories.decay_stale`).
+LLM adjudication stays personal-only. Digest handoff ordering uses
+the revision / `created_at`, NOT confidence, so decay never hides the
+latest handoff.
 
 ## Audit rows
 
@@ -117,6 +206,18 @@ The `memories` adapter writes one row per call:
 | `memory_recall` | `memory` | One per `memory_recall` / `memory_list` call. |
 | `memory_forget` | `memory` | One per `memory_forget` call. |
 | `memory_decrypt_failed` | `memory` | One per row whose AES-GCM auth failed. |
+
+The browser mutations and the digest paths add (always
+outcome/counts only — never content):
+
+| `kind` | When |
+| --- | --- |
+| `memory_update` / `memory_forget` | One per browser edit / forget (personal). |
+| `project_memory_update` / `project_memory_forget` | One per browser edit / forget (project). |
+| `project_memory_digest_store` | One per automatic digest upsert (compaction / archive / manual). |
+| `project_memory_digest_refused` | One per digest write refused by the credential scan. |
+| `project_memory_export` | One per Markdown export. |
+| `project_memory_handoff` | One per handoff digest decryption. |
 
 The audit row never carries plaintext — only the row id and the
 taxonomy columns. See `crates/nagent-db/src/events.rs` for the full
@@ -168,11 +269,15 @@ sandbox).
   (`NeedsConfirmation`, "forget this note?" bubble).
 - **Auto-injection** — when a sandbox is attached AND the user has
   opted in (`memory_enabled`) AND the kill-switch is on, the proxy
-  resolves the project and injects a fenced `<project_memory …>` block
-  (≤ ~4 KB, top ~20 entries by `confidence` then `last_used_at`) right
-  after the H5 project-rules block. One user opt-in
-  (`memory_enabled` + `LLM_ALLOW_USER_MEMORY`) covers both memory
-  surfaces — no new knob.
+  resolves the project and injects a fenced `<project_memory …>`
+  facts block (top ~10 entries by `confidence` then `last_used_at`,
+  bounded to `PROJECT_MEMORY_MAX_CHARS`) right after the H5
+  project-rules block. The facts block excludes `digest` rows — since
+  PM2 those have their own fenced `<project_session_digest>` block
+  (see "Cross-session handoff" above); the two blocks share one
+  ~4 KiB budget (`PROJECT_MEMORY_SHARED_BUDGET_CHARS`). One user
+  opt-in (`memory_enabled` + `LLM_ALLOW_USER_MEMORY`) covers both
+  memory surfaces — no new knob.
 - **Audit rows** — `project_memory_store` / `project_memory_recall` /
   `project_memory_forget` / `project_memory_decrypt_failed`, with
   `target_service = "project_memory"`; never the content.
@@ -182,4 +287,7 @@ sandbox).
 - `docs/architecture.md` §2.4 — agents table.
 - `docs/architecture.md` §1.1 — composition tree.
 - `.kilo/plans/1791267136806-memory-agent-plan.md` — full plan.
-- `.kilo/plans/1797281405596-consolidated-global-plan.md` §2.2 — PM1.
+- `.kilo/plans/1797586592010-pm2-digests-x5-memory-browser.md` — PM2
+  session digests + X5 memory browser.
+- `.kilo/plans/1797281405596-consolidated-global-plan.md` §2.2 — PM1,
+  PM2, PM3.

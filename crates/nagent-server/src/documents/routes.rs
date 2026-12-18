@@ -91,6 +91,14 @@ pub fn build_chat_session_router(
             axum::routing::patch(crate::chat::sessions::archive_handler),
         )
         .route(
+            // PM2 manual session digest (plan 1797586592010 §5.3):
+            // explicit refresh of the session's automatic digest. The
+            // handler answers 503 when the subsystem is killed, so the
+            // route stays mounted unconditionally.
+            "/v1/chat/session/{sid}/digest",
+            axum::routing::post(crate::chat::sessions::digest_handler),
+        )
+        .route(
             "/v1/chat/session/{sid}",
             axum::routing::delete(crate::chat::sessions::delete_handler),
         )

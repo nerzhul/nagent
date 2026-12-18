@@ -157,6 +157,29 @@ export function wireSessionListEvents() {
     await archiveServerSession(s.id, s.archived);
     await refreshSessionsFromServer();
   });
+  document.addEventListener("nagent:session-summarize", async (ev) => {
+    const s = ev.detail || {};
+    if (!s.id) return;
+    try {
+      const resp = await fetch(`/v1/chat/session/${encodeURIComponent(s.id)}/digest`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", ...(window.nagentAuth?.csrfHeaders?.() || {}) },
+        body: "{}",
+      });
+      if (resp.ok) {
+        window.showToast?.("Session digest refreshed.", "success");
+      } else if (resp.status === 409) {
+        window.showToast?.("This session has nothing to summarize yet.", "error");
+      } else if (resp.status === 503) {
+        window.showToast?.("Digest subsystem unavailable.", "error");
+      } else {
+        window.showToast?.("The summarizer failed — retry.", "error");
+      }
+    } catch (_e) {
+      window.showToast?.("The summarizer failed — retry.", "error");
+    }
+  });
   document.addEventListener("nagent:chat-sessions-refreshed", () => {
     renderSessionList();
   });

@@ -190,8 +190,10 @@ pub struct MemoryRow {
     pub source_session_id: Option<String>,
     pub source_kind: String,
     pub created_at: DateTime<Utc>,
+    pub updated_at: Option<DateTime<Utc>>,
     pub last_used_at: Option<DateTime<Utc>>,
     pub expires_at: Option<DateTime<Utc>>,
+    pub revision: String,
 }
 
 /// Metadata-only view of a memory row (no ciphertext, no value).
@@ -208,8 +210,27 @@ pub struct MemoryMeta {
     pub source_session_id: Option<String>,
     pub source_kind: String,
     pub created_at: DateTime<Utc>,
+    pub revision: String,
     pub last_used_at: Option<DateTime<Utc>>,
     pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// Parameters for `Memories::update` (migration 0050 browser edit
+/// path). The caller encrypts `value` / `notes` before constructing
+/// this struct; `subject` / `predicate` / `tags` / `confidence` are
+/// stored verbatim. Provenance (`source_session_id`, `source_kind`)
+/// is immutable through the browser API and is not part of the
+/// request.
+#[derive(Debug, Clone)]
+pub struct MemoryUpdateRequest {
+    pub subject: String,
+    pub predicate: String,
+    pub tags: String,
+    pub value_nonce: Vec<u8>,
+    pub value_ciphertext: Vec<u8>,
+    pub notes_nonce: Option<Vec<u8>>,
+    pub notes_ciphertext: Option<Vec<u8>>,
+    pub confidence: f32,
 }
 
 /// Parameters for `Memories::store`. The caller (the
@@ -239,20 +260,32 @@ pub struct ProjectMemoryRow {
     pub id: Uuid,
     pub project_key: String,
     pub kind: String,
+    /// Migration 0050: `manual` (agent- or user-authored, the default)
+    /// or `automatic` (written by the digest service). Validated in
+    /// Rust, never by a DB CHECK.
+    pub origin: String,
     pub content_nonce: Vec<u8>,
     pub content_ciphertext: Vec<u8>,
     pub confidence: f32,
     pub source_session_id: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// Migration 0050: set by digest refreshes / browser edits.
+    pub updated_at: Option<DateTime<Utc>>,
     pub last_used_at: Option<DateTime<Utc>>,
     pub expires_at: Option<DateTime<Utc>>,
+    /// Opaque optimistic-concurrency token: the raw
+    /// `COALESCE(updated_at, created_at)` column value (same
+    /// contract as [`MemoryMeta::revision`]).
+    pub revision: String,
 }
 
 /// Parameters for `ProjectMemories::store`. The caller (the
 /// `ProjectMemorySource` adapter in `nagent-server`) encrypts the
 /// content before constructing this struct; the repository stores the
 /// bytes verbatim. `kind` is one of `fact` / `gotcha` / `decision` /
-/// `digest` (validated at the agent layer).
+/// `digest` (validated at the agent layer). Rows stored through this
+/// request are `origin = 'manual'`; the automatic-digest upsert has
+/// its own request type ([`NewAutomaticDigest`]).
 #[derive(Debug, Clone)]
 pub struct NewProjectMemory {
     pub project_key: String,
@@ -262,6 +295,65 @@ pub struct NewProjectMemory {
     pub confidence: f32,
     pub source_session_id: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// Parameters for `ProjectMemories::upsert_automatic_digest`
+/// (migration 0050). The row is always `kind = 'digest'` +
+/// `origin = 'automatic'`; the partial unique index on
+/// `(user_id, project_key, source_session_id)` makes repeated
+/// refreshes for the same session update the one existing row instead
+/// of appending duplicates. `source_session_id` is required — an
+/// automatic digest without a source session would fall outside the
+/// unique index.
+#[derive(Debug, Clone)]
+pub struct NewAutomaticDigest {
+    pub project_key: String,
+    pub content_nonce: Vec<u8>,
+    pub content_ciphertext: Vec<u8>,
+    pub confidence: f32,
+    pub source_session_id: Uuid,
+}
+
+/// Parameters for `ProjectMemories::update` (migration 0050 browser
+/// edit path). `project_key` / `source_session_id` are immutable
+/// through the browser API; every browser edit also flips `origin` to
+/// `manual` so a later automatic refresh inserts a fresh row instead
+/// of overwriting the curated edit.
+#[derive(Debug, Clone)]
+pub struct ProjectMemoryUpdateRequest {
+    pub kind: String,
+    pub content_nonce: Vec<u8>,
+    pub content_ciphertext: Vec<u8>,
+    pub confidence: f32,
+}
+
+/// Metadata-only view of a project memory row (no ciphertext). Powers
+/// the X5 browser list queries (`GET /api/project-memories`).
+#[derive(Debug, Clone)]
+pub struct ProjectMemoryMeta {
+    pub id: Uuid,
+    pub project_key: String,
+    pub kind: String,
+    pub origin: String,
+    pub confidence: f32,
+    pub source_session_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: Option<DateTime<Utc>>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    /// Opaque revision token (same contract as
+    /// [`MemoryMeta::revision`]).
+    pub revision: String,
+}
+
+/// One per-project summary row for the browser's project selector
+/// (`GET /api/project-memories/projects`): the distinct `project_key`
+/// values the user has memories under, with counts and the latest
+/// activity timestamp. No content.
+#[derive(Debug, Clone)]
+pub struct ProjectSummary {
+    pub project_key: String,
+    pub count: i64,
+    pub latest_created_at: String,
 }
 
 /// One reminder row(migration 0041).

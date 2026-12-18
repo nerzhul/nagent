@@ -36,7 +36,6 @@ const locationStatusEl  = () => $("chat-location-status");
 const timezoneToggleEl  = () => $("chat-timezone-toggle");
 const timezoneStatusEl  = () => $("chat-timezone-status");
 const memoryToggleEl = () => $("chat-memory-toggle");
-const memoryListEl   = () => $("chat-memory-list");
 const systemEl = () => $("chat-system");
 const tempEl = () => $("chat-temperature");
 
@@ -115,88 +114,6 @@ export function handleMemoryToggleChange() {
     !!memoryToggleEl()?.checked,
     flags.subtask_model,
   );
-  refreshMemoryList();
-}
-
-export async function refreshMemoryList() {
-  if (!memoryListEl()) return;
-  try {
-    const resp = await fetch("/api/memories", {
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: window.nagentAuth?.csrfHeaders?.() || {},
-    });
-    if (!resp.ok) {
-      if (resp.status !== 401 && resp.status !== 404) {
-        console.warn("memories fetch failed:", resp.status);
-      }
-      memoryListEl().innerHTML = "";
-      const li = document.createElement("li");
-      li.className = "chat-memory-list-empty";
-      li.textContent = "Memory subsystem disabled or unavailable.";
-      memoryListEl().appendChild(li);
-      return;
-    }
-    const body = await resp.json();
-    const rows = Array.isArray(body?.data) ? body.data : [];
-    memoryListEl().innerHTML = "";
-    if (rows.length === 0) {
-      const li = document.createElement("li");
-      li.className = "chat-memory-list-empty";
-      li.textContent = "No stored memories yet — the LLM will offer to remember durable facts as you share them.";
-      memoryListEl().appendChild(li);
-      return;
-    }
-    for (const r of rows) {
-      const li = document.createElement("li");
-      li.className = "chat-memory-list-row";
-      li.dataset.memoryId = r.id || "";
-      const label = document.createElement("span");
-      label.className = "chat-memory-list-label";
-      label.textContent = `${r.subject || "?"} · ${r.predicate || "?"} (${r.source_kind || "user_stated"})`;
-      li.appendChild(label);
-      if (r.tags) {
-        const tags = document.createElement("span");
-        tags.className = "chat-memory-list-tags";
-        tags.textContent = ` ${r.tags}`;
-        li.appendChild(tags);
-      }
-      const forget = document.createElement("button");
-      forget.type = "button";
-      forget.className = "ghost";
-      forget.textContent = "Forget";
-      forget.addEventListener("click", async () => {
-        if (!(await window.nagentConfirm("Forget this stored memory?"))) return;
-        try {
-          const r2 = await fetch(
-            `/api/memories/${encodeURIComponent(li.dataset.memoryId)}`,
-            {
-              method: "DELETE",
-              credentials: "same-origin",
-              headers: window.nagentAuth?.csrfHeaders?.() || {},
-            },
-          );
-          if (!r2.ok) {
-            if (r2.status === 404) {
-              refreshMemoryList();
-              return;
-            }
-            if (r2.status !== 401) {
-              console.warn("memory forget failed:", r2.status);
-            }
-            return;
-          }
-          refreshMemoryList();
-        } catch (e) {
-          console.warn("memory forget error:", e);
-        }
-      });
-      li.appendChild(forget);
-      memoryListEl().appendChild(li);
-    }
-  } catch (e) {
-    console.warn("memories fetch error:", e);
-  }
 }
 
 export function renderLocationUi() {
@@ -433,7 +350,6 @@ export function wireLocationControlsOnce() {
     renderReplyLanguageUi();
     renderLlmSettingsUi();
     renderMemoryUi();
-    refreshMemoryList();
   });
   renderReplyLanguageUi();
   renderLlmSettingsUi();

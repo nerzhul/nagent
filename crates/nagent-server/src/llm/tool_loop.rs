@@ -45,6 +45,7 @@ use crate::llm::sse::{
     sse_round_event, sse_round_paused, sse_tool_call_event, sse_tool_result_event,
     sse_tool_result_needs_approval,
 };
+use crate::llm::summarize::summarize_history;
 use crate::llm::tool_output::llm_visible_tool_content;
 use nagent_agents::agents::todo_store::{TodoStatus, TodoStore};
 use nagent_agents::agents::{MemorySource, SandboxQuotaSource};
@@ -183,17 +184,6 @@ const DROPPED_SIBLING_MESSAGE: &str = "Not dispatched — this round paused for 
 /// fixed context window. Set to `0` to disable the heuristic
 /// (the loop then closes the stream on truncation). See
 /// `docs/llm-configuration.md` for the full contract.
-/// System prompt handed to the summarizer during a compaction. The
-/// emphasis on verbatim paths/commands/errors is deliberate: a summary
-/// that paraphrases `/src/app/main.rs` or a stack trace makes the
-/// continued conversation useless.
-const COMPACTION_SYSTEM_PROMPT: &str = "You compress an ongoing assistant conversation into a \
-summary that lets the work continue without the original messages. Preserve VERBATIM every file \
-path, shell command, identifier, error text, numeric value, decision and user preference. Keep \
-open questions and the plan's current state. Use short structured bullets grouped by topic. Omit \
-small talk, greetings and anything already resolved. Do not invent facts and do not add \
-commentary about the summary itself.";
-
 /// Hints surfaced to the user when the prompt does not fit the window.
 const CONTEXT_EXCEEDED_HINTS: &[&str] = &[
     "Start a new chat, or shorten the conversation.",
@@ -311,62 +301,31 @@ fn inject_todo_block_after_head(body: &mut Value, block: &str) {
     body["messages"] = Value::Array(out);
 }
 
-/// Ask the upstream to summarize `messages`, non-streaming. Returns
-/// `None` on any failure — the caller then falls back to shrink-drop.
-async fn summarize_history(
-    http: &reqwest::Client,
-    body: &Value,
-    cfg: &LlmConfig,
-    messages: &[Value],
-) -> Option<String> {
-    let mut wire_messages: Vec<Value> = Vec::with_capacity(messages.len() + 1);
-    wire_messages.push(serde_json::json!({
-        "role": "system",
-        "content": COMPACTION_SYSTEM_PROMPT,
-    }));
-    wire_messages.extend(messages.iter().cloned());
-    let mut request = serde_json::json!({
-        "model": body.get("model").cloned().unwrap_or(Value::Null),
-        "messages": wire_messages,
-        "stream": false,
-    });
-    // The summarizer needs no tools, and offering them would let the
-    // model answer with a tool call instead of a summary.
-    if let Some(obj) = request.as_object_mut() {
-        obj.remove("tools");
-        obj.remove("tool_choice");
-    }
-    // Route through the single adapter so the compaction call gets
-    // the same provider rules as every other send (message
-    // sanitizing, temperature lock, stream_options gating).
-    adapt_request_body(&mut request, cfg);
-    // Inserted after the adapter on purpose: it would overwrite
-    // `max_tokens` with `[llm].max_tokens`, and the compaction
-    // budget must win.
-    if let Some(obj) = request.as_object_mut() {
-        obj.insert(
-            "max_tokens".into(),
-            serde_json::json!(cfg.compact_summary_max_tokens),
-        );
-    }
-    let resp = crate::llm::send::chat_request(http, cfg, &request)
-        .timeout(Duration::from_secs(120))
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
+/// Build the PM2 digest hook context for a compaction funnel (plan
+/// 1797586592010 §5.2): `Some` only when the user, the resolved
+/// project key, the writer port, and the auth DB are all present —
+/// the writer is `None` under the operator kill switch, and the
+/// per-user `memory_enabled` opt-in is re-checked inside
+/// `persist_compaction` at write time (a missing preferences row
+/// reads as off, the migration 0009 default).
+fn compaction_digest_hooks<'a>(
+    project_key: Option<&'a str>,
+    writer: Option<&'a Arc<dyn crate::session_digests::SessionDigestWriter>>,
+    db: Option<&'a nagent_db::Db>,
+    user_id: uuid::Uuid,
+) -> Option<crate::llm::compaction::CompactionDigestHooks<'a>> {
+    if user_id == uuid::Uuid::nil() {
         return None;
     }
-    let parsed: Value = resp.json().await.ok()?;
-    let Some(text) = crate::llm::response::response_assistant_text(&parsed) else {
-        tracing::warn!(
-            shape = %crate::llm::response::describe_response_shape(&parsed),
-            "compaction summarizer: unrecognized upstream response shape"
-        );
-        return None;
-    };
-    let text = text.trim().to_string();
-    if text.is_empty() { None } else { Some(text) }
+    let project_key = project_key?;
+    let writer = writer?;
+    let db = db?;
+    Some(crate::llm::compaction::CompactionDigestHooks {
+        user_id,
+        project_key,
+        writer: writer.as_ref(),
+        db,
+    })
 }
 
 /// One tool outcome awaiting persistence. `content_full` is what streamed
@@ -537,6 +496,12 @@ pub(crate) struct ToolLoopCtx {
     /// / memory off — the agents then fail closed.
     pub project_memory_source: Option<Arc<dyn nagent_agents::agents::ProjectMemorySource>>,
     pub project_key: Option<String>,
+    /// PM2 session-digest writer port (plan 1797586592010 §5.1): the
+    /// compaction funnels upsert the session's automatic digest through
+    /// it after a summary persists. `None` under the same kill-switch
+    /// gating as `project_memory_source` — the funnels then skip the
+    /// digest write (fail-open).
+    pub session_digest_writer: Option<Arc<dyn crate::session_digests::SessionDigestWriter>>,
     /// Per-user skills source.
     pub skill_source: Option<Arc<dyn nagent_agents::agents::SkillSource>>,
     /// Persistent reminder store + in-memory timer source, attached to
@@ -637,6 +602,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         memory_source,
         project_memory_source,
         project_key,
+        session_digest_writer,
         skill_source,
         reminder_source,
         timer_source,
@@ -877,7 +843,19 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                                     chat_compactions.as_ref(),
                                 ) {
                                     persist_compaction(
-                                        msgs, events, comps, sid, &messages, budget, &summary,
+                                        msgs,
+                                        events,
+                                        comps,
+                                        sid,
+                                        &messages,
+                                        budget,
+                                        &summary,
+                                        compaction_digest_hooks(
+                                            project_key.as_deref(),
+                                            session_digest_writer.as_ref(),
+                                            tool_perms.as_ref(),
+                                            user_id,
+                                        ),
                                     )
                                     .await;
                                 }
@@ -1130,7 +1108,22 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     chat_tool_events.as_ref(),
                     chat_compactions.as_ref(),
                 ) {
-                    persist_compaction(msgs, events, comps, sid, &messages, budget, &summary).await;
+                    persist_compaction(
+                        msgs,
+                        events,
+                        comps,
+                        sid,
+                        &messages,
+                        budget,
+                        &summary,
+                        compaction_digest_hooks(
+                            project_key.as_deref(),
+                            session_digest_writer.as_ref(),
+                            tool_perms.as_ref(),
+                            user_id,
+                        ),
+                    )
+                    .await;
                 }
                 let after_units = split_units(&body_messages(&body)).1.len();
                 info!(
@@ -2610,6 +2603,12 @@ pub(crate) struct PreSendGateCtx<'a> {
     pub chat_tool_events: Option<&'a nagent_db::chat_tool_events::ScopedChatToolEvents>,
     /// Scoped compaction-summary store (P0-1 persistence target).
     pub chat_compactions: Option<&'a nagent_db::chat_compactions::ScopedChatCompactions>,
+    /// PM2 digest hook pieces (plan 1797586592010 §5.2): the resolved
+    /// project key, the writer port, and the auth DB. `None` writer =
+    /// killed subsystem — the gate then skips the digest write.
+    pub project_key: Option<&'a str>,
+    pub session_digest_writer: Option<&'a Arc<dyn crate::session_digests::SessionDigestWriter>>,
+    pub digest_db: Option<&'a nagent_db::Db>,
 }
 
 /// Outcome of the pre-send context gate. The before/after unit counts
@@ -2681,7 +2680,22 @@ pub(crate) async fn pre_send_shrink(
             gate.chat_tool_events,
             gate.chat_compactions,
         ) {
-            persist_compaction(msgs, events, comps, sid, &messages, budget, &summary).await;
+            persist_compaction(
+                msgs,
+                events,
+                comps,
+                sid,
+                &messages,
+                budget,
+                &summary,
+                compaction_digest_hooks(
+                    gate.project_key,
+                    gate.session_digest_writer,
+                    gate.digest_db,
+                    gate.user_id,
+                ),
+            )
+            .await;
         }
         let after = split_units(&body_messages(body)).1.len();
         return Some(PreSendCompaction {

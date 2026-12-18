@@ -99,14 +99,16 @@ pub use pool::{DbEngine, DbOptions};
 pub use error::Error;
 pub use types::{
     AuthUser, AuthUserRecord, BlueprintRow, BlueprintRunRow, DocumentRow, GithubCacheRow,
-    LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MigrationRow, MigrationStatus, MonitorRow,
-    NewAuthEvent, NewBlueprint, NewBlueprintRun, NewGithubCacheEntry, NewLlmProvider, NewMcpServer,
-    NewMemoryRequest, NewMonitor, NewPasskeyRecord, NewPendingApproval, NewProjectMemory,
-    NewRunArtifact, NewRunEvent, NewSchedule, NewSkill, NewSpec, NewTask, NewWebhookBinding,
-    NewWebhookEvent, PasskeyRecord, PendingApprovalRow, ProjectMemoryRow, RecentRunRow,
-    RunArtifactRow, RunEventRow, SESSION_HASH_BYTES, SESSION_TOKEN_BYTES, ScheduleRow,
-    SessionRecord, SessionSource, SessionTokenHash, SkillRow, SpecRow, TaskRow, ToolPermissionRow,
-    UserCredentialRow, UserPreferences, WebhookBindingRow, WebhookEventRow,
+    LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MemoryUpdateRequest, MigrationRow,
+    MigrationStatus, MonitorRow, NewAuthEvent, NewAutomaticDigest, NewBlueprint, NewBlueprintRun,
+    NewGithubCacheEntry, NewLlmProvider, NewMcpServer, NewMemoryRequest, NewMonitor,
+    NewPasskeyRecord, NewPendingApproval, NewProjectMemory, NewRunArtifact, NewRunEvent,
+    NewSchedule, NewSkill, NewSpec, NewTask, NewWebhookBinding, NewWebhookEvent, PasskeyRecord,
+    PendingApprovalRow, ProjectMemoryMeta, ProjectMemoryRow, ProjectMemoryUpdateRequest,
+    ProjectSummary, RecentRunRow, RunArtifactRow, RunEventRow, SESSION_HASH_BYTES,
+    SESSION_TOKEN_BYTES, ScheduleRow, SessionRecord, SessionSource, SessionTokenHash, SkillRow,
+    SpecRow, TaskRow, ToolPermissionRow, UserCredentialRow, UserPreferences, WebhookBindingRow,
+    WebhookEventRow,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps

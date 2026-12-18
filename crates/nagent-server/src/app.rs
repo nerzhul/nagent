@@ -251,6 +251,10 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             // filled in by the same post-boot patch (shares the
             // credentials key + DB with the per-user memory source).
             project_memory_source: None,
+            // PM2 session-digest writer port
+            // (plan 1797586592010 §5.1), filled in by the same
+            // post-boot patch (same credentials key + DB gating).
+            session_digest_writer: None,
             skill_source: None,
             // the `@doc` mention resolver's
             // document source, filled in by the post-boot patch below
@@ -321,6 +325,43 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         )
     });
 
+    // PM2 session digest (plan 1797586592010 §5.1): the writer port
+    // + the archive/manual service. Same gating as the project-memory
+    // source (`LLM_ALLOW_USER_MEMORY` + credentials key + DB). Built
+    // here — before `AuthState` consumes the credentials key — and
+    // cloned into both the LLM post-boot patch (the compaction hook)
+    // and the chat-session state (the archive hook + the manual
+    // digest route).
+    let digest_writer =
+        build_session_digest_writer(&cfg, credentials_key.clone(), auth_store.clone());
+    let session_digest_service = match (
+        auth_store.clone(),
+        credentials_key.clone(),
+        digest_writer.clone(),
+    ) {
+        (Some(store), Some(key), Some(writer)) => {
+            Some(Arc::new(crate::session_digests::SessionDigestService::new(
+                store,
+                key,
+                writer as Arc<dyn crate::session_digests::SessionDigestWriter>,
+                llm.clone(),
+                sandboxes_state.clone(),
+            )))
+        }
+        _ => None,
+    };
+    // X5 memory browser (plan 1797586592010 §5.4): the DB + vault key
+    // behind the Settings → Memory HTTP surfaces. Built from the same
+    // auth DB + key as the memory adapters; the key may be `None` (the
+    // plaintext surfaces then refuse with 503, metadata stays up).
+    let memory_browser_state =
+        auth_store
+            .clone()
+            .map(|store| crate::memory_browser::MemoryBrowserState {
+                db: store,
+                key: credentials_key.clone(),
+            });
+
     // The two in-memory session-scoped LLM stores are built here (not
     // at the AppState literal below) so the chat-session delete
     // cascade can clear them through the ChatSessionsState handle —
@@ -333,6 +374,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         sandboxes: sandboxes_state.clone(),
         permission_store: permission_store.clone(),
         discovered_tools: discovered_tools.clone(),
+        session_digests: session_digest_service.clone(),
     });
     // The chat-messages handle is paired with the chat-sessions
     // handle so the per-row routes can re-verify the
@@ -579,6 +621,12 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
             auth_credentials_key_for_project_memory,
             auth_store_for_project_memory,
         );
+        // PM2 session-digest writer port
+        // (plan 1797586592010 §5.1): the compaction funnels upsert
+        // the automatic digest through it. Same Arc as the chat-session
+        // state's digest service — one writer, one vault key.
+        llm_ref.session_digest_writer =
+            digest_writer.map(|w| w as Arc<dyn crate::session_digests::SessionDigestWriter>);
         // the skills source needs no
         // credentials key (skills are plaintext), only the auth DB —
         // and it is killed by `LLM_ALLOW_USER_SKILLS=false` OR
@@ -748,6 +796,7 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
         specs: specs_state,
         sandboxes: sandboxes_state,
         reminders: reminders_state,
+        memory_browser: memory_browser_state,
         config: cfg,
     }))
 }
@@ -806,6 +855,31 @@ fn build_project_memory_source(
     };
     let source = crate::project_memories::adapter::UserDbProjectMemorySource::new(db, key.clone());
     Some(Arc::new(source))
+}
+
+/// Build the PM2 session-digest writer (plan 1797586592010 §5.1).
+/// Mirrors [`build_project_memory_source`]: killed by the same
+/// `LLM_ALLOW_USER_MEMORY` switch (automatic digest creation honors
+/// the operator kill switch — plan §3.2), `None` without a
+/// credentials key or DB. The writer is the project-memory adapter
+/// itself: it owns the vault key and implements the
+/// `SessionDigestWriter` port (scan + encrypt + upsert + audit).
+fn build_session_digest_writer(
+    cfg: &Config,
+    credentials_key: Option<Arc<crate::credentials::CredentialsKey>>,
+    db: Option<nagent_db::Db>,
+) -> Option<Arc<crate::project_memories::adapter::UserDbProjectMemorySource>> {
+    if !cfg.llm.allow_user_memory {
+        info!("session digest subsystem killed by LLM_ALLOW_USER_MEMORY=false");
+        return None;
+    }
+    let (Some(key), Some(db)) = (credentials_key, db) else {
+        info!("session digest subsystem disabled (no credentials key or DB)");
+        return None;
+    };
+    Some(Arc::new(
+        crate::project_memories::adapter::UserDbProjectMemorySource::new(db, key),
+    ))
 }
 
 /// Build the per-user skills source.

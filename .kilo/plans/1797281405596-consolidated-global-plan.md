@@ -70,7 +70,11 @@ option; `local_grep` + project maps + BM25 cover the cheap 80%.
 Marketplace / JetBrains / CLI parity is out of scope (single-binary
 topology).
 
-### 2.2 Project memory — PM2 digests + browsing (S–M)
+### 2.2 Project memory — PM2 digests + browsing (S–M) — LANDED
+
+> **Landed** 2026-12-18 by the dedicated plan
+> `.kilo/plans/1797586592010-pm2-digests-x5-memory-browser.md`
+> (phases 1–5; acceptance criteria met — see that plan §11).
 
 Session digests (auto at
 compaction/archive, or an on-demand "summarize this session" tool)
@@ -227,8 +231,11 @@ in-session search merges into X1 phase 3.)
   `email_draft_reply` returns a draft, never sends (`email_send` stays
   pinned always-ask); `caldav_suggest_slots` proposes, writes only on
   confirm. Proactive without autonomous side effects.
-- **PM3 fragment — reflect over PM2 session digests**: blocked on
-  PM2 (§2.2 — there are no digests to reflect over yet).
+- **PM3 fragment — reflect over PM2 session digests** (P2-9): the
+  blocker is lifted — PM2 landed (§2.2, plan
+  `1797586592010`) and session digests exist; the reflection /
+  adjudication pass over them is still deferred (personal-only
+  adjudication stays as-is until P2-9).
 - **X11 — user profile** (S–M): an editable persona (language,
   verbosity, style, working hours) injected into the system prompt and
   feeding the A3 presets.
@@ -314,7 +321,7 @@ item IDs stay stable for cross-references; the operative order is
 | **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
 | **P2-1** | Chat UX depth bundle: X2, X8, X9, A3, A6, C2, C4 (§3.1) | B | Depth in the main panels, S each | S×7 |
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
-| **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) | A/B | Memory browsing + cross-session handoff | S–M |
+| **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) — LANDED 2026-12-18, detailed plan: `.kilo/plans/1797586592010-pm2-digests-x5-memory-browser.md` | A/B | Memory browsing + cross-session handoff | S–M |
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
 | **P2-5** | Descriptor policy stage 2: `requires_confirmation` descriptor-driven (§4.3) | §4 | Reviewable security policy, continued | S–M |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
@@ -549,7 +556,9 @@ Revised operative order (IDs stable — the §5 table keeps the
    A3 presets / A6 pins / C2 voice grammar / C4 push-to-talk to
    opportunistic.
 5. **P2-3 — PM2 digests + memory browser.** Cross-session handoff for
-   long-running harness work; keep mid.
+   long-running harness work; keep mid. **LANDED** 2026-12-18 by
+   `.kilo/plans/1797586592010-pm2-digests-x5-memory-browser.md`
+   (phases 1–5 shipped; reflection over digests deferred to P2-9).
 6. **P2-4 — frontend TS, narrowed.** Recommendation: **phase 0 (CI
    gate) + phase 3 (wire-contract `types.ts`) only**. Typed contracts
    are what keep the daily AI assistant from re-introducing UI

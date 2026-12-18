@@ -58,47 +58,11 @@ const PROJECT_MEMORY_KINDS: &[&str] = &["fact", "gotcha", "decision", "digest"];
 /// Hard cap on the rows `project_recall` returns.
 pub const PROJECT_RECALL_MAX: usize = 50;
 
-/// High-confidence secret markers. A memory write whose content
-/// contains any of these is **rejected** — the redaction scan is the
-/// guard against storing an API key / token in project memory (plan
-/// §2.2 PM1: "storing an API key in project memory is the number-one
-/// risk"). The check is deliberately prefix / marker based (not
-/// entropy based) so legitimate prose is never a false positive; the
-/// returned label names the detector, never the matched value
-/// (AGENTS.md §6).
-const SECRET_MARKERS: &[&str] = &[
-    "ghp_",
-    "gho_",
-    "ghu_",
-    "ghs_",
-    "ghr_",
-    "github_pat_",
-    "sk-",
-    "AKIA",
-    "ASIA",
-    "xoxb-",
-    "xoxa-",
-    "xoxp-",
-    "xoxr-",
-    "xoxs-",
-    "ya29.",
-];
-
-/// Scan `content` for a high-confidence secret. Returns a short label
-/// naming the detector when one matches, `None` otherwise. The label
-/// is safe to surface to the user / LLM — it never contains the
-/// matched secret.
-pub fn detect_secret_kind(content: &str) -> Option<&'static str> {
-    if content.contains("-----BEGIN") && content.contains("PRIVATE KEY-----") {
-        return Some("a PEM private key block");
-    }
-    for marker in SECRET_MARKERS {
-        if content.contains(marker) {
-            return Some("a known token prefix");
-        }
-    }
-    None
-}
+/// High-confidence secret markers + the scan itself live in
+/// [`crate::secret_scan`] (ungated — the server-side digest writer and
+/// the X5 browser need them under every feature set). Re-exported
+/// here so the agent path keeps its historical import.
+pub use crate::secret_scan::{SECRET_MARKERS, detect_secret_kind};
 
 #[derive(Clone)]
 pub struct ProjectMemoryStoreAgent;
@@ -619,6 +583,26 @@ mod tests {
                 last_used_at: None,
                 expires_at: None,
             }])
+        }
+
+        async fn recall_injectable(
+            &self,
+            user_id: Uuid,
+            project_key: &str,
+            limit: usize,
+        ) -> Result<Vec<DecryptedProjectMemory>, AgentError> {
+            // The mock has no digest rows — mirror the recall shape
+            // minus digests.
+            self.recall(user_id, project_key, None, None, limit).await
+        }
+
+        async fn latest_digest(
+            &self,
+            _user_id: Uuid,
+            _project_key: &str,
+            _exclude_session_id: Option<&str>,
+        ) -> Result<Option<DecryptedProjectMemory>, AgentError> {
+            Ok(None)
         }
 
         async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<(), AgentError> {

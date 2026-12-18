@@ -17,12 +17,13 @@ use nagent_agents::AgentError;
 use nagent_agents::agents::{
     DecryptedProjectMemory, ProjectMemorySource, ProjectMemoryWriteRequest,
 };
-use nagent_db::{Db, NewAuthEvent, NewProjectMemory};
+use nagent_db::{Db, NewAuthEvent, NewAutomaticDigest, NewProjectMemory};
 use secrecy::ExposeSecret;
 use uuid::Uuid;
 
 use crate::credentials::crypto::{EncryptedSecret, decrypt, encrypt};
 use crate::credentials::key::CredentialsKey;
+use crate::session_digests::{DigestError, SessionDigestWriter};
 
 /// The `kind` values accepted on a project-memory write. Mirrors the
 /// agents-crate `project_memory.rs` list; validated here too so a
@@ -154,29 +155,7 @@ impl ProjectMemorySource for UserDbProjectMemorySource {
             .await
             .map_err(|e| AgentError::AgentFailed(format!("project_recall: db error: {e}")))?;
 
-        let mut decrypted = Vec::with_capacity(rows.len());
-        for row in rows {
-            let sealed =
-                EncryptedSecret::from_parts(row.content_nonce.clone(), row.content_ciphertext);
-            match decrypt(&self.key, &sealed) {
-                Ok(content) => decrypted.push(DecryptedProjectMemory {
-                    id: row.id,
-                    project_key: row.project_key,
-                    kind: row.kind,
-                    content,
-                    confidence: row.confidence,
-                    source_session_id: row.source_session_id,
-                    created_at: row.created_at,
-                    last_used_at: row.last_used_at,
-                    expires_at: row.expires_at,
-                }),
-                Err(_) => {
-                    // Wrong key / tampered ciphertext: drop the row
-                    // and audit, mirroring the memory decrypt path.
-                    self.audit(user_id, "project_memory_decrypt_failed");
-                }
-            }
-        }
+        let decrypted = self.decrypt_rows(user_id, rows);
 
         let out = if let Some(q) = query {
             let docs: Vec<String> = decrypted
@@ -193,6 +172,70 @@ impl ProjectMemorySource for UserDbProjectMemorySource {
         };
         self.audit(user_id, "project_memory_recall");
         Ok(out)
+    }
+
+    async fn recall_injectable(
+        &self,
+        user_id: Uuid,
+        project_key: &str,
+        limit: usize,
+    ) -> Result<Vec<DecryptedProjectMemory>, AgentError> {
+        // The auto-injected block excludes `digest` rows (plan
+        // 1797586592010 §3.3) — the repository owns that filter.
+        let rows = self
+            .db
+            .for_user(user_id)
+            .project_memories()
+            .recall_injectable(project_key, limit)
+            .await
+            .map_err(|e| AgentError::AgentFailed(format!("project_recall: db error: {e}")))?;
+        let decrypted = self.decrypt_rows(user_id, rows);
+        self.audit(user_id, "project_memory_recall");
+        Ok(decrypted)
+    }
+
+    async fn latest_digest(
+        &self,
+        user_id: Uuid,
+        project_key: &str,
+        exclude_session_id: Option<&str>,
+    ) -> Result<Option<DecryptedProjectMemory>, AgentError> {
+        let row = self
+            .db
+            .for_user(user_id)
+            .project_memories()
+            .latest_digest_excluding(project_key, exclude_session_id)
+            .await
+            .map_err(|e| AgentError::AgentFailed(format!("project_recall: db error: {e}")))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let sealed = EncryptedSecret::from_parts(row.content_nonce.clone(), row.content_ciphertext);
+        // `.ok()` drops the crypto error (it never carries the
+        // plaintext); the audit row below records the failure.
+        let decrypted = decrypt(&self.key, &sealed)
+            .ok()
+            .map(|content| DecryptedProjectMemory {
+                id: row.id,
+                project_key: row.project_key,
+                kind: row.kind,
+                content,
+                confidence: row.confidence,
+                source_session_id: row.source_session_id,
+                created_at: row.created_at,
+                last_used_at: row.last_used_at,
+                expires_at: row.expires_at,
+            });
+        match decrypted {
+            Some(m) => {
+                self.audit(user_id, "project_memory_handoff");
+                Ok(Some(m))
+            }
+            None => {
+                self.audit(user_id, "project_memory_decrypt_failed");
+                Ok(None)
+            }
+        }
     }
 
     async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<(), AgentError> {
@@ -216,6 +259,86 @@ impl ProjectMemorySource for UserDbProjectMemorySource {
         }
         self.audit(user_id, "project_memory_forget");
         Ok(())
+    }
+}
+
+impl UserDbProjectMemorySource {
+    /// Decrypt a recalled row set, dropping (and auditing) any row
+    /// whose ciphertext does not open under the server key — the
+    /// wrong-key / tampered-row path shared by the recall methods.
+    fn decrypt_rows(
+        &self,
+        user_id: Uuid,
+        rows: Vec<nagent_db::types::ProjectMemoryRow>,
+    ) -> Vec<DecryptedProjectMemory> {
+        let mut decrypted = Vec::with_capacity(rows.len());
+        for row in rows {
+            let sealed =
+                EncryptedSecret::from_parts(row.content_nonce.clone(), row.content_ciphertext);
+            match decrypt(&self.key, &sealed) {
+                Ok(content) => decrypted.push(DecryptedProjectMemory {
+                    id: row.id,
+                    project_key: row.project_key,
+                    kind: row.kind,
+                    content,
+                    confidence: row.confidence,
+                    source_session_id: row.source_session_id,
+                    created_at: row.created_at,
+                    last_used_at: row.last_used_at,
+                    expires_at: row.expires_at,
+                }),
+                Err(_) => {
+                    // Wrong key / tampered ciphertext: drop the row
+                    // and audit, mirroring the memory decrypt path.
+                    self.audit(user_id, "project_memory_decrypt_failed");
+                }
+            }
+        }
+        decrypted
+    }
+}
+
+/// PM2 session-digest writer port (plan 1797586592010 §5.1): the
+/// compaction funnel, the archive hook, and the manual summarize route
+/// all upsert the session's automatic digest through this adapter —
+/// the only component that owns the vault key on this path.
+#[async_trait::async_trait]
+impl SessionDigestWriter for UserDbProjectMemorySource {
+    async fn upsert_automatic_digest(
+        &self,
+        user_id: Uuid,
+        project_key: &str,
+        source_session_id: Uuid,
+        content: &str,
+    ) -> Result<Uuid, DigestError> {
+        // Credential scan (AGENTS.md §6): the summary is generated
+        // from a conversation that may have echoed a secret, so the
+        // write is refused when the content matches a high-confidence
+        // marker. The error names the detector, never the matched
+        // value; the audit row carries the kind only.
+        if let Some(kind) = nagent_agents::secret_scan::detect_secret_kind(content) {
+            self.audit(user_id, "project_memory_digest_refused");
+            return Err(DigestError::CredentialRefused(kind));
+        }
+        let sealed = encrypt(&self.key, content)
+            .map_err(|_| DigestError::Write("encryption failed".into()))?;
+        let id = self
+            .db
+            .for_user(user_id)
+            .project_memories()
+            .upsert_automatic_digest(NewAutomaticDigest {
+                project_key: project_key.to_string(),
+                content_nonce: sealed.nonce,
+                content_ciphertext: sealed.ciphertext,
+                confidence: 1.0,
+                source_session_id,
+            })
+            .await
+            .map_err(|e| DigestError::Write(format!("db error: {e}")))?;
+        // Content-free audit row (the digest text never lands in an
+        // event, AGENTS.md §6).
+        self.audit(user_id, "project_memory_digest_store");
+        Ok(id)
     }
 }
 

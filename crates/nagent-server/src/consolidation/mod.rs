@@ -134,10 +134,15 @@ async fn run_pass(state: &ConsolidationState) -> Result<(), nagent_db::Error> {
     for user in users {
         match consolidate_user(state, adjudicator, user.id).await {
             Ok(report) => {
-                if report.decayed > 0 || report.merged > 0 || report.demoted > 0 {
+                if report.decayed > 0
+                    || report.project_decayed > 0
+                    || report.merged > 0
+                    || report.demoted > 0
+                {
                     tracing::info!(
                         user_id = %user.id,
                         decayed = report.decayed,
+                        project_decayed = report.project_decayed,
                         merged = report.merged,
                         demoted = report.demoted,
                         "memory consolidation pass",
@@ -157,6 +162,10 @@ async fn run_pass(state: &ConsolidationState) -> Result<(), nagent_db::Error> {
 pub struct PassReport {
     /// Memories whose confidence the decay stepped down.
     pub decayed: u64,
+    /// Project memories whose confidence the decay stepped down
+    /// (plan 1797586592010 §5.5 — the same factor / floor / cutoff as
+    /// the personal decay; LLM adjudication stays personal-only).
+    pub project_decayed: u64,
     /// Subject groups with two or more memories (adjudicated when the
     /// adjudicator is available).
     pub groups: usize,
@@ -184,8 +193,20 @@ pub(crate) async fn consolidate_user(
         .format("%Y-%m-%d %H:%M:%S")
         .to_string();
     let decayed = mem.decay_stale(DECAY_FACTOR, DECAY_FLOOR, &cutoff).await?;
+    // Project memories decay through the SAME factor / floor / cutoff
+    // (plan 1797586592010 §5.5). Digest handoff ordering uses the
+    // revision / created_at, NOT confidence, so this decay never
+    // hides the latest handoff; non-digest recall keeps its existing
+    // confidence ordering.
+    let project_decayed = state
+        .store
+        .for_user(user_id)
+        .project_memories()
+        .decay_stale(DECAY_FACTOR, DECAY_FLOOR, &cutoff)
+        .await?;
     let mut report = PassReport {
         decayed,
+        project_decayed,
         groups: 0,
         merged: 0,
         demoted: 0,
@@ -358,6 +379,30 @@ mod tests {
             .expect("upsert")
     }
 
+    async fn seed_project_memory(
+        db: &nagent_db::Db,
+        user: Uuid,
+        project_key: &str,
+        kind: &str,
+        plaintext: &str,
+    ) -> Uuid {
+        let key = CredentialsKey::from_hex(TEST_KEY_HEX).expect("test key");
+        let sealed = encrypt(&key, plaintext).expect("encrypt");
+        db.for_user(user)
+            .project_memories()
+            .store(nagent_db::NewProjectMemory {
+                project_key: project_key.into(),
+                kind: kind.into(),
+                content_nonce: sealed.nonce,
+                content_ciphertext: sealed.ciphertext,
+                confidence: 1.0,
+                source_session_id: None,
+                expires_at: None,
+            })
+            .await
+            .expect("project memory store")
+    }
+
     fn test_state(db: nagent_db::Db) -> ConsolidationState {
         ConsolidationState {
             store: db,
@@ -472,11 +517,21 @@ mod tests {
             .await
             .unwrap();
         seed_memory(&db, user, "doctor", "name", "Dr. Alice").await;
-        // No adjudicator: decay-only pass. The seeded row was never
-        // recalled (NULL `last_used_at`) → it decays.
+        seed_project_memory(
+            &db,
+            user,
+            "git:github.com/acme/widget",
+            "fact",
+            "learned fact",
+        )
+        .await;
+        // No adjudicator: decay-only pass. The seeded rows were never
+        // recalled (NULL `last_used_at`) → they decay. Project memories
+        // decay through the same pass (plan 1797586592010 §5.5).
         let state = test_state(db.clone());
         let report = consolidate_user(&state, None, user).await.unwrap();
         assert_eq!(report.decayed, 1);
+        assert_eq!(report.project_decayed, 1);
         assert_eq!(report.groups, 0);
         let rows = db.for_user(user).memories().list_all(10).await.unwrap();
         let row = &rows[0];
@@ -484,6 +539,17 @@ mod tests {
             row.confidence < 1.0 && row.confidence >= DECAY_FLOOR as f32,
             "the stale memory decayed by the factor, got {}",
             row.confidence
+        );
+        let project_rows = db
+            .for_user(user)
+            .project_memories()
+            .list_meta(None, None, 10, 0)
+            .await
+            .unwrap();
+        assert!(
+            project_rows[0].confidence < 1.0 && project_rows[0].confidence >= DECAY_FLOOR as f32,
+            "the stale project memory decayed by the factor, got {}",
+            project_rows[0].confidence
         );
     }
 

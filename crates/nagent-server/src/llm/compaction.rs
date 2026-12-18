@@ -38,6 +38,20 @@ use nagent_db::chat_compactions::{CompactionRecord, NewCompaction, ScopedChatCom
 use nagent_db::chat_messages::{MessageRecord, ScopedChatMessages};
 use nagent_db::chat_tool_events::{ScopedChatToolEvents, ToolEventRecord};
 
+/// PM2 digest hook context (plan 1797586592010 §5.2): present only
+/// when a compaction funnel may write the session's automatic digest —
+/// the caller resolved the user, the project key, and the writer port
+/// (the writer itself is `None` under the operator kill switch, and
+/// the user `memory_enabled` opt-in is re-checked here at write time,
+/// after the compaction persisted, so the check costs a DB read only
+/// when a summary actually lands).
+pub(crate) struct CompactionDigestHooks<'a> {
+    pub user_id: Uuid,
+    pub project_key: &'a str,
+    pub writer: &'a (dyn crate::session_digests::SessionDigestWriter + 'a),
+    pub db: &'a nagent_db::Db,
+}
+
 /// Rebuild the tool-loop conversation from the persisted store.
 /// Returns `None` — the caller then keeps the client-sent body
 /// verbatim — when the store is empty or not self-consistent: an
@@ -110,7 +124,14 @@ pub(crate) fn rebuild_conversation_with_compaction(
 /// `tool_call` or unknown role aborts the whole replay (`None`) —
 /// the caller falls back to the client body rather than send an
 /// inconsistent conversation upstream.
-fn replay_rows(rows: &[&MessageRecord], tool_events: &[ToolEventRecord]) -> Option<Vec<Value>> {
+///
+/// `pub(crate)` so the PM2 digest service (plan 1797586592010 §5.1)
+/// can replay the uncovered tail of a session with the same shape the
+/// rebuild uses.
+pub(crate) fn replay_rows(
+    rows: &[&MessageRecord],
+    tool_events: &[ToolEventRecord],
+) -> Option<Vec<Value>> {
     let mut events_by_id: std::collections::HashMap<&str, &ToolEventRecord> =
         std::collections::HashMap::new();
     for ev in tool_events {
@@ -176,6 +197,21 @@ fn messages_produced_by(row: &MessageRecord) -> Option<usize> {
 /// Best-effort by contract: every failure (store unreachable, replay
 /// inconsistent, tail alignment failed) logs at debug/warn and returns
 /// `None`. The turn is never failed by persistence.
+///
+/// `digest` is the PM2 hook context (plan 1797586592010 §5.2): when
+/// present AND the user's `memory_enabled` opt-in is on, the
+/// automatic session digest is upserted from the raw summary + the
+/// alignment marker AFTER the compaction row landed. The write is
+/// best-effort — a failure (including the credential-scan refusal) is
+/// logged content-free and never changes the compaction outcome. When
+/// the marker could not be established, no digest is written: a digest
+/// must never claim coverage the compaction could not prove.
+// The three scoped stores + the session id are the persistence target;
+// the body/budget/summary are the funnel inputs; `digest` is the PM2
+// hook context. Bundling them into a struct would only move the
+// argument list one level up — every call site already holds these
+// pieces (the tool loop's `ToolLoopCtx` destructuring).
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn persist_compaction(
     chat_messages: &ScopedChatMessages,
     chat_tool_events: &ScopedChatToolEvents,
@@ -184,6 +220,7 @@ pub(crate) async fn persist_compaction(
     body_messages: &[Value],
     budget: Budget,
     summary: &str,
+    digest: Option<CompactionDigestHooks<'_>>,
 ) -> Option<i64> {
     let (_system_count, units) = split_units(body_messages);
     if units.len() <= budget.keep_last {
@@ -238,12 +275,60 @@ pub(crate) async fn persist_compaction(
                 covered_through = marker,
                 "compaction: summary persisted"
             );
+            if let Some(hooks) = digest {
+                maybe_write_compaction_digest(hooks, sid, summary, marker).await;
+            }
             Some(marker)
         }
         Err(e) => {
             warn!(error = %e, "compaction: failed to persist summary; the next turn replays the full history");
             None
         }
+    }
+}
+
+/// The PM2 digest write at the compaction choke point (plan §5.2):
+/// re-check the user opt-in, build the honest coverage header, and
+/// upsert through the writer port. Every outcome is logged
+/// content-free — ids, counts, detector labels — and never changes
+/// the compaction result (fail-open, like the funnel itself).
+async fn maybe_write_compaction_digest(
+    hooks: CompactionDigestHooks<'_>,
+    sid: Uuid,
+    summary: &str,
+    marker: i64,
+) {
+    // The user opt-in: the digest follows the same `memory_enabled`
+    // preference as the injection block (plan §3.2). A missing
+    // preferences row reads as `false` (the migration 0009 default).
+    let enabled = hooks
+        .db
+        .for_user(hooks.user_id)
+        .preferences()
+        .get()
+        .await
+        .ok()
+        .map(|p| p.memory_enabled)
+        .unwrap_or(false);
+    if !enabled {
+        return;
+    }
+    let content = crate::session_digests::digest_content(summary, Some(marker));
+    match hooks
+        .writer
+        .upsert_automatic_digest(hooks.user_id, hooks.project_key, sid, &content)
+        .await
+    {
+        Ok(digest_id) => debug!(
+            session_id = %sid,
+            digest_id = %digest_id,
+            "compaction: automatic session digest refreshed"
+        ),
+        Err(e) => warn!(
+            session_id = %sid,
+            error = %e,
+            "compaction: automatic session digest write failed"
+        ),
     }
 }
 

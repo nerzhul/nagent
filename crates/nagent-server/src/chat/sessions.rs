@@ -337,6 +337,39 @@ pub async fn archive_handler(
         )
             .into_response());
     }
+    // PM2 ensure-digest (plan 1797586592010 §3.1, §5.3): a successful
+    // `archived = true` fills a MISSING digest best-effort. The flag
+    // update is already committed — the digest generation runs
+    // detached so the archive response never waits for an LLM call,
+    // and any failure is logged content-free without rolling back the
+    // archive. Unarchive does nothing; the manual
+    // `POST …/digest` route remains available for retry.
+    if body.archived
+        && let (Some(svc), Ok(sid)) = (
+            state.session_digests.clone(),
+            uuid::Uuid::parse_str(&path.sid),
+        )
+    {
+        let user_id = user.id;
+        tokio::spawn(async move {
+            match svc.ensure_digest(user_id, sid, false).await {
+                crate::session_digests::DigestOutcome::Written(digest_id) => {
+                    tracing::debug!(
+                        session_id = %sid,
+                        digest_id = %digest_id,
+                        "archive: missing session digest filled"
+                    );
+                }
+                other => {
+                    tracing::debug!(
+                        session_id = %sid,
+                        outcome = ?other,
+                        "archive: session digest not written"
+                    );
+                }
+            }
+        });
+    }
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
@@ -411,6 +444,137 @@ pub async fn compact_handler(
         axum::Json(serde_json::json!({ "ok": true })),
     )
         .into_response())
+}
+
+/// `POST /v1/chat/session/{sid}/digest` — the PM2 manual session
+/// digest (plan 1797586592010 §5.3). "On-demand always means explicit
+/// refresh": the handler summarizes the owned session and upserts its
+/// automatic digest, then returns the digest detail. CSRF +
+/// `touch_and_verify`; a foreign / missing session is an
+/// indistinguishable 404.
+///
+/// Status contract (plan §5.3):
+/// - `409` — no project sandbox is attached (digests are
+///   project-scoped), the session has no summarizable messages, or
+///   the user's memory opt-in is off;
+/// - `503` — the digest subsystem (writer / vault key / service) or
+///   the LLM is unavailable;
+/// - `502` — the upstream summarizer failed or produced nothing usable;
+/// - `200` — the digest detail (credential-scanned like every browser
+///   detail surface).
+pub async fn digest_handler(
+    axum::extract::State(state): axum::extract::State<crate::ChatSessionsState>,
+    axum::Extension(user): axum::Extension<crate::auth::session::AuthUser>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(path): axum::extract::Path<SidPath>,
+) -> Result<axum::response::Response, RouteError> {
+    crate::auth::middleware::check_csrf(&headers, &user).map_err(|_| RouteError::Forbidden)?;
+    let sid = uuid::Uuid::parse_str(&path.sid)
+        .map_err(|_| RouteError::Chat(ChatSessionError::NotFound))?;
+    // `touch_and_verify` refreshes `last_seen_at` and refuses foreign
+    // / missing / unbound sessions; the plan (§5.3) maps that whole
+    // family to an indistinguishable 404 here (the compact route's
+    // 503-for-NotBound quirk does not apply to this route).
+    state
+        .sessions
+        .touch_and_verify(sid, user.id)
+        .await
+        .map_err(|e| match e {
+            ChatSessionError::NotFound | ChatSessionError::NotBound(_, _) => {
+                RouteError::Chat(ChatSessionError::NotFound)
+            }
+            other => RouteError::Chat(other),
+        })?;
+    let Some(svc) = state.session_digests.clone() else {
+        return Ok((
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "error": "session digest subsystem unavailable (LLM_ALLOW_USER_MEMORY or credentials key)"
+            })),
+        )
+            .into_response());
+    };
+    let outcome = svc.ensure_digest(user.id, sid, true).await;
+    use crate::session_digests::DigestOutcome;
+    let digest_id = match outcome {
+        DigestOutcome::Written(id) => id,
+        DigestOutcome::NoProject => {
+            return Ok((
+                axum::http::StatusCode::CONFLICT,
+                axum::Json(serde_json::json!({
+                    "error": "no project attached to this session — digests are project-scoped; attach a sandbox first"
+                })),
+            )
+                .into_response());
+        }
+        DigestOutcome::NoMessages => {
+            return Ok((
+                axum::http::StatusCode::CONFLICT,
+                axum::Json(serde_json::json!({
+                    "error": "session has no messages to summarize yet"
+                })),
+            )
+                .into_response());
+        }
+        DigestOutcome::MemoryDisabled => {
+            return Ok((
+                axum::http::StatusCode::CONFLICT,
+                axum::Json(serde_json::json!({
+                    "error": "memory is disabled in user preferences — enable it in Settings → Privacy first"
+                })),
+            )
+                .into_response());
+        }
+        DigestOutcome::Unavailable | DigestOutcome::Skipped => {
+            return Ok((
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(serde_json::json!({
+                    "error": "session digest subsystem unavailable"
+                })),
+            )
+                .into_response());
+        }
+        DigestOutcome::SummarizeFailed => {
+            return Ok((
+                axum::http::StatusCode::BAD_GATEWAY,
+                axum::Json(serde_json::json!({
+                    "error": "the summarizer failed or produced nothing usable — retry"
+                })),
+            )
+                .into_response());
+        }
+    };
+    match svc.digest_detail(user.id, digest_id).await {
+        Ok(Some(detail)) => Ok(axum::Json(detail).into_response()),
+        Ok(None) => Ok((
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({ "error": "digest not found" })),
+        )
+            .into_response()),
+        Err(crate::session_digests::DigestDetailError::CredentialRefused(kind)) => {
+            // The label never contains the matched value (AGENTS.md §6).
+            tracing::warn!(
+                session_id = %sid,
+                detector = kind,
+                "digest detail refused: content matches a credential marker"
+            );
+            Ok((
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                axum::Json(serde_json::json!({
+                    "error": format!("digest content matches {kind} — it was not stored for safety; forget it and retry")
+                })),
+            )
+                .into_response())
+        }
+        Err(crate::session_digests::DigestDetailError::Db(e)) => {
+            tracing::error!(error = %e, "digest detail read failed");
+            Ok((
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({ "error": "digest detail read failed" })),
+            )
+                .into_response())
+        }
+    }
 }
 
 #[cfg(test)]

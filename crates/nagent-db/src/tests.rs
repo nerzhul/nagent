@@ -1707,13 +1707,204 @@ mod memories {
             stale.confidence
         );
     }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn memories_revision_round_trip_and_stale_edit() {
+        use crate::types::MemoryUpdateRequest;
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("rev@example.com", "Rev", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let mem = db.for_user(user).memories();
+        let id = mem
+            .upsert(sample("doctor", "name", b"Dr. Alice", 1.0, ""))
+            .await
+            .expect("upsert");
+
+        // The fresh row's revision is its raw created_at token.
+        let detail = mem.get_detail(id).await.expect("detail").expect("row");
+        assert!(detail.updated_at.is_none());
+        let revision = detail.revision.clone();
+        assert!(!revision.is_empty());
+
+        // An edit with the current revision succeeds and returns the
+        // fresh token; the old token is now stale.
+        let new_revision = mem
+            .update(
+                id,
+                MemoryUpdateRequest {
+                    subject: "doctor".into(),
+                    predicate: "name".into(),
+                    tags: "medical".into(),
+                    value_nonce: vec![0xBB; 12],
+                    value_ciphertext: b"Dr. Alice Bobson".to_vec(),
+                    notes_nonce: None,
+                    notes_ciphertext: None,
+                    confidence: 0.8,
+                },
+                &revision,
+            )
+            .await
+            .expect("update")
+            .expect("fresh revision must update");
+        assert_ne!(new_revision, revision);
+
+        // The stale revision is refused (Ok(None)), the row keeps the
+        // edited content.
+        let stale = mem
+            .update(
+                id,
+                MemoryUpdateRequest {
+                    subject: "doctor".into(),
+                    predicate: "name".into(),
+                    tags: String::new(),
+                    value_nonce: vec![0xCC; 12],
+                    value_ciphertext: b"overwrite".to_vec(),
+                    notes_nonce: None,
+                    notes_ciphertext: None,
+                    confidence: 1.0,
+                },
+                &revision,
+            )
+            .await
+            .expect("stale update");
+        assert!(stale.is_none(), "a stale revision must not write");
+        let after = mem.get_detail(id).await.expect("detail").expect("row");
+        assert_eq!(after.value_ciphertext, b"Dr. Alice Bobson");
+        assert_eq!(after.revision, new_revision);
+        assert!(after.updated_at.is_some());
+
+        // A foreign id is indistinguishable from a missing one.
+        let other = db
+            .admin()
+            .users
+            .create("rev2@example.com", "Rev2", "local", Some(b"h"))
+            .await
+            .unwrap();
+        assert!(
+            db.for_user(other)
+                .memories()
+                .get_detail(id)
+                .await
+                .expect("foreign detail")
+                .is_none()
+        );
+        assert!(
+            db.for_user(other)
+                .memories()
+                .update(
+                    id,
+                    MemoryUpdateRequest {
+                        subject: "x".into(),
+                        predicate: "y".into(),
+                        tags: String::new(),
+                        value_nonce: vec![0xAA; 12],
+                        value_ciphertext: b"z".to_vec(),
+                        notes_nonce: None,
+                        notes_ciphertext: None,
+                        confidence: 1.0,
+                    },
+                    &new_revision,
+                )
+                .await
+                .expect("foreign update")
+                .is_none()
+        );
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn memories_list_meta_page_filters_and_paginates_deterministically() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("page@example.com", "Page", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let mem = db.for_user(user).memories();
+        mem.upsert(sample("doctor", "name", b"doc-1", 1.0, "medical"))
+            .await
+            .unwrap();
+        mem.upsert(sample("allergy", "type", b"penicillin", 1.0, "medical"))
+            .await
+            .unwrap();
+        mem.upsert(sample("wife", "name", b"Alice", 0.9, "family"))
+            .await
+            .unwrap();
+
+        // No query: everything, newest first, stable pagination.
+        let page1 = mem.list_meta_page(None, 2, 0).await.expect("page 1");
+        assert_eq!(page1.len(), 2);
+        let page2 = mem.list_meta_page(None, 2, 2).await.expect("page 2");
+        assert_eq!(page2.len(), 1);
+        let ids: Vec<Uuid> = page1.iter().chain(page2.iter()).map(|m| m.id).collect();
+        assert_eq!(ids.len(), 3);
+        // Every row carries a non-empty opaque revision token.
+        assert!(
+            page1
+                .iter()
+                .chain(page2.iter())
+                .all(|m| !m.revision.is_empty())
+        );
+
+        // Taxonomy query: only the `medical` subject/predicate/tag
+        // matches.
+        let medical = mem
+            .list_meta_page(Some("medical"), 10, 0)
+            .await
+            .expect("medical page");
+        assert_eq!(medical.len(), 2);
+        assert!(medical.iter().all(|m| m.tags == "medical"));
+
+        // A query matching nothing returns nothing.
+        let none = mem
+            .list_meta_page(Some("zzz-no-match"), 10, 0)
+            .await
+            .expect("none page");
+        assert!(none.is_empty());
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn memories_list_rows_capped_is_bounded_and_newest_first() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("cap@example.com", "Cap", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let mem = db.for_user(user).memories();
+        for i in 0..5 {
+            mem.upsert(sample(
+                &format!("s{i}"),
+                "p",
+                format!("v{i}").as_bytes(),
+                1.0,
+                "",
+            ))
+            .await
+            .unwrap();
+        }
+        // The repository caps at SEARCH_CANDIDATE_HARD_LIMIT.
+        let rows = mem.list_rows_capped(usize::MAX).await.expect("capped rows");
+        assert_eq!(rows.len(), 5);
+        assert!(rows.iter().all(|r| !r.revision.is_empty()));
+        let rows = mem.list_rows_capped(3).await.expect("cap 3");
+        assert_eq!(rows.len(), 3, "the cap bounds the candidate set");
+    }
 }
 
 #[cfg(test)]
 mod project_memories {
     use super::*;
 
-    use crate::types::NewProjectMemory;
+    use crate::types::{NewAutomaticDigest, NewProjectMemory, ProjectMemoryUpdateRequest};
 
     const KEY: &str = "git:github.com/acme/widget";
 
@@ -1910,6 +2101,372 @@ mod project_memories {
             .await
             .unwrap();
         assert_eq!(deleted, 1);
+    }
+
+    fn digest(project_key: &str, content_ct: &[u8], session: Uuid) -> NewAutomaticDigest {
+        NewAutomaticDigest {
+            project_key: project_key.into(),
+            content_nonce: vec![0xAA; 12],
+            content_ciphertext: content_ct.to_vec(),
+            confidence: 1.0,
+            source_session_id: session,
+        }
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn automatic_digest_upsert_is_idempotent_per_session() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("dg@example.com", "Dg", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let session = Uuid::new_v4();
+        let pm = db.for_user(user).project_memories();
+
+        let id1 = pm
+            .upsert_automatic_digest(digest(KEY, b"v1", session))
+            .await
+            .expect("upsert 1");
+        let id2 = pm
+            .upsert_automatic_digest(digest(KEY, b"v2", session))
+            .await
+            .expect("upsert 2");
+        assert_eq!(id1, id2, "a refresh keeps the row identity");
+
+        // Exactly one row, and it carries the latest ciphertext.
+        let all = pm.list_meta(None, None, 10, 0).await.expect("list");
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].kind, "digest");
+        assert_eq!(all[0].origin, "automatic");
+        assert!(all[0].updated_at.is_some(), "the refresh stamps updated_at");
+        let detail = pm.get_detail(id1).await.expect("detail").expect("row");
+        assert_eq!(detail.content_ciphertext, b"v2");
+        assert_eq!(detail.source_session_id, Some(session.to_string()));
+
+        // A different session gets its own digest row.
+        let other = Uuid::new_v4();
+        let id3 = pm
+            .upsert_automatic_digest(digest(KEY, b"other", other))
+            .await
+            .expect("upsert 3");
+        assert_ne!(id1, id3);
+        let all = pm.list_meta(None, None, 10, 0).await.expect("list");
+        assert_eq!(all.len(), 2);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn concurrent_automatic_upserts_keep_one_row() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("dcc@example.com", "Dcc", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let session = Uuid::new_v4();
+        let pm = db.for_user(user).project_memories();
+        // Two concurrent refreshes of the same (user, project,
+        // session): the partial unique index must collapse them into
+        // one row instead of a duplicate or a constraint error.
+        let (r1, r2) = tokio::join!(
+            pm.upsert_automatic_digest(digest(KEY, b"a", session)),
+            pm.upsert_automatic_digest(digest(KEY, b"b", session)),
+        );
+        r1.expect("upsert a");
+        r2.expect("upsert b");
+        let all = pm.list_meta(None, None, 10, 0).await.expect("list");
+        assert_eq!(all.len(), 1, "concurrent refreshes collapse to one row");
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn manual_digest_coexists_with_automatic_and_edit_flips_origin() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("mcd@example.com", "Mcd", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let session = Uuid::new_v4();
+        let pm = db.for_user(user).project_memories();
+
+        // A pre-existing manual digest row (the PM1 agent path) for
+        // the SAME session must not collide with the automatic upsert:
+        // the partial index only covers `origin = 'automatic'`.
+        let manual_id = pm
+            .store(sample(KEY, "digest", b"curated", 1.0))
+            .await
+            .expect("manual store");
+        let auto_id = pm
+            .upsert_automatic_digest(digest(KEY, b"auto", session))
+            .await
+            .expect("automatic upsert");
+        assert_ne!(manual_id, auto_id);
+        let all = pm
+            .list_meta(Some(KEY), Some("digest"), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 2, "manual + automatic digests coexist");
+
+        // Editing the automatic digest flips it to `manual`; a later
+        // automatic refresh then INSERTS a fresh row instead of
+        // overwriting the curated edit.
+        let auto_row = pm.get_detail(auto_id).await.unwrap().expect("row");
+        let new_rev = pm
+            .update(
+                auto_id,
+                ProjectMemoryUpdateRequest {
+                    kind: "digest".into(),
+                    content_nonce: vec![0xAA; 12],
+                    content_ciphertext: b"curated edit".to_vec(),
+                    confidence: 1.0,
+                },
+                &auto_row.revision,
+            )
+            .await
+            .expect("edit")
+            .expect("fresh revision");
+        let edited = pm.get_detail(auto_id).await.unwrap().expect("row");
+        assert_eq!(edited.origin, "manual");
+        assert_eq!(edited.content_ciphertext, b"curated edit");
+        assert_eq!(edited.revision, new_rev);
+
+        let auto_id2 = pm
+            .upsert_automatic_digest(digest(KEY, b"auto v2", session))
+            .await
+            .expect("upsert after edit");
+        assert_ne!(auto_id, auto_id2, "the refresh creates a fresh row");
+        let all = pm
+            .list_meta(Some(KEY), Some("digest"), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 3, "curated edit + fresh automatic + manual");
+        let curated = all.iter().find(|m| m.id == auto_id).unwrap();
+        assert_eq!(curated.origin, "manual", "the curated edit survives");
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn project_digest_revision_mismatch_is_refused() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("pdr@example.com", "Pdr", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let pm = db.for_user(user).project_memories();
+        let id = pm
+            .store(sample(KEY, "fact", b"f", 1.0))
+            .await
+            .expect("store");
+        let row = pm.get_detail(id).await.unwrap().expect("row");
+        assert!(row.updated_at.is_none());
+        // A wrong expected_revision affects zero rows.
+        let out = pm
+            .update(
+                id,
+                ProjectMemoryUpdateRequest {
+                    kind: "fact".into(),
+                    content_nonce: vec![0xAA; 12],
+                    content_ciphertext: b"g".to_vec(),
+                    confidence: 1.0,
+                },
+                "not-the-revision",
+            )
+            .await
+            .expect("update");
+        assert!(out.is_none());
+        let after = pm.get_detail(id).await.unwrap().expect("row");
+        assert_eq!(after.content_ciphertext, b"f");
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn recall_injectable_excludes_digests_and_latest_digest_excludes_session() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("inj@example.com", "Inj", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let pm = db.for_user(user).project_memories();
+        let s1 = Uuid::new_v4();
+        let s2 = Uuid::new_v4();
+        pm.store(sample(KEY, "fact", b"fact-1", 1.0)).await.unwrap();
+        pm.upsert_automatic_digest(digest(KEY, b"digest-s1", s1))
+            .await
+            .unwrap();
+        pm.upsert_automatic_digest(digest(KEY, b"digest-s2", s2))
+            .await
+            .unwrap();
+
+        // The injectable recall drops the digests, keeps the fact.
+        let injectable = pm.recall_injectable(KEY, 10).await.expect("injectable");
+        assert_eq!(injectable.len(), 1);
+        assert_eq!(injectable[0].kind, "fact");
+        // The plain recall still sees everything.
+        let all = pm.recall(KEY, None, 10).await.expect("recall");
+        assert_eq!(all.len(), 3);
+
+        // Handoff lookup: excluding s1 returns the s2 digest (the
+        // latest by revision); excluding s2 returns s1's.
+        let from_s1 = pm
+            .latest_digest_excluding(KEY, Some(&s1.to_string()))
+            .await
+            .expect("latest")
+            .expect("row");
+        assert_eq!(from_s1.source_session_id, Some(s2.to_string()));
+        let from_s2 = pm
+            .latest_digest_excluding(KEY, Some(&s2.to_string()))
+            .await
+            .expect("latest")
+            .expect("row");
+        assert_eq!(from_s2.source_session_id, Some(s1.to_string()));
+        // No exclusion: the latest of any session.
+        let any = pm
+            .latest_digest_excluding(KEY, None)
+            .await
+            .expect("latest")
+            .expect("row");
+        assert!(any.kind == "digest");
+        // A project with no digests returns None.
+        let none = pm
+            .latest_digest_excluding("git:github.com/other/proj", None)
+            .await
+            .expect("latest none");
+        assert!(none.is_none());
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn project_summaries_and_list_filters_scope_to_user_and_project() {
+        let db = sqlite_db().await;
+        let alice = db
+            .admin()
+            .users
+            .create("sa@example.com", "Sa", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let bob = db
+            .admin()
+            .users
+            .create("sb@example.com", "Sb", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let key2 = "git:github.com/acme/other";
+        let pm_a = db.for_user(alice).project_memories();
+        pm_a.store(sample(KEY, "fact", b"a1", 1.0)).await.unwrap();
+        pm_a.store(sample(KEY, "gotcha", b"a2", 1.0)).await.unwrap();
+        pm_a.store(sample(key2, "fact", b"a3", 1.0)).await.unwrap();
+        db.for_user(bob)
+            .project_memories()
+            .store(sample(KEY, "fact", b"b1", 1.0))
+            .await
+            .unwrap();
+
+        let summaries = pm_a.project_summaries().await.expect("summaries");
+        assert_eq!(summaries.len(), 2);
+        assert!(
+            summaries
+                .iter()
+                .any(|s| s.project_key == KEY && s.count == 2)
+        );
+        assert!(
+            summaries
+                .iter()
+                .any(|s| s.project_key == key2 && s.count == 1)
+        );
+        // Bob sees only his own project.
+        let bob_summaries = db
+            .for_user(bob)
+            .project_memories()
+            .project_summaries()
+            .await
+            .expect("bob summaries");
+        assert_eq!(bob_summaries.len(), 1);
+
+        // Kind filter + project filter on the metadata list.
+        let gotchas = pm_a
+            .list_meta(Some(KEY), Some("gotcha"), 10, 0)
+            .await
+            .expect("gotchas");
+        assert_eq!(gotchas.len(), 1);
+        let no_key = pm_a.list_meta(None, None, 10, 0).await.expect("all");
+        assert_eq!(no_key.len(), 3);
+        // Pagination is deterministic: page sizes tile the full set.
+        let p1 = pm_a.list_meta(None, None, 2, 0).await.unwrap();
+        let p2 = pm_a.list_meta(None, None, 2, 2).await.unwrap();
+        assert_eq!(p1.len() + p2.len(), 3);
+        // Cross-project search candidates are bounded and scoped.
+        let capped = pm_a
+            .list_rows_capped(Some(KEY), usize::MAX)
+            .await
+            .expect("capped");
+        assert_eq!(capped.len(), 2);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn project_decay_stale_respects_cutoff_and_floor() {
+        let db = sqlite_db().await;
+        let user = db
+            .admin()
+            .users
+            .create("pdecay@example.com", "Pdecay", "local", Some(b"h"))
+            .await
+            .unwrap();
+        let pm = db.for_user(user).project_memories();
+        let key2 = "git:github.com/acme/other";
+        pm.store(sample(KEY, "fact", b"stale", 1.0)).await.unwrap();
+        pm.store(sample(key2, "fact", b"fresh", 1.0)).await.unwrap();
+        // Recall the second project so its row carries a fresh
+        // `last_used_at` — the decay cutoff must leave it alone.
+        pm.recall(key2, None, 10).await.expect("recall fresh");
+
+        let cutoff = (chrono::Utc::now() - chrono::Duration::hours(1))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        let decayed = pm.decay_stale(0.9, 0.05, &cutoff).await.expect("decay");
+        assert_eq!(decayed, 1, "only the never-recalled row is stale");
+        // `list_meta` (not `recall`) for the assertions — recall
+        // bumps `last_used_at`, which would mask the second pass.
+        let metas = pm.list_meta(Some(KEY), None, 10, 0).await.expect("metas");
+        assert!(
+            (metas[0].confidence - 0.9).abs() < 1e-5,
+            "the stale row decayed by the factor, got {}",
+            metas[0].confidence
+        );
+        // The floor clamps on a second pass.
+        pm.decay_stale(0.4, 0.5, &cutoff).await.expect("decay 2");
+        let metas = pm.list_meta(Some(KEY), None, 10, 0).await.expect("metas");
+        assert!((metas[0].confidence - 0.5).abs() < 1e-5);
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn migration_0050_reverts_and_reapplies() {
+        let db = sqlite_db().await;
+        // Every test DB applies the full migration set; reverting to
+        // 49 must drop 0050 and re-applying must restore it.
+        db.revert_to(49).await.expect("revert 0050");
+        let status = db.migration_status().await.expect("status");
+        assert!(
+            status.pending.iter().any(|m| m.version == 50),
+            "0050 must be pending after the revert"
+        );
+        db.migrate().await.expect("re-apply");
+        let status = db.migration_status().await.expect("status");
+        assert!(
+            status.applied.iter().any(|m| m.version == 50),
+            "0050 must be applied again"
+        );
     }
 }
 

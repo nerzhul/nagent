@@ -114,6 +114,13 @@
                 <path fill="currentColor" d="M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.15.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z"/>
               </svg>
             </button>
+            <button type="button" class="chat-session-summarize"
+                    :aria-label="'Summarize session “' + (s.title || 'New chat') + '”'"
+                    title="Summarize session" @click="onSummarize(s)">
+              <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+                <path fill="currentColor" d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/>
+              </svg>
+            </button>
             <button type="button" class="chat-session-delete"
                     :aria-label="'Delete session “' + (s.title || 'New chat') + '”'"
                     title="Delete session" @click="onDelete(s)">
@@ -1510,11 +1517,129 @@
         <p class="chat-memory-toggle-help">
           When this is on, it remembers things like "my doctor is Dr Martin" or "I'm allergic to penicillin"
           and surfaces them automatically. Plaintext is AES-256-GCM encrypted at rest; the operator cannot
-          read your stored facts. You can view + delete any stored fact in the list below.
+          read your stored facts.
         </p>
-        <ul id="chat-memory-list" class="chat-memory-list">
-          <li class="chat-memory-list-empty">Loading stored memories…</li>
-        </ul>
+        <p class="chat-memory-toggle-help">
+          <button id="chat-memory-browser-link" type="button" class="ghost" data-i18n="settings.memory.openBrowser">
+            View, search and forget stored memories…
+          </button>
+        </p>
+      </div>
+    </section>
+
+    <section class="settings-section" id="settings-memory" data-section-page="memory" hidden role="tabpanel" aria-labelledby="settings-memory-title">
+      <h3 id="settings-memory-title" class="settings-section-title" data-i18n="settings.memory.title">
+        Memory browser
+      </h3>
+      <p class="settings-section-help" data-i18n="settings.memory.help">
+        Inspect, search, edit and forget what the assistant has learned about you and your projects.
+        Plaintext is only revealed when you open a single entry — lists stay metadata-only.
+      </p>
+
+      <div class="memory-browser" id="memory-browser">
+        <div class="memory-tabs" role="tablist" aria-label="Memory families">
+          <button type="button" class="memory-tab" id="memory-tab-personal" role="tab"
+                  aria-selected="true" aria-controls="memory-panel-personal"
+                  data-i18n="settings.memory.tabPersonal">Personal</button>
+          <button type="button" class="memory-tab" id="memory-tab-projects" role="tab"
+                  aria-selected="false" aria-controls="memory-panel-projects"
+                  data-i18n="settings.memory.tabProjects">Projects</button>
+        </div>
+
+        <div class="memory-panel" id="memory-panel-personal" role="tabpanel" aria-labelledby="memory-tab-personal">
+          <div class="memory-toolbar">
+            <input type="search" id="memory-personal-q" class="memory-search"
+                   data-i18n-placeholder="settings.memory.searchPlaceholder"
+                   placeholder="Search personal memories…" aria-label="Search personal memories">
+            <button type="button" class="ghost" id="memory-personal-refresh"
+                    data-i18n="settings.memory.refresh">Refresh</button>
+          </div>
+          <ul class="memory-list" id="memory-personal-list">
+            <li class="memory-list-empty" data-i18n="settings.memory.loading">Loading…</li>
+          </ul>
+          <div class="memory-pager" id="memory-personal-pager" hidden>
+            <button type="button" class="ghost" id="memory-personal-prev"
+                    data-i18n="settings.memory.prev">Previous</button>
+            <span class="memory-pager-status" id="memory-personal-status"></span>
+            <button type="button" class="ghost" id="memory-personal-next"
+                    data-i18n="settings.memory.next">Next</button>
+          </div>
+        </div>
+
+        <div class="memory-panel" id="memory-panel-projects" role="tabpanel" aria-labelledby="memory-tab-projects" hidden>
+          <div class="memory-toolbar">
+            <select id="memory-project-select" class="memory-project-select" aria-label="Project">
+              <option value="" data-i18n="settings.memory.allProjects">All projects</option>
+            </select>
+            <select id="memory-kind-select" class="memory-kind-select" aria-label="Kind">
+              <option value="" data-i18n="settings.memory.allKinds">All kinds</option>
+              <option value="fact">fact</option>
+              <option value="gotcha">gotcha</option>
+<option value="decision">decision</option>
+              <option value="digest">digest</option>
+            </select>
+            <input type="search" id="memory-projects-q" class="memory-search"
+                   data-i18n-placeholder="settings.memory.searchPlaceholderProjects"
+                   placeholder="Search project memories…" aria-label="Search project memories">
+            <button type="button" class="ghost" id="memory-projects-refresh"
+                    data-i18n="settings.memory.refresh">Refresh</button>
+            <button type="button" class="ghost" id="memory-projects-export"
+                    data-i18n="settings.memory.export">Export Markdown</button>
+          </div>
+          <ul class="memory-list" id="memory-projects-list">
+            <li class="memory-list-empty" data-i18n="settings.memory.loading">Loading…</li>
+          </ul>
+          <div class="memory-pager" id="memory-projects-pager" hidden>
+            <button type="button" class="ghost" id="memory-projects-prev"
+                    data-i18n="settings.memory.prev">Previous</button>
+            <span class="memory-pager-status" id="memory-projects-status"></span>
+            <button type="button" class="ghost" id="memory-projects-next"
+                    data-i18n="settings.memory.next">Next</button>
+          </div>
+        </div>
+
+        <div class="memory-detail" id="memory-detail" hidden>
+          <div class="memory-detail-header">
+            <strong id="memory-detail-title"></strong>
+            <button type="button" class="ghost" id="memory-detail-close"
+                    data-i18n="settings.memory.close">Close</button>
+          </div>
+          <p class="memory-detail-meta" id="memory-detail-meta"></p>
+          <pre class="memory-detail-content" id="memory-detail-content"></pre>
+          <form class="memory-edit-form" id="memory-edit-form" hidden>
+            <label class="settings-row" for="memory-edit-kind" data-i18n="settings.memory.fieldKind">Kind</label>
+            <select id="memory-edit-kind">
+              <option value="fact">fact</option>
+              <option value="gotcha">gotcha</option>
+              <option value="decision">decision</option>
+              <option value="digest">digest</option>
+            </select>
+            <label class="settings-row" for="memory-edit-subject" data-i18n="settings.memory.fieldSubject">Subject</label>
+            <input type="text" id="memory-edit-subject" maxlength="200">
+            <label class="settings-row" for="memory-edit-predicate" data-i18n="settings.memory.fieldPredicate">Predicate</label>
+            <input type="text" id="memory-edit-predicate" maxlength="200">
+            <label class="settings-row" for="memory-edit-tags" data-i18n="settings.memory.fieldTags">Tags</label>
+            <input type="text" id="memory-edit-tags" maxlength="200">
+            <label class="settings-row" for="memory-edit-content" data-i18n="settings.memory.fieldContent">Content</label>
+            <textarea id="memory-edit-content" rows="6"></textarea>
+            <div class="memory-edit-actions">
+              <button type="submit" class="ghost" data-i18n="settings.memory.save">Save</button>
+              <button type="button" class="ghost" id="memory-edit-cancel"
+                      data-i18n="settings.memory.cancel">Cancel</button>
+            </div>
+          </form>
+          <div class="memory-detail-actions">
+            <button type="button" class="ghost" id="memory-detail-edit"
+                    data-i18n="settings.memory.edit">Edit</button>
+            <button type="button" class="ghost" id="memory-detail-forget"
+                    data-i18n="settings.memory.forget">Forget</button>
+            <button type="button" class="ghost" id="memory-detail-summarize" hidden
+                    data-i18n="settings.memory.regenerate">Regenerate</button>
+            <button type="button" class="ghost" id="memory-detail-handoff" hidden
+                    data-i18n="settings.memory.handoff">Start handoff session</button>
+          </div>
+          <p class="memory-detail-status" id="memory-detail-status"></p>
+        </div>
       </div>
     </section>
 
@@ -2421,6 +2546,7 @@
   <script type="module" src="/static/preferences.js"></script>
   <script type="module" src="/static/settings-io-view.js"></script>
   <script type="module" src="/static/settings-io.js"></script>
+  <script type="module" src="/static/settings-memory.js"></script>
 
   <script type="module" src="/static/documents-view.js"></script>
   <script type="module" src="/static/documents.js"></script>

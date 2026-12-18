@@ -16,6 +16,11 @@ const SECTIONS = [
     icon: purifySvg('<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M12 3l8 3.5v5c0 4.4-3.4 8.4-8 9.5-4.6-1.1-8-5.1-8-9.5v-5L12 3z"/><rect x="9" y="11" width="6" height="5" rx="1" fill="currentColor"/>'),
   },
   {
+    id: "memory",
+    label: "Memory",
+    icon: purifySvg('<ellipse cx="12" cy="6" rx="7" ry="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6"/>'),
+  },
+  {
     id: "llm",
     label: "LLM",
     icon: purifySvg('<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M4 7h10M4 17h10M18 7l2 0M18 17l2 0"/><circle cx="17" cy="7" r="1.6" fill="currentColor"/><circle cx="17" cy="17" r="1.6" fill="currentColor"/>'),
