@@ -11,10 +11,9 @@
 -- prompt block so the model follows the project's own rules. This
 -- column lets one sandbox opt out without touching the others.
 --
--- Stored as `INTEGER` 0/1 (the `user_preferences` /
--- `share_location_enabled` shape): sqlite has no native boolean and
--- the repositories decode with the `!= 0` convention, so both
--- engines agree.
+-- Native `BOOLEAN` on postgres; sqlite keeps the INTEGER 0/1 shape
+-- of `user_preferences.share_location_enabled` and its repository
+-- decodes with the `!= 0` convention.
 
 ALTER TABLE sandboxes
-  ADD COLUMN rules_opt_out INTEGER NOT NULL DEFAULT 0;
+  ADD COLUMN rules_opt_out BOOLEAN NOT NULL DEFAULT false;

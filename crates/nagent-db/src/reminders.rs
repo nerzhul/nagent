@@ -384,7 +384,7 @@ pub(crate) mod postgres {
     use crate::error::Error;
     use crate::types::{NewReminder, ReminderRow};
 
-    use super::{LIST_HARD_LIMIT, fmt_ts, parse_ts};
+    use super::LIST_HARD_LIMIT;
 
     #[derive(Clone, Debug)]
     pub struct PgReminders {
@@ -404,7 +404,7 @@ pub(crate) mod postgres {
                  WHERE status = 'pending' AND fire_at <= $1 \
                  ORDER BY fire_at ASC LIMIT $2",
             )
-            .bind(fmt_ts(now))
+            .bind(now)
             .bind(cap)
             .fetch_all(&self.pool)
             .await?;
@@ -422,8 +422,8 @@ pub(crate) mod postgres {
                  RETURNING id, user_id, message, fire_at, status, \
                            created_at, fired_at, delivered_at",
             )
-            .bind(fmt_ts(fired_at))
-            .bind(id.to_string())
+            .bind(fired_at)
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.map(row_from_pg).transpose()
@@ -437,11 +437,11 @@ pub(crate) mod postgres {
                     (id, user_id, message, fire_at, status, created_at) \
                  VALUES ($1, $2, $3, $4, 'pending', $5)",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.message)
-            .bind(fmt_ts(req.fire_at))
-            .bind(fmt_ts(now))
+            .bind(req.fire_at)
+            .bind(now)
             .execute(&self.pool)
             .await?;
             Ok(ReminderRow {
@@ -468,7 +468,7 @@ pub(crate) mod postgres {
                      FROM reminders WHERE user_id = $1 \
                      ORDER BY fire_at ASC LIMIT $2",
                 )
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(LIST_HARD_LIMIT)
                 .fetch_all(&self.pool)
                 .await?
@@ -480,7 +480,7 @@ pub(crate) mod postgres {
                      WHERE user_id = $1 AND status <> 'cancelled' \
                      ORDER BY fire_at ASC LIMIT $2",
                 )
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(LIST_HARD_LIMIT)
                 .fetch_all(&self.pool)
                 .await?
@@ -493,8 +493,8 @@ pub(crate) mod postgres {
                 "UPDATE reminders SET status = 'cancelled' \
                  WHERE user_id = $1 AND id = $2 AND status = 'pending'",
             )
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -504,7 +504,7 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT COUNT(*) AS cnt FROM reminders WHERE user_id = $1 AND status = 'pending'",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_one(&self.pool)
             .await?;
             Ok(row.try_get::<i64, _>("cnt")?)
@@ -518,7 +518,7 @@ pub(crate) mod postgres {
                  WHERE user_id = $1 AND status = 'fired' AND delivered_at IS NULL \
                  ORDER BY fire_at ASC LIMIT $2",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(LIST_HARD_LIMIT)
             .fetch_all(&self.pool)
             .await?;
@@ -535,9 +535,9 @@ pub(crate) mod postgres {
                 "UPDATE reminders SET delivered_at = $1 \
                  WHERE user_id = $2 AND id = $3 AND delivered_at IS NULL",
             )
-            .bind(fmt_ts(at))
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(at)
+            .bind(user_id)
+            .bind(id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -546,18 +546,14 @@ pub(crate) mod postgres {
 
     fn row_from_pg(row: sqlx::postgres::PgRow) -> Result<ReminderRow, Error> {
         Ok(ReminderRow {
-            id: Uuid::parse_str(row.try_get::<String, _>("id")?.as_str())?,
-            user_id: Uuid::parse_str(row.try_get::<String, _>("user_id")?.as_str())?,
+            id: row.try_get::<Uuid, _>("id")?,
+            user_id: row.try_get::<Uuid, _>("user_id")?,
             message: row.try_get("message")?,
-            fire_at: parse_ts(&row.try_get::<String, _>("fire_at")?),
+            fire_at: row.try_get::<DateTime<Utc>, _>("fire_at")?,
             status: row.try_get("status")?,
-            created_at: parse_ts(&row.try_get::<String, _>("created_at")?),
-            fired_at: row
-                .try_get::<Option<String>, _>("fired_at")?
-                .map(|s| parse_ts(&s)),
-            delivered_at: row
-                .try_get::<Option<String>, _>("delivered_at")?
-                .map(|s| parse_ts(&s)),
+            created_at: row.try_get::<DateTime<Utc>, _>("created_at")?,
+            fired_at: row.try_get::<Option<DateTime<Utc>>, _>("fired_at")?,
+            delivered_at: row.try_get::<Option<DateTime<Utc>>, _>("delivered_at")?,
         })
     }
 }

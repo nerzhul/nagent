@@ -28,12 +28,12 @@
 -- `<version>_<name>.down.sql` filename convention).
 
 CREATE TABLE tool_permissions_v2 (
-    id              TEXT NOT NULL PRIMARY KEY,
-    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id UUID NOT NULL PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     tool_name   TEXT NOT NULL,
-    task_id     TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+    task_id UUID REFERENCES tasks(id) ON DELETE CASCADE,
     arg_pattern TEXT,
-    created_at  TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"'))
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 INSERT INTO tool_permissions_v2 (id, user_id, tool_name, created_at)

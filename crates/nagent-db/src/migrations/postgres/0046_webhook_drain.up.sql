@@ -32,19 +32,19 @@
 --     event name or `*`. Deleting a task cascades to its bindings.
 
 ALTER TABLE webhook_events ADD COLUMN event_summary TEXT;
-ALTER TABLE webhook_events ADD COLUMN run_id TEXT REFERENCES blueprint_runs(id) ON DELETE SET NULL;
-ALTER TABLE blueprint_runs ADD COLUMN webhook_event_id TEXT REFERENCES webhook_events(id) ON DELETE SET NULL;
+ALTER TABLE webhook_events ADD COLUMN run_id UUID REFERENCES blueprint_runs(id) ON DELETE SET NULL;
+ALTER TABLE blueprint_runs ADD COLUMN webhook_event_id UUID REFERENCES webhook_events(id) ON DELETE SET NULL;
 
 CREATE TABLE IF NOT EXISTS webhook_bindings (
-    id              TEXT NOT NULL PRIMARY KEY,
-    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id UUID NOT NULL PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     source     TEXT NOT NULL DEFAULT 'github',
     repo       TEXT NOT NULL,
     event      TEXT NOT NULL,
-    task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    enabled    INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    task_id UUID NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, source, repo, event)
 );
 

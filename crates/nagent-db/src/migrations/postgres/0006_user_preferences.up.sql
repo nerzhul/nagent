@@ -11,36 +11,32 @@
 -- behaviour regardless of where they log in.
 --
 -- Storage layout (one row per user):
---   user_id                    TEXT PRIMARY KEY REFERENCES users(id)
+--   user_id                    UUID PRIMARY KEY REFERENCES users(id)
 --                              ON DELETE CASCADE — preferences are
 --                              strictly scoped to a single account;
 --                              deleting the account wipes its row.
---   share_location_enabled     INTEGER NOT NULL DEFAULT 0 — mirrors
+--   share_location_enabled     BOOLEAN NOT NULL DEFAULT false — mirrors
 --                              the previous LOCATION_ENABLED_KEY
 --                              localStorage flag.
---   share_timezone_enabled     INTEGER NOT NULL DEFAULT 0 — mirrors
+--   share_timezone_enabled     BOOLEAN NOT NULL DEFAULT false — mirrors
 --                              the previous TIMEZONE_ENABLED_KEY
 --                              localStorage flag.
---   updated_at                 TEXT NOT NULL DEFAULT
---                              CURRENT_TIMESTAMP — last write time,
---                              surfaced by the GET handler so the UI
---                              can tell the user when the choice was
---                              last changed (useful for audit + to
---                              detect a stale UI cache).
+--   updated_at                 TIMESTAMPTZ NOT NULL DEFAULT NOW()
+--                              — last write time, surfaced by the GET
+--                              handler so the UI can tell the user when
+--                              the choice was last changed (useful for
+--                              audit + to detect a stale UI cache).
 --
--- The columns are 0/1 integers (not booleans) so the schema works
--- identically on sqlite and postgres — sqlite stores them as INTEGER
--- (truthy via `i != 0`), postgres as SMALLINT or BOOLEAN (truthy via
--- the standard `bool` cast). The Rust side reads them as `bool` via a
--- `i64 -> bool` cast (`!= 0`), which both engines agree on.
+-- The flags are native BOOLEAN on postgres; sqlite keeps INTEGER 0/1
+-- and its repository decodes with the `!= 0` convention.
 --
 -- No additional indexes needed: lookups are always by `user_id`, the
 -- primary key.
 
 CREATE TABLE user_preferences (
-    user_id                    TEXT PRIMARY KEY
+    user_id UUID PRIMARY KEY
                                REFERENCES users(id) ON DELETE CASCADE,
-    share_location_enabled     INTEGER NOT NULL DEFAULT 0,
-    share_timezone_enabled     INTEGER NOT NULL DEFAULT 0,
-    updated_at                 TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"'))
+    share_location_enabled BOOLEAN NOT NULL DEFAULT false,
+    share_timezone_enabled BOOLEAN NOT NULL DEFAULT false,
+    updated_at TIMESTAMPTZ    NOT NULL DEFAULT NOW()
 );

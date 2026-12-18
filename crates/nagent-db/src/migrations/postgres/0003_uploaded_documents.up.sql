@@ -23,17 +23,17 @@
 -- working without the auth subsystem.
 
 CREATE TABLE IF NOT EXISTS uploaded_documents (
-    id              TEXT PRIMARY KEY,
-    session_id      TEXT NOT NULL,
-    user_id         TEXT,
+    id UUID PRIMARY KEY,
+    session_id UUID NOT NULL,
+    user_id UUID,
     original_name   TEXT NOT NULL,
     mime            TEXT NOT NULL,
     size_bytes      INTEGER NOT NULL,
     extracted_chars INTEGER NOT NULL DEFAULT 0,
     page_count      INTEGER,
     disk_path       TEXT NOT NULL,
-    created_at      TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    expires_at      TEXT
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS uploaded_documents_session_idx

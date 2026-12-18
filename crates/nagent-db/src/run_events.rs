@@ -174,11 +174,11 @@ fn event_row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<RunEventRow, Err
 fn event_row_to_pg(row: &sqlx::postgres::PgRow) -> Result<RunEventRow, Error> {
     use sqlx::Row;
     Ok(RunEventRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-        run_id: Uuid::parse_str(&row.try_get::<String, _>("run_id")?)?,
-        user_id: Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?,
-        seq: row.try_get("seq")?,
-        ts: parse_ts(&row.try_get::<String, _>("ts")?),
+        id: row.try_get::<Uuid, _>("id")?,
+        run_id: row.try_get::<Uuid, _>("run_id")?,
+        user_id: row.try_get::<Uuid, _>("user_id")?,
+        seq: row.try_get::<i32, _>("seq")? as i64,
+        ts: row.try_get::<chrono::DateTime<chrono::Utc>, _>("ts")?,
         event: row.try_get("event")?,
     })
 }
@@ -211,19 +211,19 @@ fn artifact_row_to_pg(
 ) -> Result<RunArtifactRow, Error> {
     use sqlx::Row;
     Ok(RunArtifactRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-        run_id: Uuid::parse_str(&row.try_get::<String, _>("run_id")?)?,
-        user_id: Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
+        run_id: row.try_get::<Uuid, _>("run_id")?,
+        user_id: row.try_get::<Uuid, _>("user_id")?,
         name: row.try_get("name")?,
         kind: row.try_get("kind")?,
         content_type: row.try_get("content_type")?,
-        size: row.try_get("size")?,
+        size: row.try_get::<i32, _>("size")? as i64,
         body: if with_body {
             row.try_get("body")?
         } else {
             String::new()
         },
-        created_at: parse_ts(&row.try_get::<String, _>("created_at")?),
+        created_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,
     })
 }
 
@@ -414,9 +414,9 @@ pub(crate) mod postgres {
             sqlx::query(
                 "INSERT INTO run_events (id, run_id, user_id, seq, event) VALUES ($1, $2, $3, $4, $5)",
             )
-            .bind(id.to_string())
-            .bind(req.run_id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(req.run_id)
+            .bind(user_id)
             .bind(req.seq)
             .bind(&req.event)
             .execute(&self.pool)
@@ -424,7 +424,7 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT id, run_id, user_id, seq, ts, event FROM run_events WHERE id = $1",
             )
-            .bind(id.to_string())
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref()
@@ -445,8 +445,8 @@ pub(crate) mod postgres {
                  WHERE user_id = $1 AND run_id = $2 AND seq > $3 \
                  ORDER BY seq ASC LIMIT $4",
             )
-            .bind(user_id.to_string())
-            .bind(run_id.to_string())
+            .bind(user_id)
+            .bind(run_id)
             .bind(after)
             .bind(limit)
             .fetch_all(&self.pool)
@@ -458,8 +458,8 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT COUNT(*) AS n FROM run_events WHERE user_id = $1 AND run_id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(run_id.to_string())
+            .bind(user_id)
+            .bind(run_id)
             .fetch_one(&self.pool)
             .await?;
             use sqlx::Row;
@@ -477,9 +477,9 @@ pub(crate) mod postgres {
                 "INSERT INTO run_artifacts (id, run_id, user_id, name, kind, content_type, size, body) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
-            .bind(id.to_string())
-            .bind(req.run_id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(req.run_id)
+            .bind(user_id)
             .bind(&req.name)
             .bind(&req.kind)
             .bind(&req.content_type)
@@ -490,7 +490,7 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT id, run_id, user_id, name, kind, content_type, size, body, created_at FROM run_artifacts WHERE id = $1",
             )
-            .bind(id.to_string())
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref()
@@ -508,8 +508,8 @@ pub(crate) mod postgres {
                 "SELECT id, run_id, user_id, name, kind, content_type, size, created_at FROM run_artifacts \
                  WHERE user_id = $1 AND run_id = $2 ORDER BY created_at ASC, id ASC",
             )
-            .bind(user_id.to_string())
-            .bind(run_id.to_string())
+            .bind(user_id)
+            .bind(run_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(|r| artifact_row_to_pg(r, false)).collect()
@@ -525,8 +525,8 @@ pub(crate) mod postgres {
                 "SELECT id, run_id, user_id, name, kind, content_type, size, body, created_at FROM run_artifacts \
                  WHERE user_id = $1 AND run_id = $2 AND name = $3",
             )
-            .bind(user_id.to_string())
-            .bind(run_id.to_string())
+            .bind(user_id)
+            .bind(run_id)
             .bind(name)
             .fetch_optional(&self.pool)
             .await?;
@@ -537,13 +537,13 @@ pub(crate) mod postgres {
 
         pub async fn delete_for_run(&self, user_id: Uuid, run_id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM run_events WHERE user_id = $1 AND run_id = $2")
-                .bind(user_id.to_string())
-                .bind(run_id.to_string())
+                .bind(user_id)
+                .bind(run_id)
                 .execute(&self.pool)
                 .await?;
             sqlx::query("DELETE FROM run_artifacts WHERE user_id = $1 AND run_id = $2")
-                .bind(user_id.to_string())
-                .bind(run_id.to_string())
+                .bind(user_id)
+                .bind(run_id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())

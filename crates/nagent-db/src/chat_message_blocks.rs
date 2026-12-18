@@ -276,9 +276,9 @@ pub(crate) mod postgres {
                 "DELETE FROM chat_message_blocks \
                  WHERE user_id = $1 AND session_id = $2 AND message_id = $3",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
-            .bind(message_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
+            .bind(message_id)
             .execute(&mut *tx)
             .await?;
             for block in blocks {
@@ -287,9 +287,9 @@ pub(crate) mod postgres {
                      (message_id, session_id, user_id, ordinal, kind, payload) \
                      VALUES ($1, $2, $3, $4, $5, $6)",
                 )
-                .bind(message_id.to_string())
-                .bind(session_id.to_string())
-                .bind(user_id.to_string())
+                .bind(message_id)
+                .bind(session_id)
+                .bind(user_id)
                 .bind(block.ordinal)
                 .bind(&block.kind)
                 .bind(&block.payload)
@@ -311,8 +311,8 @@ pub(crate) mod postgres {
                  WHERE user_id = $1 AND session_id = $2 \
                  ORDER BY message_id, ordinal",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter()
@@ -322,14 +322,14 @@ pub(crate) mod postgres {
     }
 
     fn row_to_record(r: &sqlx::postgres::PgRow) -> Result<BlockRecord, BlockError> {
-        let message_id: String = r.try_get("message_id")?;
-        let session_id: String = r.try_get("session_id")?;
-        let user_id: String = r.try_get("user_id")?;
+        let message_id: Uuid = r.try_get("message_id")?;
+        let session_id: Uuid = r.try_get("session_id")?;
+        let user_id: Uuid = r.try_get("user_id")?;
         Ok(BlockRecord {
-            message_id: Uuid::parse_str(&message_id).expect("DB UUID must parse"),
-            session_id: Uuid::parse_str(&session_id).expect("DB UUID must parse"),
-            user_id: Uuid::parse_str(&user_id).expect("DB UUID must parse"),
-            ordinal: r.try_get("ordinal")?,
+            message_id,
+            session_id,
+            user_id,
+            ordinal: r.try_get::<i32, _>("ordinal")? as i64,
             kind: r.try_get("kind")?,
             payload: r.try_get("payload")?,
         })

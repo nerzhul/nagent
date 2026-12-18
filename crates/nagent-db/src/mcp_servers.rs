@@ -172,18 +172,15 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<McpServerRow, Error> {
 
 fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<McpServerRow, Error> {
     use sqlx::Row;
-    // The migration declares TEXT/INTEGER columns (portable across
-    // engines, like `blueprints`), so pg rows decode through the
-    // same String/i64 shapes as sqlite.
     Ok(McpServerRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
         name: row.try_get("name")?,
         url: row.try_get("url")?,
         auth_kind: row.try_get("auth_kind")?,
-        enabled: row.try_get::<i64, _>("enabled")? != 0,
+        enabled: row.try_get::<bool, _>("enabled")?,
         tool_allowlist: row.try_get("tool_allowlist")?,
-        created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
-        updated_at: parse_rfc3339(&row.try_get::<String, _>("updated_at")?),
+        created_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,
+        updated_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at")?,
     })
 }
 
@@ -355,7 +352,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, url, auth_kind, enabled, tool_allowlist, created_at, updated_at \
                  FROM mcp_servers WHERE user_id = $1 ORDER BY created_at ASC",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_pg).collect()
@@ -371,7 +368,7 @@ pub(crate) mod postgres {
             .await?;
             rows.iter()
                 .map(|row| {
-                    let uid = Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?;
+                    let uid: Uuid = row.try_get("user_id")?;
                     Ok((uid, row_to_pg(row)?))
                 })
                 .collect()
@@ -382,7 +379,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, url, auth_kind, enabled, tool_allowlist, created_at, updated_at \
                  FROM mcp_servers WHERE user_id = $1 AND name = $2",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(name)
             .fetch_optional(&self.pool)
             .await?;
@@ -391,7 +388,7 @@ pub(crate) mod postgres {
 
         pub async fn count(&self, user_id: Uuid) -> Result<i64, Error> {
             let row = sqlx::query("SELECT COUNT(*) AS n FROM mcp_servers WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_one(&self.pool)
                 .await?;
             use sqlx::Row;
@@ -408,12 +405,12 @@ pub(crate) mod postgres {
                 "INSERT INTO mcp_servers (id, user_id, name, url, auth_kind, enabled, tool_allowlist) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.name)
             .bind(&req.url)
             .bind(&req.auth_kind)
-            .bind(if req.enabled { 1 } else { 0 })
+            .bind(req.enabled)
             .bind(&req.tool_allowlist)
             .execute(&self.pool)
             .await
@@ -443,9 +440,9 @@ pub(crate) mod postgres {
             .bind(&req.name)
             .bind(&req.url)
             .bind(&req.auth_kind)
-            .bind(if req.enabled { 1 } else { 0 })
+            .bind(req.enabled)
             .bind(&req.tool_allowlist)
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(name)
             .execute(&self.pool)
             .await
@@ -458,7 +455,7 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid, name: &str) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM mcp_servers WHERE user_id = $1 AND name = $2")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(name)
                 .execute(&self.pool)
                 .await?;

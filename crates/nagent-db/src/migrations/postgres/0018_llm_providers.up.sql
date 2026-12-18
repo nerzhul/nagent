@@ -27,16 +27,16 @@
 -- was started with (NULL = the `internal` default).
 
 CREATE TABLE IF NOT EXISTS llm_providers (
-    id              TEXT    NOT NULL PRIMARY KEY,
-    user_id        TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id UUID    NOT NULL PRIMARY KEY,
+    user_id UUID    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name           TEXT    NOT NULL,
     kind           TEXT    NOT NULL,              -- 'openai' | 'anthropic' | 'mistral' | 'ollama'
     base_url       TEXT    NOT NULL,
     default_model  TEXT    NOT NULL,
     visible_models TEXT    NOT NULL DEFAULT '"all"',
-    enabled        INTEGER NOT NULL DEFAULT 1,
-    created_at     TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    updated_at     TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, name)
 );
 

@@ -11,10 +11,11 @@
 -- request (a 7-day re-probe cap is enforced in Rust so a server
 -- policy change propagates without an operator-driven sweep).
 --
--- Column shape:
---   user_id    TEXT NOT NULL → users.id (CASCADE delete)
+-- Column shape (postgres types; sqlite mirrors with TEXT UUID +
+-- RFC 3339 TEXT timestamp):
+--   user_id    UUID NOT NULL → users.id (CASCADE delete)
 --   from_addr  TEXT NOT NULL — verified envelope sender
---   probed_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+--   probed_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 --
 -- The `from_addr` is the SMTP probe verdict, not the LLM's
 -- argument: the `email_send` agent always reads the saved
@@ -23,15 +24,16 @@
 -- writes to this table.
 --
 -- Portability notes (mirrors `0002_credentials.up.sql`):
---   * `TEXT PRIMARY KEY` for UUID columns works on both sqlite and
---   postgres (stored as TEXT, not the native `uuid` type).
---   * `CURRENT_TIMESTAMP` returns the same RFC 3339-like string
---   on both engines so the Rust parser does not branch.
+--   * UUID columns are native `UUID` on postgres and `TEXT` on
+--   sqlite; the repositories bind/decode `Uuid` directly on
+--   postgres and convert via the `uuid` crate on sqlite.
+--   * `probed_at` is `TIMESTAMPTZ` (default `NOW()`) on postgres
+--   and RFC 3339 `TEXT` on sqlite.
 
 CREATE TABLE email_allowed_from (
-    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     from_addr  TEXT NOT NULL,
-    probed_at  TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    probed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (user_id, from_addr)
 );
 

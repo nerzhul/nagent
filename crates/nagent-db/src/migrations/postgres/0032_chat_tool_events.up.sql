@@ -17,16 +17,16 @@
 -- that pair.
 
 CREATE TABLE IF NOT EXISTS chat_tool_events (
-    id              TEXT        NOT NULL PRIMARY KEY,
-    session_id    TEXT        NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
-    user_id       TEXT        NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
+    id UUID        NOT NULL PRIMARY KEY,
+    session_id UUID        NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    user_id UUID        NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
     ordinal       INTEGER     NOT NULL,
     tool_call_id  TEXT        NOT NULL,
     name          TEXT        NOT NULL,
-    ok            INTEGER     NOT NULL,
+    ok BOOLEAN     NOT NULL,
     content_full  TEXT        NOT NULL,
     content_llm   TEXT        NOT NULL,
-    ts            TEXT        NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"'))
+    ts TIMESTAMPTZ        NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS chat_tool_events_session_ordinal

@@ -16,15 +16,15 @@
 -- `<version>_<name>.down.sql` filename convention).
 
 CREATE TABLE IF NOT EXISTS project_maps (
-    id              TEXT        NOT NULL PRIMARY KEY,
-    user_id       TEXT        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id UUID        NOT NULL PRIMARY KEY,
+    user_id UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     project_root  TEXT        NOT NULL,
     repo          TEXT,
     ecosystem     TEXT        NOT NULL,
     map           TEXT        NOT NULL,
     manifests     TEXT        NOT NULL,
-    detected_at   TEXT        NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    expires_at    TEXT        NOT NULL
+    detected_at TIMESTAMPTZ        NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ        NOT NULL
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS project_maps_user_root_idx

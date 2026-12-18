@@ -39,8 +39,8 @@
 --     supported by sqlite (3.8+) and postgres alike.
 
 ALTER TABLE project_memories ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual';
-ALTER TABLE project_memories ADD COLUMN updated_at TEXT NULL;
-ALTER TABLE memories ADD COLUMN updated_at TEXT NULL;
+ALTER TABLE project_memories ADD COLUMN updated_at TIMESTAMPTZ NULL;
+ALTER TABLE memories ADD COLUMN updated_at TIMESTAMPTZ NULL;
 
 CREATE UNIQUE INDEX project_memories_automatic_digest_idx
     ON project_memories (user_id, project_key, source_session_id)

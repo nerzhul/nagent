@@ -19,16 +19,16 @@
 -- migration 0023).
 
 CREATE TABLE IF NOT EXISTS webhook_events (
-    id              TEXT NOT NULL PRIMARY KEY,
+    id UUID NOT NULL PRIMARY KEY,
     source         TEXT NOT NULL,
     delivery_id    TEXT NOT NULL,
     event          TEXT,
     repo           TEXT,
     payload_sha256 TEXT NOT NULL,
-    user_id        TEXT REFERENCES users(id) ON DELETE SET NULL,
+    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
     status         TEXT NOT NULL DEFAULT 'pending',
-    received_at    TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    processed_at   TEXT,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    processed_at TIMESTAMPTZ,
     error          TEXT,
     UNIQUE (source, delivery_id)
 );

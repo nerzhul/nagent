@@ -14,10 +14,9 @@
 -- never opens Settings → Memory → never has anything injected and the
 -- LLM is told to decline `memory_store` calls.
 --
--- Stored as `INTEGER` (matches the existing
--- `share_location_enabled` / `share_timezone_enabled` shape; the
--- sqlite/per-domain repositories decode with `row_to_bool` rather
--- than relying on a native boolean).
+-- Native `BOOLEAN` on postgres; sqlite keeps the INTEGER 0/1 shape
+-- of `share_location_enabled` / `share_timezone_enabled` and its
+-- repository decodes with `row_to_bool`.
 
 ALTER TABLE user_preferences
-  ADD COLUMN memory_enabled INTEGER NOT NULL DEFAULT 0;
+  ADD COLUMN memory_enabled BOOLEAN NOT NULL DEFAULT false;

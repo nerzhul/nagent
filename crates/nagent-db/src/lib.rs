@@ -42,8 +42,8 @@
 //! ## SQL policy
 //!
 //! SQL is per-engine today (sqlite vs postgres disagree on `?` vs
-//! `$N` placeholders, `TEXT` vs `TIMESTAMP` types, and a few SQL
-//! features). Each repository keeps its SQL next to the rust code
+//! `$N` placeholders, `TEXT`/INTEGER compatibility types vs native
+//! `UUID`/`BOOLEAN`/`TIMESTAMPTZ`, and a few SQL features). Each repository keeps its SQL next to the rust code
 //! so the next refactor that consolidates dialects does not have
 //! to crawl the call graph. We deliberately avoid `sqlx::Any`
 //! until a concrete need pushes us there.

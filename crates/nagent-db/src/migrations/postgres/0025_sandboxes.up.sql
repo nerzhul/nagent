@@ -17,12 +17,12 @@
 -- the directory is refused.
 
 CREATE TABLE IF NOT EXISTS sandboxes (
-    id              TEXT PRIMARY KEY,
-    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name       TEXT NOT NULL,
     root       TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    updated_at TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, name)
 );
 
@@ -32,14 +32,14 @@ CREATE INDEX IF NOT EXISTS sandboxes_user_idx
 -- Active sandbox of a chat session (plan 1796759253278 §1
 -- "Selector scope"). NULL = no sandbox; ON DELETE SET NULL so
 -- deleting a sandbox detaches it instead of failing.
-ALTER TABLE chat_sessions ADD COLUMN sandbox_id TEXT NULL REFERENCES sandboxes(id) ON DELETE SET NULL;
+ALTER TABLE chat_sessions ADD COLUMN sandbox_id UUID NULL REFERENCES sandboxes(id) ON DELETE SET NULL;
 
 -- Sandbox attached to a task; resolved at run time (precedence:
 -- task sandbox > chat-session sandbox > none).
-ALTER TABLE tasks ADD COLUMN sandbox_id TEXT NULL REFERENCES sandboxes(id) ON DELETE SET NULL;
+ALTER TABLE tasks ADD COLUMN sandbox_id UUID NULL REFERENCES sandboxes(id) ON DELETE SET NULL;
 
 -- Per-user capability knobs, consulted only when the operator has
 -- NOT locked them in `[sandboxes].write_enabled` / `exec_enabled`
 -- (global lock wins when set). NULL = user has no opinion.
-ALTER TABLE user_preferences ADD COLUMN sandbox_write INTEGER NULL;
-ALTER TABLE user_preferences ADD COLUMN sandbox_exec INTEGER NULL;
+ALTER TABLE user_preferences ADD COLUMN sandbox_write BOOLEAN NULL;
+ALTER TABLE user_preferences ADD COLUMN sandbox_exec BOOLEAN NULL;

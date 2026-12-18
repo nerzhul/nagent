@@ -32,13 +32,13 @@
 -- authoritative upload store.
 
 CREATE TABLE IF NOT EXISTS chat_messages (
-    id              TEXT        NOT NULL PRIMARY KEY,
-    session_id    TEXT        NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
-    user_id       TEXT        NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
+    id UUID        NOT NULL PRIMARY KEY,
+    session_id UUID        NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    user_id UUID        NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
     role          TEXT        NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
     content       TEXT        NOT NULL,
     model         TEXT        NULL,
-    ts            TEXT        NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    ts TIMESTAMPTZ        NOT NULL DEFAULT NOW(),
     ordinal       INTEGER     NOT NULL,
     version       INTEGER     NOT NULL DEFAULT 1
 );

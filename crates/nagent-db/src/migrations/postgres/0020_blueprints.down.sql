@@ -10,15 +10,15 @@ DROP INDEX IF EXISTS blueprints_user_position;
 DROP TABLE IF EXISTS blueprints;
 
 CREATE TABLE IF NOT EXISTS saved_prompts (
-    id          TEXT    NOT NULL PRIMARY KEY,
-    user_id     TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id          UUID NOT NULL PRIMARY KEY,
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name        TEXT    NOT NULL,
     description TEXT    NOT NULL DEFAULT '',
     prompt      TEXT    NOT NULL,
     variables   TEXT    NOT NULL DEFAULT '[]',
     position    INTEGER NOT NULL DEFAULT 0,
-    created_at  TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    updated_at  TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    created_at  TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, name)
 );
 

@@ -30,16 +30,16 @@
 --     server builds it, the model never supplies a path.
 
 CREATE TABLE IF NOT EXISTS specs (
-    id              TEXT NOT NULL PRIMARY KEY,
-    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    session_id  TEXT REFERENCES chat_sessions(id) ON DELETE SET NULL,
-    sandbox_id  TEXT REFERENCES sandboxes(id) ON DELETE SET NULL,
+    id UUID NOT NULL PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id UUID REFERENCES chat_sessions(id) ON DELETE SET NULL,
+    sandbox_id UUID REFERENCES sandboxes(id) ON DELETE SET NULL,
     title       TEXT NOT NULL,
     intake      TEXT NOT NULL,
     stage       TEXT NOT NULL DEFAULT 'spec_draft',
     spec_path   TEXT NOT NULL,
-    created_at  TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    updated_at  TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"'))
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS specs_user

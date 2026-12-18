@@ -14,8 +14,8 @@
 -- `llm_providers.visible_models`.
 
 CREATE TABLE IF NOT EXISTS llm_internal_override (
-    user_id        TEXT    NOT NULL PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID    NOT NULL PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     visible_models TEXT    NOT NULL DEFAULT '"all"',
-    enabled        INTEGER NOT NULL DEFAULT 1,
-    updated_at     TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"'))
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    updated_at TIMESTAMPTZ    NOT NULL DEFAULT NOW()
 );

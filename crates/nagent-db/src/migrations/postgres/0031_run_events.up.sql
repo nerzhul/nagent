@@ -17,11 +17,11 @@
 -- `<version>_<name>.down.sql` filename convention).
 
 CREATE TABLE IF NOT EXISTS run_events (
-    id              TEXT    NOT NULL PRIMARY KEY,
-    run_id  TEXT    NOT NULL,
-    user_id TEXT    NOT NULL,
+    id UUID    NOT NULL PRIMARY KEY,
+    run_id UUID    NOT NULL,
+    user_id UUID    NOT NULL,
     seq     INTEGER NOT NULL,
-    ts      TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    ts TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
     event   TEXT    NOT NULL
 );
 
@@ -32,15 +32,15 @@ CREATE INDEX IF NOT EXISTS run_events_user_idx
     ON run_events(user_id);
 
 CREATE TABLE IF NOT EXISTS run_artifacts (
-    id              TEXT    NOT NULL PRIMARY KEY,
-    run_id       TEXT    NOT NULL,
-    user_id      TEXT    NOT NULL,
+    id UUID    NOT NULL PRIMARY KEY,
+    run_id UUID    NOT NULL,
+    user_id UUID    NOT NULL,
     name         TEXT    NOT NULL,
     kind         TEXT    NOT NULL,
     content_type TEXT    NOT NULL,
     size         INTEGER NOT NULL,
     body         TEXT    NOT NULL,
-    created_at   TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"'))
+    created_at TIMESTAMPTZ    NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS run_artifacts_run_idx

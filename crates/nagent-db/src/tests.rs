@@ -4567,3 +4567,1249 @@ mod specs_repo {
         assert!(after.session_id.is_none());
     }
 }
+
+/// Runtime coverage for the PG native-types refactor (UUID /
+/// BOOLEAN / TIMESTAMPTZ columns). The parity tests above only
+/// exercise a handful of repositories; every PG module rewritten for
+/// native types gets at least one write + read round-trip here so a
+/// bind/decode type mismatch fails loudly instead of hiding.
+#[cfg(feature = "db-postgres")]
+mod pg_native_smoke {
+    use chrono::{Duration, Utc};
+    use uuid::Uuid;
+
+    use crate::chat_compactions::NewCompaction;
+    use crate::chat_message_blocks::NewBlock;
+    use crate::chat_messages::NewMessage;
+    use crate::chat_tool_events::NewToolEvent;
+    use crate::sandboxes::NewSandbox;
+    use crate::types::*;
+
+    async fn fresh_user(db: &crate::Db, tag: &str) -> Uuid {
+        db.admin()
+            .users
+            .create(
+                &format!("pg-smoke-{tag}@example.com"),
+                "PG Smoke",
+                "local",
+                Some(b"h"),
+            )
+            .await
+            .expect("create user")
+    }
+
+    #[tokio::test]
+    #[ignore = "requires NAGENT_TEST_PG_URL; run with --include-ignored in CI"]
+    async fn chat_surface_round_trips() {
+        let Some(db) = super::try_pg_db().await else {
+            return;
+        };
+        let user = fresh_user(&db, "chat").await;
+        let scoped = db.for_user(user);
+        let session = Uuid::new_v4();
+        let sid = session.to_string();
+
+        // chat_sessions: UUID binds, BOOLEAN archived, TIMESTAMPTZ stamps.
+        let sessions = scoped.chat_sessions();
+        sessions.bind(session).await.expect("bind session");
+        sessions.touch_and_verify(session).await.expect("touch");
+        assert_eq!(
+            sessions
+                .set_title(&sid, "Alpha project")
+                .await
+                .expect("set title"),
+            1
+        );
+        sessions
+            .set_worktree(&sid, Some("{\"dest\":\"/tmp/w\"}"))
+            .await
+            .expect("set worktree");
+        let sandbox = scoped
+            .sandboxes()
+            .create(NewSandbox {
+                name: "pg-smoke-chat".into(),
+                root: "/tmp/pg-smoke-chat".into(),
+            })
+            .await
+            .expect("create sandbox")
+            .id;
+        sessions
+            .set_sandbox(&sid, Some(sandbox))
+            .await
+            .expect("set sandbox");
+        assert_eq!(
+            sessions.get_sandbox(&sid).await.expect("get sandbox"),
+            Some(sandbox)
+        );
+        assert_eq!(sessions.set_archived(&sid, true).await.expect("archive"), 1);
+        let visible = sessions
+            .list_filtered(100, None, false)
+            .await
+            .expect("list visible");
+        assert!(visible.is_empty(), "archived session must be filtered out");
+        let all = sessions
+            .list_filtered(100, Some("alpha"), true)
+            .await
+            .expect("list all");
+        assert_eq!(all.len(), 1);
+        let row = &all[0];
+        assert!(row.archived);
+        assert_eq!(row.title, "Alpha project");
+        assert_eq!(row.sandbox_id, Some(sandbox));
+        assert_eq!(row.worktree.as_deref(), Some("{\"dest\":\"/tmp/w\"}"));
+        let _stamps: (chrono::DateTime<Utc>, chrono::DateTime<Utc>) =
+            (row.created_at, row.last_seen_at);
+        sessions.set_archived(&sid, false).await.expect("unarchive");
+
+        // chat_messages: append/list/edit/last_ordinal round-trip.
+        let messages = scoped.chat_messages();
+        let msg_id = Uuid::new_v4();
+        let rec = messages
+            .append(
+                session,
+                NewMessage {
+                    id: msg_id,
+                    role: "user".into(),
+                    content: "hello pg".into(),
+                    model: None,
+                    reasoning: None,
+                    tool_calls: None,
+                },
+            )
+            .await
+            .expect("append message");
+        assert_eq!(rec.id, msg_id);
+        assert_eq!(rec.version, 1);
+        let edited = messages
+            .edit(session, msg_id, "hello pg v2", 1)
+            .await
+            .expect("edit message");
+        assert_eq!(edited.content, "hello pg v2");
+        assert_eq!(edited.version, 2);
+        let list = messages.list(session).await.expect("list messages");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].content, "hello pg v2");
+        let (last_id, last_ord, last_role) = messages
+            .last_ordinal(session)
+            .await
+            .expect("last ordinal")
+            .expect("row");
+        assert_eq!(last_id, msg_id);
+        assert_eq!(last_ord, 1);
+        assert_eq!(last_role, "user");
+
+        // chat_compactions: NOW() insert + RETURNING decode.
+        let compactions = scoped.chat_compactions();
+        let comp = compactions
+            .upsert(
+                session,
+                NewCompaction {
+                    id: Uuid::new_v4(),
+                    summary: "summary text".into(),
+                    covered_through: 1,
+                },
+            )
+            .await
+            .expect("upsert compaction");
+        assert_eq!(comp.summary, "summary text");
+        assert_eq!(comp.covered_through, 1);
+        let fetched = compactions
+            .get(session)
+            .await
+            .expect("get compaction")
+            .expect("row");
+        assert_eq!(fetched.id, comp.id);
+
+        // chat_tool_events: BOOLEAN ok + BIGINT duration + NOW() ts.
+        let tool_events = scoped.chat_tool_events();
+        let ev = tool_events
+            .append(
+                session,
+                NewToolEvent {
+                    id: Uuid::new_v4(),
+                    tool_call_id: "call-1".into(),
+                    name: "read_file".into(),
+                    ok: true,
+                    content_full: "full".into(),
+                    content_llm: "llm".into(),
+                    duration_ms: Some(42),
+                    decision: None,
+                },
+            )
+            .await
+            .expect("append tool event");
+        assert!(ev.ok);
+        assert_eq!(ev.duration_ms, Some(42));
+        let events = tool_events.list(session).await.expect("list tool events");
+        assert_eq!(events.len(), 1);
+        assert!(events[0].ok);
+
+        // chat_message_blocks: UUID message_id binds + ordered list.
+        let blocks_repo = scoped.chat_message_blocks();
+        blocks_repo
+            .replace_for_message(
+                session,
+                msg_id,
+                &[NewBlock::text(0, "block a"), NewBlock::text(1, "block b")],
+            )
+            .await
+            .expect("replace blocks");
+        let blocks = blocks_repo
+            .list_for_session(session)
+            .await
+            .expect("list blocks");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].message_id, msg_id);
+        assert_eq!(blocks[1].payload, "block b");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires NAGENT_TEST_PG_URL; run with --include-ignored in CI"]
+    async fn scheduling_surface_round_trips() {
+        let Some(db) = super::try_pg_db().await else {
+            return;
+        };
+        let user = fresh_user(&db, "sched").await;
+        let admin = db.admin();
+        let now = Utc::now();
+
+        // blueprints + tasks + runs: UUID FK binds, TIMESTAMPTZ decode.
+        let bp = admin
+            .blueprints
+            .create(
+                user,
+                NewBlueprint {
+                    name: "bp1".into(),
+                    description: "d".into(),
+                    graph: "{}".into(),
+                    skills: None,
+                },
+            )
+            .await
+            .expect("create blueprint");
+        let task = admin
+            .tasks
+            .create(
+                user,
+                NewTask {
+                    name: "task1".into(),
+                    blueprint_id: bp.id,
+                    params: "{}".into(),
+                    sandbox_id: None,
+                    require_green_ci: true,
+                },
+            )
+            .await
+            .expect("create task");
+        assert!(task.require_green_ci);
+        assert_eq!(task.blueprint_id, bp.id);
+        let run = admin
+            .blueprints
+            .start_run(
+                user,
+                NewBlueprintRun {
+                    blueprint_id: bp.id,
+                    inputs: "{}".into(),
+                    source: "manual".into(),
+                    schedule_id: None,
+                    webhook_event_id: None,
+                    sandbox_id: None,
+                },
+            )
+            .await
+            .expect("start run");
+        assert_eq!(run.status, "running");
+        let finished = admin
+            .blueprints
+            .finish_run(user, run.id, "ok", Some("{\"n\":1}"), None)
+            .await
+            .expect("finish run")
+            .expect("row");
+        assert_eq!(finished.status, "ok");
+        assert!(finished.finished_at.is_some());
+        let recent = admin
+            .blueprints
+            .list_recent_runs(user, 10)
+            .await
+            .expect("recent runs");
+        assert!(recent.iter().any(|r| r.id == run.id));
+
+        // schedules: BOOLEAN enabled, due/claim/mark_finished.
+        let sched = admin
+            .schedules
+            .create(
+                user,
+                NewSchedule {
+                    task_id: task.id,
+                    cron: "* * * * *".into(),
+                    enabled: true,
+                    autonomy: "l0".into(),
+                    report: "none".into(),
+                    next_run_at: now - Duration::seconds(60),
+                },
+            )
+            .await
+            .expect("create schedule");
+        assert!(sched.enabled);
+        let due = admin.schedules.due(now, 100).await.expect("due schedules");
+        assert!(due.iter().any(|s| s.id == sched.id));
+        assert_eq!(
+            admin
+                .schedules
+                .claim(sched.id, now + Duration::seconds(300))
+                .await
+                .expect("claim schedule"),
+            1
+        );
+        assert_eq!(
+            admin
+                .schedules
+                .mark_finished(user, sched.id, run.id)
+                .await
+                .expect("mark finished"),
+            1
+        );
+        let listed = admin.schedules.list(user).await.expect("list schedules");
+        let s = listed.iter().find(|s| s.id == sched.id).expect("row");
+        assert_eq!(s.last_run_id, Some(run.id));
+        assert!(s.last_run_at.is_some());
+
+        // monitors: same shape + cursor/last_run_id via record_check.
+        let mon = admin
+            .monitors
+            .create(
+                user,
+                NewMonitor {
+                    name: "mon1".into(),
+                    kind: "github_prs".into(),
+                    repo: "org/repo".into(),
+                    interval_secs: 60,
+                    task_id: task.id,
+                    enabled: true,
+                    next_check_at: now - Duration::seconds(60),
+                },
+            )
+            .await
+            .expect("create monitor");
+        assert!(mon.enabled);
+        let due = admin.monitors.due(now, 100).await.expect("due monitors");
+        assert!(due.iter().any(|m| m.id == mon.id));
+        assert_eq!(
+            admin
+                .monitors
+                .claim(mon.id, now + Duration::seconds(60))
+                .await
+                .expect("claim monitor"),
+            1
+        );
+        assert_eq!(
+            admin
+                .monitors
+                .record_check(mon.id, Some("{\"c\":1}"), Some(run.id))
+                .await
+                .expect("record check"),
+            1
+        );
+        let listed = admin.monitors.list(user).await.expect("list monitors");
+        let m = listed.iter().find(|m| m.id == mon.id).expect("row");
+        assert_eq!(m.cursor, "{\"c\":1}");
+        assert_eq!(m.last_run_id, Some(run.id));
+        assert!(m.last_checked_at.is_some());
+
+        // reminders: scoped writes + enum-level due/mark_fired.
+        let scoped = db.for_user(user);
+        let reminder = scoped
+            .reminders()
+            .create(NewReminder {
+                message: "ping".into(),
+                fire_at: now - Duration::seconds(30),
+            })
+            .await
+            .expect("create reminder");
+        let due = admin.reminders.due(now, 100).await.expect("due reminders");
+        assert!(due.iter().any(|r| r.id == reminder.id));
+        let fired = admin
+            .reminders
+            .mark_fired(reminder.id, now)
+            .await
+            .expect("mark fired")
+            .expect("row");
+        assert_eq!(fired.status, "fired");
+        assert!(fired.fired_at.is_some());
+        assert_eq!(
+            scoped
+                .reminders()
+                .mark_delivered(reminder.id, now)
+                .await
+                .expect("mark delivered"),
+            1
+        );
+        let undelivered = scoped.reminders().undelivered().await.expect("undelivered");
+        assert!(undelivered.is_empty());
+
+        // specs: UUID binds + stage CAS transition.
+        let spec_id = Uuid::new_v4();
+        admin
+            .specs
+            .create(
+                user,
+                NewSpec {
+                    id: spec_id,
+                    session_id: Some(session_id_of(&db, user).await),
+                    sandbox_id: None,
+                    title: "spec".into(),
+                    intake: "build a thing".into(),
+                    stage: "spec_draft".into(),
+                    spec_path: ".nagent/specs/x.md".into(),
+                },
+            )
+            .await
+            .expect("create spec");
+        assert!(
+            admin
+                .specs
+                .transition(user, spec_id, &["spec_draft"], "spec_review")
+                .await
+                .expect("transition")
+        );
+        assert!(
+            !admin
+                .specs
+                .transition(user, spec_id, &["spec_draft"], "plan_draft")
+                .await
+                .expect("stale transition")
+        );
+        let spec = admin
+            .specs
+            .get_by_id(spec_id)
+            .await
+            .expect("get spec")
+            .expect("row");
+        assert_eq!(spec.stage, "spec_review");
+
+        // run_events + artifacts: UUID run_id binds, seq ordering.
+        let rev = scoped.run_events();
+        let ev = rev
+            .append(NewRunEvent {
+                run_id: run.id,
+                seq: 1,
+                event: "{\"event\":\"start\"}".into(),
+            })
+            .await
+            .expect("append run event");
+        assert_eq!(ev.run_id, run.id);
+        assert_eq!(ev.seq, 1);
+        let after = rev.list_after(run.id, 0, 10).await.expect("list after");
+        assert_eq!(after.len(), 1);
+        let art = rev
+            .put_artifact(NewRunArtifact {
+                run_id: run.id,
+                name: "result.json".into(),
+                kind: "output".into(),
+                content_type: "application/json".into(),
+                body: "{}".into(),
+            })
+            .await
+            .expect("put artifact");
+        assert_eq!(art.size, 2);
+        let fetched = rev
+            .get_artifact(run.id, "result.json")
+            .await
+            .expect("get artifact")
+            .expect("row");
+        assert_eq!(fetched.body, "{}");
+
+        // pending_approvals: create/list/decide + record_auto.
+        let pa = admin
+            .pending_approvals
+            .create(
+                user,
+                NewPendingApproval {
+                    run_id: run.id,
+                    tool_name: "shell".into(),
+                    args_summary: "ls".into(),
+                },
+            )
+            .await
+            .expect("create approval");
+        assert_eq!(pa.status, "pending");
+        assert!(pa.decided_at.is_none());
+        let decided = admin
+            .pending_approvals
+            .decide(user, pa.id, "approved")
+            .await
+            .expect("decide")
+            .expect("row");
+        assert_eq!(decided.status, "approved");
+        assert!(decided.decided_at.is_some());
+        let auto = admin
+            .pending_approvals
+            .record_auto(user, run.id, "read_file", "x")
+            .await
+            .expect("record auto");
+        assert_eq!(auto.status, "approved");
+        assert_eq!(auto.decided_by.as_deref(), Some("scoped_grant"));
+
+        // webhook_bindings + webhook_events: enabled BOOLEAN, NOW() stamps.
+        let binding = admin
+            .webhook_bindings
+            .create(
+                user,
+                NewWebhookBinding {
+                    source: "github".into(),
+                    repo: "org/repo".into(),
+                    event: "push".into(),
+                    task_id: task.id,
+                    enabled: true,
+                },
+            )
+            .await
+            .expect("create binding");
+        assert!(binding.enabled);
+        let matched = admin
+            .webhook_bindings
+            .find_match(user, "github", "org/repo", "push")
+            .await
+            .expect("find match")
+            .expect("row");
+        assert_eq!(matched.id, binding.id);
+
+        let ev_id = Uuid::new_v4();
+        assert!(
+            admin
+                .webhook_events
+                .insert_if_absent(NewWebhookEvent {
+                    id: ev_id,
+                    source: "github".into(),
+                    delivery_id: format!("delivery-{ev_id}"),
+                    payload_sha256: "abc123".into(),
+                    event_summary: None,
+                })
+                .await
+                .expect("insert event")
+        );
+        admin
+            .webhook_events
+            .attach(
+                "github",
+                &format!("delivery-{ev_id}"),
+                Some("push"),
+                Some("org/repo"),
+                user,
+            )
+            .await
+            .expect("attach event");
+        let ev = admin
+            .webhook_events
+            .get("github", &format!("delivery-{ev_id}"))
+            .await
+            .expect("get event")
+            .expect("row");
+        assert_eq!(ev.user_id, Some(user));
+        assert_eq!(ev.status, "pending");
+        assert!(
+            admin
+                .webhook_events
+                .claim(ev.id)
+                .await
+                .expect("claim event")
+        );
+        assert_eq!(
+            admin
+                .webhook_events
+                .mark_processed(ev.id, run.id)
+                .await
+                .expect("mark processed"),
+            1
+        );
+        let done = admin
+            .webhook_events
+            .get_by_run(run.id)
+            .await
+            .expect("get by run")
+            .expect("row");
+        assert_eq!(done.status, "processed");
+        assert!(done.processed_at.is_some());
+        assert_eq!(done.run_id, Some(run.id));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires NAGENT_TEST_PG_URL; run with --include-ignored in CI"]
+    async fn memory_surface_round_trips() {
+        let Some(db) = super::try_pg_db().await else {
+            return;
+        };
+        let user = fresh_user(&db, "mem").await;
+        let admin = db.admin();
+        let now = Utc::now();
+        let session = Uuid::new_v4();
+
+        // memories: source_session_id ::uuid cast on write, Option<Uuid>
+        // decode on read, revision CAS round-trip through ::timestamptz.
+        let mem_id = admin
+            .memories
+            .upsert(
+                user,
+                NewMemoryRequest {
+                    subject: "prefers".into(),
+                    predicate: "dark_mode".into(),
+                    value_nonce: vec![1; 12],
+                    value_ciphertext: vec![2; 32],
+                    notes_nonce: None,
+                    notes_ciphertext: None,
+                    tags: "ui".into(),
+                    confidence: 0.9,
+                    source_session_id: Some(session.to_string()),
+                    source_kind: "chat".into(),
+                },
+            )
+            .await
+            .expect("upsert memory");
+        let detail = admin
+            .memories
+            .get_detail(user, mem_id)
+            .await
+            .expect("get detail")
+            .expect("row");
+        assert_eq!(
+            detail.source_session_id.as_deref(),
+            Some(session.to_string().as_str())
+        );
+        assert_eq!(detail.confidence, 0.9);
+        let recalled = admin
+            .memories
+            .recall(user, None, None, None, 10)
+            .await
+            .expect("recall");
+        assert!(recalled.iter().any(|m| m.id == mem_id));
+        let meta = admin.memories.list_meta(user, 10).await.expect("list meta");
+        assert!(meta.iter().any(|m| m.id == mem_id));
+
+        // CAS: the revision token read back must be accepted once, then
+        // rejected once stale (exercises the ::timestamptz comparison).
+        let new_rev = admin
+            .memories
+            .update(
+                user,
+                mem_id,
+                MemoryUpdateRequest {
+                    subject: "prefers".into(),
+                    predicate: "dark_mode".into(),
+                    tags: "ui".into(),
+                    value_nonce: vec![1; 12],
+                    value_ciphertext: vec![3; 32],
+                    notes_nonce: None,
+                    notes_ciphertext: None,
+                    confidence: 0.8,
+                },
+                &detail.revision,
+            )
+            .await
+            .expect("cas update")
+            .expect("first update accepted");
+        assert_ne!(new_rev, detail.revision);
+        let stale = admin
+            .memories
+            .update(
+                user,
+                mem_id,
+                MemoryUpdateRequest {
+                    subject: "prefers".into(),
+                    predicate: "dark_mode".into(),
+                    tags: "ui".into(),
+                    value_nonce: vec![1; 12],
+                    value_ciphertext: vec![4; 32],
+                    notes_nonce: None,
+                    notes_ciphertext: None,
+                    confidence: 0.7,
+                },
+                &detail.revision,
+            )
+            .await
+            .expect("stale cas update");
+        assert!(stale.is_none(), "stale revision must be rejected");
+
+        // decay_stale: cutoff string cast through AT TIME ZONE 'UTC'.
+        let cutoff = (now - Duration::days(30))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        admin
+            .memories
+            .decay_stale(user, 0.9, 0.05, &cutoff)
+            .await
+            .expect("decay stale");
+        admin
+            .memories
+            .set_confidence(user, mem_id, 0.5)
+            .await
+            .expect("set confidence");
+        assert_eq!(
+            admin.memories.forget(user, mem_id).await.expect("forget"),
+            1
+        );
+
+        // project_memories: store with ::uuid + DateTime binds, digest
+        // upsert, session lookups with ::uuid casts, CAS update.
+        let pm_id = admin
+            .project_memories
+            .store(
+                user,
+                NewProjectMemory {
+                    project_key: "proj".into(),
+                    kind: "fact".into(),
+                    content_nonce: vec![1; 12],
+                    content_ciphertext: vec![2; 32],
+                    confidence: 0.9,
+                    source_session_id: Some(session.to_string()),
+                    expires_at: Some(now + Duration::hours(1)),
+                },
+            )
+            .await
+            .expect("store project memory");
+        let detail = admin
+            .project_memories
+            .get_detail(user, pm_id)
+            .await
+            .expect("get project memory")
+            .expect("row");
+        assert_eq!(
+            detail.source_session_id.as_deref(),
+            Some(session.to_string().as_str())
+        );
+        assert!(detail.expires_at.is_some());
+
+        let digest_session = Uuid::new_v4();
+        let digest_id = admin
+            .project_memories
+            .upsert_automatic_digest(
+                user,
+                NewAutomaticDigest {
+                    project_key: "proj".into(),
+                    content_nonce: vec![1; 12],
+                    content_ciphertext: vec![2; 32],
+                    confidence: 0.95,
+                    source_session_id: digest_session,
+                },
+            )
+            .await
+            .expect("upsert digest");
+        // Re-upsert same session: ON CONFLICT path with NOW() updated_at.
+        let digest_id2 = admin
+            .project_memories
+            .upsert_automatic_digest(
+                user,
+                NewAutomaticDigest {
+                    project_key: "proj".into(),
+                    content_nonce: vec![1; 12],
+                    content_ciphertext: vec![9; 32],
+                    confidence: 0.99,
+                    source_session_id: digest_session,
+                },
+            )
+            .await
+            .expect("re-upsert digest");
+        assert_eq!(digest_id, digest_id2, "upsert keeps row identity");
+
+        let by_session = admin
+            .project_memories
+            .digest_for_session(user, "proj", &digest_session.to_string())
+            .await
+            .expect("digest for session")
+            .expect("row");
+        assert_eq!(by_session.id, digest_id);
+        assert_eq!(by_session.confidence, 0.99);
+        let excluded = admin
+            .project_memories
+            .latest_digest_excluding(user, "proj", Some(&session.to_string()))
+            .await
+            .expect("latest excluding")
+            .expect("row");
+        assert_eq!(excluded.id, digest_id);
+        let no_excl = admin
+            .project_memories
+            .latest_digest_excluding(user, "proj", None)
+            .await
+            .expect("latest no excl")
+            .expect("row");
+        assert_eq!(no_excl.id, digest_id);
+
+        let recalled = admin
+            .project_memories
+            .recall(user, "proj", None, 10)
+            .await
+            .expect("recall project");
+        assert!(recalled.iter().any(|m| m.id == pm_id));
+
+        let new_rev = admin
+            .project_memories
+            .update(
+                user,
+                pm_id,
+                ProjectMemoryUpdateRequest {
+                    kind: "fact".into(),
+                    content_nonce: vec![1; 12],
+                    content_ciphertext: vec![5; 32],
+                    confidence: 0.8,
+                },
+                &detail.revision,
+            )
+            .await
+            .expect("cas update project")
+            .expect("accepted");
+        assert_ne!(new_rev, detail.revision);
+        let stale = admin
+            .project_memories
+            .update(
+                user,
+                pm_id,
+                ProjectMemoryUpdateRequest {
+                    kind: "fact".into(),
+                    content_nonce: vec![1; 12],
+                    content_ciphertext: vec![6; 32],
+                    confidence: 0.7,
+                },
+                &detail.revision,
+            )
+            .await
+            .expect("stale cas project");
+        assert!(stale.is_none());
+
+        let cutoff = (now - Duration::days(30))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        admin
+            .project_memories
+            .decay_stale(user, 0.9, 0.05, &cutoff)
+            .await
+            .expect("decay project");
+        let summaries = admin
+            .project_memories
+            .project_summaries(user)
+            .await
+            .expect("summaries");
+        assert!(summaries.iter().any(|s| s.project_key == "proj"));
+        let meta = admin
+            .project_memories
+            .list_meta(user, Some("proj"), None, 10, 0)
+            .await
+            .expect("list meta project");
+        assert!(meta.iter().any(|m| m.id == pm_id));
+
+        // project_maps: UUID id bind + TIMESTAMPTZ detected/expires.
+        let map = admin
+            .project_maps
+            .put(
+                user,
+                NewProjectMap {
+                    project_root: "/work/proj".into(),
+                    repo: Some("org/repo".into()),
+                    ecosystem: "rust".into(),
+                    map: "{}".into(),
+                    manifests: "[]".into(),
+                    ttl_secs: 3600,
+                },
+            )
+            .await
+            .expect("put map");
+        assert_eq!(map.ecosystem, "rust");
+        let fetched = admin
+            .project_maps
+            .get(user, "/work/proj")
+            .await
+            .expect("get map")
+            .expect("row");
+        assert_eq!(fetched.id, map.id);
+        assert!(fetched.expires_at > fetched.detected_at);
+        assert_eq!(
+            admin
+                .project_maps
+                .delete_under(user, "/work")
+                .await
+                .expect("delete under"),
+            1
+        );
+
+        // github_cache: DateTime binds + upsert + expiry sweep.
+        let entry = NewGithubCacheEntry {
+            user_id: user,
+            account: "acc".into(),
+            tool: "list_prs".into(),
+            args_hash: "h1".into(),
+            payload: "{}".into(),
+            etag: Some("etag-1".into()),
+            fetched_at: now,
+            expires_at: now + Duration::hours(1),
+        };
+        admin.github_cache.put(&entry).await.expect("put cache");
+        let cached = admin
+            .github_cache
+            .get(user, "acc", "list_prs", "h1")
+            .await
+            .expect("get cache")
+            .expect("row");
+        assert_eq!(cached.etag.as_deref(), Some("etag-1"));
+        admin
+            .github_cache
+            .touch(user, "acc", "list_prs", "h1", now, now + Duration::hours(2))
+            .await
+            .expect("touch cache");
+        assert_eq!(
+            admin
+                .github_cache
+                .delete_expired(now + Duration::hours(3))
+                .await
+                .expect("delete expired"),
+            1
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires NAGENT_TEST_PG_URL; run with --include-ignored in CI"]
+    async fn config_and_auth_surface_round_trips() {
+        let Some(db) = super::try_pg_db().await else {
+            return;
+        };
+        let user = fresh_user(&db, "cfg").await;
+        let admin = db.admin();
+        let scoped = db.for_user(user);
+        let now = Utc::now();
+
+        // mcp_servers + llm_providers: BOOLEAN enabled round-trip.
+        let mcp = admin
+            .mcp_servers
+            .create(
+                user,
+                NewMcpServer {
+                    name: "fs".into(),
+                    url: "http://localhost:9000".into(),
+                    auth_kind: "none".into(),
+                    enabled: true,
+                    tool_allowlist: "*".into(),
+                },
+            )
+            .await
+            .expect("create mcp");
+        assert!(mcp.enabled);
+        let updated = admin
+            .mcp_servers
+            .update(
+                user,
+                "fs",
+                NewMcpServer {
+                    name: "fs".into(),
+                    url: "http://localhost:9001".into(),
+                    auth_kind: "none".into(),
+                    enabled: false,
+                    tool_allowlist: "read_*".into(),
+                },
+            )
+            .await
+            .expect("update mcp")
+            .expect("row");
+        assert!(!updated.enabled);
+        assert_eq!(updated.tool_allowlist, "read_*");
+        assert!(
+            admin
+                .mcp_servers
+                .list_all()
+                .await
+                .expect("list all mcp")
+                .iter()
+                .any(|(uid, _)| *uid == user)
+        );
+
+        let prov = admin
+            .llm_providers
+            .create(
+                user,
+                NewLlmProvider {
+                    name: "openai".into(),
+                    kind: "openai".into(),
+                    base_url: "https://api.openai.com".into(),
+                    default_model: "gpt-4".into(),
+                    visible_models: "gpt-4".into(),
+                    enabled: true,
+                },
+            )
+            .await
+            .expect("create provider");
+        assert!(prov.enabled);
+        let updated = admin
+            .llm_providers
+            .update(
+                user,
+                "openai",
+                NewLlmProvider {
+                    name: "openai".into(),
+                    kind: "openai".into(),
+                    base_url: "https://api.openai.com".into(),
+                    default_model: "gpt-4o".into(),
+                    visible_models: "gpt-4o".into(),
+                    enabled: false,
+                },
+            )
+            .await
+            .expect("update provider")
+            .expect("row");
+        assert!(!updated.enabled);
+        assert_eq!(updated.default_model, "gpt-4o");
+
+        let override_ = scoped
+            .llm_internal_override()
+            .upsert("gpt-4o", true)
+            .await
+            .expect("upsert override");
+        assert!(override_.enabled);
+        assert_eq!(override_.visible_models, "gpt-4o");
+        let fetched = scoped
+            .llm_internal_override()
+            .get()
+            .await
+            .expect("get override")
+            .expect("row");
+        assert!(fetched.enabled);
+
+        // sandboxes: BOOLEAN rules_opt_out + NOW() stamps.
+        let sb = admin
+            .sandboxes
+            .create(
+                user,
+                NewSandbox {
+                    name: "sb1".into(),
+                    root: "/tmp/sb1".into(),
+                },
+            )
+            .await
+            .expect("create sandbox");
+        assert!(!sb.rules_opt_out);
+        let renamed = admin
+            .sandboxes
+            .rename(user, sb.id, "sb1b")
+            .await
+            .expect("rename sandbox")
+            .expect("row");
+        assert_eq!(renamed.name, "sb1b");
+        let opted = admin
+            .sandboxes
+            .set_rules_opt_out(user, sb.id, true)
+            .await
+            .expect("set opt out")
+            .expect("row");
+        assert!(opted.rules_opt_out);
+        assert!(
+            admin
+                .sandboxes
+                .roots_for_user(user)
+                .await
+                .expect("roots")
+                .iter()
+                .any(|r| r == "/tmp/sb1")
+        );
+
+        // tool_permissions: permanent + scoped grants.
+        let perms = scoped.tool_permissions();
+        assert!(perms.grant("shell").await.expect("grant"));
+        assert!(perms.has("shell").await.expect("has"));
+        assert!(!perms.grant("shell").await.expect("re-grant is no-op"));
+        let bp = admin
+            .blueprints
+            .create(
+                user,
+                NewBlueprint {
+                    name: "bp-cfg".into(),
+                    description: "d".into(),
+                    graph: "{}".into(),
+                    skills: None,
+                },
+            )
+            .await
+            .expect("create blueprint");
+        let task_id = admin
+            .tasks
+            .create(
+                user,
+                NewTask {
+                    name: "task-cfg".into(),
+                    blueprint_id: bp.id,
+                    params: "{}".into(),
+                    sandbox_id: None,
+                    require_green_ci: false,
+                },
+            )
+            .await
+            .expect("create task")
+            .id;
+        assert!(
+            perms
+                .grant_scoped(task_id, "read_file", Some("path=/tmp"))
+                .await
+                .expect("grant scoped")
+        );
+        assert!(
+            perms
+                .has_scoped(task_id, "read_file", &serde_json::json!({"path": "/tmp"}))
+                .await
+                .expect("has scoped")
+        );
+        assert!(
+            !perms
+                .has_scoped(task_id, "read_file", &serde_json::json!({"path": "/etc"}))
+                .await
+                .expect("has scoped miss")
+        );
+        let list = perms.list().await.expect("list perms");
+        assert_eq!(list.len(), 1);
+        assert!(
+            list.iter().all(|r| r.task_id.is_none()),
+            "scoped grants must not surface in the permanent list"
+        );
+        assert_eq!(
+            perms
+                .revoke_scoped(task_id, "read_file")
+                .await
+                .expect("revoke scoped"),
+            1
+        );
+        assert_eq!(perms.revoke("shell").await.expect("revoke"), 1);
+
+        // passkeys: UUID binds + BYTEA columns + counter update.
+        let cred_id = vec![7u8; 32];
+        let pk_id = admin
+            .passkeys
+            .insert(NewPasskeyRecord {
+                id: Uuid::new_v4(),
+                user_id: user,
+                credential_id: cred_id.clone(),
+                public_key: vec![8u8; 64],
+                counter: 0,
+                transports: "usb".into(),
+                aaguid: None,
+            })
+            .await
+            .expect("insert passkey");
+        let pk = admin
+            .passkeys
+            .get_by_credential_id(&cred_id)
+            .await
+            .expect("get passkey")
+            .expect("row");
+        assert_eq!(pk.id, pk_id);
+        assert_eq!(pk.user_id, user);
+        assert_eq!(pk.counter, 0);
+        admin
+            .passkeys
+            .bump_counter(pk_id, 42)
+            .await
+            .expect("bump counter");
+        let pk = admin
+            .passkeys
+            .get_by_credential_id(&cred_id)
+            .await
+            .expect("get passkey 2")
+            .expect("row");
+        assert_eq!(pk.counter, 42);
+        assert_eq!(
+            admin
+                .passkeys
+                .list_for_user(user)
+                .await
+                .expect("list passkeys")
+                .len(),
+            1
+        );
+
+        // sessions (auth): token hash lookup joins users; TIMESTAMPTZ
+        // expiry check; NOW() touch.
+        let rec = admin
+            .sessions
+            .create(
+                user,
+                std::time::Duration::from_secs(3600),
+                Some("127.0.0.1"),
+                Some("smoke"),
+            )
+            .await
+            .expect("create session");
+        assert!(rec.plaintext_token.is_some());
+        let (session_row, auth_user) = admin
+            .sessions
+            .lookup_by_token_hash(&rec.token_hash)
+            .await
+            .expect("lookup session")
+            .expect("row");
+        assert_eq!(session_row.user_id, user);
+        assert_eq!(auth_user.id, user);
+        assert_eq!(auth_user.email, "pg-smoke-cfg@example.com");
+        admin
+            .sessions
+            .touch(&rec.token_hash)
+            .await
+            .expect("touch session");
+        assert_eq!(
+            admin
+                .sessions
+                .count_for_user(user)
+                .await
+                .expect("count sessions"),
+            1
+        );
+        assert_eq!(
+            admin
+                .sessions
+                .delete(&rec.token_hash)
+                .await
+                .expect("delete session"),
+            1
+        );
+        assert!(
+            admin
+                .sessions
+                .lookup_by_token_hash(&rec.token_hash)
+                .await
+                .expect("lookup deleted")
+                .is_none()
+        );
+
+        // users: list/count/delete_by_email with native UUID decode.
+        let listed = admin.users.list(None).await.expect("list users");
+        assert!(listed.iter().any(|u| u.id == user));
+        assert!(
+            admin
+                .users
+                .count_by_provider("local")
+                .await
+                .expect("count provider")
+                >= 1
+        );
+        let deleted = admin
+            .users
+            .delete_by_email("pg-smoke-cfg@example.com")
+            .await
+            .expect("delete by email");
+        assert_eq!(deleted, Some(user));
+
+        // events: fire-and-forget auth audit insert (UUID + NOW() binds).
+        admin
+            .events
+            .record(NewAuthEvent::auth(Some(user), "login", "local"));
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let n = db
+            .raw_query_scalar_i64("SELECT COUNT(*) FROM auth_events WHERE kind = 'login'")
+            .await
+            .expect("count auth events");
+        assert!(n >= 1, "auth_events row must be inserted");
+
+        let _ = now;
+    }
+
+    /// Bind a chat session so specs can reference one.
+    async fn session_id_of(db: &crate::Db, user: Uuid) -> Uuid {
+        let session = Uuid::new_v4();
+        db.admin()
+            .chat_sessions
+            .bind(session, user)
+            .await
+            .expect("bind session for spec");
+        session
+    }
+}

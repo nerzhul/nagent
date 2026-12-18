@@ -271,8 +271,8 @@ pub(crate) mod postgres {
                  WHERE user_id = $1 AND session_id = $2 \
                  ORDER BY ordinal ASC",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter().map(row_to_record).collect()
@@ -284,12 +284,12 @@ pub(crate) mod postgres {
             session_id: Uuid,
             ev: NewToolEvent,
         ) -> Result<ToolEventRecord, ToolEventError> {
-            let next_ordinal: i64 = sqlx::query_scalar(
+            let next_ordinal: i32 = sqlx::query_scalar(
                 "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM chat_tool_events \
                  WHERE user_id = $1 AND session_id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
             .fetch_one(&self.pool)
             .await?;
             let now = Utc::now();
@@ -298,9 +298,9 @@ pub(crate) mod postgres {
                  (id, session_id, user_id, ordinal, tool_call_id, name, ok, content_full, content_llm, duration_ms, decision, ts) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )
-            .bind(ev.id.to_string())
-            .bind(session_id.to_string())
-            .bind(user_id.to_string())
+            .bind(ev.id)
+            .bind(session_id)
+            .bind(user_id)
             .bind(next_ordinal)
             .bind(&ev.tool_call_id)
             .bind(&ev.name)
@@ -309,14 +309,14 @@ pub(crate) mod postgres {
             .bind(&ev.content_llm)
             .bind(ev.duration_ms)
             .bind(ev.decision.as_deref())
-            .bind(now.to_rfc3339())
+            .bind(now)
             .execute(&self.pool)
             .await?;
             Ok(ToolEventRecord {
                 id: ev.id,
                 session_id,
                 user_id,
-                ordinal: next_ordinal,
+                ordinal: i64::from(next_ordinal),
                 tool_call_id: ev.tool_call_id,
                 name: ev.name,
                 ok: ev.ok,
@@ -330,18 +330,15 @@ pub(crate) mod postgres {
     }
 
     fn row_to_record(r: sqlx::postgres::PgRow) -> Result<ToolEventRecord, ToolEventError> {
-        let id: String = r.try_get("id")?;
-        let session_id: String = r.try_get("session_id")?;
-        let user_id: String = r.try_get("user_id")?;
-        let ts: String = r.try_get("ts")?;
-        let ts = DateTime::parse_from_rfc3339(&ts)
-            .map(|d| d.with_timezone(&Utc))
-            .unwrap_or_else(|_| Utc::now());
+        let id: Uuid = r.try_get("id")?;
+        let session_id: Uuid = r.try_get("session_id")?;
+        let user_id: Uuid = r.try_get("user_id")?;
+        let ts: DateTime<Utc> = r.try_get("ts")?;
         Ok(ToolEventRecord {
-            id: Uuid::parse_str(&id).expect("DB UUID must parse"),
-            session_id: Uuid::parse_str(&session_id).expect("DB UUID must parse"),
-            user_id: Uuid::parse_str(&user_id).expect("DB UUID must parse"),
-            ordinal: r.try_get("ordinal")?,
+            id,
+            session_id,
+            user_id,
+            ordinal: r.try_get::<i32, _>("ordinal")? as i64,
             tool_call_id: r.try_get("tool_call_id")?,
             name: r.try_get("name")?,
             ok: r.try_get("ok")?,

@@ -13,10 +13,9 @@
 -- keep the active list short. Manual only in v1 — no automatic
 -- archive policy.
 --
--- Stored as `INTEGER` 0/1 (the `user_preferences` /
--- `share_location_enabled` shape, migration `0006`): sqlite has no
--- native boolean and the repositories decode with the `!= 0`
--- convention, so both engines agree.
+-- Native `BOOLEAN` on postgres; sqlite keeps the INTEGER 0/1 shape
+-- of `user_preferences.share_location_enabled` (migration `0006`)
+-- and its repository decodes with the `!= 0` convention.
 
 ALTER TABLE chat_sessions
-  ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+  ADD COLUMN archived BOOLEAN NOT NULL DEFAULT false;

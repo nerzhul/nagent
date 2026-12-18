@@ -99,15 +99,15 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<ProjectMapRow, Error> 
 fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<ProjectMapRow, Error> {
     use sqlx::Row;
     Ok(ProjectMapRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-        user_id: Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
+        user_id: row.try_get::<Uuid, _>("user_id")?,
         project_root: row.try_get("project_root")?,
         repo: row.try_get("repo")?,
         ecosystem: row.try_get("ecosystem")?,
         map: row.try_get("map")?,
         manifests: row.try_get("manifests")?,
-        detected_at: parse_ts(&row.try_get::<String, _>("detected_at")?),
-        expires_at: parse_ts(&row.try_get::<String, _>("expires_at")?),
+        detected_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("detected_at")?,
+        expires_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("expires_at")?,
     })
 }
 
@@ -229,7 +229,7 @@ pub(crate) mod postgres {
             project_root: &str,
         ) -> Result<Option<ProjectMapRow>, Error> {
             let row = sqlx::query(SELECT_BY_ROOT_PG)
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(project_root)
                 .fetch_optional(&self.pool)
                 .await?;
@@ -237,10 +237,9 @@ pub(crate) mod postgres {
         }
 
         pub async fn put(&self, user_id: Uuid, req: NewProjectMap) -> Result<ProjectMapRow, Error> {
-            let id = Uuid::new_v4().to_string();
+            let id = Uuid::new_v4();
             let now = Utc::now();
-            let detected_at = now.to_rfc3339();
-            let expires_at = (now + Duration::seconds(req.ttl_secs)).to_rfc3339();
+            let expires_at = now + Duration::seconds(req.ttl_secs);
             sqlx::query(
                 "INSERT INTO project_maps (id, user_id, project_root, repo, ecosystem, map, manifests, detected_at, expires_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
@@ -248,19 +247,19 @@ pub(crate) mod postgres {
                  repo = EXCLUDED.repo, ecosystem = EXCLUDED.ecosystem, map = EXCLUDED.map, \
                  manifests = EXCLUDED.manifests, detected_at = EXCLUDED.detected_at, expires_at = EXCLUDED.expires_at",
             )
-            .bind(&id)
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.project_root)
             .bind(&req.repo)
             .bind(&req.ecosystem)
             .bind(&req.map)
             .bind(&req.manifests)
-            .bind(&detected_at)
-            .bind(&expires_at)
+            .bind(now)
+            .bind(expires_at)
             .execute(&self.pool)
             .await?;
             let row = sqlx::query(SELECT_BY_ROOT_PG)
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(&req.project_root)
                 .fetch_optional(&self.pool)
                 .await?;
@@ -274,8 +273,8 @@ pub(crate) mod postgres {
             let res = sqlx::query(
                 "DELETE FROM project_maps WHERE user_id = $1 AND substr(project_root, 1, $2) = $3",
             )
-            .bind(user_id.to_string())
-            .bind(root_prefix.len() as i64)
+            .bind(user_id)
+            .bind(root_prefix.len() as i32)
             .bind(root_prefix)
             .execute(&self.pool)
             .await?;

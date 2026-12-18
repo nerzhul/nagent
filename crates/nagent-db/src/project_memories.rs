@@ -987,7 +987,7 @@ pub(crate) mod sqlite {
 }
 
 pub(crate) mod postgres {
-    use chrono::Utc;
+    use chrono::{DateTime, Utc};
     use sqlx::{PgPool, Row};
     use uuid::Uuid;
 
@@ -1017,23 +1017,22 @@ pub(crate) mod postgres {
 
         pub async fn store(&self, user_id: Uuid, req: NewProjectMemory) -> Result<Uuid, Error> {
             let id = Uuid::new_v4();
-            let expires_at = req.expires_at.map(|d| d.to_rfc3339());
             sqlx::query(
                 "INSERT INTO project_memories \
                     (id, user_id, project_key, kind, \
                      content_nonce, content_ciphertext, \
                      confidence, source_session_id, expires_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid, $9)",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.project_key)
             .bind(&req.kind)
             .bind(&req.content_nonce)
             .bind(&req.content_ciphertext)
             .bind(req.confidence)
             .bind(req.source_session_id.as_deref())
-            .bind(expires_at.as_deref())
+            .bind(req.expires_at)
             .execute(&self.pool)
             .await?;
             Ok(id)
@@ -1045,7 +1044,6 @@ pub(crate) mod postgres {
             req: NewAutomaticDigest,
         ) -> Result<Uuid, Error> {
             let id = Uuid::new_v4();
-            let now = now_stamp();
             // The conflict target + index predicate mirror migration
             // 0050's partial unique index exactly — postgres only
             // matches a partial-index upsert when the predicate is
@@ -1057,7 +1055,7 @@ pub(crate) mod postgres {
                      (id, user_id, project_key, kind, origin, \
                       content_nonce, content_ciphertext, \
                       confidence, source_session_id, updated_at) \
-                 VALUES ($1, $2, $3, 'digest', 'automatic', $4, $5, $6, $7, $8) \
+                 VALUES ($1, $2, $3, 'digest', 'automatic', $4, $5, $6, $7, NOW()) \
                  ON CONFLICT (user_id, project_key, source_session_id) \
                      WHERE kind = 'digest' AND origin = 'automatic' \
                          AND source_session_id IS NOT NULL \
@@ -1068,18 +1066,17 @@ pub(crate) mod postgres {
                      updated_at = excluded.updated_at \
                  RETURNING id",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.project_key)
             .bind(&req.content_nonce)
             .bind(&req.content_ciphertext)
             .bind(req.confidence)
             .bind(req.source_session_id)
-            .bind(&now)
             .fetch_one(&self.pool)
             .await?;
-            let stored: String = row.try_get("id")?;
-            Ok(Uuid::parse_str(&stored)?)
+            let stored: Uuid = row.try_get("id")?;
+            Ok(stored)
         }
 
         pub async fn recall(
@@ -1098,7 +1095,7 @@ pub(crate) mod postgres {
                  ORDER BY confidence DESC, last_used_at DESC NULLS LAST, created_at DESC \
                  LIMIT $4"
             )))
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(project_key)
             .bind(kind_pat.as_deref())
             .bind(limit as i64)
@@ -1111,14 +1108,13 @@ pub(crate) mod postgres {
                 .collect::<Result<Vec<_>, _>>()?;
 
             if !parsed.is_empty() {
-                let ids: Vec<String> = parsed.iter().map(|r| r.id.to_string()).collect();
+                let ids: Vec<Uuid> = parsed.iter().map(|r| r.id).collect();
                 sqlx::query(
-                    "UPDATE project_memories SET last_used_at = $3 \
-                     WHERE user_id = $1 AND id = ANY($2::text[])",
+                    "UPDATE project_memories SET last_used_at = NOW() \
+                     WHERE user_id = $1 AND id = ANY($2::uuid[])",
                 )
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(&ids)
-                .bind(chrono::Utc::now().to_rfc3339())
                 .execute(&self.pool)
                 .await?;
             }
@@ -1138,7 +1134,7 @@ pub(crate) mod postgres {
                  ORDER BY confidence DESC, last_used_at DESC NULLS LAST, created_at DESC \
                  LIMIT $3"
             )))
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(project_key)
             .bind(limit as i64)
             .fetch_all(&self.pool)
@@ -1150,14 +1146,13 @@ pub(crate) mod postgres {
                 .collect::<Result<Vec<_>, _>>()?;
 
             if !parsed.is_empty() {
-                let ids: Vec<String> = parsed.iter().map(|r| r.id.to_string()).collect();
+                let ids: Vec<Uuid> = parsed.iter().map(|r| r.id).collect();
                 sqlx::query(
-                    "UPDATE project_memories SET last_used_at = $3 \
-                     WHERE user_id = $1 AND id = ANY($2::text[])",
+                    "UPDATE project_memories SET last_used_at = NOW() \
+                     WHERE user_id = $1 AND id = ANY($2::uuid[])",
                 )
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(&ids)
-                .bind(chrono::Utc::now().to_rfc3339())
                 .execute(&self.pool)
                 .await?;
             }
@@ -1174,11 +1169,11 @@ pub(crate) mod postgres {
                 "SELECT {PROJECTION} \
                  FROM project_memories \
                  WHERE user_id = $1 AND project_key = $2 AND kind = 'digest' \
-                   AND ($3::text IS NULL OR source_session_id IS DISTINCT FROM $3) \
+                   AND ($3::text IS NULL OR source_session_id IS DISTINCT FROM $3::uuid) \
                  ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC \
                  LIMIT 1"
             )))
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(project_key)
             .bind(exclude_session_id)
             .fetch_optional(&self.pool)
@@ -1196,11 +1191,11 @@ pub(crate) mod postgres {
                 "SELECT {PROJECTION} \
                  FROM project_memories \
                  WHERE user_id = $1 AND project_key = $2 AND kind = 'digest' \
-                   AND source_session_id = $3 \
+                   AND source_session_id = $3::uuid \
                  ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC \
                  LIMIT 1"
             )))
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(project_key)
             .bind(session_id)
             .fetch_optional(&self.pool)
@@ -1218,8 +1213,8 @@ pub(crate) mod postgres {
                  FROM project_memories \
                  WHERE user_id = $1 AND id = $2"
             )))
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.map(|r| row_to_project_memory(&r)).transpose()
@@ -1232,30 +1227,31 @@ pub(crate) mod postgres {
             req: ProjectMemoryUpdateRequest,
             expected_revision: &str,
         ) -> Result<Option<String>, Error> {
-            let now = now_stamp();
             // Every browser edit flips `origin` to `manual` — see the
             // `sqlite` module's copy for the rationale.
             let row = sqlx::query(
                 "UPDATE project_memories SET \
                      kind = $1, origin = 'manual', \
                      content_nonce = $2, content_ciphertext = $3, \
-                     confidence = $4, updated_at = $5 \
-                 WHERE user_id = $6 AND id = $7 \
-                   AND COALESCE(updated_at, created_at) = $8 \
+                     confidence = $4, updated_at = NOW() \
+                 WHERE user_id = $5 AND id = $6 \
+                   AND COALESCE(updated_at, created_at) = $7::timestamptz \
                  RETURNING COALESCE(updated_at, created_at) AS revision",
             )
             .bind(&req.kind)
             .bind(&req.content_nonce)
             .bind(&req.content_ciphertext)
             .bind(req.confidence)
-            .bind(&now)
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .bind(expected_revision)
             .fetch_optional(&self.pool)
             .await?;
             Ok(row
-                .map(|r| r.try_get::<String, _>("revision"))
+                .map(|r| {
+                    r.try_get::<DateTime<Utc>, _>("revision")
+                        .map(|d| d.to_rfc3339())
+                })
                 .transpose()?)
         }
 
@@ -1278,7 +1274,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at DESC, id DESC \
                  LIMIT $4 OFFSET $5",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(project_key)
             .bind(kind)
             .bind(limit as i64)
@@ -1301,7 +1297,7 @@ pub(crate) mod postgres {
                    AND ($2::text IS NULL OR project_key = $2) \
                    AND ($3::text IS NULL OR kind = $3)",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(project_key)
             .bind(kind)
             .fetch_one(&self.pool)
@@ -1318,7 +1314,7 @@ pub(crate) mod postgres {
                  GROUP BY project_key \
                  ORDER BY latest_created_at DESC, project_key ASC",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter()
@@ -1345,7 +1341,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at DESC, id DESC \
                  LIMIT $3"
             )))
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(project_key)
             .bind(cap as i64)
             .fetch_all(&self.pool)
@@ -1366,11 +1362,11 @@ pub(crate) mod postgres {
             // sqlite spelling) is an aggregate there and would fail.
             let res = sqlx::query(
                 "UPDATE project_memories SET confidence = GREATEST(confidence * $1, $2) \
-                 WHERE user_id = $3 AND (last_used_at IS NULL OR last_used_at < $4)",
+                 WHERE user_id = $3 AND (last_used_at IS NULL OR last_used_at < ($4::timestamp AT TIME ZONE 'UTC'))",
             )
             .bind(factor)
             .bind(floor)
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(cutoff)
             .execute(&self.pool)
             .await?;
@@ -1379,8 +1375,8 @@ pub(crate) mod postgres {
 
         pub async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM project_memories WHERE user_id = $1 AND id = $2")
-                .bind(user_id.to_string())
-                .bind(id.to_string())
+                .bind(user_id)
+                .bind(id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())
@@ -1389,60 +1385,39 @@ pub(crate) mod postgres {
 
     fn row_to_project_memory(r: &sqlx::postgres::PgRow) -> Result<ProjectMemoryRow, Error> {
         Ok(ProjectMemoryRow {
-            id: Uuid::parse_str(r.try_get::<String, _>("id")?.as_str())?,
+            id: r.try_get::<Uuid, _>("id")?,
             project_key: r.try_get("project_key")?,
             kind: r.try_get("kind")?,
             origin: r.try_get("origin")?,
             content_nonce: r.try_get("content_nonce")?,
             content_ciphertext: r.try_get("content_ciphertext")?,
             confidence: r.try_get::<f32, _>("confidence")?,
-            source_session_id: r.try_get("source_session_id")?,
-            created_at: parse_rfc3339(&r.try_get::<String, _>("created_at")?),
-            updated_at: r
-                .try_get::<Option<String>, _>("updated_at")?
-                .map(|s| parse_rfc3339(&s)),
-            last_used_at: r
-                .try_get::<Option<String>, _>("last_used_at")?
-                .map(|s| parse_rfc3339(&s)),
-            expires_at: r
-                .try_get::<Option<String>, _>("expires_at")?
-                .map(|s| parse_rfc3339(&s)),
-            revision: r.try_get("revision")?,
+            source_session_id: r
+                .try_get::<Option<Uuid>, _>("source_session_id")?
+                .map(|u| u.to_string()),
+            created_at: r.try_get::<DateTime<Utc>, _>("created_at")?,
+            updated_at: r.try_get::<Option<DateTime<Utc>>, _>("updated_at")?,
+            last_used_at: r.try_get::<Option<DateTime<Utc>>, _>("last_used_at")?,
+            expires_at: r.try_get::<Option<DateTime<Utc>>, _>("expires_at")?,
+            revision: r.try_get::<DateTime<Utc>, _>("revision")?.to_rfc3339(),
         })
     }
 
     fn row_to_project_meta(r: &sqlx::postgres::PgRow) -> Result<ProjectMemoryMeta, Error> {
         Ok(ProjectMemoryMeta {
-            id: Uuid::parse_str(r.try_get::<String, _>("id")?.as_str())?,
+            id: r.try_get::<Uuid, _>("id")?,
             project_key: r.try_get("project_key")?,
             kind: r.try_get("kind")?,
             origin: r.try_get("origin")?,
             confidence: r.try_get::<f32, _>("confidence")?,
-            source_session_id: r.try_get("source_session_id")?,
-            created_at: parse_rfc3339(&r.try_get::<String, _>("created_at")?),
-            updated_at: r
-                .try_get::<Option<String>, _>("updated_at")?
-                .map(|s| parse_rfc3339(&s)),
-            last_used_at: r
-                .try_get::<Option<String>, _>("last_used_at")?
-                .map(|s| parse_rfc3339(&s)),
-            revision: r.try_get("revision")?,
+            source_session_id: r
+                .try_get::<Option<Uuid>, _>("source_session_id")?
+                .map(|u| u.to_string()),
+            created_at: r.try_get::<DateTime<Utc>, _>("created_at")?,
+            updated_at: r.try_get::<Option<DateTime<Utc>>, _>("updated_at")?,
+            last_used_at: r.try_get::<Option<DateTime<Utc>>, _>("last_used_at")?,
+            revision: r.try_get::<DateTime<Utc>, _>("revision")?.to_rfc3339(),
         })
-    }
-
-    /// The `updated_at` / revision stamp: the SQLite `CURRENT_TIMESTAMP`
-    /// shape (`YYYY-MM-DD HH:MM:SS`, so it stays lexicographically
-    /// comparable with `created_at`) plus a fixed-width microsecond
-    /// fraction, so two writes never share a revision token in
-    /// practice. The revision is an opaque token — the precision only
-    /// matters for uniqueness, never for display.
-    fn now_stamp() -> String {
-        let now = Utc::now();
-        format!(
-            "{}.{:06}",
-            now.format("%Y-%m-%d %H:%M:%S"),
-            now.timestamp_subsec_micros()
-        )
     }
 
     fn escape_like(s: &str) -> String {
@@ -1457,44 +1432,5 @@ pub(crate) mod postgres {
             }
         }
         out
-    }
-
-    /// Tolerant timestamp parse — see the [`crate::memories`] copy.
-    fn parse_rfc3339(s: &str) -> chrono::DateTime<chrono::Utc> {
-        use chrono::{DateTime, NaiveDateTime, Utc};
-        if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
-            return dt.with_timezone(&Utc);
-        }
-        let mut normalized = s.replace(' ', "T");
-        if let Some((head, sign, hours)) = split_bare_offset(&normalized) {
-            normalized = format!("{head}{sign}{hours}:00");
-        }
-        if let Ok(dt) = DateTime::parse_from_rfc3339(&normalized) {
-            return dt.with_timezone(&Utc);
-        }
-        for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"] {
-            if let Ok(naive) = NaiveDateTime::parse_from_str(s, fmt) {
-                return naive.and_utc();
-            }
-        }
-        Utc::now()
-    }
-
-    /// Split a trailing bare `±HH` offset off `s` — see the
-    /// [`crate::memories`] copy.
-    fn split_bare_offset(s: &str) -> Option<(String, char, String)> {
-        if s.len() < 3 {
-            return None;
-        }
-        let sign = match s.as_bytes()[s.len() - 3] {
-            b'+' => '+',
-            b'-' => '-',
-            _ => return None,
-        };
-        let hours = &s[s.len() - 2..];
-        if hours.len() != 2 || !hours.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        Some((s[..s.len() - 3].to_string(), sign, hours.to_string()))
     }
 }

@@ -218,14 +218,14 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<SkillRow, Error> {
 fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<SkillRow, Error> {
     use sqlx::Row;
     Ok(SkillRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
         name: row.try_get("name")?,
         description: row.try_get("description")?,
         body: row.try_get("body")?,
-        enabled: row.try_get::<i32, _>("enabled")? != 0,
+        enabled: row.try_get::<bool, _>("enabled")?,
         position: row.try_get::<i32, _>("position")? as i64,
-        created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
-        updated_at: parse_rfc3339(&row.try_get::<String, _>("updated_at")?),
+        created_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,
+        updated_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at")?,
     })
 }
 
@@ -395,7 +395,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, description, body, enabled, position, created_at, updated_at \
                  FROM skills WHERE user_id = $1 ORDER BY position ASC, created_at ASC",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_pg).collect()
@@ -404,9 +404,9 @@ pub(crate) mod postgres {
         pub async fn list_enabled(&self, user_id: Uuid) -> Result<Vec<SkillRow>, Error> {
             let rows = sqlx::query(
                 "SELECT id, name, description, body, enabled, position, created_at, updated_at \
-                 FROM skills WHERE user_id = $1 AND enabled <> 0 ORDER BY position ASC, created_at ASC",
+                 FROM skills WHERE user_id = $1 AND enabled ORDER BY position ASC, created_at ASC",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_pg).collect()
@@ -417,7 +417,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, description, body, enabled, position, created_at, updated_at \
                  FROM skills WHERE user_id = $1 AND name = $2",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(name)
             .fetch_optional(&self.pool)
             .await?;
@@ -426,7 +426,7 @@ pub(crate) mod postgres {
 
         pub async fn count(&self, user_id: Uuid) -> Result<i64, Error> {
             let row = sqlx::query("SELECT COUNT(*) AS n FROM skills WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_one(&self.pool)
                 .await?;
             use sqlx::Row;
@@ -445,12 +445,12 @@ pub(crate) mod postgres {
                 "INSERT INTO skills (id, user_id, name, description, body, enabled, position) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.name)
             .bind(&req.description)
             .bind(&req.body)
-            .bind(if req.enabled { 1 } else { 0 })
+            .bind(req.enabled)
             .bind(req.position)
             .execute(&self.pool)
             .await
@@ -481,9 +481,9 @@ pub(crate) mod postgres {
             .bind(&req.name)
             .bind(&req.description)
             .bind(&req.body)
-            .bind(if req.enabled { 1 } else { 0 })
+            .bind(req.enabled)
             .bind(req.position)
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(name)
             .execute(&self.pool)
             .await
@@ -496,7 +496,7 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid, name: &str) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM skills WHERE user_id = $1 AND name = $2")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(name)
                 .execute(&self.pool)
                 .await?;

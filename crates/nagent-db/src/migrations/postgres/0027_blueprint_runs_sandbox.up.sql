@@ -8,4 +8,4 @@
 -- siblings in sync (sqlx pairs them via the `<version>_<name>.up.sql`
 -- / `<version>_<name>.down.sql` filename convention).
 
-ALTER TABLE blueprint_runs ADD COLUMN sandbox_id TEXT NULL REFERENCES sandboxes(id) ON DELETE SET NULL;
+ALTER TABLE blueprint_runs ADD COLUMN sandbox_id UUID NULL REFERENCES sandboxes(id) ON DELETE SET NULL;

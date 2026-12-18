@@ -168,19 +168,16 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<LlmProviderRow, Error>
 
 fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<LlmProviderRow, Error> {
     use sqlx::Row;
-    // The migration declares TEXT/INTEGER columns (portable across
-    // engines, like mcp_servers), so pg rows decode through the same
-    // String/i64 shapes as sqlite.
     Ok(LlmProviderRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
         name: row.try_get("name")?,
         kind: row.try_get("kind")?,
         base_url: row.try_get("base_url")?,
         default_model: row.try_get("default_model")?,
         visible_models: row.try_get("visible_models")?,
-        enabled: row.try_get::<i64, _>("enabled")? != 0,
-        created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
-        updated_at: parse_rfc3339(&row.try_get::<String, _>("updated_at")?),
+        enabled: row.try_get::<bool, _>("enabled")?,
+        created_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,
+        updated_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at")?,
     })
 }
 
@@ -342,7 +339,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, kind, base_url, default_model, visible_models, enabled, created_at, updated_at \
                  FROM llm_providers WHERE user_id = $1 ORDER BY created_at ASC",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_pg).collect()
@@ -357,7 +354,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, kind, base_url, default_model, visible_models, enabled, created_at, updated_at \
                  FROM llm_providers WHERE user_id = $1 AND name = $2",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(name)
             .fetch_optional(&self.pool)
             .await?;
@@ -366,7 +363,7 @@ pub(crate) mod postgres {
 
         pub async fn count(&self, user_id: Uuid) -> Result<i64, Error> {
             let row = sqlx::query("SELECT COUNT(*) AS n FROM llm_providers WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_one(&self.pool)
                 .await?;
             use sqlx::Row;
@@ -379,19 +376,18 @@ pub(crate) mod postgres {
             req: NewLlmProvider,
         ) -> Result<LlmProviderRow, Error> {
             let id = Uuid::new_v4();
-            let enabled = if req.enabled { 1 } else { 0 };
             let res = sqlx::query(
                 "INSERT INTO llm_providers (id, user_id, name, kind, base_url, default_model, visible_models, enabled) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.name)
             .bind(&req.kind)
             .bind(&req.base_url)
             .bind(&req.default_model)
             .bind(&req.visible_models)
-            .bind(enabled)
+            .bind(req.enabled)
             .execute(&self.pool)
             .await
             .map_err(|e| conflict_if_unique_violation(e, &req.name))?;
@@ -412,7 +408,6 @@ pub(crate) mod postgres {
             name: &str,
             req: NewLlmProvider,
         ) -> Result<Option<LlmProviderRow>, Error> {
-            let enabled = if req.enabled { 1 } else { 0 };
             let res = sqlx::query(
                 "UPDATE llm_providers SET name = $1, kind = $2, base_url = $3, default_model = $4, \
                  visible_models = $5, enabled = $6, updated_at = CURRENT_TIMESTAMP \
@@ -423,8 +418,8 @@ pub(crate) mod postgres {
             .bind(&req.base_url)
             .bind(&req.default_model)
             .bind(&req.visible_models)
-            .bind(enabled)
-            .bind(user_id.to_string())
+            .bind(req.enabled)
+            .bind(user_id)
             .bind(name)
             .execute(&self.pool)
             .await
@@ -437,7 +432,7 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid, name: &str) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM llm_providers WHERE user_id = $1 AND name = $2")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(name)
                 .execute(&self.pool)
                 .await?;

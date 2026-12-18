@@ -628,7 +628,7 @@ per-domain repository it belongs to.
 | Backend    | Connection URL example                                            | Notes |
 | ---------- | ----------------------------------------------------------------- | ----- |
 | `sqlite`   | `sqlite://./data/auth.db?mode=rwc`                                | Single binary, no external service. The connection enables `WAL` journal mode + `foreign_keys = ON` + a 5 s busy timeout. The data directory (`./data/`) is auto-created on boot. |
-| `postgres` | `postgres://nagent:pwd@db.internal/nagent`                        | Standard Postgres 14+. The schema uses `TEXT PRIMARY KEY` for UUIDs (not the native `uuid` type) so the migrations stay portable across engines. |
+| `postgres` | `postgres://nagent:pwd@db.internal/nagent`                        | Standard Postgres 14+. The schema uses native `UUID` / `BOOLEAN` / `TIMESTAMPTZ` column types; sqlite keeps `TEXT` UUIDs, `INTEGER` 0/1 flags and RFC 3339 `TEXT` timestamps. Each engine has its own migration directory under `crates/nagent-db/src/migrations/` and its own repository module, so the two schemas evolve independently. |
 
 `PRAGMA foreign_keys = ON` is set on every sqlite connection so the
 `ON DELETE CASCADE` clauses on `passkeys` / `sessions` actually

@@ -32,9 +32,9 @@
 -- index — no extra index needed.
 
 CREATE TABLE IF NOT EXISTS chat_message_blocks (
-    message_id TEXT    NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
-    session_id TEXT    NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
-    user_id    TEXT    NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
+    message_id UUID    NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+    session_id UUID    NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    user_id UUID    NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
     ordinal    INTEGER NOT NULL,
     kind       TEXT    NOT NULL,
     payload    TEXT    NOT NULL,

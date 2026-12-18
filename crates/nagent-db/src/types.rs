@@ -353,14 +353,14 @@ pub struct ProjectMemoryMeta {
 pub struct ProjectSummary {
     pub project_key: String,
     pub count: i64,
-    pub latest_created_at: String,
+    pub latest_created_at: DateTime<Utc>,
 }
 
 /// One reminder row(migration 0041).
 /// `status` is one of `pending` / `fired` / `cancelled` (validated at
 /// the repository + agent layers, never by a DB CHECK — same posture
-/// as `project_memories.kind`). Every timestamp is stored as an
-/// RFC 3339 UTC string and bound by the Rust code.
+/// as `project_memories.kind`). Timestamps are `TIMESTAMPTZ` on
+/// postgres and RFC 3339 UTC TEXT on sqlite, bound by the Rust code.
 #[derive(Debug, Clone)]
 pub struct ReminderRow {
     pub id: Uuid,
@@ -662,7 +662,7 @@ pub struct NewSkill {
 pub struct ToolPermissionRow {
     pub id: Uuid,
     pub tool_name: String,
-    /// Scoped grant (HL2, migration `0046`): the task this grant
+    /// Scoped grant (HL2, migration `0045`): the task this grant
     /// belongs to. `None` = the original permanent per-user grant
     /// ("Toujours autoriser"). A scoped grant auto-approves one tool
     /// for that task's runs only — never a session or permanent
@@ -789,8 +789,9 @@ impl MigrationStatus {
 }
 
 /// One row of the `schedules` table: a cron schedule bound to one
-/// task. `next_run_at` is the supervisor's
-/// due-cursor, precomputed by the server in UTC `YYYY-MM-DD HH:MM:SS`.
+/// task. `next_run_at` is the supervisor's due-cursor, precomputed
+/// by the server in UTC (`TIMESTAMPTZ` on postgres, `YYYY-MM-DD
+/// HH:MM:SS` TEXT on sqlite).
 #[derive(Debug, Clone)]
 pub struct ScheduleRow {
     pub id: Uuid,
@@ -994,8 +995,9 @@ pub struct NewWebhookBinding {
 /// One row of the `monitors` table (migration 0047): a change-based
 /// sibling of [`ScheduleRow`]. `cursor` is the persisted JSON state the
 /// supervisor compares against each poll (v1: `{"max_number": N}` for
-/// `github_prs`); `next_check_at` is the supervisor's due-cursor in the
-/// same UTC `YYYY-MM-DD HH:MM:SS` shape as `schedules.next_run_at`.
+/// `github_prs`); `next_check_at` is the supervisor's due-cursor in
+/// the same shape as `schedules.next_run_at` (`TIMESTAMPTZ` on
+/// postgres, UTC `YYYY-MM-DD HH:MM:SS` TEXT on sqlite).
 #[derive(Debug, Clone)]
 pub struct MonitorRow {
     pub id: Uuid,

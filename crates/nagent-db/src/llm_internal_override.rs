@@ -171,13 +171,13 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT visible_models, enabled FROM llm_internal_override WHERE user_id = $1",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_optional(&self.pool)
             .await?;
             row.map(|r| {
                 Ok(LlmInternalOverride {
                     visible_models: r.try_get("visible_models")?,
-                    enabled: r.try_get::<i64, _>("enabled")? != 0,
+                    enabled: r.try_get::<bool, _>("enabled")?,
                 })
             })
             .transpose()
@@ -189,14 +189,13 @@ pub(crate) mod postgres {
             visible_models: &str,
             enabled: bool,
         ) -> Result<LlmInternalOverride, Error> {
-            let enabled = if enabled { 1 } else { 0 };
             sqlx::query(
                 "INSERT INTO llm_internal_override (user_id, visible_models, enabled, updated_at) \
                  VALUES ($1, $2, $3, NOW()) \
                  ON CONFLICT (user_id) DO UPDATE SET visible_models = EXCLUDED.visible_models, \
                      enabled = EXCLUDED.enabled, updated_at = NOW()",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(visible_models)
             .bind(enabled)
             .execute(&self.pool)

@@ -887,7 +887,7 @@ pub(crate) mod sqlite {
 }
 
 pub(crate) mod postgres {
-    use chrono::Utc;
+    use chrono::{DateTime, Utc};
     use sqlx::{PgPool, Row};
     use uuid::Uuid;
 
@@ -918,12 +918,12 @@ pub(crate) mod postgres {
                      value_nonce = $4, value_ciphertext = $5, \
                      notes_nonce = $6, notes_ciphertext = $7, \
                      tags = $8, confidence = $9, \
-                     source_session_id = $10, source_kind = $11, \
+                     source_session_id = $10::uuid, source_kind = $11, \
                      last_used_at = NULL \
                  WHERE id IN (SELECT id FROM existing) \
                  RETURNING id",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(&req.subject)
             .bind(&req.predicate)
             .bind(&req.value_nonce)
@@ -938,8 +938,8 @@ pub(crate) mod postgres {
             .await?;
 
             if let Some(r) = row {
-                let id: String = r.try_get("id")?;
-                return Ok(Uuid::parse_str(&id)?);
+                let id: Uuid = r.try_get("id")?;
+                return Ok(id);
             }
             let new_id = Uuid::new_v4();
             sqlx::query(
@@ -949,10 +949,10 @@ pub(crate) mod postgres {
                      notes_nonce, notes_ciphertext, \
                      tags, confidence, \
                      source_session_id, source_kind) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::uuid, $12)",
             )
-            .bind(new_id.to_string())
-            .bind(user_id.to_string())
+            .bind(new_id)
+            .bind(user_id)
             .bind(&req.subject)
             .bind(&req.predicate)
             .bind(&req.value_nonce)
@@ -996,7 +996,7 @@ pub(crate) mod postgres {
                  ORDER BY confidence DESC, last_used_at DESC NULLS LAST, created_at DESC \
                  LIMIT $5",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(subject_pat.as_deref())
             .bind(predicate_pat.as_deref())
             .bind(tags_pat.as_deref())
@@ -1010,14 +1010,13 @@ pub(crate) mod postgres {
                 .collect::<Result<Vec<_>, _>>()?;
 
             if !parsed.is_empty() {
-                let ids: Vec<String> = parsed.iter().map(|r| r.id.to_string()).collect();
+                let ids: Vec<Uuid> = parsed.iter().map(|r| r.id).collect();
                 sqlx::query(
-                    "UPDATE memories SET last_used_at = $3 \
-                     WHERE user_id = $1 AND id = ANY($2::text[])",
+                    "UPDATE memories SET last_used_at = NOW() \
+                     WHERE user_id = $1 AND id = ANY($2::uuid[])",
                 )
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(&ids)
-                .bind(Utc::now().to_rfc3339())
                 .execute(&self.pool)
                 .await?;
             }
@@ -1039,7 +1038,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at DESC, id DESC \
                  LIMIT $2",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(limit as i64)
             .fetch_all(&self.pool)
             .await?;
@@ -1050,8 +1049,8 @@ pub(crate) mod postgres {
 
         pub async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM memories WHERE user_id = $1 AND id = $2")
-                .bind(user_id.to_string())
-                .bind(id.to_string())
+                .bind(user_id)
+                .bind(id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())
@@ -1071,7 +1070,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at ASC, id ASC \
                  LIMIT $2",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(limit as i64)
             .fetch_all(&self.pool)
             .await?;
@@ -1086,12 +1085,12 @@ pub(crate) mod postgres {
             cutoff: &str,
         ) -> Result<u64, Error> {
             let res = sqlx::query(
-                "UPDATE memories SET confidence = MAX(confidence * $1, $2) \
-                 WHERE user_id = $3 AND (last_used_at IS NULL OR last_used_at < $4)",
+                "UPDATE memories SET confidence = GREATEST(confidence * $1, $2) \
+                 WHERE user_id = $3 AND (last_used_at IS NULL OR last_used_at < ($4::timestamp AT TIME ZONE 'UTC'))",
             )
             .bind(factor)
             .bind(floor)
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(cutoff)
             .execute(&self.pool)
             .await?;
@@ -1107,8 +1106,8 @@ pub(crate) mod postgres {
             let res =
                 sqlx::query("UPDATE memories SET confidence = $1 WHERE user_id = $2 AND id = $3")
                     .bind(confidence)
-                    .bind(user_id.to_string())
-                    .bind(id.to_string())
+                    .bind(user_id)
+                    .bind(id)
                     .execute(&self.pool)
                     .await?;
             Ok(res.rows_affected())
@@ -1130,8 +1129,8 @@ pub(crate) mod postgres {
                  FROM memories \
                  WHERE user_id = $1 AND id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.map(|r| row_to_memory(&r)).transpose()
@@ -1159,7 +1158,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at DESC, id DESC \
                  LIMIT $3 OFFSET $4",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(q_pat.as_deref())
             .bind(limit as i64)
             .bind(offset as i64)
@@ -1179,7 +1178,7 @@ pub(crate) mod postgres {
                         OR predicate ILIKE $2 \
                         OR tags ILIKE $2)",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(q_pat.as_deref())
             .fetch_one(&self.pool)
             .await?;
@@ -1204,7 +1203,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at DESC, id DESC \
                  LIMIT $2",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(cap as i64)
             .fetch_all(&self.pool)
             .await?;
@@ -1220,15 +1219,14 @@ pub(crate) mod postgres {
             req: MemoryUpdateRequest,
             expected_revision: &str,
         ) -> Result<Option<String>, Error> {
-            let now = now_stamp();
             let row = sqlx::query(
                 "UPDATE memories SET \
                      subject = $1, predicate = $2, tags = $3, \
                      value_nonce = $4, value_ciphertext = $5, \
                      notes_nonce = $6, notes_ciphertext = $7, \
-                     confidence = $8, updated_at = $9 \
-                 WHERE user_id = $10 AND id = $11 \
-                   AND COALESCE(updated_at, created_at) = $12 \
+                     confidence = $8, updated_at = NOW() \
+                 WHERE user_id = $9 AND id = $10 \
+                   AND COALESCE(updated_at, created_at) = $11::timestamptz \
                  RETURNING COALESCE(updated_at, created_at) AS revision",
             )
             .bind(&req.subject)
@@ -1239,21 +1237,23 @@ pub(crate) mod postgres {
             .bind(req.notes_nonce.as_deref())
             .bind(req.notes_ciphertext.as_deref())
             .bind(req.confidence as f64)
-            .bind(&now)
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .bind(expected_revision)
             .fetch_optional(&self.pool)
             .await?;
             Ok(row
-                .map(|r| r.try_get::<String, _>("revision"))
+                .map(|r| {
+                    r.try_get::<DateTime<Utc>, _>("revision")
+                        .map(|d| d.to_rfc3339())
+                })
                 .transpose()?)
         }
     }
 
     fn row_to_memory(r: &sqlx::postgres::PgRow) -> Result<MemoryRow, Error> {
         Ok(MemoryRow {
-            id: Uuid::parse_str(r.try_get::<String, _>("id")?.as_str())?,
+            id: r.try_get::<Uuid, _>("id")?,
             subject: r.try_get("subject")?,
             predicate: r.try_get("predicate")?,
             value_nonce: r.try_get("value_nonce")?,
@@ -1262,55 +1262,34 @@ pub(crate) mod postgres {
             notes_ciphertext: r.try_get("notes_ciphertext")?,
             tags: r.try_get("tags")?,
             confidence: r.try_get::<f32, _>("confidence")?,
-            source_session_id: r.try_get("source_session_id")?,
+            source_session_id: r
+                .try_get::<Option<Uuid>, _>("source_session_id")?
+                .map(|u| u.to_string()),
             source_kind: r.try_get("source_kind")?,
-            created_at: parse_rfc3339(&r.try_get::<String, _>("created_at")?),
-            updated_at: r
-                .try_get::<Option<String>, _>("updated_at")?
-                .map(|s| parse_rfc3339(&s)),
-            last_used_at: r
-                .try_get::<Option<String>, _>("last_used_at")?
-                .map(|s| parse_rfc3339(&s)),
-            expires_at: r
-                .try_get::<Option<String>, _>("expires_at")?
-                .map(|s| parse_rfc3339(&s)),
-            revision: r.try_get("revision")?,
+            created_at: r.try_get::<DateTime<Utc>, _>("created_at")?,
+            updated_at: r.try_get::<Option<DateTime<Utc>>, _>("updated_at")?,
+            last_used_at: r.try_get::<Option<DateTime<Utc>>, _>("last_used_at")?,
+            expires_at: r.try_get::<Option<DateTime<Utc>>, _>("expires_at")?,
+            revision: r.try_get::<DateTime<Utc>, _>("revision")?.to_rfc3339(),
         })
     }
 
     fn row_to_memory_meta(r: &sqlx::postgres::PgRow) -> Result<MemoryMeta, Error> {
         Ok(MemoryMeta {
-            id: Uuid::parse_str(r.try_get::<String, _>("id")?.as_str())?,
+            id: r.try_get::<Uuid, _>("id")?,
             subject: r.try_get("subject")?,
             predicate: r.try_get("predicate")?,
             tags: r.try_get("tags")?,
             confidence: r.try_get::<f32, _>("confidence")?,
-            source_session_id: r.try_get("source_session_id")?,
+            source_session_id: r
+                .try_get::<Option<Uuid>, _>("source_session_id")?
+                .map(|u| u.to_string()),
             source_kind: r.try_get("source_kind")?,
-            created_at: parse_rfc3339(&r.try_get::<String, _>("created_at")?),
-            revision: r.try_get("revision")?,
-            last_used_at: r
-                .try_get::<Option<String>, _>("last_used_at")?
-                .map(|s| parse_rfc3339(&s)),
-            expires_at: r
-                .try_get::<Option<String>, _>("expires_at")?
-                .map(|s| parse_rfc3339(&s)),
+            created_at: r.try_get::<DateTime<Utc>, _>("created_at")?,
+            revision: r.try_get::<DateTime<Utc>, _>("revision")?.to_rfc3339(),
+            last_used_at: r.try_get::<Option<DateTime<Utc>>, _>("last_used_at")?,
+            expires_at: r.try_get::<Option<DateTime<Utc>>, _>("expires_at")?,
         })
-    }
-
-    /// The `updated_at` / revision stamp: the SQLite `CURRENT_TIMESTAMP`
-    /// shape (`YYYY-MM-DD HH:MM:SS`, so it stays lexicographically
-    /// comparable with `created_at`) plus a fixed-width microsecond
-    /// fraction, so two writes never share a revision token in
-    /// practice. The revision is an opaque token — the precision only
-    /// matters for uniqueness, never for display.
-    fn now_stamp() -> String {
-        let now = Utc::now();
-        format!(
-            "{}.{:06}",
-            now.format("%Y-%m-%d %H:%M:%S"),
-            now.timestamp_subsec_micros()
-        )
     }
 
     fn escape_like(s: &str) -> String {
@@ -1325,44 +1304,5 @@ pub(crate) mod postgres {
             }
         }
         out
-    }
-
-    /// Tolerant timestamp parse — see the `sqlite` module's copy.
-    fn parse_rfc3339(s: &str) -> chrono::DateTime<chrono::Utc> {
-        use chrono::{DateTime, NaiveDateTime, Utc};
-        if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
-            return dt.with_timezone(&Utc);
-        }
-        let mut normalized = s.replace(' ', "T");
-        if let Some((head, sign, hours)) = split_bare_offset(&normalized) {
-            normalized = format!("{head}{sign}{hours}:00");
-        }
-        if let Ok(dt) = DateTime::parse_from_rfc3339(&normalized) {
-            return dt.with_timezone(&Utc);
-        }
-        for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"] {
-            if let Ok(naive) = NaiveDateTime::parse_from_str(s, fmt) {
-                return naive.and_utc();
-            }
-        }
-        Utc::now()
-    }
-
-    /// Split a trailing bare `±HH` offset off `s` — see the `sqlite`
-    /// module's copy.
-    fn split_bare_offset(s: &str) -> Option<(String, char, String)> {
-        if s.len() < 3 {
-            return None;
-        }
-        let sign = match s.as_bytes()[s.len() - 3] {
-            b'+' => '+',
-            b'-' => '-',
-            _ => return None,
-        };
-        let hours = &s[s.len() - 2..];
-        if hours.len() != 2 || !hours.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        Some((s[..s.len() - 3].to_string(), sign, hours.to_string()))
     }
 }

@@ -39,19 +39,19 @@
 -- `chat_messages`, migration 0012).
 --
 -- Portability notes (mirrors `0041_reminders.up.sql`):
---   * TEXT columns for UUIDs + RFC 3339 UTC timestamps on both
---     engines; bindings go through `.to_string()` / fixed-width
---     RFC 3339 strings.
+--   * UUID columns are native `UUID` on postgres and `TEXT` on
+--     sqlite; `created_at` is `TIMESTAMPTZ` on postgres and RFC
+--     3339 TEXT on sqlite.
 --   * The unique index doubles as the `ON CONFLICT (user_id,
 --     session_id)` target for the upsert on both engines.
 
 CREATE TABLE IF NOT EXISTS chat_compactions (
-    id              TEXT    NOT NULL PRIMARY KEY,
-    session_id      TEXT    NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
-    user_id         TEXT    NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
+    id UUID    NOT NULL PRIMARY KEY,
+    session_id UUID    NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    user_id UUID    NOT NULL REFERENCES users(id)       ON DELETE CASCADE,
     summary         TEXT    NOT NULL,
     covered_through INTEGER NOT NULL,
-    created_at      TEXT    NOT NULL
+    created_at TIMESTAMPTZ    NOT NULL
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS chat_compactions_session

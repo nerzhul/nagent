@@ -55,22 +55,16 @@ fn row_to_spec_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<SpecRow, Error> {
 fn row_to_spec_pg(row: &sqlx::postgres::PgRow) -> Result<SpecRow, Error> {
     use sqlx::Row;
     Ok(SpecRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-        user_id: Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?,
-        session_id: row
-            .try_get::<Option<String>, _>("session_id")?
-            .map(|s| Uuid::parse_str(&s))
-            .transpose()?,
-        sandbox_id: row
-            .try_get::<Option<String>, _>("sandbox_id")?
-            .map(|s| Uuid::parse_str(&s))
-            .transpose()?,
+        id: row.try_get::<Uuid, _>("id")?,
+        user_id: row.try_get::<Uuid, _>("user_id")?,
+        session_id: row.try_get::<Option<Uuid>, _>("session_id")?,
+        sandbox_id: row.try_get::<Option<Uuid>, _>("sandbox_id")?,
         title: row.try_get("title")?,
         intake: row.try_get("intake")?,
         stage: row.try_get("stage")?,
         spec_path: row.try_get("spec_path")?,
-        created_at: parse_ts(&row.try_get::<String, _>("created_at")?),
-        updated_at: parse_ts(&row.try_get::<String, _>("updated_at")?),
+        created_at: row.try_get::<DateTime<Utc>, _>("created_at")?,
+        updated_at: row.try_get::<DateTime<Utc>, _>("updated_at")?,
     })
 }
 
@@ -212,17 +206,20 @@ impl ScopedSpecs {
 /// Build the `stage IN (…)` fragment for the CAS transition. The
 /// placeholder count is the only dynamic part — every stage value is a
 /// bind parameter, and the callers pass server-side constants.
-fn in_placeholders(n: usize, pg: bool) -> String {
+fn in_placeholders(n: usize, pg_start: Option<usize>) -> String {
     if n == 0 {
         // Fail closed: an empty `from` list matches nothing.
-        return if pg {
+        return if pg_start.is_some() {
             "$0".to_string()
         } else {
             "?".to_string()
         };
     }
-    (1..=n)
-        .map(|i| if pg { format!("${i}") } else { "?".to_string() })
+    (0..n)
+        .map(|i| match pg_start {
+            Some(start) => format!("${}", start + i),
+            None => "?".to_string(),
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -331,7 +328,7 @@ pub(crate) mod sqlite {
             let sql = format!(
                 "UPDATE specs SET stage = ?, updated_at = CURRENT_TIMESTAMP \
                  WHERE user_id = ? AND id = ? AND stage IN ({})",
-                in_placeholders(from.len(), false)
+                in_placeholders(from.len(), None)
             );
             let mut q = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(to);
             q = q.bind(user_id.to_string()).bind(id.to_string());
@@ -380,7 +377,7 @@ pub(crate) mod postgres {
                 "SELECT {COLS} FROM specs WHERE user_id = $1 ORDER BY updated_at DESC, id ASC"
             );
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_all(&self.pool)
                 .await?;
             rows.iter().map(row_to_spec_pg).collect()
@@ -396,8 +393,8 @@ pub(crate) mod postgres {
                  ORDER BY updated_at DESC, id ASC"
             );
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(user_id.to_string())
-                .bind(session_id.to_string())
+                .bind(user_id)
+                .bind(session_id)
                 .fetch_all(&self.pool)
                 .await?;
             rows.iter().map(row_to_spec_pg).collect()
@@ -406,7 +403,7 @@ pub(crate) mod postgres {
         pub async fn get_by_id(&self, id: Uuid) -> Result<Option<SpecRow>, Error> {
             let sql = format!("SELECT {COLS} FROM specs WHERE id = $1");
             let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(id.to_string())
+                .bind(id)
                 .fetch_optional(&self.pool)
                 .await?;
             row.as_ref().map(row_to_spec_pg).transpose()
@@ -415,7 +412,7 @@ pub(crate) mod postgres {
         pub async fn count(&self, user_id: Uuid) -> Result<i64, Error> {
             use sqlx::Row;
             let row = sqlx::query("SELECT COUNT(*) AS n FROM specs WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_one(&self.pool)
                 .await?;
             Ok(row.try_get::<i64, _>("n")?)
@@ -427,10 +424,10 @@ pub(crate) mod postgres {
                 "INSERT INTO specs (id, user_id, session_id, sandbox_id, title, intake, stage, spec_path) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
-            .bind(req.session_id.map(|u| u.to_string()))
-            .bind(req.sandbox_id.map(|u| u.to_string()))
+            .bind(id)
+            .bind(user_id)
+            .bind(req.session_id)
+            .bind(req.sandbox_id)
             .bind(&req.title)
             .bind(&req.intake)
             .bind(&req.stage)
@@ -455,15 +452,13 @@ pub(crate) mod postgres {
             // Placeholder map: $1 user_id, $2 id, $3..$(2+n) the
             // `from` stages, $(n+3) the `to` stage. sqlx binds
             // positionally in call order.
-            let in_sql = in_placeholders(from.len(), true);
+            let in_sql = in_placeholders(from.len(), Some(3));
             let to_idx = from.len() + 3;
             let sql = format!(
                 "UPDATE specs SET stage = ${to_idx}, updated_at = CURRENT_TIMESTAMP \
                  WHERE user_id = $1 AND id = $2 AND stage IN ({in_sql})"
             );
-            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(user_id.to_string())
-                .bind(id.to_string());
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(user_id).bind(id);
             for stage in from {
                 q = q.bind(*stage);
             }
@@ -473,8 +468,8 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM specs WHERE user_id = $1 AND id = $2")
-                .bind(user_id.to_string())
-                .bind(id.to_string())
+                .bind(user_id)
+                .bind(id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected() as u64)

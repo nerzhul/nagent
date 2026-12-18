@@ -59,26 +59,19 @@ fn row_to_webhook_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<WebhookEventRo
 fn row_to_webhook_pg(row: &sqlx::postgres::PgRow) -> Result<WebhookEventRow, Error> {
     use sqlx::Row;
     Ok(WebhookEventRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
         source: row.try_get("source")?,
         delivery_id: row.try_get("delivery_id")?,
         event: row.try_get("event")?,
         repo: row.try_get("repo")?,
         payload_sha256: row.try_get("payload_sha256")?,
-        user_id: row
-            .try_get::<Option<String>, _>("user_id")?
-            .map(|s| Uuid::parse_str(&s))
-            .transpose()?,
+        user_id: row.try_get::<Option<Uuid>, _>("user_id")?,
         status: row.try_get("status")?,
-        received_at: parse_ts_opt(row.try_get::<Option<String>, _>("received_at")?)
-            .unwrap_or_else(Utc::now),
-        processed_at: parse_ts_opt(row.try_get::<Option<String>, _>("processed_at")?),
+        received_at: row.try_get::<DateTime<Utc>, _>("received_at")?,
+        processed_at: row.try_get::<Option<DateTime<Utc>>, _>("processed_at")?,
         error: row.try_get("error")?,
         event_summary: row.try_get("event_summary")?,
-        run_id: row
-            .try_get::<Option<String>, _>("run_id")?
-            .map(|s| Uuid::parse_str(&s))
-            .transpose()?,
+        run_id: row.try_get::<Option<Uuid>, _>("run_id")?,
     })
 }
 
@@ -398,7 +391,7 @@ pub(crate) mod postgres {
             let res = sqlx::query(
                 "INSERT INTO webhook_events (id, source, delivery_id, payload_sha256, event_summary) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (source, delivery_id) DO NOTHING",
             )
-            .bind(ev.id.to_string())
+            .bind(ev.id)
             .bind(&ev.source)
             .bind(&ev.delivery_id)
             .bind(&ev.payload_sha256)
@@ -421,7 +414,7 @@ pub(crate) mod postgres {
             )
             .bind(event)
             .bind(repo)
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(source)
             .bind(delivery_id)
             .execute(&self.pool)
@@ -458,7 +451,7 @@ pub(crate) mod postgres {
             let res = sqlx::query(
                 "UPDATE webhook_events SET status = 'processing' WHERE id = $1 AND status = 'pending'",
             )
-            .bind(id.to_string())
+            .bind(id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() == 1)
@@ -466,11 +459,10 @@ pub(crate) mod postgres {
 
         pub async fn mark_processed(&self, id: Uuid, run_id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query(
-                "UPDATE webhook_events SET status = 'processed', processed_at = $3, run_id = $1 WHERE id = $2",
+                "UPDATE webhook_events SET status = 'processed', processed_at = NOW(), run_id = $1 WHERE id = $2",
             )
-            .bind(run_id.to_string())
-            .bind(id.to_string())
-            .bind(Utc::now().to_rfc3339())
+            .bind(run_id)
+            .bind(id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -478,11 +470,10 @@ pub(crate) mod postgres {
 
         pub async fn mark_failed(&self, id: Uuid, error: &str) -> Result<u64, Error> {
             let res = sqlx::query(
-                "UPDATE webhook_events SET status = 'failed', processed_at = $3, error = $1 WHERE id = $2 AND status IN ('pending', 'processing')",
+                "UPDATE webhook_events SET status = 'failed', processed_at = NOW(), error = $1 WHERE id = $2 AND status IN ('pending', 'processing')",
             )
             .bind(error)
-            .bind(id.to_string())
-            .bind(Utc::now().to_rfc3339())
+            .bind(id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -490,38 +481,31 @@ pub(crate) mod postgres {
 
         pub async fn mark_ignored(&self, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query(
-                "UPDATE webhook_events SET status = 'ignored', processed_at = $2 WHERE id = $1 AND status IN ('pending', 'processing')",
+                "UPDATE webhook_events SET status = 'ignored', processed_at = NOW() WHERE id = $1 AND status IN ('pending', 'processing')",
             )
-            .bind(id.to_string())
-            .bind(Utc::now().to_rfc3339())
+            .bind(id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
         }
 
         pub async fn sweep_stale_processing(&self, secs: i64) -> Result<u64, Error> {
-            let cutoff = (Utc::now() - Duration::seconds(secs))
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string();
+            let cutoff = Utc::now() - Duration::seconds(secs);
             let res = sqlx::query(
-                "UPDATE webhook_events SET status = 'failed', processed_at = $2, error = 'drain crashed' WHERE status = 'processing' AND received_at < $1",
+                "UPDATE webhook_events SET status = 'failed', processed_at = NOW(), error = 'drain crashed' WHERE status = 'processing' AND received_at < $1",
             )
             .bind(cutoff)
-            .bind(Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
         }
 
         pub async fn sweep_old_pending(&self, hours: i64) -> Result<u64, Error> {
-            let cutoff = (Utc::now() - Duration::hours(hours))
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string();
+            let cutoff = Utc::now() - Duration::hours(hours);
             let res = sqlx::query(
-                "UPDATE webhook_events SET status = 'failed', processed_at = $2, error = 'stale event' WHERE status = 'pending' AND received_at < $1",
+                "UPDATE webhook_events SET status = 'failed', processed_at = NOW(), error = 'stale event' WHERE status = 'pending' AND received_at < $1",
             )
             .bind(cutoff)
-            .bind(Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -531,7 +515,7 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT id, source, delivery_id, event, repo, payload_sha256, user_id, status, received_at, processed_at, error, event_summary, run_id FROM webhook_events WHERE run_id = $1",
             )
-            .bind(run_id.to_string())
+            .bind(run_id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_webhook_pg).transpose()

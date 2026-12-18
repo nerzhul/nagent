@@ -19,20 +19,20 @@
 -- blueprint); deleting a task cascades to its monitors.
 
 CREATE TABLE IF NOT EXISTS monitors (
-    id              TEXT NOT NULL PRIMARY KEY,
-    user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id UUID NOT NULL PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name            TEXT NOT NULL,
     kind            TEXT NOT NULL,
     repo            TEXT NOT NULL,
     interval_secs   INTEGER NOT NULL,
     cursor          TEXT NOT NULL DEFAULT '{}',
-    enabled         INTEGER NOT NULL DEFAULT 1,
-    task_id         TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    next_check_at   TEXT NOT NULL,
-    last_checked_at TEXT,
-    last_run_id     TEXT REFERENCES blueprint_runs(id) ON DELETE SET NULL,
-    created_at      TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    updated_at      TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    task_id UUID NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    next_check_at TIMESTAMPTZ NOT NULL,
+    last_checked_at TIMESTAMPTZ,
+    last_run_id UUID REFERENCES blueprint_runs(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, name)
 );
 

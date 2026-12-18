@@ -5,10 +5,10 @@
 //! carries the stored `params` the run merges into the graph. Same
 //! shape as [`crate::tasks`]: engine-agnostic enum + scoped view.
 //!
-//! `next_run_at` is stored as UTC `YYYY-MM-DD HH:MM:SS` (the same
-//! shape as sqlite's `CURRENT_TIMESTAMP`) so the supervisor's
-//! `next_run_at <= ?` filter is a plain lexicographic TEXT compare on
-//! both engines. The server always writes it in that format.
+//! `next_run_at` is a native `TIMESTAMPTZ` on postgres (bound as
+//! `DateTime<Utc>`) and UTC `YYYY-MM-DD HH:MM:SS` TEXT on sqlite
+//! (the same shape as sqlite's `CURRENT_TIMESTAMP`), so the
+//! supervisor's due filter is a plain comparison on both engines.
 //!
 //! The supervisor-only operations ([`Schedules::due`],
 //! [`Schedules::claim`], [`Schedules::mark_finished`]) live on the
@@ -23,15 +23,15 @@ use crate::error::Error;
 use crate::pool::AnyPool;
 use crate::types::{NewSchedule, ScheduleRow};
 
-/// Format used for every timestamp this module writes (`next_run_at`),
-/// matching the lexicographic order of sqlite's `CURRENT_TIMESTAMP`.
+/// Format used by the sqlite module for every timestamp it writes
+/// (`next_run_at`), matching the lexicographic order of sqlite's
+/// `CURRENT_TIMESTAMP`.
 pub(crate) fn fmt_ts(dt: &DateTime<Utc>) -> String {
     dt.format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 pub(crate) fn parse_ts(s: &str) -> DateTime<Utc> {
-    // Accept RFC 3339 (postgres TEXT cast of CURRENT_TIMESTAMP can
-    // carry a zone) and the sqlite `YYYY-MM-DD HH:MM:SS` shape.
+    // Accept RFC 3339 and the sqlite `YYYY-MM-DD HH:MM:SS` shape.
     DateTime::parse_from_rfc3339(s)
         .map(|d| d.with_timezone(&Utc))
         .or_else(|_| {
@@ -230,23 +230,18 @@ fn row_to_schedule_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<ScheduleRow, 
 fn row_to_schedule_pg(row: &sqlx::postgres::PgRow) -> Result<ScheduleRow, Error> {
     use sqlx::Row;
     Ok(ScheduleRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-        user_id: Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?,
-        task_id: Uuid::parse_str(&row.try_get::<String, _>("task_id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
+        user_id: row.try_get::<Uuid, _>("user_id")?,
+        task_id: row.try_get::<Uuid, _>("task_id")?,
         cron: row.try_get("cron")?,
-        enabled: row.try_get::<i64, _>("enabled")? != 0,
+        enabled: row.try_get::<bool, _>("enabled")?,
         autonomy: row.try_get("autonomy")?,
         report: row.try_get("report")?,
-        next_run_at: parse_ts(&row.try_get::<String, _>("next_run_at")?),
-        last_run_at: row
-            .try_get::<Option<String>, _>("last_run_at")?
-            .map(|s| parse_ts(&s)),
-        last_run_id: row
-            .try_get::<Option<String>, _>("last_run_id")?
-            .map(|s| Uuid::parse_str(&s))
-            .transpose()?,
-        created_at: parse_ts(&row.try_get::<String, _>("created_at")?),
-        updated_at: parse_ts(&row.try_get::<String, _>("updated_at")?),
+        next_run_at: row.try_get::<DateTime<Utc>, _>("next_run_at")?,
+        last_run_at: row.try_get::<Option<DateTime<Utc>>, _>("last_run_at")?,
+        last_run_id: row.try_get::<Option<Uuid>, _>("last_run_id")?,
+        created_at: row.try_get::<DateTime<Utc>, _>("created_at")?,
+        updated_at: row.try_get::<DateTime<Utc>, _>("updated_at")?,
     })
 }
 
@@ -423,7 +418,7 @@ pub(crate) mod postgres {
     use crate::error::Error;
     use crate::types::{NewSchedule, ScheduleRow};
 
-    use super::{conflict_if_unique_violation, fmt_ts, row_to_schedule_pg};
+    use super::{conflict_if_unique_violation, row_to_schedule_pg};
 
     #[derive(Clone, Debug)]
     pub struct PgSchedules {
@@ -440,7 +435,7 @@ pub(crate) mod postgres {
                 "SELECT id, user_id, task_id, cron, enabled, autonomy, report, next_run_at, last_run_at, last_run_id, created_at, updated_at FROM schedules WHERE user_id = $1 \
                  ORDER BY created_at ASC, id ASC"
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_schedule_pg).collect()
@@ -454,8 +449,8 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT id, user_id, task_id, cron, enabled, autonomy, report, next_run_at, last_run_at, last_run_id, created_at, updated_at FROM schedules WHERE user_id = $1 AND task_id = $2"
             )
-            .bind(user_id.to_string())
-            .bind(task_id.to_string())
+            .bind(user_id)
+            .bind(task_id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_schedule_pg).transpose()
@@ -463,7 +458,7 @@ pub(crate) mod postgres {
 
         pub async fn get_by_id(&self, id: Uuid) -> Result<Option<ScheduleRow>, Error> {
             let row = sqlx::query("SELECT id, user_id, task_id, cron, enabled, autonomy, report, next_run_at, last_run_at, last_run_id, created_at, updated_at FROM schedules WHERE id = $1")
-                .bind(id.to_string())
+                .bind(id)
                 .fetch_optional(&self.pool)
                 .await?;
             row.as_ref().map(row_to_schedule_pg).transpose()
@@ -472,7 +467,7 @@ pub(crate) mod postgres {
         pub async fn count(&self, user_id: Uuid) -> Result<i64, Error> {
             use sqlx::Row;
             let row = sqlx::query("SELECT COUNT(*) AS n FROM schedules WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_one(&self.pool)
                 .await?;
             Ok(row.try_get::<i64, _>("n")?)
@@ -484,14 +479,14 @@ pub(crate) mod postgres {
                 "INSERT INTO schedules (id, user_id, task_id, cron, enabled, autonomy, report, next_run_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
-            .bind(req.task_id.to_string())
+            .bind(id)
+            .bind(user_id)
+            .bind(req.task_id)
             .bind(&req.cron)
-            .bind(if req.enabled { 1i64 } else { 0i64 })
+            .bind(req.enabled)
             .bind(&req.autonomy)
             .bind(&req.report)
-            .bind(fmt_ts(&req.next_run_at))
+            .bind(req.next_run_at)
             .execute(&self.pool)
             .await
             .map_err(|e| conflict_if_unique_violation(e, &req.task_id))?;
@@ -512,12 +507,12 @@ pub(crate) mod postgres {
                  WHERE user_id = $6 AND task_id = $7",
             )
             .bind(&req.cron)
-            .bind(if req.enabled { 1i64 } else { 0i64 })
+            .bind(req.enabled)
             .bind(&req.autonomy)
             .bind(&req.report)
-            .bind(fmt_ts(&req.next_run_at))
-            .bind(user_id.to_string())
-            .bind(task_id.to_string())
+            .bind(req.next_run_at)
+            .bind(user_id)
+            .bind(task_id)
             .execute(&self.pool)
             .await?;
             if res.rows_affected() == 0 {
@@ -528,8 +523,8 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid, task_id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM schedules WHERE user_id = $1 AND task_id = $2")
-                .bind(user_id.to_string())
-                .bind(task_id.to_string())
+                .bind(user_id)
+                .bind(task_id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected() as u64)
@@ -538,10 +533,10 @@ pub(crate) mod postgres {
         pub async fn due(&self, now: DateTime<Utc>, limit: i64) -> Result<Vec<ScheduleRow>, Error> {
             let rows = sqlx::query(
                 "SELECT id, user_id, task_id, cron, enabled, autonomy, report, next_run_at, last_run_at, last_run_id, created_at, updated_at FROM schedules \
-                 WHERE enabled = 1 AND next_run_at <= $1 \
+                 WHERE enabled AND next_run_at <= $1 \
                  ORDER BY next_run_at ASC, id ASC LIMIT $2"
             )
-            .bind(fmt_ts(&now))
+            .bind(now)
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;
@@ -551,10 +546,10 @@ pub(crate) mod postgres {
         pub async fn claim(&self, id: Uuid, next_run_at: DateTime<Utc>) -> Result<u64, Error> {
             let res = sqlx::query(
                 "UPDATE schedules SET next_run_at = $1, updated_at = CURRENT_TIMESTAMP \
-                 WHERE id = $2 AND enabled = 1",
+                 WHERE id = $2 AND enabled",
             )
-            .bind(fmt_ts(&next_run_at))
-            .bind(id.to_string())
+            .bind(next_run_at)
+            .bind(id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() as u64)
@@ -570,9 +565,9 @@ pub(crate) mod postgres {
                 "UPDATE schedules SET last_run_at = CURRENT_TIMESTAMP, last_run_id = $1, \
                  updated_at = CURRENT_TIMESTAMP WHERE user_id = $2 AND id = $3",
             )
-            .bind(run_id.to_string())
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(run_id)
+            .bind(user_id)
+            .bind(id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() as u64)

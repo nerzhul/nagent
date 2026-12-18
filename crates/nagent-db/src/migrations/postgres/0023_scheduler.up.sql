@@ -12,9 +12,10 @@
 -- Deleting a task cascades to its schedule; deleting a blueprint
 -- cascades tasks → schedules (migration 0020).
 --
--- `next_run_at` is precomputed by the server (UTC, `YYYY-MM-DD
--- HH:MM:SS` so lexicographic comparison matches sqlite's
--- CURRENT_TIMESTAMP format) and is the supervisor's due-cursor: the
+-- `next_run_at` is precomputed by the server (UTC; `TIMESTAMPTZ` on
+-- postgres, `YYYY-MM-DD HH:MM:SS` TEXT on sqlite so lexicographic
+-- comparison matches sqlite's CURRENT_TIMESTAMP format) and is the
+-- supervisor's due-cursor: the
 -- boot supervisor ticks and picks `enabled AND next_run_at <= now`.
 -- There is deliberately NO catch-up: a missed run (server down) is
 -- skipped and `next_run_at` is advanced to the next future occurrence.
@@ -33,18 +34,18 @@
 -- schedule is deleted (the run history outlives the schedule).
 
 CREATE TABLE IF NOT EXISTS schedules (
-    id              TEXT NOT NULL PRIMARY KEY,
-    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    task_id      TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    id UUID NOT NULL PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    task_id UUID NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     cron         TEXT NOT NULL,
-    enabled      INTEGER NOT NULL DEFAULT 1,
+    enabled BOOLEAN NOT NULL DEFAULT true,
     autonomy     TEXT NOT NULL DEFAULT 'l2',
     report       TEXT NOT NULL DEFAULT 'chat_session',
-    next_run_at  TEXT NOT NULL,
-    last_run_at  TEXT,
-    last_run_id  TEXT REFERENCES blueprint_runs(id) ON DELETE SET NULL,
-    created_at   TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    updated_at   TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    next_run_at TIMESTAMPTZ NOT NULL,
+    last_run_at TIMESTAMPTZ,
+    last_run_id UUID REFERENCES blueprint_runs(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, task_id)
 );
 
@@ -55,18 +56,18 @@ CREATE INDEX IF NOT EXISTS schedules_user
     ON schedules (user_id);
 
 CREATE TABLE IF NOT EXISTS pending_approvals (
-    id              TEXT NOT NULL PRIMARY KEY,
-    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    run_id       TEXT NOT NULL REFERENCES blueprint_runs(id) ON DELETE CASCADE,
+    id UUID NOT NULL PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    run_id UUID NOT NULL REFERENCES blueprint_runs(id) ON DELETE CASCADE,
     tool_name    TEXT NOT NULL,
     args_summary TEXT NOT NULL,
     status       TEXT NOT NULL DEFAULT 'pending',
-    decided_at   TEXT,
-    created_at   TEXT NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"'))
+    decided_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS pending_approvals_user_status
     ON pending_approvals (user_id, status);
 
 ALTER TABLE blueprint_runs ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';
-ALTER TABLE blueprint_runs ADD COLUMN schedule_id TEXT REFERENCES schedules(id) ON DELETE SET NULL;
+ALTER TABLE blueprint_runs ADD COLUMN schedule_id UUID REFERENCES schedules(id) ON DELETE SET NULL;

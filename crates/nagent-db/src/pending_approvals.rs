@@ -163,17 +163,15 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<PendingApprovalRow, Er
 fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<PendingApprovalRow, Error> {
     use sqlx::Row;
     Ok(PendingApprovalRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-        user_id: Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?,
-        run_id: Uuid::parse_str(&row.try_get::<String, _>("run_id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
+        user_id: row.try_get::<Uuid, _>("user_id")?,
+        run_id: row.try_get::<Uuid, _>("run_id")?,
         tool_name: row.try_get("tool_name")?,
         args_summary: row.try_get("args_summary")?,
         status: row.try_get("status")?,
-        decided_at: row
-            .try_get::<Option<String>, _>("decided_at")?
-            .map(|s| parse_ts(&s)),
+        decided_at: row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("decided_at")?,
         decided_by: row.try_get::<Option<String>, _>("decided_by")?,
-        created_at: parse_ts(&row.try_get::<String, _>("created_at")?),
+        created_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,
     })
 }
 
@@ -344,9 +342,9 @@ pub(crate) mod postgres {
                 "INSERT INTO pending_approvals (id, user_id, run_id, tool_name, args_summary) \
                  VALUES ($1, $2, $3, $4, $5)",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
-            .bind(req.run_id.to_string())
+            .bind(id)
+            .bind(user_id)
+            .bind(req.run_id)
             .bind(&req.tool_name)
             .bind(&req.args_summary)
             .execute(&self.pool)
@@ -354,7 +352,7 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals WHERE id = $1"
             )
-            .bind(id.to_string())
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref()
@@ -374,7 +372,7 @@ pub(crate) mod postgres {
                     "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals \
                      WHERE user_id = $1 AND status = $2 ORDER BY created_at DESC, id DESC LIMIT $3"
                 )
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(st)
                 .bind(limit)
                 .fetch_all(&self.pool)
@@ -383,7 +381,7 @@ pub(crate) mod postgres {
                     "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals \
                      WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2"
                 )
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(limit)
                 .fetch_all(&self.pool)
                 .await?,
@@ -402,8 +400,8 @@ pub(crate) mod postgres {
                  WHERE user_id = $2 AND id = $3 AND status = 'pending'",
             )
             .bind(status)
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .execute(&self.pool)
             .await?;
             if res.rows_affected() == 0 {
@@ -412,8 +410,8 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals WHERE user_id = $1 AND id = $2"
             )
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_pg).transpose()
@@ -432,9 +430,9 @@ pub(crate) mod postgres {
                      (id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by) \
                  VALUES ($1, $2, $3, $4, $5, 'approved', CURRENT_TIMESTAMP, 'scoped_grant')",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
-            .bind(run_id.to_string())
+            .bind(id)
+            .bind(user_id)
+            .bind(run_id)
             .bind(tool_name)
             .bind(args_summary)
             .execute(&self.pool)
@@ -442,7 +440,7 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT id, user_id, run_id, tool_name, args_summary, status, decided_at, decided_by, created_at FROM pending_approvals WHERE id = $1"
             )
-            .bind(id.to_string())
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref()

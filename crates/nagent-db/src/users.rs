@@ -276,7 +276,6 @@ pub(crate) mod sqlite {
 }
 
 pub(crate) mod postgres {
-    use chrono::{DateTime, Utc};
     use sqlx::{PgPool, Row};
     use uuid::Uuid;
 
@@ -295,11 +294,11 @@ pub(crate) mod postgres {
 
         pub async fn get_by_id(&self, id: Uuid) -> Result<Option<AuthUserRecord>, Error> {
             let row = sqlx::query(
-                "SELECT id::text AS id, email, display_name, provider, password_hash, \
-                        created_at::text AS created_at \
+                "SELECT id, email, display_name, provider, password_hash, \
+                        created_at \
                  FROM users WHERE id = $1 AND disabled_at IS NULL",
             )
-            .bind(id.to_string())
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             Ok(row.map(row_to_user))
@@ -307,8 +306,8 @@ pub(crate) mod postgres {
 
         pub async fn get_by_email(&self, email: &str) -> Result<Option<AuthUserRecord>, Error> {
             let row = sqlx::query(
-                "SELECT id::text AS id, email, display_name, provider, password_hash, \
-                        created_at::text AS created_at \
+                "SELECT id, email, display_name, provider, password_hash, \
+                        created_at \
                  FROM users WHERE LOWER(email) = LOWER($1) AND disabled_at IS NULL",
             )
             .bind(email)
@@ -330,7 +329,7 @@ pub(crate) mod postgres {
                 "INSERT INTO users (id, email, display_name, provider, password_hash) \
                  VALUES ($1, $2, $3, $4, $5)",
             )
-            .bind(id.to_string())
+            .bind(id)
             .bind(&normalised)
             .bind(display_name)
             .bind(provider)
@@ -353,7 +352,7 @@ pub(crate) mod postgres {
         ) -> Result<u64, Error> {
             let res = sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
                 .bind(password_hash)
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())
@@ -361,21 +360,19 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM users WHERE id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())
         }
 
         pub async fn delete_by_email(&self, email: &str) -> Result<Option<Uuid>, Error> {
-            let row =
-                sqlx::query("SELECT id::text AS id FROM users WHERE LOWER(email) = LOWER($1)")
-                    .bind(email)
-                    .fetch_optional(&self.pool)
-                    .await?;
+            let row = sqlx::query("SELECT id FROM users WHERE LOWER(email) = LOWER($1)")
+                .bind(email)
+                .fetch_optional(&self.pool)
+                .await?;
             let Some(r) = row else { return Ok(None) };
-            let id_str: String = r.try_get("id")?;
-            let id = Uuid::parse_str(&id_str).expect("DB UUID must parse");
+            let id: Uuid = r.try_get("id")?;
             self.delete(id).await?;
             Ok(Some(id))
         }
@@ -395,8 +392,8 @@ pub(crate) mod postgres {
         ) -> Result<Vec<AuthUserRecord>, Error> {
             let rows = if let Some(prefix) = provider_prefix {
                 sqlx::query(
-                    "SELECT id::text AS id, email, display_name, provider, password_hash, \
-                            created_at::text AS created_at \
+                    "SELECT id, email, display_name, provider, password_hash, \
+                            created_at \
                      FROM users WHERE provider LIKE $1 ORDER BY created_at DESC",
                 )
                 .bind(format!("{prefix}%"))
@@ -404,8 +401,8 @@ pub(crate) mod postgres {
                 .await?
             } else {
                 sqlx::query(
-                    "SELECT id::text AS id, email, display_name, provider, password_hash, \
-                            created_at::text AS created_at \
+                    "SELECT id, email, display_name, provider, password_hash, \
+                            created_at \
                      FROM users ORDER BY created_at DESC",
                 )
                 .fetch_all(&self.pool)
@@ -416,23 +413,14 @@ pub(crate) mod postgres {
     }
 
     fn row_to_user(r: sqlx::postgres::PgRow) -> AuthUserRecord {
-        let created_at_str: String = r.try_get("created_at").expect("created_at");
-        let created_at = parse_rfc3339(&created_at_str);
         AuthUserRecord {
-            id: Uuid::parse_str(&r.try_get::<String, _>("id").expect("id"))
-                .expect("DB UUID must parse"),
+            id: r.try_get("id").expect("id"),
             email: r.try_get("email").expect("email"),
             display_name: r.try_get("display_name").expect("display_name"),
             provider: r.try_get("provider").expect("provider"),
-            created_at,
+            created_at: r.try_get("created_at").expect("created_at"),
             password_hash: r.try_get("password_hash").expect("password_hash"),
         }
-    }
-
-    fn parse_rfc3339(s: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s)
-            .map(|d| d.with_timezone(&Utc))
-            .unwrap_or_else(|_| Utc::now())
     }
 }
 

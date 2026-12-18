@@ -233,17 +233,12 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<ToolPermissionRow, Err
 
 fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<ToolPermissionRow, Error> {
     use sqlx::Row;
-    // The migration declares TEXT columns (portable across engines,
-    // like `mcp_servers`), so pg rows decode through the same String
-    // shape as sqlite.
     Ok(ToolPermissionRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
         tool_name: row.try_get("tool_name")?,
-        task_id: row
-            .try_get::<Option<String>, _>("task_id")?
-            .and_then(|s| Uuid::parse_str(&s).ok()),
+        task_id: row.try_get::<Option<Uuid>, _>("task_id")?,
         arg_pattern: row.try_get::<Option<String>, _>("arg_pattern")?,
-        created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
+        created_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,
     })
 }
 
@@ -408,7 +403,7 @@ pub(crate) mod postgres {
                 "SELECT id, tool_name, task_id, arg_pattern, created_at FROM tool_permissions \
                  WHERE user_id = $1 AND task_id IS NULL ORDER BY created_at DESC, id ASC",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_pg).collect()
@@ -419,7 +414,7 @@ pub(crate) mod postgres {
                 "SELECT COUNT(*) AS n FROM tool_permissions \
                  WHERE user_id = $1 AND tool_name = $2 AND task_id IS NULL",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(tool_name)
             .fetch_one(&self.pool)
             .await?;
@@ -432,8 +427,8 @@ pub(crate) mod postgres {
                 "INSERT INTO tool_permissions (id, user_id, tool_name) VALUES ($1, $2, $3) \
                  ON CONFLICT DO NOTHING",
             )
-            .bind(Uuid::new_v4().to_string())
-            .bind(user_id.to_string())
+            .bind(Uuid::new_v4())
+            .bind(user_id)
             .bind(tool_name)
             .execute(&self.pool)
             .await?;
@@ -444,7 +439,7 @@ pub(crate) mod postgres {
             let res = sqlx::query(
                 "DELETE FROM tool_permissions WHERE user_id = $1 AND tool_name = $2 AND task_id IS NULL",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(tool_name)
             .execute(&self.pool)
             .await?;
@@ -462,10 +457,10 @@ pub(crate) mod postgres {
                 "INSERT INTO tool_permissions (id, user_id, tool_name, task_id, arg_pattern) \
                  VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
             )
-            .bind(Uuid::new_v4().to_string())
-            .bind(user_id.to_string())
+            .bind(Uuid::new_v4())
+            .bind(user_id)
             .bind(tool_name)
-            .bind(task_id.to_string())
+            .bind(task_id)
             .bind(arg_pattern)
             .execute(&self.pool)
             .await?;
@@ -481,9 +476,9 @@ pub(crate) mod postgres {
             let res = sqlx::query(
                 "DELETE FROM tool_permissions WHERE user_id = $1 AND tool_name = $2 AND task_id = $3",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(tool_name)
-            .bind(task_id.to_string())
+            .bind(task_id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() as u64)
@@ -500,9 +495,9 @@ pub(crate) mod postgres {
                 "SELECT id, tool_name, task_id, arg_pattern, created_at FROM tool_permissions \
                  WHERE user_id = $1 AND tool_name = $2 AND task_id = $3",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(tool_name)
-            .bind(task_id.to_string())
+            .bind(task_id)
             .fetch_all(&self.pool)
             .await?;
             Ok(rows

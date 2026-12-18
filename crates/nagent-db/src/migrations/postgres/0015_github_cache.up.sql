@@ -21,22 +21,24 @@
 -- PK stays narrow.
 --
 -- Portability notes (mirror 0002_credentials / 0014_saved_prompts):
---   * UUID columns are TEXT on both engines.
---   * Timestamps are RFC 3339 TEXT written by the Rust code
---     (no DB-side default needed — every row is written by the
---     cache put path, never by a bare INSERT).
+--   * UUID columns are native `UUID` on postgres and `TEXT` on
+--   sqlite.
+--   * Timestamps are `TIMESTAMPTZ` on postgres (RFC 3339 TEXT on
+--   sqlite), written by the Rust code (no DB-side default needed —
+--   every row is written by the cache put path, never by a bare
+--   INSERT).
 --   * The UPSERT uses `ON CONFLICT … DO UPDATE SET col = excluded.col`,
 --     supported by both sqlite (bundled 3.24+) and postgres.
 
 CREATE TABLE IF NOT EXISTS github_cache (
-    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     account     TEXT NOT NULL,
     tool        TEXT NOT NULL,
     args_hash   TEXT NOT NULL,
     payload     TEXT NOT NULL,
     etag        TEXT,
-    fetched_at  TEXT NOT NULL,
-    expires_at  TEXT NOT NULL,
+    fetched_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (user_id, account, tool, args_hash)
 );
 

@@ -312,11 +312,11 @@ pub(crate) mod postgres {
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(&token_hash[..])
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(&csrf)
-            .bind(now.to_rfc3339())
-            .bind(expires_at.to_rfc3339())
-            .bind(now.to_rfc3339())
+            .bind(now)
+            .bind(expires_at)
+            .bind(now)
             .bind(ip)
             .bind(user_agent)
             .execute(&self.pool)
@@ -337,10 +337,10 @@ pub(crate) mod postgres {
             token_hash: &SessionTokenHash,
         ) -> Result<Option<(SessionRecord, AuthUserRecord)>, Error> {
             let row = sqlx::query(
-                "SELECT s.token_hash AS s_token_hash, s.user_id::text AS s_user_id, s.csrf_token, \
-                        s.expires_at::text AS s_expires_at, s.ip AS s_ip, s.user_agent AS s_user_agent, \
-                        u.id::text AS u_id, u.email AS u_email, u.display_name AS u_display_name, \
-                        u.provider AS u_provider, u.created_at::text AS u_created_at, \
+                "SELECT s.token_hash AS s_token_hash, s.user_id AS s_user_id, s.csrf_token, \
+                        s.expires_at AS s_expires_at, s.ip AS s_ip, s.user_agent AS s_user_agent, \
+                        u.id AS u_id, u.email AS u_email, u.display_name AS u_display_name, \
+                        u.provider AS u_provider, u.created_at AS u_created_at, \
                         u.password_hash AS u_password_hash \
                  FROM sessions s JOIN users u ON u.id = s.user_id \
                  WHERE s.token_hash = $1 AND u.disabled_at IS NULL",
@@ -349,7 +349,7 @@ pub(crate) mod postgres {
             .fetch_optional(&self.pool)
             .await?;
             let Some(r) = row else { return Ok(None) };
-            let expires_at = parse_rfc3339(&r.try_get::<String, _>("s_expires_at")?);
+            let expires_at: DateTime<Utc> = r.try_get("s_expires_at")?;
             if expires_at <= Utc::now() {
                 return Ok(None);
             }
@@ -359,8 +359,7 @@ pub(crate) mod postgres {
                 return Ok(None);
             }
             token_hash_row.copy_from_slice(&bytes);
-            let user_id =
-                Uuid::parse_str(&r.try_get::<String, _>("s_user_id")?).expect("DB UUID must parse");
+            let user_id: Uuid = r.try_get("s_user_id")?;
             let session = SessionRecord {
                 token_hash: token_hash_row,
                 user_id,
@@ -375,15 +374,14 @@ pub(crate) mod postgres {
                 email: r.try_get("u_email")?,
                 display_name: r.try_get("u_display_name")?,
                 provider: r.try_get("u_provider")?,
-                created_at: parse_rfc3339(&r.try_get::<String, _>("u_created_at")?),
+                created_at: r.try_get("u_created_at")?,
                 password_hash: r.try_get("u_password_hash")?,
             };
             Ok(Some((session, user)))
         }
 
         pub async fn touch(&self, token_hash: &SessionTokenHash) -> Result<(), Error> {
-            sqlx::query("UPDATE sessions SET last_seen_at = $1 WHERE token_hash = $2")
-                .bind(Utc::now().to_rfc3339())
+            sqlx::query("UPDATE sessions SET last_seen_at = NOW() WHERE token_hash = $1")
                 .bind(&token_hash[..])
                 .execute(&self.pool)
                 .await?;
@@ -400,7 +398,7 @@ pub(crate) mod postgres {
 
         pub async fn delete_for_user(&self, user_id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())
@@ -408,17 +406,11 @@ pub(crate) mod postgres {
 
         pub async fn count_for_user(&self, user_id: Uuid) -> Result<u64, Error> {
             let row = sqlx::query("SELECT COUNT(*)::bigint AS n FROM sessions WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_one(&self.pool)
                 .await?;
             let n: i64 = row.try_get("n")?;
             Ok(n as u64)
         }
-    }
-
-    fn parse_rfc3339(s: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s)
-            .map(|d| d.with_timezone(&Utc))
-            .unwrap_or_else(|_| Utc::now())
     }
 }

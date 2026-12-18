@@ -234,13 +234,11 @@ pub(crate) mod sqlite {
 }
 
 pub(crate) mod postgres {
-    use chrono::Utc;
+    use chrono::{DateTime, Utc};
     use sqlx::{PgPool, Row};
     use uuid::Uuid;
 
     use crate::chat_compactions::{CompactionError, CompactionRecord, NewCompaction};
-
-    use super::{fmt_ts, parse_ts};
 
     #[derive(Clone, Debug)]
     pub struct PgChatCompactions {
@@ -262,8 +260,8 @@ pub(crate) mod postgres {
                  FROM chat_compactions \
                  WHERE user_id = $1 AND session_id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
             .fetch_optional(&self.pool)
             .await?;
             row.map(row_to_record).transpose()
@@ -278,19 +276,18 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "INSERT INTO chat_compactions \
                  (id, session_id, user_id, summary, covered_through, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6) \
+                 VALUES ($1, $2, $3, $4, $5, NOW()) \
                  ON CONFLICT (user_id, session_id) DO UPDATE SET \
                  summary = excluded.summary, \
                  covered_through = excluded.covered_through, \
                  created_at = excluded.created_at \
                  RETURNING id, session_id, user_id, summary, covered_through, created_at",
             )
-            .bind(new.id.to_string())
-            .bind(session_id.to_string())
-            .bind(user_id.to_string())
+            .bind(new.id)
+            .bind(session_id)
+            .bind(user_id)
             .bind(&new.summary)
             .bind(new.covered_through)
-            .bind(fmt_ts(Utc::now()))
             .fetch_one(&self.pool)
             .await?;
             row_to_record(row)
@@ -298,17 +295,17 @@ pub(crate) mod postgres {
     }
 
     fn row_to_record(r: sqlx::postgres::PgRow) -> Result<CompactionRecord, CompactionError> {
-        let id: String = r.try_get("id")?;
-        let session_id: String = r.try_get("session_id")?;
-        let user_id: String = r.try_get("user_id")?;
-        let created_at: String = r.try_get("created_at")?;
+        let id: Uuid = r.try_get("id")?;
+        let session_id: Uuid = r.try_get("session_id")?;
+        let user_id: Uuid = r.try_get("user_id")?;
+        let created_at: DateTime<Utc> = r.try_get("created_at")?;
         Ok(CompactionRecord {
-            id: Uuid::parse_str(&id).expect("DB UUID must parse"),
-            session_id: Uuid::parse_str(&session_id).expect("DB UUID must parse"),
-            user_id: Uuid::parse_str(&user_id).expect("DB UUID must parse"),
+            id,
+            session_id,
+            user_id,
             summary: r.try_get("summary")?,
-            covered_through: r.try_get("covered_through")?,
-            ts: parse_ts(&created_at),
+            covered_through: r.try_get::<i32, _>("covered_through")? as i64,
+            ts: created_at,
         })
     }
 }

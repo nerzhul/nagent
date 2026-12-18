@@ -700,15 +700,15 @@ pub(crate) mod postgres {
             session_id: Uuid,
         ) -> Result<Vec<MessageRecord>, MessageError> {
             let rows = sqlx::query(
-                "SELECT id::text AS id, session_id::text AS session_id, \
-                        user_id::text AS user_id, role, content, model, reasoning, \
+                "SELECT id, session_id, \
+                        user_id, role, content, model, reasoning, \
                         tool_calls, ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 \
                  ORDER BY ordinal ASC",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter().map(row_to_record).collect()
@@ -722,16 +722,16 @@ pub(crate) mod postgres {
             limit: i64,
         ) -> Result<Vec<MessageRecord>, MessageError> {
             let rows = sqlx::query(
-                "SELECT id::text AS id, session_id::text AS session_id, \
-                        user_id::text AS user_id, role, content, model, reasoning, \
+                "SELECT id, session_id, \
+                        user_id, role, content, model, reasoning, \
                         tool_calls, ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 \
                    AND LOWER(content) LIKE $3 ESCAPE '\\' \
                  ORDER BY ordinal DESC LIMIT $4",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
             .bind(format!("%{}%", crate::chat_sessions::escape_like(q.trim())))
             .bind(limit)
             .fetch_all(&self.pool)
@@ -746,15 +746,15 @@ pub(crate) mod postgres {
             message_id: Uuid,
         ) -> Result<MessageRecord, MessageError> {
             let row = sqlx::query(
-                "SELECT id::text AS id, session_id::text AS session_id, \
-                        user_id::text AS user_id, role, content, model, reasoning, \
+                "SELECT id, session_id, \
+                        user_id, role, content, model, reasoning, \
                         tool_calls, ts, ordinal, version \
                  FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 AND id = $3",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
-            .bind(message_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
+            .bind(message_id)
             .fetch_optional(&self.pool)
             .await?;
             let Some(r) = row else {
@@ -784,23 +784,22 @@ pub(crate) mod postgres {
                  ) \
                  INSERT INTO chat_messages \
                  (id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version) \
-                 SELECT $3, $4, $5, $6, $7, $8, $9, $10, $11, \
+                 SELECT $3, $4, $5, $6, $7, $8, $9, $10, NOW(), \
                    next.ord, 1 FROM next \
-                 RETURNING id::text AS id, session_id::text AS session_id, \
-                           user_id::text AS user_id, role, content, model, reasoning, \
+                 RETURNING id, session_id, \
+                           user_id, role, content, model, reasoning, \
                            tool_calls, ts, ordinal, version",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
-            .bind(msg.id.to_string())
-            .bind(session_id.to_string())
-            .bind(user_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
+            .bind(msg.id)
+            .bind(session_id)
+            .bind(user_id)
             .bind(&msg.role)
             .bind(&msg.content)
             .bind(msg.model.as_deref())
             .bind(msg.reasoning.as_deref())
             .bind(msg.tool_calls.as_deref())
-            .bind(Utc::now().to_rfc3339())
             .fetch_one(&self.pool)
             .await?;
             row_to_record(row)
@@ -816,25 +815,24 @@ pub(crate) mod postgres {
                 "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
             .fetch_one(&self.pool)
             .await?;
             sqlx::query(
                 "INSERT INTO chat_messages \
                  (id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, 1) \
                  ON CONFLICT (id) DO NOTHING",
             )
-            .bind(msg.id.to_string())
-            .bind(session_id.to_string())
-            .bind(user_id.to_string())
+            .bind(msg.id)
+            .bind(session_id)
+            .bind(user_id)
             .bind(&msg.role)
             .bind(&msg.content)
             .bind(msg.model.as_deref())
             .bind(msg.reasoning.as_deref())
             .bind(msg.tool_calls.as_deref())
-            .bind(Utc::now().to_rfc3339())
             .bind(next_ordinal)
             .execute(&self.pool)
             .await?;
@@ -855,9 +853,9 @@ pub(crate) mod postgres {
                 "SELECT version FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 AND id = $3",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
-            .bind(message_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
+            .bind(message_id)
             .fetch_optional(&self.pool)
             .await?;
             let Some(r) = row else {
@@ -877,9 +875,9 @@ pub(crate) mod postgres {
                  WHERE user_id = $2 AND session_id = $3 AND id = $4",
             )
             .bind(new_content)
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
-            .bind(message_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
+            .bind(message_id)
             .execute(&self.pool)
             .await?;
             self.get(user_id, session_id, message_id).await
@@ -895,9 +893,9 @@ pub(crate) mod postgres {
                 "DELETE FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 AND id = $3",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
-            .bind(message_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
+            .bind(message_id)
             .execute(&self.pool)
             .await?;
             if res.rows_affected() == 0 {
@@ -916,8 +914,8 @@ pub(crate) mod postgres {
                 "DELETE FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 AND ordinal > $3",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
             .bind(cutoff_ordinal as i32)
             .execute(&self.pool)
             .await?;
@@ -934,13 +932,12 @@ pub(crate) mod postgres {
                  WHERE user_id = $1 AND session_id = $2 \
                  ORDER BY ordinal DESC LIMIT 1",
             )
-            .bind(user_id.to_string())
-            .bind(session_id.to_string())
+            .bind(user_id)
+            .bind(session_id)
             .fetch_optional(&self.pool)
             .await?;
             let Some(r) = row else { return Ok(None) };
-            let id_str: String = r.try_get("id")?;
-            let id = Uuid::parse_str(&id_str).expect("DB UUID must parse");
+            let id: Uuid = r.try_get("id")?;
             let ordinal: i32 = r.try_get("ordinal")?;
             let role: String = r.try_get("role")?;
             Ok(Some((id, ordinal as i64, role)))
@@ -948,17 +945,14 @@ pub(crate) mod postgres {
     }
 
     fn row_to_record(r: sqlx::postgres::PgRow) -> Result<MessageRecord, MessageError> {
-        let id: String = r.try_get("id")?;
-        let session_id: String = r.try_get("session_id")?;
-        let user_id: String = r.try_get("user_id")?;
-        let ts: String = r.try_get("ts")?;
-        let ts = DateTime::parse_from_rfc3339(&ts)
-            .map(|d| d.with_timezone(&Utc))
-            .unwrap_or_else(|_| Utc::now());
+        let id: Uuid = r.try_get("id")?;
+        let session_id: Uuid = r.try_get("session_id")?;
+        let user_id: Uuid = r.try_get("user_id")?;
+        let ts: DateTime<Utc> = r.try_get("ts")?;
         Ok(MessageRecord {
-            id: Uuid::parse_str(&id).expect("DB UUID must parse"),
-            session_id: Uuid::parse_str(&session_id).expect("DB UUID must parse"),
-            user_id: Uuid::parse_str(&user_id).expect("DB UUID must parse"),
+            id,
+            session_id,
+            user_id,
             role: r.try_get("role")?,
             content: r.try_get("content")?,
             model: r.try_get("model")?,

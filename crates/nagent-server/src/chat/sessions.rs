@@ -202,8 +202,8 @@ pub async fn list_handler(
         .into_iter()
         .map(|r| ChatSessionSummaryResponse {
             id: r.id,
-            created_at: r.created_at,
-            last_seen_at: r.last_seen_at,
+            created_at: r.created_at.to_rfc3339(),
+            last_seen_at: r.last_seen_at.to_rfc3339(),
             llm_provider: r.llm_provider,
             sandbox_id: r.sandbox_id,
             title: r.title,

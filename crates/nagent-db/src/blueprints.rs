@@ -384,14 +384,14 @@ fn row_to_blueprint_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<BlueprintRow
 fn row_to_blueprint_pg(row: &sqlx::postgres::PgRow) -> Result<BlueprintRow, Error> {
     use sqlx::Row;
     Ok(BlueprintRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
         name: row.try_get("name")?,
         description: row.try_get("description")?,
         graph: row.try_get("graph")?,
         skills: row.try_get::<Option<String>, _>("skills")?,
-        position: row.try_get::<i64, _>("position")?,
-        created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
-        updated_at: parse_rfc3339(&row.try_get::<String, _>("updated_at")?),
+        position: row.try_get::<i32, _>("position")? as i64,
+        created_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,
+        updated_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at")?,
     })
 }
 
@@ -430,8 +430,8 @@ fn row_to_run_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<BlueprintRunRow, E
 fn row_to_run_pg(row: &sqlx::postgres::PgRow) -> Result<BlueprintRunRow, Error> {
     use sqlx::Row;
     Ok(BlueprintRunRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-        blueprint_id: Uuid::parse_str(&row.try_get::<String, _>("blueprint_id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
+        blueprint_id: row.try_get::<Uuid, _>("blueprint_id")?,
         status: row.try_get("status")?,
         inputs: row.try_get("inputs")?,
         result: row.try_get("result")?,
@@ -439,20 +439,12 @@ fn row_to_run_pg(row: &sqlx::postgres::PgRow) -> Result<BlueprintRunRow, Error> 
         source: row
             .try_get::<Option<String>, _>("source")?
             .unwrap_or_else(|| "manual".into()),
-        schedule_id: row
-            .try_get::<Option<String>, _>("schedule_id")?
-            .map(|s| Uuid::parse_str(&s))
-            .transpose()?,
-        webhook_event_id: row
-            .try_get::<Option<String>, _>("webhook_event_id")?
-            .map(|s| Uuid::parse_str(&s))
-            .transpose()?,
+        schedule_id: row.try_get::<Option<Uuid>, _>("schedule_id")?,
+        webhook_event_id: row.try_get::<Option<Uuid>, _>("webhook_event_id")?,
         sandbox_id: row.try_get::<Option<Uuid>, _>("sandbox_id")?,
         worktree: row.try_get::<Option<String>, _>("worktree")?,
-        started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
-        finished_at: row
-            .try_get::<Option<String>, _>("finished_at")?
-            .map(|s| parse_rfc3339(&s)),
+        started_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("started_at")?,
+        finished_at: row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("finished_at")?,
     })
 }
 
@@ -478,8 +470,8 @@ fn row_to_recent_run_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<RecentRunRo
 fn row_to_recent_run_pg(row: &sqlx::postgres::PgRow) -> Result<RecentRunRow, Error> {
     use sqlx::Row;
     Ok(RecentRunRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-        blueprint_id: Uuid::parse_str(&row.try_get::<String, _>("blueprint_id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
+        blueprint_id: row.try_get::<Uuid, _>("blueprint_id")?,
         blueprint: row.try_get("blueprint_name")?,
         task: row.try_get::<Option<String>, _>("task_name")?,
         source: row
@@ -487,10 +479,8 @@ fn row_to_recent_run_pg(row: &sqlx::postgres::PgRow) -> Result<RecentRunRow, Err
             .unwrap_or_else(|| "manual".into()),
         status: row.try_get("status")?,
         error: row.try_get("error")?,
-        started_at: parse_rfc3339(&row.try_get::<String, _>("started_at")?),
-        finished_at: row
-            .try_get::<Option<String>, _>("finished_at")?
-            .map(|s| parse_rfc3339(&s)),
+        started_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("started_at")?,
+        finished_at: row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("finished_at")?,
     })
 }
 
@@ -936,7 +926,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, description, graph, skills, position, created_at, updated_at FROM blueprints \
                  WHERE user_id = $1 ORDER BY position ASC, created_at ASC",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_blueprint_pg).collect()
@@ -947,7 +937,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, description, graph, skills, position, created_at, updated_at FROM blueprints \
                  WHERE user_id = $1 AND name = $2",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(name)
             .fetch_optional(&self.pool)
             .await?;
@@ -963,8 +953,8 @@ pub(crate) mod postgres {
                 "SELECT id, name, description, graph, skills, position, created_at, updated_at FROM blueprints \
                  WHERE user_id = $1 AND id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_blueprint_pg).transpose()
@@ -973,7 +963,7 @@ pub(crate) mod postgres {
         pub async fn count(&self, user_id: Uuid) -> Result<i64, Error> {
             use sqlx::Row;
             let row = sqlx::query("SELECT COUNT(*) AS n FROM blueprints WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_one(&self.pool)
                 .await?;
             Ok(row.try_get::<i64, _>("n")?)
@@ -989,13 +979,13 @@ pub(crate) mod postgres {
                 "INSERT INTO blueprints (id, user_id, name, description, graph, skills, position) \
                  VALUES ($1, $2, $3, $4, $5, $6, COALESCE((SELECT MAX(position) + 1 FROM blueprints WHERE user_id = $7), 0))",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.name)
             .bind(&req.description)
             .bind(&req.graph)
             .bind(req.skills.as_deref())
-            .bind(user_id.to_string())
+            .bind(user_id)
             .execute(&self.pool)
             .await
             .map_err(|e| conflict_if_unique_violation(e, &req.name))?;
@@ -1024,7 +1014,7 @@ pub(crate) mod postgres {
             .bind(&req.description)
             .bind(&req.graph)
             .bind(req.skills.as_deref())
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(name)
             .execute(&self.pool)
             .await
@@ -1037,7 +1027,7 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid, name: &str) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM blueprints WHERE user_id = $1 AND name = $2")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(name)
                 .execute(&self.pool)
                 .await?;
@@ -1054,14 +1044,14 @@ pub(crate) mod postgres {
                 "INSERT INTO blueprint_runs (id, blueprint_id, user_id, status, inputs, source, schedule_id, webhook_event_id, sandbox_id) \
                  VALUES ($1, $2, $3, 'running', $4, $5, $6, $7, $8)",
             )
-            .bind(id.to_string())
-            .bind(req.blueprint_id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(req.blueprint_id)
+            .bind(user_id)
             .bind(&req.inputs)
             .bind(&req.source)
-            .bind(req.schedule_id.map(|u| u.to_string()))
-            .bind(req.webhook_event_id.map(|u| u.to_string()))
-            .bind(req.sandbox_id.map(|u| u.to_string()))
+            .bind(req.schedule_id)
+            .bind(req.webhook_event_id)
+            .bind(req.sandbox_id)
             .execute(&self.pool)
             .await?;
             self.get_run(user_id, req.blueprint_id, id)
@@ -1084,8 +1074,8 @@ pub(crate) mod postgres {
             .bind(status)
             .bind(result)
             .bind(error)
-            .bind(user_id.to_string())
-            .bind(run_id.to_string())
+            .bind(user_id)
+            .bind(run_id)
             .execute(&self.pool)
             .await?;
             if res.rows_affected() == 0 {
@@ -1095,8 +1085,8 @@ pub(crate) mod postgres {
                 "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, webhook_event_id, sandbox_id, worktree, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(run_id.to_string())
+            .bind(user_id)
+            .bind(run_id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_run_pg).transpose()
@@ -1113,8 +1103,8 @@ pub(crate) mod postgres {
                  FROM blueprint_runs WHERE user_id = $1 AND blueprint_id = $2 \
                  ORDER BY started_at DESC LIMIT $3",
             )
-            .bind(user_id.to_string())
-            .bind(blueprint_id.to_string())
+            .bind(user_id)
+            .bind(blueprint_id)
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;
@@ -1134,7 +1124,7 @@ pub(crate) mod postgres {
                  FROM blueprint_runs r JOIN blueprints b ON b.id = r.blueprint_id \
                  WHERE r.user_id = $1 ORDER BY r.started_at DESC, r.id DESC LIMIT $2",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;
@@ -1151,9 +1141,9 @@ pub(crate) mod postgres {
                 "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, webhook_event_id, sandbox_id, worktree, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND blueprint_id = $2 AND id = $3",
             )
-            .bind(user_id.to_string())
-            .bind(blueprint_id.to_string())
-            .bind(run_id.to_string())
+            .bind(user_id)
+            .bind(blueprint_id)
+            .bind(run_id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_run_pg).transpose()
@@ -1163,18 +1153,18 @@ pub(crate) mod postgres {
             // events/artifacts share the run's
             // lifecycle — cascade before the row disappears.
             sqlx::query("DELETE FROM run_events WHERE user_id = $1 AND run_id = $2")
-                .bind(user_id.to_string())
-                .bind(run_id.to_string())
+                .bind(user_id)
+                .bind(run_id)
                 .execute(&self.pool)
                 .await?;
             sqlx::query("DELETE FROM run_artifacts WHERE user_id = $1 AND run_id = $2")
-                .bind(user_id.to_string())
-                .bind(run_id.to_string())
+                .bind(user_id)
+                .bind(run_id)
                 .execute(&self.pool)
                 .await?;
             let res = sqlx::query("DELETE FROM blueprint_runs WHERE user_id = $1 AND id = $2")
-                .bind(user_id.to_string())
-                .bind(run_id.to_string())
+                .bind(user_id)
+                .bind(run_id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected() as u64)
@@ -1194,11 +1184,11 @@ pub(crate) mod postgres {
                  SELECT id FROM blueprint_runs WHERE user_id = $4 AND blueprint_id = $5 \
                  ORDER BY started_at DESC LIMIT $6))",
             )
-            .bind(user_id.to_string())
-            .bind(user_id.to_string())
-            .bind(blueprint_id.to_string())
-            .bind(user_id.to_string())
-            .bind(blueprint_id.to_string())
+            .bind(user_id)
+            .bind(user_id)
+            .bind(blueprint_id)
+            .bind(user_id)
+            .bind(blueprint_id)
             .bind(keep)
             .execute(&self.pool)
             .await?;
@@ -1208,11 +1198,11 @@ pub(crate) mod postgres {
                  SELECT id FROM blueprint_runs WHERE user_id = $4 AND blueprint_id = $5 \
                  ORDER BY started_at DESC LIMIT $6))",
             )
-            .bind(user_id.to_string())
-            .bind(user_id.to_string())
-            .bind(blueprint_id.to_string())
-            .bind(user_id.to_string())
-            .bind(blueprint_id.to_string())
+            .bind(user_id)
+            .bind(user_id)
+            .bind(blueprint_id)
+            .bind(user_id)
+            .bind(blueprint_id)
             .bind(keep)
             .execute(&self.pool)
             .await?;
@@ -1221,10 +1211,10 @@ pub(crate) mod postgres {
                  SELECT id FROM blueprint_runs WHERE user_id = $3 AND blueprint_id = $4 \
                  ORDER BY started_at DESC LIMIT $5)",
             )
-            .bind(user_id.to_string())
-            .bind(blueprint_id.to_string())
-            .bind(user_id.to_string())
-            .bind(blueprint_id.to_string())
+            .bind(user_id)
+            .bind(blueprint_id)
+            .bind(user_id)
+            .bind(blueprint_id)
             .bind(keep)
             .execute(&self.pool)
             .await?;
@@ -1241,8 +1231,8 @@ pub(crate) mod postgres {
                 "UPDATE blueprint_runs SET worktree = $1 WHERE user_id = $2 AND id = $3",
             )
             .bind(worktree)
-            .bind(user_id.to_string())
-            .bind(run_id.to_string())
+            .bind(user_id)
+            .bind(run_id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() as u64)
@@ -1258,9 +1248,9 @@ pub(crate) mod postgres {
                 "UPDATE blueprint_runs SET worktree = NULL \
                  WHERE user_id = $1 AND id = $2 AND sandbox_id = $3",
             )
-            .bind(user_id.to_string())
-            .bind(run_id.to_string())
-            .bind(sandbox_id.to_string())
+            .bind(user_id)
+            .bind(run_id)
+            .bind(sandbox_id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() as u64)
@@ -1275,8 +1265,8 @@ pub(crate) mod postgres {
                 "SELECT id, blueprint_id, status, inputs, result, error, source, schedule_id, webhook_event_id, sandbox_id, worktree, started_at, finished_at \
                  FROM blueprint_runs WHERE user_id = $1 AND id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(run_id.to_string())
+            .bind(user_id)
+            .bind(run_id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_run_pg).transpose()
@@ -1296,8 +1286,8 @@ pub(crate) mod postgres {
                  FROM blueprint_runs WHERE user_id = $1 AND blueprint_id = $2 \
                  ORDER BY started_at DESC, id DESC",
             )
-            .bind(user_id.to_string())
-            .bind(blueprint_id.to_string())
+            .bind(user_id)
+            .bind(blueprint_id)
             .fetch_all(&self.pool)
             .await?;
             Ok(rows

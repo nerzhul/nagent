@@ -100,7 +100,6 @@ pub(crate) mod sqlite {
 }
 
 pub(crate) mod postgres {
-    use chrono::Utc;
     use sqlx::PgPool;
     use uuid::Uuid;
 
@@ -122,16 +121,15 @@ pub(crate) mod postgres {
                 let id = Uuid::new_v4();
                 let res = sqlx::query(
                     "INSERT INTO auth_events (id, user_id, kind, provider, ip, user_agent, target_service, occurred_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())",
                 )
-                .bind(id.to_string())
-                .bind(event.user_id.map(|u| u.to_string()))
+                .bind(id)
+                .bind(event.user_id)
                 .bind(&event.kind)
                 .bind(&event.provider)
                 .bind(event.ip.as_deref())
                 .bind(event.user_agent.as_deref())
                 .bind(event.target_service.as_deref())
-                .bind(Utc::now().to_rfc3339())
                 .execute(&pool)
                 .await;
                 if let Err(e) = res {

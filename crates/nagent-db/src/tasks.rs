@@ -171,21 +171,17 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<TaskRow, Error> {
 fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<TaskRow, Error> {
     use sqlx::Row;
     Ok(TaskRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
         name: row.try_get("name")?,
-        blueprint_id: Uuid::parse_str(&row.try_get::<String, _>("blueprint_id")?)?,
+        blueprint_id: row.try_get::<Uuid, _>("blueprint_id")?,
         params: row
             .try_get::<String, _>("params")
             .unwrap_or_else(|_| "{}".to_string()),
-        sandbox_id: row
-            .try_get::<Option<String>, _>("sandbox_id")
-            .ok()
-            .flatten()
-            .and_then(|s| Uuid::parse_str(&s).ok()),
-        require_green_ci: row.try_get::<i64, _>("require_green_ci")? != 0,
-        position: row.try_get::<i64, _>("position")?,
-        created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
-        updated_at: parse_rfc3339(&row.try_get::<String, _>("updated_at")?),
+        sandbox_id: row.try_get::<Option<Uuid>, _>("sandbox_id").ok().flatten(),
+        require_green_ci: row.try_get::<bool, _>("require_green_ci")?,
+        position: row.try_get::<i32, _>("position")? as i64,
+        created_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?,
+        updated_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at")?,
     })
 }
 
@@ -356,7 +352,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, blueprint_id, params, sandbox_id, require_green_ci, position, created_at, updated_at FROM tasks \
                  WHERE user_id = $1 ORDER BY position ASC, created_at ASC",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_pg).collect()
@@ -367,7 +363,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, blueprint_id, params, sandbox_id, require_green_ci, position, created_at, updated_at FROM tasks \
                  WHERE user_id = $1 AND name = $2",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(name)
             .fetch_optional(&self.pool)
             .await?;
@@ -379,8 +375,8 @@ pub(crate) mod postgres {
                 "SELECT id, name, blueprint_id, params, sandbox_id, require_green_ci, position, created_at, updated_at FROM tasks \
                  WHERE user_id = $1 AND id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_pg).transpose()
@@ -392,14 +388,14 @@ pub(crate) mod postgres {
                 "INSERT INTO tasks (id, user_id, name, blueprint_id, params, sandbox_id, require_green_ci, position) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE((SELECT MAX(position) + 1 FROM tasks WHERE user_id = $8), 0))",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.name)
-            .bind(req.blueprint_id.to_string())
+            .bind(req.blueprint_id)
             .bind(&req.params)
-            .bind(req.sandbox_id.map(|s| s.to_string()))
-            .bind(req.require_green_ci as i64)
-            .bind(user_id.to_string())
+            .bind(req.sandbox_id)
+            .bind(req.require_green_ci)
+            .bind(user_id)
             .execute(&self.pool)
             .await
             .map_err(|e| conflict_if_unique_violation(e, &req.name))?;
@@ -425,11 +421,11 @@ pub(crate) mod postgres {
                  WHERE user_id = $6 AND name = $7",
             )
             .bind(&req.name)
-            .bind(req.blueprint_id.to_string())
+            .bind(req.blueprint_id)
             .bind(&req.params)
-            .bind(req.sandbox_id.map(|s| s.to_string()))
-            .bind(req.require_green_ci as i64)
-            .bind(user_id.to_string())
+            .bind(req.sandbox_id)
+            .bind(req.require_green_ci)
+            .bind(user_id)
             .bind(name)
             .execute(&self.pool)
             .await
@@ -442,7 +438,7 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid, name: &str) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM tasks WHERE user_id = $1 AND name = $2")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(name)
                 .execute(&self.pool)
                 .await?;
@@ -460,7 +456,7 @@ pub(crate) mod postgres {
                  WHERE user_id = $2 AND name = $3",
             )
             .bind(params)
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(name)
             .execute(&self.pool)
             .await?;

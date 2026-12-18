@@ -87,25 +87,20 @@ fn row_to_monitor_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<MonitorRow, Er
 fn row_to_monitor_pg(row: &sqlx::postgres::PgRow) -> Result<MonitorRow, Error> {
     use sqlx::Row;
     Ok(MonitorRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-        user_id: Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
+        user_id: row.try_get::<Uuid, _>("user_id")?,
         name: row.try_get("name")?,
         kind: row.try_get("kind")?,
         repo: row.try_get("repo")?,
-        interval_secs: row.try_get("interval_secs")?,
+        interval_secs: row.try_get::<i32, _>("interval_secs")? as i64,
         cursor: row.try_get("cursor")?,
-        enabled: row.try_get::<i64, _>("enabled")? != 0,
-        task_id: Uuid::parse_str(&row.try_get::<String, _>("task_id")?)?,
-        next_check_at: parse_ts(&row.try_get::<String, _>("next_check_at")?),
-        last_checked_at: row
-            .try_get::<Option<String>, _>("last_checked_at")?
-            .map(|s| parse_ts(&s)),
-        last_run_id: row
-            .try_get::<Option<String>, _>("last_run_id")?
-            .map(|s| Uuid::parse_str(&s))
-            .transpose()?,
-        created_at: parse_ts(&row.try_get::<String, _>("created_at")?),
-        updated_at: parse_ts(&row.try_get::<String, _>("updated_at")?),
+        enabled: row.try_get::<bool, _>("enabled")?,
+        task_id: row.try_get::<Uuid, _>("task_id")?,
+        next_check_at: row.try_get::<DateTime<Utc>, _>("next_check_at")?,
+        last_checked_at: row.try_get::<Option<DateTime<Utc>>, _>("last_checked_at")?,
+        last_run_id: row.try_get::<Option<Uuid>, _>("last_run_id")?,
+        created_at: row.try_get::<DateTime<Utc>, _>("created_at")?,
+        updated_at: row.try_get::<DateTime<Utc>, _>("updated_at")?,
     })
 }
 
@@ -451,7 +446,7 @@ pub(crate) mod postgres {
     use crate::error::Error;
     use crate::types::{MonitorRow, NewMonitor};
 
-    use super::{COLS, conflict_if_unique_violation, fmt_ts, row_to_monitor_pg};
+    use super::{COLS, conflict_if_unique_violation, row_to_monitor_pg};
 
     #[derive(Clone, Debug)]
     pub struct PgMonitors {
@@ -468,7 +463,7 @@ pub(crate) mod postgres {
                 "SELECT {COLS} FROM monitors WHERE user_id = $1 ORDER BY created_at ASC, id ASC"
             );
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_all(&self.pool)
                 .await?;
             rows.iter().map(row_to_monitor_pg).collect()
@@ -477,7 +472,7 @@ pub(crate) mod postgres {
         pub async fn get_by_id(&self, id: Uuid) -> Result<Option<MonitorRow>, Error> {
             let sql = format!("SELECT {COLS} FROM monitors WHERE id = $1");
             let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(id.to_string())
+                .bind(id)
                 .fetch_optional(&self.pool)
                 .await?;
             row.as_ref().map(row_to_monitor_pg).transpose()
@@ -490,7 +485,7 @@ pub(crate) mod postgres {
         ) -> Result<Option<MonitorRow>, Error> {
             let sql = format!("SELECT {COLS} FROM monitors WHERE user_id = $1 AND name = $2");
             let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(name)
                 .fetch_optional(&self.pool)
                 .await?;
@@ -500,7 +495,7 @@ pub(crate) mod postgres {
         pub async fn count(&self, user_id: Uuid) -> Result<i64, Error> {
             use sqlx::Row;
             let row = sqlx::query("SELECT COUNT(*) AS n FROM monitors WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_one(&self.pool)
                 .await?;
             Ok(row.try_get::<i64, _>("n")?)
@@ -512,15 +507,15 @@ pub(crate) mod postgres {
                 "INSERT INTO monitors (id, user_id, name, kind, repo, interval_secs, cursor, enabled, task_id, next_check_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, '{}', $7, $8, $9)",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.name)
             .bind(&req.kind)
             .bind(&req.repo)
             .bind(req.interval_secs)
-            .bind(if req.enabled { 1i64 } else { 0i64 })
-            .bind(req.task_id.to_string())
-            .bind(fmt_ts(&req.next_check_at))
+            .bind(req.enabled)
+            .bind(req.task_id)
+            .bind(req.next_check_at)
             .execute(&self.pool)
             .await
             .map_err(|e| conflict_if_unique_violation(e, &req.name))?;
@@ -544,11 +539,11 @@ pub(crate) mod postgres {
             .bind(&req.kind)
             .bind(&req.repo)
             .bind(req.interval_secs)
-            .bind(if req.enabled { 1i64 } else { 0i64 })
-            .bind(req.task_id.to_string())
-            .bind(fmt_ts(&req.next_check_at))
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(req.enabled)
+            .bind(req.task_id)
+            .bind(req.next_check_at)
+            .bind(user_id)
+            .bind(id)
             .execute(&self.pool)
             .await
             .map_err(|e| conflict_if_unique_violation(e, &req.name))?;
@@ -560,8 +555,8 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM monitors WHERE user_id = $1 AND id = $2")
-                .bind(user_id.to_string())
-                .bind(id.to_string())
+                .bind(user_id)
+                .bind(id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected() as u64)
@@ -570,11 +565,11 @@ pub(crate) mod postgres {
         pub async fn due(&self, now: DateTime<Utc>, limit: i64) -> Result<Vec<MonitorRow>, Error> {
             let sql = format!(
                 "SELECT {COLS} FROM monitors \
-                 WHERE enabled = 1 AND next_check_at <= $1 \
+                 WHERE enabled AND next_check_at <= $1 \
                  ORDER BY next_check_at ASC, id ASC LIMIT $2"
             );
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(fmt_ts(&now))
+                .bind(now)
                 .bind(limit)
                 .fetch_all(&self.pool)
                 .await?;
@@ -584,10 +579,10 @@ pub(crate) mod postgres {
         pub async fn claim(&self, id: Uuid, next_check_at: DateTime<Utc>) -> Result<u64, Error> {
             let res = sqlx::query(
                 "UPDATE monitors SET next_check_at = $1, updated_at = CURRENT_TIMESTAMP \
-                 WHERE id = $2 AND enabled = 1",
+                 WHERE id = $2 AND enabled",
             )
-            .bind(fmt_ts(&next_check_at))
-            .bind(id.to_string())
+            .bind(next_check_at)
+            .bind(id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected() as u64)
@@ -608,8 +603,8 @@ pub(crate) mod postgres {
                  WHERE id = $3",
             )
             .bind(cursor)
-            .bind(run_id.map(|u| u.to_string()))
-            .bind(id.to_string())
+            .bind(run_id)
+            .bind(id)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())

@@ -65,15 +65,15 @@ fn row_to_binding_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<WebhookBinding
 fn row_to_binding_pg(row: &sqlx::postgres::PgRow) -> Result<WebhookBindingRow, Error> {
     use sqlx::Row;
     Ok(WebhookBindingRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
-        user_id: Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
+        user_id: row.try_get::<Uuid, _>("user_id")?,
         source: row.try_get("source")?,
         repo: row.try_get("repo")?,
         event: row.try_get("event")?,
-        task_id: Uuid::parse_str(&row.try_get::<String, _>("task_id")?)?,
-        enabled: row.try_get::<i64, _>("enabled")? != 0,
-        created_at: parse_ts(&row.try_get::<String, _>("created_at")?),
-        updated_at: parse_ts(&row.try_get::<String, _>("updated_at")?),
+        task_id: row.try_get::<Uuid, _>("task_id")?,
+        enabled: row.try_get::<bool, _>("enabled")?,
+        created_at: row.try_get::<DateTime<Utc>, _>("created_at")?,
+        updated_at: row.try_get::<DateTime<Utc>, _>("updated_at")?,
     })
 }
 
@@ -413,7 +413,7 @@ pub(crate) mod postgres {
                 "SELECT {COLS} FROM webhook_bindings WHERE user_id = $1 ORDER BY created_at ASC, id ASC"
             );
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_all(&self.pool)
                 .await?;
             rows.iter().map(row_to_binding_pg).collect()
@@ -428,8 +428,8 @@ pub(crate) mod postgres {
                 "SELECT {COLS} FROM webhook_bindings WHERE user_id = $1 AND task_id = $2 ORDER BY created_at ASC, id ASC"
             );
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(user_id.to_string())
-                .bind(task_id.to_string())
+                .bind(user_id)
+                .bind(task_id)
                 .fetch_all(&self.pool)
                 .await?;
             rows.iter().map(row_to_binding_pg).collect()
@@ -438,7 +438,7 @@ pub(crate) mod postgres {
         pub async fn get_by_id(&self, id: Uuid) -> Result<Option<WebhookBindingRow>, Error> {
             let sql = format!("SELECT {COLS} FROM webhook_bindings WHERE id = $1");
             let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(id.to_string())
+                .bind(id)
                 .fetch_optional(&self.pool)
                 .await?;
             row.as_ref().map(row_to_binding_pg).transpose()
@@ -447,7 +447,7 @@ pub(crate) mod postgres {
         pub async fn count(&self, user_id: Uuid) -> Result<i64, Error> {
             use sqlx::Row;
             let row = sqlx::query("SELECT COUNT(*) AS n FROM webhook_bindings WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_one(&self.pool)
                 .await?;
             Ok(row.try_get::<i64, _>("n")?)
@@ -463,13 +463,13 @@ pub(crate) mod postgres {
                 "INSERT INTO webhook_bindings (id, user_id, source, repo, event, task_id, enabled) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.source)
             .bind(&req.repo)
             .bind(&req.event)
-            .bind(req.task_id.to_string())
-            .bind(if req.enabled { 1i64 } else { 0i64 })
+            .bind(req.task_id)
+            .bind(req.enabled)
             .execute(&self.pool)
             .await
             .map_err(conflict_if_unique_violation)?;
@@ -493,10 +493,10 @@ pub(crate) mod postgres {
             .bind(&req.source)
             .bind(&req.repo)
             .bind(&req.event)
-            .bind(req.task_id.to_string())
-            .bind(if req.enabled { 1i64 } else { 0i64 })
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(req.task_id)
+            .bind(req.enabled)
+            .bind(user_id)
+            .bind(id)
             .execute(&self.pool)
             .await
             .map_err(conflict_if_unique_violation)?;
@@ -508,8 +508,8 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM webhook_bindings WHERE user_id = $1 AND id = $2")
-                .bind(user_id.to_string())
-                .bind(id.to_string())
+                .bind(user_id)
+                .bind(id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected() as u64)
@@ -524,14 +524,14 @@ pub(crate) mod postgres {
         ) -> Result<Option<WebhookBindingRow>, Error> {
             let sql = format!(
                 "SELECT {COLS} FROM webhook_bindings \
-                 WHERE user_id = $1 AND source = $2 AND enabled = 1 \
+                 WHERE user_id = $1 AND source = $2 AND enabled \
                    AND (repo = $3 OR repo = '*') AND (event = $4 OR event = '*') \
                  ORDER BY (CASE WHEN repo = $3 THEN 1 ELSE 0 END) + (CASE WHEN event = $4 THEN 1 ELSE 0 END) DESC, \
                           created_at ASC, id ASC \
                  LIMIT 1"
             );
             let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .bind(source)
                 .bind(repo)
                 .bind(event)

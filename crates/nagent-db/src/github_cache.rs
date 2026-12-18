@@ -108,14 +108,14 @@ fn row_to_cache_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<GithubCacheRow, 
 fn row_to_cache_pg(row: &sqlx::postgres::PgRow) -> Result<GithubCacheRow, Error> {
     use sqlx::Row;
     Ok(GithubCacheRow {
-        user_id: Uuid::parse_str(&row.try_get::<String, _>("user_id")?)?,
+        user_id: row.try_get::<Uuid, _>("user_id")?,
         account: row.try_get("account")?,
         tool: row.try_get("tool")?,
         args_hash: row.try_get("args_hash")?,
         payload: row.try_get("payload")?,
         etag: row.try_get("etag")?,
-        fetched_at: parse_rfc3339(&row.try_get::<String, _>("fetched_at")?),
-        expires_at: parse_rfc3339(&row.try_get::<String, _>("expires_at")?),
+        fetched_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("fetched_at")?,
+        expires_at: row.try_get::<chrono::DateTime<chrono::Utc>, _>("expires_at")?,
     })
 }
 
@@ -257,7 +257,7 @@ pub(crate) mod postgres {
                  FROM github_cache \
                  WHERE user_id = $1 AND account = $2 AND tool = $3 AND args_hash = $4",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .bind(account)
             .bind(tool)
             .bind(args_hash)
@@ -277,14 +277,14 @@ pub(crate) mod postgres {
                     fetched_at = excluded.fetched_at, \
                     expires_at = excluded.expires_at",
             )
-            .bind(e.user_id.to_string())
+            .bind(e.user_id)
             .bind(&e.account)
             .bind(&e.tool)
             .bind(&e.args_hash)
             .bind(&e.payload)
             .bind(e.etag.as_deref())
-            .bind(e.fetched_at.to_rfc3339())
-            .bind(e.expires_at.to_rfc3339())
+            .bind(e.fetched_at)
+            .bind(e.expires_at)
             .execute(&self.pool)
             .await?;
             Ok(())
@@ -303,9 +303,9 @@ pub(crate) mod postgres {
                 "UPDATE github_cache SET fetched_at = $1, expires_at = $2 \
                  WHERE user_id = $3 AND account = $4 AND tool = $5 AND args_hash = $6",
             )
-            .bind(fetched_at.to_rfc3339())
-            .bind(expires_at.to_rfc3339())
-            .bind(user_id.to_string())
+            .bind(fetched_at)
+            .bind(expires_at)
+            .bind(user_id)
             .bind(account)
             .bind(tool)
             .bind(args_hash)
@@ -319,7 +319,7 @@ pub(crate) mod postgres {
             now: chrono::DateTime<chrono::Utc>,
         ) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM github_cache WHERE expires_at < $1")
-                .bind(now.to_rfc3339())
+                .bind(now)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())

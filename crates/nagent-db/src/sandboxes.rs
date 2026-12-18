@@ -10,6 +10,7 @@
 //! Rows never store file contents (AGENTS.md §6) — only id / name /
 //! root / timestamps.
 
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::error::Error;
@@ -21,8 +22,8 @@ pub struct SandboxRow {
     pub name: String,
     pub root: String,
     pub rules_opt_out: bool,
-    pub created_at: String,
-    pub updated_at: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 /// Fields for [`Sandboxes::create`] — `root` is supplied by the
@@ -201,13 +202,11 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<SandboxRow, Error> {
 
 fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<SandboxRow, Error> {
     use sqlx::Row;
-    // `id` is TEXT in both dialects (house style for migration-0020+
-    // tables), so parse from the string form.
     Ok(SandboxRow {
-        id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+        id: row.try_get::<Uuid, _>("id")?,
         name: row.try_get("name")?,
         root: row.try_get("root")?,
-        rules_opt_out: row.try_get::<i64, _>("rules_opt_out")? != 0,
+        rules_opt_out: row.try_get::<bool, _>("rules_opt_out")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -358,7 +357,7 @@ pub(crate) mod postgres {
                 "SELECT id, name, root, rules_opt_out, created_at, updated_at FROM sandboxes \
                  WHERE user_id = $1 ORDER BY created_at ASC",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.iter().map(row_to_pg).collect()
@@ -369,8 +368,8 @@ pub(crate) mod postgres {
                 "SELECT id, name, root, rules_opt_out, created_at, updated_at FROM sandboxes \
                  WHERE user_id = $1 AND id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .fetch_optional(&self.pool)
             .await?;
             row.as_ref().map(row_to_pg).transpose()
@@ -382,8 +381,8 @@ pub(crate) mod postgres {
                 "INSERT INTO sandboxes (id, user_id, name, root, created_at, updated_at) \
                  VALUES ($1, $2, $3, $4, NOW(), NOW())",
             )
-            .bind(id.to_string())
-            .bind(user_id.to_string())
+            .bind(id)
+            .bind(user_id)
             .bind(&req.name)
             .bind(&req.root)
             .execute(&self.pool)
@@ -404,8 +403,8 @@ pub(crate) mod postgres {
                 "UPDATE sandboxes SET name = $3, updated_at = NOW() \
                  WHERE user_id = $1 AND id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(id.to_string())
+            .bind(user_id)
+            .bind(id)
             .bind(name)
             .execute(&self.pool)
             .await
@@ -426,9 +425,9 @@ pub(crate) mod postgres {
                 "UPDATE sandboxes SET rules_opt_out = $3, updated_at = NOW() \
                  WHERE user_id = $1 AND id = $2",
             )
-            .bind(user_id.to_string())
-            .bind(id.to_string())
-            .bind(i64::from(opt_out))
+            .bind(user_id)
+            .bind(id)
+            .bind(opt_out)
             .execute(&self.pool)
             .await?;
             if res.rows_affected() == 0 {
@@ -439,8 +438,8 @@ pub(crate) mod postgres {
 
         pub async fn delete(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM sandboxes WHERE user_id = $1 AND id = $2")
-                .bind(user_id.to_string())
-                .bind(id.to_string())
+                .bind(user_id)
+                .bind(id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected() as u64)
@@ -448,7 +447,7 @@ pub(crate) mod postgres {
 
         pub async fn roots_for_user(&self, user_id: Uuid) -> Result<Vec<String>, Error> {
             let rows = sqlx::query("SELECT root FROM sandboxes WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .fetch_all(&self.pool)
                 .await?;
             use sqlx::Row;

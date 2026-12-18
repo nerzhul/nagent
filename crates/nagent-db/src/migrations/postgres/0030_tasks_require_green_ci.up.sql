@@ -8,4 +8,4 @@
 -- siblings in sync (sqlx pairs them via the `<version>_<name>.up.sql`
 -- / `<version>_<name>.down.sql` filename convention).
 
-ALTER TABLE tasks ADD COLUMN require_green_ci INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN require_green_ci BOOLEAN NOT NULL DEFAULT false;

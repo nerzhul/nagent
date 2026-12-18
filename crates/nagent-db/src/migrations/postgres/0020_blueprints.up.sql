@@ -20,14 +20,14 @@
 -- only the owner reads it back through the API).
 
 CREATE TABLE IF NOT EXISTS blueprints (
-    id              TEXT    NOT NULL PRIMARY KEY,
-    user_id     TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id UUID    NOT NULL PRIMARY KEY,
+    user_id UUID    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name        TEXT    NOT NULL,
     description TEXT    NOT NULL DEFAULT '',
     graph       TEXT    NOT NULL,
     position    INTEGER NOT NULL DEFAULT 0,
-    created_at  TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    updated_at  TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    created_at TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, name)
 );
 
@@ -35,13 +35,13 @@ CREATE INDEX IF NOT EXISTS blueprints_user_position
     ON blueprints (user_id, position);
 
 CREATE TABLE IF NOT EXISTS tasks (
-    id              TEXT    NOT NULL PRIMARY KEY,
-    user_id      TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id UUID    NOT NULL PRIMARY KEY,
+    user_id UUID    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name         TEXT    NOT NULL,
-    blueprint_id TEXT    NOT NULL REFERENCES blueprints(id) ON DELETE CASCADE,
+    blueprint_id UUID    NOT NULL REFERENCES blueprints(id) ON DELETE CASCADE,
     position     INTEGER NOT NULL DEFAULT 0,
-    created_at   TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    updated_at   TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
+    created_at TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, name)
 );
 
@@ -49,15 +49,15 @@ CREATE INDEX IF NOT EXISTS tasks_user_position
     ON tasks (user_id, position);
 
 CREATE TABLE IF NOT EXISTS blueprint_runs (
-    id              TEXT    NOT NULL PRIMARY KEY,
-    blueprint_id TEXT    NOT NULL REFERENCES blueprints(id) ON DELETE CASCADE,
-    user_id      TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id UUID    NOT NULL PRIMARY KEY,
+    blueprint_id UUID    NOT NULL REFERENCES blueprints(id) ON DELETE CASCADE,
+    user_id UUID    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     status       TEXT    NOT NULL,
     inputs       TEXT    NOT NULL DEFAULT '{}',
     result       TEXT,
     error        TEXT,
-    started_at   TEXT    NOT NULL DEFAULT (to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.FF3"Z"')),
-    finished_at  TEXT
+    started_at TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    finished_at TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS blueprint_runs_blueprint

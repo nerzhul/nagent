@@ -214,7 +214,6 @@ pub(crate) mod sqlite {
 }
 
 pub(crate) mod postgres {
-    use chrono::Utc;
     use sqlx::{PgPool, Row};
     use uuid::Uuid;
 
@@ -234,16 +233,15 @@ pub(crate) mod postgres {
         pub async fn insert(&self, record: NewPasskeyRecord) -> Result<Uuid, Error> {
             let res = sqlx::query(
                 "INSERT INTO passkeys (id, user_id, credential_id, public_key, counter, transports, aaguid, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())",
             )
-            .bind(record.id.to_string())
-            .bind(record.user_id.to_string())
+            .bind(record.id)
+            .bind(record.user_id)
             .bind(&record.credential_id)
             .bind(&record.public_key)
             .bind(record.counter as i64)
             .bind(&record.transports)
             .bind(record.aaguid.as_deref())
-            .bind(Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await;
             match res {
@@ -260,7 +258,7 @@ pub(crate) mod postgres {
             credential_id: &[u8],
         ) -> Result<Option<PasskeyRecord>, Error> {
             let row = sqlx::query(
-                "SELECT id::text AS id, user_id::text AS user_id, credential_id, public_key, \
+                "SELECT id, user_id, credential_id, public_key, \
                         counter, transports \
                  FROM passkeys WHERE credential_id = $1",
             )
@@ -269,9 +267,8 @@ pub(crate) mod postgres {
             .await?;
             let Some(r) = row else { return Ok(None) };
             Ok(Some(PasskeyRecord {
-                id: Uuid::parse_str(&r.try_get::<String, _>("id")?).expect("DB UUID must parse"),
-                user_id: Uuid::parse_str(&r.try_get::<String, _>("user_id")?)
-                    .expect("DB UUID must parse"),
+                id: r.try_get::<Uuid, _>("id")?,
+                user_id: r.try_get::<Uuid, _>("user_id")?,
                 credential_id: r.try_get("credential_id")?,
                 public_key: r.try_get("public_key")?,
                 counter: r.try_get::<i64, _>("counter")? as u32,
@@ -280,10 +277,9 @@ pub(crate) mod postgres {
         }
 
         pub async fn bump_counter(&self, passkey_id: Uuid, new_counter: u32) -> Result<(), Error> {
-            sqlx::query("UPDATE passkeys SET counter = $1, last_used_at = $2 WHERE id = $3")
+            sqlx::query("UPDATE passkeys SET counter = $1, last_used_at = NOW() WHERE id = $2")
                 .bind(new_counter as i64)
-                .bind(Utc::now().to_rfc3339())
-                .bind(passkey_id.to_string())
+                .bind(passkey_id)
                 .execute(&self.pool)
                 .await?;
             Ok(())
@@ -291,19 +287,17 @@ pub(crate) mod postgres {
 
         pub async fn list_for_user(&self, user_id: Uuid) -> Result<Vec<PasskeyRecord>, Error> {
             let rows = sqlx::query(
-                "SELECT id, user_id::text AS user_id, credential_id, public_key, counter, transports \
+                "SELECT id, user_id, credential_id, public_key, counter, transports \
                  FROM passkeys WHERE user_id = $1 ORDER BY created_at ASC",
             )
-            .bind(user_id.to_string())
+            .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter()
                 .map(|r| {
                     Ok(PasskeyRecord {
-                        id: Uuid::parse_str(&r.try_get::<String, _>("id")?)
-                            .expect("DB UUID must parse"),
-                        user_id: Uuid::parse_str(&r.try_get::<String, _>("user_id")?)
-                            .expect("DB UUID must parse"),
+                        id: r.try_get::<Uuid, _>("id")?,
+                        user_id: r.try_get::<Uuid, _>("user_id")?,
                         credential_id: r.try_get("credential_id")?,
                         public_key: r.try_get("public_key")?,
                         counter: r.try_get::<i64, _>("counter")? as u32,
@@ -315,7 +309,7 @@ pub(crate) mod postgres {
 
         pub async fn delete_for_user(&self, user_id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM passkeys WHERE user_id = $1")
-                .bind(user_id.to_string())
+                .bind(user_id)
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())
