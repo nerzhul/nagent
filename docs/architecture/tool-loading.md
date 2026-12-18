@@ -117,6 +117,7 @@ sequenceDiagram
         S-->>L: hits: name + description + full JSON schema
         L->>D: add every returned hit name (callable next round)
       else known agent
+        L->>L: validate_agent_args(args, parameters_schema())<br/>(plan P1-7: invalid args → recoverable tool error,<br/>invalid_args debug event, never dispatched)
         R-->>L: JSON result → role: "tool" message
         L->>D: add the agent name
       else unknown name
@@ -173,8 +174,9 @@ a hit returned by `search_tools` is callable on the very next round.
 | --- | --- | --- |
 | Anti search-loop | `tool_loop.rs`, `MAX_CONSECUTIVE_SEARCH_ROUNDS = 3` | After 3 consecutive rounds whose only calls are `search_tools`: each further search gets a synthetic `[stop]` tool result ("call one of the returned tools by its exact name or answer"), **and** `search_tools` is removed from the outgoing `tools=[]` (including the carried-over array) so constrained-decoding backends cannot emit it |
 | Runaway cap | `[llm].llm_max_tool_rounds` (default 64) | Hard SSE error `agent loop exceeded` + `[DONE]` |
+| Argument schema validation (plan P1-7) | `args_validation.rs::validate_agent_args`, called by every production dispatch path before confirmation / approval / `invoke` | Malformed JSON, non-object top level and schema mismatches become a bounded, redacted tool error (`invalid_args` debug event); invalid arguments never reach `requires_confirmation`, the pending-approval store or the agent. Read-only: no coercion, no default insertion, no unknown-key stripping; external `$ref`s fail closed (offline mode) |
 | Unknown tool name | `tool_loop.rs::suggest_similar_tool_names` | Suffix match (`mcp_<server>_<tool>`), then substring, ≤3 suggestions; with no match the error says do-not-retry / the tool may belong to an unregistered MCP server |
-| Gated tools | `permission.rs`, plan 1791834996882 | `NeedsConfirmation` → `PendingApproval` + `round_paused`; the round halts until the user clicks Approve / Always / Deny (`[APPROVE:…]` sentinels on the next message) |
+| Gated tools | `permission.rs`, plan 1791834996882 | `NeedsConfirmation` → `PendingApproval` + `round_paused`; the round halts until the user clicks Approve / Always / Deny (`[APPROVE:…]` sentinels on the next message). Parked args are revalidated immediately before the approved `invoke` |
 
 ## 6. The `search_tools` meta-agent contract
 
@@ -245,6 +247,7 @@ Full LLM-side knobs: [`../llm-configuration.md`](../llm-configuration.md).
 | Concern | File |
 | --- | --- |
 | Agent trait + registry + descriptors | `crates/nagent-agents/src/agents.rs` |
+| Central argument schema validation (P1-7) | `crates/nagent-agents/src/args_validation.rs` |
 | BM25 router | `crates/nagent-agents/src/tools_router.rs` |
 | BM25 ranker (shared) | `crates/nagent-support/src/bm25.rs` |
 | `search_tools` meta-agent | `crates/nagent-agents/src/agents/tool_search.rs` |
@@ -287,6 +290,7 @@ only, `null` for request scope), plus event-specific fields.
 | `tool_result` | `tool_loop.rs`, per dispatch | `id`, `name`, `ok`, `duration_ms`, redacted `result` |
 | `search_tools` | `tool_loop.rs` | `query`, `top_k`, `hits` (names), `blocked` (true when the `[stop]` guard answered instead) |
 | `unknown_agent` | `tool_loop.rs` | `name`, `suggestions`, `result` |
+| `invalid_args` | `tool_loop.rs` (plan P1-7) | `id`, `name`, `summary` — the bounded, redacted validator message only; never raw argument values, model-supplied key names or schema dumps |
 | `guard` | `tool_loop.rs` | `kind` (`search_tools_hard_block`), `search_only_streak` |
 | `approval_pause` | `tool_loop.rs` | `id`, `name`, `reason` |
 | `request_end` | both | `outcome` (`complete` / `max_rounds_exceeded` / `upstream_connect_error` / `upstream_http_error` / `upstream_read_error` / `paused_for_approval`), plus `tool_rounds` / `status` / `error` when relevant |

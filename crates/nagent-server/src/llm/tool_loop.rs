@@ -482,6 +482,10 @@ enum ImmediateDebug {
     /// A stale / unknown tool name — the suggestions sent back to the
     /// model so it can self-correct.
     UnknownAgent { suggestions: Vec<String> },
+    /// Argument validation failed before dispatch (plan P1-7). The
+    /// summary is the bounded, redacted message sent back to the
+    /// model — no raw argument values or schema dumps (AGENTS.md §6).
+    InvalidArgs { summary: String },
 }
 
 /// Bundled inputs for [`run_tool_loop`]. The tool loop used to take ~29
@@ -1659,7 +1663,29 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 ))))
                 .await;
 
-            let args_value: Value = serde_json::from_str(&tc.arguments).unwrap_or(Value::Null);
+            // Plan P1-7 step 1: malformed JSON is an argument error,
+            // never silently converted to `Value::Null` (which would
+            // dispatch `null` to the agent). The serde error text can
+            // echo model-supplied fragments, so the refusal carries a
+            // fixed message (AGENTS.md §6).
+            let args_value: Value = match serde_json::from_str(&tc.arguments) {
+                Ok(v) => v,
+                Err(_) => {
+                    let summary = "malformed JSON arguments".to_string();
+                    calls.push(RoundCall {
+                        id: tc.id.clone(),
+                        kind: RoundCallKind::Immediate {
+                            name: name.clone(),
+                            payload: "[error] tool arguments are not valid JSON — send a single \
+                                      JSON object matching the tool's parameters"
+                                .to_string(),
+                            debug: Some(ImmediateDebug::InvalidArgs { summary }),
+                        },
+                        handle: None,
+                    });
+                    continue;
+                }
+            };
 
             // one `tool_dispatch` event per call the
             // LLM emitted (arguments redacted + truncated by the sink).
@@ -1720,6 +1746,28 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
             // two-step pattern is gone.
             let ctx = build_round_ctx();
 
+            let agent = agents.get(&name);
+
+            // Plan P1-7: central schema validation runs before any
+            // permission override, `requires_confirmation` or dispatch
+            // — invalid arguments never reach the confirmation logic,
+            // the approval store or `Agent::invoke`.
+            if let Some(agent) = &agent
+                && let Err(e) = nagent_agents::validate_agent_args(agent.as_ref(), &args_value)
+            {
+                let summary = e.to_string();
+                calls.push(RoundCall {
+                    id: tc.id.clone(),
+                    kind: RoundCallKind::Immediate {
+                        name: name.clone(),
+                        payload: format!("[error] {summary}"),
+                        debug: Some(ImmediateDebug::InvalidArgs { summary }),
+                    },
+                    handle: None,
+                });
+                continue;
+            }
+
             // Session-wide override short-circuit: if the user
             // clicked "Toujours pour cette session" earlier in the
             // session for this tool, skip `requires_confirmation`
@@ -1745,7 +1793,6 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 .map(|sid| permission_store.has_override(sid, &name))
                 .unwrap_or(false);
             let permanent_override = permanent_grants.contains(&name);
-            let agent = agents.get(&name);
             let (allows_session, allows_permanent) = match &agent {
                 Some(a) => (a.allow_session_override(), a.allow_permanent_override()),
                 None => (true, true),
@@ -1893,9 +1940,9 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     payload,
                     debug,
                 } => {
-                    // the debug events of the two
-                    // immediate-error paths (search-loop block, stale
-                    // name), emitted alongside the result frame.
+                    // the debug events of the immediate-error paths
+                    // (search-loop block, stale name, invalid args),
+                    // emitted alongside the result frame.
                     match debug {
                         Some(ImmediateDebug::SearchBlocked { query, top_k }) => {
                             if let Some(dbg) = &tool_debug_log {
@@ -1930,6 +1977,21 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                                         ("name", json!(name)),
                                         ("suggestions", json!(suggestions)),
                                         ("result", json!(payload)),
+                                    ]),
+                                );
+                            }
+                        }
+                        Some(ImmediateDebug::InvalidArgs { summary }) => {
+                            if let Some(dbg) = &tool_debug_log {
+                                dbg.event(
+                                    chat_session_id,
+                                    user_id,
+                                    Some(tool_round),
+                                    "invalid_args",
+                                    dbg_obj(vec![
+                                        ("id", json!(&call.id)),
+                                        ("name", json!(name)),
+                                        ("summary", json!(summary)),
                                     ]),
                                 );
                             }
@@ -2267,19 +2329,32 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 let services = nagent_agents::ServiceRegistry::empty().into_arc();
                 let mut vctx = UserContext::for_tests(user_id, services);
                 vctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
-                match exec.invoke(&vctx, json!({ "argv": argv })).await {
-                    Ok(payload) => {
-                        let observation = format_verify_observation(&payload, vc, &llm_cfg);
-                        messages.push(json!({
-                            "role": "user",
-                            "content": observation,
-                        }));
-                    }
-                    Err(e) => {
-                        warn!(
-                            error = %e,
-                            "tool loop: post-write verify hook skipped (command refused or failed)"
-                        );
+                let verify_args = json!({ "argv": argv });
+                // Plan P1-7: the constructed arguments go through the
+                // same central validator as model-supplied ones — the
+                // argv comes from operator config, so a mismatch means
+                // a schema/config drift; log and skip, never fail the
+                // turn.
+                if let Err(e) = nagent_agents::validate_agent_args(exec.as_ref(), &verify_args) {
+                    warn!(
+                        error = %e,
+                        "tool loop: post-write verify hook skipped (constructed arguments invalid)"
+                    );
+                } else {
+                    match exec.invoke(&vctx, verify_args).await {
+                        Ok(payload) => {
+                            let observation = format_verify_observation(&payload, vc, &llm_cfg);
+                            messages.push(json!({
+                                "role": "user",
+                                "content": observation,
+                            }));
+                        }
+                        Err(e) => {
+                            warn!(
+                                error = %e,
+                                "tool loop: post-write verify hook skipped (command refused or failed)"
+                            );
+                        }
                     }
                 }
             }

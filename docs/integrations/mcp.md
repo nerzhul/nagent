@@ -32,6 +32,17 @@ prefix, so a remote tool named `web_fetch` registers as
 `web_fetch`. Each `tools/call` is bounded by a per-call timeout and
 an output byte cap.
 
+The remote `inputSchema` passes through verbatim as the agent's
+`parameters_schema()`, which makes it the server-side enforcement
+contract too: the central argument validator (plan P1-7) checks the
+LLM-supplied arguments against it BEFORE `McpToolAgent::invoke` —
+under `additionalProperties: false` an undeclared key is rejected
+with a recoverable tool error (not silently dropped), and a scalar
+supplied for an object schema is rejected (not converted to `{}`).
+A remote schema that cannot compile or carries an external `$ref`
+fails closed (validation runs offline; local `#/$defs/…` references
+only).
+
 ## Two registration levels
 
 ### Operator level — `[agents.mcp].servers[]` (shared, trusted)
@@ -222,12 +233,17 @@ instead.
   error: … data must NOT have additional property 'query'` — the LLM
   hallucinated an argument the remote `inputSchema` does not declare,
   and a strict server (`additionalProperties: false`, e.g. pydantic
-  `extra="forbid"`) rejects the whole call. Fixed client-side:
-  `McpToolAgent::invoke` now filters the arguments against the
-  remote schema before forwarding (`sanitize_args` — drops undeclared
-  properties, recurses into nested objects/arrays, keeps keys when
-  the schema explicitly allows extras), so the call goes through
-  with the declared fields only.
+  `extra="forbid"`) rejects the whole call. Since plan P1-7 the call
+  never reaches the strict server with such an argument: the central
+  argument validator enforces the remote `inputSchema` (projected
+  verbatim as the agent's `parameters schema`) BEFORE dispatch, so an
+  undeclared key under `additionalProperties: false` is rejected
+  client-side with a recoverable tool error naming the failed keyword
+  (never the model-supplied key or value), and the model corrects the
+  call on the next round. `sanitize_args` remains inside
+  `McpToolAgent::invoke` as a defense-in-depth fallback for remote
+  servers whose implementation is stricter than their advertised
+  schema; it only receives arguments that passed central validation.
 - `unknown agent: `mcp_shortcut_list_stories`` **after a restart** —
   fixed: per-user servers are now re-registered at boot from the
   `mcp_servers` table (enabled rows only), so their `mcp_<name>_*`

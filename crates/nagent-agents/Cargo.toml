@@ -126,6 +126,11 @@ nagent-shortcut = { path = "../nagent-shortcut" }
 nagent-github = { path = "../nagent-github" }
 async-trait = { workspace = true }
 dashmap = { workspace = true }
+# Central tool-argument JSON Schema validation (plan P1-7).
+# `default-features = false` drops the HTTP/file reference
+# resolvers at compile time: an external `$ref` in a schema fails
+# closed instead of triggering network I/O from a validation path.
+jsonschema = { version = "0.66", default-features = false }
 serde = { workspace = true }
 serde_json = "1"
 thiserror = { workspace = true }

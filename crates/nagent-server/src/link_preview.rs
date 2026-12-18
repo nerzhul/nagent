@@ -69,20 +69,25 @@ pub async fn link_preview_handler(
         Some(r) => UserContext::new(user.id, services.0.clone(), r),
         None => UserContext::for_tests(user.id, services.0.clone()),
     };
-    let result = agent
-        .invoke(&ctx, json!({ "url": url }))
-        .await
-        .map_err(|e| match e {
-            AgentError::InvalidArguments(msg) => AuthError::BadRequest(msg),
-            AgentError::SandboxDenied(_) => AuthError::Forbidden,
-            AgentError::Upstream { status, .. } => {
-                AuthError::BadGateway(format!("link preview upstream status {status}"))
-            }
-            AgentError::RateLimited { hint } => {
-                AuthError::BadGateway(format!("link preview rate limited: {hint}"))
-            }
-            other => AuthError::BadGateway(other.to_string()),
-        })?;
+    // Plan P1-7: validate the constructed arguments before the fixed
+    // in-process invoke — the URL hygiene above stays as defense in
+    // depth; the schema check is the central gate every other dispatch
+    // path shares.
+    let args = json!({ "url": url });
+    if let Err(e) = crate::agents::validate_agent_args(agent.as_ref(), &args) {
+        return Err(AuthError::BadRequest(e.to_string()));
+    }
+    let result = agent.invoke(&ctx, args).await.map_err(|e| match e {
+        AgentError::InvalidArguments(msg) => AuthError::BadRequest(msg),
+        AgentError::SandboxDenied(_) => AuthError::Forbidden,
+        AgentError::Upstream { status, .. } => {
+            AuthError::BadGateway(format!("link preview upstream status {status}"))
+        }
+        AgentError::RateLimited { hint } => {
+            AuthError::BadGateway(format!("link preview rate limited: {hint}"))
+        }
+        other => AuthError::BadGateway(other.to_string()),
+    })?;
     let preview: Value = serde_json::from_str(&result)
         .map_err(|e| AuthError::BadGateway(format!("preview decode: {e}")))?;
     Ok((StatusCode::OK, Json(preview)).into_response())

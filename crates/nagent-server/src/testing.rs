@@ -294,6 +294,16 @@ impl AppStateBuilder {
             let timer_source = reminders
                 .clone()
                 .map(|r| Arc::new(r) as Arc<dyn nagent_agents::agents::TimerSource>);
+            // Mirror `app.rs`: the debug log is on iff a path is
+            // configured; an open failure degrades to `None`.
+            let tool_debug_log = self.config.llm.tool_debug_log_path.as_ref().and_then(|p| {
+                crate::llm::debug_log::ToolDebugLog::new(
+                    std::path::Path::new(p),
+                    self.config.llm.tool_debug_max_field_bytes,
+                )
+                .ok()
+                .map(Arc::new)
+            });
             LlmState {
                 client,
                 rate_limiter: llm_limiter.clone(),
@@ -314,7 +324,7 @@ impl AppStateBuilder {
                 // call directly).
                 todo_store,
                 tools_router: self.tools_router,
-                tool_debug_log: None,
+                tool_debug_log,
                 compact_requests: Default::default(),
             }
         });

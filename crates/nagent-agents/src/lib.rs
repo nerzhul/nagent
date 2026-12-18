@@ -8,6 +8,9 @@
 //!   and per-session document access (via [`DocumentSource`]) so the
 //!   crate has zero dependency on `nagent-server`, `sqlx`, or the
 //!   credentials / documents internals.
+//! - [`args_validation`] — the shared read-only JSON Schema validator
+//!   every production dispatch path runs before confirmation,
+//!   approval creation or `invoke` (plan P1-7).
 //! - [`config`] — plain per-agent `*Config` structs (default +
 //!   plain fields). TOML / env parsing stays in `nagent-server`'s
 //!   `Config` layer because that is where the toml-mirror structs
@@ -21,6 +24,10 @@
 //!   the SSRF policy without depending on this crate.
 
 pub mod agents;
+/// Central read-only JSON Schema validation for tool arguments
+/// (plan P1-7) — the single gate every production dispatch path runs
+/// before confirmation / approval / `invoke`.
+pub mod args_validation;
 #[cfg(feature = "caldav-agent")]
 pub mod caldav_service;
 pub mod config;
@@ -54,6 +61,7 @@ pub use agents::{
     DocumentReadRequest, DocumentShape, DocumentSource, PageRange, SecretSink, SecretSource,
     SubtaskLlmSource, UserContext,
 };
+pub use args_validation::validate_agent_args;
 pub use config::{
     ALLOWABLE_GIT_WRITE_VERBS, AgentConfigs, CalDavAgentConfig, CalculateAgentConfig,
     DEV_LOOP_ALLOWED_COMMANDS, DateTimeAgentConfig, DictionaryAgentConfig, EmailAgentConfig,

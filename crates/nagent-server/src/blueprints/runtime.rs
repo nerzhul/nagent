@@ -1033,6 +1033,12 @@ impl ServerRuntime {
     /// graph validator already restricts node types to known
     /// descriptors, but the run re-checks the allowlist so a stale or
     /// hand-edited graph row cannot reach a non-allowlisted agent.
+    ///
+    /// Plan P1-7: the call arguments are schema-validated here —
+    /// `resolve_tool_agent` is the single choke point for both
+    /// `tool_preview` and `run_tool`, so an invalid call fails before
+    /// an approval row is created and is validated again before
+    /// execution.
     async fn resolve_tool_agent(
         &self,
         call: &nagent_blueprints::ToolCall,
@@ -1044,9 +1050,14 @@ impl ServerRuntime {
                 call.agent
             )));
         }
-        self.agents
+        let agent = self
+            .agents
             .get(&call.agent)
-            .ok_or_else(|| RuntimeError::Failed(format!("unknown agent `{}`", call.agent)))
+            .ok_or_else(|| RuntimeError::Failed(format!("unknown agent `{}`", call.agent)))?;
+        if let Err(e) = nagent_agents::validate_agent_args(agent.as_ref(), &call.args) {
+            return Err(RuntimeError::Failed(e.to_string()));
+        }
+        Ok(agent)
     }
 
     /// Per-run `UserContext` — same wiring the chat tool loop uses:

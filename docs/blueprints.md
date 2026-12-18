@@ -82,11 +82,25 @@ add them explicitly when a blueprint needs them.
 Config: `args` — a JSON object whose **string leaves** may contain
 `{{port}}` placeholders, rendered against the node's incoming edges
 exactly like an `llm.prompt` template (non-string leaves pass through, so
-`"argv": ["cargo", "test"]` stays structural). `on_error` works as on
+`"argv": ["cargo", "test"]` stays structural). A missing or null `args`
+config means "call with no arguments": the engine hands the runtime an
+empty object. `on_error` works as on
 `llm.prompt`. The node's output text is the agent's JSON result, capped
 by `max_node_output_bytes`, and is treated as **untrusted** downstream:
 when it feeds an `llm.prompt` template it is wrapped in the same
 `<untrusted_input>…</untrusted_input>` fence as `input.*` fetches.
+
+**Argument validation (plan P1-7).** The rendered `args` are validated
+against the agent's `parameters_schema()` by the shared central validator
+before the confirmation ladder runs — an invalid call fails the node with
+the validator's bounded, redacted summary (tool name + safe field paths /
+failed keywords, never raw values) instead of parking an approval or
+invoking the agent. `resolve_tool_agent` is the single choke point for
+both `tool_preview` and `run_tool`, so an invalid call fails before a
+`pending_approvals` row is created and is validated again before
+execution. The same gate protects the `input.*` providers
+(`blueprints/inputs.rs`): the arguments they build from the node config /
+task params are schema-checked before the delegated agent runs.
 
 Editor UX: `GET /api/blueprints/meta/node-types` exposes each
 `tool.<agent>` descriptor with a `schema` field (the agent's

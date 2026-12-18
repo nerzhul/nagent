@@ -62,6 +62,13 @@ async fn invoke_agent(
             "agent `{agent_name}` is not registered on this server (its feature is disabled)"
         ))
     })?;
+    // Plan P1-7: the provider arguments are built from the task
+    // params / node config — validate them before the agent runs so a
+    // malformed param row fails as a node error instead of reaching
+    // `invoke`.
+    if let Err(e) = nagent_agents::validate_agent_args(agent.as_ref(), &args) {
+        return Err(RuntimeError::Failed(format!("{agent_name}: {e}")));
+    }
     let uctx = rt.user_ctx(ctx);
     // Agent errors are already redacted by the agents themselves
     // (AGENTS.md §6); prepend the agent name for debuggability.

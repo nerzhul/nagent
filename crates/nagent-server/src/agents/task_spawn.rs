@@ -184,6 +184,11 @@ impl TaskSpawnAgent {
             Ok(v) => v,
             Err(e) => return format!("[error] invalid arguments for `{name}`: {e}"),
         };
+        // Plan P1-7: validate the nested arguments before any
+        // confirmation check or dispatch.
+        if let Err(e) = crate::agents::validate_agent_args(agent.as_ref(), &args) {
+            return format!("[error] {e}");
+        }
         // Per-call policy: read-only agents may still gate on their
         // arguments (e.g. `web_fetch`'s host allowlist). A subtask can
         // never request approval — the parent turn is blocked on this

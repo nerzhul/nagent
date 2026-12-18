@@ -2330,6 +2330,158 @@ async fn gated_tool_node_denied_fails_run() {
     assert!(run["error"].as_str().unwrap().contains("denied"), "{run}");
 }
 
+/// Plan P1-7: invalid tool arguments fail in `resolve_tool_agent` —
+/// before a pending-approval row is created — and the run fails with
+/// the validator's safe summary. Valid calls are unaffected (covered
+/// by `gated_tool_node_parks_then_approve_completes_run`).
+#[tokio::test]
+async fn invalid_tool_args_fail_before_approval_creation() {
+    let (h, _store, _user) = boot_tool("bp_tool_invalid", true).await;
+    // Same shape as `tool_graph()`, but the tool node omits the
+    // required `text` argument.
+    let graph = serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "t1", "type": "input.text", "name": "input", "position": {"x":0,"y":0},
+              "config": { "text": "hello" } },
+            { "id": "tool1", "type": "tool.stub_echo", "name": "call", "position": {"x":300,"y":0},
+              "config": { "args": { "count": 5 } } },
+            { "id": "o1", "type": "output.text", "name": "out", "position": {"x":600,"y":0},
+              "config": {} }
+        ],
+        "edges": [
+            { "id": "e1", "from": "t1", "from_port": "out", "to": "tool1", "to_port": "input" },
+            { "id": "e2", "from": "tool1", "from_port": "out", "to": "o1", "to_port": "in" }
+        ]
+    });
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("invalid_args", graph)),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let run_id = fire_run(&h, "invalid_args").await;
+    let run = wait_run_finished(&h, "invalid_args", &run_id).await;
+    assert_eq!(run["status"], "failed", "{run}");
+    let err = run["error"].as_str().unwrap_or_default();
+    assert!(
+        err.contains("required"),
+        "the run must fail with the validator's safe summary: {err}"
+    );
+
+    // The run failed before any pending-approval row was created.
+    let (status, body) = call(
+        &h,
+        "GET",
+        &format!("/api/blueprints/invalid_args/runs/{run_id}/approvals"),
+        None,
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body["data"].as_array().unwrap().is_empty(),
+        "no approval row may exist for an invalid tool call: {body}"
+    );
+}
+
+/// Plan P1-7: the `input.*` providers validate the arguments they
+/// build from the node config against the target agent's schema
+/// before invoking it — a drifted schema fails the node without ever
+/// reaching the provider agent.
+#[tokio::test]
+async fn invalid_input_provider_args_never_reach_the_agent() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Drifted stand-in for `email_list_inbox`: it requires a
+    /// `channel` argument the `input.email_inbox` provider never
+    /// builds (the provider builds `folder` / `limit` / `since`), so
+    /// the provider's args can only fail this schema.
+    struct StubEmailInbox {
+        invoke_count: std::sync::Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl nagent_server::agents::Agent for StubEmailInbox {
+        fn name(&self) -> &str {
+            "email_list_inbox"
+        }
+        fn description(&self) -> &str {
+            "stub: drifted input provider target"
+        }
+        fn parameters_schema(&self) -> serde_json::Value {
+            serde_json::json!({
+                "type": "object",
+                "properties": {},
+                "required": ["channel"],
+                "additionalProperties": false,
+            })
+        }
+        async fn invoke(
+            &self,
+            _ctx: &nagent_server::agents::UserContext,
+            _args: serde_json::Value,
+        ) -> Result<String, nagent_server::agents::AgentError> {
+            self.invoke_count.fetch_add(1, Ordering::SeqCst);
+            Ok("{}".into())
+        }
+        fn requires_confirmation(
+            &self,
+            _ctx: &nagent_server::agents::UserContext,
+            _args: &serde_json::Value,
+        ) -> nagent_server::agents::ConfirmationDecision {
+            nagent_server::agents::ConfirmationDecision::Allow
+        }
+    }
+
+    let invoke_count = std::sync::Arc::new(AtomicUsize::new(0));
+    let mut registry = nagent_server::agents::AgentRegistry::empty();
+    registry.push_agent(StubEmailInbox {
+        invoke_count: std::sync::Arc::clone(&invoke_count),
+    });
+    let (h, _store, _user) = boot_ex("bp_input_invalid", Some((registry, vec![]))).await;
+
+    let graph = serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "in", "type": "input.email_inbox", "name": "inbox", "position": {"x":0,"y":0},
+              "config": {} },
+            { "id": "o1", "type": "output.text", "name": "out", "position": {"x":300,"y":0},
+              "config": {} }
+        ],
+        "edges": [
+            { "id": "e1", "from": "in", "from_port": "out", "to": "o1", "to_port": "in" }
+        ]
+    });
+    let (status, body) = call(
+        &h,
+        "POST",
+        "/api/blueprints",
+        Some(bp_body("input_invalid", graph)),
+        Some(&h.bearer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let run_id = fire_run(&h, "input_invalid").await;
+    let run = wait_run_finished(&h, "input_invalid", &run_id).await;
+    assert_eq!(run["status"], "failed", "{run}");
+    let err = run["error"].as_str().unwrap_or_default();
+    assert!(
+        err.contains("invalid arguments") || err.contains("required"),
+        "the node must fail with the validator's safe summary: {err}"
+    );
+    assert_eq!(
+        invoke_count.load(Ordering::SeqCst),
+        0,
+        "the provider agent must never be invoked with schema-invalid args"
+    );
+}
+
 #[tokio::test]
 async fn tool_node_not_allowlisted_is_rejected_at_save() {
     let (h, _store, _user) = boot_ex(

@@ -545,3 +545,240 @@ async fn task_spawn_model_arg_runs_the_nested_loop_on_the_requested_model() {
         "the fenced report records the effective model: {t2msgs:?}"
     );
 }
+
+/// Mock upstream whose NESTED loop issues a tool call with arguments
+/// that violate the tool's schema (missing required `path`). The
+/// nested loop must answer with the validator's tool error instead of
+/// dispatching, then finish with the final report.
+async fn spawn_upstream_invalid_nested_call() -> (String, Arc<Mutex<Vec<Value>>>) {
+    let captured: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured_inner = Arc::clone(&captured);
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |_headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+            let captured = Arc::clone(&captured_inner);
+            async move {
+                let parsed: Value =
+                    serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+                captured.lock().await.push(parsed.clone());
+                let streaming = parsed
+                    .get("stream")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if !streaming {
+                    let n = captured
+                        .lock()
+                        .await
+                        .iter()
+                        .filter(|v| v.get("stream").and_then(Value::as_bool) == Some(false))
+                        .count();
+                    let body = if n == 1 {
+                        // Nested round 0: the subtask model hallucinates
+                        // a `local_read_file` call WITHOUT the required
+                        // `path` argument.
+                        json!({
+                            "id": "sub",
+                            "object": "chat.completion",
+                            "choices": [{
+                                "index": 0,
+                                "message": {
+                                    "role": "assistant",
+                                    "content": "",
+                                    "tool_calls": [{
+                                        "id": "call_nested_bad",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "local_read_file",
+                                            "arguments": "{}"
+                                        }
+                                    }]
+                                },
+                                "finish_reason": "tool_calls"
+                            }]
+                        })
+                    } else {
+                        // Nested round 1+: the subtask recovers and
+                        // reports.
+                        json!({
+                            "id": "sub",
+                            "object": "chat.completion",
+                            "choices": [{
+                                "index": 0,
+                                "message": { "role": "assistant", "content": REPORT },
+                                "finish_reason": "stop"
+                            }]
+                        })
+                    };
+                    return (
+                        StatusCode::OK,
+                        [(
+                            header::CONTENT_TYPE,
+                            HeaderValue::from_static("application/json"),
+                        )],
+                        body.to_string(),
+                    );
+                }
+                let n = captured
+                    .lock()
+                    .await
+                    .iter()
+                    .filter(|v| v.get("stream").and_then(Value::as_bool) == Some(true))
+                    .count();
+                let sse = if n == 1 {
+                    let call = json!({
+                        "id": "1",
+                        "object": "chat.completion.chunk",
+                        "choices": [{
+                            "index": 0,
+                            "delta": {
+                                "tool_calls": [{
+                                    "index": 0,
+                                    "id": "call_ts1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "task_spawn",
+                                        "arguments": format!("{{\"task\":\"{TASK}\"}}")
+                                    }
+                                }]
+                            },
+                            "finish_reason": null,
+                        }]
+                    });
+                    let done = json!({
+                        "id": "1",
+                        "object": "chat.completion.chunk",
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]
+                    });
+                    format!("event: message\ndata: {call}\n\ndata: {done}\n\ndata: [DONE]\n\n")
+                } else {
+                    concat!(
+                        "data: {\"id\":\"2\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"PARENT-CONTINUED\"},\"finish_reason\":null}]}\n\n",
+                        "data: {\"id\":\"2\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: [DONE]\n\n",
+                    )
+                    .to_string()
+                };
+                (
+                    StatusCode::OK,
+                    [(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("text/event-stream"),
+                    )],
+                    sse,
+                )
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), captured)
+}
+
+/// Plan P1-7: invalid arguments inside a nested subtask never reach
+/// confirmation or invocation — the nested loop answers with the
+/// validator's tool error, and the subtask recovers from it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invalid_nested_args_never_reach_confirmation_or_invoke() {
+    let (upstream_url, captured) = spawn_upstream_invalid_nested_call().await;
+    let cfg = Arc::new(make_server_cfg(upstream_url));
+    let registry = shared_registry();
+    let llm_client = LlmClient::new(Arc::new(cfg.llm.clone())).expect("LlmClient::new");
+    let mut builder = app_state();
+    Arc::make_mut(&mut builder.config).llm = cfg.llm.clone();
+    let state = builder.with_llm(llm_client).with_agents(registry).build();
+
+    let app = build_router(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let url = format!("http://{addr}");
+    let sid = Uuid::new_v4();
+    let client = reqwest::Client::new();
+
+    // Turn 1: the spawn parks.
+    let resp1 = client
+        .post(format!("{url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-chat-session-id", sid.to_string())
+        .body(
+            json!({
+                "model": "llama3.1",
+                "stream": true,
+                "messages": [{"role": "user", "content": "check for TODOs"}],
+            })
+            .to_string(),
+        )
+        .send()
+        .await
+        .expect("post turn 1");
+    let body1 = resp1.text().await.expect("turn 1 body");
+    assert!(
+        body1.contains("needs_approval") && body1.contains("round_paused"),
+        "the spawn must park: {body1}"
+    );
+
+    // Turn 2: approve; the nested loop hits the invalid call.
+    let resp2 = client
+        .post(format!("{url}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-chat-session-id", sid.to_string())
+        .body(
+            json!({
+                "model": "llama3.1",
+                "stream": true,
+                "messages": [
+                    {"role": "user", "content": "check for TODOs"},
+                    {"role": "assistant", "content": "",
+                     "tool_calls": [{"id": "call_ts1", "type": "function",
+                                     "function": {"name": "task_spawn",
+                                                  "arguments": format!("{{\"task\":\"{TASK}\"}}")}}]},
+                    {"role": "tool", "tool_call_id": "call_ts1", "name": "task_spawn",
+                     "content": "turn is paused waiting for user approval"},
+                    {"role": "user", "content": "[APPROVE:call_ts1]"},
+                ],
+            })
+            .to_string(),
+        )
+        .send()
+        .await
+        .expect("post turn 2");
+    let body2 = resp2.text().await.expect("turn 2 body");
+    assert!(
+        body2.contains("PARENT-CONTINUED") && body2.contains(REPORT),
+        "the subtask must recover and report: {body2}"
+    );
+
+    let captured = captured.lock().await;
+    // Two nested rounds: the invalid call, then the recovery report.
+    let nested_rounds: Vec<&Value> = captured
+        .iter()
+        .filter(|v| v.get("stream").and_then(Value::as_bool) == Some(false))
+        .collect();
+    assert_eq!(
+        nested_rounds.len(),
+        2,
+        "the nested loop must run twice (invalid call + recovery): {captured:?}"
+    );
+    // The second nested round carries the validator's tool error as
+    // the `local_read_file` result — the tool never ran.
+    let recovery = nested_rounds[1];
+    let msgs = recovery["messages"].as_array().expect("recovery messages");
+    let tool_row = msgs
+        .iter()
+        .find(|m| m["role"] == "tool" && m["tool_call_id"].as_str() == Some("call_nested_bad"))
+        .expect("the nested tool result row must be present");
+    let content = tool_row["content"].as_str().unwrap_or_default();
+    assert!(
+        content.contains("[error]") && content.contains("required"),
+        "the nested tool error must come from the schema validator: {content}"
+    );
+    assert!(
+        !content.contains("do-not-leak"),
+        "no secret leakage in the nested error: {content}"
+    );
+}

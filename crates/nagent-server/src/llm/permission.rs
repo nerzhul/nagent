@@ -919,6 +919,21 @@ pub(crate) async fn run_permission_intercept(
                     return Some((new_body, frames));
                 }
             };
+            // Plan P1-7: revalidate the parked arguments immediately
+            // before the approved invoke — a validation from park time
+            // must not be trusted across the approval boundary (the
+            // args may have been tampered with, or the agent's schema
+            // may have drifted since the card was shown).
+            if let Err(e) = nagent_agents::validate_agent_args(agent.as_ref(), &pending.args) {
+                splice_tool_result(
+                    new_messages,
+                    &tool_call_id,
+                    None,
+                    json!(format!("[error] {e}")),
+                );
+                ensure_servable_tail(new_messages);
+                return Some((new_body, frames));
+            }
             let args_str = serde_json::to_string(&pending.args).unwrap_or_else(|_| "{}".into());
             frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_call_event(
                 &tool_call_id,

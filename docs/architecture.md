@@ -883,15 +883,21 @@ registered at **two levels** (plan 1796030114001):
   even when the remote description does not mention the server.
   When the LLM calls an unregistered name (e.g. a stale
   `shortcut_list_stories` from before the MCP switch), the tool
-  loop's `unknown agent` reply lists up to 3 similar registered
-  names (`mcp_shortcut_list_stories`, …) so the model can
-  self-correct on the next round. Before forwarding a call, the
-  agent filters the LLM-supplied arguments against the remote
-  `inputSchema` (`sanitize_args` in `agents/mcp/agent.rs`): undeclared
-  properties are dropped (recursively into nested objects/arrays)
-  unless the schema allows extras, so a strict server
-  (`additionalProperties: false`, e.g. Shortcut's) does not reject
-  the whole call on a hallucinated field. Name collisions are fail-safe:
+   loop's `unknown agent` reply lists up to 3 similar registered
+   names (`mcp_shortcut_list_stories`, …) so the model can
+   self-correct on the next round. The remote `inputSchema` is
+   projected verbatim as the agent's `parameters_schema()`, so the
+   central validator (plan P1-7) enforces it before
+   `McpToolAgent::invoke`: against a strict schema
+   (`additionalProperties: false`) an undeclared key is REJECTED
+   with a recoverable tool error — not silently dropped — and a
+   scalar supplied for an object schema is rejected, not converted
+   to `{}`. External `$ref`s in a remote schema fail closed
+   (offline validation, no remote retrieval). `sanitize_args`
+   (`agents/mcp/agent.rs`) is kept as a defense-in-depth fallback
+   for remote servers whose implementation is stricter than their
+   advertised schema; it only ever receives arguments that passed
+   central validation. Name collisions are fail-safe:
   per-user server names whose sanitised slug collides with an
   operator server name or another of the caller's rows are refused
   with 409 at the CRUD layer, and at registration time an agent
@@ -1127,18 +1133,37 @@ For every tool call the LLM emits:
 
 1. Look up the agent by name in `AgentRegistry`. Unknown names
    produce a synthetic tool-result error fed to the LLM so the
-   model can recover, not a 500 to the browser.
-2. Build a `UserContext` for the authenticated user and current chat
-  session. The current implementation creates a new context for
-  each policy check and invocation; credential injection and
-  per-turn history are not yet wired (see §4, Phases 0 and 2).
-3. If `Agent::requires_confirmation(ctx, args)` returns
+   model can recover, not a 500 to the browser. Malformed JSON
+   arguments are a recoverable tool error too — they are never
+   silently converted to `null` and dispatched.
+2. **Schema validation (plan P1-7)** — the parsed arguments are
+   validated against the agent's `parameters_schema()` by the
+   shared read-only validator
+   (`nagent_agents::validate_agent_args`,
+   `nagent-agents/src/args_validation.rs`) BEFORE any permission
+   override, `requires_confirmation`, pending-approval creation or
+   `invoke`. Invalid arguments become a bounded, redacted tool
+   error (tool name + at most three safe field paths / failed
+   keywords + a retry hint — never raw argument values, model-
+   supplied key names or schema dumps, AGENTS.md §6) and are
+   logged as an `invalid_args` debug event. The validator never
+   mutates the arguments: no coercion, no default insertion, no
+   unknown-key stripping. A broken server-side schema (invalid
+   JSON Schema, unresolved external `$ref`) fails closed with
+   `AgentError::AgentFailed` — remote reference retrieval is
+   disabled (`jsonschema` offline mode), local `#/$defs/…`
+   references only.
+3. Build a `UserContext` for the authenticated user and current chat
+   session. The current implementation creates a new context for
+   each policy check and invocation; credential injection and
+   per-turn history are not yet wired (see §4, Phases 0 and 2).
+4. If `Agent::requires_confirmation(ctx, args)` returns
    `NeedsConfirmation { reason }`, emit `role: "tool"` with the
    reason verbatim — the LLM is expected to ask the user in plain
    text, and the next round will see `Allow`.
-4. Otherwise call `Agent::invoke(ctx, args)`, JSON-encode the
+5. Otherwise call `Agent::invoke(ctx, args)`, JSON-encode the
    result, and emit it.
-5. If `Agent::untrusted_output()` is `true`, wrap the
+6. If `Agent::untrusted_output()` is `true`, wrap the
    `role: "tool"` content in an untrusted-input fence before
    sending the next round's request body to the upstream.
 
@@ -1309,7 +1334,17 @@ The detailed wire-level diff lives in plan
 - **Schema validation** — the agent's `parameters_schema()` is the
   only schema the upstream ever gets. There is no client-supplied
   schema for server tools, and the tool loop never builds
-  request bodies on the client's behalf.
+  request bodies on the client's behalf. The same schema is also
+  the server-side enforcement contract: every production dispatch
+  path (chat tool loop, approval replay, nested subtasks, blueprint
+  `tool.*` nodes and `input.*` providers, the fixed link-preview
+  handler, the post-write verify hook) validates the arguments
+  against it first via `nagent_agents::validate_agent_args`
+  (plan P1-7), so malformed or hallucinated arguments never reach
+  confirmation logic, approval storage, side effects or
+  `Agent::invoke`. Parked approvals are revalidated immediately
+  before the approved `invoke` — a validation from park time is
+  never trusted across the approval boundary.
 
 ## Cross-cutting
 

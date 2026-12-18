@@ -289,7 +289,16 @@ impl Engine {
                     .unwrap_or(&node.type_)
                     .to_string();
                 let ports = collect_ports(graph, node, outputs);
-                let args_tpl = node.config.get("args").cloned().unwrap_or(Value::Null);
+                // A missing / null `args` config means "call with no
+                // arguments": the graph validator accepts that shape
+                // at save time and every agent schema is
+                // `{"type": "object"}`, so hand the runtime an empty
+                // object — the central validator (plan P1-7) rejects
+                // non-object arguments.
+                let args_tpl = match node.config.get("args") {
+                    None | Some(Value::Null) => json!({}),
+                    Some(tpl) => tpl.clone(),
+                };
                 let mut args = crate::render::render_args(&args_tpl, &ports)
                     .map_err(|e| RuntimeError::Failed(e.to_string()))?;
                 // Typed edges: an
@@ -974,6 +983,42 @@ mod tests {
                 .any(|e| matches!(e, RunEvent::NodeAwaitingApproval { .. }))
         );
         assert!(matches!(events.first(), Some(RunEvent::RunStarted { .. })));
+    }
+
+    /// Plan P1-7 normalization: a tool node whose `args` config is
+    /// missing (or explicitly null) is called with an EMPTY OBJECT —
+    /// the graph validator accepts that shape at save time and every
+    /// agent schema is `{"type": "object"}`, so the central argument
+    /// validator must never see `Null`.
+    #[tokio::test]
+    async fn tool_node_without_args_config_receives_empty_object() {
+        for (label, config) in [("missing", json!({})), ("null", json!({ "args": null }))] {
+            let g = Graph {
+                version: 1,
+                nodes: vec![
+                    node("t", "tool.demo_tool", config),
+                    node("o", "output.text", json!({})),
+                ],
+                edges: vec![edge("e1", "t", "o", "in")],
+            };
+            let engine = Engine::new(EngineLimits::default());
+            let result = engine
+                .run(
+                    &g,
+                    &HashMap::new(),
+                    &ctx(),
+                    &ToolStubRuntime {
+                        needs_approval: false,
+                    },
+                    &mut |_| {},
+                )
+                .await
+                .unwrap_or_else(|e| panic!("case {label}: {e}"));
+            assert_eq!(
+                result.outputs["t"].text, r#"ran demo_tool with {}"#,
+                "case {label}: the engine must hand the runtime an empty object, never null"
+            );
+        }
     }
 
     #[tokio::test]

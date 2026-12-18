@@ -33,7 +33,7 @@ use std::sync::Arc;
 pub use nagent_agents::{
     Agent, AgentError, AgentRegistry, AgentSummary, ConfirmationDecision, DocumentPayload,
     DocumentReadRequest, DocumentShape, DocumentSource, PageRange, SecretSource, SubtaskLlmSource,
-    UserContext,
+    UserContext, validate_agent_args,
 };
 
 /// Local newtype around [`AgentRegistry`] so we can implement

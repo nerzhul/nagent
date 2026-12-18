@@ -495,15 +495,18 @@ async fn mcp_server_name_collisions_are_rejected() {
 /// Minimal in-process streamable-HTTP MCP server: answers
 /// `initialize`, swallows notifications, and serves one `run` tool
 /// on `tools/list`. Returns the bound address.
-async fn spawn_mock_mcp() -> std::net::SocketAddr {
+async fn spawn_mock_mcp() -> (std::net::SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let call_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let count_inner = Arc::clone(&call_count);
     tokio::spawn(async move {
         loop {
             let Ok((mut sock, _)) = listener.accept().await else {
                 return;
             };
+            let count = Arc::clone(&count_inner);
             tokio::spawn(async move {
                 let mut buf = Vec::new();
                 let mut tmp = [0u8; 4096];
@@ -544,6 +547,9 @@ async fn spawn_mock_mcp() -> std::net::SocketAddr {
                     .unwrap_or("")
                     .to_string();
                 let id = req.get("id").cloned().unwrap_or(serde_json::Value::Null);
+                if method == "tools/call" {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
                 let resp = if method.starts_with("notifications/") {
                     "HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\n\r\n".to_string()
                 } else {
@@ -560,7 +566,23 @@ async fn spawn_mock_mcp() -> std::net::SocketAddr {
                                 "inputSchema": {"type": "object",
                                     "properties": {"code": {"type": "string"}},
                                     "required": ["code"]},
-                            }]
+                            }, {
+                                // Strict schema for the P1-7 central
+                                // rejection test: undeclared keys are
+                                // a validation failure, not something
+                                // to sanitize away.
+                                "name": "strict",
+                                "description": "Strict-input tool (P1-7 guard)",
+                                "inputSchema": {"type": "object",
+                                    "properties": {
+                                        "obj": {"type": "object",
+                                            "properties": {"a": {"type": "integer"}},
+                                            "required": ["a"]},
+                                        "label": {"type": "string", "maxLength": 10},
+                                    },
+                                    "required": ["obj", "label"],
+                                    "additionalProperties": false},
+                            }],
                         }),
                         _ => serde_json::json!({}),
                     };
@@ -576,7 +598,7 @@ async fn spawn_mock_mcp() -> std::net::SocketAddr {
             });
         }
     });
-    addr
+    (addr, call_count)
 }
 
 /// Boot-time re-registration: a per-user row seeded in `mcp_servers`
@@ -594,7 +616,7 @@ async fn per_user_servers_are_reregistered_at_boot() {
         .await
         .unwrap();
 
-    let mock_addr = spawn_mock_mcp().await;
+    let (mock_addr, _calls) = spawn_mock_mcp().await;
     let url = format!("http://{mock_addr}/mcp");
     store
         .for_user(user)
@@ -629,4 +651,99 @@ async fn per_user_servers_are_reregistered_at_boot() {
         "boot re-registration must register mcp_mocksrv_run in the shared registry"
     );
     assert_eq!(agent.unwrap().name(), "mcp_mocksrv_run");
+}
+
+/// Plan P1-7 (MCP decision): central validation runs BEFORE
+/// `McpToolAgent::invoke`, so against a strict remote schema
+/// (`additionalProperties: false`) an undeclared key is REJECTED —
+/// not silently dropped — and a scalar for an object schema is
+/// rejected, not coerced. The mock counts `tools/call` requests: the
+/// rejected shapes never reach it. `sanitize_args` keeps its own unit
+/// tests in `nagent-agents` as the defense-in-depth fallback.
+#[tokio::test]
+async fn mcp_strict_schema_rejects_before_call_tool() {
+    use std::sync::atomic::Ordering;
+
+    let store = temp_store("mcp_strict").await;
+    let user = store
+        .admin()
+        .users
+        .create("strict@example.com", "Strict", "local", Some(b"hash"))
+        .await
+        .unwrap();
+
+    let (mock_addr, calls) = spawn_mock_mcp().await;
+    let url = format!("http://{mock_addr}/mcp");
+    store
+        .for_user(user)
+        .mcp_servers()
+        .create(nagent_db::NewMcpServer {
+            name: "mocksrv".to_string(),
+            url,
+            auth_kind: "none".to_string(),
+            enabled: true,
+            tool_allowlist: "[]".to_string(),
+        })
+        .await
+        .expect("seed row");
+
+    let registry = nagent_agents::AgentRegistry::empty();
+    let cfg = nagent_agents::McpAgentConfig {
+        allow_public: true,
+        allowlist: vec!["*".to_string()],
+        connect_timeout_ms: 2_000,
+        call_timeout_ms: 2_000,
+        ..Default::default()
+    };
+    let state = nagent_server::mcp::build_mcp_state(&registry, &cfg);
+    let key = Arc::new(nagent_server::credentials::key::CredentialsKey::from_bytes(
+        [3u8; 32],
+    ));
+    nagent_server::mcp::register_user_servers_at_boot(&state, &store, &key).await;
+
+    let agent = registry
+        .get("mcp_mocksrv_strict")
+        .expect("boot re-registration must register the strict tool");
+
+    // The remote inputSchema passes through verbatim.
+    let schema = agent.parameters_schema();
+    assert_eq!(schema["additionalProperties"], serde_json::json!(false));
+
+    // Valid arguments pass the central gate.
+    let valid = serde_json::json!({"obj": {"a": 1}, "label": "ok"});
+    assert!(
+        nagent_server::agents::validate_agent_args(agent.as_ref(), &valid).is_ok(),
+        "valid args must pass the central gate"
+    );
+
+    // Undeclared key against `additionalProperties: false`: rejected
+    // (the old MCP behavior silently dropped it inside `invoke`).
+    let extra_key = serde_json::json!({"obj": {"a": 1}, "label": "ok", "query": "x"});
+    let err = nagent_server::agents::validate_agent_args(agent.as_ref(), &extra_key)
+        .expect_err("undeclared keys must be rejected, not dropped");
+    assert!(
+        matches!(err, nagent_server::agents::AgentError::InvalidArguments(_)),
+        "{err:?}"
+    );
+
+    // Scalar supplied for an object schema: rejected, not coerced.
+    let scalar = serde_json::json!({"obj": 5, "label": "ok"});
+    assert!(
+        nagent_server::agents::validate_agent_args(agent.as_ref(), &scalar).is_err(),
+        "a scalar for an object schema must be rejected"
+    );
+
+    // Wrong scalar type on a declared property.
+    let wrong_type = serde_json::json!({"obj": {"a": "one"}, "label": "ok"});
+    assert!(
+        nagent_server::agents::validate_agent_args(agent.as_ref(), &wrong_type).is_err(),
+        "a string where an integer is required must be rejected"
+    );
+
+    // None of the rejected shapes ever reached the remote server.
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "rejected calls must never reach tools/call"
+    );
 }
