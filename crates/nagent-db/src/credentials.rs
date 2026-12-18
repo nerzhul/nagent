@@ -344,6 +344,7 @@ pub(crate) mod sqlite {
 }
 
 pub(crate) mod postgres {
+    use chrono::Utc;
     use sqlx::{PgPool, Postgres, QueryBuilder, Row};
     use uuid::Uuid;
 
@@ -368,6 +369,7 @@ pub(crate) mod postgres {
         ) -> Result<(), Error> {
             let mut tx = self.pool.begin().await?;
             let user_id_str = user_id.to_string();
+            let now = Utc::now().to_rfc3339();
             sqlx::query("DELETE FROM user_credentials WHERE user_id = $1 AND service_id = $2")
                 .bind(&user_id_str)
                 .bind(service_id)
@@ -384,9 +386,7 @@ pub(crate) mod postgres {
                 sqlx::query(
                     "INSERT INTO user_credentials \
                      (id, user_id, service_id, field_key, nonce, ciphertext, created_at, updated_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, \
-                       to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"'), \
-                       to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"'))",
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
                 )
                 .bind(&id)
                 .bind(&user_id_str)
@@ -394,6 +394,8 @@ pub(crate) mod postgres {
                 .bind(field_key)
                 .bind(nonce)
                 .bind(ciphertext)
+                .bind(&now)
+                .bind(&now)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -419,6 +421,7 @@ pub(crate) mod postgres {
         ) -> Result<(), Error> {
             let mut tx = self.pool.begin().await?;
             let user_id_str = user_id.to_string();
+            let now = Utc::now().to_rfc3339();
             for (field_key, nonce, ciphertext) in fields {
                 if nonce.len() != 12 {
                     return Err(Error::BadRequest(format!(
@@ -430,13 +433,11 @@ pub(crate) mod postgres {
                 sqlx::query(
                     "INSERT INTO user_credentials \
                      (id, user_id, service_id, field_key, nonce, ciphertext, created_at, updated_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, \
-                       to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"'), \
-                       to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"')) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
                      ON CONFLICT (user_id, service_id, field_key) DO UPDATE SET \
                        nonce = excluded.nonce, \
                        ciphertext = excluded.ciphertext, \
-                       updated_at = to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"')",
+                       updated_at = $9",
                 )
                 .bind(&id)
                 .bind(&user_id_str)
@@ -444,6 +445,9 @@ pub(crate) mod postgres {
                 .bind(field_key)
                 .bind(nonce)
                 .bind(ciphertext)
+                .bind(&now)
+                .bind(&now)
+                .bind(&now)
                 .execute(&mut *tx)
                 .await?;
             }

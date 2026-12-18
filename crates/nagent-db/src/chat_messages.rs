@@ -784,7 +784,8 @@ pub(crate) mod postgres {
                  ) \
                  INSERT INTO chat_messages \
                  (id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version) \
-                 SELECT $3, $4, $5, $6, $7, $8, $9, $10, NOW(), next.ord, 1 FROM next \
+                 SELECT $3, $4, $5, $6, $7, $8, $9, $10, $11, \
+                   next.ord, 1 FROM next \
                  RETURNING id::text AS id, session_id::text AS session_id, \
                            user_id::text AS user_id, role, content, model, reasoning, \
                            tool_calls, ts, ordinal, version",
@@ -799,6 +800,7 @@ pub(crate) mod postgres {
             .bind(msg.model.as_deref())
             .bind(msg.reasoning.as_deref())
             .bind(msg.tool_calls.as_deref())
+            .bind(Utc::now().to_rfc3339())
             .fetch_one(&self.pool)
             .await?;
             row_to_record(row)
@@ -810,7 +812,7 @@ pub(crate) mod postgres {
             session_id: Uuid,
             msg: NewMessage,
         ) -> Result<MessageRecord, MessageError> {
-            let next_ordinal: i64 = sqlx::query_scalar(
+            let next_ordinal: i32 = sqlx::query_scalar(
                 "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2",
             )
@@ -821,7 +823,7 @@ pub(crate) mod postgres {
             sqlx::query(
                 "INSERT INTO chat_messages \
                  (id, session_id, user_id, role, content, model, reasoning, tool_calls, ts, ordinal, version) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, 1) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1) \
                  ON CONFLICT (id) DO NOTHING",
             )
             .bind(msg.id.to_string())
@@ -832,6 +834,7 @@ pub(crate) mod postgres {
             .bind(msg.model.as_deref())
             .bind(msg.reasoning.as_deref())
             .bind(msg.tool_calls.as_deref())
+            .bind(Utc::now().to_rfc3339())
             .bind(next_ordinal)
             .execute(&self.pool)
             .await?;
@@ -915,7 +918,7 @@ pub(crate) mod postgres {
             )
             .bind(user_id.to_string())
             .bind(session_id.to_string())
-            .bind(cutoff_ordinal)
+            .bind(cutoff_ordinal as i32)
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -936,26 +939,33 @@ pub(crate) mod postgres {
             .fetch_optional(&self.pool)
             .await?;
             let Some(r) = row else { return Ok(None) };
-            let id: Uuid = r.try_get("id")?;
-            let ordinal: i64 = r.try_get("ordinal")?;
+            let id_str: String = r.try_get("id")?;
+            let id = Uuid::parse_str(&id_str).expect("DB UUID must parse");
+            let ordinal: i32 = r.try_get("ordinal")?;
             let role: String = r.try_get("role")?;
-            Ok(Some((id, ordinal, role)))
+            Ok(Some((id, ordinal as i64, role)))
         }
     }
 
     fn row_to_record(r: sqlx::postgres::PgRow) -> Result<MessageRecord, MessageError> {
-        let ts: DateTime<Utc> = r.try_get("ts")?;
+        let id: String = r.try_get("id")?;
+        let session_id: String = r.try_get("session_id")?;
+        let user_id: String = r.try_get("user_id")?;
+        let ts: String = r.try_get("ts")?;
+        let ts = DateTime::parse_from_rfc3339(&ts)
+            .map(|d| d.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now());
         Ok(MessageRecord {
-            id: r.try_get("id")?,
-            session_id: r.try_get("session_id")?,
-            user_id: r.try_get("user_id")?,
+            id: Uuid::parse_str(&id).expect("DB UUID must parse"),
+            session_id: Uuid::parse_str(&session_id).expect("DB UUID must parse"),
+            user_id: Uuid::parse_str(&user_id).expect("DB UUID must parse"),
             role: r.try_get("role")?,
             content: r.try_get("content")?,
             model: r.try_get("model")?,
             reasoning: r.try_get("reasoning")?,
             tool_calls: r.try_get("tool_calls")?,
             ts,
-            ordinal: r.try_get("ordinal")?,
+            ordinal: r.try_get::<i32, _>("ordinal")? as i64,
             version: r.try_get("version")?,
         })
     }

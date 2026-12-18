@@ -217,16 +217,13 @@ fn row_to_sqlite(row: &sqlx::sqlite::SqliteRow) -> Result<SkillRow, Error> {
 
 fn row_to_pg(row: &sqlx::postgres::PgRow) -> Result<SkillRow, Error> {
     use sqlx::Row;
-    // The migration declares TEXT/INTEGER columns (portable across
-    // engines, like `mcp_servers`), so pg rows decode through the
-    // same String/i64 shapes as sqlite.
     Ok(SkillRow {
         id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
         name: row.try_get("name")?,
         description: row.try_get("description")?,
         body: row.try_get("body")?,
-        enabled: row.try_get::<i64, _>("enabled")? != 0,
-        position: row.try_get::<i64, _>("position")?,
+        enabled: row.try_get::<i32, _>("enabled")? != 0,
+        position: row.try_get::<i32, _>("position")? as i64,
         created_at: parse_rfc3339(&row.try_get::<String, _>("created_at")?),
         updated_at: parse_rfc3339(&row.try_get::<String, _>("updated_at")?),
     })
