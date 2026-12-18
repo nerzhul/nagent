@@ -912,9 +912,9 @@ and never pushes an image. Pushing happens only in
 (`git tag vX.Y.Z && git push origin vX.Y.Z`): two parallel matrix legs
 build for `linux/amd64,linux/arm64` — arm64 under
 QEMU emulation — and push `ghcr.io/nerzhul/nagent-server:latest` plus
-`:latest-<tag>`, and the voice image (`Dockerfile.voice` with
+`:<tag>`, and the voice image (`Dockerfile.voice` with
 `BACKEND=cpu`) as `ghcr.io/nerzhul/nagent-voice-service:latest` plus
-`:latest-<tag>`. Pushing uses the automatic `GITHUB_TOKEN` (`packages: write`
+`:<tag>`. Pushing uses the automatic `GITHUB_TOKEN` (`packages: write`
 permission), no repository secret required. GHCR packages are private by
 default: flip them to public in the GitHub package settings after the first
 push so clusters can pull without an imagePullSecret. In `ci.yml` the two

@@ -75,9 +75,9 @@ jobs:
             --build-arg "${{ matrix.build_args }}" \
             --push \
             --tag "${{ matrix.image }}:latest" \
-            --tag "${{ matrix.image }}:latest-${GITHUB_REF_NAME}" \
+            --tag "${{ matrix.image }}:${GITHUB_REF_NAME}" \
             .
 
       - name: Inspect the pushed manifest
         run: |
-          docker buildx imagetools inspect "${{ matrix.image }}:latest-${GITHUB_REF_NAME}"
+          docker buildx imagetools inspect "${{ matrix.image }}:${GITHUB_REF_NAME}"
