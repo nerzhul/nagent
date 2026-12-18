@@ -18,11 +18,11 @@ replicas:
 # Bump resources in prod and add a tag pinned to the version Kustomize
 # would have rendered otherwise.
 images:
-  - name: nagent/nagent-server
-    newName: nagent/nagent-server
+  - name: ghcr.io/nerzhul/nagent-server
+    newName: ghcr.io/nerzhul/nagent-server
     newTag: v0.1.0
-  - name: nagent/nagent-voice-service
-    newName: nagent/nagent-voice-service
+  - name: ghcr.io/nerzhul/nagent-voice-service
+    newName: ghcr.io/nerzhul/nagent-voice-service
     newTag: v0.1.0
 
 # Prod configmap: tone down the logs to info.

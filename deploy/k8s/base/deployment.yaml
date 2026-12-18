@@ -31,7 +31,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: nagent-server
-          image: nagent/nagent-server:latest
+          image: ghcr.io/nerzhul/nagent-server:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

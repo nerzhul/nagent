@@ -37,7 +37,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: nagent-voice-service
-          image: nagent/nagent-voice-service:latest
+          image: ghcr.io/nerzhul/nagent-voice-service:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

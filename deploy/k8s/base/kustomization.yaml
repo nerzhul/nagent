@@ -23,9 +23,9 @@ labels:
       app.kubernetes.io/managed-by: kustomize
 
 images:
-  - name: nagent/nagent-server
-    newName: nagent/nagent-server
+  - name: ghcr.io/nerzhul/nagent-server
+    newName: ghcr.io/nerzhul/nagent-server
     newTag: latest
-  - name: nagent/nagent-voice-service
-    newName: nagent/nagent-voice-service
+  - name: ghcr.io/nerzhul/nagent-voice-service
+    newName: ghcr.io/nerzhul/nagent-voice-service
     newTag: latest
