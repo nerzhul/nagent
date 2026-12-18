@@ -50,7 +50,7 @@ move down one rank.
 
 Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
 **Anthropic signature re-send** on follow-up turns — open decision
-§7-16. Live-wire Strata verification is an operator runbook
+§7-11. Live-wire Strata verification is an operator runbook
 (`docs/llm-configuration.md`).
 
 ## 2. Pillar A — dev harness
@@ -76,7 +76,7 @@ What remains of the loop:
 
 - **HL4 — eval suite through the product API** (M–L):
   `harness/bench/*.json` fixtures + metrics; fixtures carry no real
-  data. Scope (product API only vs in-repo bench tasks): §7-7.
+  data. Scope (product API only vs in-repo bench tasks): §7-5.
 
 ### 2.7 Harness autonomy additions (HL7–HL10) — proposed 2026-12 architecture review
 
@@ -201,11 +201,11 @@ in-session search merges into X1 phase 3.)
   `privacy_mode = "strict"`, any round touching a `sensitive` tool is
   routed to a local-only provider and egress stays allow-listed.
   Provider cascade with health checks + failover respecting the tiers.
-  The core self-hosted trust differentiator (§7-18 decides the
+  The core self-hosted trust differentiator (§7-13 decides the
   default). Detailed implementation plan written 2026-12-16:
   `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md`
   (phases 1–3, fail-closed UX, the three detection points incl. the
-  history-replay scan; §7-18 recommendation: default `Open` in v1).
+  history-replay scan; §7-13 recommendation: default `Open` in v1).
 
 ## 4. Engineering enablement (serves the pillars)
 
@@ -255,7 +255,7 @@ argument-aware gates — `web_fetch`, `local_exec`, the GitHub account
 pickers — keep their trait refinement on top; S–M after stage 1).
 
 ### 4.4 Big bets (quarter-scale, deferred until the run model proves
-itself — §7-4)
+itself — §7-3)
 
 Trust-zone split (agent-runner binary); binary-size program (the
 `rust-embed` ~7 MB vendor JS + voice deps); sqlx compile-time macros
@@ -400,7 +400,7 @@ git history:
 | `1796633920624` frontend-vue-typescript | §4.2 | annex — keeps target layout + binary prerequisites + code-volume/testing analysis |
 | `1796738091518` blueprints-typed-ports-tool-plugging | §2.5 (removed — landed) | deleted 2026-12-16 — implemented; the annex (measured anchors + test plan + risks) is recoverable from the git history |
 | `1797432465368` blueprints-typed-ports-impl | §2.5 / P1-3 (removed — landed) | deleted 2026-12-16 — implemented (phases 1–5: `204eede`, `9ea4349`); recoverable from the git history |
-| `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2) | deleted 2026-12-16 — implemented; the open D2 detail lives in §4.1/§3.3 |
+| `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2) | deleted 2026-12-16 — implemented; D2 (whisper worker pool) landed in `stt-core/src/worker.rs` |
 | `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H6) | deleted 2026-12-16 — implemented; the inventory + comparison table are recoverable from the git history |
 | `1797361165554` h2-at-mention-context-injection | — | pruned to the remaining flagged options + deferred decision |
 | `1797412478194` privacy-tiers-provider-cascade | §3.5 B6 / P1-5 | dedicated plan — open |
@@ -456,7 +456,9 @@ breadth (maps, Home Assistant, translate), voice-command grammar,
 multi-operator orchestration consoles.
 
 Revised operative order (IDs stable — the §5 table keeps the
-2026-12-14 ranking for the record; this list is the working order):
+2026-12-14 ranking for the record; this list is the working order).
+Item 4 of the original list (P2-1 chat UX depth) landed 2026-12-18
+(`f75be5b`) and is removed here per the backlog-only convention:
 
 1. **P2-6 — HL7 self-review before draft PR + HL8 post-merge
    watcher.** The daily senior-reviewer workflow, machine-checked
@@ -470,31 +472,25 @@ Revised operative order (IDs stable — the §5 table keeps the
    SRE-valued part is the **provider cascade (health checks +
    failover)**. Recommendation: split the dedicated plan — cascade /
    failover first, `data_class` tagging + `privacy_mode` after;
-   default stays `Open` (§7-18 unchanged, operator ratifies).
-4. **P2-1 — chat UX depth, bundle split.** Promote **X9**
-   (per-session model/temp override + latency/token meter — dev-harness
-   observability); demote A3 presets / A6 pins / C2 voice grammar /
-   C4 push-to-talk to opportunistic. X2 (read-only agent catalog)
-   landed in Settings → Tools (`1f50c30`). X8 (Retry + citations) is
-   the remaining quick win.
-5. **P2-4 — frontend TS, narrowed.** Recommendation: **phase 0 (CI
+   default stays `Open` (§7-13 unchanged, operator ratifies).
+4. **P2-4 — frontend TS, narrowed.** Recommendation: **phase 0 (CI
    gate) + phase 3 (wire-contract `types.ts`) only**. Typed contracts
    are what keep the daily AI assistant from re-introducing UI
    divergences (cf. the chat/blueprint model-selector drift fixed
    2026-12-17); mass conversion of the 89 legacy JS files stays
    not-worth-it (§5.1 chiffrage unchanged).
-6. **P2-2 — Kokoro TTS.** Keep; benchmark gate + supply-chain pinning
+5. **P2-2 — Kokoro TTS.** Keep; benchmark gate + supply-chain pinning
    unchanged. Mid rank: daily voice user, but a quality jump is not a
    reliability item.
-7. **P2-8 — HL11 factory board: defer or slim.** For a solo operator
+6. **P2-8 — HL11 factory board: defer or slim.** For a solo operator
    the landed HL5 run view + gates already cover the daily loop; the
    graph/kanban/zoom console is multi-operator orchestration UI. If
    picked up, slim to derived-status cards over the existing run list
    first (lanes/DAG/zoom later, if ever).
-8. **P2-5 descriptor stage 2, P2-9 (X11 + PM3 fragment), P2-10
+7. **P2-5 descriptor stage 2, P2-9 (X11 + PM3 fragment), P2-10
     remainder (HL9 parallel attempts, HL10 ecosystem runbooks)** —
     unchanged, mid.
-9. **P3-\* — unchanged except P3-3 breadth**: recommend dropping
+8. **P3-\* — unchanged except P3-3 breadth**: recommend dropping
     maps / Home Assistant / translate from the roadmap (no dev-harness
     value for this persona); keep vision-first (screenshot/diagram
     understanding is dev-relevant) and X6 documents; N8 mobile / PWA

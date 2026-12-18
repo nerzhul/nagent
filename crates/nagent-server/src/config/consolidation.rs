@@ -24,9 +24,9 @@
 //! The config is always parsed so a build surfaces configuration
 //! mistakes at boot time.
 //!
-//! The PM3 "reflects over PM2 session digests" piece is deferred:
-//! PM2 (session digests) is not implemented yet, so there are no
-//! digests to reflect over.
+//! The PM3 "reflects over PM2 session digests" piece is deferred
+//! (backlog P2-9): session digests exist since PM2 landed, but the
+//! reflection / adjudication pass over them is not yet implemented.
 
 use crate::config::file::TomlConsolidationConfig;
 use crate::config::{ConfigError, env_opt, resolve_primitive};

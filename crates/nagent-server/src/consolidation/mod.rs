@@ -22,9 +22,9 @@
 //! performs, from a background job with no active chat. Both steps
 //! also honor the `[llm].allow_user_memory` kill switch.
 //!
-//! The PM3 "reflects over PM2 session digests" piece is deferred: PM2
-//! (session digests) is not implemented yet, so there are no digests
-//! to reflect over.
+//! The PM3 "reflects over PM2 session digests" piece is deferred
+//! (backlog P2-9): session digests exist since PM2 landed, but the
+//! reflection / adjudication pass over them is not yet implemented.
 //!
 //! Every pass writes one `memory_consolidated` audit row per user
 //! (counts live in the log line; the audit row records the action —

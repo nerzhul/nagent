@@ -1,0 +1,25 @@
+-- 0038_chat_tool_events_decision.up.sql — N5 dropped-sibling marker
+-- (consolidated plan §3.3 N5 / backlog P0-1).
+--
+-- Reversed by `0038_chat_tool_events_decision.down.sql`; keep the two
+-- siblings in sync (sqlx pairs them via the
+-- `<version>_<name>.up.sql` / `<version>_<name>.down.sql` filename
+-- convention).
+--
+-- A gated round parks on its first `requires_confirmation` tool call
+-- and never dispatches the round's remaining tool_calls. Until now
+-- those siblings vanished without a trace. This nullable column marks
+-- the rows the tool loop writes for them so the chat UI can render a
+-- "dropped" entry instead of a silent gap, both live (SSE) and after a
+-- reload (`GET /v1/chat/session/:sid/tool-events`).
+--
+-- Semantics:
+--   NULL      — the call ran normally (or was refused/blocked through
+--               the ordinary path); the default for every existing row.
+--   "dropped" — a sibling tool_call that was never dispatched because
+--               an earlier call in the same round paused for approval.
+--
+-- Nullable + additive (no backfill), mirroring the `duration_ms`
+-- column added by `0034_chat_tool_events_duration`.
+
+ALTER TABLE chat_tool_events ADD COLUMN decision TEXT NULL;

@@ -1,9 +1,10 @@
 //! Migration runner shared by both engines.
 //!
-//! The migration files live under `db/migrations/` so every domain
-//! table is owned by exactly one migration. Each migration filename
-//! encodes its order (`0001_init`, `0002_…`); this module is the
-//! single place that knows how to apply, inspect and reverse them.
+//! The migration files live under `src/migrations/sqlite/` and
+//! `src/migrations/postgres/` so every domain table is owned by
+//! exactly one migration per engine. Each migration filename encodes
+//! its order (`0001_init`, `0002_…`); this module is the single place
+//! that knows how to apply, inspect and reverse them.
 //!
 //! ## Layering note
 //!
@@ -20,29 +21,39 @@ pub use crate::types::{MigrationRow, MigrationStatus};
 
 /// Embedded `sqlx::migrate!` macro output. Reads the SQL files at
 /// compile time and bakes them into the binary; no filesystem
-/// access at runtime.
-static MIGRATOR: Migrator = sqlx::migrate!("./src/migrations");
+/// access at runtime. Each engine has its own directory because the
+/// SQL dialects differ (BYTEA vs BLOB, placeholder syntax, default
+/// expressions).
+#[cfg(feature = "db-sqlite")]
+static SQLITE_MIGRATOR: Migrator = sqlx::migrate!("./src/migrations/sqlite");
+
+#[cfg(feature = "db-postgres")]
+static POSTGRES_MIGRATOR: Migrator = sqlx::migrate!("./src/migrations/postgres");
 
 /// Run the migrations directory against `pool`. Idempotent — sqlx
 /// tracks which migrations have already been applied in the
 /// `_sqlx_migrations` table it creates on first run.
 pub async fn run(pool: &AnyPool) -> Result<(), Error> {
     match pool {
-        AnyPool::Sqlite(p) => MIGRATOR
+        #[cfg(feature = "db-sqlite")]
+        AnyPool::Sqlite(p) => SQLITE_MIGRATOR
             .run(p)
             .await
             .map_err(|e| Error::Internal(format!("sqlite migrations failed: {e}"))),
-        AnyPool::Postgres(p) => MIGRATOR
+        #[cfg(feature = "db-postgres")]
+        AnyPool::Postgres(p) => POSTGRES_MIGRATOR
             .run(p)
             .await
             .map_err(|e| Error::Internal(format!("postgres migrations failed: {e}"))),
+        #[allow(unreachable_patterns)]
+        _ => Err(Error::Internal("no database driver compiled in".into())),
     }
 }
 
 /// Inspect `_sqlx_migrations` and cross-reference it against the
-/// embedded `MIGRATOR` static to surface the applied / pending
-/// split. Returns an empty `applied` set when the table does not
-/// exist yet (fresh DB), so the `migrate status` CLI prints "all
+/// embedded per-engine migrator static to surface the applied /
+/// pending split. Returns an empty `applied` set when the table does
+/// not exist yet (fresh DB), so the `migrate status` CLI prints "all
 /// pending" rather than crashing on a brand-new install.
 pub async fn status(pool: &AnyPool) -> Result<MigrationStatus, Error> {
     match pool {
@@ -56,14 +67,18 @@ pub async fn status(pool: &AnyPool) -> Result<MigrationStatus, Error> {
 /// applied (sqlx 0.8.6 semantics — see `Migrator::undo`).
 pub async fn revert_to(pool: &AnyPool, target_version: i64) -> Result<(), Error> {
     match pool {
-        AnyPool::Sqlite(p) => MIGRATOR
+        #[cfg(feature = "db-sqlite")]
+        AnyPool::Sqlite(p) => SQLITE_MIGRATOR
             .undo(p, target_version)
             .await
             .map_err(|e| Error::Internal(format!("sqlite migrations undo failed: {e}"))),
-        AnyPool::Postgres(p) => MIGRATOR
+        #[cfg(feature = "db-postgres")]
+        AnyPool::Postgres(p) => POSTGRES_MIGRATOR
             .undo(p, target_version)
             .await
             .map_err(|e| Error::Internal(format!("postgres migrations undo failed: {e}"))),
+        #[allow(unreachable_patterns)]
+        _ => Err(Error::Internal("no database driver compiled in".into())),
     }
 }
 
@@ -95,7 +110,7 @@ async fn sqlite_status(pool: &SqlitePool) -> Result<MigrationStatus, Error> {
         applied.iter().map(|r| r.version).collect();
     let mut pending: Vec<MigrationRow> = Vec::new();
     let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
-    for m in MIGRATOR.iter() {
+    for m in SQLITE_MIGRATOR.iter() {
         if applied_versions.contains(&m.version) {
             continue;
         }
@@ -144,7 +159,7 @@ async fn postgres_status(pool: &PgPool) -> Result<MigrationStatus, Error> {
         applied.iter().map(|r| r.version).collect();
     let mut pending: Vec<MigrationRow> = Vec::new();
     let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
-    for m in MIGRATOR.iter() {
+    for m in POSTGRES_MIGRATOR.iter() {
         if applied_versions.contains(&m.version) {
             continue;
         }
