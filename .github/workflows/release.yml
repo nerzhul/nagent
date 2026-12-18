@@ -17,8 +17,8 @@ name: release
 #     (VOICE_TTS_ENABLED).
 # The two images are built and pushed by two PARALLEL matrix legs (one
 # runner each) — the voice leg compiles whisper.cpp through cmake on
-# both platforms and is the slow one.
-# arm64 is built under QEMU emulation.
+# both platforms and is the slow one. The server cross-compiles its ARM64
+# binary from the build platform; the voice ARM64 build stays under QEMU.
 # No registry/GHA cache on purpose: a shared cache across two platforms
 # in one job would poison itself.
 #
@@ -53,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up QEMU (arm64 emulation)
+      - name: Set up QEMU (voice and ARM64 runtime stages)
         uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx

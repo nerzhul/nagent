@@ -23,9 +23,8 @@ no audio or transcript can ever leak across sessions.
 
 ## Prerequisites
 
-- Rust 1.100+ (the workspace uses edition 2024; the pinned toolchain matches
-  the `rust:1.100-bookworm` builder image of the main `Dockerfile` and CI —
-  the voice image uses `rust:1.100-trixie`, see "Dockerfile build arguments").
+- Rust 1.100+ (the workspace uses edition 2024; the Docker builders use the
+  pinned `rust:1.100-trixie` image).
 - For GPU voice builds: a working Vulkan, CUDA, or ROCm/HIP toolchain on the
   host. Without one, whisper.cpp falls back to CPU.
 - A ggml-format Whisper model, e.g. `ggml-base.bin` from
@@ -910,14 +909,16 @@ Normal CI (`ci.yml`) is single-arch (linux/amd64 on ubuntu-latest runners)
 and never pushes an image. Pushing happens only in
 `.github/workflows/release.yml`, triggered by a version tag
 (`git tag vX.Y.Z && git push origin vX.Y.Z`): two parallel matrix legs
-build for `linux/amd64,linux/arm64` — arm64 under
-QEMU emulation — and push `ghcr.io/nerzhul/nagent-server:latest` plus
-`:<tag>`, and the voice image (`Dockerfile.voice` with
-`BACKEND=cpu`) as `ghcr.io/nerzhul/nagent-voice-service:latest` plus
-`:<tag>`. Pushing uses the automatic `GITHUB_TOKEN` (`packages: write`
-permission), no repository secret required. GHCR packages are private by
-default: flip them to public in the GitHub package settings after the first
-push so clusters can pull without an imagePullSecret. In `ci.yml` the two
+build for `linux/amd64,linux/arm64`. The server cross-compiles its ARM64
+binary from the build platform, while the voice image keeps ARM64 under
+QEMU emulation. The matrix legs push the server as
+`ghcr.io/nerzhul/nagent-server:latest` plus `:<tag>`, and the voice image
+(`Dockerfile.voice` with `BACKEND=cpu`) as
+`ghcr.io/nerzhul/nagent-voice-service:latest` plus `:<tag>`. Both runtime
+images use Debian trixie. Pushing uses the automatic `GITHUB_TOKEN`
+(`packages: write` permission), no repository secret required. GHCR packages
+are private by default: flip them to public in the GitHub package settings
+after the first push so clusters can pull without an imagePullSecret. In `ci.yml` the two
 images are likewise built (no push, Syft SBOM per image) by the parallel
 jobs `image-sbom-server` and `image-sbom-voice`.
 
