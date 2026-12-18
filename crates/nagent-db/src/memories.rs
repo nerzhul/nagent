@@ -923,7 +923,7 @@ pub(crate) mod postgres {
                  WHERE id IN (SELECT id FROM existing) \
                  RETURNING id",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(&req.subject)
             .bind(&req.predicate)
             .bind(&req.value_nonce)
@@ -951,8 +951,8 @@ pub(crate) mod postgres {
                      source_session_id, source_kind) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )
-            .bind(new_id)
-            .bind(user_id)
+            .bind(new_id.to_string())
+            .bind(user_id.to_string())
             .bind(&req.subject)
             .bind(&req.predicate)
             .bind(&req.value_nonce)
@@ -996,7 +996,7 @@ pub(crate) mod postgres {
                  ORDER BY confidence DESC, last_used_at DESC NULLS LAST, created_at DESC \
                  LIMIT $5",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(subject_pat.as_deref())
             .bind(predicate_pat.as_deref())
             .bind(tags_pat.as_deref())
@@ -1010,13 +1010,14 @@ pub(crate) mod postgres {
                 .collect::<Result<Vec<_>, _>>()?;
 
             if !parsed.is_empty() {
-                let ids: Vec<Uuid> = parsed.iter().map(|r| r.id).collect();
+                let ids: Vec<String> = parsed.iter().map(|r| r.id.to_string()).collect();
                 sqlx::query(
-                    "UPDATE memories SET last_used_at = CURRENT_TIMESTAMP \
-                     WHERE user_id = $1 AND id = ANY($2::uuid[])",
+                    "UPDATE memories SET last_used_at = $3 \
+                     WHERE user_id = $1 AND id = ANY($2::text[])",
                 )
-                .bind(user_id)
+                .bind(user_id.to_string())
                 .bind(&ids)
+                .bind(Utc::now().to_rfc3339())
                 .execute(&self.pool)
                 .await?;
             }
@@ -1038,7 +1039,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at DESC, id DESC \
                  LIMIT $2",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(limit as i64)
             .fetch_all(&self.pool)
             .await?;
@@ -1049,8 +1050,8 @@ pub(crate) mod postgres {
 
         pub async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM memories WHERE user_id = $1 AND id = $2")
-                .bind(user_id)
-                .bind(id)
+                .bind(user_id.to_string())
+                .bind(id.to_string())
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())
@@ -1070,7 +1071,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at ASC, id ASC \
                  LIMIT $2",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(limit as i64)
             .fetch_all(&self.pool)
             .await?;
@@ -1090,7 +1091,7 @@ pub(crate) mod postgres {
             )
             .bind(factor)
             .bind(floor)
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(cutoff)
             .execute(&self.pool)
             .await?;
@@ -1106,8 +1107,8 @@ pub(crate) mod postgres {
             let res =
                 sqlx::query("UPDATE memories SET confidence = $1 WHERE user_id = $2 AND id = $3")
                     .bind(confidence)
-                    .bind(user_id)
-                    .bind(id)
+                    .bind(user_id.to_string())
+                    .bind(id.to_string())
                     .execute(&self.pool)
                     .await?;
             Ok(res.rows_affected())
@@ -1129,8 +1130,8 @@ pub(crate) mod postgres {
                  FROM memories \
                  WHERE user_id = $1 AND id = $2",
             )
-            .bind(user_id)
-            .bind(id)
+            .bind(user_id.to_string())
+            .bind(id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             row.map(|r| row_to_memory(&r)).transpose()
@@ -1158,7 +1159,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at DESC, id DESC \
                  LIMIT $3 OFFSET $4",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(q_pat.as_deref())
             .bind(limit as i64)
             .bind(offset as i64)
@@ -1178,7 +1179,7 @@ pub(crate) mod postgres {
                         OR predicate ILIKE $2 \
                         OR tags ILIKE $2)",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(q_pat.as_deref())
             .fetch_one(&self.pool)
             .await?;
@@ -1203,7 +1204,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at DESC, id DESC \
                  LIMIT $2",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(cap as i64)
             .fetch_all(&self.pool)
             .await?;
@@ -1239,8 +1240,8 @@ pub(crate) mod postgres {
             .bind(req.notes_ciphertext.as_deref())
             .bind(req.confidence as f64)
             .bind(&now)
-            .bind(user_id)
-            .bind(id)
+            .bind(user_id.to_string())
+            .bind(id.to_string())
             .bind(expected_revision)
             .fetch_optional(&self.pool)
             .await?;
@@ -1260,7 +1261,7 @@ pub(crate) mod postgres {
             notes_nonce: r.try_get("notes_nonce")?,
             notes_ciphertext: r.try_get("notes_ciphertext")?,
             tags: r.try_get("tags")?,
-            confidence: r.try_get::<f64, _>("confidence")? as f32,
+            confidence: r.try_get::<f32, _>("confidence")?,
             source_session_id: r.try_get("source_session_id")?,
             source_kind: r.try_get("source_kind")?,
             created_at: parse_rfc3339(&r.try_get::<String, _>("created_at")?),
@@ -1283,7 +1284,7 @@ pub(crate) mod postgres {
             subject: r.try_get("subject")?,
             predicate: r.try_get("predicate")?,
             tags: r.try_get("tags")?,
-            confidence: r.try_get::<f64, _>("confidence")? as f32,
+            confidence: r.try_get::<f32, _>("confidence")?,
             source_session_id: r.try_get("source_session_id")?,
             source_kind: r.try_get("source_kind")?,
             created_at: parse_rfc3339(&r.try_get::<String, _>("created_at")?),

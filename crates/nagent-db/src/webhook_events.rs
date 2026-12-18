@@ -466,10 +466,11 @@ pub(crate) mod postgres {
 
         pub async fn mark_processed(&self, id: Uuid, run_id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query(
-                "UPDATE webhook_events SET status = 'processed', processed_at = CURRENT_TIMESTAMP, run_id = $1 WHERE id = $2",
+                "UPDATE webhook_events SET status = 'processed', processed_at = $3, run_id = $1 WHERE id = $2",
             )
             .bind(run_id.to_string())
             .bind(id.to_string())
+            .bind(Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -477,10 +478,11 @@ pub(crate) mod postgres {
 
         pub async fn mark_failed(&self, id: Uuid, error: &str) -> Result<u64, Error> {
             let res = sqlx::query(
-                "UPDATE webhook_events SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error = $1 WHERE id = $2 AND status IN ('pending', 'processing')",
+                "UPDATE webhook_events SET status = 'failed', processed_at = $3, error = $1 WHERE id = $2 AND status IN ('pending', 'processing')",
             )
             .bind(error)
             .bind(id.to_string())
+            .bind(Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -488,9 +490,10 @@ pub(crate) mod postgres {
 
         pub async fn mark_ignored(&self, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query(
-                "UPDATE webhook_events SET status = 'ignored', processed_at = CURRENT_TIMESTAMP WHERE id = $1 AND status IN ('pending', 'processing')",
+                "UPDATE webhook_events SET status = 'ignored', processed_at = $2 WHERE id = $1 AND status IN ('pending', 'processing')",
             )
             .bind(id.to_string())
+            .bind(Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -501,9 +504,10 @@ pub(crate) mod postgres {
                 .format("%Y-%m-%d %H:%M:%S")
                 .to_string();
             let res = sqlx::query(
-                "UPDATE webhook_events SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error = 'drain crashed' WHERE status = 'processing' AND received_at < $1",
+                "UPDATE webhook_events SET status = 'failed', processed_at = $2, error = 'drain crashed' WHERE status = 'processing' AND received_at < $1",
             )
             .bind(cutoff)
+            .bind(Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -514,9 +518,10 @@ pub(crate) mod postgres {
                 .format("%Y-%m-%d %H:%M:%S")
                 .to_string();
             let res = sqlx::query(
-                "UPDATE webhook_events SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error = 'stale event' WHERE status = 'pending' AND received_at < $1",
+                "UPDATE webhook_events SET status = 'failed', processed_at = $2, error = 'stale event' WHERE status = 'pending' AND received_at < $1",
             )
             .bind(cutoff)
+            .bind(Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())

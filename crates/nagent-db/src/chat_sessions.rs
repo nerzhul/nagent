@@ -737,13 +737,15 @@ pub(crate) mod postgres {
         }
 
         pub async fn bind(&self, session_id: Uuid, user_id: Uuid) -> Result<(), ChatSessionError> {
+            let now = chrono::Utc::now().to_rfc3339();
             sqlx::query(
                 "INSERT INTO chat_sessions (id, user_id, created_at, last_seen_at) \
-                 VALUES ($1, $2, NOW(), NOW()) \
-                 ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id, last_seen_at = NOW()",
+                 VALUES ($1, $2, $3, $3) \
+                 ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id, last_seen_at = $3",
             )
-            .bind(session_id)
-            .bind(user_id)
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
+            .bind(&now)
             .execute(&self.pool)
             .await?;
             Ok(())
@@ -755,11 +757,12 @@ pub(crate) mod postgres {
             user_id: Uuid,
         ) -> Result<(), ChatSessionError> {
             let updated = sqlx::query(
-                "UPDATE chat_sessions SET last_seen_at = NOW() \
+                "UPDATE chat_sessions SET last_seen_at = $3 \
                  WHERE id = $1 AND user_id = $2",
             )
-            .bind(session_id)
-            .bind(user_id)
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
+            .bind(chrono::Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await?
             .rows_affected();
@@ -777,8 +780,8 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT llm_provider FROM chat_sessions WHERE id = $1 AND user_id = $2",
             )
-            .bind(session_id)
-            .bind(user_id)
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             use sqlx::Row;
@@ -798,8 +801,8 @@ pub(crate) mod postgres {
             sqlx::query(
                 "UPDATE chat_sessions SET llm_provider = $3 WHERE id = $1 AND user_id = $2",
             )
-            .bind(session_id)
-            .bind(user_id)
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
             .bind(provider)
             .execute(&self.pool)
             .await?;
@@ -813,11 +816,15 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT id FROM chat_sessions WHERE user_id = $1 ORDER BY last_seen_at DESC LIMIT 1",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             use sqlx::Row;
-            Ok(row.and_then(|r| r.try_get::<Uuid, _>("id").ok()))
+            Ok(row.and_then(|r| {
+                r.try_get::<String, _>("id")
+                    .ok()
+                    .and_then(|s| Uuid::parse_str(&s).ok())
+            }))
         }
 
         pub async fn list_for_user(
@@ -852,7 +859,7 @@ pub(crate) mod postgres {
             // through the bound `$3` parameter (see the sqlite
             // twin for the full rationale).
             let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(user_id)
+                .bind(user_id.to_string())
                 .bind(limit);
             if let Some(q) = q {
                 query = query.bind(format!("%{}%", escape_like(q)));
@@ -862,15 +869,19 @@ pub(crate) mod postgres {
                 .into_iter()
                 .filter_map(|r| {
                     Some(ChatSessionSummary {
-                        id: r.try_get::<Uuid, _>("id").ok()?,
-                        user_id: r.try_get::<Uuid, _>("user_id").ok()?,
+                        id: Uuid::parse_str(&r.try_get::<String, _>("id").ok()?).ok()?,
+                        user_id: Uuid::parse_str(&r.try_get::<String, _>("user_id").ok()?).ok()?,
                         created_at: r.try_get("created_at").ok()?,
                         last_seen_at: r.try_get("last_seen_at").ok()?,
                         llm_provider: r
                             .try_get::<Option<String>, _>("llm_provider")
                             .ok()
                             .flatten(),
-                        sandbox_id: r.try_get::<Option<Uuid>, _>("sandbox_id").ok().flatten(),
+                        sandbox_id: r
+                            .try_get::<Option<String>, _>("sandbox_id")
+                            .ok()
+                            .flatten()
+                            .and_then(|s| Uuid::parse_str(&s).ok()),
                         title: r.try_get::<String, _>("title").unwrap_or_default(),
                         worktree: r.try_get::<Option<String>, _>("worktree").ok().flatten(),
                         archived: r.try_get::<i32, _>("archived").unwrap_or(0) != 0,
@@ -886,8 +897,8 @@ pub(crate) mod postgres {
         ) -> Result<Option<Uuid>, ChatSessionError> {
             let row =
                 sqlx::query("SELECT sandbox_id FROM chat_sessions WHERE id = $1 AND user_id = $2")
-                    .bind(session_id)
-                    .bind(user_id)
+                    .bind(session_id.to_string())
+                    .bind(user_id.to_string())
                     .fetch_optional(&self.pool)
                     .await?;
             use sqlx::Row;
@@ -908,8 +919,8 @@ pub(crate) mod postgres {
             let updated = sqlx::query(
                 "UPDATE chat_sessions SET sandbox_id = $3 WHERE id = $1 AND user_id = $2",
             )
-            .bind(session_id)
-            .bind(user_id)
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
             .bind(sandbox_id.map(|s| s.to_string()))
             .execute(&self.pool)
             .await?
@@ -927,8 +938,8 @@ pub(crate) mod postgres {
         ) -> Result<Option<String>, ChatSessionError> {
             let row =
                 sqlx::query("SELECT worktree FROM chat_sessions WHERE id = $1 AND user_id = $2")
-                    .bind(session_id)
-                    .bind(user_id)
+                    .bind(session_id.to_string())
+                    .bind(user_id.to_string())
                     .fetch_optional(&self.pool)
                     .await?;
             use sqlx::Row;
@@ -944,8 +955,8 @@ pub(crate) mod postgres {
             let res = sqlx::query(
                 "UPDATE chat_sessions SET worktree = $3 WHERE id = $1 AND user_id = $2",
             )
-            .bind(session_id)
-            .bind(user_id)
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
             .bind(worktree)
             .execute(&self.pool)
             .await?;
@@ -959,12 +970,13 @@ pub(crate) mod postgres {
             title: &str,
         ) -> Result<u64, ChatSessionError> {
             let res = sqlx::query(
-                "UPDATE chat_sessions SET title = $3, last_seen_at = CURRENT_TIMESTAMP \
+                "UPDATE chat_sessions SET title = $3, last_seen_at = $4 \
                  WHERE id = $1 AND user_id = $2",
             )
-            .bind(session_id)
-            .bind(user_id)
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
             .bind(title)
+            .bind(chrono::Utc::now().to_rfc3339())
             .execute(&self.pool)
             .await?;
             Ok(res.rows_affected())
@@ -979,8 +991,8 @@ pub(crate) mod postgres {
             let res = sqlx::query(
                 "UPDATE chat_sessions SET title = $3 WHERE id = $1 AND user_id = $2 AND title = ''",
             )
-            .bind(session_id)
-            .bind(user_id)
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
             .bind(title)
             .execute(&self.pool)
             .await?;
@@ -996,8 +1008,8 @@ pub(crate) mod postgres {
             let res = sqlx::query(
                 "UPDATE chat_sessions SET archived = $3 WHERE id = $1 AND user_id = $2",
             )
-            .bind(session_id)
-            .bind(user_id)
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
             .bind(i32::from(archived))
             .execute(&self.pool)
             .await?;
@@ -1010,8 +1022,8 @@ pub(crate) mod postgres {
             user_id: Uuid,
         ) -> Result<u64, ChatSessionError> {
             let res = sqlx::query("DELETE FROM chat_sessions WHERE id = $1 AND user_id = $2")
-                .bind(session_id)
-                .bind(user_id)
+                .bind(session_id.to_string())
+                .bind(user_id.to_string())
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())

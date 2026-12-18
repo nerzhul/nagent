@@ -1025,8 +1025,8 @@ pub(crate) mod postgres {
                      confidence, source_session_id, expires_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             )
-            .bind(id)
-            .bind(user_id)
+            .bind(id.to_string())
+            .bind(user_id.to_string())
             .bind(&req.project_key)
             .bind(&req.kind)
             .bind(&req.content_nonce)
@@ -1068,8 +1068,8 @@ pub(crate) mod postgres {
                      updated_at = excluded.updated_at \
                  RETURNING id",
             )
-            .bind(id)
-            .bind(user_id)
+            .bind(id.to_string())
+            .bind(user_id.to_string())
             .bind(&req.project_key)
             .bind(&req.content_nonce)
             .bind(&req.content_ciphertext)
@@ -1098,7 +1098,7 @@ pub(crate) mod postgres {
                  ORDER BY confidence DESC, last_used_at DESC NULLS LAST, created_at DESC \
                  LIMIT $4"
             )))
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(project_key)
             .bind(kind_pat.as_deref())
             .bind(limit as i64)
@@ -1111,13 +1111,14 @@ pub(crate) mod postgres {
                 .collect::<Result<Vec<_>, _>>()?;
 
             if !parsed.is_empty() {
-                let ids: Vec<Uuid> = parsed.iter().map(|r| r.id).collect();
+                let ids: Vec<String> = parsed.iter().map(|r| r.id.to_string()).collect();
                 sqlx::query(
-                    "UPDATE project_memories SET last_used_at = CURRENT_TIMESTAMP \
-                     WHERE user_id = $1 AND id = ANY($2::uuid[])",
+                    "UPDATE project_memories SET last_used_at = $3 \
+                     WHERE user_id = $1 AND id = ANY($2::text[])",
                 )
-                .bind(user_id)
+                .bind(user_id.to_string())
                 .bind(&ids)
+                .bind(chrono::Utc::now().to_rfc3339())
                 .execute(&self.pool)
                 .await?;
             }
@@ -1137,7 +1138,7 @@ pub(crate) mod postgres {
                  ORDER BY confidence DESC, last_used_at DESC NULLS LAST, created_at DESC \
                  LIMIT $3"
             )))
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(project_key)
             .bind(limit as i64)
             .fetch_all(&self.pool)
@@ -1149,13 +1150,14 @@ pub(crate) mod postgres {
                 .collect::<Result<Vec<_>, _>>()?;
 
             if !parsed.is_empty() {
-                let ids: Vec<Uuid> = parsed.iter().map(|r| r.id).collect();
+                let ids: Vec<String> = parsed.iter().map(|r| r.id.to_string()).collect();
                 sqlx::query(
-                    "UPDATE project_memories SET last_used_at = CURRENT_TIMESTAMP \
-                     WHERE user_id = $1 AND id = ANY($2::uuid[])",
+                    "UPDATE project_memories SET last_used_at = $3 \
+                     WHERE user_id = $1 AND id = ANY($2::text[])",
                 )
-                .bind(user_id)
+                .bind(user_id.to_string())
                 .bind(&ids)
+                .bind(chrono::Utc::now().to_rfc3339())
                 .execute(&self.pool)
                 .await?;
             }
@@ -1176,7 +1178,7 @@ pub(crate) mod postgres {
                  ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC \
                  LIMIT 1"
             )))
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(project_key)
             .bind(exclude_session_id)
             .fetch_optional(&self.pool)
@@ -1198,7 +1200,7 @@ pub(crate) mod postgres {
                  ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC \
                  LIMIT 1"
             )))
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(project_key)
             .bind(session_id)
             .fetch_optional(&self.pool)
@@ -1216,8 +1218,8 @@ pub(crate) mod postgres {
                  FROM project_memories \
                  WHERE user_id = $1 AND id = $2"
             )))
-            .bind(user_id)
-            .bind(id)
+            .bind(user_id.to_string())
+            .bind(id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             row.map(|r| row_to_project_memory(&r)).transpose()
@@ -1247,8 +1249,8 @@ pub(crate) mod postgres {
             .bind(&req.content_ciphertext)
             .bind(req.confidence)
             .bind(&now)
-            .bind(user_id)
-            .bind(id)
+            .bind(user_id.to_string())
+            .bind(id.to_string())
             .bind(expected_revision)
             .fetch_optional(&self.pool)
             .await?;
@@ -1276,7 +1278,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at DESC, id DESC \
                  LIMIT $4 OFFSET $5",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(project_key)
             .bind(kind)
             .bind(limit as i64)
@@ -1299,7 +1301,7 @@ pub(crate) mod postgres {
                    AND ($2::text IS NULL OR project_key = $2) \
                    AND ($3::text IS NULL OR kind = $3)",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(project_key)
             .bind(kind)
             .fetch_one(&self.pool)
@@ -1316,7 +1318,7 @@ pub(crate) mod postgres {
                  GROUP BY project_key \
                  ORDER BY latest_created_at DESC, project_key ASC",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter()
@@ -1343,7 +1345,7 @@ pub(crate) mod postgres {
                  ORDER BY created_at DESC, id DESC \
                  LIMIT $3"
             )))
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(project_key)
             .bind(cap as i64)
             .fetch_all(&self.pool)
@@ -1368,7 +1370,7 @@ pub(crate) mod postgres {
             )
             .bind(factor)
             .bind(floor)
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(cutoff)
             .execute(&self.pool)
             .await?;
@@ -1377,8 +1379,8 @@ pub(crate) mod postgres {
 
         pub async fn forget(&self, user_id: Uuid, id: Uuid) -> Result<u64, Error> {
             let res = sqlx::query("DELETE FROM project_memories WHERE user_id = $1 AND id = $2")
-                .bind(user_id)
-                .bind(id)
+                .bind(user_id.to_string())
+                .bind(id.to_string())
                 .execute(&self.pool)
                 .await?;
             Ok(res.rows_affected())
@@ -1393,7 +1395,7 @@ pub(crate) mod postgres {
             origin: r.try_get("origin")?,
             content_nonce: r.try_get("content_nonce")?,
             content_ciphertext: r.try_get("content_ciphertext")?,
-            confidence: r.try_get::<f64, _>("confidence")? as f32,
+            confidence: r.try_get::<f32, _>("confidence")?,
             source_session_id: r.try_get("source_session_id")?,
             created_at: parse_rfc3339(&r.try_get::<String, _>("created_at")?),
             updated_at: r
@@ -1415,7 +1417,7 @@ pub(crate) mod postgres {
             project_key: r.try_get("project_key")?,
             kind: r.try_get("kind")?,
             origin: r.try_get("origin")?,
-            confidence: r.try_get::<f64, _>("confidence")? as f32,
+            confidence: r.try_get::<f32, _>("confidence")?,
             source_session_id: r.try_get("source_session_id")?,
             created_at: parse_rfc3339(&r.try_get::<String, _>("created_at")?),
             updated_at: r
