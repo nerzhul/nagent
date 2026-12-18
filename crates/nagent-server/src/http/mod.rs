@@ -355,6 +355,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(mount_skills(state.clone()))
             .merge(mount_link_preview(state.clone()))
             .merge(mount_tool_permissions(state.clone()))
+            .merge(mount_prompt_presets())
             .merge(mount_blueprints(state.clone()))
             .merge(mount_scheduler(state.clone()))
             .merge(mount_webhook_bindings(state.clone()))
@@ -434,6 +435,15 @@ fn v1_envelope(state: &Arc<AppState>, router: Router<Arc<AppState>>) -> Router<A
 /// need its own rate limit / CORS envelope.
 fn mount_features(state: Arc<AppState>) -> Router<Arc<AppState>> {
     features::build_features_router(state)
+}
+
+/// System prompt preset library (plan P2-1 A3): `GET /api/prompt-presets`
+/// and `GET /api/prompt-presets/{name}`. Mounted on the protected
+/// subtree like `mount_features`: the catalogue is never sensitive, but
+/// it is operator-configured content, so it stays behind the auth
+/// boundary when auth is on.
+fn mount_prompt_presets() -> Router<Arc<AppState>> {
+    crate::prompt_presets::build_prompt_presets_router()
 }
 
 /// Agents routes — `GET /v1/agents` and `GET /v1/agents/{name}/schema`

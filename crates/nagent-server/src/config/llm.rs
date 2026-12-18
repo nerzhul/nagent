@@ -332,6 +332,10 @@ pub fn llm_config_from_env_with_toml(
         toml.subtask_models_allowlist,
         defaults.subtask_models_allowlist,
     );
+    let prompt_presets_dir = resolve_opt_string(
+        env_opt("LLM_PROMPT_PRESETS_DIR").as_deref(),
+        toml.prompt_presets_dir.as_deref(),
+    );
 
     Ok(LlmConfig {
         enabled,
@@ -374,6 +378,7 @@ pub fn llm_config_from_env_with_toml(
         context_warn_pct,
         subtask_model,
         subtask_models_allowlist,
+        prompt_presets_dir,
     })
 }
 
@@ -1015,5 +1020,26 @@ mod tests {
         let cfg = llm_config_from_env_with_toml(None).expect("config must load");
         assert!(cfg.subtask_model.is_none());
         assert!(cfg.subtask_models_allowlist.is_empty());
+    }
+
+    #[test]
+    fn llm_prompt_presets_dir_resolves_from_toml_and_defaults_unset() {
+        // TOML-only path (env unset in CI): the operator presets
+        // directory resolves from the `[llm]` table; with no `[llm]`
+        // section it stays unset (embedded presets only).
+        let toml: crate::config::file::TomlLlmConfig = toml::from_str(
+            r#"
+                prompt_presets_dir = "/etc/nagent/prompts"
+            "#,
+        )
+        .unwrap();
+        let cfg = llm_config_from_env_with_toml(Some(&toml)).expect("config must load");
+        assert_eq!(
+            cfg.prompt_presets_dir.as_deref(),
+            Some("/etc/nagent/prompts")
+        );
+
+        let cfg = llm_config_from_env_with_toml(None).expect("config must load");
+        assert!(cfg.prompt_presets_dir.is_none());
     }
 }

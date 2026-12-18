@@ -19,6 +19,22 @@ function toneFor(pct) {
   return "neutral";
 }
 
+function formatLatency(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+}
+
+let roundLatencyMs = null;
+
+export function setRoundLatency(ms) {
+  if (ms == null) {
+    roundLatencyMs = null;
+    return;
+  }
+  const n = Number(ms);
+  roundLatencyMs = Number.isFinite(n) && n >= 0 ? n : null;
+}
+
 async function requestCompact(el) {
   if (el?.dataset.suggest !== "1") return;
   try {
@@ -56,6 +72,8 @@ export function setContextUsage(usage) {
   let text = `ctx ${prefix}${formatTokens(promptTokens)}`;
   if (window) text += ` / ${formatTokens(window)}`;
   if (pct != null) text += ` · ${Math.min(999, Math.round(pct))}%`;
+  const latency = formatLatency(roundLatencyMs);
+  if (latency) text += ` · ${latency}`;
 
   const label = pillText();
   if (label) label.textContent = text;
@@ -74,6 +92,7 @@ export function setContextUsage(usage) {
 }
 
 export function clearContextUsage() {
+  roundLatencyMs = null;
   const el = pill();
   if (!el) return;
   el.hidden = true;

@@ -2,6 +2,8 @@ import { store, chatRuntime } from "/static/store.js";
 import { loadHistory, saveHistory } from "/static/chat-sessions.js";
 import { ensureHistoryFromServer } from "/static/chat/server-sync.js";
 import { $ } from "/static/chat/dom.js";
+import { webFetchCitation } from "/static/chat/text.js";
+import { getPinnedMessages } from "/static/chat/prefs.js";
 
 export const messagesEl = () => $("chat-messages");
 
@@ -36,6 +38,7 @@ export async function loadSessionIntoStore(sessionId) {
   if (mintedAny) saveHistory(sessionId, history);
   store.chat.streaming = null;
   store.chat.sessionId = sessionId;
+  store.chat.pinned = getPinnedMessages(sessionId);
   store.chat.paused = false;
   store.chat.pauseReason = "";
   const merged = [];
@@ -57,6 +60,22 @@ export async function loadSessionIntoStore(sessionId) {
             decision: m.decision || null,
             duration_ms: typeof m.duration_ms === "number" ? m.duration_ms : undefined,
           };
+          if (m.name === "web_fetch" && m.needs_approval !== true) {
+            const tc = prev.tool_calls.find((t) => t && t.id === tcId);
+            let args = {};
+            try {
+              args = JSON.parse(tc?.function?.arguments || "{}");
+            } catch (_e) {
+              args = {};
+            }
+            const citation = webFetchCitation(args, m.content);
+            if (citation) {
+              if (!Array.isArray(prev.citations)) prev.citations = [];
+              if (!prev.citations.some((c) => c && c.url === citation.url)) {
+                prev.citations.push(citation);
+              }
+            }
+          }
           if (m.needs_approval === true) {
             prev.paused = true;
             store.chat.paused = true;

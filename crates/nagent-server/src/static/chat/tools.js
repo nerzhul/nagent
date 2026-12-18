@@ -16,6 +16,7 @@ import {
   formatToolDuration,
   toolIcon,
   toolIconSvg,
+  webFetchCitation,
 } from "/static/chat/text.js";
 import { renderStoryPreviewCard } from "/static/chat/slash.js";
 import { mountToolCard } from "/static/vue-components.js";
@@ -33,11 +34,34 @@ document.addEventListener("nagent:tool-decision", (e) => {
   if (toolCallId && kind) sendPermissionDecision(toolCallId, toolName || "", kind, reason || null);
 });
 
+document.addEventListener("nagent:tool-retry", (e) => {
+  const { toolCallId } = e.detail || {};
+  if (toolCallId) retryToolCall(toolCallId);
+});
+
+export function retryToolCall(toolCallId) {
+  const sentinel = `[RETRY:${toolCallId}]`;
+  clearRoundPaused();
+  const sid = activeSessionId();
+  if (!sid) return;
+  enqueueTurn(() => streamReply(sid, sentinel));
+}
+
 function syncToolResultToRecord(toolCallId, patch) {
   const rec = findViewMessageByToolCall(toolCallId);
   if (!rec) return;
   if (!rec.tool_results) rec.tool_results = {};
   rec.tool_results[toolCallId] = { ...(rec.tool_results[toolCallId] || {}), ...patch };
+  bumpRev();
+}
+
+function addCitationToRecord(toolCallId, citation) {
+  if (!toolCallId || !citation || !citation.url) return;
+  const rec = findViewMessageByToolCall(toolCallId);
+  if (!rec) return;
+  if (!Array.isArray(rec.citations)) rec.citations = [];
+  if (rec.citations.some((c) => c && c.url === citation.url)) return;
+  rec.citations.push(citation);
   bumpRev();
 }
 
@@ -554,6 +578,11 @@ export function resolveToolBubble(
         result: String(content ?? ""),
         duration: Number.isFinite(duration_ms) ? formatToolDuration(duration_ms) : null,
       });
+    }
+
+    if (ok === true && name === "web_fetch") {
+      const citation = webFetchCitation(args, content);
+      if (citation) addCitationToRecord(id, citation);
     }
 
     if (needs_approval && prompt && !priorDecision) {

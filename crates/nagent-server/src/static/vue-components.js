@@ -12,6 +12,14 @@ import { safeHostOf } from "/static/chat/text.js";
 import { settledReasoningLabel } from "/static/chat/reasoning.js";
 import { ensureKatex } from "/static/vendor-lazy.js";
 
+const RETRYABLE_TOOL_STATES = new Set([
+  "approved",
+  "approved-always",
+  "approved-permanent",
+  "errored",
+  "denied",
+]);
+
 export const Modal = {
   props: {
     open: { type: Boolean, default: false },
@@ -201,6 +209,16 @@ export const ToolEntry = {
     argsJson() {
       return JSON.stringify(this.entry.args ?? {}, null, 2);
     },
+    canRetry() {
+      return RETRYABLE_TOOL_STATES.has(this.entry.state);
+    },
+  },
+  methods: {
+    retry() {
+      document.dispatchEvent(new CustomEvent("nagent:tool-retry", {
+        detail: { toolCallId: this.entry.id, toolName: this.entry.name },
+      }));
+    },
   },
   template: `
     <details class="chat-message__tool-entry chat-tool-event"
@@ -214,6 +232,9 @@ export const ToolEntry = {
       <div class="chat-tool-body">
         <details class="chat-tool-args"><summary>Arguments</summary><pre>{{ argsJson }}</pre></details>
         <pre class="chat-tool-result">{{ entry.result }}</pre>
+        <button v-if="canRetry" type="button" class="chat-tool-retry" data-tool-retry
+                aria-label="Retry this tool call" title="Retry this tool call"
+                @click.stop="retry">↻ Retry</button>
       </div>
     </details>`,
 };
@@ -262,8 +283,16 @@ export const ToolCard = {
       if (!root) return;
       root.dataset.open = root.dataset.open === "1" ? "0" : "1";
     },
+    retry() {
+      document.dispatchEvent(new CustomEvent("nagent:tool-retry", {
+        detail: { toolCallId: this.card.id, toolName: this.card.name },
+      }));
+    },
   },
   computed: {
+    canRetry() {
+      return RETRYABLE_TOOL_STATES.has(this.card.state);
+    },
     argsJson() {
       try {
         return JSON.stringify(this.card.args ?? {}, null, 2);
@@ -309,6 +338,9 @@ export const ToolCard = {
         <span class="chat-tool-card__duration" v-if="card.duration">{{ card.duration }}</span>
         <span class="chat-tool-card__caption">{{ card.caption }}</span>
         <span class="chat-tool-card__mark" v-if="stateMark">{{ stateMark }}</span>
+        <button v-if="canRetry" type="button" class="chat-tool-card__retry" data-tool-retry
+                aria-label="Retry this tool call" title="Retry this tool call"
+                @click.stop="retry">↻</button>
         <span class="chat-tool-card__chev">›</span>
       </div>
       <div class="chat-tool-card__body">
@@ -448,6 +480,7 @@ export const MessageActions = {
     replayVisible: { type: Boolean, default: true },
     replaying: { type: Boolean, default: false },
     copied: { type: String, default: "" },
+    pinned: { type: Boolean, default: false },
   },
   computed: {
     copyClass() {
@@ -459,6 +492,9 @@ export const MessageActions = {
       if (this.copied === "ok") return "Copied";
       if (this.copied === "fail") return "Copy failed";
       return this.role === "assistant" ? "Copy as Markdown" : "Copy message text";
+    },
+    pinLabel() {
+      return this.pinned ? "Unpin this message" : "Pin this message";
     },
   },
   methods: {
@@ -480,6 +516,15 @@ export const MessageActions = {
       </svg>
       <svg class="chat-message-replay-icon-playing" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
         <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>
+      </svg>
+    </button>
+    <button type="button" class="chat-message-pin" :class="{ 'chat-message-pin--on': pinned }"
+            data-action="pin" :aria-label="pinLabel" :title="pinLabel"
+            @click.stop="act('pin')">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"
+              :fill="pinned ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2"
+              stroke-linejoin="round"/>
       </svg>
     </button>
     <button type="button" class="chat-message-copy" :class="copyClass" data-action="copy"

@@ -135,6 +135,7 @@ async fn start_test_server_with_llm_and_system_prompt(
         context_warn_pct: 80,
         subtask_model: None,
         subtask_models_allowlist: Vec::new(),
+        prompt_presets_dir: None,
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
@@ -630,6 +631,7 @@ async fn start_test_server_with_llm_ollama_predict(
         context_warn_pct: 80,
         subtask_model: None,
         subtask_models_allowlist: Vec::new(),
+        prompt_presets_dir: None,
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
@@ -703,6 +705,7 @@ async fn start_test_server_with_llm_ollama_ctx(
         context_warn_pct: 80,
         subtask_model: None,
         subtask_models_allowlist: Vec::new(),
+        prompt_presets_dir: None,
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
@@ -910,6 +913,7 @@ async fn start_test_server_with_llm_auth(
         context_warn_pct: 80,
         subtask_model: None,
         subtask_models_allowlist: Vec::new(),
+        prompt_presets_dir: None,
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
@@ -1343,6 +1347,7 @@ async fn tool_loop_auto_continues_on_reasoning_truncation_until_visible_answer()
         context_warn_pct: 80,
         subtask_model: None,
         subtask_models_allowlist: Vec::new(),
+        prompt_presets_dir: None,
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
@@ -1528,6 +1533,7 @@ async fn start_test_server_with_llm_and_agents(upstream_url: String) -> String {
         context_warn_pct: 80,
         subtask_model: None,
         subtask_models_allowlist: Vec::new(),
+        prompt_presets_dir: None,
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),
@@ -1874,6 +1880,7 @@ fn provider_test_cfg(upstream_url: String, provider: LlmProvider) -> LlmConfig {
         context_warn_pct: 80,
         subtask_model: None,
         subtask_models_allowlist: Vec::new(),
+        prompt_presets_dir: None,
 
         reasoning_models: Vec::new(),
         reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),

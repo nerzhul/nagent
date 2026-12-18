@@ -918,3 +918,321 @@ async fn intercept_deny_persists_tool_event_with_reason() {
     assert!(!events[0].ok);
     assert!(events[0].content_llm.contains("pas maintenant"));
 }
+
+// ---------------------------------------------------------------------------
+// `[RETRY:<tool_call_id>]` (plan P2-1 X8): re-dispatch a completed tool
+// call with its original arguments; gated tools park on the approval
+// card again instead of bypassing `requires_confirmation`.
+// ---------------------------------------------------------------------------
+
+struct GatedRetryStubAgent;
+
+#[async_trait::async_trait]
+impl nagent_agents::agents::Agent for GatedRetryStubAgent {
+    fn name(&self) -> &str {
+        "stub_retry_gated"
+    }
+    fn description(&self) -> &str {
+        "stub: always gated (retry park regression guard)"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        json!({"type": "object", "properties": {}})
+    }
+    async fn invoke(
+        &self,
+        _ctx: &nagent_agents::UserContext,
+        _args: serde_json::Value,
+    ) -> Result<String, nagent_agents::agents::AgentError> {
+        Ok("SHOULD_NOT_RUN".into())
+    }
+    fn requires_confirmation(
+        &self,
+        _ctx: &nagent_agents::UserContext,
+        _args: &serde_json::Value,
+    ) -> nagent_agents::agents::ConfirmationDecision {
+        nagent_agents::agents::ConfirmationDecision::NeedsConfirmation {
+            reason: "stub_retry_gated: always requires confirmation".into(),
+        }
+    }
+}
+
+struct UngatedRetryStubAgent;
+
+#[async_trait::async_trait]
+impl nagent_agents::agents::Agent for UngatedRetryStubAgent {
+    fn name(&self) -> &str {
+        "stub_retry_ungated"
+    }
+    fn description(&self) -> &str {
+        "stub: never gated (retry dispatch regression guard)"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        json!({"type": "object", "properties": {}})
+    }
+    async fn invoke(
+        &self,
+        _ctx: &nagent_agents::UserContext,
+        _args: serde_json::Value,
+    ) -> Result<String, nagent_agents::agents::AgentError> {
+        Ok("{}".into())
+    }
+    fn requires_confirmation(
+        &self,
+        _ctx: &nagent_agents::UserContext,
+        _args: &serde_json::Value,
+    ) -> nagent_agents::agents::ConfirmationDecision {
+        nagent_agents::agents::ConfirmationDecision::Allow
+    }
+}
+
+#[test]
+fn parse_retry() {
+    let (d, rest) = parse_decision_prefix("[RETRY:call_1] et maintenant ?").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Retry {
+            tool_call_id: "call_1".into()
+        }
+    );
+    assert_eq!(rest, " et maintenant ?");
+}
+
+#[test]
+fn parse_retry_no_rest() {
+    let (d, rest) = parse_decision_prefix("[RETRY:call_1]").unwrap();
+    assert_eq!(
+        d,
+        DecisionPrefix::Retry {
+            tool_call_id: "call_1".into()
+        }
+    );
+    assert_eq!(rest, "");
+}
+
+#[test]
+fn parse_retry_unsafe_id_rejected() {
+    assert!(parse_decision_prefix("[RETRY:../etc/passwd]").is_none());
+    assert!(parse_decision_prefix("[RETRY:]").is_none());
+    assert!(parse_decision_prefix("[RETRY:has space]").is_none());
+}
+
+#[test]
+fn parse_retry_mid_message_returns_none() {
+    assert!(parse_decision_prefix("merci [RETRY:call_1]").is_none());
+}
+
+#[test]
+fn find_tool_call_entry_extracts_name_and_args() {
+    let msgs = vec![
+        json!({"role": "user", "content": "hi"}),
+        json!({"role": "assistant", "content": "", "tool_calls": [{
+            "id": "call_9", "type": "function",
+            "function": {"name": "web_fetch", "arguments": "{\"url\": \"https://x.dev\"}"}
+        }]}),
+        json!({"role": "tool", "tool_call_id": "call_9", "content": "old"}),
+    ];
+    let found = find_tool_call_entry(&msgs, "call_9").expect("entry found");
+    assert_eq!(found.0, "web_fetch");
+    assert_eq!(found.1, "{\"url\": \"https://x.dev\"}");
+    assert!(find_tool_call_entry(&msgs, "call_missing").is_none());
+}
+
+fn retry_body(tool: &str) -> serde_json::Value {
+    json!({"messages": [
+        {"role": "user", "content": "fetch the page"},
+        {"role": "assistant", "content": "", "tool_calls": [{
+            "id": "call_r", "type": "function",
+            "function": {"name": tool, "arguments": "{}"}
+        }]},
+        {"role": "tool", "tool_call_id": "call_r", "content": "old result"},
+        {"role": "user", "content": "[RETRY:call_r]"}
+    ]})
+}
+
+#[tokio::test]
+async fn intercept_retry_redispatches_an_ungated_call() {
+    let mut registry = nagent_agents::AgentRegistry::empty();
+    registry.push_agent(UngatedRetryStubAgent);
+    let store = PermissionStore::new();
+    let body = retry_body("stub_retry_ungated");
+    let out = run_permission_intercept(
+        &body,
+        Some(&registry),
+        None,
+        Uuid::nil(),
+        None,
+        store,
+        None,
+        true,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("sentinel handled");
+    let (new_body, frames) = out;
+    let msgs = new_body["messages"].as_array().unwrap();
+    let tool_msg = msgs
+        .iter()
+        .find(|m| m["role"] == "tool" && m["tool_call_id"] == "call_r")
+        .expect("tool row replaced, not duplicated");
+    assert_eq!(tool_msg["content"].as_str().unwrap(), "{}");
+    let frames_text: Vec<String> = frames
+        .iter()
+        .map(|f| String::from_utf8_lossy(f).into_owned())
+        .collect();
+    assert!(
+        frames_text
+            .iter()
+            .any(|f| f.starts_with("event: tool_call\n")),
+        "tool_call frame emitted: {frames_text:?}"
+    );
+    let result_frame = frames_text
+        .iter()
+        .find(|f| f.starts_with("event: tool_result\n"))
+        .expect("tool_result frame emitted");
+    assert!(result_frame.contains("\"ok\":true"), "{result_frame}");
+}
+
+#[tokio::test]
+async fn intercept_retry_parks_a_gated_call_on_the_approval_card() {
+    let mut registry = nagent_agents::AgentRegistry::empty();
+    registry.push_agent(GatedRetryStubAgent);
+    let store = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    let body = retry_body("stub_retry_gated");
+    let out = run_permission_intercept(
+        &body,
+        Some(&registry),
+        Some(sid),
+        Uuid::nil(),
+        None,
+        store.clone(),
+        None,
+        true,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("sentinel handled");
+    let (new_body, frames) = out;
+    let msgs = new_body["messages"].as_array().unwrap();
+    let tool_msg = msgs
+        .iter()
+        .find(|m| m["role"] == "tool" && m["tool_call_id"] == "call_r")
+        .expect("tool row replaced with the wait message");
+    let content = tool_msg["content"].as_str().unwrap();
+    assert!(
+        content.contains("did not run"),
+        "the LLM sees the pause refusal: {content}"
+    );
+    assert!(
+        !content.contains("SHOULD_NOT_RUN"),
+        "a gated retry must not dispatch the agent"
+    );
+    let pending = store.take_pending(sid, "call_r");
+    assert!(pending.is_some(), "the retry parks a pending approval");
+    let pending = pending.unwrap();
+    assert_eq!(pending.tool_name, "stub_retry_gated");
+    let frames_text: Vec<String> = frames
+        .iter()
+        .map(|f| String::from_utf8_lossy(f).into_owned())
+        .collect();
+    assert!(
+        frames_text
+            .iter()
+            .any(|f| f.contains("needs_approval") && f.contains("stub_retry_gated")),
+        "needs_approval frame emitted: {frames_text:?}"
+    );
+    assert!(
+        frames_text
+            .iter()
+            .any(|f| f.starts_with("event: round_paused\n")),
+        "round_paused frame emitted: {frames_text:?}"
+    );
+}
+
+#[tokio::test]
+async fn intercept_retry_session_override_bypasses_the_gate() {
+    let mut registry = nagent_agents::AgentRegistry::empty();
+    registry.push_agent(GatedRetryStubAgent);
+    let store = PermissionStore::new();
+    let sid = Uuid::new_v4();
+    store.add_override(sid, "stub_retry_gated".to_string());
+    let body = retry_body("stub_retry_gated");
+    let out = run_permission_intercept(
+        &body,
+        Some(&registry),
+        Some(sid),
+        Uuid::nil(),
+        None,
+        store,
+        None,
+        true,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("sentinel handled");
+    let (new_body, _frames) = out;
+    let msgs = new_body["messages"].as_array().unwrap();
+    let tool_msg = msgs
+        .iter()
+        .find(|m| m["role"] == "tool" && m["tool_call_id"] == "call_r")
+        .expect("tool row replaced");
+    assert_eq!(
+        tool_msg["content"].as_str().unwrap(),
+        "SHOULD_NOT_RUN",
+        "the session override must let the retry dispatch"
+    );
+}
+
+#[tokio::test]
+async fn intercept_retry_unknown_call_reports_an_error() {
+    let registry = nagent_agents::AgentRegistry::empty();
+    let store = PermissionStore::new();
+    let body = json!({"messages": [
+        {"role": "user", "content": "retry something that never ran"},
+        {"role": "user", "content": "[RETRY:call_missing]"}
+    ]});
+    let out = run_permission_intercept(
+        &body,
+        Some(&registry),
+        None,
+        Uuid::nil(),
+        None,
+        store,
+        None,
+        true,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("sentinel handled");
+    let (new_body, frames) = out;
+    assert!(frames.is_empty(), "no tool frames for an unknown call");
+    let msgs = new_body["messages"].as_array().unwrap();
+    let tool_msg = msgs
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .expect("error tool row spliced");
+    assert!(
+        tool_msg["content"]
+            .as_str()
+            .unwrap()
+            .contains("cannot retry `call_missing`"),
+        "clear error to the user: {:?}",
+        tool_msg["content"]
+    );
+}

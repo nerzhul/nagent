@@ -81,6 +81,7 @@ pub mod oauth;
 pub mod observability;
 pub mod probe;
 pub mod project_memories;
+pub mod prompt_presets;
 pub mod rate_limit;
 pub mod reminders;
 pub mod sandboxes;

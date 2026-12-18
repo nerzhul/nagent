@@ -10,6 +10,8 @@ import {
   loadHistory,
   saveHistory,
   touchSession,
+  CHAT_MODEL_KEY,
+  TEMPERATURE_KEY,
 } from "/static/chat-sessions.js";
 import {
   ensureHistoryFromServer,
@@ -29,8 +31,10 @@ import {
 import { getPlanMode } from "/static/chat/plan-mode.js";
 import { currentSandboxIdForSend } from "/static/sandboxes-view.js";
 import { consumeOnSend } from "/static/composer-attachments.js";
-import { clearContextUsage, setContextUsage } from "/static/chat/context-pill.js";
+import { clearContextUsage, setContextUsage, setRoundLatency } from "/static/chat/context-pill.js";
 import { getReasoningLevelFor } from "/static/chat/reasoning-prefs.js";
+import { lsGetSession } from "/static/chat/prefs.js";
+import { getActivePreset, fetchPresetContent } from "/static/chat/prompt-presets.js";
 
 const appendBubble = (...a) => chatRuntime.deps.appendBubble(...a);
 const appendError = (...a) => chatRuntime.deps.appendError(...a);
@@ -126,7 +130,8 @@ export async function streamReply(sessionId, userText, opts = {}) {
   if (!tailIsUserTurn && userText == null) return; 
   const earlier = tailIsUserTurn ? history.slice(0, -1) : history;
 
-  const model = modelEl().value || undefined;
+  const sessionModel = lsGetSession(CHAT_MODEL_KEY, sessionId);
+  const model = sessionModel || modelEl().value || undefined;
 
   beginStream(sessionId, model);
   const assistantEl = await streamElFor();
@@ -177,6 +182,22 @@ export async function streamReply(sessionId, userText, opts = {}) {
       { role: "user", content: userText != null ? userText : last.content },
     ];
 
+    const activePreset = getActivePreset();
+    if (activePreset) {
+      const presetContent = await fetchPresetContent(activePreset);
+      if (presetContent && presetContent.trim()) {
+        const presetText = presetContent.trim();
+        if (messages.length > 0 && messages[0].role === "system") {
+          messages[0] = {
+            role: "system",
+            content: `${presetText}\n\n${messages[0].content}`,
+          };
+        } else {
+          messages.unshift({ role: "system", content: presetText });
+        }
+      }
+    }
+
     const locBlock = maybeBuildLocationBlock();
     if (locBlock) messages.unshift(locBlock);
 
@@ -187,7 +208,10 @@ export async function streamReply(sessionId, userText, opts = {}) {
       messages.unshift({ role: "system", content: opts.attachmentsHint });
     }
     const body = { messages, stream: true };
-    const temperature = parseFloat(tempEl().value);
+    const sessionTemp = lsGetSession(TEMPERATURE_KEY, sessionId);
+    const temperature = sessionTemp != null && sessionTemp !== ""
+      ? parseFloat(sessionTemp)
+      : parseFloat(tempEl().value);
     if (Number.isFinite(temperature)) body.temperature = temperature;
     if (model) body.model = model;
     const reasoningLevel = getReasoningLevelFor(model || "");
@@ -244,6 +268,9 @@ export async function streamReply(sessionId, userText, opts = {}) {
           if (dataPayload) {
             try {
               const evt = JSON.parse(dataPayload.trim());
+              if (evt && typeof evt.duration_ms === "number") {
+                setRoundLatency(evt.duration_ms);
+              }
               if (evt && evt.kind === "text" && typeof evt.text === "string") {
                 const block = currentTextBlock(assistantEl);
                 block._roundText = evt.text;

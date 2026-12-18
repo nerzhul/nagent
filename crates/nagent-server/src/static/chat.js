@@ -7,6 +7,7 @@ import { $ } from "/static/chat/dom.js";
 import {
   loadSelectedModel,
   saveSelectedModel,
+  CHAT_MODEL_KEY,
 } from "/static/chat-sessions.js";
 import {
   runSessionExport,
@@ -94,6 +95,7 @@ import {
   switchToSession,
   newSession,
   renderSessionList,
+  syncComposerModel,
   wireChatSidebarOnce,
   wireSessionListEvents,
   chatSessionsReady,
@@ -105,7 +107,8 @@ import {
   bootLocationUi,
   refreshAllSettingsUi,
 } from "/static/chat/location.js";
-import { lsGet, lsSet, lsGetBool, lsGetNum } from "/static/chat/prefs.js";
+import { lsGet, lsSet, lsGetBool, lsGetNum, lsSetSession, togglePinnedMessage, getPushToTalkMode, setPushToTalkMode } from "/static/chat/prefs.js";
+import { createVoiceCommandGate } from "/static/chat/voice-commands.js";
 import { initOutbox } from "/static/chat/queue.js";
 
 export {
@@ -181,6 +184,10 @@ function wireMessageActionsOnce() {
       forkFromMessage(messageId);
     } else if (action === "replay") {
       replayMessageById(messageId);
+    } else if (action === "pin") {
+      const sid = store.chat.sessionId || activeSessionId();
+      store.chat.pinned = togglePinnedMessage(sid, messageId);
+      store.chat.rev += 1;
     }
   });
   document.addEventListener("nagent:message-edit", (e) => {
@@ -286,6 +293,7 @@ function loadModels() {
     if (saved && flat.includes(saved)) {
       modelSelect.value = saved;
     }
+    syncComposerModel(activeSessionId());
     getModelCombo()?.setGroups(groups);
     getModelCombo()?.sync();
     syncModelButton();
@@ -293,6 +301,7 @@ function loadModels() {
       _modelChangeWired = true;
       modelSelect.addEventListener("change", () => {
         saveSelectedModel(modelSelect.value);
+        lsSetSession(CHAT_MODEL_KEY, activeSessionId(), modelSelect.value);
         document.dispatchEvent(new CustomEvent("nagent:model-selected", {
           detail: { value: modelSelect.value },
         }));
@@ -426,7 +435,77 @@ document.addEventListener("keydown", (e) => {
   audioCapture?.toggle();
 });
 
+let pttHoldActive = false;
+let pttOurs = false;
+
+document.addEventListener("keydown", (e) => {
+  if (mode.current() !== "discussion") return;
+  if (!feature("stt")) return;
+  if (getPushToTalkMode() !== "hold") return;
+  if (e.code !== "Space") return;
+  if (e.repeat) return;
+  const input = document.getElementById("chat-input");
+  if (document.activeElement !== input) return;
+  if (audioCapture?.isRecording()) return;
+  e.preventDefault();
+  pttHoldActive = true;
+  pttOurs = true;
+  void (async () => {
+    try {
+      await audioCapture?.toggle();
+    } catch (_e) {
+      return;
+    }
+    if (!pttHoldActive && pttOurs && audioCapture?.isRecording()) {
+      audioCapture.stop();
+      pttOurs = false;
+    }
+  })();
+});
+
+document.addEventListener("keyup", (e) => {
+  if (e.code !== "Space") return;
+  if (!pttOurs) return;
+  pttHoldActive = false;
+  if (audioCapture?.isRecording()) {
+    audioCapture.stop();
+  }
+  pttOurs = false;
+});
+
+function wirePushToTalkOnce() {
+  const sel = document.getElementById("chat-ptt-mode");
+  if (!sel || isWired(sel)) return;
+  markWired(sel);
+  sel.value = getPushToTalkMode();
+  sel.addEventListener("change", () => {
+    setPushToTalkMode(sel.value === "hold" ? "hold" : "click");
+  });
+}
+window.addEventListener("app-shell-mounted", wirePushToTalkOnce);
+wirePushToTalkOnce();
+
 let audioCapture = null;
+const voiceCommandGate = createVoiceCommandGate({
+  stop: () => audioCapture?.stop(),
+  "new-chat": () => { void newSession(); },
+  clear: () => {
+    document.dispatchEvent(new CustomEvent("nagent:composer-set-text", {
+      detail: { text: "" },
+    }));
+  },
+  send: () => {
+    const input = document.getElementById("chat-input");
+    const text = input ? input.value : "";
+    document.dispatchEvent(new CustomEvent("nagent:composer-send", {
+      detail: { text },
+    }));
+    document.dispatchEvent(new CustomEvent("nagent:composer-set-text", {
+      detail: { text: "" },
+    }));
+  },
+});
+
 function initAudioCaptureOnce() {
   if (audioCapture) return;
   const buttonEl = document.getElementById("chat-record-btn");
@@ -442,15 +521,20 @@ function initAudioCaptureOnce() {
     translateCheckEl: document.getElementById("chat-translate-check"),
     backendInfoEl: document.getElementById("chat-backend-info"),
     onFinalTranscript: (text) => {
+      if (voiceCommandGate.shouldSuppressFinal()) return;
       if (text && text.trim()) receiveTranscript(text);
     },
     onPartialTranscript: (text) => {
-      if (text && text.trim()) chatRuntime.deps.setAudioStatus?.(`listening: ${text}`, "recording");
+      if (text && text.trim()) {
+        voiceCommandGate.onPartial(text);
+        chatRuntime.deps.setAudioStatus?.(`listening: ${text}`, "recording");
+      }
     },
     onError: (code, message) => {
       appendError(`audio ${code}: ${message}`);
     },
     onStatusChange: (text, cls) => {
+      if (cls === "recording") voiceCommandGate.reset();
       chatRuntime.deps.setAudioStatus?.(text, cls);
     },
   });

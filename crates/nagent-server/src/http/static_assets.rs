@@ -40,6 +40,8 @@ pub fn mime_for(path: &str) -> &'static str {
         "text/css; charset=utf-8"
     } else if path.ends_with(".json") {
         "application/json; charset=utf-8"
+    } else if path.ends_with(".md") {
+        "text/markdown; charset=utf-8"
     } else if path.ends_with(".wasm") {
         // Streaming-compilation hint; falls back to octet-stream in
         // older browsers that don't know the type.
@@ -242,6 +244,14 @@ mod tests {
         assert_eq!(
             mime_for("vendor/katex/fonts/KaTeX_Main-Regular.woff2"),
             "font/woff2"
+        );
+    }
+
+    #[test]
+    fn mime_for_markdown_is_text() {
+        assert_eq!(
+            mime_for("prompts/code-reviewer.md"),
+            "text/markdown; charset=utf-8"
         );
     }
 }

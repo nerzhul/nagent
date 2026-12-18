@@ -579,6 +579,13 @@ pub struct LlmConfig {
     /// `[llm].subtask_models_allowlist`. Empty (the default) means no
     /// rail.
     pub subtask_models_allowlist: Vec<String>,
+    /// Directory with additional `.md` system-prompt presets, listed
+    /// by `GET /api/prompt-presets` and merged with the embedded
+    /// presets shipped under `src/static/prompts/`. Operator-
+    /// extensible without a rebuild. Env var `LLM_PROMPT_PRESETS_DIR`,
+    /// TOML key `[llm].prompt_presets_dir`. `None` (the default) means
+    /// only the embedded presets are offered.
+    pub prompt_presets_dir: Option<String>,
 }
 
 impl Default for LlmConfig {
@@ -624,6 +631,7 @@ impl Default for LlmConfig {
             context_warn_pct: 80,
             subtask_model: None,
             subtask_models_allowlist: Vec::new(),
+            prompt_presets_dir: None,
         }
     }
 }

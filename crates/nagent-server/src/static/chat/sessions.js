@@ -6,8 +6,10 @@ import { mode } from "/static/mode.js";
 import { router } from "/static/router.js";
 import {
   DEFAULT_TITLE,
+  CHAT_MODEL_KEY,
   createSessionObj,
   deleteSession as storeDeleteSession,
+  loadSelectedModel,
   loadSessions,
   persistNewSession,
   setActiveId,
@@ -23,9 +25,22 @@ import {
   refreshSessionsFromServer,
 } from "/static/chat/server-sync.js";
 import { resetTurnQueue } from "/static/chat/stream.js";
+import { lsGetSession } from "/static/chat/prefs.js";
+import { syncModelButton } from "/static/chat-model-combo.js";
 
 const renderHistory = (...a) => chatRuntime.deps.renderHistory(...a);
 const inputEl = () => $("chat-input");
+
+export function syncComposerModel(sessionId) {
+  const select = $("chat-model");
+  if (!select) return;
+  const candidate = lsGetSession(CHAT_MODEL_KEY, sessionId) || loadSelectedModel();
+  if (!candidate) return;
+  const exists = Array.from(select.options).some((o) => o.value === candidate);
+  if (!exists) return;
+  if (select.value !== candidate) select.value = candidate;
+  syncModelButton();
+}
 
 function inflight() { return chatRuntime.inflight; }
 
@@ -74,6 +89,7 @@ export function switchToSession(id) {
   resetTurnQueue();
   chatRuntime.currentSessionId = id;
   setActiveId(id);
+  syncComposerModel(id);
 
   void renderHistory(id);
   renderSessionList();
@@ -93,6 +109,7 @@ export async function newSession() {
   chatRuntime.currentSessionId = session.id;
   setActiveId(session.id);
   syncHashToSession(session.id);
+  syncComposerModel(session.id);
   renderSessionList();
   void renderHistory(session.id);
 
@@ -217,6 +234,7 @@ export async function initChatSessions() {
     chatRuntime.currentSessionId = active.id;
     setActiveId(active.id);
     syncHashToSession(active.id);
+    syncComposerModel(active.id);
   }
   renderSessionList();
 }

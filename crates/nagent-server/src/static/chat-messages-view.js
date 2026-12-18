@@ -2,7 +2,7 @@ import { computed, watch, nextTick, ref, onMounted, onBeforeUnmount } from "/sta
 import { mountApp, safeHttpsUrl } from "/static/vue-support.js";
 import { isWired, markWired } from "/static/wired.js";
 import { store } from "/static/store.js";
-import { scrollMessagesToBottom } from "/static/chat/messages.js";
+import { scrollMessagesToBottom, bubbleElFor } from "/static/chat/messages.js";
 import {
   Markdown,
   ReasoningDetails,
@@ -250,6 +250,31 @@ const MessagesView = {
       return true;
     }));
     const streaming = computed(() => store.chat.streaming);
+    const pinnedOpen = ref(true);
+    const pinnedMessages = computed(() => {
+      const pins = Array.isArray(store.chat.pinned) ? store.chat.pinned : [];
+      const out = [];
+      for (const id of pins) {
+        const m = viewMessages.value.find((v) => v.id === id);
+        if (!m) continue;
+        const raw = (m.content || "").replace(/\s+/g, " ").trim();
+        out.push({
+          id,
+          role: m.role,
+          preview: raw.length > 120 ? `${raw.slice(0, 120)}…` : raw || "(no text)",
+        });
+      }
+      return out;
+    });
+    function jumpToMessage(id) {
+      const el = bubbleElFor(id);
+      if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+    function togglePin(id) {
+      document.dispatchEvent(new CustomEvent("nagent:message-action", {
+        detail: { action: "pin", messageId: id },
+      }));
+    }
     const lastAssistantId = computed(() => {
       for (let i = viewMessages.value.length - 1; i >= 0; i -= 1) {
         if (viewMessages.value[i].role === "assistant") return viewMessages.value[i].id;
@@ -312,9 +337,32 @@ const MessagesView = {
       isLastUser,
       lastAssistantId,
       pauseTitle,
+      pinnedOpen,
+      pinnedMessages,
+      jumpToMessage,
+      togglePin,
     };
   },
   template: `
+    <div v-if="pinnedMessages.length" class="chat-pinned-section">
+      <button type="button" class="chat-pinned-toggle" :aria-expanded="pinnedOpen ? 'true' : 'false'"
+              @click="pinnedOpen = !pinnedOpen">
+        <span class="chat-pinned-star" aria-hidden="true">★</span>
+        Pinned ({{ pinnedMessages.length }})
+        <span class="chat-pinned-chev" :class="{ 'chat-pinned-chev--open': pinnedOpen }">›</span>
+      </button>
+      <ul v-show="pinnedOpen" class="chat-pinned-list">
+        <li v-for="p in pinnedMessages" :key="p.id" class="chat-pinned-item">
+          <button type="button" class="chat-pinned-jump" :title="p.preview"
+                  @click="jumpToMessage(p.id)">
+            <span class="chat-pinned-role">{{ p.role === "user" ? "You" : "Assistant" }}</span>
+            <span class="chat-pinned-preview">{{ p.preview }}</span>
+          </button>
+          <button type="button" class="chat-pinned-unpin" aria-label="Unpin this message"
+                  title="Unpin" @click="togglePin(p.id)">×</button>
+        </li>
+      </ul>
+    </div>
     <div v-for="m in viewMessages" :key="m.id"
          :class="[bubbleClass(m), m.role === 'user' && isLastUser(m) && store.chat.paused ? 'chat-message--paused' : '']"
          :data-session-id="m.sessionId || null"
@@ -345,6 +393,10 @@ const MessagesView = {
                          :preview="m.linkPreview"
                          :url="safeHttpsUrl(m.linkPreview.final_url || m.linkPreview.url) || ''" />
         <template v-if="m.role === 'assistant'">
+          <div v-if="m.citations && m.citations.length" class="chat-citations">
+            <a v-for="(c, i) in m.citations" :key="c.url" :href="c.url" target="_blank"
+               rel="noopener noreferrer" class="chat-citation">[{{ i + 1 }}] {{ c.title }}</a>
+          </div>
           <ToolsFooter v-if="!hasBlocks(m) && toolEntries(m).length > 0" :entries="toolEntries(m)" />
           <ApprovalCard v-for="c in approvalCards(m)" :key="c.toolCallId" v-bind="c" />
           <WeatherCard v-for="(w, i) in weatherWidgets(m)" :key="'w' + i" :data="w.data" :mode="w.mode" />
@@ -355,6 +407,7 @@ const MessagesView = {
                         :can-regenerate="m.id === lastAssistantId && !streaming"
                         :replay-visible="store.chat.replayVisible !== false"
                         :replaying="store.chat.replaying === m.id"
+                        :pinned="store.chat.pinned.includes(m.id)"
                         :copied="copiedId === m.id ? copiedOk : ''" />
       </template>
     </div>

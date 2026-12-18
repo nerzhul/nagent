@@ -321,3 +321,27 @@ export function formatLocal(iso, tz) {
     return String(iso);
   }
 }
+
+export function webFetchCitation(args, content) {
+  const argUrl = args && typeof args === "object" ? safeStr(args.url) : "";
+  let parsed = null;
+  try {
+    const v = JSON.parse(String(content ?? ""));
+    if (v && typeof v === "object") parsed = v;
+  } catch (_e) {
+    parsed = null;
+  }
+  const url = safeStr(parsed && parsed.final_url)
+    || safeStr(parsed && parsed.url)
+    || argUrl;
+  if (!url) return null;
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(url);
+  } catch (_e) {
+    return null;
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") return null;
+  const title = safeStr(parsed && parsed.title) || safeHostOf(url) || url;
+  return { url: parsedUrl.href, title };
+}

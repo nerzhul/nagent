@@ -602,6 +602,7 @@ fn default_test_config() -> Config {
             context_warn_pct: 80,
             subtask_model: None,
             subtask_models_allowlist: Vec::new(),
+            prompt_presets_dir: None,
 
             reasoning_models: Vec::new(),
             reasoning_default: crate::config::ReasoningDefaultLevel::default(),

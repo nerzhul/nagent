@@ -278,6 +278,30 @@ kills the whole subsystem (routes + agents + block). Default `true`.
 - TOML key: `[llm].allow_user_skills`
 - Env var: `LLM_ALLOW_USER_SKILLS`
 
+### `prompt_presets_dir`
+
+Optional directory of **system-prompt presets** (plan P2-1 A3). The
+chat composer's "Preset" dropdown lists the three embedded presets
+(`concise-translator`, `sre-copilot`, `code-reviewer`, shipped under
+`src/static/prompts/` and served from the binary) merged with every
+`*.md` file found in this directory — plain Markdown fragments, the
+file stem is the preset name. An operator can drop a new preset in
+without a rebuild: the directory is rescanned on every listing, no
+restart needed. On a name collision the operator file wins and the
+embedded preset is hidden.
+
+The catalogue is exposed over HTTP on the protected subtree:
+`GET /api/prompt-presets` (list) and `GET /api/prompt-presets/{name}`
+(body, `text/markdown`). The selected preset is prepended to the
+system message of the next chat send (client-side; the server default
+`[llm].system_prompt` stays authoritative and is injected by the
+proxy ahead of it). Names are restricted to `[A-Za-z0-9_-]`, at most
+64 characters — a path-injected value can never escape the directory.
+Unset (the default): the embedded presets only.
+
+- TOML key: `[llm].prompt_presets_dir`
+- Env var: `LLM_PROMPT_PRESETS_DIR`
+
 ## Upstream-side knob: `ollama_num_ctx` (the actual lever for long thinking)
 
 `ollama_num_ctx` (forwarded to the upstream as `options.num_ctx`)

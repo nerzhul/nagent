@@ -10,19 +10,20 @@
 //!    card.
 //! 2. The user clicks one of the buttons
 //!    (Autoriser / Toujours pour cette session / Toujours autoriser /
-//!    Refuser); `chat.js`
-//!    sends a synthetic user message whose first token is a sentinel
-//!    (`[APPROVE:tool_call_id]`, `[APPROVE_ALWAYS:tool_name]`,
-//!    `[APPROVE_PERMANENT:tool_name]`,
-//!    `[DENY:tool_call_id]`, or `[DENY:tool_call_id|reason]` when the
-//!    user picked a refusal reason in the deny popover).
+//!    Refuser) or the « Retry » button on a completed tool card;
+//!    `chat.js` sends a synthetic user message whose first token is a
+//!    sentinel (`[APPROVE:tool_call_id]`, `[APPROVE_ALWAYS:tool_name]`,
+//!    `[APPROVE_PERMANENT:tool_name]`, `[DENY:tool_call_id]`,
+//!    `[DENY:tool_call_id|reason]` when the user picked a refusal
+//!    reason in the deny popover, or `[RETRY:tool_call_id]`).
 //! 3. [`parse_decision_prefix`] recognises the sentinel on the next
 //!    chat-completion request, BEFORE the upstream round begins. The
 //!    chat route handler drives the appropriate path (re-invoke the
-//!    tool with `requires_confirmation` bypassed, persist a
-//!    session-wide override, or emit a synthetic `tool_result` denial)
-//!    and then lets the regular tool loop continue so the LLM can
-//!    summarise the action.
+//!    tool with `requires_confirmation` bypassed on APPROVE, re-dispatch
+//!    a completed call on RETRY — gated tools park on the approval card
+//!    again — persist a session-wide override, or emit a synthetic
+//!    `tool_result` denial) and then lets the regular tool loop continue
+//!    so the LLM can summarise the action.
 //!
 //! In-memory only — the store vanishes on server restart, matching the
 //! LLM-mediated path's own lack of state. Session mint clears the
@@ -81,9 +82,17 @@ pub(crate) enum DecisionPrefix {
         tool_call_id: String,
         reason: Option<String>,
     },
+    /// Re-run a tool call that already completed. The tool loop
+    /// re-dispatches the call with the same arguments; the result
+    /// replaces the original tool_result in the conversation. The
+    /// retry does NOT bypass `requires_confirmation` — a gated tool
+    /// parks on the approval card again.
+    Retry {
+        tool_call_id: String,
+    },
 }
 
-/// Recognise one of the three decision prefixes at the start of a user
+/// Recognise one of the decision prefixes at the start of a user
 /// message. The sentinel must appear at the start of the message
 /// (allowing optional leading whitespace) and the rest of the message
 /// is returned so the caller can splice it back as natural-language
@@ -99,6 +108,8 @@ pub(crate) enum DecisionPrefix {
 ///   reason is everything between the first `|` and the closing `]`
 ///   (so `]` itself can never appear inside it), stripped of control
 ///   characters, trimmed, and truncated to 500 chars.
+/// - `[RETRY:<tool_call_id>]` — re-dispatch a completed tool call with
+///   its original arguments (plan P2-1 X8).
 ///
 /// `tool_call_id` is a server-issued UUID-shaped id (short ASCII
 /// alphabet). `tool_name` is a snake_case agent name. Anything that
@@ -165,6 +176,20 @@ pub(crate) fn parse_decision_prefix(text: &str) -> Option<(DecisionPrefix, &str)
             DecisionPrefix::Deny {
                 tool_call_id: id.to_string(),
                 reason,
+            },
+            remainder,
+        ));
+    }
+    if let Some(rest) = trimmed.strip_prefix("[RETRY:") {
+        let close = rest.find(']')?;
+        let id = &rest[..close];
+        if !is_safe_id(id) {
+            return None;
+        }
+        let remainder = &rest[close + 1..];
+        return Some((
+            DecisionPrefix::Retry {
+                tool_call_id: id.to_string(),
             },
             remainder,
         ));
@@ -738,6 +763,19 @@ pub(crate) fn shape_permission_body(
             ensure_servable_tail(new_messages);
             Some(new_body)
         }
+        DecisionPrefix::Retry { tool_call_id } => {
+            // Test-only mirror: the production path re-dispatches the
+            // call and splices the real result; here a placeholder row
+            // keeps the body shape (assistant tool_calls entry + tool
+            // result) contract-checked.
+            new_messages.push(json!({
+                "role": "tool",
+                "tool_call_id": tool_call_id,
+                "content": "",
+            }));
+            ensure_servable_tail(new_messages);
+            Some(new_body)
+        }
     }
 }
 
@@ -811,6 +849,41 @@ fn rewrite_refusal_after_approval(new_messages: &mut [serde_json::Value], tool_n
             )),
         );
     }
+}
+
+/// Find the `tool_calls` entry with the given id in a request body's
+/// message list and return its tool name + raw arguments string. The
+/// browser history forwards the assistant `tool_calls` entries, so
+/// this is the authoritative source for the `[RETRY:…]` re-dispatch.
+fn find_tool_call_entry(
+    messages: &[serde_json::Value],
+    tool_call_id: &str,
+) -> Option<(String, String)> {
+    for msg in messages {
+        if msg.get("role").and_then(|r| r.as_str()) != Some("assistant") {
+            continue;
+        }
+        let Some(calls) = msg.get("tool_calls").and_then(|t| t.as_array()) else {
+            continue;
+        };
+        for tc in calls {
+            if tc.get("id").and_then(|i| i.as_str()) == Some(tool_call_id) {
+                let func = tc.get("function");
+                let name = func
+                    .and_then(|f| f.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let args = func
+                    .and_then(|f| f.get("arguments"))
+                    .and_then(|a| a.as_str())
+                    .unwrap_or("{}")
+                    .to_string();
+                return Some((name, args));
+            }
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1128,6 +1201,192 @@ pub(crate) async fn run_permission_intercept(
                         tool_call_id,
                         "failed to persist deny tool event"
                     );
+                }
+            }
+            Some((new_body, frames))
+        }
+        DecisionPrefix::Retry { tool_call_id } => {
+            // The retried call is identified by its ORIGINAL
+            // tool_call_id: the request body still carries the
+            // assistant `tool_calls` entry (the browser history
+            // forwards it), which is the authoritative source of the
+            // tool name + the original arguments. A bare-sentinel API
+            // caller whose history lacks the entry gets a clear error
+            // instead of a silent no-op.
+            let original = find_tool_call_entry(new_messages, &tool_call_id);
+            let Some((tool_name, args_str)) = original else {
+                splice_tool_result(
+                    new_messages,
+                    &tool_call_id,
+                    None,
+                    json!(format!(
+                        "[error] cannot retry `{tool_call_id}`: no tool call with that id \
+                         exists in this conversation's history"
+                    )),
+                );
+                ensure_servable_tail(new_messages);
+                return Some((new_body, frames));
+            };
+            let agents = match agents {
+                Some(a) => a,
+                None => {
+                    splice_tool_result(
+                        new_messages,
+                        &tool_call_id,
+                        None,
+                        json!(format!(
+                            "[error] agents not registered; cannot run `{tool_name}`"
+                        )),
+                    );
+                    ensure_servable_tail(new_messages);
+                    return Some((new_body, frames));
+                }
+            };
+            let agent = match agents.get(&tool_name) {
+                Some(a) => a,
+                None => {
+                    splice_tool_result(
+                        new_messages,
+                        &tool_call_id,
+                        None,
+                        json!(format!("[error] unknown agent: `{tool_name}`")),
+                    );
+                    ensure_servable_tail(new_messages);
+                    return Some((new_body, frames));
+                }
+            };
+            let args: serde_json::Value =
+                serde_json::from_str(&args_str).unwrap_or_else(|_| json!({}));
+            // P1-7: the original args are revalidated right before the
+            // retry dispatch — a validation from the original call must
+            // not be trusted across the retry boundary.
+            if let Err(e) = nagent_agents::validate_agent_args(agent.as_ref(), &args) {
+                splice_tool_result(
+                    new_messages,
+                    &tool_call_id,
+                    None,
+                    json!(format!("[error] {e}")),
+                );
+                ensure_servable_tail(new_messages);
+                return Some((new_body, frames));
+            }
+            // Gate check mirroring the tool loop's classification: the
+            // retry does NOT bypass `requires_confirmation` — a session
+            // override or a permanent grant skips the card, anything
+            // else parks on it again.
+            let session_override = session_id
+                .map(|sid| permission_store.has_override(sid, &tool_name))
+                .unwrap_or(false);
+            let permanent_override = if user_id != uuid::Uuid::nil() {
+                match tool_perms {
+                    Some(db) => db
+                        .for_user(user_id)
+                        .tool_permissions()
+                        .list()
+                        .await
+                        .map(|rows| rows.into_iter().any(|r| r.tool_name == tool_name))
+                        .unwrap_or(false),
+                    None => false,
+                }
+            } else {
+                false
+            };
+            let force_allow = (session_override && agent.allow_session_override())
+                || (permanent_override && agent.allow_permanent_override());
+            // Per-call context wired exactly like the APPROVE arm, so a
+            // retried `local_*` / `project_memory_*` / `task_spawn` call
+            // runs with the same confinement and sources as the
+            // in-loop dispatch.
+            let services = nagent_agents::ServiceRegistry::empty().into_arc();
+            let mut ctx = match session_id {
+                Some(sid) => nagent_agents::UserContext::for_chat_session(
+                    user_id,
+                    services,
+                    resolver.clone(),
+                    None,
+                    sid,
+                ),
+                None => nagent_agents::UserContext::for_tests(user_id, services),
+            };
+            if let Some(sb) = &sandbox {
+                ctx.set_sandbox(sb.root.clone(), sb.write, sb.exec_, sb.quota.clone());
+            }
+            ctx.set_project_memories(project_memory_source.clone(), project_key.clone());
+            ctx.set_subtask_llm(subtask_llm.clone());
+            ctx.set_subtask_resolver(subtask_resolver.clone());
+            let decision = if force_allow {
+                nagent_agents::ConfirmationDecision::Allow
+            } else {
+                agent.requires_confirmation(&ctx, &args)
+            };
+            match decision {
+                nagent_agents::ConfirmationDecision::Allow => {
+                    frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_call_event(
+                        &tool_call_id,
+                        &tool_name,
+                        &args_str,
+                        1, // synthetic round index; LLM never sees this
+                    )));
+                    ctx.record_invocation(&tool_name);
+                    let dispatch_started = std::time::Instant::now();
+                    let (ok, payload) = match agent.invoke(&ctx, args.clone()).await {
+                        Ok(s) => (true, s),
+                        Err(e) => (false, format!("[error] {e}")),
+                    };
+                    let dispatch_ms = dispatch_started.elapsed().as_millis() as u64;
+                    frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_result_event(
+                        &tool_call_id,
+                        &tool_name,
+                        ok,
+                        &payload,
+                        Some(dispatch_ms),
+                    )));
+                    // The assistant tool_calls entry is already in the
+                    // body (that is where the call was found), so
+                    // `splice_tool_result` only replaces the original
+                    // tool row's content — appending a second row with
+                    // the same id would be rejected by strict upstreams.
+                    splice_tool_result(new_messages, &tool_call_id, None, json!(payload));
+                    ensure_servable_tail(new_messages);
+                }
+                nagent_agents::ConfirmationDecision::NeedsConfirmation { reason } => {
+                    // Park exactly like the tool loop's gate: pending
+                    // entry + approval card + `round_paused`, and the
+                    // LLM sees the pause-time refusal so it waits for
+                    // the user's next message. The `[APPROVE:…]` that
+                    // follows resolves the pending entry.
+                    let prompt = approval_prompt(&tool_name, &args);
+                    if let Some(sid) = session_id {
+                        permission_store.set_pending(
+                            sid,
+                            tool_call_id.clone(),
+                            tool_name.clone(),
+                            args.clone(),
+                        );
+                    }
+                    let wait_message =
+                        crate::llm::tool_loop::refusal_message_for_llm(&tool_name, &reason);
+                    frames.push(bytes::Bytes::from(crate::llm::sse::sse_tool_call_event(
+                        &tool_call_id,
+                        &tool_name,
+                        &args_str,
+                        1,
+                    )));
+                    frames.push(bytes::Bytes::from(
+                        crate::llm::sse::sse_tool_result_needs_approval(
+                            &tool_call_id,
+                            &tool_name,
+                            &wait_message,
+                            approval_prompt_json(&prompt, agent.allow_permanent_override(), None),
+                        ),
+                    ));
+                    frames.push(bytes::Bytes::from(crate::llm::sse::sse_round_paused(
+                        &tool_call_id,
+                        &tool_name,
+                        &reason,
+                    )));
+                    splice_tool_result(new_messages, &tool_call_id, None, json!(wait_message));
+                    ensure_servable_tail(new_messages);
                 }
             }
             Some((new_body, frames))

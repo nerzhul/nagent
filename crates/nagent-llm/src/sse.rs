@@ -403,11 +403,17 @@ pub fn sse_tool_call_event(id: &str, name: &str, arguments: &str, round: u32) ->
 /// carry the same text by construction (the client/server split that
 /// produced `c7717a3` cannot drift again). Old clients ignore unknown
 /// event names.
-pub fn sse_round_event(index: u32, kind: &str, text: &str) -> String {
+///
+/// `duration_ms` is the wall-clock time the round took — from the
+/// outgoing request leaving the proxy to the round boundary — the
+/// latency meter the chat UI renders next to the context pill
+/// (plan P2-1 X9).
+pub fn sse_round_event(index: u32, kind: &str, text: &str, duration_ms: u64) -> String {
     let payload = json!({
         "index": index,
         "kind": kind,
         "text": text,
+        "duration_ms": duration_ms,
     });
     format!("event: round\ndata: {payload}\n\n")
 }
@@ -768,7 +774,7 @@ data: [DONE]
 
     #[test]
     fn round_frame_serializes_index_kind_text() {
-        let frame = sse_round_event(2, "text", "Voici la réponse.");
+        let frame = sse_round_event(2, "text", "Voici la réponse.", 1234);
         assert!(frame.starts_with("event: round\n"), "{frame}");
         let data = frame.strip_prefix("event: round\n").unwrap();
         let data = data.strip_prefix("data: ").unwrap().trim();
@@ -776,11 +782,12 @@ data: [DONE]
         assert_eq!(v["index"], 2);
         assert_eq!(v["kind"], "text");
         assert_eq!(v["text"], "Voici la réponse.");
+        assert_eq!(v["duration_ms"], 1234);
     }
 
     #[test]
     fn round_frame_escapes_the_text_payload() {
-        let frame = sse_round_event(1, "reasoning", "ligne\navec saut");
+        let frame = sse_round_event(1, "reasoning", "ligne\navec saut", 0);
         let data = frame.split("data: ").nth(1).unwrap().trim();
         let v: Value = serde_json::from_str(data).unwrap();
         assert_eq!(v["kind"], "reasoning");

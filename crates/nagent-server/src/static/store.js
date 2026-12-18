@@ -17,6 +17,7 @@ export const store = reactive({
     pauseReason: "",
     replaying: null,
     replayVisible: true,
+    pinned: [],
     statusText: "idle",
     statusClass: "status idle",
     agentsVisible: false,

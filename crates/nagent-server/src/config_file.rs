@@ -473,6 +473,10 @@ pub struct TomlLlmConfig {
     /// against the `provider/model` full id. Mirrors
     /// `LLM_SUBTASK_MODELS_ALLOWLIST`. Empty = no rail.
     pub subtask_models_allowlist: Option<Vec<String>>,
+    /// Directory with additional `.md` system-prompt presets, merged
+    /// with the embedded presets by `GET /api/prompt-presets`.
+    /// Mirrors `LLM_PROMPT_PRESETS_DIR`. Unset = embedded presets only.
+    pub prompt_presets_dir: Option<String>,
 }
 
 /// Agent master switches + per-tool sub-tables.
@@ -1835,6 +1839,10 @@ fn merge_toml_llm(
                 .subtask_models_allowlist
                 .clone()
                 .or_else(|| e.subtask_models_allowlist.clone()),
+            prompt_presets_dir: l
+                .prompt_presets_dir
+                .clone()
+                .or_else(|| e.prompt_presets_dir.clone()),
         }),
     }
 }

@@ -108,7 +108,12 @@ fn search_loop_stop_message(streak: u32) -> String {
 /// UI detail here: the LLM does not need to know about the
 /// approval card, only that the tool did not run and that the
 /// user will decide on their next message.
-fn refusal_message_for_llm(name: &str, reason: &str) -> String {
+///
+/// `pub(crate)`: the `[RETRY:…]` intercept in `llm::permission`
+/// parks a gated retry with the same wording, so the
+/// `rewrite_refusal_after_approval` prefix match keeps working for
+/// both park sites.
+pub(crate) fn refusal_message_for_llm(name: &str, reason: &str) -> String {
     format!(
         "Tool \"{name}\" did not run: the user has not approved it yet. The current \
          turn is paused. Do NOT re-call this tool and do NOT call any other tool — \
@@ -706,6 +711,12 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
          max_auto_continues={max_auto_continues})"
     );
     loop {
+        // Wall-clock start of this round (plan P2-1 X9): the latency
+        // meter the chat UI renders next to the context pill. Covers
+        // the outgoing request + the upstream generation of this round;
+        // tool dispatch of the PREVIOUS round already finished before
+        // this iteration began.
+        let round_started = std::time::Instant::now();
         let stream = match current_stream.take() {
             Some(s) => s,
             _ => {
@@ -986,12 +997,14 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
         // rounds emit nothing (the client keeps its block for the
         // previous round open until a non-empty frame arrives).
         let round_index = round_texts.len() as u32;
+        let round_ms = round_started.elapsed().as_millis() as u64;
         if !outcome.reasoning_text.trim().is_empty() {
             let _ = tx
                 .send(Ok(Bytes::from(sse_round_event(
                     round_index,
                     "reasoning",
                     &outcome.reasoning_text,
+                    round_ms,
                 ))))
                 .await;
         }
@@ -1001,6 +1014,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                     round_index,
                     "text",
                     &outcome.assistant_text,
+                    round_ms,
                 ))))
                 .await;
         }

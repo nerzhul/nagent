@@ -138,6 +138,7 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
             context_warn_pct: 80,
             subtask_model: None,
             subtask_models_allowlist: Vec::new(),
+            prompt_presets_dir: None,
 
             reasoning_models: Vec::new(),
             reasoning_default: nagent_server::config::ReasoningDefaultLevel::default(),

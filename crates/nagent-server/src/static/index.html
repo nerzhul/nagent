@@ -597,6 +597,14 @@
               <label class="drawer__check">
                 <input type="checkbox" id="chat-translate-check"> Translate to English
               </label>
+              <label class="drawer__field">
+                <span class="chat-audio-label">Push-to-talk</span>
+                <select id="chat-ptt-mode"
+                        title="How voice recording is triggered: click the microphone button, or hold the Space bar while the message box is focused">
+                  <option value="click">Click to toggle</option>
+                  <option value="hold">Hold Space</option>
+                </select>
+              </label>
               <span id="chat-backend-info" class="backend-info"></span>
             </div>
           </section>
@@ -832,6 +840,13 @@
         <span class="chat-model-label">Model</span>
         <select id="chat-model" hidden data-combo-skip></select>
         <div id="chat-model-combo"></div>
+      </div>
+      <div class="chat-model" id="chat-preset-wrap" hidden>
+        <span class="chat-model-label">Preset</span>
+        <select id="chat-prompt-preset" data-combo-skip
+                title="System prompt preset prepended to the next message">
+          <option value="">None</option>
+        </select>
       </div>
 
       <span id="chat-context-pill" class="chat-context-pill" hidden
@@ -2428,6 +2443,7 @@
   <script type="module" src="/static/chat/todo-strip.js"></script>
   <script type="module" src="/static/chat/specs.js"></script>
   <script type="module" src="/static/chat-model-combo.js"></script>
+  <script type="module" src="/static/chat/prompt-presets.js"></script>
   <script type="module" src="/static/settings-mcp.js"></script>
   <script type="module" src="/static/skills.js"></script>
   <script type="module" src="/static/settings-integrations.js"></script>
