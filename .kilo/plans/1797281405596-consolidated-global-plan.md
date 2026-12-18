@@ -8,8 +8,8 @@ fully absorbed plans were deleted, the others reduced to annexes
 history. Backlog-only convention applies — landed items are deleted
 from the plans entirely.
 
-Section numbering below is kept stable for cross-references (§2.4 /
-§2.5 / §2.6 are intentional gaps).
+Section numbering below is kept stable for cross-references (§2.2 /
+§2.4 / §2.5 / §2.6 are intentional gaps).
 
 Review pass 2026-12-17 (§9): all plans re-read against the code. Per
 operator directive the §5 backlog is re-weighted for the operator
@@ -35,7 +35,7 @@ move down one rank.
 
 - **§1** backend layer (any LLM, Strata first-class) — the foundation
   both pillars stand on.
-- **§2** pillar A — dev harness (context features, project memory,
+- **§2** pillar A — dev harness (context features,
   intake→draft-PR loop, autonomy rails, blueprints).
 - **§3** pillar B — everyday assistant (chat UX depth, integrations,
   voice quality, surface breadth).
@@ -69,22 +69,6 @@ semantic codebase index (vector search over repos) is the third heavy
 option; `local_grep` + project maps + BM25 cover the cheap 80%.
 Marketplace / JetBrains / CLI parity is out of scope (single-binary
 topology).
-
-### 2.2 Project memory — PM2 digests + browsing (S–M) — LANDED
-
-> **Landed** 2026-12-18 by the dedicated plan
-> `.kilo/plans/1797586592010-pm2-digests-x5-memory-browser.md`
-> (phases 1–5; acceptance criteria met — see that plan §11).
-
-Session digests (auto at
-compaction/archive, or an on-demand "summarize this session" tool)
-stored as `kind = digest` entries with `source_session_id`; the X5
-memory browser grows a projects tab (personal + project memories,
-search/edit/forget); confidence decay; optional export of a project's
-memory to a human-inspectable file (read-only convenience — the DB
-stays the store of record; in-repo `.nagent/memory.md` as a primary
-store is rejected: multi-user leakage via git, commit requirements,
-worktree conflicts).
 
 ### 2.3 Harness product loop (roadmap §5; IDs renamed HL to avoid the H-collision — see §8 crosswalk)
 
@@ -230,10 +214,11 @@ in-session search merges into X1 phase 3.)
 - **L3 — mail/calendar triage as drafts only** (M):
   `email_draft_reply` returns a draft, never sends (`email_send` stays
   pinned always-ask); `caldav_suggest_slots` proposes, writes only on
-  confirm. Proactive without autonomous side effects.
-- **PM3 fragment — reflect over PM2 session digests** (P2-9): the
-  blocker is lifted — PM2 landed (§2.2, plan
-  `1797586592010`) and session digests exist; the reflection /
+  confirm. Proactive without autonomous side effects. Detailed plan:
+  `.kilo/plans/1797600000000-p2-7-mail-calendar-triage-drafts.md`
+  (2026-12-18).
+- **PM3 fragment — reflect over PM2 session digests** (P2-9): PM2
+  landed 2026-12-18 and session digests exist; the reflection /
   adjudication pass over them is still deferred (personal-only
   adjudication stays as-is until P2-9).
 - **X11 — user profile** (S–M): an editable persona (language,
@@ -321,11 +306,10 @@ item IDs stay stable for cross-references; the operative order is
 | **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
 | **P2-1** | Chat UX depth bundle: X2, X8, X9, A3, A6, C2, C4 (§3.1) | B | Depth in the main panels, S each | S×7 |
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
-| **P2-3** | PM2 digests + X5 memory browser with projects tab (§2.2) — LANDED 2026-12-18, detailed plan: `.kilo/plans/1797586592010-pm2-digests-x5-memory-browser.md` | A/B | Memory browsing + cross-session handoff | S–M |
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
 | **P2-5** | Descriptor policy stage 2: `requires_confirmation` descriptor-driven (§4.3) | §4 | Reviewable security policy, continued | S–M |
 | **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
-| **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) | B | Proactive triage without autonomous sends | M |
+| **P2-7** | L3 mail/calendar triage as drafts only — `email_draft_reply`, `caldav_suggest_slots` (§3.5) — detailed plan: `.kilo/plans/1797600000000-p2-7-mail-calendar-triage-drafts.md` (2026-12-18) | B | Proactive triage without autonomous sends | M |
 | **P2-8** | HL11 factory board: graph + kanban over factory tasks — lanes, DAG deps, derived status, gates + autonomy badges (§2.8) | A | Operator console for pillar A; subsumes the HL5 run list | M |
 | **P2-9** | X11 user profile + the PM3 digest-reflection fragment (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
 | **P2-10** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
@@ -403,69 +387,36 @@ nextest.
 1. TS migration timing relative to new panels (X2/X6); Vite+SFC
    revisit trigger (> 40 components / unreadable `h()` templates).
 2. PWA (L5) and vendor-out-of-embed need sign-off.
-3. `db-sqlite`/`db-postgres` markers — RESOLVED 2026-12-17: keep
-    the status quo (operator). The markers cfg-gate the
-    `pool.rs`/`lib.rs`/`tests.rs` surface and stay honest empty
-    flags; forwarding them to the sqlx driver features would break
-    every single-driver build until the 35 per-domain repositories
-    are cfg-gated too (ungated `Sqlite`/`Postgres` variant enums +
-    driver submodules, ~90 `AnyPool` match sites — verified: 570+
-    compile errors on `--no-default-features --features db-sqlite`).
-    That is a data-access refactor, not a quick win, and no consumer
-    builds a single driver today (`nagent-server` always uses the
-    default features). Revisit only if a slim-build requirement
-    appears.
-4. Trust-zone split: after the run model proves itself (§2.3).
-5. Cross-user/shared blueprints and schedules: out of v1 (confirm).
-6. `auto_create_draft_pr` — RESOLVED 2026-12-16: the per-task toggle
-   is rejected (operator: PR creation is a blueprint output node,
-   human-gated; no task flag). The invariant stands: no remote git
-   verb exists, the `head` branch is human-pushed.
-7. HL4 eval scope: product API only, or also in-repo bench tasks?
-8. Reasoning levels: keep the Low/Medium/High presets mapped per
-   provider, or expose raw budget/effort values? — RESOLVED
-   2026-12-17 (plan `1797532119304`, landed `38b5f59`): levels are
-   discovered-first from upstream model cards with the built-in /
-   operator families as fallback; the UI exposes presets mapped per
-   provider; raw budget/effort values are not exposed (§9.3).
-9. Strata: keep the OpenAI-compatible path as the default, and
-   document the `/anthropic` endpoint mode as the alternative —
-   RESOLVED 2026-12-17: confirmed, both modes documented in
-   `docs/llm-configuration.md` (operator runbook + the Strata
-   section); the per-provider wire rules make the provider
-   declaration explicit (§9.3).
-10. Typed ports — RESOLVED 2026-12-16 (landed `204eede` + `9ea4349`;
-     canonical record `docs/blueprints.md` « Typed ports »): `{{port}}`
-     templates kept in parallel, `x-extract` JSON pointer chosen, pins
-     always shown. Optional follow-ups (options, not decisions):
-     `llm.prompt` typed output ports; pilots beyond GitHub/Shortcut.
-11. X1: cross-session **message** search as follow-up (BM25 over
-    `chat_messages`, recommended later-not-v1)? Auto-archive policy
-    (out of v1)? Exclude archived sessions from `latest_for_user`
-    (recommended yes — verify no scheduler test depends on it)?
-12. Kokoro: flip the engine default after the MOS gate passes?
-    Supertonic 3 / MOSS-TTS-Nano license acceptability for opt-in use?
-13. Stock: Finnhub soft-fallback trigger point (quota, latency, ToS
-    change)?
-14. STT/TTS extraction: the `voice-embedded` toggle decision (embedded
-    mode vs the external authenticated voice service) — schedule the
-    toggle or close the question.
-15. PM1: separate project-memory opt-in vs reusing the existing
+3. Trust-zone split: after the run model proves itself (§2.3).
+4. Cross-user/shared blueprints and schedules: out of v1 (confirm).
+5. HL4 eval scope: product API only, or also in-repo bench tasks?
+6. X1: cross-session **message** search as follow-up (BM25 over
+   `chat_messages`, recommended later-not-v1)? Auto-archive policy
+   (out of v1)? Exclude archived sessions from `latest_for_user`
+   (recommended yes — verify no scheduler test depends on it)?
+7. Kokoro: flip the engine default after the MOS gate passes?
+   Supertonic 3 / MOSS-TTS-Nano license acceptability for opt-in use?
+8. Stock: Finnhub soft-fallback trigger point (quota, latency, ToS
+   change)?
+9. STT/TTS extraction: the `voice-embedded` toggle decision (embedded
+   mode vs the external authenticated voice service) — schedule the
+   toggle or close the question.
+10. PM1: separate project-memory opt-in vs reusing the existing
     `memory_enabled` preference + kill-switches (recommended: reuse).
-16. Anthropic `signature_delta` re-send: schedule a round or keep
+11. Anthropic `signature_delta` re-send: schedule a round or keep
     deferred (display-only)?
-17. Shell necessity in the dev harness: file edits are covered by the
+12. Shell necessity in the dev harness: file edits are covered by the
     structured `local_fs` tools and git by dedicated verbs, so the only
     hard need for `local_exec` is the machine-checked step (build/test
     via the `issue-to-pr` node and the `verify_command` hook). Keep the
     narrow allowlisted exec (recommended) vs replace it with structured
     per-ecosystem runner tools (`cargo_test`, …) — safer and auditable
     but rigid per project type.
-18. `privacy_mode = "strict"` as the deployment default, or opt-in?
+13. `privacy_mode = "strict"` as the deployment default, or opt-in?
     (P1-5 plan recommends `Open` as the v1 default —
     `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md`
     §2.4; still the operator's call.)
-19. A "quiet hours" window where only urgent reminders fire (scheduler
+14. A "quiet hours" window where only urgent reminders fire (scheduler
     pause)?
 
 ## 8. Source plans and crosswalk
@@ -491,7 +442,8 @@ git history:
 | `1797495944528` hl6-spec-first-loop | §2.7 / P1-6 | deleted 2026-12-17 — implemented (spec-first loop with human gates, worktree bootstrap, Plan-mode routing); see `docs/specs.md` |
 | `1797532119304` per-provider-wire-rules-mistral | §1 backend layer (per-provider wire modules, discovered capabilities registry, model picker reasoning submenus) | landed (`2ea126c`, `ceed996`, `38b5f59`, `06fc54c` + P5/P6); file pruned to pointer index; resolves §7-8, informs §7-9 |
 | `1797581935009` p1-7-tool-arg-validation | §5 P1-7 (server-side tool-arg validation before dispatch) | landed `34a9a95` — file pruned to pointer index; code + `docs/architecture/tool-loading.md` are the record |
-| (new) project-memory analysis 2026-12-14 | §2.2 (PM1/PM2) | — (born in this consolidation) |
+| `1797586592010` pm2-digests-x5-memory-browser | §2.2 / P2-3 (removed — landed) | deleted 2026-12-18 — implemented (phases 1–5, `1b13fcf`); recoverable from the git history |
+| `1797600000000` p2-7-mail-calendar-triage-drafts | §3.5 L3 / P2-7 | dedicated plan — open (proposed 2026-12-18) |
 
 **H-numbering crosswalk** (the collision between the two older plans):
 
@@ -555,28 +507,24 @@ Revised operative order (IDs stable — the §5 table keeps the
    observability) and **X2** (read-only agent catalog, cheap); demote
    A3 presets / A6 pins / C2 voice grammar / C4 push-to-talk to
    opportunistic.
-5. **P2-3 — PM2 digests + memory browser.** Cross-session handoff for
-   long-running harness work; keep mid. **LANDED** 2026-12-18 by
-   `.kilo/plans/1797586592010-pm2-digests-x5-memory-browser.md`
-   (phases 1–5 shipped; reflection over digests deferred to P2-9).
-6. **P2-4 — frontend TS, narrowed.** Recommendation: **phase 0 (CI
+5. **P2-4 — frontend TS, narrowed.** Recommendation: **phase 0 (CI
    gate) + phase 3 (wire-contract `types.ts`) only**. Typed contracts
    are what keep the daily AI assistant from re-introducing UI
    divergences (cf. the chat/blueprint model-selector drift fixed
    2026-12-17); mass conversion of the 89 legacy JS files stays
    not-worth-it (§5.1 chiffrage unchanged).
-7. **P2-2 — Kokoro TTS.** Keep; benchmark gate + supply-chain pinning
+6. **P2-2 — Kokoro TTS.** Keep; benchmark gate + supply-chain pinning
    unchanged. Mid rank: daily voice user, but a quality jump is not a
    reliability item.
-8. **P2-8 — HL11 factory board: defer or slim.** For a solo operator
+7. **P2-8 — HL11 factory board: defer or slim.** For a solo operator
    the landed HL5 run view + gates already cover the daily loop; the
    graph/kanban/zoom console is multi-operator orchestration UI. If
    picked up, slim to derived-status cards over the existing run list
    first (lanes/DAG/zoom later, if ever).
-9. **P2-5 descriptor stage 2, P2-9 (X11 + PM3 fragment), P2-10
+8. **P2-5 descriptor stage 2, P2-9 (X11 + PM3 fragment), P2-10
     remainder (HL9 parallel attempts, HL10 ecosystem runbooks)** —
     unchanged, mid.
-10. **P3-\* — unchanged except P3-3 breadth**: recommend dropping
+9. **P3-\* — unchanged except P3-3 breadth**: recommend dropping
     maps / Home Assistant / translate from the roadmap (no dev-harness
     value for this persona); keep vision-first (screenshot/diagram
     understanding is dev-relevant) and X6 documents; N8 mobile / PWA
