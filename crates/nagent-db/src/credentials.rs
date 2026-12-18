@@ -367,8 +367,9 @@ pub(crate) mod postgres {
             fields: &[(String, Vec<u8>, Vec<u8>)],
         ) -> Result<(), Error> {
             let mut tx = self.pool.begin().await?;
+            let user_id_str = user_id.to_string();
             sqlx::query("DELETE FROM user_credentials WHERE user_id = $1 AND service_id = $2")
-                .bind(user_id)
+                .bind(&user_id_str)
                 .bind(service_id)
                 .execute(&mut *tx)
                 .await?;
@@ -383,10 +384,12 @@ pub(crate) mod postgres {
                 sqlx::query(
                     "INSERT INTO user_credentials \
                      (id, user_id, service_id, field_key, nonce, ciphertext, created_at, updated_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                     VALUES ($1, $2, $3, $4, $5, $6, \
+                       to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"'), \
+                       to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"'))",
                 )
                 .bind(&id)
-                .bind(user_id)
+                .bind(&user_id_str)
                 .bind(service_id)
                 .bind(field_key)
                 .bind(nonce)
@@ -401,7 +404,7 @@ pub(crate) mod postgres {
         pub async fn delete_service(&self, user_id: Uuid, service_id: &str) -> Result<u64, Error> {
             let res =
                 sqlx::query("DELETE FROM user_credentials WHERE user_id = $1 AND service_id = $2")
-                    .bind(user_id)
+                    .bind(user_id.to_string())
                     .bind(service_id)
                     .execute(&self.pool)
                     .await?;
@@ -415,6 +418,7 @@ pub(crate) mod postgres {
             fields: &[(String, Vec<u8>, Vec<u8>)],
         ) -> Result<(), Error> {
             let mut tx = self.pool.begin().await?;
+            let user_id_str = user_id.to_string();
             for (field_key, nonce, ciphertext) in fields {
                 if nonce.len() != 12 {
                     return Err(Error::BadRequest(format!(
@@ -426,14 +430,16 @@ pub(crate) mod postgres {
                 sqlx::query(
                     "INSERT INTO user_credentials \
                      (id, user_id, service_id, field_key, nonce, ciphertext, created_at, updated_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) \
+                     VALUES ($1, $2, $3, $4, $5, $6, \
+                       to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"'), \
+                       to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"')) \
                      ON CONFLICT (user_id, service_id, field_key) DO UPDATE SET \
                        nonce = excluded.nonce, \
                        ciphertext = excluded.ciphertext, \
-                       updated_at = CURRENT_TIMESTAMP",
+                       updated_at = to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"')",
                 )
                 .bind(&id)
-                .bind(user_id)
+                .bind(&user_id_str)
                 .bind(service_id)
                 .bind(field_key)
                 .bind(nonce)
@@ -453,7 +459,7 @@ pub(crate) mod postgres {
         ) -> Result<u64, Error> {
             let mut qb: QueryBuilder<Postgres> =
                 QueryBuilder::new("DELETE FROM user_credentials WHERE user_id = ");
-            qb.push_bind(user_id);
+            qb.push_bind(user_id.to_string());
             qb.push(" AND service_id = ");
             qb.push_bind(service_id);
             qb.push(" AND field_key IN (");
@@ -475,7 +481,7 @@ pub(crate) mod postgres {
                 "SELECT field_key FROM user_credentials \
                  WHERE user_id = $1 AND service_id = $2 ORDER BY field_key",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(service_id)
             .fetch_all(&self.pool)
             .await?;
@@ -495,7 +501,7 @@ pub(crate) mod postgres {
                 "SELECT nonce, ciphertext FROM user_credentials \
                  WHERE user_id = $1 AND service_id = $2 AND field_key = $3",
             )
-            .bind(user_id)
+            .bind(user_id.to_string())
             .bind(service_id)
             .bind(field_key)
             .fetch_optional(&self.pool)

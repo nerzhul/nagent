@@ -565,17 +565,17 @@ pub(crate) mod postgres {
                     "SELECT id, original_name, mime, size_bytes, extracted_chars, page_count, disk_path, pages_dir \
                      FROM uploaded_documents WHERE id = $1 AND user_id = $2 AND session_id = $3",
                 )
-                .bind(id)
-                .bind(user_id)
-                .bind(sid)
+                .bind(id.to_string())
+                .bind(user_id.to_string())
+                .bind(sid.to_string())
                 .fetch_optional(&self.pool)
                 .await?,
                 None => sqlx::query(
                     "SELECT id, original_name, mime, size_bytes, extracted_chars, page_count, disk_path, pages_dir \
                      FROM uploaded_documents WHERE id = $1 AND user_id = $2",
                 )
-                .bind(id)
-                .bind(user_id)
+                .bind(id.to_string())
+                .bind(user_id.to_string())
                 .fetch_optional(&self.pool)
                 .await?,
             };
@@ -601,13 +601,13 @@ pub(crate) mod postgres {
                  (id, session_id, user_id, original_name, mime, size_bytes, extracted_chars, page_count, disk_path, pages_dir) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             )
-            .bind(id)
-            .bind(session_id)
-            .bind(user_id)
+            .bind(id.to_string())
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
             .bind(original_name)
             .bind(mime)
-            .bind(size_bytes as i64)
-            .bind(extracted_chars as i64)
+            .bind(size_bytes as i32)
+            .bind(extracted_chars as i32)
             .bind(page_count.map(|p| p as i32))
             .bind(disk_path)
             .bind(pages_dir)
@@ -626,8 +626,8 @@ pub(crate) mod postgres {
                  FROM uploaded_documents WHERE user_id = $1 AND session_id = $2 \
                  ORDER BY created_at DESC",
             )
-            .bind(user_id)
-            .bind(session_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter().map(decode_row).collect()
@@ -648,8 +648,8 @@ pub(crate) mod postgres {
                  FROM uploaded_documents WHERE user_id = $1 AND session_id = $2 AND original_name = $3 \
                  ORDER BY created_at DESC, id DESC LIMIT 1",
             )
-            .bind(user_id)
-            .bind(session_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
             .bind(original_name)
             .fetch_optional(&self.pool)
             .await?;
@@ -664,8 +664,8 @@ pub(crate) mod postgres {
             let row = sqlx::query(
                 "SELECT COUNT(*) AS n FROM uploaded_documents WHERE user_id = $1 AND session_id = $2",
             )
-            .bind(user_id)
-            .bind(session_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
             .fetch_one(&self.pool)
             .await?;
             let n: i64 = row.try_get("n")?;
@@ -695,9 +695,9 @@ pub(crate) mod postgres {
                 "SELECT disk_path, pages_dir FROM uploaded_documents \
                  WHERE id = $1 AND user_id = $2 AND session_id = $3",
             )
-            .bind(id)
-            .bind(user_id)
-            .bind(session_id)
+            .bind(id.to_string())
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
             .fetch_optional(&mut *tx)
             .await?;
             let Some(row) = row else {
@@ -707,7 +707,7 @@ pub(crate) mod postgres {
             let disk_path: String = row.try_get("disk_path")?;
             let pages_dir: Option<String> = row.try_get("pages_dir")?;
             sqlx::query("DELETE FROM uploaded_documents WHERE id = $1")
-                .bind(id)
+                .bind(id.to_string())
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
@@ -728,7 +728,7 @@ pub(crate) mod postgres {
                     OR created_at <= $1 \
                  ORDER BY created_at ASC",
             )
-            .bind(cutoff)
+            .bind(cutoff.to_rfc3339())
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter().map(decode_row).collect()
@@ -736,7 +736,7 @@ pub(crate) mod postgres {
 
         pub async fn delete_row_by_id(&self, id: Uuid) -> Result<(), DocumentError> {
             sqlx::query("DELETE FROM uploaded_documents WHERE id = $1")
-                .bind(id)
+                .bind(id.to_string())
                 .execute(&self.pool)
                 .await?;
             Ok(())
@@ -744,16 +744,17 @@ pub(crate) mod postgres {
     }
 
     fn decode_row(row: sqlx::postgres::PgRow) -> Result<DocumentRow, DocumentError> {
-        let id: Uuid = row.try_get("id")?;
+        let id_str: String = row.try_get("id")?;
         let original_name: String = row.try_get("original_name")?;
         let mime: String = row.try_get("mime")?;
-        let size_bytes: i64 = row.try_get("size_bytes")?;
-        let extracted_chars: i64 = row.try_get("extracted_chars")?;
+        let size_bytes: i32 = row.try_get("size_bytes")?;
+        let extracted_chars: i32 = row.try_get("extracted_chars")?;
         let page_count: Option<i32> = row.try_get("page_count")?;
         let disk_path: String = row.try_get("disk_path")?;
         let pages_dir: Option<String> = row.try_get("pages_dir")?;
         Ok(DocumentRow {
-            id,
+            id: Uuid::parse_str(&id_str)
+                .map_err(|e| DocumentError::Sqlx(sqlx::Error::Protocol(e.to_string())))?,
             original_name,
             mime,
             size_bytes: size_bytes.max(0) as u64,

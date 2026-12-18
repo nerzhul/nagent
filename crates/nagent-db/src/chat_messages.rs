@@ -707,8 +707,8 @@ pub(crate) mod postgres {
                  WHERE user_id = $1 AND session_id = $2 \
                  ORDER BY ordinal ASC",
             )
-            .bind(user_id)
-            .bind(session_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
             .fetch_all(&self.pool)
             .await?;
             rows.into_iter().map(row_to_record).collect()
@@ -730,8 +730,8 @@ pub(crate) mod postgres {
                    AND LOWER(content) LIKE $3 ESCAPE '\\' \
                  ORDER BY ordinal DESC LIMIT $4",
             )
-            .bind(user_id)
-            .bind(session_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
             .bind(format!("%{}%", crate::chat_sessions::escape_like(q.trim())))
             .bind(limit)
             .fetch_all(&self.pool)
@@ -752,9 +752,9 @@ pub(crate) mod postgres {
                  FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 AND id = $3",
             )
-            .bind(user_id)
-            .bind(session_id)
-            .bind(message_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
+            .bind(message_id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             let Some(r) = row else {
@@ -789,11 +789,11 @@ pub(crate) mod postgres {
                            user_id::text AS user_id, role, content, model, reasoning, \
                            tool_calls, ts, ordinal, version",
             )
-            .bind(user_id)
-            .bind(session_id)
-            .bind(msg.id)
-            .bind(session_id)
-            .bind(user_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
+            .bind(msg.id.to_string())
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
             .bind(&msg.role)
             .bind(&msg.content)
             .bind(msg.model.as_deref())
@@ -814,8 +814,8 @@ pub(crate) mod postgres {
                 "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2",
             )
-            .bind(user_id)
-            .bind(session_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
             .fetch_one(&self.pool)
             .await?;
             sqlx::query(
@@ -824,9 +824,9 @@ pub(crate) mod postgres {
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, 1) \
                  ON CONFLICT (id) DO NOTHING",
             )
-            .bind(msg.id)
-            .bind(session_id)
-            .bind(user_id)
+            .bind(msg.id.to_string())
+            .bind(session_id.to_string())
+            .bind(user_id.to_string())
             .bind(&msg.role)
             .bind(&msg.content)
             .bind(msg.model.as_deref())
@@ -852,9 +852,9 @@ pub(crate) mod postgres {
                 "SELECT version FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 AND id = $3",
             )
-            .bind(user_id)
-            .bind(session_id)
-            .bind(message_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
+            .bind(message_id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             let Some(r) = row else {
@@ -874,9 +874,9 @@ pub(crate) mod postgres {
                  WHERE user_id = $2 AND session_id = $3 AND id = $4",
             )
             .bind(new_content)
-            .bind(user_id)
-            .bind(session_id)
-            .bind(message_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
+            .bind(message_id.to_string())
             .execute(&self.pool)
             .await?;
             self.get(user_id, session_id, message_id).await
@@ -892,9 +892,9 @@ pub(crate) mod postgres {
                 "DELETE FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 AND id = $3",
             )
-            .bind(user_id)
-            .bind(session_id)
-            .bind(message_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
+            .bind(message_id.to_string())
             .execute(&self.pool)
             .await?;
             if res.rows_affected() == 0 {
@@ -913,8 +913,8 @@ pub(crate) mod postgres {
                 "DELETE FROM chat_messages \
                  WHERE user_id = $1 AND session_id = $2 AND ordinal > $3",
             )
-            .bind(user_id)
-            .bind(session_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
             .bind(cutoff_ordinal)
             .execute(&self.pool)
             .await?;
@@ -931,8 +931,8 @@ pub(crate) mod postgres {
                  WHERE user_id = $1 AND session_id = $2 \
                  ORDER BY ordinal DESC LIMIT 1",
             )
-            .bind(user_id)
-            .bind(session_id)
+            .bind(user_id.to_string())
+            .bind(session_id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             let Some(r) = row else { return Ok(None) };

@@ -288,8 +288,16 @@ pub(crate) mod postgres {
                      updated_at = EXCLUDED.updated_at",
             )
             .bind(user_id.to_string())
-            .bind(if update.share_location_enabled { 1i64 } else { 0i64 })
-            .bind(if update.share_timezone_enabled { 1i64 } else { 0i64 })
+            .bind(if update.share_location_enabled {
+                1i64
+            } else {
+                0i64
+            })
+            .bind(if update.share_timezone_enabled {
+                1i64
+            } else {
+                0i64
+            })
             .bind(update.reply_language.clone())
             .bind(update.additional_instructions.clone())
             .bind(update.temperature)
