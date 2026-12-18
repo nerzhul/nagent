@@ -111,28 +111,6 @@ P2-8, operator ranking pending.
 
 ### 3.1 Chat UX depth (S each unless noted)
 
-- **X2** — agent catalog, **read-only** (names, descriptions, flags,
-  schema from `/v1/agents*`; no invoke — AGENTS.md §9 is absolute).
-- **X8** — per-tool-entry Retry button posting a `[RETRY:tool_call_id]`
-  sentinel intercepted by the chat route (extends
-  `parse_decision_prefix`, mirrors the approval-decision plumbing) +
-  inline citations footer for `web_fetch` (walk the `tool_result` SSE
-  frames already in scope; `[1] [2]` list at the bottom of the prose).
-- **X9** — per-session model/temp override + latency/token meter from
-  the SSE usage fields.
-- **A3** — system prompt presets library: sidebar of named presets
-  (Concise translator / SRE copilot / Code reviewer / …) shipped in the
-  binary (`static/prompts/*.md`), operator-extensible via
-  `[llm].prompt_presets_dir`.
-- **A6** — pinned/starred messages: star icon per bubble, "Pinned"
-  section atop `#chat-messages`, per-session, localStorage
-  (`nagent.chat.pins.<session_id>`) now, server table later.
-- **C2** — voice command grammar: client-side regex intent classifier
-  on the partial transcript ("stop", "nouvelle conversation", "efface",
-  "envoie") bypassing the submit path, calling the same handlers as the
-  keyboard shortcuts.
-- **C4** — push-to-talk toggle (Settings → Audio: click vs hold-Space;
-  `keydown`/`keyup` + `preventDefault` so focus stays in the input).
 - Housekeeping: settings search; CalDAV/email/X dashboards.
 
 (Old catalogue items folded in: B4 history-search merges into X1
@@ -192,10 +170,6 @@ in-session search merges into X1 phase 3.)
   (~20 sentences each), assert Kokoro FR MOS ≥ Piper FR + 0.5 and CPU
   RTF ≥ 5x on the reference machine; numbers recorded in the PR.
   Fallback: `engine = "piper"` stays selectable per deployment.
-- **Whisper worker pool** (P1-7 D2, optional): the single-mutex
-  serialization (`stt-core/src/whisper_backend.rs`) becomes a small
-  pool; service stays stateless + JWT-gated + concurrency-capped. Do
-  it only if the mutex is measurable in the voice e2e timings.
 
 ### 3.4 Surface breadth
 
@@ -237,7 +211,9 @@ in-session search merges into X1 phase 3.)
 
 ### 4.1 Seams (plan `1797854640000` P1-7, workstream D)
 
-- **D2 — whisper worker pool**: see §3.3 (optional, separate commit).
+All workstream D items have landed. The whisper worker pool (D2) shipped
+in `stt-core/src/worker.rs` (`WorkerPool` with sticky per-session
+dispatch, wired in `nagent-voice-service/src/lib.rs`).
 
 ### 4.2 Frontend TypeScript migration (plan `1796633920624`)
 
@@ -298,7 +274,6 @@ item IDs stay stable for cross-references; the operative order is
 | Rank | Item | Pillar | Why now | Effort |
 | --- | --- | --- | --- | --- |
 | **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
-| **P2-1** | Chat UX depth bundle: X2, X8, X9, A3, A6, C2, C4 (§3.1) | B | Depth in the main panels, S each | S×7 |
 | **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
 | **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
 | **P2-5** | Descriptor policy stage 2: `requires_confirmation` descriptor-driven (§4.3) | §4 | Reviewable security policy, continued | S–M |
@@ -377,7 +352,7 @@ nextest.
 
 ## 7. Open decisions for the operator
 
-1. TS migration timing relative to new panels (X2/X6); Vite+SFC
+1. TS migration timing relative to new panels (X6); Vite+SFC
    revisit trigger (> 40 components / unreadable `h()` templates).
 2. PWA (L5) and vendor-out-of-embed need sign-off.
 3. Trust-zone split: after the run model proves itself (§2.3).
@@ -437,6 +412,7 @@ git history:
 | `1797581935009` p1-7-tool-arg-validation | §5 P1-7 (server-side tool-arg validation before dispatch) | landed `34a9a95` — file pruned to pointer index; code + `docs/architecture/tool-loading.md` are the record |
 | `1797586592010` pm2-digests-x5-memory-browser | §2.2 / P2-3 (removed — landed) | deleted 2026-12-18 — implemented (phases 1–5, `1b13fcf`); recoverable from the git history |
 | `1797600000000` p2-7-mail-calendar-triage-drafts | §3.5 L3 / P2-7 (removed — landed) | deleted 2026-12-18 — implemented (`7d3a0db`); recoverable from the git history |
+| `1797610000000` p2-1-chat-ux-depth | §3.1 / P2-1 (removed — landed) | deleted 2026-12-18 — implemented (`f75be5b`); the plan file was never committed, so the code, tests and this index are the record |
 
 **H-numbering crosswalk** (the collision between the two older plans):
 
@@ -497,9 +473,10 @@ Revised operative order (IDs stable — the §5 table keeps the
    default stays `Open` (§7-18 unchanged, operator ratifies).
 4. **P2-1 — chat UX depth, bundle split.** Promote **X9**
    (per-session model/temp override + latency/token meter — dev-harness
-   observability) and **X2** (read-only agent catalog, cheap); demote
-   A3 presets / A6 pins / C2 voice grammar / C4 push-to-talk to
-   opportunistic.
+   observability); demote A3 presets / A6 pins / C2 voice grammar /
+   C4 push-to-talk to opportunistic. X2 (read-only agent catalog)
+   landed in Settings → Tools (`1f50c30`). X8 (Retry + citations) is
+   the remaining quick win.
 5. **P2-4 — frontend TS, narrowed.** Recommendation: **phase 0 (CI
    gate) + phase 3 (wire-contract `types.ts`) only**. Typed contracts
    are what keep the daily AI assistant from re-introducing UI
