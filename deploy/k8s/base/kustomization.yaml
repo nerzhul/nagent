@@ -12,7 +12,6 @@ resources:
   - voice-service.yaml
   - service.yaml
   - model-downloader-job.yaml
-  - networkpolicy.yaml
 
 labels:
   # `app.kubernetes.io/name` is set per-resource (nagent-server vs
