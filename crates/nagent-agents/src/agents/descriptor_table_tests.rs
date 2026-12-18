@@ -14,20 +14,22 @@ fn every_descriptor_id_is_unique() {
     }
 }
 
-/// The CalDAV plugin ships five LLM tools (list / get /
-/// create / update / delete). `caldav_list_calendars` must
+/// The CalDAV plugin ships six LLM tools (list / get /
+/// create / update / delete / suggest_slots).
+/// `caldav_list_calendars` must
 /// NOT be registered in `AGENT_DESCRIPTORS` — a model that
 /// tries to call it gets `"unknown tool"`; the setup-only
 /// probe endpoint is the only path to calendar discovery.
 #[cfg(feature = "caldav-agent")]
 #[test]
-fn caldav_descriptor_table_registers_five_tools_but_not_list_calendars() {
+fn caldav_descriptor_table_registers_six_tools_but_not_list_calendars() {
     let expected = [
         "caldav_list_events",
         "caldav_get_event",
         "caldav_create_event",
         "caldav_update_event",
         "caldav_delete_event",
+        "caldav_suggest_slots",
     ];
     let registered: std::collections::HashSet<&str> =
         AGENT_DESCRIPTORS.iter().map(|d| d.id).collect();
@@ -41,6 +43,32 @@ fn caldav_descriptor_table_registers_five_tools_but_not_list_calendars() {
         !registered.contains("caldav_list_calendars"),
         "`caldav_list_calendars` is a setup-only HTTP endpoint, not a chat tool"
     );
+}
+
+/// The email plugin ships six LLM tools (list / get / search /
+/// send / mark_read / draft_reply). `email_draft_reply` saves a
+/// reply as an IMAP draft and never sends — it must stay
+/// registered next to `email_send`, whose always-ask pin it does
+/// NOT change.
+#[cfg(feature = "email-agent")]
+#[test]
+fn email_descriptor_table_registers_six_tools() {
+    let expected = [
+        "email_list_inbox",
+        "email_get_message",
+        "email_search",
+        "email_send",
+        "email_mark_read",
+        "email_draft_reply",
+    ];
+    let registered: std::collections::HashSet<&str> =
+        AGENT_DESCRIPTORS.iter().map(|d| d.id).collect();
+    for name in expected {
+        assert!(
+            registered.contains(name),
+            "`{name}` must be registered as an LLM tool; got: {registered:?}"
+        );
+    }
 }
 
 #[test]

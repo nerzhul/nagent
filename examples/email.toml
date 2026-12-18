@@ -8,18 +8,19 @@
 # purpose — read and write have different blast radii (see
 # `docs/integrations/email.md` for the threat model).
 #
-# v1 ships five LLM tools + two setup-only HTTP probe endpoints:
+# v1 ships six LLM tools + two setup-only HTTP probe endpoints:
 #   * `email_list_inbox`  — list recent messages in a folder
 #   * `email_get_message` — fetch the full body of one UID
 #   * `email_search`      — constrained IMAP SEARCH
 #   * `email_send`        — send a message (strictest tool, double-gated)
 #   * `email_mark_read`   — set or clear the \Seen flag
+#   * `email_draft_reply` — save a reply as an IMAP draft (never sends;
+#                           the session override stays wired because a
+#                           draft is reversible, a send is not)
 #
-# The wire layer for the IMAP / SMTP round-trips is a follow-up
-# commit (Phases 3-5 of the plan); v1 surfaces the configuration
-# + audit + DB migration end-to-end. The `email_send` agent
-# always rejects every call today with a clear "wire layer not
-# implemented in v1" error.
+# The TCP+TLS+IMAP/SMTP wire layer ships end-to-end: every agent
+# round-trips the real server through the per-user vault
+# credentials.
 
 [agents]
 enabled = true
@@ -33,8 +34,9 @@ timeout_ms = 15_000
 # Hostname allow-list for the **IMAP** wire path (read side).
 # When non-empty, only the listed hosts (or their subdomains,
 # for `*.foo` entries) may be reached. The IMAP probe endpoint
-# and the four IMAP-side agents (`email_list_inbox`,
-# `email_get_message`, `email_search`, `email_mark_read`) all
+# and the five IMAP-side agents (`email_list_inbox`,
+# `email_get_message`, `email_search`, `email_mark_read`,
+# `email_draft_reply`) all
 # check this list. Empty = fail-closed.
 #
 # Common entries:

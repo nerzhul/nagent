@@ -153,7 +153,7 @@ fn user_context_user_id_is_scoped_per_request() {
 }
 
 #[test]
-fn agent_registry_contains_exactly_five_caldav_tools() {
+fn agent_registry_contains_exactly_six_caldav_tools() {
     use nagent_agents::AgentRegistry;
     use nagent_agents::config::AgentConfigs;
     use nagent_agents::egress::EgressPool;
@@ -166,9 +166,9 @@ fn agent_registry_contains_exactly_five_caldav_tools() {
     let caldav: Vec<&String> = names.iter().filter(|n| n.starts_with("caldav_")).collect();
     assert_eq!(
         caldav.len(),
-        5,
-        "exactly five caldav_* tools must be registered (list/get/create/update/delete); \
-         got: {caldav:?}"
+        6,
+        "exactly six caldav_* tools must be registered (list/get/create/update/delete/ \
+         suggest_slots); got: {caldav:?}"
     );
     let caldav_set: std::collections::HashSet<&str> = caldav.iter().map(|s| s.as_str()).collect();
     for expected in [
@@ -177,6 +177,7 @@ fn agent_registry_contains_exactly_five_caldav_tools() {
         "caldav_create_event",
         "caldav_update_event",
         "caldav_delete_event",
+        "caldav_suggest_slots",
     ] {
         assert!(
             caldav_set.contains(expected),

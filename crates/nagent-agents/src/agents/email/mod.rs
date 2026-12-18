@@ -1,10 +1,11 @@
 //! IMAP/SMTP email agent family.
 //!
-//! v1 ships five LLM-callable agents and two setup-only HTTP probe
+//! v1 ships six LLM-callable agents and two setup-only HTTP probe
 //! endpoints:
 //!
 //! - LLM tools: `email_list_inbox`, `email_get_message`,
-//!   `email_search`, `email_send`, `email_mark_read`.
+//!   `email_search`, `email_send`, `email_mark_read`,
+//!   `email_draft_reply`.
 //! - Probes: `POST /api/integrations/email_imap/probe` and
 //!   `POST /api/integrations/email_smtp/probe`.
 //!
@@ -40,7 +41,7 @@
 //!
 //! ## Per-process impl slot
 //!
-//! The descriptor table constructs the five agents at boot time
+//! The descriptor table constructs the six agents at boot time
 //! but the `EmailImap` / `EmailSmtp` impls are only built on the
 //! server side (they read from the runtime config + the per-user
 //! vault). The crate solves this with two process-wide
@@ -65,6 +66,7 @@ use crate::agents::AgentError;
 
 pub mod client_imap;
 pub mod client_smtp;
+pub mod draft_reply;
 pub mod get_message;
 pub mod list_inbox;
 pub mod mark_read;
@@ -253,6 +255,18 @@ pub trait EmailImap: Send + Sync {
         uid: u32,
         read: bool,
     ) -> Result<(), AgentError>;
+
+    /// Append a raw RFC 5322 message to a folder (IMAP `APPEND`).
+    /// Used by `email_draft_reply` to save a draft without sending.
+    /// Returns the new message's UID when the server supports
+    /// `UIDPLUS` (RFC 4315); `None` otherwise.
+    async fn append_draft(
+        &self,
+        user_id: Uuid,
+        config: &ImapConnectConfig,
+        folder: &str,
+        raw_message: &[u8],
+    ) -> Result<Option<u32>, AgentError>;
 }
 
 /// Per-call capability for the SMTP wire client. v1 ships a single
@@ -703,5 +717,110 @@ impl EmailImap for EmailImapImpl {
                 },
             )
             .await
+    }
+
+    async fn append_draft(
+        &self,
+        _user_id: Uuid,
+        config: &ImapConnectConfig,
+        folder: &str,
+        raw_message: &[u8],
+    ) -> Result<Option<u32>, AgentError> {
+        // Screen the LLM-supplied folder name BEFORE opening the
+        // session: `imap` 2.4's `Session::append` splices the
+        // mailbox name raw into `APPEND "{}" ...` without the
+        // crate's `validate_str` treatment (CR/LF rejection +
+        // quoted-string escaping) that `select` / `create` /
+        // `delete` get, so a CR/LF here would inject additional
+        // tagged commands into the authenticated session and a
+        // raw `"` / `\` would break the quoted-string framing.
+        validate_imap_folder(folder)?;
+        let client = ImapClient::new(self.cfg.timeout_ms);
+        let host = config.host.clone();
+        let port = config.port;
+        let tls_mode = config.tls_mode;
+        let username = config.username.clone();
+        let password = config.password.clone();
+        let folder_owned = folder.to_string();
+        let msg = raw_message.to_vec();
+        client
+            .with_session(
+                &host,
+                port,
+                tls_mode,
+                &username,
+                &password,
+                move |session| {
+                    // The `imap` crate's `append` issues
+                    // `APPEND <folder> () {<bytes>}` and carries
+                    // the raw RFC 5322 message as a literal. The
+                    // command string carries only the (already
+                    // screened) folder name and the message
+                    // length — no credentials enter the error
+                    // path; the crate's `Error` variants surface
+                    // the server reply text only (AGENTS.md §6).
+                    session.append(&folder_owned, &msg).map_err(|e| {
+                        AgentError::AgentFailed(format!("IMAP APPEND {folder_owned}: {e}"))
+                    })?;
+                    // v1: the `imap` 2.4 crate does not parse the
+                    // UIDPLUS (RFC 4315) `APPEND` response, so the
+                    // new message's UID is not available. The draft
+                    // is saved; the user finds it in their mail
+                    // client. UIDPLUS parsing is a v2 refinement.
+                    Ok(None)
+                },
+            )
+            .await
+    }
+}
+
+/// Screen an IMAP folder / mailbox name that may carry
+/// LLM-supplied characters before it reaches the wire.
+///
+/// The `imap` 2.4 crate's `Session::append` splices the mailbox
+/// name raw into `APPEND "{}" ...` — unlike `select` / `create` /
+/// `delete`, which run the name through the crate's `validate_str`
+/// (CR/LF rejection + RFC 3501 quoted-string escaping). A CR/LF in
+/// the name would therefore terminate the command line and inject
+/// additional tagged commands into the authenticated session; a raw
+/// `"` or `\` would break the quoted-string framing. Rejecting the
+/// four dangerous characters is the conservative fix: real folder
+/// names (`Drafts`, `INBOX.Drafts`, `[Gmail]/Drafts`) never contain
+/// them.
+pub(crate) fn validate_imap_folder(folder: &str) -> Result<(), AgentError> {
+    if folder
+        .chars()
+        .any(|c| matches!(c, '\r' | '\n' | '"' | '\\'))
+    {
+        return Err(AgentError::InvalidArguments(
+            "IMAP folder name must not contain CR, LF, double-quote, or backslash characters"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_imap_folder_accepts_real_folder_names() {
+        for name in ["Drafts", "INBOX.Drafts", "[Gmail]/Drafts", "Drafts (local)"] {
+            assert!(
+                validate_imap_folder(name).is_ok(),
+                "{name} must be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_imap_folder_rejects_command_injection() {
+        // CRLF command-delimiter breakout.
+        assert!(validate_imap_folder("Drafts\r\nA1 DELETE Trash").is_err());
+        assert!(validate_imap_folder("Drafts\nA1 DELETE Trash").is_err());
+        // Quoted-string framing breakers.
+        assert!(validate_imap_folder("Drafts\"").is_err());
+        assert!(validate_imap_folder("Drafts\\").is_err());
     }
 }

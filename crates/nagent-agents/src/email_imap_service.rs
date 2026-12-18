@@ -53,9 +53,10 @@ const IMAP_TLS_MODE_OPTIONS: &[SelectOption] = &[
 
 /// `email_imap` integration entry in the per-user service catalogue.
 ///
-/// v1 ships read + flag-set operations on top of IMAP4rev1 + the
-/// common extensions. The runtime agents (`email_list_inbox`,
-/// `email_get_message`, `email_search`, `email_mark_read`) all read
+/// v1 ships read + flag-set + draft-save operations on top of
+/// IMAP4rev1 + the common extensions. The runtime agents
+/// (`email_list_inbox`, `email_get_message`, `email_search`,
+/// `email_mark_read`, `email_draft_reply`) all read
 /// the saved `host` / `port` / `tls_mode` / `username` / `password`
 /// from the per-user vault at request time. The SMTP counterpart
 /// (`email_smtp`) carries the same field shape plus `from_address`.

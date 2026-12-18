@@ -56,13 +56,19 @@ impl ListEventsAgent {
         let principal = Url::parse(url_secret.expose_secret())
             .map_err(|e| AgentError::InvalidArguments(format!("stored caldav url: {e}")))?;
         // Cross-check the LLM-supplied calendar_url: when set,
-        // it must point at the same server (same scheme + host)
-        // as the stored `url` so a misconfigured vault cannot
-        // be coerced into reaching a third-party host.
+        // it must point at the same server (same scheme + host +
+        // port) as the stored `url` so a misconfigured vault
+        // cannot be coerced into reaching a third-party host —
+        // and so the per-user Basic credentials are never sent
+        // to a different port on the same host (the egress
+        // allowlist is host-based and does not constrain ports).
         if !calendar_url.is_empty() {
             let llm = Url::parse(calendar_url)
                 .map_err(|e| AgentError::InvalidArguments(format!("calendar_url: {e}")))?;
-            if llm.scheme() != principal.scheme() || llm.host_str() != principal.host_str() {
+            if llm.scheme() != principal.scheme()
+                || llm.host_str() != principal.host_str()
+                || llm.port_or_known_default() != principal.port_or_known_default()
+            {
                 return Err(AgentError::InvalidArguments(
                     "calendar_url host does not match the configured CalDAV server".into(),
                 ));

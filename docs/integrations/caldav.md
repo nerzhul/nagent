@@ -5,7 +5,8 @@ each user connect their personal calendar (Nextcloud, Radicale,
 Fastmail, iCloud, …) to the chat agent. The agent can list
 events, fetch a single event, create a new one, **and** update
 or delete an existing one (the write tools landed in v1.1 —
-see "Write tools (v1.1)" below).
+see "Write tools (v1.1)" below), plus propose free time slots
+from existing events (`caldav_suggest_slots`, plan P2-7).
 
 ## Wire surface
 
@@ -16,6 +17,7 @@ see "Write tools (v1.1)" below).
 | `caldav_create_event` | write | confirm (inline card) | `summary`, `start`, `end?`, `description?`, `location?` |
 | `caldav_update_event` | write | confirm (inline card) | `uid`, `summary?`, `start?`, `end?`, `description?`, `location?` |
 | `caldav_delete_event` | write | confirm (inline card) | `uid` |
+| `caldav_suggest_slots` | read | confirm (inline card) | `start`, `end`, `duration_minutes`, `max_suggestions?` (default 5, cap 20), `calendar_url?`, `earliest_hour_utc?` (default 9), `latest_hour_utc?` (default 18) |
 
 The agent reads per-user credentials from the existing
 AES-GCM vault (service id `caldav`, fields `url`,
@@ -49,6 +51,24 @@ call the tool anyway — the user saw a fabricated ask with no
 system backing it. Gating the reads at the agent level makes the
 LLM's text-level permission ask map to a real system gate, so the
 LLM can never fabricate a flow that doesn't exist.
+
+## Read-only slot computation
+
+`caldav_suggest_slots` proposes free time slots without
+writing anything: it issues the same `REPORT calendar-query`
+as `caldav_list_events` for the requested range, then computes
+the gaps between the returned events client-side (events are
+clipped to the range, sorted by start, and the gaps between
+them are walked; candidate slots are emitted at
+`duration_minutes` increments and filtered to the
+`earliest_hour_utc` / `latest_hour_utc` work-hours window).
+It never calls PUT / DELETE — a suggested slot is only a
+proposal. To actually book one, the user confirms via
+`caldav_create_event` (confirm-on-write). Events without an
+end time (no `DTEND` / `DURATION`) are treated as
+instantaneous and block no time. A server-side
+CalDAV free/busy query (RFC 6638 `free-busy` REPORT) is a v2
+optimization; v1 computes gaps from `list_events` data.
 
 `caldav_list_calendars` is **not** an LLM tool — it is a
 setup-only HTTP endpoint
@@ -152,6 +172,10 @@ call it.
   a future Apple-flow shim is a v2).
 - RRULE expansion (the LLM interprets recurrence from the
   raw `RRULE` value).
+- CalDAV free/busy REPORT (RFC 6638) —
+  `caldav_suggest_slots` computes gaps client-side from
+  `calendar-query` data; a server-side free/busy query is a v2
+  optimization.
 
 ## Troubleshooting
 

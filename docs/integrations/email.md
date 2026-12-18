@@ -3,32 +3,37 @@
 The email plugin (plan 1791566269874) lets each user connect
 their personal IMAP mailbox + SMTP submission server (Fastmail,
 iCloud, generic IMAP/SMTP, …) to the chat agent. v1 ships
-**five LLM tools + two setup-only probe endpoints**:
+**six LLM tools + two setup-only probe endpoints**:
 
 - 4 read / flag-set tools: `email_list_inbox`,
   `email_get_message`, `email_search`, `email_mark_read`.
 - 1 write tool: `email_send` — the strictest tool in the
   registry, gated by both the inline approval card and the
   operator-set `recipient_allowlist`.
+- 1 draft tool: `email_draft_reply` — composes a reply and
+  saves it to the user's Drafts folder via IMAP `APPEND`
+  (never sends); gated by the inline approval card with the
+  session override allowed (a draft is reversible, a send is
+  not).
 
 ## v1 status
 
-The plan splits the email family into six phases; v1 ships the
-**architecture, capability traits, `ServiceDef`s, configs, audit
-rows, DB migration, probe endpoints, agent registry wiring, and
-the TLS posture** end-to-end. The actual TCP+TLS+IMAP/SMTP wire
-layer is a follow-up commit (Phases 3-5 of the plan). Today:
+The plan splits the email family into six phases; all six are
+shipped: the **architecture, capability traits, `ServiceDef`s,
+configs, audit rows, DB migration, probe endpoints, agent
+registry wiring, TLS posture**, and the TCP+TLS+IMAP/SMTP wire
+layer (`client_imap` / `client_smtp`). Today:
 
 - The probe endpoints validate the host, port, allowlist, TLS
   mode, and the SMTP `from_address` shape; the audit row is
   written with kind `email_<service>_probe_<outcome>`. The
-  actual IMAP / SMTP round-trip is a follow-up.
-- The five chat agents respond to LLM invocations with a clear
-  "wire layer not implemented in v1" error. The capability
-  traits, `requires_confirmation` posture, and the
-  `recipient_allowlist` server-side gate are stable so the
-  follow-up commit can fill the body in without touching the
-  agent code.
+  probe runs a real IMAP `LOGIN` / SMTP `MAIL FROM`
+  round-trip against the server.
+- The six chat agents reach the wire clients through the
+  per-process `EmailImap` / `EmailSmtp` impl slots that
+  `nagent-server` installs at boot. The
+  `requires_confirmation` postures and the `recipient_allowlist`
+  server-side gate are stable.
 
 ## Wire surface
 
@@ -39,6 +44,7 @@ layer is a follow-up commit (Phases 3-5 of the plan). Today:
 | `email_search` | read | confirm (inline card) | `query` (IMAP SEARCH allow-list), `folder?`, `limit?` |
 | `email_send` | write | **always confirm, no session override** | `to`, `subject`, `body`, `cc?`, `bcc?`, `in_reply_to?`, `references?` |
 | `email_mark_read` | write | confirm (inline card) | `uid`, `folder?`, `read` (default `true`) |
+| `email_draft_reply` | write (draft) | confirm (inline card) | `to`, `subject`, `body`, `in_reply_to?`, `references?`, `cc?`, `drafts_folder?` (default `Drafts`) |
 
 Every tool routes through the inline approval card machinery
 (see `docs/architecture.md` §3.4.1). Reads hit a third-party
@@ -59,6 +65,25 @@ the `to` / `cc` / `bcc` recipients: the operator-set
 `[email].recipient_allowlist` is enforced **before** the
 agent reaches the network. Default is the user's own
 `from_address` only.
+
+## Drafts vs sends
+
+`email_draft_reply` sits on the opposite side of the
+reversibility axis from `email_send`: it `APPEND`s a composed
+RFC 5322 reply to the user's Drafts folder (IMAP) and never
+contacts the SMTP server, so the draft stays inside the
+user's mailbox until they open their mail client and send it
+manually. A draft can be deleted; a send leaves the
+operator's perimeter for good. That is why
+`email_draft_reply` allows the per-session "Always allow"
+override while `email_send` keeps the always-ask pin.
+
+The draft's `From:` header is still read from the
+`email_smtp` vault (`from_address`, the same
+server-validated value `email_send` uses) — the LLM never
+picks the sender. The `recipient_allowlist` check does
+**not** apply to drafts: a draft is not an outbound message,
+and the user reviews the recipient before sending.
 
 ## Two `ServiceDef`s, not one
 
@@ -101,9 +126,11 @@ conflicting with the IMAP/SMTP pair.
    `from_address`. The SMTP probe validates the
    `from_address` against the server's `MAIL FROM` and writes
    a row to the `email_allowed_from` table on success.
-6. **User**: in chat, the LLM can now invoke the five tools.
+6. **User**: in chat, the LLM can now invoke the six tools.
    Read tools hit the inline approval card on the first call
    in a turn. `email_send` hits the card on every call.
+   `email_draft_reply` hits the card on every call but
+   accepts the session override (a draft is reversible).
 
 ## Hardening
 
@@ -116,7 +143,9 @@ agents follow them line by line:
   (`[email].smtp_allowlist` / `EMAIL_SMTP_ALLOWLIST`) are
   **independent**. A read-misconfiguration cannot accidentally
   expose a write path. The two probe endpoints check the right
-  list per protocol; the four IMAP-side agents check the IMAP
+  list per protocol; the five IMAP-side agents (`email_list_inbox`,
+  `email_get_message`, `email_search`, `email_mark_read`,
+  `email_draft_reply`) check the IMAP
   list, `email_send` checks the SMTP list. Both lists default
   to empty (fail-closed): every call is refused with
   `AgentError::SandboxDenied` (HTTP 403) until the operator
@@ -224,6 +253,11 @@ is out of scope for this plan.
   `email_send` does not yet accept `attachments`).
 - **Folder management** (`email_create_folder`,
   `email_move_message`).
+- **Draft UID** — `email_draft_reply` returns `null` for the
+  `uid` field: the `imap` 2.4 wire client does not parse the
+  UIDPLUS (RFC 4315) `APPEND` response yet. The user finds
+  the draft in their mail client; UIDPLUS parsing is a v2
+  refinement.
 - **IDLE / push notifications** (real-time "new mail" pings).
 - **S/MIME / PGP signing**.
 - **Sync state cache** across sessions (every list / search

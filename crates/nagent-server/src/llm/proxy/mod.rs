@@ -438,10 +438,9 @@ pub async fn chat_completions(
                 as std::sync::Arc<dyn nagent_agents::agents::SpecSource>
         });
     // Wire the per-user credential resolver into the tool loop
-    // so agents that read `ctx.secret(...)` (currently
-    // `caldav_list_events` / `caldav_get_event` /
-    // `caldav_create_event` and `x_timeline`) actually hit the
-    // vault. The resolver lives on `AuthState` (built at boot
+    // so agents that read `ctx.secret(...)` (the caldav / email /
+    // x integrations, the memory and skill sources, …) actually
+    // hit the vault. The resolver lives on `AuthState` (built at boot
     // when `[auth.credentials].key` is configured); `None` on
     // the `auth.enabled = false` trust boundary and on the
     // integration tests that skip the credentials subsystem. The

@@ -1261,7 +1261,7 @@ pub fn extract_events_from_multistatus(
 
 //
 // Each submodule implements one `Agent` trait; the static
-// factory table in `agents.rs` registers all five of them.
+// factory table in `agents.rs` registers all six of them.
 // `caldav_list_calendars` is NOT registered — it stays a
 // setup-only HTTP endpoint (see the plan's "Forbidden
 // operations" note in `docs/integrations/caldav.md`).
@@ -1270,6 +1270,7 @@ pub mod create_event;
 pub mod delete_event;
 pub mod get_event;
 pub mod list_events;
+pub mod suggest_slots;
 pub mod update_event;
 
 #[cfg(test)]

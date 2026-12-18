@@ -293,7 +293,8 @@ fn parse_args(args: &Value) -> Result<ParsedArgs, AgentError> {
 
 /// Parse a comma-separated recipient list. Empty entries are
 /// dropped; each entry is trimmed of surrounding whitespace.
-fn parse_recipient_list(raw: &str) -> Result<Vec<String>, AgentError> {
+/// Shared with `email_draft_reply` (same address grammar).
+pub(crate) fn parse_recipient_list(raw: &str) -> Result<Vec<String>, AgentError> {
     raw.split(',')
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())

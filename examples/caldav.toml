@@ -5,12 +5,15 @@
 # the chat agents AND the probe endpoint refuse every call
 # until the operator sets at least one entry.
 #
-# v1 ships read + add only:
-#   * `caldav_list_events`  — list VEVENTs in a time range
-#   * `caldav_get_event`    — fetch a single VEVENT by UID
-#   * `caldav_create_event` — append a new VEVENT (confirm-on-write)
+# v1 ships six LLM tools:
+#   * `caldav_list_events`   — list VEVENTs in a time range
+#   * `caldav_get_event`     — fetch a single VEVENT by UID
+#   * `caldav_create_event`  — append a new VEVENT (confirm-on-write)
+#   * `caldav_update_event`  — patch an existing VEVENT (confirm-on-write)
+#   * `caldav_delete_event`  — delete an existing VEVENT (confirm-on-write)
+#   * `caldav_suggest_slots` — propose free slots from existing events
+#                              (read-only; never writes)
 #
-# Edit / delete tools are explicitly out of scope for v1.
 # `caldav_list_calendars` is a setup-only HTTP endpoint, not
 # an LLM tool.
 

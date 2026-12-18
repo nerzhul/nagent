@@ -406,7 +406,7 @@ where
     let to = to?;
     let envelope = SmtpEnvelope::new(Some(from), to)
         .map_err(|e| AgentError::AgentFailed(format!("SMTP envelope: {e}")))?;
-    let body = build_message(message);
+    let body = build_message(message)?;
     let email = async_smtp::SendableEmail::new(envelope, body);
     transport
         .send(email)
@@ -446,7 +446,29 @@ where
 /// Build the raw RFC 5322 message the SMTP `DATA` command
 /// ships. v1 builds the headers inline (no attachments);
 /// attachments are a v2 follow-up.
-pub fn build_message(message: &OutgoingMessage) -> String {
+///
+/// Header values are screened for CR/LF before they are
+/// concatenated: a raw newline in any header field would
+/// terminate the line and let the caller inject additional
+/// headers (e.g. a hidden `Bcc:` recipient) into the
+/// persisted / sent message. This is the single point where
+/// header values meet the wire, so it is the enforcement
+/// surface for both `email_send` and `email_draft_reply`.
+pub fn build_message(message: &OutgoingMessage) -> Result<String, AgentError> {
+    check_header_value("From", &message.from)?;
+    for to in &message.to {
+        check_header_value("To", to)?;
+    }
+    for cc in &message.cc {
+        check_header_value("Cc", cc)?;
+    }
+    if let Some(irt) = &message.in_reply_to {
+        check_header_value("In-Reply-To", irt)?;
+    }
+    if let Some(rf) = &message.references {
+        check_header_value("References", rf)?;
+    }
+    check_header_value("Subject", &message.subject)?;
     let mut out = String::new();
     out.push_str("From: <");
     out.push_str(&message.from);
@@ -478,7 +500,20 @@ pub fn build_message(message: &OutgoingMessage) -> String {
     out.push_str("Content-Transfer-Encoding: 8bit\r\n");
     out.push_str("\r\n");
     out.push_str(&message.body);
-    out
+    Ok(out)
+}
+
+/// Reject CR/LF in a header value (RFC 5322 §3.21 forbids raw
+/// newlines inside a header field). The body is NOT checked —
+/// it legitimately contains newlines and is separated from the
+/// headers by the blank line.
+fn check_header_value(field: &str, value: &str) -> Result<(), AgentError> {
+    if value.chars().any(|c| c == '\r' || c == '\n') {
+        return Err(AgentError::InvalidArguments(format!(
+            "header `{field}` must not contain CR or LF characters"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -517,7 +552,7 @@ mod tests {
             in_reply_to: Some("<prev@example.com>".to_string()),
             references: None,
         };
-        let raw = build_message(&msg);
+        let raw = build_message(&msg).expect("valid headers");
         assert!(raw.starts_with("From: <alice@example.com>\r\n"));
         assert!(raw.contains("To: <bob@example.com>\r\n"));
         assert!(raw.contains("Cc: <carol@example.com>\r\n"));
@@ -528,5 +563,54 @@ mod tests {
         assert!(raw.contains("In-Reply-To: <prev@example.com>\r\n"));
         assert!(raw.contains("Subject: Hello\r\n"));
         assert!(raw.ends_with("World"));
+    }
+
+    #[test]
+    fn build_message_rejects_crlf_in_header_fields() {
+        let base = || OutgoingMessage {
+            from: "alice@example.com".to_string(),
+            to: vec!["bob@example.com".to_string()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Hello".to_string(),
+            body: "World".to_string(),
+            in_reply_to: None,
+            references: None,
+        };
+        // A CRLF in any header field would terminate the line
+        // and inject the rest as a new header (e.g. a hidden
+        // `Bcc:` recipient).
+        let mut msg = base();
+        msg.subject = "Hello\r\nBcc: attacker@evil".to_string();
+        let err = build_message(&msg).unwrap_err();
+        assert!(matches!(err, AgentError::InvalidArguments(_)));
+
+        let mut msg = base();
+        msg.to = vec!["bob@example.com\r\nBcc: attacker@evil".to_string()];
+        assert!(matches!(
+            build_message(&msg),
+            Err(AgentError::InvalidArguments(_))
+        ));
+
+        let mut msg = base();
+        msg.in_reply_to = Some("<prev@example.com>\r\nX-Evil: 1".to_string());
+        assert!(matches!(
+            build_message(&msg),
+            Err(AgentError::InvalidArguments(_))
+        ));
+
+        let mut msg = base();
+        msg.references = Some("<a@b>\n<c@d>".to_string());
+        assert!(matches!(
+            build_message(&msg),
+            Err(AgentError::InvalidArguments(_))
+        ));
+
+        // The body legitimately contains newlines and is NOT
+        // screened.
+        let mut msg = base();
+        msg.body = "line1\r\nline2\r\n".to_string();
+        let raw = build_message(&msg).expect("body newlines are legal");
+        assert!(raw.ends_with("line1\r\nline2\r\n"));
     }
 }

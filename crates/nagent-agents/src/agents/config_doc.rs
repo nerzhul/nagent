@@ -419,10 +419,11 @@ pub struct SandboxAgentConfig {
 
 /// Knobs for the CalDAV agent family.
 ///
-/// v1 ships three agents — `caldav_list_events`,
-/// `caldav_get_event`, `caldav_create_event` — and a setup-only
-/// `caldav_list_calendars` HTTP endpoint. Edit / delete are
-/// explicitly out of scope; the per-user credentials live in the
+/// v1 ships six agents — `caldav_list_events`,
+/// `caldav_get_event`, `caldav_create_event`,
+/// `caldav_update_event`, `caldav_delete_event`,
+/// `caldav_suggest_slots` — and a setup-only
+/// `caldav_list_calendars` HTTP endpoint. The per-user credentials live in the
 /// existing AES-GCM vault under the `caldav` service id
 /// (`url`, `username`, `password`).
 #[derive(Debug, Clone)]
@@ -569,8 +570,9 @@ impl Default for ToolSearchAgentConfig {
 
 /// Knobs for the IMAP/SMTP email agent family.
 ///
-/// v1 ships five agents — `email_list_inbox`, `email_get_message`,
-/// `email_search`, `email_send`, `email_mark_read` — and two
+/// v1 ships six agents — `email_list_inbox`, `email_get_message`,
+/// `email_search`, `email_send`, `email_mark_read`,
+/// `email_draft_reply` — and two
 /// setup-only HTTP probe endpoints (`/api/integrations/email_imap/probe`
 /// and `/api/integrations/email_smtp/probe`). The agent config
 /// carries the protocol-level surface (timeout, size caps,
@@ -604,9 +606,10 @@ pub struct EmailAgentConfig {
     pub default_probe_helo: String,
     /// Hostname allow-list applied to the IMAP wire path.
     /// Mirrors `[email].imap_allowlist` on the server side.
-    /// The four IMAP-side agents (`email_list_inbox`,
+    /// The five IMAP-side agents (`email_list_inbox`,
     /// `email_get_message`, `email_search`,
-    /// `email_mark_read`) check this list on every call.
+    /// `email_mark_read`, `email_draft_reply`) check this list
+    /// on every call.
     pub imap_allowlist: Vec<String>,
     /// Hostname allow-list applied to the SMTP wire path.
     /// Mirrors `[email].smtp_allowlist` on the server side.

@@ -2052,8 +2052,8 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     #[cfg(feature = "dictionary-agent")]
     dictionary_agent::DictionaryAgent::DESCRIPTOR,
     // the CalDAV plugin
-    // ships five LLM tools (list / get / create / update /
-    // delete). They share the same `CalDavAgentConfig` and the
+    // ships six LLM tools (list / get / create / update /
+    // delete / suggest_slots). They share the same `CalDavAgentConfig` and the
     // same per-call `CalDavClient` shape — built inside `invoke`
     // because credentials must be fresh per request.
     // `caldav_list_calendars` is NOT registered: it stays a
@@ -2069,6 +2069,10 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     caldav::update_event::UpdateEventAgent::DESCRIPTOR,
     #[cfg(feature = "caldav-agent")]
     caldav::delete_event::DeleteEventAgent::DESCRIPTOR,
+    // `caldav_suggest_slots` — read-only gap computation
+    // over the existing events; never writes (plan P2-7).
+    #[cfg(feature = "caldav-agent")]
+    caldav::suggest_slots::SuggestSlotsAgent::DESCRIPTOR,
     // X timeline agent. Read-only v1; refresh
     // is handled inside the agent itself when X returns 401
     // (locked decision). The shared client is `pool.public()`
@@ -2141,24 +2145,21 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     #[cfg(feature = "tool-search-agent")]
     tool_search::ToolSearchAgent::DESCRIPTOR,
     // IMAP/SMTP email agent family. v1 ships
-    // five LLM tools (read + flag-set + send); the wire client
-    // itself is a Phase 3-5 follow-up so the agents return a
-    // clear "wire layer not implemented" error today. The
-    // capability traits, ServiceDefs, configs, and probe
-    // endpoints are stable so the follow-up commit can fill the
-    // body in without touching the agent code.
+    // six LLM tools (read + flag-set + draft + send). The wire
+    // clients (`client_imap` / `client_smtp`) and the capability
+    // traits are implemented; `nagent-server` installs the
+    // per-process `EmailImap` / `EmailSmtp` impls at boot via
+    // `set_email_imap_impl` / `set_email_smtp_impl`.
     //
     // The agents are constructed with `imap: None` /
     // `smtp: None` because the per-user secret resolver + the
     // `EmailImap` / `EmailSmtp` capability wiring lives in
     // `nagent-server`; the descriptor-level factory cannot
-    // reach it. The post-build wiring path
-    // (`AgentRegistry::wire_router`-style hook) is what will
-    // attach the server-side impls once the wire layer lands.
-    // Until then, the agents' `invoke` returns
+    // reach it. The agents read the process-wide impl slots at
+    // invoke time, so an unwired build returns
     // `AgentError::AgentFailed("email: ... capability not wired
-    // in this context")` so a caller that reaches them sees a
-    // clear, actionable error instead of a silent success.
+    // in this context")` — a clear, actionable error instead of
+    // a silent success.
     #[cfg(feature = "email-agent")]
     email::list_inbox::ListInboxAgent::DESCRIPTOR,
     #[cfg(feature = "email-agent")]
@@ -2169,6 +2170,11 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     email::send::SendAgent::DESCRIPTOR,
     #[cfg(feature = "email-agent")]
     email::mark_read::MarkReadAgent::DESCRIPTOR,
+    // `email_draft_reply` — saves a reply as an IMAP
+    // draft (`APPEND`), never sends. Kept off the
+    // `email_send` always-ask pin: a draft is reversible.
+    #[cfg(feature = "email-agent")]
+    email::draft_reply::DraftReplyAgent::DESCRIPTOR,
     // ten read-only GitHub tools. All share
     // the `GithubAgentConfig` and drain the shared
     // `pool.public()` client; each descriptor builds its own

@@ -664,28 +664,34 @@ through its `agent_descriptor!` registration (§2.3): pure-local
 agents declare `untrusted: false` on the descriptor, every other
 agent keeps the default `true`.
 
-The CalDAV plugin (plan 1790963194218 + the B2 follow-up) ships five
+The CalDAV plugin (plan 1790963194218 + the B2 follow-up) ships six
 LLM tools: the v1 read/add trio plus `caldav_update_event` and
 `caldav_delete_event` (v1.1 write tools — the `CalDavClient` exposes
 `update()` (PUT with `If-Match: *`) and `delete()`, and both agents
 are registered in `AGENT_DESCRIPTORS` under the same `caldav-agent`
-feature and the same confirm-on-write policy as `create_event`).
+feature and the same confirm-on-write policy as `create_event`),
+plus `caldav_suggest_slots` (plan P2-7 — a read-only gap
+computation over the existing events that proposes free slots
+and never writes; it never calls PUT / DELETE).
 `caldav_list_calendars` remains a setup-only HTTP endpoint
 (`POST /api/integrations/caldav/probe-calendars`), not an LLM tool.
 See `docs/integrations/caldav.md` for the operator-facing guide.
 
-The email plugin (plan 1791566269874) ships **five LLM tools +
-two setup-only probe endpoints** in v1: the four read tools
+The email plugin (plan 1791566269874) ships **six LLM tools +
+two setup-only probe endpoints**: the four read tools
 (`email_list_inbox`, `email_get_message`, `email_search`,
-`email_mark_read`) plus `email_send` for outbound mail. v1's
-wire layer for IMAP / SMTP is a follow-up commit so the agents
-return a clear "wire layer not implemented in v1" error today;
-the architecture, capability traits, ServiceDefs, configs,
-audit rows, and DB migration ship end-to-end. The two
+`email_mark_read`), `email_send` for outbound mail, and
+`email_draft_reply` (plan P2-7) which saves a reply as an IMAP
+`APPEND` draft and never sends — a draft is reversible, so it
+keeps the session override that `email_send` (always-ask) does
+not. The IMAP / SMTP wire layer
+(`client_imap` / `client_smtp`) ships end-to-end: the
+architecture, capability traits, ServiceDefs, configs,
+audit rows, and DB migration ship with it. The two
 `ServiceDef`s (`email_imap`, `email_smtp`) stay distinct (the
 IMAP and SMTP endpoints for the same mailbox often differ) and
 use **independent** operator-set hostname allow-lists
-(`[email].imap_allowlist` for the four IMAP-side agents + the
+(`[email].imap_allowlist` for the five IMAP-side agents + the
 IMAP probe; `[email].smtp_allowlist` for `email_send` + the
 SMTP probe). The split keeps a permissive read posture from
 accidentally exposing a write path.

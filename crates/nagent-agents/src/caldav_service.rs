@@ -32,7 +32,9 @@ use crate::services::{
 /// v1 ships a single calendar per user (picked during the
 /// connector setup flow). Multi-calendar discovery through
 /// `PROPFIND` happens once at setup time; the runtime agents
-/// (`caldav_list_events` / `caldav_get_event` / `caldav_create_event`)
+/// (`caldav_list_events` / `caldav_get_event` /
+/// `caldav_create_event` / `caldav_update_event` /
+/// `caldav_delete_event` / `caldav_suggest_slots`)
 /// always read the saved `url` as the calendar collection URL.
 ///
 /// Edit-mode echo policy: the `url` is echoed back on edit (so the
