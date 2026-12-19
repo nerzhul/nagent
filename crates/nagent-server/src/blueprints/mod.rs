@@ -59,6 +59,13 @@ pub struct BlueprintsState {
     /// node's own LLM — editable/selectable in the blueprint editor and
     /// honoured as-is (full `provider/model` ids included) at run time.
     pub default_model: String,
+    /// X13 outbound webhook dispatcher. `None` when
+    /// `[outbound_webhooks].enabled = false` — the run lifecycle then
+    /// skips the `run.finished` fan-out entirely. Built here (not on
+    /// `AppState`) because `execute_run` — the only run-finished hook
+    /// point — receives this state, and the dispatcher needs the auth
+    /// DB + the vault key, both of which this builder already holds.
+    pub outbound_webhooks: Option<Arc<crate::webhooks::outbound::OutboundDispatcher>>,
 }
 
 impl std::fmt::Debug for BlueprintsState {
@@ -107,7 +114,7 @@ pub fn build_blueprints_state(
     );
     let runtime = Arc::new(runtime::ServerRuntime {
         store: auth.store.clone(),
-        key,
+        key: key.clone(),
         github_cfg: config.agents.github.clone(),
         shortcut_cfg: config.agents.shortcut.clone(),
         http,
@@ -129,6 +136,21 @@ pub fn build_blueprints_state(
         max_node_output_bytes: cfg.max_node_output_bytes,
         max_parallel_nodes: cfg.max_parallel_nodes,
     });
+    // X13: the outbound dispatcher rides the blueprints state — the
+    // run lifecycle hook (`execute_run`) lives here, and the
+    // dispatcher needs the auth DB + the vault key (HMAC secrets are
+    // sealed with it), both already in hand at this point.
+    let outbound_webhooks = if config.outbound_webhooks.enabled {
+        Some(Arc::new(
+            crate::webhooks::outbound::OutboundDispatcher::new(
+                auth.store.clone(),
+                config.outbound_webhooks.clone(),
+                key.clone(),
+            ),
+        ))
+    } else {
+        None
+    };
     Some(BlueprintsState {
         store: auth.store.clone(),
         cfg: cfg.clone(),
@@ -144,5 +166,6 @@ pub fn build_blueprints_state(
         sandboxes,
         hub,
         default_model: config.llm.default_model.clone(),
+        outbound_webhooks,
     })
 }

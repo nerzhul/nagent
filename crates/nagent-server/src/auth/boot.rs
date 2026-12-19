@@ -355,6 +355,7 @@ mod tests {
             specs: Default::default(),
             consolidation: Default::default(),
             webhooks: Default::default(),
+            outbound_webhooks: Default::default(),
             voice: Default::default(),
             sandboxes: Default::default(),
             reminders: Default::default(),

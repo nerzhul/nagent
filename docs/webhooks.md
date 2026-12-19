@@ -1,6 +1,7 @@
-# Webhooks — inbound webhook receiver
+# Webhooks — inbound receiver + outbound delivery
 
 Plan 1796658886857 Axis 3 §3.4 item 1 (P1-3), the baseline migration.
+Outbound delivery (X13) is documented at the end of this file.
 
 nagent accepts inbound provider webhooks on a **public** route —
 `POST /api/webhooks/:source` — because the provider's HMAC signature
@@ -170,6 +171,83 @@ Status lifecycle: `pending → processing → processed | failed`;
 `pending → ignored`. Audit rows (`auth_events`): `webhook_drain_ok`,
 `webhook_drain_failed`, `webhook_no_binding`, `webhook_binding_*`,
 `monitor_run_*` — names/statuses/run ids only.
+
+## Outbound webhooks (X13)
+
+The other half of the subsystem: instead of accepting deliveries from
+providers, nagent **sends** events to operator-configured URLs (Slack,
+Discord, ntfy, …). Each user manages their own targets through
+`/api/outbound-webhooks*` (auth-protected, CSRF on mutations); when a
+run finishes, the dispatcher fans a `run.finished` event out to the
+caller's enabled targets whose `events` array matches.
+
+### HTTP surface
+
+| Method | Path | Meaning |
+| --- | --- | --- |
+| `GET` | `/api/outbound-webhooks` | List the caller's targets. |
+| `POST` | `/api/outbound-webhooks` | Create a target (`name`, `url`, optional `hmac_secret`, optional `events`). |
+| `DELETE` | `/api/outbound-webhooks/{id}` | Delete a target. |
+| `PATCH` | `/api/outbound-webhooks/{id}/enabled` | Toggle `{"enabled": bool}`. |
+
+The response never carries the signing secret — only
+`has_hmac_secret: true/false` (AGENTS.md §6).
+
+### Event payload
+
+```json
+{
+  "event": "run.finished",
+  "timestamp": "2026-12-19T00:00:00+00:00",
+  "user_id": "…",
+  "data": { "run_id": "…", "blueprint": "daily-brief", "status": "ok", "source": "manual" }
+}
+```
+
+Deliberately minimal: run id, blueprint name, status, source. No
+diffs, no logs, no credentials (AGENTS.md §6). When a target has a
+signing secret, the delivery carries
+`X-Nagent-Signature-256: sha256=<hmac-sha256-hex(body)>` (the GitHub
+convention).
+
+### Security model (fail-closed twice)
+
+- **Master switch**: `[outbound_webhooks].enabled = false` (the
+  default) builds no dispatcher and mounts no routes.
+- **Operator allowlist**: an empty `allowlist` delivers NOTHING even
+  when targets exist — the operator must name the hosts deliveries may
+  go to (`OUTBOUND_WEBHOOKS_ALLOWLIST`, comma-separated; exact host,
+  `*.suffix` glob, or `*` for tests). Every delivery runs through the
+  shared egress client: SSRF pre-flight, allowlist membership, bounded
+  timeout / response body, and the AR1 per-host circuit breaker.
+- **Creation-time validation**: the URL must pass the egress
+  pre-flight (scheme, resolution, allowlist) before the target is
+  stored, so a target can never be created that would silently never
+  fire.
+- **Secret at rest**: the HMAC secret is sealed (AES-256-GCM, the
+  vault key) before it reaches the `outbound_webhooks.hmac_secret`
+  column and decrypted in memory only at delivery time.
+- **Delivery is fire-and-forget**: the run lifecycle never waits on a
+  webhook; failures are audited (`auth_events` kinds
+  `outbound_webhook_ok` / `outbound_webhook_failed`, target NAME only
+  — never the URL, the secret or the payload) and logged truncated.
+
+### Configuration
+
+`[outbound_webhooks]` (env mirrors: `OUTBOUND_WEBHOOKS_*`):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Master switch (opt-in). |
+| `max_targets_per_user` | `10` | Per-user target cap. |
+| `timeout_secs` | `10` | Per-delivery request timeout. |
+| `max_response_bytes` | `4096` | Response body bytes read (discarded after the cap). |
+| `max_retries` | `1` | Bounded retry count. |
+| `retry_backoff_ms` | `5000` | Retry backoff. |
+| `allowlist` | `[]` | Operator egress guard. Empty = no delivery. |
+
+Requires the auth DB (targets are per-user rows) and blueprints (the
+run lifecycle is the event source).
 
 ## v1 limits (non-goals)
 

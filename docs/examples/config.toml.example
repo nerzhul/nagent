@@ -570,6 +570,14 @@
 # drain_stale_secs = 300                 # a `processing` event older than this is failed `drain crashed` (fail-closed, never re-run)
 # drain_max_age_hours = 24               # a `pending` event older than this is failed `stale event` (cost guard: each drained event is one LLM run)
 # max_bindings_per_user = 20             # per-user webhook binding cap
+# [outbound_webhooks]                   # per-user outbound delivery targets (X13, see docs/webhooks.md); requires [auth] + [blueprints]
+# enabled = false                       # OPT-IN master switch: no dispatcher, no /api/outbound-webhooks* routes when false
+# max_targets_per_user = 10              # per-user target cap (the create route enforces it)
+# timeout_secs = 10                      # per-delivery request timeout (egress client)
+# max_response_bytes = 4096              # response body bytes read per delivery (discarded after the cap)
+# max_retries = 1                        # bounded retry count on delivery failure
+# retry_backoff_ms = 5000                # retry backoff
+# allowlist = ["webhook.site", "*.example.com"]  # operator egress guard: EMPTY = no delivery at all (fail-closed); exact host, `*.suffix` glob, or `*` (tests only)
 # [monitors]                             # polling monitors over tasks (see docs/monitors.md); requires [blueprints] + [auth.credentials].key
 # enabled = true                         # runtime gate: no /api/monitors* routes, no supervisor
 # tick_secs = 30                         # supervisor tick period

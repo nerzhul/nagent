@@ -696,6 +696,88 @@ impl EgressClient {
         }
         Ok((status.as_u16(), final_url, content_type, buf.freeze()))
     }
+
+    /// Hardened POST with a request body — the outbound-webhook
+    /// delivery primitive (X13). Runs the same [`Self::validate`]
+    /// SSRF pre-flight and [`Self::run_tracked`] breaker accounting as
+    /// [`Self::get`], then sends `body` with the caller's extra
+    /// headers (the configured `User-Agent` is stamped on top).
+    ///
+    /// The response BODY is never surfaced: the success path drains it
+    /// up to the config's `max_bytes` and discards it (the delivery
+    /// only needs the status); a non-2xx surfaces as
+    /// [`EgressError::Upstream`] with the error body truncated to
+    /// [`EgressError::UPSTREAM_BODY_CAP`] — the same shape `get`
+    /// produces, so the breaker classification (5xx trips, 4xx does
+    /// not) works unchanged. Returns the response status on success.
+    pub async fn post(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<u16, EgressError> {
+        let ValidateOk {
+            url: parsed,
+            host,
+            addresses: _,
+        } = self.validate(url).await?;
+        self.run_tracked(&host, self.fetch_post(&parsed, headers, body))
+            .await
+    }
+
+    /// The request half of [`Self::post`], isolated so
+    /// [`Self::run_tracked`] can wrap it with the breaker accounting.
+    async fn fetch_post(
+        &self,
+        parsed: &url::Url,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<u16, EgressError> {
+        let mut req = self.with_user_agent(self.http.post(parsed.as_str()));
+        for (name, value) in headers {
+            req = req.header(name.as_str(), value.as_str());
+        }
+        let resp = req
+            .body(body.to_vec())
+            .send()
+            .await
+            .map_err(|e| EgressError::Transport(e.to_string()))?;
+        let status = resp.status();
+        if !status.is_success() {
+            // Read a bounded slice of the error body for the log line;
+            // a multi-megabyte error page must not dwarf the status.
+            let mut stream = resp.bytes_stream();
+            let mut buf = BytesMut::new();
+            let budget = EgressError::UPSTREAM_BODY_CAP;
+            while let Some(chunk_res) = stream.next().await {
+                let chunk: Bytes = chunk_res.map_err(|e| EgressError::Transport(e.to_string()))?;
+                if buf.len() + chunk.len() > budget {
+                    break;
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            let body = String::from_utf8_lossy(&buf).to_string();
+            return Err(EgressError::Upstream {
+                status: status.as_u16(),
+                body: truncate_body(&body, budget),
+            });
+        }
+        // Success: drain the body up to the configured budget and
+        // discard it — the caller only needs the status. Breaking out
+        // early on an oversized body is fine (the connection is
+        // dropped after the response).
+        let mut stream = resp.bytes_stream();
+        let mut buf = BytesMut::new();
+        let budget = self.cfg.max_bytes;
+        while let Some(chunk_res) = stream.next().await {
+            let chunk: Bytes = chunk_res.map_err(|e| EgressError::Transport(e.to_string()))?;
+            if buf.len() + chunk.len() > budget {
+                break;
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        Ok(status.as_u16())
+    }
 }
 
 /// Successful outcome of [`EgressClient::validate`].
@@ -893,6 +975,7 @@ pub(crate) fn truncate_body(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]
     fn host_matches_allowlist_exact() {
@@ -1267,5 +1350,146 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, EgressError::Transport(_)));
+    }
+
+    // ----------------------------------------------------------------
+    // X13 — hardened POST (outbound webhook delivery)
+    // ----------------------------------------------------------------
+
+    /// Minimal HTTP/1.1 mock server: reads one request (headers +
+    /// body per `Content-Length`), records the raw request text, and
+    /// answers with `status_line`. Returns the bound address and the
+    /// recorded requests.
+    async fn spawn_mock_http(
+        status_line: &'static str,
+    ) -> (std::net::SocketAddr, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let recorded2 = Arc::clone(&recorded);
+        tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            let mut header_end = None;
+            loop {
+                let n = sock.read(&mut tmp).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if header_end.is_none()
+                    && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
+                {
+                    header_end = Some(pos);
+                }
+                if let Some(h) = header_end {
+                    let len: usize = String::from_utf8_lossy(&buf[..h])
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse().ok())
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= h + len {
+                        break;
+                    }
+                }
+            }
+            recorded2
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&buf).to_string());
+            let _ = sock
+                .write_all(format!("{status_line}\r\ncontent-length: 0\r\n\r\n").as_bytes())
+                .await;
+        });
+        (addr, recorded)
+    }
+
+    fn post_test_client() -> EgressClient {
+        // Allowlist `*` skips the IP pre-check so the loopback mock is
+        // reachable; the breaker is detached so the test outcome does
+        // not depend on whether another test installed the shared one.
+        let cfg = EgressConfig::new(5_000, true, vec!["*".into()], 4096, "ua".to_string());
+        EgressClient::from_shared_client(reqwest::Client::new(), cfg).with_circuit_breaker(None)
+    }
+
+    #[tokio::test]
+    async fn post_sends_method_headers_and_body() {
+        let (addr, recorded) = spawn_mock_http("HTTP/1.1 200 OK").await;
+        let client = post_test_client();
+        let headers = vec![
+            ("Content-Type".to_string(), "application/json".to_string()),
+            (
+                "X-Nagent-Signature-256".to_string(),
+                "sha256=deadbeef".to_string(),
+            ),
+        ];
+        let status = client
+            .post(
+                &format!("http://{addr}/hook"),
+                &headers,
+                b"{\"event\":\"run.finished\"}",
+            )
+            .await
+            .expect("post must succeed");
+        assert_eq!(status, 200);
+        let req = recorded
+            .lock()
+            .unwrap()
+            .first()
+            .cloned()
+            .unwrap_or_default();
+        assert!(req.starts_with("POST /hook HTTP/1.1"), "got: {req}");
+        assert!(
+            req.to_ascii_lowercase()
+                .contains("x-nagent-signature-256: sha256=deadbeef"),
+            "custom header missing: {req}"
+        );
+        assert!(
+            req.to_ascii_lowercase().contains("user-agent: ua"),
+            "configured User-Agent must be stamped: {req}"
+        );
+        assert!(
+            req.contains("{\"event\":\"run.finished\"}"),
+            "body missing: {req}"
+        );
+    }
+
+    #[tokio::test]
+    async fn post_surfaces_non_2xx_as_upstream_error() {
+        let (addr, _recorded) = spawn_mock_http("HTTP/1.1 500 Boom").await;
+        let client = post_test_client();
+        let err = client
+            .post(&format!("http://{addr}/hook"), &[], b"body")
+            .await
+            .unwrap_err();
+        match err {
+            EgressError::Upstream { status, .. } => assert_eq!(status, 500),
+            other => panic!("expected Upstream, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn post_rejects_non_allowlisted_hosts() {
+        // Empty allowlist + `allow_public = false` → the egress layer
+        // fails closed before any connection is attempted. Loopback is
+        // blocked by the IP policy regardless of `allow_public`, and an
+        // IP literal needs no DNS — deterministic in any sandbox.
+        let cfg = EgressConfig::new(5_000, false, vec![], 4096, "ua".to_string());
+        let client = EgressClient::from_shared_client(reqwest::Client::new(), cfg)
+            .with_circuit_breaker(None);
+        let err = client
+            .post("http://127.0.0.1:1/hook", &[], b"body")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, EgressError::DisallowedAddress { .. }),
+            "got {err:?}"
+        );
     }
 }

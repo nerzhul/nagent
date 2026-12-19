@@ -170,6 +170,11 @@ pub struct TomlConfig {
     /// [`crate::config::WebhooksConfig`].
     #[serde(default)]
     pub webhooks: Option<TomlWebhooksConfig>,
+    /// Outbound webhook delivery knobs (X13). See
+    /// [`TomlOutboundWebhooksConfig`] and
+    /// [`crate::config::OutboundWebhooksConfig`].
+    #[serde(default)]
+    pub outbound_webhooks: Option<TomlOutboundWebhooksConfig>,
     /// X OAuth 2.0 PKCE flow config. Top-level
     /// (not under `[auth.*]`) because the X flow is a per-user
     /// integration, not a nagent login backend. Always parsed so a
@@ -1441,6 +1446,42 @@ fn merge_toml_webhooks(
     }
 }
 
+/// `[outbound_webhooks]` TOML section — per-user outbound delivery
+/// targets (X13). See [`crate::config::OutboundWebhooksConfig`]. The
+/// `allowlist` is the operator's egress guard: empty = no delivery at
+/// all (fail-closed).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TomlOutboundWebhooksConfig {
+    pub enabled: Option<bool>,
+    pub max_targets_per_user: Option<i64>,
+    pub timeout_secs: Option<u64>,
+    pub max_response_bytes: Option<usize>,
+    pub max_retries: Option<u32>,
+    pub retry_backoff_ms: Option<u64>,
+    pub allowlist: Option<Vec<String>>,
+}
+
+fn merge_toml_outbound_webhooks(
+    earlier: Option<&TomlOutboundWebhooksConfig>,
+    later: Option<&TomlOutboundWebhooksConfig>,
+) -> Option<TomlOutboundWebhooksConfig> {
+    match (earlier, later) {
+        (None, None) => None,
+        (Some(e), None) => Some(e.clone()),
+        (None, Some(l)) => Some(l.clone()),
+        (Some(e), Some(l)) => Some(TomlOutboundWebhooksConfig {
+            enabled: l.enabled.or(e.enabled),
+            max_targets_per_user: l.max_targets_per_user.or(e.max_targets_per_user),
+            timeout_secs: l.timeout_secs.or(e.timeout_secs),
+            max_response_bytes: l.max_response_bytes.or(e.max_response_bytes),
+            max_retries: l.max_retries.or(e.max_retries),
+            retry_backoff_ms: l.retry_backoff_ms.or(e.retry_backoff_ms),
+            allowlist: l.allowlist.clone().or(e.allowlist.clone()),
+        }),
+    }
+}
+
 /// `[monitors]` TOML section. See
 /// [`crate::config::MonitorsConfig`].
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1570,6 +1611,10 @@ pub fn merge_toml_configs(earlier: &TomlConfig, later: &TomlConfig) -> TomlConfi
             later.consolidation.as_ref(),
         ),
         webhooks: merge_toml_webhooks(earlier.webhooks.as_ref(), later.webhooks.as_ref()),
+        outbound_webhooks: merge_toml_outbound_webhooks(
+            earlier.outbound_webhooks.as_ref(),
+            later.outbound_webhooks.as_ref(),
+        ),
         x_oauth: merge_toml_x_oauth(earlier.x_oauth.as_ref(), later.x_oauth.as_ref()),
         shortcut_oauth: merge_toml_shortcut_oauth(
             earlier.shortcut_oauth.as_ref(),

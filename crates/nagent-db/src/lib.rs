@@ -85,6 +85,7 @@ pub mod webhook_bindings;
 pub mod webhook_events;
 
 pub mod monitors;
+pub mod outbound_webhooks;
 
 #[cfg(any(test, feature = "db-sqlite", feature = "db-postgres"))]
 mod tests;
@@ -102,13 +103,13 @@ pub use types::{
     LlmProviderRow, McpServerRow, MemoryMeta, MemoryRow, MemoryUpdateRequest, MigrationRow,
     MigrationStatus, MonitorRow, NewAuthEvent, NewAutomaticDigest, NewBlueprint, NewBlueprintRun,
     NewGithubCacheEntry, NewLlmProvider, NewMcpServer, NewMemoryRequest, NewMonitor,
-    NewPasskeyRecord, NewPendingApproval, NewProjectMemory, NewRunArtifact, NewRunEvent,
-    NewSchedule, NewSkill, NewSpec, NewTask, NewWebhookBinding, NewWebhookEvent, PasskeyRecord,
-    PendingApprovalRow, ProjectMemoryMeta, ProjectMemoryRow, ProjectMemoryUpdateRequest,
-    ProjectSummary, RecentRunRow, RunArtifactRow, RunEventRow, SESSION_HASH_BYTES,
-    SESSION_TOKEN_BYTES, ScheduleRow, SessionRecord, SessionSource, SessionTokenHash, SkillRow,
-    SpecRow, TaskRow, ToolPermissionRow, UserCredentialRow, UserPreferences, WebhookBindingRow,
-    WebhookEventRow,
+    NewOutboundWebhook, NewPasskeyRecord, NewPendingApproval, NewProjectMemory, NewRunArtifact,
+    NewRunEvent, NewSchedule, NewSkill, NewSpec, NewTask, NewWebhookBinding, NewWebhookEvent,
+    OutboundWebhookRow, PasskeyRecord, PendingApprovalRow, ProjectMemoryMeta, ProjectMemoryRow,
+    ProjectMemoryUpdateRequest, ProjectSummary, RecentRunRow, RunArtifactRow, RunEventRow,
+    SESSION_HASH_BYTES, SESSION_TOKEN_BYTES, ScheduleRow, SessionRecord, SessionSource,
+    SessionTokenHash, SkillRow, SpecRow, TaskRow, ToolPermissionRow, UserCredentialRow,
+    UserPreferences, WebhookBindingRow, WebhookEventRow,
 };
 
 /// Engine-agnostic DB handle. Cheap to clone (each repository wraps
@@ -197,6 +198,7 @@ impl Db {
             llm_providers: llm_providers::LlmProviders::new(&self.pool),
             webhook_events: webhook_events::WebhookEvents::new(&self.pool),
             webhook_bindings: webhook_bindings::WebhookBindings::new(&self.pool),
+            outbound_webhooks: outbound_webhooks::OutboundWebhooks::new(&self.pool),
             monitors: monitors::Monitors::new(&self.pool),
             specs: specs::Specs::new(&self.pool),
         }
@@ -546,6 +548,13 @@ impl UserDb {
         webhook_bindings::WebhookBindings::new(&self.inner.pool).for_user(self.user_id)
     }
 
+    /// Scoped outbound webhook targets (X13): every per-row method
+    /// filters by `user_id` automatically, so a route handler cannot
+    /// read or mutate another user's delivery targets.
+    pub fn outbound_webhooks(&self) -> outbound_webhooks::ScopedOutboundWebhooks {
+        outbound_webhooks::OutboundWebhooks::new(&self.inner.pool).for_user(self.user_id)
+    }
+
     /// Scoped polling monitors:
     /// monitors reference tasks; all per-row methods filter by
     /// `user_id` automatically.
@@ -643,6 +652,8 @@ pub struct AdminDb {
     pub llm_providers: llm_providers::LlmProviders,
     pub webhook_events: webhook_events::WebhookEvents,
     pub webhook_bindings: webhook_bindings::WebhookBindings,
+    /// Per-user outbound webhook delivery targets (X13).
+    pub outbound_webhooks: outbound_webhooks::OutboundWebhooks,
     pub monitors: monitors::Monitors,
     /// Spec-first-loop lifecycle rows. Content lives in the session worktree; the row
     /// carries the stage machine only.

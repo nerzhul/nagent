@@ -154,6 +154,7 @@ fn make_server_cfg(upstream_url: String) -> nagent_server::Config {
         specs: nagent_server::config::SpecsConfig::default(),
         consolidation: nagent_server::config::ConsolidationConfig::default(),
         webhooks: nagent_server::config::WebhooksConfig::default(),
+        outbound_webhooks: nagent_server::config::OutboundWebhooksConfig::default(),
         allowed_origins: nagent_server::config::AllowedOriginsConfig::default(),
         x_oauth: nagent_server::config::XOAuthConfig::default(),
         shortcut_oauth: nagent_server::config::ShortcutOAuthConfig::default(),

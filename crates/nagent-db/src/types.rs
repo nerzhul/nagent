@@ -990,6 +990,37 @@ pub struct NewWebhookBinding {
     pub enabled: bool,
 }
 
+/// New row for the `outbound_webhooks` table — one per-user delivery
+/// target (X13). `hmac_secret` is the AES-256-GCM sealed secret as
+/// JSON (`{"nonce":"<hex>","ciphertext":"<hex>"}`), sealed with the
+/// vault key — `None` = no signature. The plaintext secret never
+/// reaches this struct from a request path unencrypted (AGENTS.md §6).
+#[derive(Debug, Clone)]
+pub struct NewOutboundWebhook {
+    pub name: String,
+    pub url: String,
+    pub enabled: bool,
+    pub hmac_secret: Option<String>,
+    /// JSON array of event names (`["run.finished"]` by default).
+    pub events: String,
+}
+
+/// One row of the `outbound_webhooks` table. `hmac_secret` carries the
+/// sealed ciphertext only — the delivery path decrypts it in memory;
+/// no API surface returns it (AGENTS.md §6).
+#[derive(Debug, Clone)]
+pub struct OutboundWebhookRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub name: String,
+    pub url: String,
+    pub enabled: bool,
+    pub hmac_secret: Option<String>,
+    pub events: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
 /// One row of the `monitors` table: a change-based
 /// sibling of [`ScheduleRow`]. `cursor` is the persisted JSON state the
 /// supervisor compares against each poll (v1: `{"max_number": N}` for

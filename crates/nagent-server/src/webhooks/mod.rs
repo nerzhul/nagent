@@ -31,6 +31,8 @@
 pub mod bindings;
 pub mod drain;
 pub mod excerpt;
+pub mod outbound;
+pub mod outbound_routes;
 pub mod routes;
 pub mod verify;
 

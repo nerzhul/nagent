@@ -34,6 +34,7 @@ pub mod egress;
 pub mod limits;
 pub mod llm;
 pub mod monitors;
+pub mod outbound_webhooks;
 pub mod ratelimit;
 pub mod reminders;
 pub mod sandboxes;
@@ -77,6 +78,7 @@ pub use llm::{
     LlmAuthMode, LlmConfig, LlmProvider, ReasoningDefaultLevel, ReasoningModelCapability,
 };
 pub use monitors::MonitorsConfig;
+pub use outbound_webhooks::OutboundWebhooksConfig;
 pub use ratelimit::RateLimitConfig;
 pub use reminders::RemindersConfig;
 pub use sandboxes::SandboxesConfig;

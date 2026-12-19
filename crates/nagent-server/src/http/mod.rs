@@ -359,6 +359,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             .merge(mount_blueprints(state.clone()))
             .merge(mount_scheduler(state.clone()))
             .merge(mount_webhook_bindings(state.clone()))
+            .merge(mount_outbound_webhooks(state.clone()))
             .merge(mount_monitors(state.clone()))
             .merge(mount_specs(state.clone()))
             .merge(mount_sandboxes(state.clone()))
@@ -612,6 +613,18 @@ fn mount_webhook_bindings(state: Arc<AppState>) -> Router<Arc<AppState>> {
         return Router::new();
     }
     crate::webhooks::bindings::build_bindings_router(state)
+}
+
+/// Outbound webhook targets — `/api/outbound-webhooks*` (X13). Same
+/// mounting contract as `mount_webhook_bindings`: only fires inside
+/// the `auth.enabled` block. Mounts nothing when
+/// `[outbound_webhooks].enabled = false` (the master switch — the
+/// dispatcher is not built either, so there is nothing to manage).
+fn mount_outbound_webhooks(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    if !state.config.outbound_webhooks.enabled {
+        return Router::new();
+    }
+    crate::webhooks::outbound_routes::build_outbound_webhooks_router(state)
 }
 
 /// Polling monitors — `/api/monitors*`. Same

@@ -619,6 +619,7 @@ fn default_test_config() -> Config {
         specs: crate::config::SpecsConfig::default(),
         consolidation: crate::config::ConsolidationConfig::default(),
         webhooks: crate::config::WebhooksConfig::default(),
+        outbound_webhooks: crate::config::OutboundWebhooksConfig::default(),
         allowed_origins,
         x_oauth: crate::config::XOAuthConfig::default(),
         shortcut_oauth: crate::config::ShortcutOAuthConfig::default(),

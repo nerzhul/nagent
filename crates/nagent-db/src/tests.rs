@@ -2471,18 +2471,18 @@ mod project_memories {
         );
     }
 
-    /// C1 squash: a fresh database applies the baseline + the ten
-    /// incrementals (versions 1..=11) and ends with no pending work.
+    /// C1 squash: a fresh database applies the baseline + the eleven
+    /// incrementals (versions 1..=12) and ends with no pending work.
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn fresh_db_applies_baseline_and_incrementals() {
         let db = sqlite_db().await;
         let status = db.migration_status().await.expect("status");
         assert!(status.pending.is_empty(), "nothing may stay pending");
-        assert_eq!(status.highest_applied, Some(11));
-        assert_eq!(status.applied.len(), 11);
+        assert_eq!(status.highest_applied, Some(12));
+        assert_eq!(status.applied.len(), 12);
         let versions: Vec<i64> = status.applied.iter().map(|r| r.version).collect();
-        assert_eq!(versions, (1..=11).collect::<Vec<_>>());
+        assert_eq!(versions, (1..=12).collect::<Vec<_>>());
         // The baseline owns the whole pre-squash schema — spot-check
         // a table from the old 0001 and one from the old 0040.
         let tables = db
@@ -4469,6 +4469,101 @@ mod autonomy {
         assert_eq!(after.error.as_deref(), Some("boom"));
         // a failed row is no longer pending
         assert!(admin.pending(10).await.unwrap().is_empty());
+    }
+}
+
+/// Outbound webhook targets (X13): CRUD, the enabled-only fan-out
+/// list, the per-user cap counter and cross-user isolation.
+mod outbound_webhooks_repo {
+    use super::*;
+    use crate::types::NewOutboundWebhook;
+
+    async fn mkuser(db: &crate::Db, email: &str) -> Uuid {
+        db.admin()
+            .users
+            .create(email, "U", "local", Some(b"h"))
+            .await
+            .unwrap()
+    }
+
+    fn mk(name: &str, url: &str) -> NewOutboundWebhook {
+        NewOutboundWebhook {
+            name: name.to_string(),
+            url: url.to_string(),
+            enabled: true,
+            hmac_secret: None,
+            events: r#"["run.finished"]"#.to_string(),
+        }
+    }
+
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn outbound_webhooks_crud_enabled_list_and_scoping() {
+        let db = sqlite_db().await;
+        let alice = mkuser(&db, "alice@example.com").await;
+        let bob = mkuser(&db, "bob@example.com").await;
+        let scoped = db.for_user(alice).outbound_webhooks();
+
+        let on = scoped
+            .insert(mk("slack", "https://hooks.example.com/slack"))
+            .await
+            .unwrap();
+        let off = scoped
+            .insert(NewOutboundWebhook {
+                enabled: false,
+                ..mk("ntfy", "https://ntfy.example.com/t")
+            })
+            .await
+            .unwrap();
+        assert_eq!(scoped.list().await.unwrap().len(), 2);
+        assert_eq!(scoped.count().await.unwrap(), 2);
+
+        // The dispatcher's fan-out set is the enabled rows only.
+        let enabled = scoped.list_enabled().await.unwrap();
+        assert_eq!(enabled.len(), 1);
+        assert_eq!(enabled[0].id, on.id);
+        assert_eq!(enabled[0].name, "slack");
+        assert!(enabled[0].hmac_secret.is_none());
+
+        // Toggle: off → on makes it part of the fan-out set.
+        assert_eq!(scoped.set_enabled(off.id, true).await.unwrap(), 1);
+        assert_eq!(scoped.list_enabled().await.unwrap().len(), 2);
+        assert_eq!(scoped.set_enabled(on.id, false).await.unwrap(), 1);
+        assert_eq!(scoped.list_enabled().await.unwrap().len(), 1);
+
+        // UNIQUE (user_id, name)
+        let dup = scoped
+            .insert(mk("slack", "https://other.example.com"))
+            .await;
+        assert!(
+            matches!(dup, Err(crate::Error::Conflict(_))),
+            "duplicate name must be Conflict, got {dup:?}"
+        );
+
+        // per-user scoping: bob sees nothing of alice's
+        let bob_scoped = db.for_user(bob).outbound_webhooks();
+        assert!(bob_scoped.list().await.unwrap().is_empty());
+        assert!(bob_scoped.list_enabled().await.unwrap().is_empty());
+        assert_eq!(bob_scoped.count().await.unwrap(), 0);
+        assert_eq!(bob_scoped.delete(on.id).await.unwrap(), 0);
+        assert_eq!(bob_scoped.set_enabled(on.id, true).await.unwrap(), 0);
+
+        // delete: alice's own row goes, a second delete is a no-op
+        assert_eq!(scoped.delete(on.id).await.unwrap(), 1);
+        assert_eq!(scoped.delete(on.id).await.unwrap(), 0);
+        assert_eq!(scoped.list().await.unwrap().len(), 1);
+
+        // The sealed-secret column round-trips verbatim (the route
+        // seals with the vault key; the repo must not touch it).
+        let sealed = r#"{"nonce":"aabbccddeeff001122334455","ciphertext":"deadbeef"}"#;
+        let row = scoped
+            .insert(NewOutboundWebhook {
+                hmac_secret: Some(sealed.to_string()),
+                ..mk("signed", "https://signed.example.com/hook")
+            })
+            .await
+            .unwrap();
+        assert_eq!(row.hmac_secret.as_deref(), Some(sealed));
     }
 }
 

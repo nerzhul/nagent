@@ -768,6 +768,11 @@ pub(crate) async fn execute_run(
     // `bp` reference (which would escape the function).
     let hub = bp.hub.clone();
     let blueprint_id = row.id;
+    let blueprint_name = row.name.clone();
+    // X13: outbound webhook dispatcher (None when the subsystem is
+    // off) — cloned into the spawn so the run-finished hook below can
+    // fan the event out without blocking the run lifecycle.
+    let outbound_webhooks = bp.outbound_webhooks.clone();
     let source_owned = source.to_string();
     // The launching task's run context, copied out of the
     // borrow (Copy types) so the spawn below takes them as 'static.
@@ -905,6 +910,24 @@ pub(crate) async fn execute_run(
         } else {
             crate::observability::METRICS.note_run_failed();
             tracing::warn!(run_id = %run_id, error = %error.as_deref().unwrap_or("unknown"), "blueprint run failed");
+        }
+        // X13: dispatch the outbound webhook event (fire-and-forget).
+        // The payload is deliberately minimal: run id, blueprint name,
+        // status, source. No diffs, no logs, no credentials (AGENTS.md
+        // §6) — the dispatcher audits the outcome, never the content.
+        if let Some(dispatcher) = outbound_webhooks.as_ref() {
+            let event = crate::webhooks::outbound::OutboundEvent {
+                event: "run.finished".to_string(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                user_id: user_id.to_string(),
+                data: json!({
+                    "run_id": run_id.to_string(),
+                    "blueprint": blueprint_name,
+                    "status": status,
+                    "source": source_owned.as_str(),
+                }),
+            };
+            dispatcher.dispatch(user_id, event);
         }
         // persist the run outcome as
         // artifacts (`result.json` / `error.txt`), capped; a failure

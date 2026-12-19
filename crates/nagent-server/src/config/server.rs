@@ -17,6 +17,7 @@ use crate::config::file::{TomlConfig, merge_toml_configs};
 use crate::config::limits::LimitsConfig;
 use crate::config::llm::{LlmConfig, llm_config_from_env_with_toml};
 use crate::config::monitors::MonitorsConfig;
+use crate::config::outbound_webhooks::OutboundWebhooksConfig;
 use crate::config::ratelimit::RateLimitConfig;
 use crate::config::reminders::RemindersConfig;
 use crate::config::sandboxes::SandboxesConfig;
@@ -102,6 +103,13 @@ pub struct Config {
     /// only when `webhooks.enabled` AND the auth DB is reachable (the
     /// repo → owner mapping reads the per-user vault).
     pub webhooks: WebhooksConfig,
+    /// Per-user outbound webhook delivery targets (X13). Master switch
+    /// and the egress guard knobs (`allowlist` empty = no delivery,
+    /// fail-closed). The dispatcher is built with the blueprints state
+    /// (a run finishing is the event source) and the
+    /// `/api/outbound-webhooks*` routes mount only when `enabled` is
+    /// true AND the auth DB is reachable.
+    pub outbound_webhooks: OutboundWebhooksConfig,
     /// `[server].allowed_origins` — operator-supplied allow-list
     /// for the `Origin` / `Host` header checks (plan S-2). When
     /// empty, the allow-list is derived from `bind_addr` so the
@@ -196,6 +204,9 @@ impl Config {
         let consolidation =
             ConsolidationConfig::from_env_with_toml(toml.and_then(|t| t.consolidation.as_ref()))?;
         let webhooks = WebhooksConfig::from_env_with_toml(toml.and_then(|t| t.webhooks.as_ref()))?;
+        let outbound_webhooks = OutboundWebhooksConfig::from_env_with_toml(
+            toml.and_then(|t| t.outbound_webhooks.as_ref()),
+        )?;
         let allowed_origins = AllowedOriginsConfig::from_env_with_toml(
             server.and_then(|s| s.allowed_origins.as_ref()),
         )?;
@@ -239,6 +250,7 @@ impl Config {
             specs,
             consolidation,
             webhooks,
+            outbound_webhooks,
             allowed_origins,
             x_oauth,
             shortcut_oauth,
