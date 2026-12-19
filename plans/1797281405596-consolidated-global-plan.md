@@ -1,48 +1,33 @@
-# Consolidated global plan — nagent: LLM backend (Strata-capable), dev harness, everyday assistant
+# Consolidated plan — nagent: LLM backend, dev harness, everyday assistant
 
-Status: written 2026-12-14 against HEAD `09b4832`. This file is the
-**single consolidated plan** superseding the source plans listed
-in §8. Deduplication ran on 2026-12-14 per operator instruction:
-fully absorbed plans were deleted, the others reduced to annexes
-(dispositions in §8); originals remain recoverable from the git
-history. Backlog-only convention applies — landed items are deleted
-from the plans entirely.
+Single forward-looking plan. Landed work is not tracked here — the code
+and `docs/architecture.md` are the record. Backlog-only convention:
+when an item ships, it is removed from this file.
 
-Section numbering below is kept stable for cross-references (§2.2 /
-§2.4 / §2.5 / §2.6 are intentional gaps).
+**Prioritization directive (operator):** the plan is ordered around two
+product pillars — **(A) the AI dev harness** on the user's own projects
+and **(B) the everyday personal assistant** — both backed by the **LLM
+backend layer (§1)**. Engineering enablement (§4) serves the pillars,
+never leads them.
 
-Review pass 2026-12-17 (§9): all plans re-read against the code. Per
-operator directive the §5 backlog is re-weighted for the operator
-persona — **an autonomous dev harness guided daily by a senior
-software engineer + SRE assistant**: machine-checked quality gates,
-blast-radius control and observability/auditability of autonomous runs
-first; consumer-assistant breadth last. Item IDs stay stable for
-cross-references; the operative order is §9.2.
+**Operator persona:** an autonomous dev harness guided daily by a senior
+software engineer + SRE assistant. What this persona values:
+machine-checked quality gates, blast-radius control on every autonomous
+dispatch, observability/auditability of every autonomous action,
+provider health/failover. What it values less: consumer-assistant
+breadth (maps, Home Assistant, translate), voice-command grammar,
+multi-operator orchestration consoles.
 
-**Prioritization directive (operator, 2026-12-14):** the plan is
-ordered around the two product pillars — **(A) the AI dev harness** on
-the user's own projects and **(B) the everyday personal assistant** —
-both **backed by the LLM backend layer (§1)**, which must treat Strata
-(and any OpenAI-compatible gateway) as a first-class citizen.
-Engineering enablement (§4) serves the pillars, never leads them.
-Re-weighting vs the old roadmap §8: pillar items and the backend layer
-move up; pure maintainability items (config unification, frontend TS)
-move down one rank.
+## 0. Reading guide
 
-## 0. Orientation
-
-### 0.1 Reading guide
-
-- **§1** backend layer (any LLM, Strata first-class) — the foundation
-  both pillars stand on.
-- **§2** pillar A — dev harness (context features,
-  intake→draft-PR loop, autonomy rails, blueprints).
-- **§3** pillar B — everyday assistant (chat UX depth, integrations,
-  voice quality, surface breadth).
+- **§1** backend layer (any LLM, Strata first-class) — the foundation.
+- **§2** pillar A — dev harness.
+- **§3** pillar B — everyday assistant.
 - **§4** engineering enablement (seams, frontend TS, config, big bets).
-- **§5** the single ranked backlog P0–P3. **§6** invariants.
-- **§7** open decisions. **§8** source-plan crosswalk + H-numbering
-  crosswalk.
+- **§5** architecture & reliability proposals.
+- **§6** the single ranked backlog — the operative order.
+- **§7** invariants (never regress).
+- **§8** open decisions for the operator.
 
 ## 1. Foundation — LLM backend layer (any LLM, Strata first-class)
 
@@ -50,74 +35,74 @@ move down one rank.
 
 Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
 **Anthropic signature re-send** on follow-up turns — open decision
-§7-11. Live-wire Strata verification is an operator runbook
+§8-11. Live-wire Strata verification is an operator runbook
 (`docs/llm-configuration.md`).
 
 ## 2. Pillar A — dev harness
 
-Goal (unchanged): an AI (nagent's own agents or any external agent via
-the API) drives development on the **user's** projects end-to-end:
-task in → isolated run → patch + machine-checked results → draft PR →
-human review → merge. Repo-internal DX stays out of scope (operator
-decision 2026-12-21).
+Goal: an AI (nagent's own agents or any external agent via the API)
+drives development on the **user's** projects end-to-end: task in →
+isolated run → patch + machine-checked results → draft PR → human
+review → merge. Repo-internal DX stays out of scope.
 
-### 2.1 Context features (Kilo-Code-inspired; IDs from plan `1797985400000`)
+### 2.1 Context features
 
 **H6 — flagged, not v1 (L each).** Browser automation (Playwright-style
-verify loop) stays flagged until the operator picks it up (§7). The
+verify loop) stays flagged until the operator picks it up (§8). The
 semantic codebase index (vector search over repos) is the third heavy
 option; `local_grep` + project maps + BM25 cover the cheap 80%.
 Marketplace / JetBrains / CLI parity is out of scope (single-binary
 topology).
 
-### 2.3 Harness product loop (roadmap §5; IDs renamed HL to avoid the H-collision — see §8 crosswalk)
-
-What remains of the loop:
+### 2.2 Harness product loop
 
 - **HL4 — eval suite through the product API** (M–L):
   `harness/bench/*.json` fixtures + metrics; fixtures carry no real
-  data. Scope (product API only vs in-repo bench tasks): §7-5.
+  data. Scope (product API only vs in-repo bench tasks): §8-5.
 
-### 2.7 Harness autonomy additions (HL7–HL10) — proposed 2026-12 architecture review
+### 2.3 Harness autonomy additions
 
 - **HL7 — self-review before draft PR** (M). An automatic review pass
   over the run's diff: doc-sync check (AGENTS.md §5), tests + lint via
-  the H7 `verify_command`, findings appended to the PR draft
-  description; the PR stays draft and human-approved (HL1).
-- **HL8 — post-merge watcher** (S–M). Drain the merge webhook,
-  watch the head CI (pure pass-through, like the run CI summary); on
-  failure open an issue "revert?" — never an automatic revert.
+  the `verify_command`, findings appended to the PR draft description;
+  the PR stays draft and human-approved.
+- **HL8 — post-merge watcher** (S–M). Drain the merge webhook, watch
+  the head CI (pure pass-through, like the run CI summary); on failure
+  open an issue "revert?" — never an automatic revert.
 - **HL9 — parallel attempts** (M). N worktrees per session
   (`sandboxes/chat_worktree.rs`), side-by-side diff view against each
   worktree's base (H3 checkpoints), the human picks the winner.
 - **HL10 — per-ecosystem runbooks** (S). Templates shipped in the
   binary (cargo / deno / python / node) suggested by the project map
-  (`project_maps`, migration `0033`) on the first run of a sandbox.
+  (`project_maps`) on the first run of a sandbox.
+- **HL12 — PR review mode** (M, new). An agent specialization that
+  takes a PR number as input and produces a structured review (summary,
+  per-file concerns, suggestions) using the existing `github_*` tools
+  + the LLM. Complements HL7 (which reviews run diffs pre-PR); this
+  reviews existing PRs from any source.
 
-### 2.8 Factory board — graph + kanban operator console (HL11, proposed 2026-12-16)
+### 2.4 Factory board — graph + kanban operator console (HL11)
 
-Proposed after the operator reviewed a reference agent-orchestration
-board (swimlanes, DAG dependency edges, status badges, agent chips,
-autonomy badge, zoom). One surface reproducing that UI family for the
-factory: cards = work items backed by a real run/worktree/draft PR,
-lanes = work streams, edges = blocked-by dependencies, derived status
-(`todo/doing/blocked/review/done`) from run state + parked approvals +
-CI, Graph/Board toggle, card drill-down into the HL5 run view, autonomy
-badge over HL2 scoped grants. Dedicated plan (phases 0–3, M):
-`.kilo/plans/1797437121000-factory-board-run-graph.md`; proposed slot
-P2-8, operator ranking pending.
+One surface where the factory pipeline is visible as a dependency graph
+of work items: cards = work items backed by a real run/worktree/draft
+PR, lanes = work streams, edges = blocked-by dependencies, derived
+status (`todo/doing/blocked/review/done`) from run state + parked
+approvals + CI, Graph/Board toggle, card drill-down into the run view,
+autonomy badge over HL2 scoped grants. Dedicated plan:
+`plans/1797437121000-factory-board-run-graph.md`. Recommendation:
+defer or slim for a solo operator — the run view + gates already cover
+the daily loop.
 
 ## 3. Pillar B — everyday personal assistant
 
-### 3.1 Chat UX depth (S each unless noted)
+### 3.1 Chat UX depth
 
 - Housekeeping: settings search; CalDAV/email/X dashboards.
+- **X14 — multi-modal input** (M, new): upload an image in chat
+  (screenshot, diagram, photo) and forward it to a vision-capable
+  provider. Complements vision-first (§3.2) on the inbound side.
 
-(Old catalogue items folded in: B4 history-search merges into X1
-phase 3 + the PM2 digests; C6 tool-retry merges into X8; A4
-in-session search merges into X1 phase 3.)
-
-### 3.2 Integrations breadth (M each unless noted)
+### 3.2 Integrations breadth
 
 - **Home Assistant** (`home-assistant-agent`): `ServiceDef`
   `home_assistant` (`url` + `access_token`); agents
@@ -136,40 +121,37 @@ in-session search merges into X1 phase 3.)
 - **Vision first** (`vision_describe(image_url | upload_id)` forwarding
   to an Ollama vision-capable model); image **generation** stays out of
   scope (much larger lift).
-### 3.3 Voice quality — TTS engine upgrade (plan `1795942354379`)
+
+§9 recommendation: **drop maps / Home Assistant / translate** (no
+dev-harness value for this persona); keep **vision-first** (screenshot/
+diagram understanding is dev-relevant).
+
+### 3.3 Voice quality — TTS engine upgrade
 
 - **Default candidate: Kokoro-82M** (Apache-2.0 code + weights, 82M
-  params, CPU-feasible ~330 MB ONNX, French voices e.g. `ff_siwis`,
-  TTS Arena #1 Jan 2026). Rust path proven: `ort` (already in the dep
-  tree via `piper-rs` → `ort-sys`, no `deny.toml` change) +
-  `misaki-rs` G2P (pure Rust, French) + the `kokoro-rs` CLI precedent.
-  **Supply-chain rule: pin the exact HF revision + verify SHA-256**
-  (hexgrad's HF account was compromised Nov 2026; prefer the
-  `onnx-community/` mirror; mirror weights into own storage for
-  production).
-- **Alternatives**: Supertonic 3 (best CPU speed, expression tags, but
-  archived Sept 2026 + OpenRAIL-M weights — opt-in, flagged);
-  MOSS-TTS-Nano (Apache-2.0, CPU realtime, license-clean
-  alternative); Qwen3-TTS 0.6B/1.7B (GPU path, 3-s cloning + voice
-  design, streaming — via the voice-service sidecar:
-  `[tts] engine = "sidecar"`, `sidecar_url`); **Piper stays the legacy
-  fallback** (`engine = "piper"`; upstream moved to GPL-3.0
-  `piper1-gpl`, old MIT weights still usable). Excluded (NC weights):
+  params, CPU-feasible ~330 MB ONNX, French voices e.g. `ff_siwis`).
+  Rust path: `ort` (already in the dep tree via `piper-rs`) +
+  `misaki-rs` G2P (pure Rust, French). **Supply-chain rule: pin the
+  exact HF revision + verify SHA-256** (upstream HF account was
+  compromised; prefer the `onnx-community/` mirror).
+- **Alternatives**: Supertonic 3 (best CPU speed, but archived +
+  OpenRAIL-M weights — opt-in, flagged); MOSS-TTS-Nano (Apache-2.0,
+  CPU realtime); Qwen3-TTS 0.6B/1.7B (GPU path, 3-s cloning + voice
+  design, streaming — via the voice-service sidecar); **Piper stays
+  the legacy fallback** (`engine = "piper"`). Excluded (NC weights):
   OmniVoice, XTTS v2, F5-TTS, Fish Speech, Higgs Audio; IndexTTS has
   no French.
 - **Integration**: `crates/nagent-tts/src/kokoro.rs` behind a `kokoro`
-  feature implementing `Synthesizer` (voices discovered from `*.bin`
-  in `model_dir/voices`, one shared ONNX session, 24 kHz mono f32
-  `SynthOutput`); `TtsSection` gains `engine` enum (`piper | kokoro |
-  sidecar`) + `sidecar_url` + `VOICE_TTS_*` env; `tts_routes.rs`
-  dispatch (sidecar forwards `POST /v1/audio/speech`, browser contract
-  unchanged); `scripts/download-kokoro-voices.sh` (pinned revision +
-  sha256); unit + integration tests (engine dispatch, sidecar mock,
-  fake-voices discovery).
+  feature implementing `Synthesizer`; `TtsSection` gains `engine` enum
+  (`piper | kokoro | sidecar`) + `sidecar_url`; `tts_routes.rs`
+  dispatch; `scripts/download-kokoro-voices.sh` (pinned revision +
+  sha256); unit + integration tests.
 - **Benchmark gate before flipping the default**: fixed EN+FR set
   (~20 sentences each), assert Kokoro FR MOS ≥ Piper FR + 0.5 and CPU
-  RTF ≥ 5x on the reference machine; numbers recorded in the PR.
-  Fallback: `engine = "piper"` stays selectable per deployment.
+  RTF ≥ 5x on the reference machine. Fallback: `engine = "piper"`
+  stays selectable per deployment.
+- Annex with full candidate comparison:
+  `plans/1795942354379-tts-engine-alternatives.md`.
 
 ### 3.4 Surface breadth
 
@@ -177,21 +159,19 @@ in-session search merges into X1 phase 3.)
   above the keyboard (`visualViewport`), touch actions outside
   Tasks/Blueprints.
 - **PWA / install-to-home-screen** (M, needs operator sign-off
-  §7-2): `manifest.webmanifest` + no-op service worker precaching the
+  §8-2): `manifest.webmanifest` + no-op service worker precaching the
   static assets, `beforeinstallprompt` once per session, standalone
   mode hides the browser chrome.
 - **X6 documents first-class tab** (M, with preview) on top of
   `read_with_request`.
 
-### 3.5 Proactive assistant + trust additions — proposed 2026-12 architecture review
+### 3.5 Proactive assistant + trust additions
 
-- **PM3 fragment — reflect over PM2 session digests** (P2-9): PM2
-  landed 2026-12-18 and session digests exist; the reflection /
-  adjudication pass over them is still deferred (personal-only
-  adjudication stays as-is until P2-9).
+- **PM3 fragment — reflect over PM2 session digests**: session digests
+  exist; the reflection / adjudication pass over them is still
+  deferred.
 - **X11 — user profile** (S–M): an editable persona (language,
-  verbosity, style, working hours) injected into the system prompt and
-  feeding the A3 presets.
+  verbosity, style, working hours) injected into the system prompt.
 - **X12 — unified audit center** (M): a read-only UI over
   `auth_events`, `tool_permissions`, runs, approvals and
   `webhook_events` — "why did the agent do that", per autonomous
@@ -199,121 +179,121 @@ in-session search merges into X1 phase 3.)
 - **B6 — privacy tiers + provider routing** (M–L): every agent
   declares `data_class = public | personal | sensitive`; with
   `privacy_mode = "strict"`, any round touching a `sensitive` tool is
-  routed to a local-only provider and egress stays allow-listed.
-  Provider cascade with health checks + failover respecting the tiers.
-  The core self-hosted trust differentiator (§7-13 decides the
-  default). Detailed implementation plan written 2026-12-16:
-  `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md`
-  (phases 1–3, fail-closed UX, the three detection points incl. the
-  history-replay scan; §7-13 recommendation: default `Open` in v1).
+  routed to a trusted provider and egress stays allow-listed. Provider
+  cascade with health checks + failover respecting the tiers. Detailed
+  plan: `plans/1797412478194-privacy-tiers-provider-cascade.md`
+  (§8-13 recommendation: default `Open` in v1).
+- **X13 — outbound webhooks** (M, new): publish events (run finished,
+  PR created, approval pending) to operator-configured URLs. Enables
+  integration with external tools (Slack, Discord, ntfy, …). Reuses
+  the egress client with per-host allowlists; HMAC signature optional
+  per target.
 
 ## 4. Engineering enablement (serves the pillars)
 
-### 4.1 Seams (plan `1797854640000` P1-7, workstream D)
+### 4.1 Frontend TypeScript migration
 
-All workstream D items have landed. The whisper worker pool (D2) shipped
-in `stt-core/src/worker.rs` (`WorkerPool` with sticky per-session
-dispatch, wired in `nagent-voice-service/src/lib.rs`).
+Deno-only toolchain (no node/npm, no Vite, no SFC): TS sources under
+`crates/nagent-server/ui/src/` (never served), transpiled by
+esbuild-via-Deno, emitted JS **committed** at the same path under
+`src/static/` so `rust_embed`, the ETag serving contract and
+`tests/static_assets.rs` are untouched.
 
-### 4.2 Frontend TypeScript migration (plan `1796633920624`)
+Narrowed scope: **phase 0 (CI gate: `ui:check` + freshness) + phase 3
+(wire-contract `types.ts`) only**. Mass conversion of the legacy JS
+files stays not-worth-it. Annex with full detail:
+`plans/1796633920624-frontend-vue-typescript.md`.
 
-Deno-only toolchain (no node/npm, no Vite, no SFC, no vue-tsc, no
-`build.rs` invocation): TS sources under `crates/nagent-server/ui/src/`
-(never served), transpiled by esbuild-via-Deno (`npm:esbuild`, pinned
-in `deno.json` + committed `deno.lock`, `--format=esm --target=es2022
---alias:vue=/static/vendor/vue/vue.esm-browser.prod.js
---external:/static/*`, comments stripped), emitted JS **committed** at
-the same path under `src/static/` so `rust_embed`, the ETag serving
-contract and `tests/static_assets.rs` are untouched.
+### 4.2 Maintainability bundle
 
-- **Phase 0** (foundations, zero served-byte change): root `deno.json`
-  + `deno.lock`; `vendor/vue/vue.d.ts` (vue@3.5.47 types) +
-  `vendor/MANIFEST.json` entry; `ui:check` / `ui:lint` / `ui:fmt`
-  tasks; Makefile `ui-check` / `ui-build` / `test-ui`; CI job (single
-  Deno binary; freshness gate `ui:build && git diff --exit-code`);
-  doc sync (`docs/architecture.md`, new `docs/frontend.md`).
-- **Phase 1**: transpile pipeline + one pilot leaf component
-  (`chat-model-combo` or `record-button-view`); layering script
-  forbids served files importing `ui/src/`.
-- **Phase 2**: all new components in TS; existing files convert one
-  per PR (`// @ts-check` on touched JS); `vue-components.js` becomes
-  typed `defineComponent`.
-- **Phase 3**: `ui/src/types.ts` wire contract (SSE shapes, `/api/me`,
-  `/api/features`, tool payloads) consumed by components and the
-  `scripts/verify-*.ts` Deno tests (which import the `.ts` sources
-  directly — testing the source IS testing the artifact, given
-  `erasableSyntaxOnly`); source-grep assertions migrate to behavioral
-  tests only with explicit user agreement.
-- Revisit trigger for Vite + SFC: > 40 components or unreadable `h()`
-  template logic (§7-1).
+- **Descriptor policy stage 2** (S–M): `requires_confirmation`
+  descriptor-driven (declarative baseline on the descriptor; the
+  argument-aware gates — `web_fetch`, `local_exec`, the GitHub account
+  pickers — keep their trait refinement on top).
+- **C1 — migration squash** (S, new): 50+ migrations to date. Squash
+  periodic — keep the last N + a schema snapshot — to accelerate
+  builds and simplify migration code.
 
-### 4.3 Maintainability bundle (medium)
-
-Remaining: descriptor policy stage 2 — `requires_confirmation`
-descriptor-driven (declarative baseline on the descriptor; the
-argument-aware gates — `web_fetch`, `local_exec`, the GitHub account
-pickers — keep their trait refinement on top; S–M after stage 1).
-
-### 4.4 Big bets (quarter-scale, deferred until the run model proves
-itself — §7-3)
+### 4.3 Big bets (quarter-scale, deferred)
 
 Trust-zone split (agent-runner binary); binary-size program (the
-`rust-embed` ~7 MB vendor JS + voice deps); sqlx compile-time macros
-(today ~352 runtime `sqlx::query`, 0 macros).
+`rust-embed` vendor JS + voice deps); sqlx compile-time macros.
 
-## 5. Ranked backlog (the single list)
+## 5. Architecture & reliability proposals
 
-Criterion, re-weighted 2026-12-14 toward the operator directive:
-**pillars first** (dev harness, everyday assistant) on top of the
-LLM/Strata backend; within pillars, tokens/context saved per dev
-session and wall-clock turns avoided ÷ effort. P0 = start now.
-Rank order re-weighted again 2026-12-17 (persona directive, §9.2) —
-item IDs stay stable for cross-references; the operative order is
-§9.2, this table keeps the 2026-12-14 ranking for the record.
+### 5.1 AR1 — Circuit breaker on egress (new)
 
-| Rank | Item | Pillar | Why now | Effort |
+The shared egress client (`nagent-support/src/egress.rs`) has no
+circuit breaker. When an external service (GitHub, Shortcut, MCP) is
+down, every call waits the full timeout. Add a per-host circuit
+breaker with half-open probe: open after N consecutive failures,
+half-open after a cooldown, close on success. Reduces perceived
+latency and load on failing services. Config: `[egress].circuit_breaker`
+(failure threshold, cooldown secs).
+
+### 5.2 AR2 — Graceful degradation on the tool loop (new)
+
+When an upstream provider fails mid-stream (5xx, 429, connection
+reset), the tool loop fails brutally. Add retry with exponential
+backoff on retryable errors at round open (before any token is
+streamed). Mid-stream failures still fail the round (partial tokens
+already sent). Applicable in both Open and Strict privacy modes.
+Config: `[llm].max_retries`, `[llm].retry_backoff_ms`.
+
+### 5.3 AR3 — Per-agent Prometheus metrics (new)
+
+Extend `/metrics` with per-agent counters and histograms:
+`nagent_agent_invocations_total{agent,status}`,
+`nagent_agent_duration_seconds{agent}`. Today only global run/approval
+counters exist. Enables per-tool observability without log spelunking.
+
+## 6. Ranked backlog (the single operative list)
+
+Ordered for the operator persona: machine-checked quality gates and
+observability first, consumer breadth last. P0 = start now.
+
+| # | Item | Section | Effort | Why now |
 | --- | --- | --- | --- | --- |
-| **P1-5** | Privacy tiers: `data_class` per agent + `privacy_mode` + provider cascade respecting tiers (§3.5 B6) — detailed plan: `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md` (2026-12-16) | B/§1 | Self-hosted trust: sensitive data never leaves the instance in strict mode; foundation for the P2 autonomy items | M–L |
-| **P2-2** | Kokoro TTS spike → integration, benchmark gate (§3.3) | B | Naturalness jump over Piper, FR included | M |
-| **P2-4** | Frontend TS phases 0–1 (§4.2) | §4 | Foundations for safe UI growth (pilot component + CI gates) | M |
-| **P2-5** | Descriptor policy stage 2: `requires_confirmation` descriptor-driven (§4.3) | §4 | Reviewable security policy, continued | S–M |
-| **P2-6** | HL7 self-review before draft PR + HL8 post-merge watcher (§2.7) | A | Machine-checked quality gate + post-merge signal, never auto-revert | M |
-| **P2-8** | HL11 factory board: graph + kanban over factory tasks — lanes, DAG deps, derived status, gates + autonomy badges (§2.8) | A | Operator console for pillar A; subsumes the HL5 run list | M |
-| **P2-9** | X11 user profile + the PM3 digest-reflection fragment (§3.5) | B | Long-horizon memory that stays coherent + personalization | S–M |
-| **P2-10** | X12 unified audit center + HL9 parallel attempts + HL10 ecosystem runbooks (§2.7, §3.5) | A/B | Auditability, parallel hypotheses, per-ecosystem defaults | M each |
-| **P3-1** | HL4 eval suite through the product API | A | Measure the harness end-to-end | M–L |
-| **P3-2** | H6 heavy bets: browser automation / semantic index (§2.1) | A | Flagged — operator picks (§7) | L |
-| **P3-3** | Breadth: HA/translate/maps/vision, X6 documents, N8 mobile, PWA, theme/settings housekeeping (§3.2–3.4) | B | Breadth once the core loops are solid | M each |
-| **P3-4** | TS phases 2–3; trust-zone split; binary-size program; sqlx macros (§4) | §4 | Quarter-scale maintainability/security | L |
+| 1 | **HL7 self-review + HL8 post-merge watcher** | §2.3 | M | Machine-checked quality gate before human review; post-merge signal |
+| 2 | **X12 unified audit center** | §3.5 | M | "Why did the agent do that" — pure SRE auditability |
+| 3 | **AR1 circuit breaker on egress** | §5.1 | S–M | Resilience on external service failures; low effort, high value |
+| 4 | **AR2 graceful degradation on tool loop** | §5.2 | S–M | Retry on transient upstream errors; pairs with AR1 |
+| 5 | **AR3 per-agent Prometheus metrics** | §5.3 | S | Per-tool observability; small increment on existing `/metrics` |
+| 6 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Cascade/failover first, then `data_class` + `privacy_mode`; self-hosted trust differentiator |
+| 7 | **Descriptor policy stage 2** | §4.2 | S–M | Reviewable security policy surface; quick win |
+| 8 | **HL12 PR review mode** | §2.3 | M | Structured PR reviews; complements HL7 |
+| 9 | **X13 outbound webhooks** | §3.5 | M | Event publication to external tools; extends the webhook subsystem |
+| 10 | **Kokoro TTS** | §3.3 | M | Naturalness jump over Piper; benchmark gate + supply-chain pinning |
+| 11 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts prevent UI drift; CI gate |
+| 12 | **X14 multi-modal input** | §3.1 | M | Image upload in chat; dev-relevant (screenshots, diagrams) |
+| 13 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
+| 14 | **HL9 parallel attempts + HL10 runbooks** | §2.3 | M each | Parallel hypotheses; per-ecosystem defaults |
+| 15 | **C1 migration squash** | §4.2 | S | Build speed + migration code simplification |
+| 16 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop |
+| 17 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
+| 18 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§8) |
+| 19 | **Breadth**: vision-first, X6 documents | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
+| 20 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §8-2 |
+| 21 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.3 | L | Quarter-scale |
 
-### 5.1 Focus order
+Dropped per persona directive: maps, Home Assistant, translate (no
+dev-harness value).
 
-The operative sequence is §9.2: P2-6 (HL7+HL8), then X12 (audit
-center), then P1-5 reframed (provider cascade/failover first).
+Out of scope by operator decision: repo DX — Makefile dev-loop targets,
+CI gates (beyond the above), devcontainer, `docs/development.md`,
+`.env.example`, quick-start observability, nextest.
 
-The frontend TS migration (P2-4 / P3-4, §4.2) stays narrowed to
-**phase 0** (the `ui:check` CI gate) + **phase 3** (the wire-contract
-`types.ts`), *not* in converting all 89 legacy JS files, so it is not
-worth promoting ahead of the pillars. See the chiffrage in the
-operator thread.
-
-Out of scope by operator decision (2026-12-21): repo DX — Makefile
-dev-loop targets, CI gates (beyond the ones above), devcontainer,
-`docs/development.md`, `.env.example`, quick-start observability,
-nextest.
-
-## 6. Invariants (never regress)
+## 7. Invariants (never regress)
 
 - AGENTS.md §6: no credential in any error path, log, UI status line,
   or audit row; `redact_command`/`redact_argv` mandatory for new wire
-  clients (and for the PM1 store-write scan); `echo_on_edit = false`
-  for secret fields.
+  clients; `echo_on_edit = false` for secret fields.
 - AGENTS.md §7 / product invariant: the agent never pushes and never
   merges; harness PRs are always draft; commits in autonomous runs only
   on explicit user instruction; the `head` branch is human-pushed.
 - AGENTS.md §9: no HTTP route dispatches to an agent by name; agents
   are invoked in-process only by the tool loop and the blueprint
-  runtime; panels are observability surfaces only (X2 is read-only).
+  runtime; panels are observability surfaces only.
 - Fail-closed allowlists everywhere (egress SSRF, integration hosts,
   `local_fs` roots, email recipients, MCP hosts); `rest` must never
   become the untrusted-fetch path — `egress` stays exclusive.
@@ -324,185 +304,49 @@ nextest.
   names/statuses/outcomes only; a foreign session id is an
   indistinguishable 403/404.
 - Provider fail-open on reasoning params: unknown model + reasoning
-  request → drop the parameter, log debug, never 400 the user;
-  Anthropic `max_tokens` stays above `thinking.budget_tokens`.
+  request → drop the parameter, log debug, never 400 the user.
 - Voice service stays stateless, JWT-gated, concurrency-capped.
 - Zero-warning build; `cargo fmt`, `clippy`, `audit` clean (AGENTS.md
   §2); English-only content (§1); docs synced in the same commit for
   any build/runtime/config change (§5); zero comments in JS/CSS/HTML
-  (§4); `[hidden]` specificity + Vue mount-point traps respected (§8).
+  (§4).
 - The e2e suites (`round_halts.rs`, `tool_permissions_e2e.rs`,
   `chat_sessions_cross_user_e2e.rs`, blueprints, voice integration,
   static assets) are the contract and stay green through every refactor.
 - Checkpoint/restore stays local git verbs only, never pushed; archive
-  ≠ delete; archive keeps the session worktree (W1 delete-only cascade).
-- Queue editing never loses a message silently (save = in-place
-  replace; send-race = toast).
+  ≠ delete.
+- Queue editing never loses a message silently.
 - The LLM may write a skill only when the user explicitly asks, and
   `save_skill` allows no session-wide or permanent "always allow".
 - Autonomy stays inside the HL2 rails: writes never L3, `email_send`
   always-ask, never an automatic push / merge / revert; every
-  autonomous action (run, schedule, webhook drain) is auditable and
-  revocable by the user.
+  autonomous action is auditable and revocable by the user.
 - With `privacy_mode = "strict"`, no `data_class = "sensitive"` payload
-  leaves the instance: local-only provider for such rounds, egress
+  leaves the instance: trusted provider for such rounds, egress
   allowlist unchanged.
 - Headless-ingested memory / project memory stays fenced and passes the
   redaction scan (AGENTS.md §6).
 
-## 7. Open decisions for the operator
+## 8. Open decisions for the operator
 
-1. TS migration timing relative to new panels (X6); Vite+SFC
-   revisit trigger (> 40 components / unreadable `h()` templates).
-2. PWA (L5) and vendor-out-of-embed need sign-off.
-3. Trust-zone split: after the run model proves itself (§2.3).
+1. TS migration timing relative to new panels (X6); Vite+SFC revisit
+   trigger (> 40 components / unreadable `h()` templates).
+2. PWA and vendor-out-of-embed need sign-off.
+3. Trust-zone split: after the run model proves itself (§2).
 4. Cross-user/shared blueprints and schedules: out of v1 (confirm).
 5. HL4 eval scope: product API only, or also in-repo bench tasks?
-6. X1: cross-session **message** search as follow-up (BM25 over
-   `chat_messages`, recommended later-not-v1)? Auto-archive policy
-   (out of v1)? Exclude archived sessions from `latest_for_user`
-   (recommended yes — verify no scheduler test depends on it)?
+6. Cross-session message search as follow-up (BM25 over
+   `chat_messages`)? Auto-archive policy?
 7. Kokoro: flip the engine default after the MOS gate passes?
    Supertonic 3 / MOSS-TTS-Nano license acceptability for opt-in use?
-8. Stock: Finnhub soft-fallback trigger point (quota, latency, ToS
-   change)?
-9. STT/TTS extraction: the `voice-embedded` toggle decision (embedded
-   mode vs the external authenticated voice service) — schedule the
-   toggle or close the question.
-10. PM1: separate project-memory opt-in vs reusing the existing
-    `memory_enabled` preference + kill-switches (recommended: reuse).
-11. Anthropic `signature_delta` re-send: schedule a round or keep
-    deferred (display-only)?
-12. Shell necessity in the dev harness: file edits are covered by the
-    structured `local_fs` tools and git by dedicated verbs, so the only
-    hard need for `local_exec` is the machine-checked step (build/test
-    via the `issue-to-pr` node and the `verify_command` hook). Keep the
-    narrow allowlisted exec (recommended) vs replace it with structured
-    per-ecosystem runner tools (`cargo_test`, …) — safer and auditable
-    but rigid per project type.
-13. `privacy_mode = "strict"` as the deployment default, or opt-in?
-    (P1-5 plan recommends `Open` as the v1 default —
-    `.kilo/plans/1797412478194-privacy-tiers-provider-cascade.md`
-    §2.4; still the operator's call.)
-14. A "quiet hours" window where only urgent reminders fire (scheduler
-    pause)?
-
-## 8. Source plans and crosswalk
-
-This file consolidates (and supersedes) the plans below. The
-deduplication ran 2026-12-14 per operator instruction — all actionable
-content now lives here only; the deleted plans are recoverable from the
-git history:
-
-| Source plan | Contributed here | Disposition (2026-12-14) |
-| --- | --- | --- |
-| `1795942354379` tts-engine-alternatives | pillar B voice quality (§3.3) | annex — keeps requirements + full candidate table + risks |
-| `1796633920624` frontend-vue-typescript | §4.2 | annex — keeps target layout + binary prerequisites + code-volume/testing analysis |
-| `1796738091518` blueprints-typed-ports-tool-plugging | §2.5 (removed — landed) | deleted 2026-12-16 — implemented; the annex (measured anchors + test plan + risks) is recoverable from the git history |
-| `1797432465368` blueprints-typed-ports-impl | §2.5 / P1-3 (removed — landed) | deleted 2026-12-16 — implemented (phases 1–5: `204eede`, `9ea4349`); recoverable from the git history |
-| `1797854640000` crate-seams-rest-llm-toolloopctx-voice-p1-7 | §4.1 (D2), §3.3 (D2) | deleted 2026-12-16 — implemented; D2 (whisper worker pool) landed in `stt-core/src/worker.rs` |
-| `1797985400000` reasoning-controls-harness-queue-edit | §2.1 (H6) | deleted 2026-12-16 — implemented; the inventory + comparison table are recoverable from the git history |
-| `1797361165554` h2-at-mention-context-injection | — | pruned to the remaining flagged options + deferred decision |
-| `1797412478194` privacy-tiers-provider-cascade | §3.5 B6 / P1-5 | dedicated plan — open |
-| `1797412900000` nagent-bridge-removal | §4.3 / P2-5 | deleted 2026-12-16 — implemented; the inventory + cluster sequence are recoverable from the git history |
-| `1797437121000` factory-board-run-graph | §2.8 (HL11) / P2-8 | dedicated plan — open (proposed 2026-12-16, operator ranking pending) |
-| `1797490828000` autonomy-triggers | §2.6 / P1-4 | deleted 2026-12-17 — implemented (webhook→runs drain + `webhook_bindings`, polling monitors, settings-export completeness); recoverable from git history |
-| `1797495944528` hl6-spec-first-loop | §2.7 / P1-6 | deleted 2026-12-17 — implemented (spec-first loop with human gates, worktree bootstrap, Plan-mode routing); see `docs/specs.md` |
-| `1797532119304` per-provider-wire-rules-mistral | §1 backend layer (per-provider wire modules, discovered capabilities registry, model picker reasoning submenus) | landed (`2ea126c`, `ceed996`, `38b5f59`, `06fc54c` + P5/P6); file pruned to pointer index; resolves §7-8, informs §7-9 |
-| `1797581935009` p1-7-tool-arg-validation | §5 P1-7 (server-side tool-arg validation before dispatch) | landed `34a9a95` — file pruned to pointer index; code + `docs/architecture/tool-loading.md` are the record |
-| `1797586592010` pm2-digests-x5-memory-browser | §2.2 / P2-3 (removed — landed) | deleted 2026-12-18 — implemented (phases 1–5, `1b13fcf`); recoverable from the git history |
-| `1797600000000` p2-7-mail-calendar-triage-drafts | §3.5 L3 / P2-7 (removed — landed) | deleted 2026-12-18 — implemented (`7d3a0db`); recoverable from the git history |
-| `1797610000000` p2-1-chat-ux-depth | §3.1 / P2-1 (removed — landed) | deleted 2026-12-18 — implemented (`f75be5b`); the plan file was never committed, so the code, tests and this index are the record |
-
-**H-numbering crosswalk** (the collision between the two older plans):
-
-| Old ID (roadmap §5) | New ID | Old ID (plan `1797985400000`) | New ID |
-| --- | --- | --- | --- |
-| H5 intake→draft-PR | **HL1** | H1 proactive condensing | H1 |
-| H7 headless rails | **HL2** | H3 checkpoints | H3 |
-| H8 run observability | **HL3** | H4 Plan/Apply | H4 |
-| H9 eval suite | **HL4** | H5 rules injection | H5 |
-| H10 checkpoint UI | **HL5** | H6 browser/subtasks | H6 (flagged) |
-
-Refer to harness **product-loop** items as HL1–HL5 and context-feature
-items as H1–H7 to keep the two families unambiguous.
-
-## 9. Review 2026-12-17 — all-plans pass + persona re-weighting
-
-### 9.1 Per-plan review (all eight `.kilo/plans` files re-read against the code)
-
-| Plan | Status verified against the code | Finding / action |
-| --- | --- | --- |
-| `1797281405596` consolidated global (this file) | living record | crosswalk complete; §7-8/§7-9 resolved; backlog re-weighted (§9.2) |
-| `1797532119304` per-provider wire rules | **landed** 2026-12-17 (`38b5f59` + `06fc54c`): per-provider wire modules, discovered capabilities registry (in-memory TTL), typed 3051 error, model picker reasoning submenus | added to §8; resolves §7-8, informs §7-9 |
-| `1797412478194` privacy tiers + provider cascade | open; greenfield verified (no `data_class` / `privacy_mode` anywhere in `crates/`) | P1-5; reframed in §9.2 (cascade/failover first) |
-| `1797437121000` factory board (HL11) | open, not implemented | §9.2: defer-or-slim recommendation for a solo operator |
-| `1795942354379` TTS engine alternatives | annex, consistent with §3.3 | no action |
-| `1796633920624` frontend Vue/TS | annex, consistent with §4.2 | §9.2: narrow to phase 0 + phase 3 |
-| `1797361165554` H2 at-mention | pruned record, consistent with §2.1 | no action |
-
-Also verified still open: **HL2 scoped grants** exist as DB types +
-blueprint routes but no product surface creates them yet (status line
-in §2.3 stays accurate).
-
-### 9.2 Persona re-weighting (operator directive 2026-12-17)
-
-Context: nagent is operated as an **autonomous dev harness guided daily
-by a senior software engineer + SRE assistant**. What that persona
-values: machine-checked quality gates, blast-radius control on every
-autonomous dispatch, observability/auditability of every autonomous
-action, provider health/failover. What it values less: consumer-assistant
-breadth (maps, Home Assistant, translate), voice-command grammar,
-multi-operator orchestration consoles.
-
-Revised operative order (IDs stable — the §5 table keeps the
-2026-12-14 ranking for the record; this list is the working order).
-Item 4 of the original list (P2-1 chat UX depth) landed 2026-12-18
-(`f75be5b`) and is removed here per the backlog-only convention:
-
-1. **P2-6 — HL7 self-review before draft PR + HL8 post-merge
-   watcher.** The daily senior-reviewer workflow, machine-checked
-   (doc-sync, tests, lint via `verify_command`); never auto-revert.
-2. **X12 — unified audit center** (split out of P2-10). "Why did the
-   agent do that" over runs, approvals, `auth_events`,
-   `webhook_events`; read-only observability (AGENTS.md §9). Pure SRE
-   value.
-3. **P1-5 — privacy tiers, reframed.** For a single-operator instance
-   the strict default matters less than the plan assumed; the
-   SRE-valued part is the **provider cascade (health checks +
-   failover)**. Recommendation: split the dedicated plan — cascade /
-   failover first, `data_class` tagging + `privacy_mode` after;
-   default stays `Open` (§7-13 unchanged, operator ratifies).
-4. **P2-4 — frontend TS, narrowed.** Recommendation: **phase 0 (CI
-   gate) + phase 3 (wire-contract `types.ts`) only**. Typed contracts
-   are what keep the daily AI assistant from re-introducing UI
-   divergences (cf. the chat/blueprint model-selector drift fixed
-   2026-12-17); mass conversion of the 89 legacy JS files stays
-   not-worth-it (§5.1 chiffrage unchanged).
-5. **P2-2 — Kokoro TTS.** Keep; benchmark gate + supply-chain pinning
-   unchanged. Mid rank: daily voice user, but a quality jump is not a
-   reliability item.
-6. **P2-8 — HL11 factory board: defer or slim.** For a solo operator
-   the landed HL5 run view + gates already cover the daily loop; the
-   graph/kanban/zoom console is multi-operator orchestration UI. If
-   picked up, slim to derived-status cards over the existing run list
-   first (lanes/DAG/zoom later, if ever).
-7. **P2-5 descriptor stage 2, P2-9 (X11 + PM3 fragment), P2-10
-    remainder (HL9 parallel attempts, HL10 ecosystem runbooks)** —
-    unchanged, mid.
-8. **P3-\* — unchanged except P3-3 breadth**: recommend dropping
-    maps / Home Assistant / translate from the roadmap (no dev-harness
-    value for this persona); keep vision-first (screenshot/diagram
-    understanding is dev-relevant) and X6 documents; N8 mobile / PWA
-    stay sign-off-gated (§7-2).
-
-### 9.3 Decisions resolved by this pass
-
-- **§7-8 reasoning levels — RESOLVED.** Levels are discovered-first
-  from upstream model cards with built-in/operator families as
-  fallback (plan `1797532119304`); the UI exposes presets mapped per
-  provider; raw budget/effort values are not exposed.
-- **§7-9 Strata — RESOLVED.** The OpenAI-compatible path is the
-  default; the `/anthropic` endpoint mode is the documented alternative
-  (`docs/llm-configuration.md`); provider declaration is explicit
-  since the per-provider wire modules landed.
+8. Anthropic `signature_delta` re-send: schedule a round or keep
+   deferred?
+9. Shell necessity in the dev harness: keep the narrow allowlisted
+   `local_exec` vs structured per-ecosystem runner tools
+   (`cargo_test`, …)?
+10. `privacy_mode = "strict"` as the deployment default, or opt-in?
+    (P1-5 plan recommends `Open` as the v1 default.)
+11. A "quiet hours" window where only urgent reminders fire?
+12. AR1/AR2 config defaults: failure threshold, cooldown, retry count?
+13. X13 outbound webhooks: HMAC signature mandatory or optional per
+    target? Retry policy on delivery failure?
