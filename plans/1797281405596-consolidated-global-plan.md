@@ -150,6 +150,8 @@ diagram understanding is dev-relevant).
   stays selectable per deployment.
 - Annex with full candidate comparison:
   `plans/1795942354379-tts-engine-alternatives.md`.
+- Implementation plan:
+  `plans/1797500000003-implementation-kokoro-tts.md`.
 
 ### 3.4 Surface breadth
 
@@ -185,7 +187,8 @@ diagram understanding is dev-relevant).
   PR created, approval pending) to operator-configured URLs. Enables
   integration with external tools (Slack, Discord, ntfy, …). Reuses
   the egress client with per-host allowlists; HMAC signature optional
-  per target.
+  per target. Implementation plan:
+  `plans/1797500000002-implementation-x13-outbound-webhooks.md`.
 
 ## 4. Engineering enablement (serves the pillars)
 
@@ -224,8 +227,8 @@ observability first, consumer breadth last. P0 = start now.
 | 1 | **X12 unified audit center** | §3.5 | M | "Why did the agent do that" — pure SRE auditability |
 | 2 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Cascade/failover first, then `data_class` + `privacy_mode`; self-hosted trust differentiator |
 | 3 | **Descriptor policy stage 2** | §4.2 | S–M | Reviewable security policy surface; quick win |
-| 4 | **X13 outbound webhooks** | §3.5 | M | Event publication to external tools; extends the webhook subsystem |
-| 5 | **Kokoro TTS** | §3.3 | M | Naturalness jump over Piper; benchmark gate + supply-chain pinning |
+| 4 | **X13 outbound webhooks** | §3.5 | M | Event publication to external tools; extends the webhook subsystem. Impl: `plans/1797500000002-implementation-x13-outbound-webhooks.md` |
+| 5 | **Kokoro TTS** | §3.3 | M | Naturalness jump over Piper; benchmark gate + supply-chain pinning. Impl: `plans/1797500000003-implementation-kokoro-tts.md` |
 | 6 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts prevent UI drift; CI gate |
 | 7 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
 | 8 | **HL8 post-merge watcher + HL9 parallel attempts + HL10 runbooks** | §2.3 | M each | Post-merge signal; parallel hypotheses; per-ecosystem defaults |
