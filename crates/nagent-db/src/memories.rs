@@ -29,12 +29,12 @@ use crate::types::{MemoryMeta, MemoryRow, MemoryUpdateRequest, NewMemoryRequest}
 /// future API caller cannot use a smaller `limit` to bypass it.
 pub const RECALL_HARD_LIMIT: usize = 64;
 
-/// Hard cap on one browser metadata page (migration 0011 X5). The
+/// Hard cap on one browser metadata page (X5). The
 /// HTTP layer enforces its own smaller page size on top; this cap
 /// only guards a pathological caller.
 pub const META_PAGE_HARD_LIMIT: usize = 200;
 
-/// Hard cap on the server-side search candidate set (migration 0011
+/// Hard cap on the server-side search candidate set (
 /// X5). The browser search decrypts at most this many rows per query
 /// (plan 1797586592010 §3.2 — bounded candidate decryption).
 pub const SEARCH_CANDIDATE_HARD_LIMIT: usize = 256;
@@ -131,7 +131,7 @@ impl Memories {
     }
 
     /// Metadata list with a bounded taxonomy search and deterministic
-    /// pagination (migration 0011, X5 browser). `q` is a
+    /// pagination (X5 browser). `q` is a
     /// case-insensitive `LIKE %q%` over `subject` / `predicate` /
     /// `tags` (the plaintext taxonomy columns — the encrypted value
     /// is never scanned here; value search happens server-side over
@@ -178,8 +178,7 @@ impl Memories {
         }
     }
 
-    /// Edit one memory with an optimistic revision check (migration
-    /// 0050). The update matches on
+    /// Edit one memory with an optimistic revision check. The update matches on
     /// `COALESCE(updated_at, created_at) = expected_revision`; a
     /// stale revision (or a foreign / missing id) affects zero rows
     /// and returns `Ok(None)` — the route layer maps that to 409 for

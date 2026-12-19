@@ -36,7 +36,7 @@ pub struct BlueprintsConfig {
     pub max_concurrent_runs_per_user: usize,
     /// Run history rows kept per blueprint (oldest pruned).
     pub max_runs_per_blueprint: i64,
-    /// Persisted events kept per run (the baseline migration); once the cap is hit, new events stop being persisted
+    /// Persisted events kept per run; once the cap is hit, new events stop being persisted
     /// (the live SSE channel is unaffected).
     pub max_events_per_run: i64,
     /// Per-artifact body cap (bytes) in `run_artifacts` (same plan).

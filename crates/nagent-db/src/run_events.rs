@@ -1,4 +1,4 @@
-//! Per-user persisted run event log + artifacts(the baseline migration).
+//! Per-user persisted run event log + artifacts.
 //!
 //! Runs used to be SSE-only; headless callers now poll
 //! `GET /api/runs/{id}/events?after=<seq>`. `run_events` keeps every

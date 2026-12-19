@@ -1,5 +1,5 @@
 //! `specs` — `[specs]` section: the spec-first loop lifecycle (plan
-//! 1797495944528, HL6 / P1-6 consolidated §2.7, migration 0009).
+//! 1797495944528, HL6 / P1-6 consolidated §2.7).
 //!
 //! The subsystem stores the stage machine + gate decisions in the DB;
 //! the spec documents themselves live in the chat sessions' worktrees

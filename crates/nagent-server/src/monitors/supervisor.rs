@@ -1,4 +1,4 @@
-//! Boot supervisor for the polling monitors(migration 0008).
+//! Boot supervisor for the polling monitors.
 //!
 //! One loop, started from `app::build_app`, ticks every
 //! `[monitors].tick_secs` seconds and claims due monitors from the DB —

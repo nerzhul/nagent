@@ -616,8 +616,8 @@ pub async fn build_app(cfg: &Config) -> anyhow::Result<Arc<AppState>> {
 
     // Built before the LLM source patch below so the `reminder_*` /
     // `timer_*` agent sources can be threaded into `LlmState`. The
-    // state needs the auth DB (reminders are per-user rows, migration
-    // 0041); `[reminders].enabled = false` leaves it `None` — routes
+    // state needs the auth DB (reminders are per-user rows);
+    // `[reminders].enabled = false` leaves it `None` — routes
     // unmounted, no supervisor, agents fail closed.
     let reminders_state = auth_store
         .clone()

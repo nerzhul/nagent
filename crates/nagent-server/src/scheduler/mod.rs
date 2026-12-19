@@ -1,4 +1,4 @@
-//! `scheduler` — cron schedules over tasks(the baseline migration).
+//! `scheduler` — cron schedules over tasks.
 //!
 //! A schedule binds one 5-field cron expression to ONE task
 //! (`UNIQUE(user_id, task_id)`), never to a bare blueprint: the task

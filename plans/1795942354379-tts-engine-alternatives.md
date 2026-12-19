@@ -1,7 +1,7 @@
 # Plan — Local TTS engine alternatives to Piper (more natural, Linux, open source)
 
-> **Superseded** by `.kilo/plans/1797281405596-consolidated-global-plan.md`
-> §3.5 (2026-12-14) — recommendation, integration steps, benchmark gate
+> **Superseded** by `plans/1797281405596-consolidated-global-plan.md`
+> §3.3 — recommendation, integration steps, benchmark gate
 > and Piper fallback live there. This annex retains the research record
 > not carried into the consolidated plan: requirements, the full
 > candidate comparison table, and the risk analysis. The full original

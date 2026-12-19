@@ -74,7 +74,7 @@ pub trait SessionDigestWriter: Send + Sync {
     /// `content` (the full encrypted body — header included, see
     /// [`digest_content`]). Returns the digest row id; repeated calls
     /// for the same triple refresh the one row (partial unique index,
-    /// migration 0011).
+    ///).
     async fn upsert_automatic_digest(
         &self,
         user_id: Uuid,
@@ -489,7 +489,7 @@ mod tests {
         Arc::new(CredentialsKey::from_hex(&"ab".repeat(32)).expect("64-hex test key"))
     }
 
-    /// Enable the user memory opt-in (the baseline migration defaults it off).
+    /// Enable the user memory opt-in (defaults it off).
     async fn enable_memory(db: &nagent_db::Db, user: Uuid) {
         db.for_user(user)
             .preferences()

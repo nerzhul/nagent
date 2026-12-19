@@ -1,4 +1,4 @@
-//! The spec-first loop (migration 0009).
+//! The spec-first loop.
 //!
 //! Intake produces a spec document in the attached sandbox
 //! (`.nagent/specs/<id>.md` inside the chat session's worktree —

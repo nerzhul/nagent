@@ -45,7 +45,7 @@
 pub use nagent_llm::{
     anthropic, capabilities, client, context_window, privacy, provider, response,
 };
-/// Persisted compaction summaries (migration 0003) + the L7 server-side conversation rebuild the
+/// Persisted compaction summaries + the L7 server-side conversation rebuild the
 /// summaries feed.
 pub mod compaction;
 /// optional JSONL tool-call debug log

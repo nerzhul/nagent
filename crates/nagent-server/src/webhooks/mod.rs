@@ -15,7 +15,7 @@
 //!   delivery becomes one `pending` row in `webhook_events`
 //!   (`UNIQUE(source, delivery_id)`), and the handler answers `202`.
 //!   Draining pending rows into headless runs
-//!   (`blueprint_runs.source = 'webhook'`, the baseline migration) is a later
+//!   (`blueprint_runs.source = 'webhook'`) is a later
 //!   phase; v1 only accepts + persists.
 //!
 //! The repo in the payload is mapped to its owning user through the

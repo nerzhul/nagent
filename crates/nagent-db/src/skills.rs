@@ -1,4 +1,4 @@
-//! Per-user skills repository (the baseline migration).
+//! Per-user skills repository.
 //!
 //! Mirrors [`crate::mcp_servers`] in shape: an engine-agnostic
 //! [`Skills`] enum that owns the per-engine SQL, and a

@@ -732,8 +732,7 @@ pub struct ReminderItem {
 }
 
 /// Persistent reminder store capability.
-/// Implemented server-side over the `reminders` table (migration
-/// 0041); the agents crate only sees this trait, keeping the crate
+/// Implemented server-side over the `reminders` table; the agents crate only sees this trait, keeping the crate
 /// boundary clean (same pattern as [`MemorySource`]). Every method is
 /// scoped to `user_id`.
 #[async_trait]

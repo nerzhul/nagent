@@ -5,7 +5,7 @@
 //! 1. **Persistence**: with the proactive funnel armed (threshold 0 +
 //!    `keep_last = 1`), a tool-carrying turn compacts between rounds
 //!    and the raw summary + covered-through marker land in
-//!    `chat_compactions` (migration `0003`). The marker points at the
+//!    `chat_compactions`. The marker points at the
 //!    last `chat_messages` row the summary covers.
 //! 2. **Rebuild from the summary**: the NEXT turn's upstream body
 //!    starts from the persisted summary — the covered rows are not

@@ -1,5 +1,5 @@
 //! `[sandboxes]` — per-user filesystem dev sandboxes (plan
-//! 1796759253278, the baseline migration).
+//! 1796759253278).
 //!
 //! Each user can create named sandboxes whose on-disk root lives under
 //! the operator-configured `base_dir` (`<base_dir>/<user_id>/<id>`).

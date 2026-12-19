@@ -773,11 +773,10 @@ pub async fn chat_completions(
             // Migration 0032: persist every tool result.
             chat_tool_events,
             // persist the compaction
-            // summaries the funnels produce (migration 0003).
+            // summaries the funnels produce.
             chat_compactions,
             // Chat turn timeline UI phase 4: persist the ordered
-            // block timeline of the final assistant turn (migration
-            // 0043).
+            // block timeline of the final assistant turn.
             chat_blocks,
             compact_requests: llm_state.compact_requests.clone(),
         })

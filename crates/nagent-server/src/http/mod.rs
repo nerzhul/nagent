@@ -559,7 +559,7 @@ fn mount_project_memories(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Per-user skills CRUD — `GET/POST /api/skills`,
-/// `PUT/DELETE /api/skills/{name}` (the baseline migration). Same mounting contract as `mount_memories`:
+/// `PUT/DELETE /api/skills/{name}`. Same mounting contract as `mount_memories`:
 /// only fires inside the `auth.enabled` block, so the protected
 /// subtree's `RequireAuth` + CSRF middleware applies automatically.
 fn mount_skills(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -637,7 +637,7 @@ fn mount_specs(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// Per-user dev sandboxes — `/api/sandboxes*` plus the
-/// `/v1/chat/session/{sid}` sandbox attach routes(the baseline migration). Same mounting contract as `mount_blueprints`: only
+/// `/v1/chat/session/{sid}` sandbox attach routes. Same mounting contract as `mount_blueprints`: only
 /// fires inside the `auth.enabled` block, so the protected subtree's
 /// `RequireAuth` + CSRF middleware applies automatically. Mounts
 /// nothing when `[sandboxes].enabled = false` (no `SandboxesState`).

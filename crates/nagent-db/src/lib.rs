@@ -426,7 +426,7 @@ impl UserDb {
         chat_messages::ChatMessages::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped compaction summaries (migration 0003): `get` / `upsert` filter by `user_id`
+    /// Scoped compaction summaries: `get` / `upsert` filter by `user_id`
     /// automatically, so the LLM-proxy rebuild can never read another
     /// user's persisted compaction.
     pub fn chat_compactions(&self) -> chat_compactions::ScopedChatCompactions {
@@ -434,14 +434,14 @@ impl UserDb {
     }
 
     /// Scoped turn-timeline blocks (chat turn timeline UI, phase 4,
-    /// migration `0004`): `replace_for_message` / `list_for_session`
+    ///): `replace_for_message` / `list_for_session`
     /// filter by `user_id` automatically.
     pub fn chat_message_blocks(&self) -> chat_message_blocks::ScopedChatMessageBlocks {
         chat_message_blocks::ChatMessageBlocks::new(&self.inner.pool).for_user(self.user_id)
     }
 
     /// Scoped chat tool events: every per-row method filters by
-    /// `user_id` automatically (the baseline migration).
+    /// `user_id` automatically.
     pub fn chat_tool_events(&self) -> chat_tool_events::ScopedChatToolEvents {
         chat_tool_events::ChatToolEvents::new(&self.inner.pool).for_user(self.user_id)
     }
@@ -478,7 +478,7 @@ impl UserDb {
         memories::Memories::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped skills(the baseline migration): `list` /
+    /// Scoped skills: `list` /
     /// `list_enabled` / `get` / `create` / `update` / `delete` filter
     /// by `user_id` automatically, so a route handler cannot read or
     /// mutate another user's skills.
@@ -500,19 +500,19 @@ impl UserDb {
         tasks::Tasks::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped dev sandboxes(the baseline migration):
+    /// Scoped dev sandboxes:
     /// every per-row method filters by `user_id` automatically.
     pub fn sandboxes(&self) -> sandboxes::ScopedSandboxes {
         sandboxes::Sandboxes::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped cached project maps(migration the baseline migration): every per-row method filters by `user_id`
+    /// Scoped cached project maps(migration): every per-row method filters by `user_id`
     /// automatically.
     pub fn project_maps(&self) -> project_maps::ScopedProjectMaps {
         project_maps::ProjectMaps::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped per-project learned memories(the baseline migration): every per-row method filters by
+    /// Scoped per-project learned memories: every per-row method filters by
     /// `user_id` automatically, and the content stays encrypted at
     /// rest (the server-side `ProjectMemorySource` adapter owns the
     /// `[auth.credentials].key` and decrypts inside the request).
@@ -520,7 +520,7 @@ impl UserDb {
         project_memories::ProjectMemories::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped reminders(migration 0002):
+    /// Scoped reminders:
     /// `create` / `list` / `cancel` / `undelivered` / `mark_delivered`
     /// filter by `user_id` automatically, so a route handler or agent
     /// cannot read or mutate another user's reminders. The unscoped
@@ -530,7 +530,7 @@ impl UserDb {
         reminders::Reminders::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped schedules(the baseline migration):
+    /// Scoped schedules:
     /// schedules reference tasks; all per-row methods filter by
     /// `user_id` automatically, so a route handler cannot read or
     /// mutate another user's schedules.
@@ -538,7 +538,7 @@ impl UserDb {
         schedules::Schedules::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped webhook bindings(migration 0007):
+    /// Scoped webhook bindings:
     /// bindings reference tasks; all per-row methods filter by
     /// `user_id` automatically, so a route handler cannot read or
     /// mutate another user's bindings.
@@ -546,26 +546,26 @@ impl UserDb {
         webhook_bindings::WebhookBindings::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped polling monitors(migration 0008):
+    /// Scoped polling monitors:
     /// monitors reference tasks; all per-row methods filter by
     /// `user_id` automatically.
     pub fn monitors(&self) -> monitors::ScopedMonitors {
         monitors::Monitors::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped spec-first-loop rows (migration 0009): the stage machine lives here; every method filters by
+    /// Scoped spec-first-loop rows: the stage machine lives here; every method filters by
     /// `user_id` automatically.
     pub fn specs(&self) -> specs::ScopedSpecs {
         specs::Specs::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped pending headless approvals (the baseline migration): every
+    /// Scoped pending headless approvals: every
     /// per-row method filters by `user_id` automatically.
     pub fn pending_approvals(&self) -> pending_approvals::ScopedPendingApprovals {
         pending_approvals::PendingApprovals::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped persisted run events + artifacts (the baseline migration): every per-row method filters by `user_id`
+    /// Scoped persisted run events + artifacts: every per-row method filters by `user_id`
     /// automatically, so the `/api/runs/{id}/*` routes cannot read
     /// another user's run log.
     pub fn run_events(&self) -> run_events::ScopedRunEvents {
@@ -588,7 +588,7 @@ impl UserDb {
         llm_providers::LlmProviders::new(&self.inner.pool).for_user(self.user_id)
     }
 
-    /// Scoped `internal`-provider override (the baseline migration): `get` /
+    /// Scoped `internal`-provider override: `get` /
     /// `upsert` filter by `user_id` automatically — each user has their
     /// own `visible_models` / `enabled` knobs for the instance-wide
     /// provider.
@@ -644,7 +644,7 @@ pub struct AdminDb {
     pub webhook_events: webhook_events::WebhookEvents,
     pub webhook_bindings: webhook_bindings::WebhookBindings,
     pub monitors: monitors::Monitors,
-    /// Spec-first-loop lifecycle rows(migration 0009). Content lives in the session worktree; the row
+    /// Spec-first-loop lifecycle rows. Content lives in the session worktree; the row
     /// carries the stage machine only.
     pub specs: specs::Specs,
 }

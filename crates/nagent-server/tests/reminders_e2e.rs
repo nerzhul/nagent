@@ -1,5 +1,5 @@
-//! End-to-end test for the L1 reminders / timers routes (migration
-//! `0041`): `GET /api/reminders`,
+//! End-to-end test for the L1 reminders / timers routes:
+//! `GET /api/reminders`,
 //! `POST /api/reminders/{id}/cancel`, `GET /api/timers`,
 //! `POST /api/timers/{id}/cancel` — auth gating, CSRF enforcement on
 //! the mutating verbs (cookie-authenticated; the bearer path is

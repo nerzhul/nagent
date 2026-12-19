@@ -41,7 +41,7 @@ pub fn run_branch(run_id: Uuid) -> String {
 }
 
 /// Worktree path relative to the sandbox root, as stored in
-/// `blueprint_runs.worktree` (the baseline migration).
+/// `blueprint_runs.worktree`.
 pub fn worktree_rel(run_id: Uuid) -> String {
     format!("{RUNS_DIR_NAME}/{run_id}")
 }

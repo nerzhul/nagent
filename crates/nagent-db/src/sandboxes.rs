@@ -1,4 +1,4 @@
-//! Per-user dev sandboxes repository (the baseline migration).
+//! Per-user dev sandboxes repository.
 //!
 //! One row per `(user_id, name)`; `root` is the absolute, canonicalised
 //! on-disk directory under the operator `[sandboxes].base_dir`
@@ -104,8 +104,7 @@ impl Sandboxes {
         }
     }
 
-    /// Per-sandbox opt-out for the project-rules injection (migration
-    /// 0036). Returns the updated row, or
+    /// Per-sandbox opt-out for the project-rules injection. Returns the updated row, or
     /// `Ok(None)` for a foreign / unknown id.
     pub async fn set_rules_opt_out(
         &self,

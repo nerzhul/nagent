@@ -168,7 +168,7 @@ impl ChatSessions {
         }
     }
 
-    /// Sandbox attached to the session (the baseline migration). `None` = no active sandbox.
+    /// Sandbox attached to the session. `None` = no active sandbox.
     pub async fn get_sandbox(
         &self,
         session_id: Uuid,
@@ -192,7 +192,7 @@ impl ChatSessions {
         }
     }
 
-    /// Chat-session worktree binding (the baseline migration): raw JSON text or `None`. Scoped by
+    /// Chat-session worktree binding: raw JSON text or `None`. Scoped by
     /// `user_id` — a foreign session reads as `None`.
     pub async fn get_worktree(
         &self,
@@ -220,7 +220,7 @@ impl ChatSessions {
         }
     }
 
-    /// Rename a session (the baseline migration). Returns the row count so
+    /// Rename a session. Returns the row count so
     /// the caller can map 0 to a 404 (foreign or missing session —
     /// indistinguishable).
     pub async fn set_title(
@@ -249,8 +249,7 @@ impl ChatSessions {
         }
     }
 
-    /// Archive (or unarchive with `false`) a session (migration
-    /// 0040, X1). Returns the row count so the caller can map 0 to
+    /// Archive (or unarchive with `false`) a session (X1). Returns the row count so the caller can map 0 to
     /// a 404 (foreign or missing session — indistinguishable).
     pub async fn set_archived(
         &self,
@@ -265,7 +264,7 @@ impl ChatSessions {
     }
 
     /// The user's sessions with optional title filter and archive
-    /// filter (the baseline migration, X1). `q` is matched case-insensitively
+    /// filter (X1). `q` is matched case-insensitively
     /// against the title (`LIKE %q%` with `%`/`_` escaped by the
     /// engines); `include_archived = false` drops archived sessions.
     /// Most recently active first, capped at `limit`.
@@ -282,8 +281,7 @@ impl ChatSessions {
         }
     }
 
-    /// Delete a session row; `chat_messages` rows cascade (migration
-    /// 0012). Scoped by `user_id` — a foreign id deletes nothing.
+    /// Delete a session row; `chat_messages` rows cascade. Scoped by `user_id` — a foreign id deletes nothing.
     pub async fn delete(&self, session_id: Uuid, user_id: Uuid) -> Result<u64, ChatSessionError> {
         match self {
             ChatSessions::Sqlite(s) => s.delete(session_id, user_id).await,
@@ -352,7 +350,7 @@ impl ScopedChatSessions {
         self.inner.set_sandbox(id, self.user_id, sandbox_id).await
     }
 
-    /// Chat-session worktree binding (the baseline migration), raw JSON text
+    /// Chat-session worktree binding, raw JSON text
     /// or `None`.
     pub async fn get_worktree(&self, session_id: &str) -> Result<Option<String>, ChatSessionError> {
         let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;

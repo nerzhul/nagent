@@ -1,5 +1,5 @@
 //! `chat_message_blocks` repository — the per-turn ordered block
-//! timeline (chat turn timeline UI, phase 4, migration `0004`).
+//! timeline (chat turn timeline UI, phase 4).
 //!
 //! One assistant turn persists as an ordered sequence of blocks
 //! (`reasoning` / `text` / `tool`) so a reload renders exactly what

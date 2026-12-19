@@ -396,7 +396,7 @@ async fn rename_title_is_validated_scoped_and_listed() {
     let h = boot().await;
     let sid_a = mint_session(&h, &h.bearer_a, &h.csrf_a).await;
 
-    // Fresh session lists with an empty title (the baseline migration).
+    // Fresh session lists with an empty title.
     let (status, body) = call(
         &h,
         "GET",

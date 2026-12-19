@@ -1,5 +1,5 @@
 //! End-to-end tests for the inbound webhook receiver (plan
-//! 1796658886857 Axis 3 §3.4 item 1, the baseline migration):
+//! 1796658886857 Axis 3 §3.4 item 1):
 //! `POST /api/webhooks/{source}`.
 //!
 //! Covered: HMAC-SHA256 verification (`X-Hub-Signature-256`), delivery

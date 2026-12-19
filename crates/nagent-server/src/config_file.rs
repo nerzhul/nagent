@@ -194,7 +194,7 @@ pub struct TomlConfig {
     #[serde(default)]
     pub skills: Option<TomlSkillsConfig>,
     /// `[reminders]` — the L1 reminders + timers + activity-center
-    /// subsystem(migration 0002). Always
+    /// subsystem. Always
     /// parsed so a TOML typo surfaces at boot; the subsystem is wired
     /// when `reminders.enabled = true` (default) AND the auth DB is
     /// reachable.
@@ -1324,7 +1324,7 @@ pub struct TomlBlueprintsConfig {
     pub max_run_seconds: Option<u64>,
     pub max_concurrent_runs_per_user: Option<usize>,
     pub max_runs_per_blueprint: Option<i64>,
-    /// Persisted run events kept per run(the baseline migration); `BLUEPRINTS_MAX_EVENTS_PER_RUN` env wins.
+    /// Persisted run events kept per run; `BLUEPRINTS_MAX_EVENTS_PER_RUN` env wins.
     pub max_events_per_run: Option<i64>,
     /// Per-artifact body cap in `run_artifacts` (same plan);
     /// `BLUEPRINTS_MAX_ARTIFACT_BYTES` env wins.

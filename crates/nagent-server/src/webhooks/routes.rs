@@ -1,4 +1,4 @@
-//! Routes for the inbound webhook receiver(the baseline migration): `POST /api/webhooks/{source}`.
+//! Routes for the inbound webhook receiver: `POST /api/webhooks/{source}`.
 //!
 //! Mounted in the **public** subtree (the HMAC signature is the
 //! credential, not a nagent session) with two layers of its own:

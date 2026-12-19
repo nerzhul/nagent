@@ -24,10 +24,9 @@ multi-operator orchestration consoles.
 - **§2** pillar A — dev harness.
 - **§3** pillar B — everyday assistant.
 - **§4** engineering enablement (seams, frontend TS, config, big bets).
-- **§5** architecture & reliability proposals.
-- **§6** the single ranked backlog — the operative order.
-- **§7** invariants (never regress).
-- **§8** open decisions for the operator.
+- **§5** the single ranked backlog — the operative order.
+- **§6** invariants (never regress).
+- **§7** open decisions for the operator.
 
 ## 1. Foundation — LLM backend layer (any LLM, Strata first-class)
 
@@ -35,7 +34,7 @@ multi-operator orchestration consoles.
 
 Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
 **Anthropic signature re-send** on follow-up turns — open decision
-§8-11. Live-wire Strata verification is an operator runbook
+§7-8. Live-wire Strata verification is an operator runbook
 (`docs/llm-configuration.md`).
 
 ## 2. Pillar A — dev harness
@@ -48,7 +47,7 @@ review → merge. Repo-internal DX stays out of scope.
 ### 2.1 Context features
 
 **H6 — flagged, not v1 (L each).** Browser automation (Playwright-style
-verify loop) stays flagged until the operator picks it up (§8). The
+verify loop) stays flagged until the operator picks it up (§7). The
 semantic codebase index (vector search over repos) is the third heavy
 option; `local_grep` + project maps + BM25 cover the cheap 80%.
 Marketplace / JetBrains / CLI parity is out of scope (single-binary
@@ -58,14 +57,10 @@ topology).
 
 - **HL4 — eval suite through the product API** (M–L):
   `harness/bench/*.json` fixtures + metrics; fixtures carry no real
-  data. Scope (product API only vs in-repo bench tasks): §8-5.
+  data. Scope (product API only vs in-repo bench tasks): §7-5.
 
 ### 2.3 Harness autonomy additions
 
-- **HL7 — self-review before draft PR** (M). An automatic review pass
-  over the run's diff: doc-sync check (AGENTS.md §5), tests + lint via
-  the `verify_command`, findings appended to the PR draft description;
-  the PR stays draft and human-approved.
 - **HL8 — post-merge watcher** (S–M). Drain the merge webhook, watch
   the head CI (pure pass-through, like the run CI summary); on failure
   open an issue "revert?" — never an automatic revert.
@@ -75,11 +70,6 @@ topology).
 - **HL10 — per-ecosystem runbooks** (S). Templates shipped in the
   binary (cargo / deno / python / node) suggested by the project map
   (`project_maps`) on the first run of a sandbox.
-- **HL12 — PR review mode** (M, new). An agent specialization that
-  takes a PR number as input and produces a structured review (summary,
-  per-file concerns, suggestions) using the existing `github_*` tools
-  + the LLM. Complements HL7 (which reviews run diffs pre-PR); this
-  reviews existing PRs from any source.
 
 ### 2.4 Factory board — graph + kanban operator console (HL11)
 
@@ -98,26 +88,9 @@ the daily loop.
 ### 3.1 Chat UX depth
 
 - Housekeeping: settings search; CalDAV/email/X dashboards.
-- **X14 — multi-modal input** (M, new): upload an image in chat
-  (screenshot, diagram, photo) and forward it to a vision-capable
-  provider. Complements vision-first (§3.2) on the inbound side.
 
 ### 3.2 Integrations breadth
 
-- **Home Assistant** (`home-assistant-agent`): `ServiceDef`
-  `home_assistant` (`url` + `access_token`); agents
-  `ha_list_entities(domain?)`, `ha_get_state(entity_id)`,
-  `ha_call_service(domain, service, data)`; SSRF reuses the
-  `WEB_FETCH_ALLOW_PUBLIC` knob, default deny; setup probe validates
-  URL + token and lists the entity registry for the UI dropdown.
-- **Translate** (`translate-agent`): local or allow-listed external
-  translation (LibreTranslate public API or the `translate` crate);
-  plugs into the existing per-bubble TTS voice resolution.
-- **Maps** (`maps-agent`): `maps_search(query, near?)` /
-  `maps_directions(from, to, mode)` against OpenStreetMap (Nominatim +
-  OSRM), no key, polite `User-Agent`, egress allow-list, Nominatim ToS
-  compliance; optional static-map image returned fenced
-  (`untrusted_output`) for the chat widget layer.
 - **Vision first** (`vision_describe(image_url | upload_id)` forwarding
   to an Ollama vision-capable model); image **generation** stays out of
   scope (much larger lift).
@@ -159,7 +132,7 @@ diagram understanding is dev-relevant).
   above the keyboard (`visualViewport`), touch actions outside
   Tasks/Blueprints.
 - **PWA / install-to-home-screen** (M, needs operator sign-off
-  §8-2): `manifest.webmanifest` + no-op service worker precaching the
+  §7-2): `manifest.webmanifest` + no-op service worker precaching the
   static assets, `beforeinstallprompt` once per session, standalone
   mode hides the browser chrome.
 - **X6 documents first-class tab** (M, with preview) on top of
@@ -182,7 +155,7 @@ diagram understanding is dev-relevant).
   routed to a trusted provider and egress stays allow-listed. Provider
   cascade with health checks + failover respecting the tiers. Detailed
   plan: `plans/1797412478194-privacy-tiers-provider-cascade.md`
-  (§8-13 recommendation: default `Open` in v1).
+  (§7-10 recommendation: default `Open` in v1).
 - **X13 — outbound webhooks** (M, new): publish events (run finished,
   PR created, approval pending) to operator-configured URLs. Enables
   integration with external tools (Slack, Discord, ntfy, …). Reuses
@@ -210,71 +183,33 @@ files stays not-worth-it. Annex with full detail:
   descriptor-driven (declarative baseline on the descriptor; the
   argument-aware gates — `web_fetch`, `local_exec`, the GitHub account
   pickers — keep their trait refinement on top).
-- **C1 — migration squash** (S, new): 50+ migrations to date. Squash
-  periodic — keep the last N + a schema snapshot — to accelerate
-  builds and simplify migration code.
 
 ### 4.3 Big bets (quarter-scale, deferred)
 
 Trust-zone split (agent-runner binary); binary-size program (the
 `rust-embed` vendor JS + voice deps); sqlx compile-time macros.
 
-## 5. Architecture & reliability proposals
-
-### 5.1 AR1 — Circuit breaker on egress (new)
-
-The shared egress client (`nagent-support/src/egress.rs`) has no
-circuit breaker. When an external service (GitHub, Shortcut, MCP) is
-down, every call waits the full timeout. Add a per-host circuit
-breaker with half-open probe: open after N consecutive failures,
-half-open after a cooldown, close on success. Reduces perceived
-latency and load on failing services. Config: `[egress].circuit_breaker`
-(failure threshold, cooldown secs).
-
-### 5.2 AR2 — Graceful degradation on the tool loop (new)
-
-When an upstream provider fails mid-stream (5xx, 429, connection
-reset), the tool loop fails brutally. Add retry with exponential
-backoff on retryable errors at round open (before any token is
-streamed). Mid-stream failures still fail the round (partial tokens
-already sent). Applicable in both Open and Strict privacy modes.
-Config: `[llm].max_retries`, `[llm].retry_backoff_ms`.
-
-### 5.3 AR3 — Per-agent Prometheus metrics (new)
-
-Extend `/metrics` with per-agent counters and histograms:
-`nagent_agent_invocations_total{agent,status}`,
-`nagent_agent_duration_seconds{agent}`. Today only global run/approval
-counters exist. Enables per-tool observability without log spelunking.
-
-## 6. Ranked backlog (the single operative list)
+## 5. Ranked backlog (the single operative list)
 
 Ordered for the operator persona: machine-checked quality gates and
 observability first, consumer breadth last. P0 = start now.
 
 | # | Item | Section | Effort | Why now |
 | --- | --- | --- | --- | --- |
-| 1 | **HL7 self-review + HL8 post-merge watcher** | §2.3 | M | Machine-checked quality gate before human review; post-merge signal |
-| 2 | **X12 unified audit center** | §3.5 | M | "Why did the agent do that" — pure SRE auditability |
-| 3 | **AR1 circuit breaker on egress** | §5.1 | S–M | Resilience on external service failures; low effort, high value |
-| 4 | **AR2 graceful degradation on tool loop** | §5.2 | S–M | Retry on transient upstream errors; pairs with AR1 |
-| 5 | **AR3 per-agent Prometheus metrics** | §5.3 | S | Per-tool observability; small increment on existing `/metrics` |
-| 6 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Cascade/failover first, then `data_class` + `privacy_mode`; self-hosted trust differentiator |
-| 7 | **Descriptor policy stage 2** | §4.2 | S–M | Reviewable security policy surface; quick win |
-| 8 | **HL12 PR review mode** | §2.3 | M | Structured PR reviews; complements HL7 |
-| 9 | **X13 outbound webhooks** | §3.5 | M | Event publication to external tools; extends the webhook subsystem |
-| 10 | **Kokoro TTS** | §3.3 | M | Naturalness jump over Piper; benchmark gate + supply-chain pinning |
-| 11 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts prevent UI drift; CI gate |
-| 12 | **X14 multi-modal input** | §3.1 | M | Image upload in chat; dev-relevant (screenshots, diagrams) |
-| 13 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
-| 14 | **HL9 parallel attempts + HL10 runbooks** | §2.3 | M each | Parallel hypotheses; per-ecosystem defaults |
-| 15 | **C1 migration squash** | §4.2 | S | Build speed + migration code simplification |
-| 16 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop |
-| 17 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
-| 18 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§8) |
-| 19 | **Breadth**: vision-first, X6 documents | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
-| 20 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §8-2 |
-| 21 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.3 | L | Quarter-scale |
+| 1 | **X12 unified audit center** | §3.5 | M | "Why did the agent do that" — pure SRE auditability |
+| 2 | **P1-5 privacy tiers + provider cascade** | §3.5 | M–L | Cascade/failover first, then `data_class` + `privacy_mode`; self-hosted trust differentiator |
+| 3 | **Descriptor policy stage 2** | §4.2 | S–M | Reviewable security policy surface; quick win |
+| 4 | **X13 outbound webhooks** | §3.5 | M | Event publication to external tools; extends the webhook subsystem |
+| 5 | **Kokoro TTS** | §3.3 | M | Naturalness jump over Piper; benchmark gate + supply-chain pinning |
+| 6 | **Frontend TS phase 0 + 3** | §4.1 | M | Typed wire contracts prevent UI drift; CI gate |
+| 7 | **X11 user profile + PM3 digest-reflection** | §3.5 | S–M | Personalization + long-horizon memory coherence |
+| 8 | **HL8 post-merge watcher + HL9 parallel attempts + HL10 runbooks** | §2.3 | M each | Post-merge signal; parallel hypotheses; per-ecosystem defaults |
+| 9 | **HL11 factory board** (defer/slim) | §2.4 | M | Solo operator: run view + gates already cover the daily loop |
+| 10 | **HL4 eval suite** | §2.2 | M–L | Measure the harness end-to-end |
+| 11 | **H6 heavy bets** (flagged) | §2.1 | L | Browser automation / semantic index; operator picks (§7) |
+| 12 | **Breadth**: vision-first, X6 documents | §3.2–3.4 | M each | Dev-relevant breadth once core loops are solid |
+| 13 | **N8 mobile / PWA** (sign-off gated) | §3.4 | M each | §7-2 |
+| 14 | **Big bets**: trust-zone split, binary-size, sqlx macros | §4.3 | L | Quarter-scale |
 
 Dropped per persona directive: maps, Home Assistant, translate (no
 dev-harness value).
@@ -283,7 +218,7 @@ Out of scope by operator decision: repo DX — Makefile dev-loop targets,
 CI gates (beyond the above), devcontainer, `docs/development.md`,
 `.env.example`, quick-start observability, nextest.
 
-## 7. Invariants (never regress)
+## 6. Invariants (never regress)
 
 - AGENTS.md §6: no credential in any error path, log, UI status line,
   or audit row; `redact_command`/`redact_argv` mandatory for new wire
@@ -327,7 +262,7 @@ CI gates (beyond the above), devcontainer, `docs/development.md`,
 - Headless-ingested memory / project memory stays fenced and passes the
   redaction scan (AGENTS.md §6).
 
-## 8. Open decisions for the operator
+## 7. Open decisions for the operator
 
 1. TS migration timing relative to new panels (X6); Vite+SFC revisit
    trigger (> 40 components / unreadable `h()` templates).
@@ -347,6 +282,5 @@ CI gates (beyond the above), devcontainer, `docs/development.md`,
 10. `privacy_mode = "strict"` as the deployment default, or opt-in?
     (P1-5 plan recommends `Open` as the v1 default.)
 11. A "quiet hours" window where only urgent reminders fire?
-12. AR1/AR2 config defaults: failure threshold, cooldown, retry count?
-13. X13 outbound webhooks: HMAC signature mandatory or optional per
+12. X13 outbound webhooks: HMAC signature mandatory or optional per
     target? Retry policy on delivery failure?

@@ -376,7 +376,7 @@ mod preferences {
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn reply_language_round_trips_some_then_none() {
-        // Confirms the new column (added in the baseline migration) round-trips
+        // Confirms the new column (added in) round-trips
         // both `Some(...)` and `None` so a user can switch between
         // "Auto" and an explicit language without losing the boolean
         // opt-ins. The HTTP handler (`PutPreferencesBody`) enforces the
@@ -3412,7 +3412,7 @@ mod tool_permissions {
 
     #[test]
     fn arg_pattern_matching_rules() {
-        // Scoped-grant argument matching (migration 0007):
+        // Scoped-grant argument matching:
         // NULL matches any args; `key=value` matches one string arg
         // exactly; anything else fails closed.
         use crate::tool_permissions::arg_pattern_matches;
@@ -3428,7 +3428,7 @@ mod tool_permissions {
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn scoped_grants_round_trip_and_stay_off_the_permanent_surface() {
-        // Scoped grants (migration 0007): a grant with a
+        // Scoped grants: a grant with a
         // `task_id` auto-approves one tool for that task's runs only,
         // and must never surface in the permanent-grant list the chat
         // tool loop consumes.
@@ -4472,7 +4472,7 @@ mod autonomy {
     }
 }
 
-/// Specs repository(migration 0009): CRUD,
+/// Specs repository: CRUD,
 /// per-user scoping and the compare-and-set stage transitions the
 /// human gates and the `spec_write` tool run through.
 mod specs_repo {

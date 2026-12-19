@@ -275,7 +275,7 @@ pub struct SidPath {
 }
 
 /// `PATCH /v1/chat/session/{sid}/title {title}` — rename a session
-/// (the baseline migration; the title lives server-side now that the browser
+/// (; the title lives server-side now that the browser
 /// no longer stores session metadata). CSRF on the mutation;
 /// `(user, session)` binding verified through the scoped repo, so a
 /// foreign session is an indistinguishable 404.
@@ -311,7 +311,7 @@ pub async fn rename_handler(
 }
 
 /// `PATCH /v1/chat/session/{sid}/archive {archived}` — archive or
-/// un-archive a session (the baseline migration, X1). Archiving is a sidebar
+/// un-archive a session (X1). Archiving is a sidebar
 /// grouping only: messages, worktree binding and the
 /// `(user, session)` binding all stay intact, so an archived session
 /// is still reachable via `touch_and_verify` and restorable with
@@ -374,7 +374,7 @@ pub async fn archive_handler(
 }
 
 /// `DELETE /v1/chat/session/{sid}` — delete a session and its
-/// messages (cascade, the baseline migration). CSRF on the mutation; scoped
+/// messages (cascade). CSRF on the mutation; scoped
 /// repo makes a foreign session an indistinguishable 404.
 pub async fn delete_handler(
     axum::extract::State(state): axum::extract::State<crate::ChatSessionsState>,

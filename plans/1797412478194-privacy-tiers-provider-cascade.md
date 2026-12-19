@@ -1,8 +1,8 @@
 # Plan — P1-5 privacy tiers + provider routing (B6)
 
 > Status: proposed 2026-12-16 against HEAD `5a42398`. Backlog ID
-> **P1-5** (consolidated plan §3.5 B6, §5 table). Answers open
-> decision §7-13 (strict default vs opt-in) in §2.4 with a
+> **P1-5** (consolidated plan §3.5 B6, §5 backlog). Answers open
+> decision §7-10 (strict default vs opt-in) in §2.4 with a
 > recommendation — the operator still ratifies.
 >
 > Goal (consolidated §6 invariant, verbatim): *with
@@ -277,19 +277,19 @@ dedicated SSE event (§2.6).
   no Sensitive agents — the coupling is about the task text and the
   parent context, not the subtask's own tools.)
 
-### 2.4 Fail-closed UX + the §7-13 default
+### 2.4 Fail-closed UX + the §7-10 default
 
 - **Strict + sensitive context + no trusted provider** → the round
   fails with a clear, actionable error frame (never a silent remote
   fallback): *"strict privacy mode: this turn carries sensitive tool
   results; add a trusted provider (Settings → Providers) or switch
   the session off strict mode."* The turn does not partially execute.
-- **§7-13 recommendation: default `Open` in v1.** Flipping the
+- **§7-10 recommendation: default `Open` in v1.** Flipping the
   deployment default would break every existing session that carries
   historical sensitive tool rows on upgrade (they would hard-fail
   without a trusted provider). Ship `Open` as the default, document
   `Strict` prominently, and revisit the default once the cascade has
-  proven itself in production (the plan's own §7-13 stays open until
+  proven itself in production (the plan's own §7-10 stays open until
   then).
 
 ### 2.5 What does NOT change
@@ -475,7 +475,7 @@ without e2e is not done).
 
 ## 7. Open decisions (operator)
 
-1. §7-13: default `Open` (recommended for v1 — §2.4) vs `Strict` as
+1. §7-10: default `Open` (recommended for v1 — §2.4) vs `Strict` as
    the deployment default.
 2. The §1.2 Sensitive table: ratify / adjust (the reviewable part).
 3. RFC1918 literals count as trusted (recommended) vs loopback-only

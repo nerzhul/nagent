@@ -1,5 +1,5 @@
 //! `webhooks` — `[webhooks]` section: the inbound webhook receiver
-//! `POST /api/webhooks/{source}` (the baseline migration).
+//! `POST /api/webhooks/{source}`.
 //!
 //! The endpoint is public (no session auth — the provider signature is
 //! the credential), so it carries its own guardrails: HMAC verification

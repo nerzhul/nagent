@@ -1,5 +1,5 @@
 //! `/api/skills*` HTTP surface — per-user skills CRUD (plan
-//! 1796053196518 phase 1, the baseline migration).
+//! 1796053196518 phase 1).
 //!
 //! Routes (all on the auth-protected subtree, CSRF-checked on the
 //! mutating ones):

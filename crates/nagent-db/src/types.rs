@@ -215,7 +215,7 @@ pub struct MemoryMeta {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
-/// Parameters for `Memories::update` (migration 0011 browser edit
+/// Parameters for `Memories::update` (browser edit
 /// path). The caller encrypts `value` / `notes` before constructing
 /// this struct; `subject` / `predicate` / `tags` / `confidence` are
 /// stored verbatim. Provenance (`source_session_id`, `source_kind`)
@@ -251,7 +251,7 @@ pub struct NewMemoryRequest {
     pub source_kind: String,
 }
 
-/// One per-project learned-memory row (the baseline migration). `content_nonce` / `content_ciphertext` are the AES-256-GCM
+/// One per-project learned-memory row. `content_nonce` / `content_ciphertext` are the AES-256-GCM
 /// sealed fact; decryption happens in the `nagent-server`
 /// `ProjectMemorySource` adapter, never here. `project_key` and
 /// `kind` are plaintext so the recall query stays an index scan.
@@ -298,7 +298,7 @@ pub struct NewProjectMemory {
 }
 
 /// Parameters for `ProjectMemories::upsert_automatic_digest`
-/// (migration 0011). The row is always `kind = 'digest'` +
+///. The row is always `kind = 'digest'` +
 /// `origin = 'automatic'`; the partial unique index on
 /// `(user_id, project_key, source_session_id)` makes repeated
 /// refreshes for the same session update the one existing row instead
@@ -314,7 +314,7 @@ pub struct NewAutomaticDigest {
     pub source_session_id: Uuid,
 }
 
-/// Parameters for `ProjectMemories::update` (migration 0011 browser
+/// Parameters for `ProjectMemories::update` (browser
 /// edit path). `project_key` / `source_session_id` are immutable
 /// through the browser API; every browser edit also flips `origin` to
 /// `manual` so a later automatic refresh inserts a fresh row instead
@@ -356,7 +356,7 @@ pub struct ProjectSummary {
     pub latest_created_at: DateTime<Utc>,
 }
 
-/// One reminder row(migration 0002).
+/// One reminder row.
 /// `status` is one of `pending` / `fired` / `cancelled` (validated at
 /// the repository + agent layers, never by a DB CHECK — same posture
 /// as `project_memories.kind`). Timestamps are `TIMESTAMPTZ` on
@@ -482,7 +482,7 @@ pub struct BlueprintRow {
     /// `nagent-blueprints` before it reaches the repository).
     pub graph: String,
     /// JSON array of skill slugs attached as this graph's runbooks
-    /// (migration 0005); `None` or
+    ///; `None` or
     /// `[]` = no runbook attached. Array order is the attachment
     /// order. Validated against the caller's skills at save time; a
     /// deleted skill leaves the reference dangling until the next
@@ -512,10 +512,10 @@ pub struct TaskRow {
     pub name: String,
     pub blueprint_id: Uuid,
     pub params: String,
-    /// Sandbox attached to the task (the baseline migration). Resolved at run time; precedence task > chat session.
+    /// Sandbox attached to the task. Resolved at run time; precedence task > chat session.
     pub sandbox_id: Option<Uuid>,
     /// Gate the HL2 scoped-grant auto-approvals on green CI (plan
-    /// 1797854580000 phase 4, the baseline migration): the runtime withholds
+    /// 1797854580000 phase 4): the runtime withholds
     /// a task's scoped grants while it is set (the head branch is not
     /// human-pushed yet at approval time, so CI cannot be verified —
     /// fail closed). Informational in v1; approvals stay human.
@@ -549,21 +549,21 @@ pub struct BlueprintRunRow {
     pub result: Option<String>,
     pub error: Option<String>,
     /// What started the run: `"manual"` (browser SSE) | `"schedule"` |
-    /// `"webhook"` | `"poll"` (the baseline migration, `poll` added by the P1-4
+    /// `"webhook"` | `"poll"` (`poll` added by the P1-4
     /// monitors).
     pub source: String,
     /// Set when `source = "schedule"`; NULLed when the schedule is
     /// deleted (the run history outlives the schedule).
     pub schedule_id: Option<Uuid>,
-    /// Set when `source = "webhook"` (migration 0007): the triggering
+    /// Set when `source = "webhook"`: the triggering
     /// `webhook_events` row. NULLed when the event is deleted (the run
     /// history outlives the event).
     pub webhook_event_id: Option<Uuid>,
-    /// Sandbox the run executes in (the baseline migration); `None` for runs
+    /// Sandbox the run executes in; `None` for runs
     /// with no sandbox attached.
     pub sandbox_id: Option<Uuid>,
     /// Per-run git worktree path relative to the sandbox root
-    /// (`runs/<run_id>`, the baseline migration);
+    /// (`runs/<run_id>`);
     /// `None` = the run executed directly in the sandbox root.
     pub worktree: Option<String>,
     pub started_at: DateTime<Utc>,
@@ -576,10 +576,10 @@ pub struct NewBlueprintRun {
     pub inputs: String,
     pub source: String,
     pub schedule_id: Option<Uuid>,
-    /// Triggering `webhook_events` row (migration 0007); `None` for
+    /// Triggering `webhook_events` row; `None` for
     /// every source other than `"webhook"`.
     pub webhook_event_id: Option<Uuid>,
-    /// Sandbox the run executes in (the baseline migration); `None` for bare
+    /// Sandbox the run executes in; `None` for bare
     /// runs with no sandbox attached.
     pub sandbox_id: Option<Uuid>,
 }
@@ -595,7 +595,7 @@ pub struct RecentRunRow {
     pub blueprint_id: Uuid,
     pub blueprint: String,
     pub task: Option<String>,
-    /// `"manual"` | `"schedule"` | `"webhook"` (the baseline migration).
+    /// `"manual"` | `"schedule"` | `"webhook"`.
     pub source: String,
     /// `"running"` | `"ok"` | `"failed"`.
     pub status: String,
@@ -630,7 +630,7 @@ pub struct NewMcpServer {
     pub tool_allowlist: String,
 }
 
-/// One row of the `skills` table (the baseline migration): a per-user named bundle of markdown instructions. Plaintext
+/// One row of the `skills` table: a per-user named bundle of markdown instructions. Plaintext
 /// by design — a skill is user-authored content, not a credential
 /// (AGENTS.md §6), so errors and audit rows carry the name only.
 #[derive(Debug, Clone)]
@@ -662,7 +662,7 @@ pub struct NewSkill {
 pub struct ToolPermissionRow {
     pub id: Uuid,
     pub tool_name: String,
-    /// Scoped grant (HL2, migration `0006`): the task this grant
+    /// Scoped grant (HL2): the task this grant
     /// belongs to. `None` = the original permanent per-user grant
     /// ("Toujours autoriser"). A scoped grant auto-approves one tool
     /// for that task's runs only — never a session or permanent
@@ -835,7 +835,7 @@ pub struct PendingApprovalRow {
     /// `"pending"` | `"approved"` | `"denied"`.
     pub status: String,
     pub decided_at: Option<DateTime<Utc>>,
-    /// Who decided the call (migration `0007`, P0-1 / HL2): `None` =
+    /// Who decided the call (P0-1 / HL2): `None` =
     /// the human session decision; `Some("scoped_grant")` = the
     /// runtime auto-approved it on the task's scoped grant. The audit
     /// trail of an autonomous approval.
@@ -850,7 +850,7 @@ pub struct NewPendingApproval {
     pub args_summary: String,
 }
 
-/// One row of the `run_events` table (the baseline migration): a persisted `RunEvent` of one blueprint run, as
+/// One row of the `run_events` table: a persisted `RunEvent` of one blueprint run, as
 /// JSON (`{"event": <name>, ...payload}`). `seq` is the per-run
 /// monotonic sequence the poll endpoint (`?after=<seq>`) reads.
 /// Event bodies inherit the existing output caps + redaction — never
@@ -872,7 +872,7 @@ pub struct NewRunEvent {
     pub event: String,
 }
 
-/// One row of the `run_artifacts` table (the baseline migration): a named run
+/// One row of the `run_artifacts` table: a named run
 /// output (`result.json`, `error.txt`, …). `body` is TEXT in v1 and
 /// capped at insert time by the caller.
 #[derive(Debug, Clone)]
@@ -897,7 +897,7 @@ pub struct NewRunArtifact {
     pub body: String,
 }
 
-/// One row of the `project_maps` table (the baseline migration, plan
+/// One row of the `project_maps` table (plan
 /// 1797854520000 phase 2 H2): the cached detected project map of one
 /// canonical project root (a sandbox clone or subdir). `map` /
 /// `manifests` are JSON; paths are the user's own sandbox paths and
@@ -927,11 +927,10 @@ pub struct NewProjectMap {
 }
 
 /// New row for the `webhook_events` table — one inbound provider
-/// delivery(the baseline migration).
+/// delivery.
 /// The raw payload and the signature are never persisted (AGENTS.md
 /// §6); only the payload hash is stored. `event_summary` is the bounded,
-/// whitelisted JSON excerpt of the structured event facts (migration
-/// 0046) — never free text, never a secret.
+/// whitelisted JSON excerpt of the structured event facts — never free text, never a secret.
 #[derive(Debug, Clone)]
 pub struct NewWebhookEvent {
     pub id: Uuid,
@@ -941,7 +940,7 @@ pub struct NewWebhookEvent {
     pub event_summary: Option<String>,
 }
 
-/// One row of the `webhook_events` table (the baseline migration).
+/// One row of the `webhook_events` table.
 #[derive(Debug, Clone)]
 pub struct WebhookEventRow {
     pub id: Uuid,
@@ -952,20 +951,19 @@ pub struct WebhookEventRow {
     pub payload_sha256: String,
     pub user_id: Option<Uuid>,
     /// `"pending"` | `"processing"` | `"processed"` | `"failed"` |
-    /// `"ignored"` (migration 0007 adds `"processing"` + `"ignored"`).
+    /// `"ignored"` (adds `"processing"` + `"ignored"`).
     pub status: String,
     pub received_at: DateTime<Utc>,
     pub processed_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
-    /// Bounded JSON excerpt of the structured event facts (migration
-    /// 0046); `None` = no excerpt.
+    /// Bounded JSON excerpt of the structured event facts; `None` = no excerpt.
     pub event_summary: Option<String>,
-    /// The run the drain launched for this event (migration 0007);
+    /// The run the drain launched for this event;
     /// `None` until drained.
     pub run_id: Option<Uuid>,
 }
 
-/// One row of the `webhook_bindings` table (migration 0007): the task
+/// One row of the `webhook_bindings` table: the task
 /// a matching inbound delivery launches. A binding names a TASK (never
 /// a bare blueprint), so the task's stored `params` are part of the run
 /// — same shape as [`ScheduleRow`]. `repo` is `owner/repo` or the `*`
@@ -992,7 +990,7 @@ pub struct NewWebhookBinding {
     pub enabled: bool,
 }
 
-/// One row of the `monitors` table (migration 0008): a change-based
+/// One row of the `monitors` table: a change-based
 /// sibling of [`ScheduleRow`]. `cursor` is the persisted JSON state the
 /// supervisor compares against each poll (v1: `{"max_number": N}` for
 /// `github_prs`); `next_check_at` is the supervisor's due-cursor in
@@ -1028,7 +1026,7 @@ pub struct NewMonitor {
     pub next_check_at: DateTime<Utc>,
 }
 
-/// One row of the `specs` table (migration 0009): the lifecycle record of a spec-first-loop document. The
+/// One row of the `specs` table: the lifecycle record of a spec-first-loop document. The
 /// document content lives only in the session worktree
 /// (`.nagent/specs/<id>.md`) — the row never carries section content.
 /// `stage` is the human-gated state machine

@@ -1,5 +1,5 @@
 //! End-to-end tests for the cached project-map routes (plan
-//! 1797854520000 phase 2 H2, the baseline migration):
+//! 1797854520000 phase 2 H2):
 //! `GET /api/sandboxes/{id}/project-map?repo=<dest>` (+ `?path=<rel>`)
 //! and `GET /api/sandboxes/{id}/project-maps`. The fixtures are plain
 //! directories under `<root>/git/<dest>` with a `.git` dir + manifests

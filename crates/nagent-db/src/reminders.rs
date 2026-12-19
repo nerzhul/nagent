@@ -1,4 +1,4 @@
-//! Reminders repository(migration 0002).
+//! Reminders repository.
 //!
 //! Mirrors [`crate::project_memories`] in shape: an engine-agnostic
 //! [`Reminders`] enum that owns the per-engine SQL and a

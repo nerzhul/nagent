@@ -237,7 +237,7 @@ pub struct MessageResponse {
     pub ordinal: i64,
     pub version: i32,
     /// Ordered block timeline (chat turn timeline UI, phase 4,
-    /// migration `0004`): `reasoning` / `text` / `tool` blocks of an
+    ///): `reasoning` / `text` / `tool` blocks of an
     /// assistant turn, in render order. `None` (omitted) for legacy
     /// rows and non-assistant messages — the client synthesises the
     /// pre-blocks render for them.
@@ -415,7 +415,7 @@ pub async fn todos_handler(
 }
 
 /// `GET /v1/chat/session/{sid}/tool-events` — the persisted tool-call
-/// trace for the session (the baseline migration), oldest first. `content_full`
+/// trace for the session, oldest first. `content_full`
 /// is the raw payload shown to the human; `content_llm` is what entered
 /// the model's context. Same `(user, session)` binding check as
 /// `list_handler`.

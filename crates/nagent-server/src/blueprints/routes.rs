@@ -1387,7 +1387,7 @@ pub struct RunDiffQuery {
 
 /// `GET /api/blueprints/{name}/runs/{run_id}/diff?repo=<dest>&base=<ref>&format=json|patch`
 /// — read-only diff of the repo the run worked in. The run's sandbox comes from
-/// `blueprint_runs.sandbox_id` (the baseline migration); cross-user → 404.
+/// `blueprint_runs.sandbox_id`; cross-user → 404.
 pub async fn run_diff_handler(
     State(state): State<Arc<AppState>>,
     AxumExtension(user): AxumExtension<AuthUser>,
@@ -1650,7 +1650,7 @@ pub struct TaskBody {
     #[serde(default)]
     pub sandbox: Option<String>,
     /// Gate the HL2 scoped-grant auto-approvals on green CI (plan
-    /// 1797854580000 phase 4, the baseline migration). Informational on the
+    /// 1797854580000 phase 4). Informational on the
     /// run in v1; approvals stay human.
     #[serde(default)]
     pub require_green_ci: Option<bool>,

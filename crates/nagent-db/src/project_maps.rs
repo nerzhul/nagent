@@ -1,4 +1,4 @@
-//! Per-user cached project maps (the baseline migration). One row per `(user_id, canonical project_root)`;
+//! Per-user cached project maps. One row per `(user_id, canonical project_root)`;
 //! every access is `for_user`-scoped so another user's root is
 //! indistinguishable from a missing one. The JSON bodies carry only
 //! the user's own sandbox paths and detected commands — never a

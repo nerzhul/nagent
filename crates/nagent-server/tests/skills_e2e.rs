@@ -1,5 +1,5 @@
 //! End-to-end test for the per-user skills CRUD routes (plan
-//! 1796053196518 phase 1, the baseline migration): `GET/POST /api/skills`,
+//! 1796053196518 phase 1): `GET/POST /api/skills`,
 //! `PUT/DELETE /api/skills/{name}` — auth gating, CSRF enforcement on
 //! the mutating verbs, CRUD, duplicate-name 409, slug / cap 400s,
 //! and cross-user isolation (404, never a leak).

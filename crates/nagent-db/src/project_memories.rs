@@ -16,7 +16,7 @@
 //! `WHERE user_id = ? AND project_key = ?` index scan without
 //! per-row decryption.
 //!
-//! Since migration 0011 (PM2 session digests + X5 memory browser) the
+//! Since (PM2 session digests + X5 memory browser) the
 //! repository also owns:
 //!
 //! - `upsert_automatic_digest` — the ONE refreshable automatic digest
@@ -47,10 +47,10 @@ use crate::types::{
 /// this size and returns the caller's `limit` on top.
 pub const RECALL_HARD_LIMIT: usize = 200;
 
-/// Hard cap on one browser metadata page (migration 0011, X5).
+/// Hard cap on one browser metadata page (X5).
 pub const META_PAGE_HARD_LIMIT: usize = 200;
 
-/// Hard cap on the server-side search candidate set (migration 0011,
+/// Hard cap on the server-side search candidate set (
 /// X5): the browser search decrypts at most this many rows per query.
 pub const SEARCH_CANDIDATE_HARD_LIMIT: usize = 256;
 
@@ -91,7 +91,7 @@ impl ProjectMemories {
     }
 
     /// Insert or refresh the ONE automatic session digest of
-    /// `(user, project, source_session)` (migration 0011, PM2). The
+    /// `(user, project, source_session)` (PM2). The
     /// partial unique index on
     /// `(user_id, project_key, source_session_id)` — restricted to
     /// `kind = 'digest' AND origin = 'automatic'` — makes repeated
@@ -217,7 +217,7 @@ impl ProjectMemories {
     }
 
     /// Edit one project memory with an optimistic revision check
-    /// (migration 0011). `project_key` / `source_session_id` are
+    ///. `project_key` / `source_session_id` are
     /// immutable; every browser edit flips `origin` to `manual` (so a
     /// later automatic digest refresh inserts a fresh row instead of
     /// overwriting the curated edit) and stamps `updated_at`. A stale
@@ -237,7 +237,7 @@ impl ProjectMemories {
         }
     }
 
-    /// Metadata-only list for the X5 browser (migration 0011):
+    /// Metadata-only list for the X5 browser:
     /// optionally filtered by `project_key` and `kind`, paginated
     /// deterministically (`created_at DESC, id DESC`). No ciphertext.
     pub async fn list_meta(
@@ -468,8 +468,7 @@ pub(crate) mod sqlite {
     };
 
     /// The full row projection shared by every full-row query: the
-    /// schema columns plus the opaque revision token (migration
-    /// 0050). Kept as a const so the `format!`-built queries below
+    /// schema columns plus the opaque revision token. Kept as a const so the `format!`-built queries below
     /// stay readable.
     const PROJECTION: &str = "id, project_key, kind, origin, \
          content_nonce, content_ciphertext, \
@@ -519,7 +518,7 @@ pub(crate) mod sqlite {
             let id = Uuid::new_v4();
             let now = now_stamp();
             // The conflict target + WHERE mirror the partial unique
-            // index from migration 0011 exactly — sqlite only matches
+            // index from exactly — sqlite only matches
             // a partial-index upsert when the predicate is repeated
             // here. `id` / `created_at` are deliberately absent from
             // the DO UPDATE set: a refresh keeps the row's identity.
@@ -1044,8 +1043,8 @@ pub(crate) mod postgres {
             req: NewAutomaticDigest,
         ) -> Result<Uuid, Error> {
             let id = Uuid::new_v4();
-            // The conflict target + index predicate mirror migration
-            // 0050's partial unique index exactly — postgres only
+            // The conflict target + index predicate mirror the partial
+            // unique index exactly — postgres only
             // matches a partial-index upsert when the predicate is
             // repeated here. `id` / `created_at` are deliberately
             // absent from the DO UPDATE set: a refresh keeps the row's

@@ -7,7 +7,7 @@
 //! configured `[sandboxes].allowed_commands` is flagged `not_allowed`
 //! in the map and never silently runnable (fail-closed).
 //!
-//! Maps are cached in the `project_maps` table (the baseline migration)
+//! Maps are cached in the `project_maps` table
 //! keyed by `(user_id, canonical project_root)`; freshness is
 //! decided by re-fingerprinting the stored manifests (sha256 + mtime)
 //! plus a TTL. Paths in the map are the user's own sandbox paths —

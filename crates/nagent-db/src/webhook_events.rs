@@ -1,12 +1,11 @@
-//! Inbound webhook delivery log(the baseline migration).
+//! Inbound webhook delivery log.
 //!
 //! `POST /api/webhooks/{source}` is enqueue-only in v1: the handler
 //! verifies the provider signature, dedupes on `(source, delivery_id)`
 //! via [`WebhookEvents::insert_if_absent`], maps the payload's repo to
 //! the owning user and persists one row with `status = 'pending'` —
 //! the row IS the queue. A later worker drains pending rows into
-//! headless runs (`blueprint_runs.source = 'webhook'`, migration
-//! 0023).
+//! headless runs (`blueprint_runs.source = 'webhook'`).
 //!
 //! Rows never carry the raw payload, the signature, or any secret
 //! (AGENTS.md §6): only `payload_sha256`, the event name, the repo
@@ -197,7 +196,7 @@ impl WebhookEvents {
         }
     }
 
-    /// The event a run was triggered by (migration 0007): the reverse
+    /// The event a run was triggered by: the reverse
     /// of `mark_processed`, for the run view / audit link.
     pub async fn get_by_run(&self, run_id: Uuid) -> Result<Option<WebhookEventRow>, Error> {
         match self {

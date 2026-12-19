@@ -45,8 +45,7 @@ pub struct MessageRecord {
     /// (`delta.reasoning` in the upstream SSE). `None` for user /
     /// system rows and for assistant turns with no reasoning.
     pub reasoning: Option<String>,
-    /// Assistant `tool_calls` of a tool-carrying round (L7, migration
-    /// `0039`), serialized in the OpenAI wire shape
+    /// Assistant `tool_calls` of a tool-carrying round (L7), serialized in the OpenAI wire shape
     /// (`[{"id":…,"type":"function","function":{"name":…,"arguments":…}}]`).
     /// `None` for user / system rows and for assistant turns that called
     /// no tool. Persisted next to the `chat_tool_events` results so the
@@ -99,7 +98,7 @@ pub struct NewMessage {
     /// Optional reasoning trace (assistant turns from
     /// reasoning-capable models). Ignored for `role = "user"`.
     pub reasoning: Option<String>,
-    /// Optional assistant `tool_calls` (L7, the baseline migration), serialized
+    /// Optional assistant `tool_calls` (L7), serialized
     /// in the OpenAI wire shape. Set by the tool loop on each
     /// tool-carrying round; `None` for plain user / final-assistant rows.
     pub tool_calls: Option<String>,
@@ -1111,7 +1110,7 @@ mod tests {
         seed_user(&db, user).await;
         db.admin().chat_sessions.bind(session, user).await.unwrap();
         let messages = db.for_user(user).chat_messages();
-        // (the baseline migration): the assistant tool_calls round-trip
+        //: the assistant tool_calls round-trip
         // verbatim so a server-side rebuild can replay them losslessly.
         let tool_calls = r#"[{"id":"call_1","type":"function","function":{"name":"local_write_file","arguments":"{\"path\":\"a.rs\"}"}}]"#
             .to_string();

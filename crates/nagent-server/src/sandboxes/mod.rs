@@ -1,5 +1,5 @@
 //! `sandboxes/` — per-user filesystem dev sandboxes (plan
-//! 1796759253278, the baseline migration).
+//! 1796759253278).
 //!
 //! Each authenticated user can create named sandboxes; the on-disk
 //! root is `<base_dir>/<user_id>/<sandbox_id>` under the
@@ -225,8 +225,8 @@ pub async fn delete_sandbox(
         .map_err(|e| SandboxError::Io(format!("delete join error: {e}")))?
         .map_err(|e| SandboxError::Io(format!("cannot remove sandbox directory: {e}")))?;
     scoped.delete(id).await.map_err(SandboxError::from)?;
-    // Cached project maps of every clone under this root (migration
-    // 0033) — prefix sweep so the rows do not outlive the directory.
+    // Cached project maps of every clone under this root — prefix sweep
+    // so the rows do not outlive the directory.
     let prefix = format!("{}/", canonical.to_string_lossy());
     state
         .store
@@ -329,8 +329,7 @@ pub struct ResolvedSandbox {
     pub root: PathBuf,
     pub write: bool,
     pub exec_: bool,
-    /// Per-sandbox opt-out for the project-rules injection (migration
-    /// 0036).
+    /// Per-sandbox opt-out for the project-rules injection.
     pub rules_opt_out: bool,
 }
 

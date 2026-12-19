@@ -212,7 +212,7 @@ pub(super) async fn resolve_sandbox(
                 // project rules — each clone's
                 // `AGENTS.md`, fenced, injected as its own ephemeral
                 // block. Per-sandbox opt-out lives on the row
-                // (the baseline migration).
+                //.
                 let rules_opt_out = match auth.store.for_user(user.id).sandboxes().get(sid).await {
                     Ok(Some(row)) => row.rules_opt_out,
                     _ => false,

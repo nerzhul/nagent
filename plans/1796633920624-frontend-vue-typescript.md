@@ -1,7 +1,7 @@
 # Frontend: author the Vue UI in TypeScript (Deno-only toolchain, no node/npm)
 
-> **Superseded** by `.kilo/plans/1797281405596-consolidated-global-plan.md`
-> §4.2 (2026-12-14) — purpose, constraints, phases 0–3, exclusions and
+> **Superseded** by `plans/1797281405596-consolidated-global-plan.md`
+> §4.1 — purpose, constraints, phases 0–3, exclusions and
 > open decisions live there. This annex retains the design detail not
 > carried into the consolidated plan: target layout, binary
 > prerequisites, and the code-volume/testing analysis. The full original

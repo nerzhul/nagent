@@ -1,4 +1,4 @@
-//! Per-user tasks repository(the baseline migration).
+//! Per-user tasks repository.
 //!
 //! A task is a named reference to one blueprint plus the stored values
 //! (`params`, JSON `{node_id: {field: value}}`) for the blueprint's

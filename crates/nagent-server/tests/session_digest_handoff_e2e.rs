@@ -266,7 +266,7 @@ async fn seed_digest(h: &Harness, source_sid: Uuid) {
         .expect("upsert digest");
 }
 
-/// Enable the user memory opt-in (the baseline migration defaults it off).
+/// Enable the user memory opt-in (defaults it off).
 async fn enable_memory(h: &Harness, enabled: bool) {
     h.store
         .for_user(h.user)
@@ -393,7 +393,7 @@ async fn empty_session_receives_the_latest_other_session_digest() {
 #[tokio::test]
 async fn memory_opt_out_gates_the_handoff_injection() {
     let h = boot("handoff-off").await;
-    // Memory stays OFF (the baseline migration default).
+    // Memory stays OFF (default).
     let sandbox = make_sandbox(&h).await;
     let source = bind_empty_session(&h, sandbox).await;
     seed_message(&h, source).await;

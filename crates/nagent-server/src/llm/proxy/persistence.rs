@@ -4,8 +4,8 @@
 //! Three responsibilities, all DB-facing and session-bound:
 //!
 //! - [`chat_store_handles`] — the scoped `(user, session)` handles for
-//!   `chat_messages` / `chat_tool_events` / `chat_compactions`
-//!   (migration `0003`), `None` on the `auth.enabled = false` trust
+//!   `chat_messages` / `chat_tool_events` / `chat_compactions`,
+//!   `None` on the `auth.enabled = false` trust
 //!   boundary.
 //! - [`persist_turn_user_message`] — upsert the turn's user message
 //!   (from the ORIGINAL client body, before the permission intercept
@@ -66,7 +66,7 @@ pub(super) fn chat_store_handles(app: &AppState, user_id: Uuid) -> ChatStoreHand
         None
     };
     // scoped compaction-summary store
-    // (migration 0003). The rebuild below reads it to start from the
+    //. The rebuild below reads it to start from the
     // persisted summary; the pre-send gate and the tool loop's
     // compaction funnels write it after every summary.
     let chat_compactions = if user_id != uuid::Uuid::nil() {
@@ -77,7 +77,7 @@ pub(super) fn chat_store_handles(app: &AppState, user_id: Uuid) -> ChatStoreHand
         None
     };
     // Chat turn timeline UI phase 4: scoped turn-timeline blocks
-    // (migration 0004). The tool loop writes the ordered block
+    //. The tool loop writes the ordered block
     // sequence of every persisted assistant turn here.
     let chat_blocks = if user_id != uuid::Uuid::nil() {
         app.chat_messages
@@ -203,7 +203,7 @@ pub(super) async fn rebuild_conversation_in_body(
     // replaced by the lossless store replay.
     //
     // when the session carries a
-    // persisted compaction row (migration `0003`), the rebuild starts
+    // persisted compaction row, the rebuild starts
     // from the summary — the rows it covers are skipped instead of
     // replayed, so a long session's per-turn summarize cost stops
     // growing with its length. The UI keeps the full history; only the

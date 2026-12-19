@@ -1,6 +1,6 @@
 //! `chat_tool_events` repository.
 //!
-//! Per-session tool-call trace (the baseline migration). The tool loop
+//! Per-session tool-call trace. The tool loop
 //! persists every dispatched tool result here so the chat UI can
 //! re-render the full live flow after a reload, while the LLM only
 //! ever receives `content_llm` (the summarized variant). Ownership
@@ -35,7 +35,7 @@ pub struct ToolEventRecord {
     /// Wall-clock time spent inside `Agent::invoke`; `None` when the call
     /// never ran (denied, blocked, unknown tool).
     pub duration_ms: Option<i64>,
-    /// N5 dropped-sibling marker (the baseline migration): `None` for a call
+    /// N5 dropped-sibling marker: `None` for a call
     /// that ran or was refused through the ordinary path, `"dropped"`
     /// for a sibling tool_call never dispatched because an earlier call
     /// in the same round paused for approval.
