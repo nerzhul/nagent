@@ -26,6 +26,7 @@
   --chip-txt: #1d4ed8;
   --chip-md: #047857;
   --chip-log: #6b7280;
+  --chip-img: #7c3aed;
   --bp-grid: #2a2f3a;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
@@ -64,6 +65,7 @@
   --chip-txt: #1d4ed8;
   --chip-md: #047857;
   --chip-log: #6b7280;
+  --chip-img: #7c3aed;
   --bp-grid: #d8d4cc;
 }
 
@@ -3977,6 +3979,16 @@ select, input[type="checkbox"] {
 .chat-attach-chip-mime--txt { background: var(--chip-txt); }
 .chat-attach-chip-mime--md  { background: var(--chip-md); }
 .chat-attach-chip-mime--log { background: var(--chip-log); }
+.chat-attach-chip-mime--img { background: var(--chip-img); }
+
+.chat-attach-chip-thumb {
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 4px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+}
 
 .chat-attach-chip-name { color: var(--fg); }
 .chat-attach-chip-meta {

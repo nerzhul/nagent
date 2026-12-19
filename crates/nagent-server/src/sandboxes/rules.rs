@@ -5,7 +5,7 @@
 //! into the ephemeral prompt block as fenced untrusted input, so the
 //! model follows the project's own rules instead of inventing
 //! conventions. Per-sandbox opt-out lives in
-//! `sandboxes.rules_opt_out` (migration 0036).
+//! `sandboxes.rules_opt_out` (the baseline migration).
 //!
 //! Operator decision 2026-12-14: **`AGENTS.md` only** — `CLAUDE.md`
 //! and `.kilo/rules` are not read (this project is not Kilo Code and

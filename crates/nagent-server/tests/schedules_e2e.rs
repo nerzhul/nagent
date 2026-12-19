@@ -1,4 +1,4 @@
-//! End-to-end tests for the scheduler surface(migration 0023): `GET /api/schedules`,
+//! End-to-end tests for the scheduler surface(the baseline migration): `GET /api/schedules`,
 //! `GET/PUT/DELETE /api/tasks/{name}/schedule`,
 //! `POST /api/tasks/{name}/schedule/run-now`, and the boot supervisor's
 //! `tick_once` claiming a due schedule into a headless

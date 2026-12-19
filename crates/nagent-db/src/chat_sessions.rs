@@ -168,7 +168,7 @@ impl ChatSessions {
         }
     }
 
-    /// Sandbox attached to the session (migration 0025). `None` = no active sandbox.
+    /// Sandbox attached to the session (the baseline migration). `None` = no active sandbox.
     pub async fn get_sandbox(
         &self,
         session_id: Uuid,
@@ -192,7 +192,7 @@ impl ChatSessions {
         }
     }
 
-    /// Chat-session worktree binding (migration 0035): raw JSON text or `None`. Scoped by
+    /// Chat-session worktree binding (the baseline migration): raw JSON text or `None`. Scoped by
     /// `user_id` — a foreign session reads as `None`.
     pub async fn get_worktree(
         &self,
@@ -220,7 +220,7 @@ impl ChatSessions {
         }
     }
 
-    /// Rename a session (migration 0028). Returns the row count so
+    /// Rename a session (the baseline migration). Returns the row count so
     /// the caller can map 0 to a 404 (foreign or missing session —
     /// indistinguishable).
     pub async fn set_title(
@@ -265,7 +265,7 @@ impl ChatSessions {
     }
 
     /// The user's sessions with optional title filter and archive
-    /// filter (migration 0040, X1). `q` is matched case-insensitively
+    /// filter (the baseline migration, X1). `q` is matched case-insensitively
     /// against the title (`LIKE %q%` with `%`/`_` escaped by the
     /// engines); `include_archived = false` drops archived sessions.
     /// Most recently active first, capped at `limit`.
@@ -352,7 +352,7 @@ impl ScopedChatSessions {
         self.inner.set_sandbox(id, self.user_id, sandbox_id).await
     }
 
-    /// Chat-session worktree binding (migration 0035), raw JSON text
+    /// Chat-session worktree binding (the baseline migration), raw JSON text
     /// or `None`.
     pub async fn get_worktree(&self, session_id: &str) -> Result<Option<String>, ChatSessionError> {
         let id = Uuid::parse_str(session_id).map_err(|_| ChatSessionError::NotFound)?;

@@ -1169,7 +1169,7 @@ pub(crate) async fn run_permission_intercept(
             )));
             splice_tool_result(new_messages, &tool_call_id, None, json!(deny_msg));
             ensure_servable_tail(new_messages);
-            // Persist the denial as a tool-event row (migration 0032).
+            // Persist the denial as a tool-event row (the baseline migration).
             // The splice above only touches the wire body of the
             // resumed turn; without a persisted row the L7 store
             // rebuild leaves the denied `tool_call` dangling — no

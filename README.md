@@ -618,12 +618,15 @@ in with a passkey later (and vice versa) — the `provider` column on
 
 `auth.db.backend` chooses the storage engine **at runtime** — the
 same binary compiles both, the operator picks at boot. The
-`sqlx::migrate!` macro applies the embedded `crates/nagent-server/src/db/migrations/0001_init.sql`
-on first start (idempotent; sqlx tracks applied versions in its
-own `_sqlx_migrations` table). The migration files were relocated
-under `src/db/migrations/` as part of plan 5.D so every domain
-table is owned by exactly one migration, indexed next to the
-per-domain repository it belongs to.
+`sqlx::migrate!` macro embeds the per-engine migration directories
+(`crates/nagent-db/src/migrations/sqlite/` and `…/postgres/`) and
+applies them on first start (idempotent; sqlx tracks applied versions
+in its own `_sqlx_migrations` table). The migration set is squashed
+periodically (plan 1797500000001 C1): `0001_baseline` carries the
+full schema as of the squash point, followed by the incremental
+migrations (`0002`+). Databases migrated with the pre-squash fileset
+are reconciled by the compatibility shim in
+`crates/nagent-db/src/migrate.rs` before the migrator runs.
 
 | Backend    | Connection URL example                                            | Notes |
 | ---------- | ----------------------------------------------------------------- | ----- |
@@ -823,7 +826,7 @@ round-trip.
 
 #### Schema
 
-The `0002_credentials.sql` migration adds:
+The baseline migration adds:
 
 - `auth_events.target_service TEXT` — backfilled as `NULL` for
   pre-migration rows. Never carries a secret value.
@@ -1285,6 +1288,16 @@ through the `read_document` tool — the prompt includes the list
 of available documents by name + size, and the model calls the
 tool when it needs a specific file's text.
 
+Images (`.png`, `.jpg`/`.jpeg`, `.webp`, `.gif` — configurable via
+`allowed_image_types`) take the **multimodal** path (X14): they are
+stored without text extraction, and the composer inserts an
+`[image:<id>]` marker into the outgoing message. The LLM proxy
+resolves the marker against the session's document store and
+forwards the image to the provider as an `image_url` content part —
+vision-capable models see the picture directly (no `read_document`
+round-trip). Image uploads are capped by `max_image_bytes` (default
+10 MiB) on top of the generic `max_file_size_bytes`.
+
 ### Cargo feature
 
 ```sh
@@ -1309,6 +1322,8 @@ max_docs_per_session = 50
 pdf_extract_timeout_secs = 30
 purge_interval_hours = 24              # 0 disables the periodic task
 default_ttl_days = 30                  # rows + files older than this are purged
+max_image_bytes = 10_485_760           # X14: per-image cap on top of max_file_size_bytes
+allowed_image_types = ["image/png", "image/jpeg", "image/webp", "image/gif"]  # X14 multimodal allow-list
 ```
 
 Equivalent env vars (env always wins over TOML):
@@ -1325,6 +1340,8 @@ Equivalent env vars (env always wins over TOML):
 | `pdf_extract_timeout_secs` | `DOCS_PDF_TIMEOUT_SECS`     |
 | `purge_interval_hours` | `DOCS_PURGE_INTERVAL_H`         |
 | `default_ttl_days`     | `DOCS_TTL_DAYS`                 |
+| `max_image_bytes`      | `DOCS_MAX_IMAGE_BYTES`          |
+| `allowed_image_types`  | `DOCS_ALLOWED_IMAGE_TYPES` (comma-separated) |
 
 `documents.enabled = true` requires `auth.enabled = true` (the
 table lives in the auth DB). The server refuses to boot when the

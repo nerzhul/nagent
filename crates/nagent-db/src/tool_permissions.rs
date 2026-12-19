@@ -1,4 +1,4 @@
-//! Per-user tool permission grants repository(migration 0046).
+//! Per-user tool permission grants repository(migration 0007).
 //!
 //! Mirrors [`crate::mcp_servers`] in shape: an engine-agnostic
 //! [`ToolPermissions`] enum that owns the per-engine SQL, and a
@@ -33,7 +33,7 @@ use crate::error::Error;
 use crate::pool::AnyPool;
 use crate::types::ToolPermissionRow;
 
-/// Scoped-grant argument matching (HL2, migration `0046`): `None`
+/// Scoped-grant argument matching (HL2, migration `0007`): `None`
 /// matches any args; `Some("key=value")` matches when the call's
 /// string arg `key` equals `value` exactly. A pattern that is not
 /// `key=value` matches nothing — scoped grants are security-relevant,

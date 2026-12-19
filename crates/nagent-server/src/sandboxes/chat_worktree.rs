@@ -8,7 +8,7 @@
 //! `<root>/git/<dest>`. One worktree per chat session in v1 — the
 //! session picks one `dest` at create time and keeps it (re-create
 //! after removal). The binding lives in `chat_sessions.worktree`
-//! (migration 0035) as JSON `{"dest": …, "name": …}`.
+//! (the baseline migration) as JSON `{"dest": …, "name": …}`.
 //!
 //! Every git call goes through [`worktree::git_wt`]-shaped scrubbed
 //! spawns (local verbs only, hermetic env, never pushed — AGENTS.md
@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use super::{SandboxesState, clone, diff, worktree};
 
-/// The persisted `chat_sessions.worktree` binding (migration 0035).
+/// The persisted `chat_sessions.worktree` binding (the baseline migration).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatWorktreeBinding {
     /// Repo clone directory under `<root>/git/`.

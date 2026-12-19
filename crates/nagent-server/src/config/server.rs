@@ -97,7 +97,7 @@ pub struct Config {
     /// controls whether the consolidation supervisor is spawned.
     pub consolidation: ConsolidationConfig,
     /// Inbound webhook receiver `POST /api/webhooks/{source}` (plan
-    /// 1796658886857 Axis 3 §3.4 item 1, migration 0024). Master switch,
+    /// 1796658886857 Axis 3 §3.4 item 1, the baseline migration). Master switch,
     /// body cap and the per-source HMAC secrets. The route is mounted
     /// only when `webhooks.enabled` AND the auth DB is reachable (the
     /// repo → owner mapping reads the per-user vault).
@@ -128,7 +128,7 @@ pub struct Config {
     /// is missing or its `shared_secret` is too short.
     pub voice: VoiceConfig,
     /// `[sandboxes]` — per-user filesystem dev sandboxes (plan
-    /// 1796759253278, migration 0025). Controls whether the
+    /// 1796759253278, the baseline migration). Controls whether the
     /// `/api/sandboxes*` routes are mounted, the Sandboxes tab /
     /// composer pill show up (`/api/features`), and whether the
     /// `local_*` tools accept a per-request sandbox root. Boot fails
@@ -136,7 +136,7 @@ pub struct Config {
     /// in `SandboxesConfig::from_env_with_toml`).
     pub sandboxes: SandboxesConfig,
     /// `[reminders]` — the L1 reminders + timers + activity-center
-    /// subsystem(migration 0041). Master
+    /// subsystem(migration 0002). Master
     /// switch + supervisor / cap knobs; controls whether the
     /// `/api/reminders*`, `/api/timers*` and `/api/events` routes are
     /// mounted, whether the boot supervisor is spawned, and whether

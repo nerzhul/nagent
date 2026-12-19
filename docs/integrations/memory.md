@@ -144,7 +144,7 @@ body):
 3. **Manual** — `POST /v1/chat/session/{sid}/digest` always refreshes.
 
 The automatic digest is guarded by a partial unique index
-(migration `0050`) on
+(migration `0011`) on
 `(user_id, project_key, source_session_id) WHERE kind = 'digest' AND
 origin = 'automatic'` — concurrent refreshes collapse to one row on
 both engines. Editing an automatic digest flips its `origin` to
@@ -244,9 +244,9 @@ Where the per-user memory above stores facts about the **user**, the
 per-project memory stores what the agent **learned about a cloned
 project** — build quirks, failing tests, decisions — so every dev
 session (and every W1 worktree) does not re-discover them. It is the
-complement of `project_maps` (migration `0033`): project_maps answers
+complement of `project_maps` (the baseline migration): project_maps answers
 "what **is** this repo" (detected, path-keyed, swept on sandbox
-deletion); `project_memories` (migration `0037`) answers "what have
+deletion); `project_memories` (the baseline migration) answers "what have
 **we learned** about it" (remembered, URL-keyed, outlives the
 sandbox).
 

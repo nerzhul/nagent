@@ -23,7 +23,7 @@ sharing, no operator-level directory and no remote import.
 
 ## Storage (phase 1, shipped)
 
-Migration `0026_skills.{up,down}.sql` creates the `skills` table:
+The baseline migration creates the `skills` table:
 
 ```
 id TEXT PK, user_id TEXT REFERENCES users(id) ON DELETE CASCADE,

@@ -1,7 +1,7 @@
 # Per-user dev sandboxes (`[sandboxes]`)
 
-Per-user filesystem **dev sandboxes** (plan 1796759253278, migration
-`0025_sandboxes`). Each authenticated user can create named sandboxes
+Per-user filesystem **dev sandboxes** (plan 1796759253278, the baseline
+migration). Each authenticated user can create named sandboxes
 from the **Sandboxes** tab; the on-disk root lives under the
 operator-configured `base_dir` as `<base_dir>/<user_id>/<sandbox_id>`.
 A sandbox can be attached to a **chat session** (the sandbox icon
@@ -225,7 +225,7 @@ delete additionally require the effective **write** capability):
 A blueprint run whose sandbox holds git clones executes in a per-run
 worktree `<sandbox_root>/runs/<run_id>` on a local branch
 `nagent/run-<run_id>` (recorded in `blueprint_runs.worktree`,
-migration `0029`; the run JSON exposes `worktree` + `isolated`). The
+the baseline migration; the run JSON exposes `worktree` + `isolated`). The
 run diff endpoint reads the diff inside that worktree. Worktree
 add/remove are server-side **local** git calls only (scrubbed hermetic
 env, no remote verb, no credential, AGENTS.md §6), every path is
@@ -286,7 +286,7 @@ A chat session with an attached sandbox can own a dedicated git
 worktree `<sandbox_root>/worktrees/<session_id>` on the local branch
 `nagent/chat-<session_id>`, created from one clone under
 `<root>/git/<dest>`. The binding lives in `chat_sessions.worktree`
-(migration `0035`, JSON `{"dest": …, "name": …}`) and is exposed on
+(the baseline migration, JSON `{"dest": …, "name": …}`) and is exposed on
 the session list (`GET /v1/chat/sessions` → `worktree` field). The
 LLM creates / lists / removes it through the `local_git_worktree`
 tool (or the user through the Sandboxes tab); the `local_*` file
@@ -348,7 +348,7 @@ fenced `<untrusted_input source="project rules (AGENTS.md) of repo
 overrides win. Operator decision 2026-12-14: **`AGENTS.md` only** —
 `CLAUDE.md` and `.kilo/rules` are not read (this project is not Kilo
 Code and the Claude convention is out of scope). Per-sandbox opt-out:
-`sandboxes.rules_opt_out` (migration `0036`, INTEGER 0/1), toggled by
+`sandboxes.rules_opt_out` (the baseline migration, INTEGER 0/1), toggled by
 `PATCH /api/sandboxes/:id {rules_opt_out}` and the Sandboxes tab
 checkbox. Clones without the file contribute nothing; the block is
 never persisted.
@@ -400,7 +400,7 @@ map**: ecosystem + suggested build/test/lint/fmt/check commands,
 derived from its root manifests (`Cargo.toml`, `package.json`,
 `go.mod`, `pyproject.toml`/`requirements.txt`, `Makefile` fallback;
 Rust monorepos also list their `workspace.members`). Maps are cached
-in the `project_maps` table (migration `0033`), keyed by
+in the `project_maps` table (the baseline migration), keyed by
 `(user_id, canonical project root)`, invalidated when a manifest's
 SHA-256 changes or after a 24 h TTL, and swept when the sandbox is
 deleted.

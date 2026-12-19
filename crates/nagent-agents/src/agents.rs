@@ -2230,6 +2230,10 @@ pub static AGENT_DESCRIPTORS: &[AgentDescriptor] = &[
     github::list_org_repos::ListOrgReposAgent::DESCRIPTOR,
     #[cfg(feature = "github-agent")]
     github::get_commit::GetCommitAgent::DESCRIPTOR,
+    // HL12: the PR review bundle — one call returning the detail +
+    // diff + files plus a `review_prompt` for the LLM.
+    #[cfg(feature = "github-agent")]
+    github::review_pr::ReviewPrAgent::DESCRIPTOR,
     // CI observability (read-only,
     // `actions:read` scope) so the dev loop can read its own CI
     // failures.

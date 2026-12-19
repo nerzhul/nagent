@@ -312,7 +312,7 @@ fn inject_todo_block_after_head(body: &mut Value, block: &str) {
 /// the writer is `None` under the operator kill switch, and the
 /// per-user `memory_enabled` opt-in is re-checked inside
 /// `persist_compaction` at write time (a missing preferences row
-/// reads as off, the migration 0009 default).
+/// reads as off, the baseline migration default).
 fn compaction_digest_hooks<'a>(
     project_key: Option<&'a str>,
     writer: Option<&'a Arc<dyn crate::session_digests::SessionDigestWriter>>,
@@ -335,7 +335,7 @@ fn compaction_digest_hooks<'a>(
 
 /// One tool outcome awaiting persistence. `content_full` is what streamed
 /// to the UI, `content_llm` is what entered the prompt. `decision` is
-/// the N5 dropped-sibling marker (migration `0038`): `None` for a call
+/// the N5 dropped-sibling marker (the baseline migration): `None` for a call
 /// that ran or was refused normally, `Some("dropped")` for a sibling
 /// never dispatched because an earlier call in the round paused.
 struct ToolEventDraft<'a> {
@@ -349,7 +349,7 @@ struct ToolEventDraft<'a> {
 }
 
 /// Best-effort persistence of one tool result into `chat_tool_events`
-/// (migration `0032`). Failures are logged, never fail the turn; without
+/// (the baseline migration). Failures are logged, never fail the turn; without
 /// a bound session the event is dropped (the UI still saw it live over
 /// SSE).
 async fn persist_tool_event(
@@ -569,7 +569,7 @@ pub(crate) struct ToolLoopCtx {
     pub chat_messages: Option<nagent_db::chat_messages::ScopedChatMessages>,
     /// Scoped chat-tool-events writer for the persisted tool trace.
     pub chat_tool_events: Option<nagent_db::chat_tool_events::ScopedChatToolEvents>,
-    /// Scoped compaction-summary store (migration 0042). Every compaction funnel persists its raw
+    /// Scoped compaction-summary store (migration 0003). Every compaction funnel persists its raw
     /// summary + covered-through marker here so the next turn's
     /// rebuild starts from the summary instead of re-summarizing the
     /// ever-growing older set from raw. `None` when no auth DB is
@@ -577,7 +577,7 @@ pub(crate) struct ToolLoopCtx {
     /// behaviour).
     pub chat_compactions: Option<nagent_db::chat_compactions::ScopedChatCompactions>,
     /// Scoped turn-timeline blocks (chat turn timeline UI, phase 4,
-    /// migration `0043`). The loop writes the ordered
+    /// migration `0004`). The loop writes the ordered
     /// `reasoning` / `text` / `tool` sequence of the final assistant
     /// message after persisting it, so a reload renders the
     /// inter-tool narration exactly as the live stream showed it.
@@ -1191,7 +1191,7 @@ pub(crate) async fn run_tool_loop(ctx: ToolLoopCtx) {
                 body["messages"] = Value::Array(rewritten);
                 compactions_this_turn += 1;
                 // persist the raw
-                // summary + covered-through marker (migration 0042) so
+                // summary + covered-through marker (migration 0003) so
                 // the next turn's rebuild starts from the summary —
                 // the per-turn summarize cost stops growing with the
                 // session length. Best effort: a failure leaves the

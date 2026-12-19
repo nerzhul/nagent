@@ -14,7 +14,7 @@ model, validation, topological execution, `{{port}}` template rendering
 behind the `Runtime` trait); only `nagent-server` depends on it. The
 HTTP + persistence layer lives in `crates/nagent-server/src/blueprints/`
 (see `docs/architecture.md`). Blueprints and tasks replaced the old
-saved-prompts system: migration `0020` creates the `blueprints`,
+saved-prompts system: the baseline migration creates the `blueprints`,
 `tasks` and `blueprint_runs` tables and drops `saved_prompts` along with
 its `/api/prompts*` routes.
 
@@ -309,7 +309,7 @@ Run history: `GET /api/blueprints/:name/runs` (newest first),
 `DELETE /api/blueprints/:name/runs/:run_id`.
 
 Run diff (plan 1797854580000 phases 1 + 3): when the run has a sandbox
-attached (`blueprint_runs.sandbox_id`, migration `0027`),
+attached (`blueprint_runs.sandbox_id`, the baseline migration),
 `GET /api/blueprints/:name/runs/:run_id/diff?repo=<dest>&base=<ref>&format=json|patch`
 returns the read-only diff of the run's **worktree** when it has one
 (base defaults to the merge-base with the clone's HEAD), else of the
@@ -324,7 +324,7 @@ Run isolation (plan 1797854580000 phase 3, H3): when the run's sandbox
 holds git clones, the run executes in a per-run **worktree**
 `<sandbox_root>/runs/<run_id>` on a local branch `nagent/run-<run_id>`
 (single clone, else the clone whose dest names an input override). The
-run row records it in `blueprint_runs.worktree` (migration `0029`) and
+run row records it in `blueprint_runs.worktree` (the baseline migration) and
 the run JSON exposes `worktree` + `isolated: true`; a sandbox without a
 git clone (or a failed worktree creation) runs directly in the sandbox
 root with `isolated: false`. Worktrees are removed when the run is
@@ -344,7 +344,7 @@ url, log_excerpt}]}` — a pure pass-through to the GitHub API at request
 time (no CI state is stored server-side; the only cache is the existing
 SHA-keyed GitHub response cache); job-log excerpts are capped at 4 KiB
 and token-scrubbed (AGENTS.md §6). Tasks accept a `require_green_ci`
-flag (migration `0030`, exposed in the task JSON): when it is set, the
+flag (the baseline migration, exposed in the task JSON): when it is set, the
 runtime withholds the task's HL2 scoped grants (below) — the head
 branch is not human-pushed yet at approval time, so CI cannot be
 verified and gated calls fail closed to the human. Informational in
@@ -378,7 +378,7 @@ run surface as a manual run; `?async=1` parks it on a background slot).
 ### HL2 scoped grants (P0-1 infrastructure, dormant in v1)
 
 `tool_permissions` rows carry an optional `task_id` + `arg_pattern`
-(migration `0045`): a row with a `task_id` is a **scoped grant** — it
+(migration `0006`): a row with a `task_id` is a **scoped grant** — it
 would auto-approve one tool for that task's runs only, never a session
 (L3) or permanent override. Operator decision 2026-12-16: PR creation
 stays a **blueprint output node** (the terminal `github_create_pr`,
@@ -498,7 +498,7 @@ POST   /api/runs/:run_id/approvals/:id          → decide one ({decision})
 Runbook attachments (`skills`, consolidated plan §2.4 / P0-1): a
 blueprint can reference several of the caller's skills — the runbooks
 that document how to drive the graph, so they travel with the graph
-they belong to (migration `0044`, `blueprints.skills`, a JSON array of
+they belong to (migration `0005`, `blueprints.skills`, a JSON array of
 slugs). `POST` / `PUT /api/blueprints` accept an optional `skills`
 list; every entry must be a valid skill slug that exists for the
 caller, otherwise `400` (skills are invisible across users, so a
@@ -516,7 +516,7 @@ in the body or `?async=1` on the POST, `POST /api/blueprints/:name/run`
 (and `POST /api/tasks/:name/run`) answers `202` with
 `{run_id, status, events_url}` on a **background** slot instead of
 holding the SSE stream open; the SSE default is unchanged. Every run
-event is dual-written to `run_events` (migration `0031`, per-run
+event is dual-written to `run_events` (the baseline migration, per-run
 monotonic `seq`, capped at `max_events_per_run`) and the run outcome to
 `run_artifacts` (`result.json` / `error.txt`, capped at
 `max_artifact_bytes`), so any external client can poll

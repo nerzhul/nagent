@@ -386,6 +386,18 @@ pub async fn upload_handler(
             continue;
         }
         let file_name = field.file_name().unwrap_or("upload.txt").to_string();
+        // X14: images get the stricter `max_image_bytes` cap on top
+        // of the generic one. The filename is known before the
+        // chunks are read, so an oversized image never lands in
+        // memory — the streaming cap switches to the image cap up
+        // front.
+        let ext = extension_from_filename(&file_name);
+        let cap = match image_mime_for_ext(&ext) {
+            Some(m) if state.cfg.allowed_image_types.iter().any(|t| t == m) => {
+                max_bytes.min(state.cfg.max_image_bytes)
+            }
+            _ => max_bytes,
+        };
         let mut buf = BytesMut::new();
         loop {
             let chunk = match field.chunk().await {
@@ -395,10 +407,10 @@ pub async fn upload_handler(
                     return Err(DocumentRouteError::BadMultipart(e.to_string()));
                 }
             };
-            if buf.len() + chunk.len() > max_bytes {
+            if buf.len() + chunk.len() > cap {
                 return Err(DocumentRouteError::FileTooLarge {
                     got: buf.len() + chunk.len(),
-                    max: max_bytes,
+                    max: cap,
                 });
             }
             buf.extend_from_slice(&chunk);
@@ -419,15 +431,75 @@ pub async fn upload_handler(
     // server trusts filenames over headers because the browser
     // can lie about content-type via fetch() overrides).
     let ext = extension_from_filename(&file.name);
-    let mime = sniff_mime(&ext, file.bytes.len());
-    if !is_supported(&ext) {
+    let image_mime = image_mime_for_ext(&ext)
+        .filter(|m| state.cfg.allowed_image_types.iter().any(|t| t == *m))
+        .map(str::to_string);
+    let mime = image_mime
+        .clone()
+        .unwrap_or_else(|| sniff_mime(&ext, file.bytes.len()));
+    if image_mime.is_none() && !is_supported(&ext) {
         // Unlink any partial file we might have written
         // (none yet at this point — the on-disk write happens
         // after the extract).
         return Err(DocumentRouteError::UnsupportedMediaType(format!(
-            "only .txt and .pdf are supported (got `{}`)",
+            "only .txt, .pdf and the allowed image types are supported (got `{}`)",
             file.name
         )));
+    }
+
+    // X14 image upload: no text extraction — the raw bytes are
+    // stored as-is and forwarded to vision-capable providers as
+    // `image_url` content parts (the chat composer inserts an
+    // `[image:<id>]` marker; the LLM proxy resolves it). The
+    // response carries a `data_url` so the composer can preview
+    // without a second request.
+    if let Some(image_mime) = image_mime.as_deref() {
+        let id = Uuid::new_v4();
+        let layout = DiskLayout::for_id(Path::new(&state.cfg.cache_dir), &id, &ext);
+        let tmp = state.cfg.cache_dir.join(format!(".tmp-{id}"));
+        write_atomic(&tmp, &layout.path, &file.bytes).map_err(DocumentRouteError::DiskWrite)?;
+        let written_bytes = std::fs::metadata(&layout.path)
+            .map(|m| m.len())
+            .unwrap_or(file.bytes.len() as u64);
+        // DB write; on failure best-effort unlink so no orphan is
+        // left behind (the periodic sweep catches the rest).
+        if let Err(e) = state
+            .store
+            .db()
+            .for_user(user.id)
+            .documents()
+            .insert(
+                id,
+                session_id,
+                &file.name,
+                image_mime,
+                written_bytes,
+                0,
+                None,
+                layout.path.to_string_lossy().as_ref(),
+                None,
+            )
+            .await
+        {
+            let _ = std::fs::remove_file(&layout.path);
+            return Err(DocumentRouteError::from(e));
+        }
+        use base64::Engine as _;
+        let data_url = format!(
+            "data:{image_mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&file.bytes)
+        );
+        let summary = super::DocumentSummary {
+            id,
+            name: file.name.clone(),
+            mime: image_mime.to_string(),
+            size_bytes: written_bytes,
+            page_count: None,
+            extracted_chars: 0,
+            created_at: Utc::now().to_rfc3339(),
+            data_url: Some(data_url),
+        };
+        return Ok((StatusCode::CREATED, Json(summary)).into_response());
     }
 
     // Extract text. The plain-text branch is synchronous; the
@@ -534,6 +606,7 @@ pub async fn upload_handler(
             page_count,
             extracted_chars,
             created_at: Utc::now().to_rfc3339(),
+            data_url: None,
         };
         return Ok((StatusCode::CREATED, Json(summary)).into_response());
     }
@@ -618,6 +691,7 @@ pub async fn upload_handler(
         page_count,
         extracted_chars,
         created_at: Utc::now().to_rfc3339(),
+        data_url: None,
     };
     Ok((StatusCode::CREATED, Json(summary)).into_response())
 }
@@ -678,6 +752,7 @@ pub async fn list_handler(
             page_count: r.page_count,
             extracted_chars: r.extracted_chars,
             created_at: String::new(), // filled by row decode if needed
+            data_url: None,
         })
         .collect();
     // Re-fetch the created_at via the rows we already have; the
@@ -789,12 +864,31 @@ fn extension_from_filename(name: &str) -> String {
 fn sniff_mime(ext: &str, _size: usize) -> String {
     // The mime_guess dep gives us a richer lookup when the
     // extension is unfamiliar, but the v1 server only accepts
-    // the four extensions below — fall back to a hard-coded map
+    // the extensions below — fall back to a hard-coded map
     // to keep the wire format stable.
     match ext {
         "pdf" => super::extract::PDF_MIME.to_string(),
         "txt" | "md" | "log" => super::extract::TEXT_MIME.to_string(),
+        "png" => "image/png".to_string(),
+        "jpg" | "jpeg" => "image/jpeg".to_string(),
+        "webp" => "image/webp".to_string(),
+        "gif" => "image/gif".to_string(),
         _ => "application/octet-stream".to_string(),
+    }
+}
+
+/// The MIME type an image filename extension maps to (X14
+/// multimodal input). The accepted set is operator-configured
+/// (`[documents].allowed_image_types`); this map is the
+/// extension → MIME half of the upload decision. Returns `None`
+/// for non-image extensions.
+fn image_mime_for_ext(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
     }
 }
 
@@ -901,6 +995,28 @@ mod tests {
         for bad in ["png", "jpg", "docx", "", "exe"] {
             assert!(!is_supported(bad), "{bad} must be rejected");
         }
+    }
+
+    #[test]
+    fn image_mime_for_ext_covers_the_default_allowed_set() {
+        // X14: the extension → MIME map covers exactly the four
+        // default `allowed_image_types` entries.
+        assert_eq!(image_mime_for_ext("png"), Some("image/png"));
+        assert_eq!(image_mime_for_ext("jpg"), Some("image/jpeg"));
+        assert_eq!(image_mime_for_ext("jpeg"), Some("image/jpeg"));
+        assert_eq!(image_mime_for_ext("webp"), Some("image/webp"));
+        assert_eq!(image_mime_for_ext("gif"), Some("image/gif"));
+        for not_image in ["txt", "pdf", "md", "log", "docx", "", "svg"] {
+            assert_eq!(image_mime_for_ext(not_image), None, "{not_image}");
+        }
+    }
+
+    #[test]
+    fn sniff_mime_maps_image_extensions() {
+        assert_eq!(sniff_mime("png", 10), "image/png");
+        assert_eq!(sniff_mime("jpeg", 10), "image/jpeg");
+        assert_eq!(sniff_mime("webp", 10), "image/webp");
+        assert_eq!(sniff_mime("gif", 10), "image/gif");
     }
 
     #[test]

@@ -10,7 +10,7 @@
 //!
 //! Two stores, one delivery channel:
 //!
-//! - **reminders** are persisted rows (migration `0041`,
+//! - **reminders** are persisted rows (migration `0002`,
 //!   [`nagent_db::reminders`]) — they survive restarts and session
 //!   switches;
 //! - **timers** are in-memory entries ([`timer_store::TimerStore`]) —

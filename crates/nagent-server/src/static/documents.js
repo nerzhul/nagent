@@ -10,7 +10,18 @@ const DOCUMENTS_PATH = "/v1/documents";
 const CHAT_SESSION_HEADER = "x-chat-session-id";
 
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
-export const ACCEPTED_EXTENSIONS = ["txt", "pdf", "md", "log"];
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif"];
+export const ACCEPTED_EXTENSIONS = ["txt", "pdf", "md", "log", ...IMAGE_EXTENSIONS];
+
+export function isImageMime(mime) {
+  return typeof mime === "string" && mime.startsWith("image/");
+}
+
+export function isImageFile(name) {
+  const ext = (String(name || "").split(".").pop() || "").toLowerCase();
+  return IMAGE_EXTENSIONS.includes(ext);
+}
 
 export function initDocumentsPanel() {
   const panel = document.getElementById("documents-panel");
@@ -124,8 +135,12 @@ async function uploadFile(file) {
     showToast(`Unsupported file type: .${ext}`, "error");
     return;
   }
-  if (file.size > MAX_FILE_BYTES) {
-    showToast(`File too large (max ${Math.round(MAX_FILE_BYTES / 1024 / 1024)} MB).`, "error");
+  const cap = IMAGE_EXTENSIONS.includes(ext) ? MAX_IMAGE_BYTES : MAX_FILE_BYTES;
+  if (file.size > cap) {
+    showToast(
+      `File too large (max ${Math.round(cap / 1024 / 1024)} MB).`,
+      "error",
+    );
     return;
   }
   try {

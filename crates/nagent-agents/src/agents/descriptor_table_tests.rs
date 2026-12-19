@@ -71,6 +71,20 @@ fn email_descriptor_table_registers_six_tools() {
     }
 }
 
+/// HL12: the PR review bundle must be registered as an LLM tool —
+/// a model asking to "review PR #123" routes to `github_review_pr`
+/// (one call) rather than hand-rolling the three-endpoint dance.
+#[cfg(feature = "github-agent")]
+#[test]
+fn github_descriptor_table_registers_review_pr() {
+    let registered: std::collections::HashSet<&str> =
+        AGENT_DESCRIPTORS.iter().map(|d| d.id).collect();
+    assert!(
+        registered.contains("github_review_pr"),
+        "`github_review_pr` must be registered as an LLM tool; got: {registered:?}"
+    );
+}
+
 #[test]
 fn every_descriptor_builds_an_agent_with_matching_id() {
     // End-to-end check: every descriptor in the table

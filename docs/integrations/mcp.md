@@ -96,7 +96,7 @@ the server requires authentication):
 | `DELETE` | `/v1/mcp/servers/:name` | Remove the server, its vault token, and its agents. |
 | `POST` | `/v1/mcp/servers/:name/probe` | Run `initialize` + `tools/list` and return the selectable tool list (same probe pattern as caldav/email/github). Writes a `mcp_probe_<outcome>` audit row. |
 
-Rows live in the `mcp_servers` table (migration `0016`,
+Rows live in the `mcp_servers` table (the baseline migration,
 `UNIQUE(user_id, name)`); the bearer token is stored in the
 caller's credentials vault as service `mcp_<name>` field
 `access_token` (`echo_on_edit = false`).

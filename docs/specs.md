@@ -2,7 +2,7 @@
 
 `specs/` — the planning layer between a chat idea and the execution
 machinery (plan `1797495944528`, HL6 / P1-6 consolidated §2.7,
-migration `0048`). Intake produces a spec document in the attached
+migration `0009`). Intake produces a spec document in the attached
 sandbox (`.nagent/specs/<id>.md`, versioned with the repo), then plan →
 tasks; **each transition is a human gate** and the chat auto-switches
 to Plan mode (H4) at each step.

@@ -195,7 +195,7 @@ pub struct PatchSandboxBody {
     #[serde(default)]
     pub name: Option<String>,
     /// Per-sandbox opt-out for the project-rules injection (plan
-    /// 1797985400000 H5, migration 0036).
+    /// 1797985400000 H5, the baseline migration).
     #[serde(default)]
     pub rules_opt_out: Option<bool>,
 }

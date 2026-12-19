@@ -65,6 +65,17 @@ pub struct DocumentsConfig {
     /// default_ttl_days` are purged (file + DB row). Operators can
     /// override per-row with `expires_at`.
     pub default_ttl_days: u32,
+    /// Hard cap on one uploaded image in bytes (X14 multimodal
+    /// input). Stricter than `max_file_size_bytes` for image
+    /// uploads: the multipart reader enforces this cap directly so
+    /// an oversized image never lands in memory. Defaults to 10 MiB.
+    pub max_image_bytes: usize,
+    /// Image MIME types accepted for multimodal upload (X14). An
+    /// upload whose filename extension maps to one of these MIME
+    /// types takes the image path (no text extraction; the bytes
+    /// are forwarded to vision-capable providers as `image_url`
+    /// content parts). Defaults to png / jpeg / webp / gif.
+    pub allowed_image_types: Vec<String>,
 }
 
 impl Default for DocumentsConfig {
@@ -81,6 +92,13 @@ impl Default for DocumentsConfig {
             pdf_extract_concurrency: 0,
             purge_interval_hours: 24,
             default_ttl_days: 30,
+            max_image_bytes: 10 * 1024 * 1024,
+            allowed_image_types: vec![
+                "image/png".to_string(),
+                "image/jpeg".to_string(),
+                "image/webp".to_string(),
+                "image/gif".to_string(),
+            ],
         }
     }
 }
@@ -157,6 +175,34 @@ impl DocumentsConfig {
                 defaults.default_ttl_days,
                 "DOCS_TTL_DAYS",
             )?,
+            max_image_bytes: resolve_primitive(
+                env_opt("DOCS_MAX_IMAGE_BYTES").as_deref(),
+                toml.max_image_bytes,
+                defaults.max_image_bytes,
+                "DOCS_MAX_IMAGE_BYTES",
+            )?,
+            // X14: comma-separated env list, same shape as
+            // `BLUEPRINTS_TOOL_AGENTS`. An empty / whitespace-only
+            // env value falls back to the TOML / default list rather
+            // than disabling every image type by accident.
+            allowed_image_types: match env_opt("DOCS_ALLOWED_IMAGE_TYPES") {
+                Some(v) => {
+                    let parsed: Vec<String> = v
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if parsed.is_empty() {
+                        toml.allowed_image_types
+                            .unwrap_or(defaults.allowed_image_types.clone())
+                    } else {
+                        parsed
+                    }
+                }
+                None => toml
+                    .allowed_image_types
+                    .unwrap_or(defaults.allowed_image_types.clone()),
+            },
         })
     }
 }

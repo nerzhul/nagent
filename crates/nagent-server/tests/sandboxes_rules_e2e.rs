@@ -2,7 +2,7 @@
 //! 1797985400000 H5): each clone's `AGENTS.md` becomes a fenced
 //! `<untrusted_input>` block injected into the ephemeral prompt block
 //! when a sandbox is attached, with a per-sandbox opt-out
-//! (`sandboxes.rules_opt_out`, migration 0036) reachable through
+//! (`sandboxes.rules_opt_out`, the baseline migration) reachable through
 //! `PATCH /api/sandboxes/{id}`. Operator decision 2026-12-14:
 //! `AGENTS.md` only — `CLAUDE.md` / `.kilo/rules` are not read.
 

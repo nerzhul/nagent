@@ -13,14 +13,14 @@
 //!    sends only the new message (truncated tail).
 //! 3. A tampered client history is ignored — the stored version wins.
 //! 4. Tool exchanges replay losslessly: the assistant row's
-//!    `tool_calls` (migration 0039) carries the REAL arguments and
+//!    `tool_calls` (the baseline migration) carries the REAL arguments and
 //!    each call gets its persisted `tool` result (`content_llm`).
 //! 5. No session header → the client body is kept verbatim and
 //!    nothing is persisted (the pre-rebuild fallback).
 //! 6. A foreign session id never leaks another user's history: the
 //!    scoped read is `(user_id, session_id)`, so the foreign turn
 //!    replays only its own rows.
-//! 7. An archived session still rebuilds (migration 0040: the flag
+//! 7. An archived session still rebuilds (the baseline migration: the flag
 //!    is UI grouping only, the binding stays intact).
 //!
 //! Summary-based rebuild (compaction) is owned by
@@ -509,7 +509,7 @@ async fn tool_exchange_replays_losslessly_with_real_arguments() {
     assert_eq!(tool_calls[0]["id"], "call_dt1");
     assert_eq!(tool_calls[0]["function"]["name"], "get_datetime");
     // The REAL arguments survive — the client used to synthesize
-    // `arguments: "{}"`; migration 0039 persists the wire payload.
+    // `arguments: "{}"`; the baseline migration persists the wire payload.
     assert_eq!(
         tool_calls[0]["function"]["arguments"], "{\"timezone\":\"Europe/Paris\"}",
         "the persisted arguments must replay verbatim"

@@ -329,17 +329,17 @@ pub struct ChatSessionsState {
 #[derive(Clone, Debug)]
 pub struct ChatMessagesState {
     pub messages: crate::chat::messages::ChatMessages,
-    /// Per-session tool-call trace (migration `0032`): the full
+    /// Per-session tool-call trace (the baseline migration): the full
     /// payloads streamed to the UI, persisted so a reload can
     /// re-render them. The LLM never receives `content_full`.
     pub tool_events: nagent_db::chat_tool_events::ChatToolEvents,
-    /// Persisted compaction summaries (migration 0042): one active row per session — the latest
+    /// Persisted compaction summaries (migration 0003): one active row per session — the latest
     /// summary + the `chat_messages.ordinal` it covers. The LLM-proxy
     /// rebuild starts from the summary when a row exists; the UI keeps
     /// reading the full `chat_messages` history.
     pub compactions: nagent_db::chat_compactions::ChatCompactions,
     /// Per-turn ordered block timeline (chat turn timeline UI, phase
-    /// 4, migration `0043`): `reasoning` / `text` / `tool` blocks per
+    /// 4, migration `0004`): `reasoning` / `text` / `tool` blocks per
     /// assistant message, so a reload renders the inter-tool narration
     /// exactly as the live stream showed it.
     pub blocks: nagent_db::chat_message_blocks::ChatMessageBlocks,
@@ -386,28 +386,28 @@ pub struct AppState {
     /// `None` when `[scheduler].enabled = false` or blueprints are off.
     pub scheduler: Option<crate::scheduler::SchedulerState>,
     /// Inbound webhook receiver `POST /api/webhooks/{source}` (plan
-    /// 1796658886857 Axis 3 §3.4 item 1, migration 0024). `None` when
+    /// 1796658886857 Axis 3 §3.4 item 1, the baseline migration). `None` when
     /// `[webhooks].enabled = false` or there is no auth DB (the repo →
     /// owner mapping reads the per-user vault).
     pub webhooks: Option<crate::webhooks::WebhooksState>,
-    /// Webhook→runs drain supervisor(migration 0046). `None` when `[webhooks].drain_enabled = false`
+    /// Webhook→runs drain supervisor(migration 0007). `None` when `[webhooks].drain_enabled = false`
     /// or blueprints are off — the `/api/webhook-bindings` routes stay
     /// unmounted and pending deliveries are never drained.
     pub webhook_drain: Option<crate::webhooks::drain::DrainState>,
-    /// Polling monitors supervisor (migration 0047). `None` when `[monitors].enabled = false`, blueprints are
+    /// Polling monitors supervisor (migration 0008). `None` when `[monitors].enabled = false`, blueprints are
     /// off, or there is no credentials key — the `/api/monitors*` routes
     /// stay unmounted and no supervisor runs.
     pub monitors: Option<crate::monitors::MonitorsState>,
-    /// Spec-first loop(migration 0048).
+    /// Spec-first loop(migration 0009).
     /// `None` when `[specs].enabled = false` or the sandboxes
     /// subsystem is off — the `/api/specs*` routes stay unmounted and
     /// the `spec_write` tool source stays unwired.
     pub specs: Option<crate::specs::SpecsState>,
-    /// Per-user dev sandboxes(migration 0025).
+    /// Per-user dev sandboxes(the baseline migration).
     /// `None` when `[sandboxes].enabled = false` or there is no auth
     /// DB — the `/api/sandboxes*` routes stay unmounted.
     pub sandboxes: Option<crate::sandboxes::SandboxesState>,
-    /// Reminders + timers + activity center(migration 0041). `None` when `[reminders].enabled = false`
+    /// Reminders + timers + activity center(migration 0002). `None` when `[reminders].enabled = false`
     /// or there is no auth DB — the `/api/reminders*`, `/api/timers*`
     /// and `/api/events` routes stay unmounted, no supervisor runs and
     /// the `reminder_*` / `timer_*` agents fail closed.

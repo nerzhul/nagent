@@ -194,7 +194,7 @@ pub struct TomlConfig {
     #[serde(default)]
     pub skills: Option<TomlSkillsConfig>,
     /// `[reminders]` — the L1 reminders + timers + activity-center
-    /// subsystem(migration 0041). Always
+    /// subsystem(migration 0002). Always
     /// parsed so a TOML typo surfaces at boot; the subsystem is wired
     /// when `reminders.enabled = true` (default) AND the auth DB is
     /// reachable.
@@ -1296,6 +1296,14 @@ pub struct TomlDocumentsConfig {
     pub pdf_extract_concurrency: Option<usize>,
     pub purge_interval_hours: Option<u64>,
     pub default_ttl_days: Option<u32>,
+    /// Hard cap on one uploaded image in bytes (X14 multimodal
+    /// input); stricter than `max_file_size_bytes` for image
+    /// uploads. `DOCS_MAX_IMAGE_BYTES` env wins. Defaults to 10 MiB.
+    pub max_image_bytes: Option<usize>,
+    /// Image MIME types accepted for multimodal upload (X14).
+    /// `DOCS_ALLOWED_IMAGE_TYPES` (comma-separated) env wins.
+    /// Defaults to png / jpeg / webp / gif.
+    pub allowed_image_types: Option<Vec<String>>,
 }
 
 /// `[blueprints]` TOML section. See
@@ -1316,7 +1324,7 @@ pub struct TomlBlueprintsConfig {
     pub max_run_seconds: Option<u64>,
     pub max_concurrent_runs_per_user: Option<usize>,
     pub max_runs_per_blueprint: Option<i64>,
-    /// Persisted run events kept per run(migration 0031); `BLUEPRINTS_MAX_EVENTS_PER_RUN` env wins.
+    /// Persisted run events kept per run(the baseline migration); `BLUEPRINTS_MAX_EVENTS_PER_RUN` env wins.
     pub max_events_per_run: Option<i64>,
     /// Per-artifact body cap in `run_artifacts` (same plan);
     /// `BLUEPRINTS_MAX_ARTIFACT_BYTES` env wins.
@@ -1727,6 +1735,11 @@ fn merge_toml_documents(
             pdf_extract_concurrency: l.pdf_extract_concurrency.or(e.pdf_extract_concurrency),
             purge_interval_hours: l.purge_interval_hours.or(e.purge_interval_hours),
             default_ttl_days: l.default_ttl_days.or(e.default_ttl_days),
+            max_image_bytes: l.max_image_bytes.or(e.max_image_bytes),
+            allowed_image_types: l
+                .allowed_image_types
+                .clone()
+                .or(e.allowed_image_types.clone()),
         }),
     }
 }

@@ -1,4 +1,4 @@
-//! Webhook binding CRUD(migration 0046).
+//! Webhook binding CRUD(migration 0007).
 //!
 //! A binding maps one inbound delivery shape `(source, repo, event)` to
 //! ONE task — the task the drain launches when a matching

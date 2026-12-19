@@ -209,6 +209,13 @@ pub struct DocumentSummary {
     pub page_count: Option<u32>,
     pub extracted_chars: u64,
     pub created_at: String,
+    /// Base64 data URL of the raw bytes. Populated ONLY on the
+    /// image-upload response (X14 multimodal input) so the chat
+    /// composer can render a preview without a second request;
+    /// `None` for text / PDF uploads and for every list row (the
+    /// list handler never reads the bytes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_url: Option<String>,
 }
 
 /// Wrapper around a UUID-as-string so the JSON shape matches the

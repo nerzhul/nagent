@@ -1,4 +1,4 @@
-//! Inbound webhook delivery log(migration 0024).
+//! Inbound webhook delivery log(the baseline migration).
 //!
 //! `POST /api/webhooks/{source}` is enqueue-only in v1: the handler
 //! verifies the provider signature, dedupes on `(source, delivery_id)`
@@ -197,7 +197,7 @@ impl WebhookEvents {
         }
     }
 
-    /// The event a run was triggered by (migration 0046): the reverse
+    /// The event a run was triggered by (migration 0007): the reverse
     /// of `mark_processed`, for the run view / audit link.
     pub async fn get_by_run(&self, run_id: Uuid) -> Result<Option<WebhookEventRow>, Error> {
         match self {

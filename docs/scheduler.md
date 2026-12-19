@@ -8,13 +8,13 @@ blueprint — so the task's stored `params` are part of every scheduled
 run. A scheduled run executes exactly what the task's Run button
 executes (both paths share `blueprints::routes::resolve_task_run`).
 
-## Data model (migration 0023)
+## Data model (the baseline migration)
 
 - `schedules(id, user_id, task_id → tasks(id) ON DELETE CASCADE, cron,
   enabled, autonomy, report, next_run_at, last_run_at, last_run_id,
   created_at, updated_at)` with `UNIQUE(user_id, task_id)` — one
   schedule per task. Deleting a task cascades to its schedule;
-  deleting a blueprint cascades tasks → schedules (migration 0020).
+  deleting a blueprint cascades tasks → schedules (the baseline migration).
 - `pending_approvals(id, user_id, run_id, tool_name, args_summary,
   status, decided_at, created_at)` — parks a headless tool call that
   needs human consent (Axis 3 §3.3). `args_summary` is capped and

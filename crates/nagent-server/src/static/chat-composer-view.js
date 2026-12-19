@@ -264,15 +264,15 @@ const ComposerView = {
               autocomplete="off"
               @keydown="onKey" @input="onInput"></textarea>
     <button id="chat-attach-btn" type="button" class="chat-attach-btn"
-            aria-label="Attach a document"
-            title="Attach a document (PDF, TXT, MD, or LOG)"
+            aria-label="Attach a document or image"
+            title="Attach a document or image (PDF, TXT, MD, LOG, PNG, JPEG, WEBP, GIF)"
             hidden>
       <svg class="chat-attach-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path fill="currentColor" d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z"/>
       </svg>
     </button>
     <input id="chat-attach-input" type="file"
-           accept=".pdf,.txt,.md,.log" multiple hidden>
+           accept=".pdf,.txt,.md,.log,.png,.jpg,.jpeg,.webp,.gif" multiple hidden>
     <div class="chat-model" id="chat-model-wrap">
       <span class="chat-model-label">Model</span>
       <select id="chat-model" hidden data-combo-skip></select>

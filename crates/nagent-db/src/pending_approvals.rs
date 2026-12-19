@@ -1,4 +1,4 @@
-//! Per-user pending headless approvals repository(migration 0023).
+//! Per-user pending headless approvals repository(the baseline migration).
 //!
 //! A row parks one tool call made by a headless (scheduled / webhook)
 //! run that needs human consent before it can proceed. `args_summary`
@@ -77,7 +77,7 @@ impl PendingApprovals {
         }
     }
 
-    /// Record an autonomous approval (P0-1 / HL2, migration `0046`):
+    /// Record an autonomous approval (P0-1 / HL2, migration `0007`):
     /// the runtime skipped the park on the task's scoped grant, and
     /// the run's approval surface must show that the call went through
     /// without a human. The row is born `approved` with

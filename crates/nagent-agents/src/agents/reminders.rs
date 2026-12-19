@@ -1,7 +1,7 @@
 //! Six reminder / timer chat agents (reminders + timers + activity
 //! center).
 //!
-//! - `reminder_set` — persist one reminder (migration 0041) that the
+//! - `reminder_set` — persist one reminder (migration 0002) that the
 //!   boot supervisor fires at `fire_at`: the user's browser gets a
 //!   system chat bubble ("⏰ reminder: …"), a browser notification
 //!   (when enabled) and TTS (when enabled). Reminders survive

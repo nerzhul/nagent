@@ -99,7 +99,7 @@ pub struct NewMessage {
     /// Optional reasoning trace (assistant turns from
     /// reasoning-capable models). Ignored for `role = "user"`.
     pub reasoning: Option<String>,
-    /// Optional assistant `tool_calls` (L7, migration `0039`), serialized
+    /// Optional assistant `tool_calls` (L7, the baseline migration), serialized
     /// in the OpenAI wire shape. Set by the tool loop on each
     /// tool-carrying round; `None` for plain user / final-assistant rows.
     pub tool_calls: Option<String>,
@@ -1111,7 +1111,7 @@ mod tests {
         seed_user(&db, user).await;
         db.admin().chat_sessions.bind(session, user).await.unwrap();
         let messages = db.for_user(user).chat_messages();
-        // (migration 0039): the assistant tool_calls round-trip
+        // (the baseline migration): the assistant tool_calls round-trip
         // verbatim so a server-side rebuild can replay them losslessly.
         let tool_calls = r#"[{"id":"call_1","type":"function","function":{"name":"local_write_file","arguments":"{\"path\":\"a.rs\"}"}}]"#
             .to_string();

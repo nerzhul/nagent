@@ -532,12 +532,20 @@ export async function submitUserTurn(sessionId, text) {
   const trimmed = (text || "").trim();
   if (!trimmed) return;
   clearRoundPaused();
-  const { hint, summaries } = consumeOnSend() ?? { hint: "", summaries: [] };
+  const { hint, summaries, imageMarkers } = consumeOnSend() ?? {
+    hint: "",
+    summaries: [],
+    imageMarkers: [],
+  };
   const userRecord = appendBubble("user", trimmed, { sessionId, attachments: summaries });
   if (userRecord) {
     maybeFetchLinkPreview(sessionId, userRecord.id, trimmed);
   }
-  await streamReply(sessionId, trimmed, { attachmentsHint: hint });
+  const serverText =
+    imageMarkers && imageMarkers.length
+      ? `${trimmed}\n\n${imageMarkers.join("\n")}`
+      : trimmed;
+  await streamReply(sessionId, serverText, { attachmentsHint: hint });
 }
 
 function sendWhenSessionReady(text) {

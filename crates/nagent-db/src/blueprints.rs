@@ -1,5 +1,5 @@
 //! Per-user blueprint pipelines + run history repository (plan
-//! 1796228370881, migration 0020).
+//! 1796228370881, the baseline migration).
 //!
 //! Mirrors [`crate::mcp_servers`] in shape: an engine-agnostic
 //! [`Blueprints`] enum that owns the per-engine SQL, and a

@@ -341,7 +341,7 @@ mod tests {
 
     /// Regression test for the "UNIQUE constraint failed: auth_events.id"
     /// warning that surfaced on every server restart under the
-    /// pre-`0002_auth_events_uuid.sql` schema (process-local BIGINT
+    /// original BIGINT-counter schema (process-local BIGINT
     /// counter that reset to 1 on every restart and collided with
     /// rows from the previous run). `auth_events.id` is now a
     /// UUIDv4 generated in Rust — the DB enforces uniqueness via

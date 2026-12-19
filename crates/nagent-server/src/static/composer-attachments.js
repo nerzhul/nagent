@@ -1,6 +1,9 @@
 import {
   uploadFileInBackground,
   MAX_FILE_BYTES,
+  MAX_IMAGE_BYTES,
+  IMAGE_EXTENSIONS,
+  isImageMime,
   ACCEPTED_EXTENSIONS,
 } from "/static/documents.js";
 import * as Documents from "/static/documents.js";
@@ -23,6 +26,10 @@ function guessMime(name) {
   if (ext === "pdf") return "application/pdf";
   if (ext === "md") return "text/markdown";
   if (ext === "log") return "text/plain";
+  if (ext === "png") return "image/png";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "webp") return "image/webp";
+  if (ext === "gif") return "image/gif";
   return "text/plain";
 }
 
@@ -60,6 +67,14 @@ function buildTrayChip(slot) {
   if (slot.status === "uploading") li.classList.add("chat-attach-chip--uploading");
   if (slot.status === "error") li.classList.add("chat-attach-chip--error");
   if (slot.id) li.dataset.docId = slot.id;
+
+  if (slot.dataUrl) {
+    const thumb = document.createElement("img");
+    thumb.className = "chat-attach-chip-thumb";
+    thumb.src = slot.dataUrl;
+    thumb.alt = "";
+    li.appendChild(thumb);
+  }
 
   const badge = document.createElement("span");
   badge.className = mimeBadgeClass(slot.mime);
@@ -104,9 +119,10 @@ async function stageFile(file) {
     showToast(`Unsupported file type: .${ext}`, "error");
     return;
   }
-  if (file.size > MAX_FILE_BYTES) {
+  const cap = IMAGE_EXTENSIONS.includes(ext) ? MAX_IMAGE_BYTES : MAX_FILE_BYTES;
+  if (file.size > cap) {
     showToast(
-      `File too large (max ${Math.round(MAX_FILE_BYTES / 1024 / 1024)} MB).`,
+      `File too large (max ${Math.round(cap / 1024 / 1024)} MB).`,
       "error",
     );
     return;
@@ -129,6 +145,9 @@ async function stageFile(file) {
     slot.id = doc.id;
     slot.status = "done";
     slot.serverName = doc.name;
+    if (isImageMime(slot.mime) && typeof doc.data_url === "string") {
+      slot.dataUrl = doc.data_url;
+    }
 
     Documents.refresh?.();
   } catch (e) {
@@ -146,21 +165,27 @@ function consumeOnSend() {
   pending.length = 0;
   pending.push(...inFlight);
   notify();
-  if (!ready.length) return { hint: "", summaries: [] };
-  const lines = ready.map((p) =>
+  if (!ready.length) return { hint: "", summaries: [], imageMarkers: [] };
+  const images = ready.filter((p) => isImageMime(p.mime) || p.dataUrl);
+  const docs = ready.filter((p) => !images.includes(p));
+  const imageMarkers = images.map((p) => `[image:${p.id}]`);
+  const lines = docs.map((p) =>
     `- ${p.serverName || p.name} (id=${p.id}, size=${p.size}B)`,
   );
-  const hint = [
-    "[Attachments uploaded by the user this turn. Call `read_document` with `name=<id>` to read any you need.]",
-    ...lines,
-  ].join("\n");
+  const hint = docs.length
+    ? [
+        "[Attachments uploaded by the user this turn. Call `read_document` with `name=<id>` to read any you need.]",
+        ...lines,
+      ].join("\n")
+    : "";
   const summaries = ready.map((p) => ({
     id: p.id,
     name: p.serverName || p.name,
     mime: p.mime,
     size_bytes: p.size,
+    ...(p.dataUrl ? { data_url: p.dataUrl } : {}),
   }));
-  return { hint, summaries };
+  return { hint, summaries, imageMarkers };
 }
 
 function reset() {

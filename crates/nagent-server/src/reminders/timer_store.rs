@@ -3,7 +3,7 @@
 //! Timers are deliberately NOT persisted in v1 — the plan keeps them
 //! "in-memory server-side for v1 (the user is on the same browser)".
 //! A server restart drops them; anything that must survive a restart
-//! is a `reminder_set` row (migration 0041). The store is shared by
+//! is a `reminder_set` row (migration 0002). The store is shared by
 //! three owners: the `timer_*` agents (via the `TimerSource` impl on
 //! [`crate::reminders::RemindersState`]), the boot supervisor (which
 //! sweeps due timers on the same tick as the reminders) and the

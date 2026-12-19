@@ -1,4 +1,4 @@
-//! `chat_compactions` repository(migration 0042).
+//! `chat_compactions` repository(migration 0003).
 //!
 //! One active row per `(user_id, session_id)`: the latest compaction
 //! summary + the `chat_messages.ordinal` of the last row it covers.
@@ -10,7 +10,7 @@
 //! `(user_id, session_id)` and the [`ScopedChatCompactions`] view
 //! never takes a `user_id` argument, so the `WHERE user_id = ?`
 //! filter cannot be dropped by accident. Session deletion cascades
-//! through the FK (migration 0042).
+//! through the FK (migration 0003).
 //!
 //! ## Dual-backend
 //!

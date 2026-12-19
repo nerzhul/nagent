@@ -6,7 +6,7 @@
 //! 1. **Rebuild** — turn the persisted `chat_messages` rows +
 //!    `chat_tool_events` results back into a `messages` array for the
 //!    upstream. When the session has a persisted compaction row
-//!    (migration `0042`), the rebuild starts from the summary: the
+//!    (migration `0003`), the rebuild starts from the summary: the
 //!    rows it covers are skipped and the summary is replayed as a
 //!    system message. The UI keeps reading the full history — only
 //!    the LLM-facing context is compacted.
@@ -57,7 +57,7 @@ pub(crate) struct CompactionDigestHooks<'a> {
 /// verbatim — when the store is empty or not self-consistent: an
 /// assistant `tool_call` with no matching `chat_tool_events` row, or
 /// a message with an unrecognised role. Each persisted assistant row
-/// carries its `tool_calls` (migration `0039`), so the
+/// carries its `tool_calls` (the baseline migration), so the
 /// `assistant{tool_calls} + tool{result}` units replay losslessly and
 /// the call arguments survive a reload (the client used to
 /// synthesize `arguments:"{}"`).
@@ -300,7 +300,7 @@ async fn maybe_write_compaction_digest(
 ) {
     // The user opt-in: the digest follows the same `memory_enabled`
     // preference as the injection block (plan §3.2). A missing
-    // preferences row reads as `false` (the migration 0009 default).
+    // preferences row reads as `false` (the baseline migration default).
     let enabled = hooks
         .db
         .for_user(hooks.user_id)

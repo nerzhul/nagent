@@ -1,6 +1,6 @@
 # Webhooks — inbound webhook receiver
 
-Plan 1796658886857 Axis 3 §3.4 item 1 (P1-3), migration `0024`.
+Plan 1796658886857 Axis 3 §3.4 item 1 (P1-3), the baseline migration.
 
 nagent accepts inbound provider webhooks on a **public** route —
 `POST /api/webhooks/:source` — because the provider's HMAC signature
@@ -9,7 +9,7 @@ v1, only) source. Processing is **enqueue-only**: a verified delivery
 is persisted as a `pending` row in `webhook_events` and answered
 `202`; draining those rows into headless runs
 (`blueprint_runs.source = 'webhook'`, already supported since
-migration `0023`) is a later phase.
+the baseline migration) is a later phase.
 
 ## HTTP surface
 
@@ -63,7 +63,7 @@ Responses for the GitHub source:
   resolved user — **never** the raw payload, the signature, or any
   secret (AGENTS.md §6).
 
-## Data model (migration `0024`)
+## Data model (the baseline migration)
 
 `webhook_events(id, source, delivery_id, event, repo, payload_sha256,
 user_id REFERENCES users(id) ON DELETE SET NULL, status DEFAULT

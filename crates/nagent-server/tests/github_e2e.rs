@@ -3,7 +3,7 @@
 //! Focused on the cross-cutting concerns the unit tests in
 //! `nagent-agents` cannot exercise:
 //!
-//! 1. `GET /v1/agents` lists exactly the twenty-six `github_*` tools when
+//! 1. `GET /v1/agents` lists exactly the twenty-seven `github_*` tools when
 //!    the `github-agent` feature is on.
 //! 2. The `github` `ServiceDef` shape (PAT password field +
 //!    probe-filled `username`, both never echoed on edit).
@@ -53,6 +53,8 @@ const GITHUB_TOOLS: &[&str] = &[
     // CI observability.
     "github_list_workflow_runs",
     "github_get_job_log",
+    // HL12: the PR review bundle.
+    "github_review_pr",
 ];
 
 async fn connect_db(cfg: &nagent_server::config::AuthConfig) -> nagent_db::Db {
@@ -204,7 +206,7 @@ fn route(path: &str) -> (u16, &'static str, String) {
 }
 
 #[test]
-fn agent_registry_contains_exactly_twenty_six_github_tools() {
+fn agent_registry_contains_exactly_twenty_seven_github_tools() {
     use nagent_agents::AgentRegistry;
     use nagent_agents::config::AgentConfigs;
     use nagent_agents::egress::EgressPool;
@@ -217,8 +219,8 @@ fn agent_registry_contains_exactly_twenty_six_github_tools() {
     let github: Vec<&String> = names.iter().filter(|n| n.starts_with("github_")).collect();
     assert_eq!(
         github.len(),
-        26,
-        "expected exactly twenty-six github_* tools"
+        27,
+        "expected exactly twenty-seven github_* tools"
     );
     for tool in GITHUB_TOOLS {
         assert!(
@@ -534,8 +536,8 @@ async fn put_probe_invoke_list_flow_against_loopback() {
         .collect();
     assert_eq!(
         names.len(),
-        26,
-        "GET /v1/agents must list the twenty-six github tools"
+        27,
+        "GET /v1/agents must list the twenty-seven github tools"
     );
     for tool in GITHUB_TOOLS {
         assert!(names.contains(tool), "missing `{tool}` in /v1/agents");

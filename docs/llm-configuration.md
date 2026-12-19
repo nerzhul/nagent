@@ -91,7 +91,7 @@ For the `internal` provider the same display filter exists as
 and both knobs are also editable at runtime per user from Settings →
 LLM: `PATCH /api/llm/providers/internal` accepts `visible_models` and
 `enabled` only (boot-config fields are rejected), persisted per user
-in the `llm_internal_override` table (migration `0019`). Setting
+in the `llm_internal_override` table (the baseline migration). Setting
 `enabled = false` soft-disables the instance provider for that user —
 it disappears from their `/api/features` `llm_model_groups` and
 `/v1/chat/completions` rejects it. `GET
@@ -604,7 +604,7 @@ most `max_compactions_per_turn` compactions happen per user turn.
 
 Every tool result is streamed whole to the browser over the
 `tool_result` SSE frame and persisted whole in `chat_tool_events`
-(`content_full`, migration `0032`), so a reload re-renders the full
+(`content_full`, the baseline migration), so a reload re-renders the full
 flow. Only the model-facing copy is reduced: when
 `tool_prompt_summarize` is on (default) and the payload exceeds
 `tool_prompt_max_chars`, the `role: "tool"` message pushed into the

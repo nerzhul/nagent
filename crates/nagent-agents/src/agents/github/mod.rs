@@ -89,6 +89,7 @@ pub mod list_repos;
 pub mod list_workflow_runs;
 pub mod me;
 pub mod read_file;
+pub mod review_pr;
 pub mod search_code;
 pub mod search_issues;
 

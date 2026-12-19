@@ -1,4 +1,4 @@
-//! Bounded, whitelisted event-excerpt extraction(migration 0046).
+//! Bounded, whitelisted event-excerpt extraction(migration 0007).
 //!
 //! The webhook receiver persists one row per verified delivery but
 //! never the raw payload (AGENTS.md §6). To let the drain launch a

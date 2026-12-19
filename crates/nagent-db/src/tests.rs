@@ -376,7 +376,7 @@ mod preferences {
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn reply_language_round_trips_some_then_none() {
-        // Confirms the new column (added in migration 0007) round-trips
+        // Confirms the new column (added in the baseline migration) round-trips
         // both `Some(...)` and `None` so a user can switch between
         // "Auto" and an explicit language without losing the boolean
         // opt-ins. The HTTP handler (`PutPreferencesBody`) enforces the
@@ -2451,21 +2451,50 @@ mod project_memories {
 
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
-    async fn migration_0050_reverts_and_reapplies() {
+    async fn last_migration_reverts_and_reapplies() {
         let db = sqlite_db().await;
-        // Every test DB applies the full migration set; reverting to
-        // 49 must drop 0050 and re-applying must restore it.
-        db.revert_to(49).await.expect("revert 0050");
+        // Every test DB applies the full migration set (baseline +
+        // incrementals); reverting to 10 must drop the last
+        // incremental (0011, the old 0050 pm2 digests) and re-applying
+        // must restore it.
+        db.revert_to(10).await.expect("revert 0011");
         let status = db.migration_status().await.expect("status");
         assert!(
-            status.pending.iter().any(|m| m.version == 50),
-            "0050 must be pending after the revert"
+            status.pending.iter().any(|m| m.version == 11),
+            "0011 must be pending after the revert"
         );
         db.migrate().await.expect("re-apply");
         let status = db.migration_status().await.expect("status");
         assert!(
-            status.applied.iter().any(|m| m.version == 50),
-            "0050 must be applied again"
+            status.applied.iter().any(|m| m.version == 11),
+            "0011 must be applied again"
+        );
+    }
+
+    /// C1 squash: a fresh database applies the baseline + the ten
+    /// incrementals (versions 1..=11) and ends with no pending work.
+    #[cfg(feature = "db-sqlite")]
+    #[tokio::test]
+    async fn fresh_db_applies_baseline_and_incrementals() {
+        let db = sqlite_db().await;
+        let status = db.migration_status().await.expect("status");
+        assert!(status.pending.is_empty(), "nothing may stay pending");
+        assert_eq!(status.highest_applied, Some(11));
+        assert_eq!(status.applied.len(), 11);
+        let versions: Vec<i64> = status.applied.iter().map(|r| r.version).collect();
+        assert_eq!(versions, (1..=11).collect::<Vec<_>>());
+        // The baseline owns the whole pre-squash schema — spot-check
+        // a table from the old 0001 and one from the old 0040.
+        let tables = db
+            .raw_query_text_vec(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            )
+            .await
+            .expect("sqlite_master");
+        assert!(tables.iter().any(|t| t == "users"), "baseline table");
+        assert!(
+            tables.iter().any(|t| t == "chat_sessions"),
+            "baseline table (chat_sessions_archived target)"
         );
     }
 }
@@ -3383,7 +3412,7 @@ mod tool_permissions {
 
     #[test]
     fn arg_pattern_matching_rules() {
-        // Scoped-grant argument matching (migration 0046):
+        // Scoped-grant argument matching (migration 0007):
         // NULL matches any args; `key=value` matches one string arg
         // exactly; anything else fails closed.
         use crate::tool_permissions::arg_pattern_matches;
@@ -3399,7 +3428,7 @@ mod tool_permissions {
     #[cfg(feature = "db-sqlite")]
     #[tokio::test]
     async fn scoped_grants_round_trip_and_stay_off_the_permanent_surface() {
-        // Scoped grants (migration 0046): a grant with a
+        // Scoped grants (migration 0007): a grant with a
         // `task_id` auto-approves one tool for that task's runs only,
         // and must never surface in the permanent-grant list the chat
         // tool loop consumes.
@@ -4443,7 +4472,7 @@ mod autonomy {
     }
 }
 
-/// Specs repository(migration 0048): CRUD,
+/// Specs repository(migration 0009): CRUD,
 /// per-user scoping and the compare-and-set stage transitions the
 /// human gates and the `spec_write` tool run through.
 mod specs_repo {

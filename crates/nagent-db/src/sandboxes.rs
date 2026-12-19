@@ -1,4 +1,4 @@
-//! Per-user dev sandboxes repository (migration `0025_sandboxes`).
+//! Per-user dev sandboxes repository (the baseline migration).
 //!
 //! One row per `(user_id, name)`; `root` is the absolute, canonicalised
 //! on-disk directory under the operator `[sandboxes].base_dir`

@@ -71,6 +71,10 @@ mod sandbox;
 /// @-mention context injection.
 mod mentions;
 
+/// X14 multimodal image-marker injection (`[image:<uuid>]` →
+/// `image_url` content parts). Runs after the store rebuild.
+mod images;
+
 mod tools;
 pub(crate) use tools::{build_tools_for_round, build_tools_for_round_opts};
 
@@ -647,6 +651,14 @@ pub async fn chat_completions(
     }
     drop(tx_perm);
 
+    // X14 — multimodal image markers. Runs AFTER the store rebuild
+    // (the rebuild would otherwise overwrite the injection with the
+    // text-only replay) and AFTER the pre-send gate (the gate's unit
+    // accounting must not see base64 payloads it cannot compact).
+    // The persisted history keeps the raw `[image:<uuid>]` text; only
+    // this wire body carries the data URLs.
+    images::inject_image_parts(&mut body_for_loop, &app, user_id, chat_session_id).await;
+
     // Stage 14 — open round 0 eagerly so a non-2xx surfaces as its
     // original HTTP status. The wire translation, the upstream error
     // mapping (model-not-found fan-out, context-exceeded) and the
@@ -761,7 +773,7 @@ pub async fn chat_completions(
             // Migration 0032: persist every tool result.
             chat_tool_events,
             // persist the compaction
-            // summaries the funnels produce (migration 0042).
+            // summaries the funnels produce (migration 0003).
             chat_compactions,
             // Chat turn timeline UI phase 4: persist the ordered
             // block timeline of the final assistant turn (migration

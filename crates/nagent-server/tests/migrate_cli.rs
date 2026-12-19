@@ -68,7 +68,7 @@ mod tests {
         assert!(pending_versions.contains(&2));
         assert!(
             pending_versions.contains(&3),
-            "the documents migration must be pending too"
+            "the incrementals must be pending too (0003 = chat_compactions)"
         );
     }
 

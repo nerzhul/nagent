@@ -1,4 +1,4 @@
-//! HTTP surface of the monitors subsystem(migration 0047):
+//! HTTP surface of the monitors subsystem(migration 0008):
 //!
 //! - `GET /api/monitors` — every monitor of the caller, joined with its
 //!   task name

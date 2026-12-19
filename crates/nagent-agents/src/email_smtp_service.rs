@@ -7,7 +7,7 @@
 //! on its own, the chat agent always reads the per-user saved value
 //! from the vault and the server validates it with a one-shot SMTP
 //! probe at save time (cached in the `email_allowed_from` table per
-//! migration `0013_email_allowed_from.sql`).
+//! the baseline migration).
 //!
 //! Edit-mode echo policy mirrors the IMAP form: `host`, `port`,
 //! `tls_mode`, and `from_address` are echoed back on edit so the form

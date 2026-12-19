@@ -123,7 +123,7 @@ or `AudioCapture` — only the DOM anchor changes.
   `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:name`,
   `GET /api/tasks/:name/blueprint`, `POST /api/tasks/:name/run` (SSE).
   A task is a slug `name` pointing at one blueprint plus a stored
-  `params` JSON object (`{node_id: {field: value}}`, migration 0021)
+  `params` JSON object (`{node_id: {field: value}}`, the baseline migration)
   holding one entry per `input.*` node of the blueprint — these are
   the recurring input values reused on every run.
 - Layout: the task list (`#tasks-list`) takes the full content width;
@@ -269,7 +269,7 @@ or `AudioCapture` — only the DOM anchor changes.
   time instead of a stacked wall of sections. Above the tabs a
   checkbox (`.sandbox-rules-optout`) toggles the per-sandbox
   project-rules opt-out (`PATCH /api/sandboxes/:id {rules_opt_out}`,
-  plan 1797985400000 H5, migration 0036): when checked, each clone's
+  plan 1797985400000 H5, the baseline migration): when checked, each clone's
   `AGENTS.md` is injected (fenced, capped at 16 KiB) into the chat
   prompts of sessions working in this sandbox.
 - **Repos tab** (plan 1796827409303): the cloned git repos of that
@@ -637,7 +637,7 @@ width instead of losing a fixed 260px rail on every screen.
   row hover, `DELETE /v1/chat/session/:sid`). There is no inline rename
   UI — the title is auto-derived from the first user turn
   (`deriveTitle`, capped at `TITLE_MAX`) and pushed to the server with
-  `PATCH /v1/chat/session/:sid/title` (migration 0028; the proxy also
+  `PATCH /v1/chat/session/:sid/title` (the baseline migration; the proxy also
   derives it server-side via `set_title_if_empty` on the first
   persisted user message). Clicking an item switches the active
   session.
@@ -781,7 +781,7 @@ small `DRAWERS` descriptor array (`docs`, `env`, `activity`, `settings`).
 
 One-shot notifications the assistant sets through the `reminder_set` /
 `timer_set` chat agents. Reminders are persisted server-side
-(`reminders` table, migration `0041`) and survive restarts and session
+(`reminders` table, migration `0002`) and survive restarts and session
 switches; timers are in-memory only in v1 (a server restart drops them —
 the plan's explicit trade-off). A boot supervisor claims due rows every
 `[reminders].tick_secs` seconds (atomic `pending` → `fired`, the
@@ -1359,12 +1359,12 @@ collapse/expands every tool card body at once (default: headers
 visible, bodies collapsed).
 
 **Persistence & reload parity**: the server persists the turn as an
-ordered `chat_message_blocks` timeline (migration `0043`:
+ordered `chat_message_blocks` timeline (migration `0004`:
 `reasoning` / `text` / `tool` blocks, `tool` payloads carrying the
 `tool_call_id` that joins the session's `tool_events` rows). The
 messages endpoint returns them per assistant message (`blocks`), and
 the view renders the same block order the live stream showed. Rows
-persisted before migration `0043` carry no `blocks` — the view falls
+persisted before migration `0004` carry no `blocks` — the view falls
 back to the legacy render (reasoning pill + prose + collapsed tools
 footer) for them, so old sessions never regress.
 
@@ -1487,7 +1487,7 @@ unknown event name.
   dropped because this round paused for approval: …" — built from the
   `needs_approval` frame's `prompt.dropped` list, and on reload each
   sibling re-renders as a tool entry in the `dropped` state from the
-  persisted `chat_tool_events.decision` row (migration `0038`).
+  persisted `chat_tool_events.decision` row (the baseline migration).
 
 #### 4.6.3 Widget inset
 
@@ -1742,7 +1742,7 @@ unknown event name.
   the model writes its thinking in the content channel — and the
   final round is the answer. `content` gets the answer only; the
   narration lands in `chat_messages.reasoning` (the column from
-  migration 0017), so after a reload the bubble renders a collapsed
+  the baseline migration), so after a reload the bubble renders a collapsed
   reasoning pill plus the clean answer instead of one concatenated
   wall. Reasoning-channel models (a real `delta.reasoning` stream)
   take the same path (plan `1797985400000` R1-c): every round's trace
@@ -2202,7 +2202,7 @@ from `chat.js` on boot.
 
 Chat sessions, titles and message histories are **not** in
 localStorage anymore (plan 1796922474025 phase 2): the server is the
-source of truth (`chat_sessions.title`, migration 0028;
+source of truth (`chat_sessions.title`, the baseline migration;
 `chat_messages`), and the browser keeps only an in-memory cache.
 
 ### 7.4 Accessibility
