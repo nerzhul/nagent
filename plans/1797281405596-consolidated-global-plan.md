@@ -34,7 +34,7 @@ multi-operator orchestration consoles.
 
 Deferred (pinned in code, `llm/anthropic.rs` `signature_delta` arm):
 **Anthropic signature re-send** on follow-up turns — open decision
-§7-8. Live-wire Strata verification is an operator runbook
+§7-9. Live-wire Strata verification is an operator runbook
 (`docs/llm-configuration.md`).
 
 ## 2. Pillar A — dev harness
@@ -102,11 +102,41 @@ diagram understanding is dev-relevant).
 ### 3.3 Voice quality — TTS engine upgrade
 
 - **Default candidate: Kokoro-82M** (Apache-2.0 code + weights, 82M
-  params, CPU-feasible ~330 MB ONNX, French voices e.g. `ff_siwis`).
-  Rust path: `ort` (already in the dep tree via `piper-rs`) +
-  `misaki-rs` G2P (pure Rust, French). **Supply-chain rule: pin the
-  exact HF revision + verify SHA-256** (upstream HF account was
-  compromised; prefer the `onnx-community/` mirror).
+  params, CPU-feasible ~330 MB ONNX fp32 / ~86 MB q8 int8). **Supply-chain
+  rule: pin the exact HF revision + verify SHA-256** (upstream HF account
+  was compromised; prefer the `onnx-community/` mirror).
+- **Language support** (8 languages, 54 voices): English US (20 voices,
+  quality A–B+), English UK (8), Japanese (5), Mandarin Chinese (8),
+  Spanish (3), **French (1 voice only: `ff_siwis`, graded B/B−)**,
+  Hindi (4), Italian (~2), Brazilian Portuguese (~3). French is the
+  weak spot — single voice, lower grade than top English voices.
+- **Multi-platform G2P strategy**: `misaki-rs` (pure Rust port of
+  misaki[fr]/misaki[en], Apache-2.0) is the **single G2P codebase**
+  compiled for three targets — server (native), browser (WASM via
+  `wasm-bindgen`), Android (NDK `.so`). One port, three platforms,
+  no GPL dependency (espeak-ng is GPLv3, avoided). Alternatives
+  evaluated and rejected for v1: MisakiSharpJS (C#→WASM, heavy
+  toolchain, French support unverified —
+  `github.com/thuongvovan/MisakiSharpJS`), ephone/eSpeak-NG WASM
+  (GPLv3 license), Google LiteRT-LM FrenchG2p (C++ rule-based,
+  possible v2 fallback).
+- **Deployment tiers**:
+  - **v1 (server-side)**: `crates/nagent-tts/src/kokoro.rs` behind
+    a `kokoro` feature implementing `Synthesizer`; `ort` (already
+    in dep tree via `piper-rs`) + `misaki-rs`; `TtsSection` gains
+    `engine` enum (`piper | kokoro | sidecar`) + `sidecar_url`;
+    `tts_routes.rs` dispatch; `scripts/download-kokoro-voices.sh`
+    (pinned revision + sha256); unit + integration tests.
+  - **v2 (browser, flagged)**: Kokoro ONNX via ONNX Runtime Web
+    (WebGPU + WASM fallback) + `misaki-rs` compiled to WASM.
+    Eliminates `nagent-voice-service` for TTS — zero server load,
+    zero network latency for audio. Model cached in IndexedDB
+    (~86 MB q8). Requires COOP/COEP headers for multi-thread WASM.
+    Blocked on: `misaki-rs` WASM target + French G2P parity.
+  - **Android (future, keep in mind)**: `misaki-rs` compiled as
+    NDK `.so` + Kokoro ONNX via `onnxruntime-android` (prebuilt
+    AAR exists: `ffmpegkit-maintained/kokoro-android`). Same G2P
+    codebase as server/browser — no fragmentation.
 - **Alternatives**: Supertonic 3 (best CPU speed, but archived +
   OpenRAIL-M weights — opt-in, flagged); MOSS-TTS-Nano (Apache-2.0,
   CPU realtime); Qwen3-TTS 0.6B/1.7B (GPU path, 3-s cloning + voice
@@ -114,11 +144,6 @@ diagram understanding is dev-relevant).
   the legacy fallback** (`engine = "piper"`). Excluded (NC weights):
   OmniVoice, XTTS v2, F5-TTS, Fish Speech, Higgs Audio; IndexTTS has
   no French.
-- **Integration**: `crates/nagent-tts/src/kokoro.rs` behind a `kokoro`
-  feature implementing `Synthesizer`; `TtsSection` gains `engine` enum
-  (`piper | kokoro | sidecar`) + `sidecar_url`; `tts_routes.rs`
-  dispatch; `scripts/download-kokoro-voices.sh` (pinned revision +
-  sha256); unit + integration tests.
 - **Benchmark gate before flipping the default**: fixed EN+FR set
   (~20 sentences each), assert Kokoro FR MOS ≥ Piper FR + 0.5 and CPU
   RTF ≥ 5x on the reference machine. Fallback: `engine = "piper"`
@@ -155,7 +180,7 @@ diagram understanding is dev-relevant).
   routed to a trusted provider and egress stays allow-listed. Provider
   cascade with health checks + failover respecting the tiers. Detailed
   plan: `plans/1797412478194-privacy-tiers-provider-cascade.md`
-  (§7-10 recommendation: default `Open` in v1).
+  (§7-11 recommendation: default `Open` in v1).
 - **X13 — outbound webhooks** (M, new): publish events (run finished,
   PR created, approval pending) to operator-configured URLs. Enables
   integration with external tools (Slack, Discord, ntfy, …). Reuses
@@ -274,13 +299,16 @@ CI gates (beyond the above), devcontainer, `docs/development.md`,
    `chat_messages`)? Auto-archive policy?
 7. Kokoro: flip the engine default after the MOS gate passes?
    Supertonic 3 / MOSS-TTS-Nano license acceptability for opt-in use?
-8. Anthropic `signature_delta` re-send: schedule a round or keep
+8. Browser TTS (v2, §3.3): invest in `misaki-rs` WASM target to
+   eliminate `nagent-voice-service` for TTS, or keep server-side
+   only? Blocked on French G2P parity in WASM.
+9. Anthropic `signature_delta` re-send: schedule a round or keep
    deferred?
-9. Shell necessity in the dev harness: keep the narrow allowlisted
-   `local_exec` vs structured per-ecosystem runner tools
-   (`cargo_test`, …)?
-10. `privacy_mode = "strict"` as the deployment default, or opt-in?
+10. Shell necessity in the dev harness: keep the narrow allowlisted
+    `local_exec` vs structured per-ecosystem runner tools
+    (`cargo_test`, …)?
+11. `privacy_mode = "strict"` as the deployment default, or opt-in?
     (P1-5 plan recommends `Open` as the v1 default.)
-11. A "quiet hours" window where only urgent reminders fire?
-12. X13 outbound webhooks: HMAC signature mandatory or optional per
+12. A "quiet hours" window where only urgent reminders fire?
+13. X13 outbound webhooks: HMAC signature mandatory or optional per
     target? Retry policy on delivery failure?

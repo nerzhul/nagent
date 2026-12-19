@@ -60,3 +60,75 @@
   piper-rs) — decide during implementation, keep one code path.
 - **Sidecar auth**: reuse the HMAC JWT minted by `GET /api/voice/token`
   from the voice-service plan for the Qwen3 sidecar; never expose it raw.
+
+## Kokoro language support (verified December 2026)
+
+8 languages, 54 voices total. Voice naming: `[lang][gender]_[name]`
+(e.g. `af_heart` = American Female "Heart", `ff_siwis` = French Female
+"Siwis").
+
+| Language | Prefix | Voices | Quality grade |
+|---|---|---|---|
+| English US | `af_` / `am_` | 20 (11F + 9M) | A (af_heart) to B+ |
+| English UK | `bf_` / `bm_` | 8 (4F + 4M) | B+ to B− |
+| Japanese | `jf_` / `jm_` | 5 (4F + 1M) | not graded |
+| Mandarin Chinese | `zf_` / `zm_` | 8 (4F + 4M) | not graded |
+| Spanish | `ef_` / `em_` | 3 (1F + 2M) | not graded |
+| **French** | `ff_` | **1 (ff_siwis only)** | **B/B−** (<11h training data) |
+| Hindi | `hf_` / `hm_` | 4 (2F + 2M) | not graded |
+| Italian | `if_` / `im_` | ~2 | not graded |
+| Brazilian Portuguese | `pf_` / `pm_` | ~3 | not graded |
+
+French is the weak spot: single voice, graded B/B−, significantly below
+the top English voices (af_heart graded A). The benchmark gate in the
+consolidated plan §3.3 must validate FR quality before flipping the
+default.
+
+## Footprint (verified December 2026)
+
+| Variant | Size | Notes |
+|---|---|---|
+| ONNX fp32 | ~327 MB | full precision, 310 MB `.onnx.data` |
+| ONNX q8 (int8) | ~86 MB | "no noticeable difference" (Xenova) |
+| ONNX q4 | ~40 MB | slight degradation |
+| CoreML INT8 (iOS) | ~80 MB | 1 bucket quantization |
+| Per-voice embedding | ~1 KB | 256-float `.bin` per voice |
+| Audio output | 24 kHz | — |
+
+Single shared model + per-voice `.bin` files. Cheaper than multi-voice
+Piper (~50 MB per voice) beyond ~7 voices.
+
+## Browser deployment (researched December 2026)
+
+Kokoro runs 100% client-side in the browser via ONNX Runtime Web.
+Existing projects: `kokoro-js` (Xenova/HF, npm), `kokoro-webgpu`
+(webml-community), HeadTTS, offlinetts.com, kokoroweb.app.
+
+| Runtime | Performance | Requirements |
+|---|---|---|
+| WebGPU | real-time (10s audio in ~1s) | WebGPU-capable browser |
+| WASM multi-thread | good | COOP/COEP headers (SharedArrayBuffer) |
+| WASM single-thread | slow fallback | none (default) |
+
+Model cached in IndexedDB/Cache API after first download. Reload: ~300–600 ms.
+
+**Blocker for French**: the G2P (grapheme-to-phoneme) must also run in
+the browser. English G2P is already ported in `kokoro-js`. French G2P
+options evaluated:
+
+| Option | License | French | Verdict |
+|---|---|---|---|
+| `misaki-rs` → WASM | Apache-2.0 | yes (port needed) | **Recommended** — single Rust codebase for server+browser+Android |
+| MisakiSharpJS (C#→WASM) | Apache-2.0 | unverified | Heavy toolchain; `github.com/thuongvovan/MisakiSharpJS` |
+| ephone (eSpeak-NG WASM) | **GPLv3** | yes | License-incompatible with source-available |
+| Google LiteRT-LM FrenchG2p | Apache-2.0 | yes (C++ rule-based) | Possible v2 fallback; quality unverified |
+
+## Android deployment (researched December 2026)
+
+Kokoro runs on Android via ONNX Runtime. Existing projects:
+`ffmpegkit-maintained/kokoro-android` (prebuilt AAR, espeak-ng G2P),
+`NekoSpeak` (Kotlin misaki port), Soniqo (8-language phonemizers).
+
+**Recommended path**: `misaki-rs` compiled as NDK `.so` + Kokoro ONNX
+via `onnxruntime-android`. Same G2P codebase as server and browser —
+no fragmentation across platforms.
